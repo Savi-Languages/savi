@@ -10,12 +10,16 @@ export interface EpisodeStudy {
   synthesis: SynthesisReport;
 }
 
-export function episodeStudyFault(error: unknown, component: string) {
-  const missing =
+function missingStudyRoute(error: unknown): error is ApiError {
+  return (
     error instanceof ApiError &&
     error.status === 404 &&
-    error.url?.endsWith("/v2/study/episode") &&
-    !error.code;
+    error.url?.endsWith("/v2/study/episode") === true &&
+    !error.code
+  );
+}
+export function episodeStudyFault(error: unknown, component: string) {
+  const missing = missingStudyRoute(error);
   return toSaviError(error, {
     component,
     code: missing ? "episode_study_unavailable" : "synthesis_unloadable",
@@ -23,6 +27,14 @@ export function episodeStudyFault(error: unknown, component: string) {
 }
 // Only share in-flight work; knowledge can change between visits.
 const pending = new Map<string, Promise<EpisodeStudy>>();
+let unavailable:
+  | {
+      server: string;
+      account: typeof api.token;
+      until: number;
+      error: ApiError;
+    }
+  | undefined;
 export async function studyEpisode(
   episode: LibraryEpisode,
   sidecar?: Sidecar,
@@ -34,14 +46,24 @@ export async function studyEpisode(
     ]);
     return { annotated, synthesis };
   }
-  const transcript = sidecar ?? (await resolveSidecar(episode));
   const token = api.token;
+  const server = api.baseUrl;
+  if (
+    unavailable &&
+    unavailable.server === server &&
+    unavailable.account === token &&
+    Date.now() < unavailable.until
+  )
+    throw unavailable.error;
+  const transcript = sidecar ?? (await resolveSidecar(episode));
+  if (api.token !== token || api.baseUrl !== server)
+    throw Error("Account changed while loading subtitles");
   const body = {
     episodeId: episode.id,
     lang: episode.lang ?? transcript.lang,
     lines: transcript.lines.map(({ index, text }) => ({ index, text })),
   };
-  const key = JSON.stringify([token, body]);
+  const key = JSON.stringify([server, token, body]);
   const existing = pending.get(key);
   if (existing) return existing;
   const task = api
@@ -50,6 +72,22 @@ export async function studyEpisode(
       if (api.token !== token)
         throw Error("Account changed while analyzing the episode");
       return result;
+    })
+    .catch((error: unknown) => {
+      // Older deployments lack this route. Avoid uploading the same
+      // transcript on every flag while allowing a later release to recover.
+      if (
+        api.token === token &&
+        api.baseUrl === server &&
+        missingStudyRoute(error)
+      )
+        unavailable = {
+          server,
+          account: token,
+          until: Date.now() + 120_000,
+          error,
+        };
+      throw error;
     })
     .finally(() => pending.delete(key));
   pending.set(key, task);

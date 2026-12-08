@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // The learning-time tab of Stats (SV-22), rendering SV-21's engagement data.
 //
 // Every "day" on this screen is computed client-side by localDays.ts — the
@@ -223,7 +224,9 @@ export default function EngagementStats() {
               </button>
             </>
           ) : (
-            <span role="status">Loading learning time…</span>
+            <span role="status">
+              <LoadingLabel>Loading learning time…</LoadingLabel>
+            </span>
           )}
         </Panel>
       </div>

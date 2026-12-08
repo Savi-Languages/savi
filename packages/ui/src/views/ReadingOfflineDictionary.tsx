@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   offlineReadingDictionary as dictionary,
@@ -49,7 +50,9 @@ export default function ReadingOfflineDictionary() {
           </button>
         </>
       ) : status.state === "idle" || status.state === "checking" ? (
-        <p role="status">Checking offline dictionary…</p>
+        <p role="status">
+          <LoadingLabel>Checking offline dictionary…</LoadingLabel>
+        </p>
       ) : (
         <>
           {status.error && (

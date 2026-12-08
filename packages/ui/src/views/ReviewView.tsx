@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { hasNativePlayback } from "../lib/playbackElement";
 import { playNativeEpisodeClip } from "../lib/nativeEpisodeClip";
 // SV-20: the Anki-style word reviewer, re-parented into SV-22's sidebar shell.
@@ -850,20 +851,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
       {phase.name === "loading" && (
         <div className="center-state">
-          <div>
-            <p>Building your session…</p>
-            {/* Not filler,
-               and not a promise: session selection really does rank
-                by urgency — the stability a review buys NOW versus the same
-                review later — rather than by due date
-                (docs/review-algorithm.md,
-                "Modification 3"). Saying so is the difference between a wait
-                that looks arbitrary and one that reads as deliberate. */}
-            <p className="state-detail">
-              Selecting the words that would benefit most from review — the ones
-              closest to slipping, rather than simply the ones that are due.
-            </p>
-          </div>
+          <p role="status">
+            <LoadingLabel>Building your session…</LoadingLabel>
+          </p>
         </div>
       )}
 

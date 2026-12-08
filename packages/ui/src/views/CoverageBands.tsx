@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // Lexical coverage by frequency band (SV-22).
 //
 // The claim this makes is Nation's: not "you know 4,000 words" — a number with
@@ -90,7 +91,12 @@ export default function CoverageBands() {
     };
   }, [lang, windows]);
 
-  if (state === "loading") return <Note>Loading…</Note>;
+  if (state === "loading")
+    return (
+      <Note>
+        <LoadingLabel>Loading…</LoadingLabel>
+      </Note>
+    );
   if (state === "unavailable") {
     return (
       <Note>

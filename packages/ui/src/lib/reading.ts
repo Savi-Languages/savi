@@ -388,7 +388,7 @@ const timeIndexes = new WeakMap<
   readonly { startMs?: number; endMs?: number }[],
   number[]
 >();
-export function activeReadingIndex(
+export function mostRecentReadingIndex(
   spans: readonly { startMs?: number; endMs?: number }[],
   time: number,
 ): number {
@@ -404,8 +404,14 @@ export function activeReadingIndex(
     if (spans[indices[mid]].startMs! <= time) lo = mid + 1;
     else hi = mid;
   }
-  const i = indices[lo - 1];
-  return i !== undefined && time < spans[i].endMs! ? i : -1;
+  return indices[lo - 1] ?? -1;
+}
+export function activeReadingIndex(
+  spans: readonly { startMs?: number; endMs?: number }[],
+  time: number,
+): number {
+  const i = mostRecentReadingIndex(spans, time);
+  return i >= 0 && time < spans[i].endMs! ? i : -1;
 }
 export function readingSummary(r: ReadingRecord): ReadingSummary {
   const { sentences, chapters: _chapters, ...meta } = r.document;

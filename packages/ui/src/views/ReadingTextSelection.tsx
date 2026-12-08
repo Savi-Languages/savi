@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
+import LoadingLabel from "./LoadingLabel";
 import ReaderAnswerText from "./ReaderAnswerText";
 
 export default function ReadingTextSelection({
@@ -135,13 +136,21 @@ export default function ReadingTextSelection({
                 }
               }}
             >
-              {loading ? "Translating…" : "Translate selection"}
+              {loading ? (
+                <LoadingLabel>Translating…</LoadingLabel>
+              ) : (
+                "Translate selection"
+              )}
             </button>
           )}
           {translation && (
-            <p className="reader-answer" role="status">
-              <ReaderAnswerText text={translation} />
-            </p>
+            <div className="reader-phrase-meaning" role="status">
+              {translation.split("\n\n").map((part, i) => (
+                <p key={i}>
+                  <ReaderAnswerText text={part} />
+                </p>
+              ))}
+            </div>
           )}
         </>
       )}

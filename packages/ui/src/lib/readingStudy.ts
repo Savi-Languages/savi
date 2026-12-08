@@ -1,3 +1,6 @@
+import { displayTitle, showOf } from "./episodeDisplay";
+import type { LibraryEpisode } from "./driveLibrary";
+import type { SidecarLine } from "./types";
 import { api } from "./instances";
 import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
@@ -97,7 +100,7 @@ export function readingTokens(
   }
   return segmentReadingText(text);
 }
-export function segmentReadingText(text: string): ReadingToken[] {
+export function segmentReadingText(text: string, lang = "ja"): ReadingToken[] {
   // Word boundaries are only a lookup fallback, never knowledge or alignment
   // evidence.
   const Segmenter = (
@@ -112,14 +115,27 @@ export function segmentReadingText(text: string): ReadingToken[] {
       };
     }
   ).Segmenter;
-  return Segmenter
-    ? [...new Segmenter("ja", { granularity: "word" }).segment(text)].map(
-        (s) => ({
-          text: s.segment,
-          ...(s.isWordLike ? { lemma: s.segment } : {}),
-        }),
-      )
-    : [{ text }];
+  if (Segmenter) {
+    try {
+      return [
+        ...new Segmenter(lang, { granularity: "word" }).segment(text),
+      ].map(({ segment, isWordLike }) => ({
+        text: segment,
+        ...(isWordLike ? { lemma: segment } : {}),
+      }));
+    } catch (error) {
+      // Imported books can carry a legacy language label instead of a locale.
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return (
+    text.match(
+      /[\p{L}\p{M}\p{N}]+(?:[’'][\p{L}\p{M}]+)*|[^\p{L}\p{M}\p{N}]+/gu,
+    ) ?? []
+  ).map((part) => ({
+    text: part,
+    ...(/[\p{L}\p{N}]/u.test(part) ? { lemma: part } : {}),
+  }));
 }
 export function readingReviewItem(
   doc: ReadingDocument,
@@ -179,6 +195,39 @@ export function passageReviewItem(
       .filter((text) => new TextEncoder().encode(text).byteLength <= 4_000),
   };
 }
+/** Keep original video time when a recording uses condensed audio. */
+export function listeningReviewItem(
+  episode: LibraryEpisode,
+  language: string,
+  line: SidecarLine,
+  lines: readonly { text: string }[],
+  index: number,
+  token?: ReadingToken,
+): WatchReviewItem {
+  return passageReviewItem(
+    {
+      id: JSON.stringify([
+        episode.id,
+        line.index,
+        token?.lemma ?? token?.text ?? "",
+      ]),
+      episodeId: episode.id,
+      lang: episode.lang ?? language,
+      show: showOf(episode) ?? "",
+      episodeTitle: displayTitle(episode),
+      reason: "Saved while listening",
+    },
+    {
+      text: line.text,
+      startMs: line.sourceStartMs,
+      endMs: line.sourceStartMs + (line.endMs - line.startMs),
+    },
+    lines,
+    index,
+    token,
+  );
+}
+
 export async function saveReadingTarget(
   item: WatchReviewItem,
   admit: boolean,

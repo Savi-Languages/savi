@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // The "Sync audio to Google Drive" settings section. Drives the whole link
 // lifecycle: connect (consent opens in the SYSTEM browser — Google blocks
 // embedded webviews) → confirm the shown Google account (CSRF defense) →
@@ -401,7 +402,9 @@ export default function DriveSyncSection({ openExternal }: Props) {
       </p>
 
       {busy === "connecting" && (
-        <p className="drawer-status">Opening Google…</p>
+        <p className="drawer-status" role="status">
+          <LoadingLabel>Opening Google…</LoadingLabel>
+        </p>
       )}
       {awaitingBrowser && (
         <p className="drawer-status">
@@ -446,11 +449,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
 
           {vaultUnknown ? (
             <p className="hint" role="status">
-              {settingsLoadFailed
-                ? "Couldn’t reach the cloud to check your vault folder — it " +
-                  "is left alone rather than reset. Reopen Settings once " +
-                  "you’re back online."
-                : "Checking your vault folder…"}
+              {settingsLoadFailed ? (
+                "Couldn’t reach the cloud to check your vault folder — it " +
+                "is left alone rather than reset. Reopen Settings once " +
+                "you’re back online."
+              ) : (
+                <LoadingLabel>Checking your vault folder…</LoadingLabel>
+              )}
             </p>
           ) : hasVault && !canSaveVault ? (
             // Saved + unchanged: the clear "it worked / where it's going"
@@ -491,11 +496,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
                 disabled={busy !== null || !canSaveVault}
                 onClick={onSaveVault}
               >
-                {busy === "saving"
-                  ? "Saving…"
-                  : hasVault
-                    ? "Update vault folder"
-                    : "Save vault folder"}
+                {busy === "saving" ? (
+                  <LoadingLabel>Saving…</LoadingLabel>
+                ) : hasVault ? (
+                  "Update vault folder"
+                ) : (
+                  "Save vault folder"
+                )}
               </button>
               {!hasVault && (
                 <p className="hint warn">
@@ -508,7 +515,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
           {/* What the upload loop is doing (desktop only — the loop runs
               there). */}
           {daemonAvailable && hasVault && !disconnectPrompt && (
-            <p className="hint">{syncStatusText(syncStatus)}</p>
+            <p className="hint">
+              {syncStatus.active ? (
+                <LoadingLabel>{syncStatusText(syncStatus)}</LoadingLabel>
+              ) : (
+                syncStatusText(syncStatus)
+              )}
+            </p>
           )}
 
           {disconnectPrompt ? (
@@ -542,9 +555,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
               ) : driveEpisodes === null ? (
                 <div>
                   <p className="drawer-status">
-                    {error
-                      ? "Your library could not be checked."
-                      : "Checking your synced library…"}
+                    {error ? (
+                      "Your library could not be checked."
+                    ) : (
+                      <LoadingLabel>Checking your synced library…</LoadingLabel>
+                    )}
                   </p>
                   {error && (
                     <button className="linklike" onClick={openDisconnectPrompt}>

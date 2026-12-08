@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
@@ -314,11 +315,13 @@ export default function TargetWordsPanel({
               disabled={busy || playing}
               onClick={() => void prepare()}
             >
-              {busy
-                ? "Preparing…"
-                : result
-                  ? "Refresh words"
-                  : "Prepare target words"}
+              {busy ? (
+                <LoadingLabel>Preparing…</LoadingLabel>
+              ) : result ? (
+                "Refresh words"
+              ) : (
+                "Prepare target words"
+              )}
             </button>
           </div>
           {playing && (

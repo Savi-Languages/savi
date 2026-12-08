@@ -223,3 +223,79 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toContainText("rain");
 });
+
+test(
+  "a delayed expression suggestion " +
+    "preserves a range already being " +
+    "edited",
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      const WorkerImpl = window.Worker;
+      window.Worker = class extends WorkerImpl {
+        postMessage(
+          data: { id: number; type: string },
+          ...transfer: unknown[]
+        ) {
+          if (data.type !== "longest") {
+            Reflect.apply(WorkerImpl.prototype.postMessage, this, [
+              data,
+              ...transfer,
+            ]);
+            return;
+          }
+          document.documentElement.dataset.qaPrefixPending = "true";
+          window.addEventListener(
+            "qa-release-prefix",
+            () => {
+              this.dispatchEvent(
+                new MessageEvent("message", {
+                  data: {
+                    id: data.id,
+                    result: {
+                      lang: "ja",
+                      term: "屋根裏",
+                      entries: [
+                        {
+                          kanji: [],
+                          readings: ["やねうら"],
+                          senses: [{ pos: [], glosses: ["attic"] }],
+                        },
+                      ],
+                    },
+                  },
+                }),
+              );
+            },
+            { once: true },
+          );
+        }
+      } as typeof Worker;
+    });
+    await page.goto("/qa/reading.html?expression=1");
+    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page
+      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "屋根", exact: true });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-qa-prefix-pending",
+      "true",
+    );
+    await dialog.getByText("Choose a word or phrase", { exact: true }).click();
+    const character = dialog.getByRole("button", {
+      name: "Character 2: 根",
+      exact: true,
+    });
+    await character.click();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa-release-prefix")),
+    );
+    await expect(
+      dialog.getByText("Show examples and AI explanation", { exact: true }),
+    ).toBeVisible();
+    await expect(character).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      dialog.locator(".reading-selection-preview strong"),
+    ).toHaveText("根");
+  },
+);

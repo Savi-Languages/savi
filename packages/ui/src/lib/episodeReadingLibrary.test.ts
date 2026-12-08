@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   resolve: vi.fn(),
   fetch: vi.fn(),
   metadata: vi.fn(),
+  scopedFiles: vi.fn(),
 }));
 vi.mock("./readingRepository", () => ({
   readingAccountScope: () => state.scope,
@@ -36,6 +37,7 @@ vi.mock("./audioSyncSettings", () => ({
   getAudioSync: () => ({ enabled: state.enabled }),
 }));
 vi.mock("./instances", () => ({
+  api: { token: "test" },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -45,6 +47,7 @@ vi.mock("./instances", () => ({
   },
   drive: {
     listSaviFiles: async () => [],
+    listReviewEpisodeFiles: state.scopedFiles,
     getMetadata: state.metadata,
   },
 }));
@@ -88,6 +91,7 @@ const repository = {
 } as unknown as ReadingRepository;
 beforeEach(async () => {
   state.metadata.mockReset().mockResolvedValue({ md5Checksum: "a".repeat(32) });
+  state.scopedFiles.mockReset().mockResolvedValue([]);
   state.scope = "test";
   state.enabled = false;
   state.md5 = "a".repeat(32);
@@ -224,17 +228,18 @@ it(
   async () => {
     state.enabled = true;
     state.md5 = "";
-    state.episodes = [
-      {
-        ...ep,
-        drive: {
-          captureId: ep.captureId,
-          episodeId: ep.id,
-          audioFileId: "audio-copy",
-          sidecarFileId: "sidecar-copy",
-        },
-      },
-    ];
+    state.episodes = [ep];
+    const props = {
+      saviCaptureId: "cap",
+      saviEpisodeId: ep.id,
+      saviLang: "ja",
+    };
+    state.scopedFiles.mockResolvedValue(
+      ["audio", "sidecar"].map((kind) => ({
+        id: kind + "-copy",
+        appProperties: { ...props, saviType: kind },
+      })),
+    );
     state.resolve.mockImplementation(async (e: LibraryEpisode) => ({
       url: e.source === "drive" ? "blob:drive" : "http://daemon/audio",
     }));
@@ -242,6 +247,7 @@ it(
       "blob:drive",
     );
     expect(state.resolve.mock.calls[0][0].source).toBe("drive");
+    expect(state.scopedFiles).toHaveBeenCalledWith(ep.id, ep.captureId);
   },
 );
 

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
@@ -552,15 +553,17 @@ export default function ReadingImport({
             disabled={!hasFile || busy || restoring || needsTextFile}
             onClick={() => void add()}
           >
-            {busy
-              ? "Working…"
-              : !text && draft?.document
-                ? "Save reviewed transcript"
-                : !text && audio
-                  ? "Transcribe and preview"
-                  : draft
-                    ? "Resume import"
-                    : "Add to my library"}
+            {busy ? (
+              <LoadingLabel>Working…</LoadingLabel>
+            ) : !text && draft?.document ? (
+              "Save reviewed transcript"
+            ) : !text && audio ? (
+              "Transcribe and preview"
+            ) : draft ? (
+              "Resume import"
+            ) : (
+              "Add to my library"
+            )}
           </button>
           {phase && (
             <button onClick={() => abort.current?.abort()}>Pause import</button>

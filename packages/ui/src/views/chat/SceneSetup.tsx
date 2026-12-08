@@ -1,3 +1,4 @@
+import LoadingLabel from "../LoadingLabel";
 // Before a scene: pick what it's about, or don't.
 //
 // "Don't" is the default and the recommended path — the whole point is that
@@ -136,11 +137,13 @@ export default function SceneSetup({
             "disabled:opacity-50"
           }
         >
-          {busy
-            ? "Setting the scene…"
-            : poolSize === null
-              ? "Loading your words…"
-              : "Begin"}
+          {busy ? (
+            <LoadingLabel>Setting the scene…</LoadingLabel>
+          ) : poolSize === null ? (
+            <LoadingLabel>Loading your words…</LoadingLabel>
+          ) : (
+            "Begin"
+          )}
         </button>
       </form>
 

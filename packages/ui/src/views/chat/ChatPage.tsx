@@ -1,3 +1,4 @@
+import LoadingLabel from "../LoadingLabel";
 // Situation practice (SV-10) — the route host.
 //
 // Thin by design: the scene loop is a pure function over injected ports
@@ -157,7 +158,11 @@ export default function ChatPage({
   }, [consent.status, lang]);
 
   if (consent.status === "unknown") {
-    return <div className="p-6 text-sm text-muted">Loading…</div>;
+    return (
+      <div className="p-6 text-sm text-muted">
+        <LoadingLabel>Loading…</LoadingLabel>
+      </div>
+    );
   }
   if (consent.status === "needed") {
     return (

@@ -34,6 +34,12 @@ test("library filters reuse audio availability within the current account",
     await page.goto("/qa/reading.html");
     const local = page.getByRole("button", { name: /Local book/ });
     const linked = page.getByRole("button", { name: /Linked book/ });
+    await expect(local).toHaveText("Local book");
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-audio-scans",
+      /.+/,
+    );
+    await page.getByRole("button", { name: "Book details" }).click();
     await expect(local).toContainText("Text only");
     await expect(linked).toContainText("Audio linked from Drive");
     const search = page.getByRole("textbox", {

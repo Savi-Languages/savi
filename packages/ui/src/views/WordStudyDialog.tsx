@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
 import { matchesLanguage } from "../lib/languageTag";
@@ -9,7 +10,7 @@ import {
   type RangeWord,
 } from "../lib/readerDictionary";
 import {
-  readerAnswer,
+  explainSelection,
   readingContext,
   sentenceTranslation,
 } from "../lib/readerAssistant";
@@ -250,12 +251,14 @@ export default function WordStudyDialog(props: StudyProps) {
       title={token?.text ?? `Passage ${index + 1}`}
       onClose={onClose}
       sheet
-      footer={(actions || feedback) && (
-        <>
-          {feedback}
-          {actions}
-        </>
-      )}
+      footer={
+        (actions || feedback) && (
+          <>
+            {feedback}
+            {actions}
+          </>
+        )
+      }
     >
       <div className="reading-dictionary">
         <div className="reading-quote-card">
@@ -310,7 +313,9 @@ export default function WordStudyDialog(props: StudyProps) {
                 Retry sentence translation
               </button>
             ) : (
-              <span role="status">Translating sentence…</span>
+              <span role="status">
+                <LoadingLabel>Translating sentence…</LoadingLabel>
+              </span>
             ))}
         </section>
         <WordDetails
@@ -335,7 +340,11 @@ export default function WordStudyDialog(props: StudyProps) {
             Save passage
           </button>
         )}
-        {busy && <p role="status">Working…</p>}
+        {busy && (
+          <p role="status">
+            <LoadingLabel>Working…</LoadingLabel>
+          </p>
+        )}
       </div>
     </ReadingDialog>
   );
@@ -369,6 +378,7 @@ function WordDetails({
   const cardItem = cardEpisodeId ? { ...item, episodeId: cardEpisodeId } : item;
   const isJapanese = matchesLanguage(item.lang, "ja");
 
+  const interacted = useRef(false);
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
   const [showExamples, setShowExamples] = useState(false);
@@ -419,6 +429,7 @@ function WordDetails({
           )
             return;
           if (
+            !interacted.current &&
             match &&
             match.term.startsWith(token.text) &&
             match.term.length > token.text.length
@@ -478,18 +489,27 @@ function WordDetails({
     };
   }, [item.lang, token, lookupRevision, studyCache]);
   const missing = dictionary?.entries.length === 0;
+  const visiblePieces = pieces.filter(
+    (p) =>
+      p.meaning || (p.reading && p.reading !== p.word) || p.selected !== p.word,
+  );
   async function lookupPieces(choice: ReadingToken) {
-    if (!isJapanese) return [];
-    const words = await rangeWords(tokens, choice, async (term) => {
-      const cached = await studyCache?.dictionary(item.lang, term);
-      if (cached?.entries.length) return cached;
-      const local = await offlineReadingDictionary
-        .lookup(item.lang, term)
-        .catch(() => undefined);
-      if (local?.entries.length) return local;
-      if (repository && readingAccountScope() !== repository.scope) return;
-      return readerDictionary(cardItem, term);
-    });
+    const words = await rangeWords(
+      tokens,
+      choice,
+      async (term) => {
+        const cached = await studyCache?.dictionary(item.lang, term);
+        if (cached?.entries.length) return cached;
+        const local = await offlineReadingDictionary
+          .lookup(item.lang, term)
+          .catch(() => undefined);
+        if (local?.entries.length) return local;
+        if (repository && readingAccountScope() !== repository.scope) return;
+        return readerDictionary(cardItem, term);
+      },
+      item.lang,
+      offlineReadingDictionary.longest,
+    );
     if (repository && readingAccountScope() !== repository.scope)
       throw Error("Account changed. Reopen this book.");
     return words;
@@ -502,22 +522,18 @@ function WordDetails({
     if (missing && token) {
       void lookupPieces({ ...token, textOffset: selectionStart })
         .then((words) => {
-          if (!alive) return "";
+          if (!alive) return;
           setPieces(words);
-          return readerAnswer(
-            "fragment",
-            {
-              ...input,
-              selected: token.text,
-              offset: selectionStart,
-            },
-            [],
-            "",
-            JSON.stringify(words),
+          return explainSelection(
+            { ...input, selected: token.text, offset: selectionStart },
+            words,
           );
         })
-        .then((text) => {
-          if (alive) setFragment(text);
+        .then((result) => {
+          if (alive && result) {
+            setPieces(result.words);
+            setFragment(result.text);
+          }
         })
         .catch(() => {
           if (alive) setFragmentFailed(true);
@@ -528,7 +544,18 @@ function WordDetails({
     };
   }, [missing, input, token?.text, selectionStart, retryFragment]);
   return (
-    <>
+    <div
+      className="reading-dictionary"
+      onPointerDownCapture={() => {
+        interacted.current = true;
+      }}
+      onClickCapture={() => {
+        interacted.current = true;
+      }}
+      onFocusCapture={() => {
+        interacted.current = true;
+      }}
+    >
       {token?.expressionBase && (
         <p className="reading-small">
           Matched a longer expression.{" "}
@@ -547,19 +574,14 @@ function WordDetails({
         tokens={tokens}
         token={token}
         onSelect={onSelect}
-        onTranslate={async (choice) =>
-          readerAnswer(
-            "phrase",
-            {
-              ...input,
-              selected: choice.text,
-              offset: choice.textOffset,
-            },
-            [],
-            "",
-            JSON.stringify(await lookupPieces(choice)),
-          )
-        }
+        onTranslate={async (choice) => {
+          const words = await lookupPieces(choice);
+          const result = await explainSelection(
+            { ...input, selected: choice.text, offset: choice.textOffset },
+            words,
+          );
+          return result.text;
+        }}
       />
       {dictionaryError && (
         <div role="alert" className="reading-error">
@@ -576,38 +598,57 @@ function WordDetails({
         </div>
       )}
       {token && !dictionary && !dictionaryError && (
-        <p role="status">Looking up word…</p>
+        <p role="status">
+          <LoadingLabel>Looking up word…</LoadingLabel>
+        </p>
       )}
       {missing && (
-        <section aria-label="Phrase in context">
+        <section aria-label="Phrase in context" className="reader-phrase-note">
           <h3>Phrase in context</h3>
-          {pieces.length > 0 && (
-            <ul aria-label="Words in your selection">
-              {pieces.map((part, i) => (
-                <li key={i}>
-                  <strong lang={item.lang}>{part.word}</strong>
-                  {part.reading &&
-                    part.reading !== part.word &&
-                    " · " + part.reading}
-                  {part.meaning && " · " + part.meaning}
-                  {part.word !== part.selected &&
-                    " (selected " + part.selected + ")"}
-                </li>
+          {fragment && (
+            <div className="reader-phrase-meaning">
+              {fragment.split("\n\n").map((paragraph, i) => (
+                <p key={i}>
+                  <ReaderAnswerText text={paragraph} />
+                </p>
               ))}
-            </ul>
+            </div>
           )}
-          {(fragment && (
-            <p className="reader-answer">
-              <ReaderAnswerText text={fragment} />
-            </p>
-          )) ||
+          {visiblePieces.length > 0 && (
+            <dl
+              aria-label="Words in your selection"
+              className="reader-phrase-words"
+            >
+              {visiblePieces.map((part, i) => (
+                <div key={i}>
+                  <dt lang={item.lang}>
+                    {part.word}
+                    {part.reading && part.reading !== part.word && (
+                      <small>{part.reading}</small>
+                    )}
+                  </dt>
+                  <dd>
+                    {part.meaning}
+                    {part.selected !== part.word && (
+                      <span>
+                        Selected: <b lang={item.lang}>{part.selected}</b>
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!fragment &&
             (fragmentFailed ? (
               <button onClick={() => setRetryFragment((n) => n + 1)}>
                 Retry phrase explanation
               </button>
             ) : (
               <p role="status">
-                Checking how this selection fits the sentence…
+                <LoadingLabel>
+                  Checking how this selection fits the sentence…
+                </LoadingLabel>
               </p>
             ))}
         </section>
@@ -700,6 +741,6 @@ function WordDetails({
           JSON.stringify({ translation, fragment, generatedStudyNotes: notes }),
         ].join("\n")}
       />
-    </>
+    </div>
   );
 }

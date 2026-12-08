@@ -152,7 +152,11 @@ export default function App({
           />
         )}
         {view === "synthesis" && (
-          <SynthesisView episode={episode} onBack={goBack} />
+          <SynthesisView
+            key={episode.captureId ?? episode.id}
+            episode={episode}
+            onBack={goBack}
+          />
         )}
         {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
       </div>

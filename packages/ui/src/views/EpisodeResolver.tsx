@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // The show or episode a URL names, before the library is loaded (0.76.4).
 //
 // A reload, a restored tab (Chrome on Android discards backgrounded tabs and
@@ -139,15 +140,20 @@ export default function EpisodeResolver({ pending }: Props) {
       <div className="center-state">
         <div>
           <p>
-            {state === "gone"
-              ? isShow
-                ? "That show isn't in your library."
-                : "That episode isn't in your library."
-              : state === "unavailable"
-                ? "Couldn't load your library."
-                : slow
-                  ? `Still opening the ${isShow ? "show" : "episode"}…`
-                  : `Opening ${isShow ? "show" : "episode"}…`}
+            {state === "gone" ? (
+              isShow ? (
+                "That show isn't in your library."
+              ) : (
+                "That episode isn't in your library."
+              )
+            ) : state === "unavailable" ? (
+              "Couldn't load your library."
+            ) : (
+              <LoadingLabel>
+                {slow ? "Still opening the" : "Opening"}{" "}
+                {isShow ? "show" : "episode"}…
+              </LoadingLabel>
+            )}
           </p>
           {state !== "gone" && (
             <div

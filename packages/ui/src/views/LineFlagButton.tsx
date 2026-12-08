@@ -10,10 +10,12 @@ export default function LineFlagButton({
   episodeId,
   lineId,
   onFlag,
+  onError,
 }: {
   episodeId: string;
   lineId: number;
   onFlag?(): Promise<void>;
+  onError?(message: string): void;
 }) {
   const [flagged, setFlagged] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -41,7 +43,7 @@ export default function LineFlagButton({
               drainSoon();
             })
             .catch((error) =>
-              setError(
+              (onError ?? setError)(
                 error instanceof SaviError
                   ? error.summary
                   : error instanceof Error

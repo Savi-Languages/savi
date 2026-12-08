@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { accountSubject } from "../lib/accountSubject";
 import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
@@ -255,11 +256,13 @@ export default function SettingsPage({
             selected passages.
           </p>
           <p role="status" className="empty:hidden text-sm text-muted">
-            {savingPrivacy
-              ? "Saving…"
-              : privacyStatus ||
-                (transcriptSync.pendingOptOut &&
-                  "Sync is off here. Your account still needs updating.")}
+            {savingPrivacy ? (
+              <LoadingLabel>Saving…</LoadingLabel>
+            ) : (
+              privacyStatus ||
+              (transcriptSync.pendingOptOut &&
+                "Sync is off here. Your account still needs updating.")
+            )}
           </p>
           {transcriptSync.pendingOptOut && !savingPrivacy && (
             <button
@@ -298,7 +301,7 @@ export default function SettingsPage({
                 disabled={syncing}
                 onClick={() => void syncNow()}
               >
-                {syncing ? "Syncing…" : "Sync now"}
+                {syncing ? <LoadingLabel>Syncing…</LoadingLabel> : "Sync now"}
               </button>
             )}
             {status && (

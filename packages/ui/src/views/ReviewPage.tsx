@@ -70,7 +70,7 @@ export default function ReviewPage() {
 
   if (open === "immersion") return <ImmersionStudio onBack={goBack} />;
 
-  if (open === "episodes") return <WatchingReview onBack={goBack} />;
+  if (open === "episodes") return <WatchingReview key={lang} onBack={goBack} />;
 
   if (open === "flashcards") {
     return <ReviewView embedded onBack={goBack} />;

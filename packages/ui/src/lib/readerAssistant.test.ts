@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "./instances";
 import { ApiError } from "./api";
 import {
+  explainSelection,
   readerAnswer,
   readingContext,
   sentenceTranslation,
@@ -33,20 +34,32 @@ describe("context for reading assistance", () => {
       translate.mockRestore();
     }
   });
-  it("keeps the following dialogue when the previous passage exceeds the budget", () => {
-    const lines = [
-      { text: "猫".repeat(9000) },
-      { text: "そうですか。" },
-      { text: "傘は？" },
-    ];
-    expect(readingContext(lines, 1, false)).toBe("\n[SELECTED LINE]\n傘は？");
-    expect(readingContext(lines, 2, false)).toBe(
-      "そうですか。\n[SELECTED LINE]\n",
-    );
-  });
+  it(
+    "keeps the following dialogue when the " +
+      "previous passage exceeds the budget",
+    () => {
+      const lines = [
+        { text: "猫".repeat(9000) },
+        { text: "そうですか。" },
+        { text: "傘は？" },
+      ];
+      expect(readingContext(lines, 1, false)).toBe("\n[SELECTED LINE]\n傘は？");
+      expect(readingContext(lines, 2, false)).toBe(
+        "そうですか。\n[SELECTED LINE]\n",
+      );
+    },
+  );
   it("retries truncated answers once", async () => {
     const chat = vi.spyOn(api, "aiChat");
-    const ok = { text: "rain", truncated: false, model: "m", provider: "p" };
+    const ok = {
+      text: JSON.stringify({
+        meaning: "rain",
+        fragment: "Unrequested boundary boilerplate",
+      }),
+      truncated: false,
+      model: "m",
+      provider: "p",
+    };
     chat.mockResolvedValueOnce({ ...ok, text: "rai", truncated: true });
     chat.mockResolvedValueOnce(ok);
     try {
@@ -70,7 +83,7 @@ describe("context for reading assistance", () => {
       .spyOn(api, "aiChat")
       .mockRejectedValueOnce(new ApiError(502, "provider unavailable"))
       .mockResolvedValueOnce({
-        text: "major’s",
+        text: JSON.stringify({ meaning: "major’s" }),
         truncated: false,
         provider: "fixture",
         model: "test",
@@ -215,4 +228,84 @@ describe("context for reading assistance", () => {
       chat.mockRestore();
     }
   });
+});
+
+describe("contextual word senses", () => {
+  const input = {
+    lang: "ja",
+    sentence: "時の敏腕弁護士先生ほどでは",
+    selected: "敏腕弁護士先生",
+    offset: 2,
+    context: "",
+  };
+  const words = [
+    { word: "敏腕", selected: "敏腕", meaning: "skillful" },
+    { word: "弁護士", selected: "弁護士", meaning: "lawyer" },
+    {
+      word: "先生",
+      selected: "先生",
+      senses: ["teacher", "honorific for a professional"],
+    },
+  ];
+  it.each([
+    [2, "honorific for a professional"],
+    [0, undefined],
+    [3, undefined],
+    ["teacher", undefined],
+    [1.5, undefined],
+  ])(
+    "only renders a dictionary gloss supported by its index (%s)",
+    async (choice, expected) => {
+      const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+        text: JSON.stringify({
+          meaning: "skilled lawyer",
+          senses: [null, null, choice],
+        }),
+        truncated: false,
+        model: "test",
+        provider: "fixture",
+      });
+      try {
+        const result = await explainSelection(input, words);
+        expect(result.text).toBe("skilled lawyer");
+        expect(result.words[2].meaning).toBe(expected);
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(
+          JSON.parse(chat.mock.calls[0][0].messages[1].content).words[2].senses,
+        ).toEqual(words[2].senses);
+      } finally {
+        chat.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ["弁護士", "護士", true],
+    ["弁護士", "弁護士", false],
+    ["先生", "護士", false],
+  ])(
+    "includes a boundary only for a grounded clipped word (%s, %s)",
+    async (sourceWord, selected, clipped) => {
+      const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+        text: JSON.stringify({
+          meaning: "lawyer",
+          sourceWord,
+          fragment: "Part of bengoshi.",
+        }),
+        truncated: false,
+        model: "test",
+        provider: "fixture",
+      });
+      try {
+        const result = await explainSelection(
+          { ...input, selected, offset: input.sentence.indexOf(selected) },
+          [{ word: selected, selected, uncertainBoundary: true }],
+        );
+        expect(result.text.includes("Part of bengoshi.")).toBe(clipped);
+        expect(chat.mock.calls[0][0].label).toBe("reader-phrase");
+      } finally {
+        chat.mockRestore();
+      }
+    },
+  );
 });

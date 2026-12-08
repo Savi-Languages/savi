@@ -1,0 +1,147 @@
+import { expect, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const requests: string[] = [];
+    Object.assign(window, { reviewRequests: requests });
+    window.addEventListener("qa:review-request", (event) => {
+      requests.push((event as CustomEvent<string>).detail);
+    });
+  });
+});
+
+test(
+  "pages a large shelf and opens only " + "the selected episode's current set",
+  async ({ page }, info) => {
+    await page.goto("/qa/?largeShelf");
+    const shelf = page.getByRole("region", { name: "Episodes", exact: true });
+    const rows = shelf.getByRole("button", { name: /^Review / });
+    await expect(rows).toHaveCount(12);
+    const names = () =>
+      rows.evaluateAll((elements) =>
+        elements.map((el) => el.getAttribute("aria-label")!),
+      );
+    const first = await names();
+    await shelf.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(rows.first()).not.toHaveAccessibleName(first[0]);
+    expect((await names()).some((row) => first.includes(row))).toBe(false);
+    await shelf.getByRole("button", { name: "Previous", exact: true }).click();
+    await expect(rows.first()).toHaveAccessibleName(first[0]);
+    const search = page.getByRole("searchbox", {
+      name: "Find a show or episode",
+    });
+    await search.fill("missing");
+    await expect(shelf.getByText("No matching episodes.")).toBeVisible();
+    await search.fill("Antihero");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAccessibleName(
+      "Review Antihero, Antihero S01E02, 56 items ready",
+    );
+    await rows.click();
+    await expect(page.getByText("Item 1 of 24", { exact: true })).toBeVisible();
+    const requests = () =>
+      page.evaluate(
+        () => (window as Window & { reviewRequests: string[] }).reviewRequests,
+      );
+    let queried = (await requests())
+      .filter((url) => url.startsWith("/v2/watch-review/episodes?"))
+      .map((s) => new URL(s, "http://localhost").searchParams);
+    expect(
+      queried.filter((q) => q.has("episode")).map((q) => q.get("limit")),
+    ).toEqual(["24"]);
+    expect(
+      queried
+        .filter((q) => !q.has("episode"))
+        .every((q) => q.get("limit") === "12"),
+    ).toBe(true);
+    const skip = page.getByRole("button", { name: "Skip for now" });
+    for (let i = 0; i < 24; i++) await skip.click();
+    await expect(
+      page.getByRole("heading", { name: "Set complete" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue episode" }).click();
+    await expect(
+      page.getByText("Set 2 · Item 1 of 24", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Saved cue 24", { exact: true })).toBeVisible();
+    queried = (await requests())
+      .filter((url) => url.startsWith("/v2/watch-review/episodes?"))
+      .map((s) => new URL(s, "http://localhost").searchParams);
+    expect(
+      queried.filter((q) => q.has("episode")).map((q) => q.has("after")),
+    ).toEqual([false, true]);
+    expect(await requests()).not.toContain("/v2/watch-review");
+    expect(await requests()).not.toContain("/v2/episodes");
+    await page.getByRole("button", { name: "Back to episodes" }).click();
+    await expect(rows).toHaveCount(1);
+    await search.fill("");
+    await expect(rows).toHaveCount(12);
+    if (info.project.use.isMobile) {
+      await page.locator("main").evaluate((el) => {
+        el.scrollTop = 400;
+        window.scrollTo(0, 250);
+      });
+      const metrics = await page
+        .getByRole("navigation", { name: "Main", exact: true })
+        .last()
+        .evaluate((nav) => ({
+          bottom: nav.getBoundingClientRect().bottom,
+          viewport: window.visualViewport?.height ?? innerHeight,
+          outer: scrollY,
+        }));
+      expect(metrics.outer).toBe(0);
+      expect(Math.abs(metrics.bottom - metrics.viewport)).toBeLessThan(2);
+    }
+  },
+);
+
+test(
+  "old servers wait for explicit loading " +
+    "and reuse one result across pages",
+  async ({ page }) => {
+    await page.goto("/qa/?largeShelf&legacyReview");
+    const load = page.getByRole("button", { name: "Open saved episodes" });
+    await expect(load).toBeVisible();
+    const count = () =>
+      page.evaluate(
+        () =>
+          (
+            window as Window & { reviewRequests: string[] }
+          ).reviewRequests.filter((x) => x === "/v2/watch-review").length,
+      );
+    expect(await count()).toBe(0);
+    await load.click();
+    const shelf = page.getByRole("region", { name: "Episodes", exact: true });
+    await expect(shelf.getByRole("button", { name: /^Review / })).toHaveCount(
+      12,
+    );
+    await shelf.getByRole("button", { name: "Next", exact: true }).click();
+    await shelf.getByRole("button", { name: "Previous", exact: true }).click();
+    expect(await count()).toBe(1);
+  },
+);
+
+test(
+  "applies a search entered during " + "the first saved-episode download",
+  async ({ page }) => {
+    await page.goto("/qa/?largeShelf&legacyReview&holdSaved");
+    const shelf = page.getByRole("region", { name: "Episodes", exact: true });
+    await shelf.getByRole("button", { name: "Open saved episodes" }).click();
+    const search = shelf.getByRole("searchbox");
+    await search.fill("Antihero");
+    // A debounced shelf request is now waiting for the old server's item list.
+    await expect(shelf.getByText("Loading your episodes…")).toBeVisible();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa:release-saved")),
+    );
+    const rows = shelf.getByRole("button", { name: /^Review / });
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAccessibleName(
+      "Review Antihero, Antihero " + "S01E02, 56 items ready",
+    );
+    const calls = await page.evaluate(
+      () => (window as Window & { reviewRequests: string[] }).reviewRequests,
+    );
+    expect(calls.filter((path) => path === "/v2/watch-review")).toHaveLength(1);
+  },
+);

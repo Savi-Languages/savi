@@ -37,6 +37,117 @@ describe("dictionary facts for a partial selection", () => {
       android.mockRestore();
     }
   });
+  it(
+    "recognizes whole Japanese words " + "inside an Android compound token",
+    async () => {
+      const compound = "敏腕弁護士先生";
+      const android = vi
+        .spyOn(readingStudy, "segmentReadingText")
+        .mockReturnValue([{ text: compound, lemma: compound }]);
+      const entries = [
+        ["敏腕", "びんわん", "skill"],
+        ["弁護士", "べんごし", "lawyer"],
+        ["先生", "せんせい", "teacher"],
+      ];
+      const prefix = vi.fn(async (text: string) => {
+        const part = entries.find(([term]) => text.startsWith(term));
+        return part
+          ? {
+              lang: "ja",
+              term: part[0],
+              entries: [
+                {
+                  kanji: [],
+                  readings: [part[1]],
+                  senses: [{ pos: [], glosses: [part[2]] }],
+                },
+              ],
+            }
+          : null;
+      });
+      const lookup = vi.fn();
+      const tokens = [{ text: compound, lemma: compound }];
+      try {
+        const whole = await rangeWords(
+          tokens,
+          { text: compound, textOffset: 0 },
+          lookup,
+          "ja",
+          prefix,
+        );
+        expect(whole.map((p) => [p.word, p.reading, p.meaning])).toEqual(
+          entries,
+        );
+        const lawyer = await rangeWords(
+          tokens,
+          { text: "弁護士", textOffset: 2 },
+          lookup,
+          "ja",
+          prefix,
+        );
+        expect(lawyer.map((p) => [p.selected, p.word])).toEqual([
+          ["弁護士", "弁護士"],
+        ]);
+        expect(lookup).not.toHaveBeenCalled();
+        const partial = await rangeWords(
+          tokens,
+          { text: "護士先", textOffset: 3 },
+          lookup,
+          "ja",
+          prefix,
+        );
+        expect(partial.map((p) => [p.selected, p.word])).toEqual([
+          ["護士", "弁護士"],
+          ["先", "先生"],
+        ]);
+      } finally {
+        android.mockRestore();
+      }
+    },
+  );
+
+  it(
+    "keeps an unverified Android kanji " + "run from asserting a fragment",
+    async () => {
+      const compound = { text: "敏腕弁護士先生", lemma: "敏腕弁護士先生" };
+      const android = vi
+        .spyOn(readingStudy, "segmentReadingText")
+        .mockReturnValue([compound]);
+      try {
+        const words = await rangeWords(
+          [compound],
+          { text: "弁護士", textOffset: 2 },
+          vi.fn().mockResolvedValue(undefined),
+          "ja",
+          vi.fn().mockResolvedValue(null),
+        );
+        expect(words).toEqual([
+          expect.objectContaining({
+            word: "弁護士",
+            selected: "弁護士",
+            uncertainBoundary: true,
+          }),
+        ]);
+      } finally {
+        android.mockRestore();
+      }
+    },
+  );
+  it("identifies incomplete words in other study languages", async () => {
+    const lookup = vi.fn();
+    const result = await rangeWords(
+      [{ text: "Buona sera" }],
+      { text: "na se", textOffset: 3 },
+      lookup,
+      "it",
+    );
+    expect(result.map((p) => [p.selected, p.word])).toEqual([
+      ["na", "Buona"],
+      ["se", "sera"],
+    ]);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   it("identifies the second occurrence and its particle", async () => {
     const major = { text: "少佐", lemma: "少佐" };
     const lookup = vi.fn().mockResolvedValue({

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
@@ -240,7 +241,11 @@ export default function ReviewTargetPicker({
             disabled={busy || !selected.length}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : `Add ${selected.length} to this session`}
+            {busy ? (
+              <LoadingLabel>Saving…</LoadingLabel>
+            ) : (
+              `Add ${selected.length} to this session`
+            )}
           </button>
         </div>
       )}

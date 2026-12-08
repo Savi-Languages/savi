@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useId, useRef, useState } from "react";
 import { AI_PROVIDERS, findProvider } from "../lib/aiProviders";
 import { api } from "../lib/instances";
@@ -127,7 +128,7 @@ export function ProviderKeyForm({
             {error && <FaultNotice fault={error} />}
             <div className="settings-key-actions">
               <button type="submit" disabled={saving || !key.trim()}>
-                {saving ? "Saving…" : "Save key"}
+                {saving ? <LoadingLabel>Saving…</LoadingLabel> : "Save key"}
               </button>
               <button type="button" disabled={saving} onClick={close}>
                 Cancel

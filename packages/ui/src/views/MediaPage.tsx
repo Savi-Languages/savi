@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // The media selector (SV-30; split into Shows/Movies sub-tabs at SV-48): a
 // watchlist of simulated shows and films — how much vocabulary each would
 // teach, how comprehensible it is, how fast it talks — with sort/filter and
@@ -286,7 +287,9 @@ export default function MediaPage({ tab }: Props) {
       )}
 
       {sims === null && error === null && (
-        <p className="text-sm text-muted">Loading…</p>
+        <p className="text-sm text-muted">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </p>
       )}
 
       {tabSims !== null && tabSims.length === 0 && !flow.open && (

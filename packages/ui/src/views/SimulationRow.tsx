@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // One watchlist row (SV-30): the summary line, and — expanded — the full
 // simulation detail with the gained-lemma distribution. No modals, per house
 // rule: expansion is inline, delete is the two-click armed idiom.
@@ -243,7 +244,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             </div>
           )}
           {detail === null && detailError === null && (
-            <p className="text-sm text-muted">Loading details…</p>
+            <p className="text-sm text-muted">
+              <LoadingLabel>Loading details…</LoadingLabel>
+            </p>
           )}
           {detail !== null && <Expanded detail={detail} wpm={wpm} />}
           {!!targets?.episodes.length && (

@@ -55,7 +55,7 @@ test("older reads stay accessible below the three most recent", async ({
   const shelf = page.getByRole("region", { name: "Continue reading" });
   await expect(shelf.getByRole("button")).toHaveCount(3);
   await expect(shelf.getByRole("button").first()).toContainText("Book 6");
-  await expect(shelf.locator("p").first()).toHaveAttribute("lang", "ja");
+  await expect(shelf.getByRole("button").first()).toHaveText("Book 6");
   for (let i = 1; i <= 6; i++) {
     await expect(page.getByRole("button", { name: RegExp("Book " + i) }))
       .toHaveCount(1);

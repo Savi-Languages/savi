@@ -1538,20 +1538,25 @@ fn translate_messages(
         ChatMessage {
             role: "system".into(),
             content: match mode {
-                TranslationMode::Gloss => "You are a professional translator producing a SHORT \
-             gloss label. Reply with \
+                TranslationMode::Gloss => {
+                    "You are a professional translator \
+                    producing a SHORT gloss label. Reply with \
                       ONLY the translation of the target text — the single \
                        word or short phrase \
                       itself, nothing else. No explanation, no alternatives, \
                        no notes, no quotes. \
                       If several senses exist, pick the one that best fits the \
                        context and give \
-                      just that. Never write a sentence about the word.",
-                TranslationMode::Sentence => "Translate the entire target sentence naturally. Use the \
-                    surrounding dialogue to resolve speakers, omitted subjects, \
+                      just that. Never write a sentence about the word."
+                }
+                TranslationMode::Sentence => {
+                    "Translate the entire target \
+                    sentence naturally. Use the surrounding dialogue to \
+                    resolve speakers, omitted subjects, \
                     tone, and ambiguous words. Translate only the target. \
                     Preserve a fragment when the speaker trails off. Return \
-                    only the translation.",
+                    only the translation."
+                }
             }
             .into(),
             cache: false,

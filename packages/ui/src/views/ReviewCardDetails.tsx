@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
@@ -480,11 +481,13 @@ export default function ReviewCardDetails({
             "text-accent-ink disabled:opacity-50 sm:w-auto"
           }
         >
-          {enriching
-            ? "Generating AI details…"
-            : generationError
-              ? "Retry AI details"
-              : "Generate AI details"}
+          {enriching ? (
+            <LoadingLabel>Generating AI details…</LoadingLabel>
+          ) : generationError ? (
+            "Retry AI details"
+          ) : (
+            "Generate AI details"
+          )}
         </button>
       )}
       {enriching && (

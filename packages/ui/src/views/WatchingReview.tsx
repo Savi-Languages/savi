@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import PageHeader from "./PageHeader";
 import {
   createPlaybackAudio,
@@ -10,7 +11,7 @@ import ReviewTargetPicker from "./ReviewTargetPicker";
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import Icon from "./Icon";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { immersionLibrary } from "../lib/immersion";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { useAppLang } from "../lib/appLang";
@@ -19,7 +20,14 @@ import {
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
-import { librarySearchKey } from "../lib/librarySearch";
+import ReviewEpisodeShelf from "./ReviewEpisodeShelf";
+import {
+  legacyShelfPage,
+  reviewShelfUrl,
+  type ShelfEpisode,
+  type ShelfPage,
+  type ShelfQuery,
+} from "../lib/reviewEpisodeShelf";
 import {
   reviewAudio,
   watchReviewRequest,
@@ -31,10 +39,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
   const [now, setNow] = useState(Date.now);
-  const reviewRevision = useRef(0);
+  const [revision, refreshShelf] = useState(0);
+  const legacyItems = useRef<WatchReviewItem[] | null>(null);
+  const legacyLoad = useRef<Promise<void> | null>(null);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
-  const [allEpisodes, setAllEpisodes] = useState(false);
-  const [episodeSearch, setEpisodeSearch] = useState("");
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [decisions, setDecisions] = useState<
     Array<{
       id: string;
@@ -49,17 +58,20 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
   const [hoverEnabled, setHoverEnabled] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const ratingVersion = useRef(0);
   busyRef.current = busy;
-  const reviewLoadInFlight = useRef(false);
   const [dailyLimit, setDailyLimit] = useState(3);
   const [session, setSession] = useState<{
     show: string;
     title: string;
+    key: string;
+    next: string | null;
+    setNumber: number;
     ids: string[];
     lang: string;
   } | null>(null);
@@ -98,83 +110,77 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const playGeneration = useRef(0);
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
-  const load = async (background = false) => {
-    if (reviewLoadInFlight.current || (background && busyRef.current)) return;
-    reviewLoadInFlight.current = true;
-    const revision = reviewRevision.current;
-    if (!background) setLoading(true);
+  const pageLifetime = useRef(new AbortController());
+  const fetchPage = useCallback(
+    async (query: ShelfQuery, signal = pageLifetime.current.signal) => {
+      if (legacyLoad.current) await legacyLoad.current;
+      if (legacyItems.current)
+        return legacyShelfPage(legacyItems.current, query, Date.now());
+      const path = reviewShelfUrl(query);
+      let batch: ShelfPage;
+      do {
+        if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+        batch = await watchReviewRequest<ShelfPage>(
+          path,
+          "GET",
+          undefined,
+          signal,
+        );
+        if (batch.preparing)
+          await new Promise((resolve) => setTimeout(resolve, 350));
+      } while (batch.preparing);
+      return batch;
+    },
+    [],
+  );
+  function openLegacy() {
+    if (legacyLoad.current) return legacyLoad.current;
+    const signal = pageLifetime.current.signal;
+    legacyLoad.current = watchReviewRequest<{
+      items: WatchReviewItem[];
+      aiDecisions?: typeof decisions;
+    }>("", "GET", undefined, signal)
+      .then((loaded) => {
+        if (signal.aborted) return;
+        legacyItems.current = loaded.items;
+        setDecisions(loaded.aiDecisions ?? []);
+        // A search or filter may have changed during the first download.
+        refreshShelf((n) => n + 1);
+      })
+      .finally(() => {
+        legacyLoad.current = null;
+      });
+    return legacyLoad.current;
+  }
+  async function loadPreferences() {
+    setLoading(true);
     try {
-      const reviewPromise = watchReviewRequest<{
-        items: WatchReviewItem[];
-        savePausedHovers: boolean;
-        aiDecisions?: typeof decisions;
-      }>();
-      const [reviewResult, settingsResult] = await Promise.allSettled([
-        reviewPromise,
-        background ? Promise.resolve(null) : api.getSettings(),
-      ]);
-      if (reviewResult.status === "rejected") throw reviewResult.reason;
-      const r = reviewResult.value;
-      if (alive.current && revision === reviewRevision.current) {
-        setNow(Date.now());
-        setItems(r.items);
-        setDecisions(r.aiDecisions ?? []);
-        setHoverEnabled(r.savePausedHovers);
-        if (!background && settingsResult.status === "fulfilled") {
-          const settings = settingsResult.value;
-          if (settings && alive.current) {
-            setDailyLimit(
-              Number(settings.settings.saviDailyAdmissions?.value ?? 3),
-            );
-            setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
-            setRecordedHistoryComplete(
-              settings.settings.saviRecordedHistoryComplete?.value === true,
-            );
-          }
-        } else if (!background && settingsResult.status === "rejected") {
-          setError(
-            "Review preferences could not be refreshed. Your practice queue " +
-              "is still available.",
-          );
-          return;
-        }
-        setError("");
-      }
-    } catch (e) {
-      if (alive.current && !background) setError(String(e));
+      const { settings } = await api.getSettings();
+      if (!alive.current) return;
+      setDailyLimit(Number(settings.saviDailyAdmissions?.value ?? 3));
+      setAutoAdmit(settings.saviAutoAdmit?.value === true);
+      setRecordedHistoryComplete(
+        settings.saviRecordedHistoryComplete?.value === true,
+      );
+      setHoverEnabled(settings.saviSavePausedHovers?.value === true);
+    } catch {
+      if (alive.current) setError("Couldn’t refresh review preferences.");
     } finally {
-      reviewLoadInFlight.current = false;
-      if (alive.current && !background) setLoading(false);
+      if (alive.current) setLoading(false);
     }
-  };
+  }
   useEffect(() => {
     alive.current = true;
-    void load();
+    pageLifetime.current = new AbortController();
     return () => {
+      pageLifetime.current.abort();
       alive.current = false;
       requestGeneration.current++;
       disposePlaybackAudio(player.current);
       audioRevoke.current?.();
     };
   }, []);
-  useEffect(() => {
-    const refresh = () => {
-      setNow(Date.now());
-      if (document.visibilityState !== "hidden") void load(true);
-    };
-    const timer = window.setInterval(refresh, 15_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [lang]);
-  function refreshLibrary() {
+  const refreshLibrary = useCallback(() => {
     void immersionLibrary()
       .then(({ episodes, warnings }) => {
         if (alive.current) {
@@ -194,11 +200,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               "still available.",
           );
       });
-  }
+  }, []);
   useEffect(() => {
-    setSession(null);
-    refreshLibrary();
-  }, [lang]);
+    if (preferencesOpen) void loadPreferences();
+  }, [preferencesOpen]);
   // Keep explicit knowledge across episode sessions, including repeated
   // targets.
   const knownFocuses = new Set(
@@ -227,19 +232,73 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
-  function startEpisode(
-    show: string,
-    title: string,
-    episodeItems: WatchReviewItem[],
-  ) {
+  useEffect(() => {
+    if (!session || busy || legacyItems.current) return;
+    const controller = new AbortController();
+    let refreshing = false;
+    async function refresh() {
+      if (refreshing || !session || document.visibilityState !== "visible")
+        return;
+      refreshing = true;
+      const version = ratingVersion.current;
+      try {
+        // Other devices can grade or archive a card while this set is open.
+        // Refresh only IDs already in the set, including manually added words.
+        const refreshed: WatchReviewItem[] = [];
+        for (let i = 0; i < session.ids.length; i += 24) {
+          const batch = await fetchPage(
+            {
+              lang,
+              all: false,
+              show: session.show,
+              episode: session.key,
+              ids: session.ids.slice(i, i + 24),
+              limit: 24,
+            },
+            controller.signal,
+          );
+          refreshed.push(...batch.items);
+        }
+        if (!controller.signal.aborted && version === ratingVersion.current)
+          setItems(refreshed);
+      } catch {
+        // Keep the active practice card available across transient outages.
+      } finally {
+        refreshing = false;
+      }
+    }
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [session, busy, fetchPage, lang]);
+  function startEpisode(episode: ShelfEpisode, batch: ShelfPage) {
     setCompleted([]);
     setSessionReviewed(0);
     setSessionAgain(0);
     setSessionSkipped(0);
     setError("");
-    setSession({ show, title, lang, ids: episodeItems.map((i) => i.id) });
+    setNow(Date.now());
+    setItems(batch.items);
+    setSession({
+      show: episode.show,
+      title: episode.title,
+      key: episode.key,
+      next: batch.next,
+      setNumber: 1,
+      lang,
+      ids: batch.items.map((i) => i.id),
+    });
   }
   function addSelectedTargets(added: WatchReviewItem[]) {
+    if (legacyItems.current)
+      legacyItems.current = [
+        ...legacyItems.current.filter((i) => !added.some((a) => a.id === i.id)),
+        ...added,
+      ];
     setItems((old) => [
       ...old.filter((i) => !added.some((a) => a.id === i.id)),
       ...added,
@@ -277,7 +336,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setAudioState("idle");
     player.current?.pause();
     if (item && session !== null) {
-      practicePanel.current?.scrollIntoView({ block: "start" });
+      const list = practicePanel.current?.closest("main");
+      if (list) list.scrollTop = 0;
       reviewCard.current?.focus({ preventScroll: true });
     }
   }, [item?.id, session === null]);
@@ -390,7 +450,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     }
   }
   async function rate(rating: string) {
-    if (!item || busy) return;
+    if (!item || busyRef.current) return;
+    busyRef.current = true;
+    ratingVersion.current++;
     setBusy(true);
     setError("");
     try {
@@ -403,12 +465,16 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           rating,
           id: crypto.randomUUID(),
         };
-      reviewRevision.current++;
       const updated = await watchReviewRequest<WatchReviewItem>(
         `/${encodeURIComponent(item.id)}`,
         "PUT",
         { rating, actionId: pendingAction.current.id },
       );
+      if (!alive.current) return;
+      if (legacyItems.current)
+        legacyItems.current = legacyItems.current.map((i) =>
+          i.id === updated.id ? updated : i,
+        );
       pendingAction.current = null;
       setNow(Date.now());
       setItems((old) =>
@@ -438,6 +504,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     } catch (e) {
       setError(String(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -479,85 +546,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setBusy(false);
     }
   }
-  const groupedItems = useMemo(() => {
-    const shows = new Map<
-      string,
-      Map<string, { title: string; items: WatchReviewItem[] }>
-    >();
-    for (const candidate of savedItems) {
-      const show = candidate.show || "Other watching";
-      const episodeKey = candidate.episodeId || candidate.episodeTitle;
-      if (!shows.has(show)) shows.set(show, new Map());
-      const episodes = shows.get(show)!;
-      if (!episodes.has(episodeKey)) {
-        episodes.set(episodeKey, {
-          title: candidate.episodeTitle || "Saved moments",
-          items: [],
-        });
-      }
-      episodes.get(episodeKey)!.items.push(candidate);
-    }
-    for (const recorded of recordedEpisodes) {
-      if (recorded.lang !== lang) continue;
-      const show = recorded.show || "Other watching";
-      if (!shows.has(show)) shows.set(show, new Map());
-      const episodes = shows.get(show)!;
-      const exists = [...episodes.entries()].some(
-        ([id, episode]) =>
-          id === recorded.id ||
-          (recorded.captureId &&
-            id.replace(/[^a-zA-Z0-9._-]+/g, "_") === recorded.captureId) ||
-          episode.title === recorded.title,
-      );
-      if (!exists)
-        episodes.set(recorded.id, { title: recorded.title, items: [] });
-    }
-    return [...shows.entries()]
-      .map(([show, episodes]) => ({
-        show,
-        episodes: [...episodes.entries()]
-          .map(([id, episode]) => ({
-            id,
-            ...episode,
-            ready: episode.items.filter(ready),
-            nextDue: Math.min(
-              ...episode.items.filter((i) => !ready(i)).map((i) => i.dueAtMs),
-            ),
-            items: [...episode.items].sort(
-              (a, b) =>
-                a.lineStartMs - b.lineStartMs ||
-                a.createdAtMs - b.createdAtMs ||
-                a.id.localeCompare(b.id),
-            ),
-          }))
-          .sort((left, right) =>
-            left.title.localeCompare(right.title, undefined, {
-              numeric: true,
-              sensitivity: "base",
-            }),
-          ),
-      }))
-      .sort((left, right) =>
-        left.show.localeCompare(right.show, undefined, {
-          numeric: true,
-          sensitivity: "base",
-        }),
-      );
-  }, [items, lang, recordedEpisodes, now]);
-  const episodeCount = groupedItems.reduce((n, s) => n + s.episodes.length, 0);
-  const hasReady = filteredItems.length > 0;
-  const query = allEpisodes ? librarySearchKey(episodeSearch) : "";
-  const visibleShows = useMemo(() => {
-    if (allEpisodes && !query) return groupedItems;
-    return groupedItems.flatMap(({ show, episodes }) => {
-      const visible = episodes.filter((e) => {
-        if (allEpisodes)
-          return librarySearchKey(show + " " + e.title).includes(query);
-        return (hasReady ? e.ready : e.items).length > 0;
-      });
-      return visible.length ? [{ show, episodes: visible }] : [];
-    });
-  }, [groupedItems, allEpisodes, query, hasReady]);
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm " +
     "font-medium text-text transition-colors hover:border-accent " +
@@ -575,7 +563,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     >
       <PageHeader
         title={session ? session.title : "Review by episode"}
-        subtitle={session?.show}
+        subtitle={
+          session && !session.title.startsWith(session.show + " ")
+            ? session.show
+            : undefined
+        }
         backLabel={session ? "Back to episodes" : "Back to Review"}
         onBack={() => (session ? setSession(null) : onBack())}
         backDisabled={busy}
@@ -590,178 +582,24 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           }
         >
           <span>{error}</span>
-          <button className={secondaryButton} onClick={() => void load()}>
-            Try again
+          <button className={secondaryButton} onClick={() => setError("")}>
+            Dismiss
           </button>
         </div>
       )}
 
-      {!session ? (
-        <>
-          <section aria-label="Episodes" className="flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm text-muted">
-                {episodeCount} episode{episodeCount === 1 ? "" : "s"} ·{" "}
-                {filteredItems.length} item
-                {filteredItems.length === 1 ? "" : "s"}
-                {" ready"}
-              </p>
-              <button
-                className={secondaryButton}
-                disabled={busy || loading}
-                onClick={() => {
-                  void load();
-                  refreshLibrary();
-                }}
-              >
-                Sync now
-              </button>
-            </div>
-            {libraryWarning && (
-              <p className="text-sm text-muted">{libraryWarning}</p>
-            )}
-            {!loading && episodeCount > 0 && (
-              <div
-                className="episode-review-filter"
-                role="group"
-                aria-label="Episode list filter"
-              >
-                <button
-                  aria-pressed={!allEpisodes}
-                  onClick={() => setAllEpisodes(false)}
-                >
-                  {hasReady ? "Ready" : "Saved"}
-                </button>
-                <button
-                  aria-pressed={allEpisodes}
-                  onClick={() => setAllEpisodes(true)}
-                >
-                  All episodes
-                </button>
-              </div>
-            )}
-            {allEpisodes && episodeCount > 0 && (
-              <input
-                type="search"
-                aria-label="Find a show or episode"
-                placeholder="Find a show or episode"
-                className="min-h-12 w-full rounded-xl bg-surface px-4"
-                value={episodeSearch}
-                onChange={(e) => setEpisodeSearch(e.target.value)}
-              />
-            )}
-            {loading ? (
-              <p className="p-8 text-center text-muted">
-                Loading your episodes…
-              </p>
-            ) : groupedItems.length === 0 ? (
-              <div
-                className={
-                  "rounded-2xl border border-border bg-surface p-8 text-center"
-                }
-              >
-                <h2 className="text-xl font-semibold">No saved episodes yet</h2>
-                <p className="mt-2 text-muted">
-                  Saved words and subtitle moments from your watching will
-                  appear here by episode.
-                </p>
-              </div>
-            ) : visibleShows.length === 0 ? (
-              <p className="rounded-xl bg-surface p-4 text-sm text-muted">
-                {query
-                  ? "No matching episodes."
-                  : "Save a word or subtitle while watching to review it here."}
-              </p>
-            ) : (
-              visibleShows.map((show) => (
-                <div
-                  key={show.show}
-                  className={
-                    "overflow-hidden rounded-2xl border border-border " +
-                    "bg-surface"
-                  }
-                >
-                  <div
-                    className={
-                      "flex items-center justify-between gap-3 bg-surface-2 " +
-                      "px-5 py-4"
-                    }
-                  >
-                    <h2 className="font-semibold">{show.show}</h2>
-                    <span
-                      className={
-                        "shrink-0 whitespace-nowrap text-sm text-muted"
-                      }
-                    >
-                      {show.episodes.length}{" "}
-                      {show.episodes.length === 1 ? "episode" : "episodes"}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-border">
-                    {show.episodes.map((episode) => (
-                      <button
-                        key={episode.id}
-                        className={
-                          "flex min-h-20 w-full items-center justify-between " +
-                          "gap-4 px-5 py-4 text-left transition-colors " +
-                          "hover:bg-surface-2 disabled:cursor-default " +
-                          "disabled:opacity-60"
-                        }
-                        disabled={busy || episode.ready.length === 0}
-                        onClick={() =>
-                          startEpisode(
-                            show.show,
-                            episode.title,
-                            episode.items.filter(ready),
-                          )
-                        }
-                      >
-                        <span className="min-w-0">
-                          <span className="sr-only">Review {show.show}, </span>
-                          <span className="block font-medium">
-                            {episode.title}
-                          </span>
-                          <span className="mt-1 block text-sm text-muted">
-                            {episode.items.length === 0
-                              ? "No saved items"
-                              : episode.ready.length > 0
-                                ? `${episode.ready.length} ` +
-                                  (episode.ready.length === 1
-                                    ? "item ready" : "items ready")
-                                : `${episode.items.length} saved`}
-                          </span>
-                          {Number.isFinite(episode.nextDue) && (
-                            <span className="mt-1 block text-xs text-muted">
-                              Next review{" "}
-                              {new Date(episode.nextDue).toLocaleString(
-                                undefined,
-                                {
-                                  month: "short",
-                                  day: "numeric",
-                                  hour: "numeric",
-                                  minute: "2-digit",
-                                },
-                              )}
-                            </span>
-                          )}
-                        </span>
-                        {episode.ready.length > 0 && (
-                          <span
-                            aria-hidden="true"
-                            className="shrink-0 text-accent"
-                          >
-                            Start →
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
-          </section>
-        </>
-      ) : (
+      <ReviewEpisodeShelf
+        lang={lang}
+        active={!session}
+        revision={revision}
+        fetchPage={fetchPage}
+        openLegacy={openLegacy}
+        sync={async () => {
+          if (legacyItems.current) await openLegacy();
+        }}
+        start={startEpisode}
+      />
+      {session && (
         <section
           ref={practicePanel}
           className={
@@ -777,6 +615,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           >
             <span className="text-sm font-semibold">Episode session</span>
             <span role="status" className="text-sm text-muted">
+              {session.setNumber > 1 && item && `Set ${session.setNumber} · `}
               {item
                 ? `Item ${session.ids.length - remaining.length + 1} of ` +
                   `${session.ids.length}`
@@ -803,7 +642,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           </div>
           {loading ? (
             <div className="p-8 text-center text-muted">
-              Loading your next moment…
+              <LoadingLabel>Loading your next moment…</LoadingLabel>
             </div>
           ) : item ? (
             <article
@@ -832,21 +671,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                       ? "AI discovery"
                       : item.kind === "hover"
                         ? "Paused moment"
-                        : item.kind === "refresh"
-                          ? "Brush up"
-                          : "Pick up"}
+                        : item.kind === "bookmark"
+                          ? "Saved line"
+                          : item.kind === "refresh"
+                            ? "Brush up"
+                            : "Pick up"}
                   </span>
-                  <span className="text-muted">
-                    {item.show || "Your watching"}
-                  </span>
-                  {item.episodeTitle && (
-                    <>
-                      <span aria-hidden="true" className="text-muted">
-                        ·
-                      </span>
-                      <span className="text-muted">{item.episodeTitle}</span>
-                    </>
-                  )}
                 </div>
                 <button
                   className={secondaryButton}
@@ -863,6 +693,19 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     ? "What did you hear?"
                     : item.focus || "What does this line mean?"}
                 </h2>
+                {!revealed &&
+                  item.learningKind !== "listening" &&
+                  item.lineText !== item.focus && (
+                    <p
+                      lang={item.lang}
+                      className={
+                        "whitespace-pre-line break-words " +
+                        "text-xl leading-relaxed"
+                      }
+                    >
+                      {item.lineText}
+                    </p>
+                  )}
               </div>
 
               {hasReviewTiming(item) && (
@@ -875,7 +718,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     title="Press S to replay this card’s audio"
                   >
                     {audioState === "loading" ? (
-                      "Loading audio…"
+                      <LoadingLabel>Loading audio…</LoadingLabel>
                     ) : audioState === "playing" ? (
                       "Pause audio"
                     ) : (
@@ -930,9 +773,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 <div
                   className={"flex flex-col gap-3 border-t border-border pt-4"}
                 >
-                  <p className="text-sm text-muted">
-                    Say the meaning to yourself before checking the answer.
-                  </p>
                   <button
                     className={`${secondaryButton} w-full py-3.5 text-base`}
                     disabled={busy}
@@ -954,7 +794,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     <p className="mt-3 leading-relaxed text-muted">
                       {item.meaning ||
                         translation ||
-                        (busy ? "Translating…" : "")}
+                        (busy ? <LoadingLabel>Translating…</LoadingLabel> : "")}
                     </p>
                     {!item.meaning && translation && (
                       <p className="mt-3 text-xs text-muted">
@@ -1124,15 +964,58 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               >
                 <Icon name="check" size={24} />
               </div>
-              <h2 className="text-xl font-semibold">Episode complete</h2>
+              <h2 className="text-xl font-semibold">
+                {session.next ? "Set complete" : "Episode complete"}
+              </h2>
               <p className="max-w-md text-muted">
                 {sessionReviewed} reviewed · {sessionSkipped} skipped
                 {sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
               </p>
-              <p className="max-w-md text-sm text-muted">
-                You’ve reached the end of this episode’s saved items. Any
-                ratings you gave are saved; skipped items remain available.
-              </p>
+              {session.next && (
+                <button
+                  className={primaryButton}
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      const batch = await fetchPage({
+                        lang,
+                        all: false,
+                        show: session.show,
+                        episode: session.key,
+                        after: session.next!,
+                        limit: 24,
+                      });
+                      if (!alive.current) return;
+                      setNow(Date.now());
+                      setItems(batch.items);
+                      setCompleted([]);
+                      setSession((old) =>
+                        old
+                          ? {
+                              ...old,
+                              next: batch.next,
+                              setNumber: old.setNumber + 1,
+                              ids: batch.items.map((i) => i.id),
+                            }
+                          : null,
+                      );
+                    } catch {
+                      if (alive.current)
+                        setError("Couldn’t load the next set.");
+                    } finally {
+                      if (alive.current) setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? (
+                    <LoadingLabel>Opening…</LoadingLabel>
+                  ) : (
+                    "Continue episode"
+                  )}
+                </button>
+              )}
               <button
                 className={primaryButton}
                 onClick={() => setSession(null)}
@@ -1145,7 +1028,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       )}
 
       {!session && (
-        <details className="rounded-2xl border border-border bg-surface">
+        <details
+          className="rounded-2xl border border-border bg-surface"
+          onToggle={(event) => {
+            if (event.target === event.currentTarget)
+              setPreferencesOpen(event.currentTarget.open);
+          }}
+        >
           <summary
             className={
               "flex cursor-pointer list-none items-center justify-between " +
@@ -1163,13 +1052,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </span>
           </summary>
           <div className="flex flex-col gap-6 border-t border-border p-5">
-            {lang === "ja" && (
+            {lang === "ja" && preferencesOpen && (
               <EpisodeDiscoveryPanel
                 episodes={recordedEpisodes}
                 items={items}
-                onAdded={() => void load(true)}
+                onAdded={() => refreshShelf((n) => n + 1)}
+                loadRecordings={refreshLibrary}
               />
             )}
+            {libraryWarning && <p role="status">{libraryWarning}</p>}
             <label
               className={
                 "flex flex-col gap-2 sm:flex-row sm:items-center " +
@@ -1328,7 +1219,27 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 Refresh Anki evidence
               </button>
             </div>
-            <details className="rounded-xl border border-border p-4">
+            <details
+              className="rounded-xl border border-border p-4"
+              onToggle={(event) => {
+                if (
+                  event.target === event.currentTarget &&
+                  event.currentTarget.open &&
+                  !legacyItems.current
+                ) {
+                  void watchReviewRequest<{ aiDecisions: typeof decisions }>(
+                    "/activity",
+                  )
+                    .then((value) => {
+                      if (alive.current) setDecisions(value.aiDecisions);
+                    })
+                    .catch(() => {
+                      if (alive.current)
+                        setError("Couldn’t load recent AI activity.");
+                    });
+                }
+              }}
+            >
               <summary className="cursor-pointer text-sm font-medium">
                 AI activity ·{" "}
                 {

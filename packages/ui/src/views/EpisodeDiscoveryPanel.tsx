@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
 import {
@@ -17,10 +18,12 @@ export default function EpisodeDiscoveryPanel({
   episodes,
   items,
   onAdded,
+  loadRecordings,
 }: {
   episodes: LibraryEpisode[];
   items: WatchReviewItem[];
   onAdded: () => void;
+  loadRecordings?: () => void;
 }) {
   const [status, setStatus] = useState<DiscoveryStatus | null>(null);
   const [selected, setSelected] = useState("");
@@ -31,6 +34,9 @@ export default function EpisodeDiscoveryPanel({
   const alive = useRef(true);
   const running = useRef(false);
   const attempted = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (status?.enabled) loadRecordings?.();
+  }, [status?.enabled, loadRecordings]);
   const choices = episodes
     .filter((e) => e.lang === "ja")
     .slice()
@@ -103,7 +109,11 @@ export default function EpisodeDiscoveryPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-semibold">Words you may have missed</h2>
         <span className="text-sm text-muted">
-          {status ? `${status.used} / 10 today` : "Checking allowance…"}
+          {status ? (
+            `${status.used} / 10 today`
+          ) : (
+            <LoadingLabel>Checking allowance…</LoadingLabel>
+          )}
         </span>
       </div>
       <p className="mt-2 text-sm text-muted">

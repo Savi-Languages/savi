@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import "./showShelf.css";
 import { useState } from "react";
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
@@ -46,7 +47,9 @@ export default function RelistenPage({ onOpenShow, search }: Props) {
       {error ? (
         <Empty>Couldn't reach the library — {error}</Empty>
       ) : loading ? (
-        <Empty>Loading…</Empty>
+        <Empty>
+          <LoadingLabel>Loading…</LoadingLabel>
+        </Empty>
       ) : shows.length === 0 ? (
         <Empty>
           {needsDesktopForRelisten(unwired, audioSync.enabled)

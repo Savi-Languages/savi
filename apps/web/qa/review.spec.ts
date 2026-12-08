@@ -397,7 +397,7 @@ test(
     );
     const episode = page.getByRole("button", { name: /Review Antihero/ });
     await expect(episode).toHaveCount(0);
-    await activate(page.getByRole("button", { name: "All episodes" }), info);
+    await activate(page.getByRole("button", { name: "All saved" }), info);
     await expect(episode).toBeDisabled();
     await expect(episode).toContainText("Next review");
     await checkLayout(page, info, "waiting-until-due");

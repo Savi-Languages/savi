@@ -440,8 +440,16 @@ export class ApiClient {
 
   // ── Typed endpoints ────────────────────────────────────────────────────
 
-  getEpisodes(): Promise<EpisodesResponse> {
-    return this.getJson<EpisodesResponse>("/v2/episodes");
+  getEpisodes(selection?: {
+    id?: string;
+    captureId?: string;
+  }): Promise<EpisodesResponse> {
+    const params = new URLSearchParams();
+    if (selection?.id) params.set("id", selection.id);
+    if (selection?.captureId) params.set("captureId", selection.captureId);
+    return this.getJson<EpisodesResponse>(
+      "/v2/episodes" + (params.size ? "?" + params : ""),
+    );
   }
 
   getSidecar(episodeId: string): Promise<Sidecar> {

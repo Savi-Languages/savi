@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import "./simulationSetup.css";
 // The add-simulation flow (SV-30), rendered inline atop the watchlist (no
 // modals): search a show → pick the season → set the rates → run. The run is
@@ -583,7 +584,11 @@ function SearchStep({
             "text-accent-ink disabled:opacity-50"
           }
         >
-          {state === "busy" ? "Searching…" : "Search"}
+          {state === "busy" ? (
+            <LoadingLabel>Searching…</LoadingLabel>
+          ) : (
+            "Search"
+          )}
         </button>
       </form>
 
@@ -706,7 +711,7 @@ function SetupStep(props: {
       )}
       {setup === null && props.setupError === null && (
         <p className="text-sm text-muted">
-          Loading {isTv ? "season" : "film"}…
+          <LoadingLabel>Loading {isTv ? "season" : "film"}…</LoadingLabel>
         </p>
       )}
 

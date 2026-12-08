@@ -1,3 +1,4 @@
+import { recordingSources } from "./recordingSources";
 import { withRequestTimeout } from "./requestTimeout";
 import { ApiError } from "./api";
 import { daemonApi, drive } from "./instances";
@@ -120,7 +121,6 @@ async function audioRevision(ep: LibraryEpisode): Promise<string | null> {
 /** A local entry can outlive its deliverables after a verified Drive upload. */
 async function chooseAudioSource(
   ep: LibraryEpisode,
-  expected?: ReadingRecord["document"]["source"],
 ): Promise<{ episode: LibraryEpisode; revision: string | null }> {
   const candidates = [ep];
   if (ep.source === "daemon" && ep.drive && getAudioSync().enabled)
@@ -130,13 +130,7 @@ async function chooseAudioSource(
     try {
       const revision = await audioRevision(candidate);
       if (candidate === ep) firstRevision = revision;
-      if (!revision || (expected && revision !== expected.audioMd5)) continue;
-      if (
-        expected &&
-        (await episodeSidecarDigest(await resolveSidecar(candidate))) !==
-          expected.sidecarHash
-      )
-        continue;
+      if (!revision) continue;
       return { episode: candidate, revision };
     } catch {
       /* A missing local deliverable may still have a verified Drive twin. */
@@ -274,45 +268,49 @@ export async function resolveEpisodeReadingAudio(
     const url = URL.createObjectURL(cached);
     return { url, revoke: () => URL.revokeObjectURL(url) };
   }
-  const { episodes } = await loadReadingCatalog(repository);
-  let ep = episodes.find(
-    (e) =>
-      readingEpisodeKey(e) === source.episodeKey ||
-      ((!e.lang || e.lang === record.document.lang) &&
-        (source.captureId
-          ? e.captureId === source.captureId
-          : e.id === source.episodeId)),
-  );
-  if (!ep)
-    throw Error(
-      "Original audio is unavailable on this device. Your text is still saved.",
-    );
-  const chosen = await chooseAudioSource(ep, source);
-  ep = chosen.episode;
-  const before = chosen.revision;
-  check(repository);
-  if (!source.audioMd5 || before !== source.audioMd5)
-    throw Error(
-      "Original audio changed or could not be verified. Reopen this episode " +
-        "from your shows to refresh it.",
-    );
-  const sidecar = await resolveSidecar(ep);
-  if ((await episodeSidecarDigest(sidecar)) !== source.sidecarHash)
-    throw Error(
-      "Episode timing changed. Reopen this episode from your shows to " +
-        "refresh it.",
-    );
-  const audio = await resolveAudioUrl(ep);
-  try {
-    check(repository);
-    if ((await audioRevision(ep)) !== before)
-      throw Error("Episode audio changed while opening. Try again.");
-    check(repository);
-    return audio;
-  } catch (e) {
-    audio.revoke?.();
-    throw e;
+  if (!source.audioMd5) throw Error("This edition has no verified recording.");
+  let unavailable: Error | undefined;
+  for await (const ep of recordingSources(
+    source.episodeId,
+    source.captureId,
+    record.document.lang,
+  )) {
+    try {
+      check(repository);
+      if ((await audioRevision(ep)) !== source.audioMd5)
+        throw Error(
+          "Original audio changed or could not be verified. Reopen this " +
+            "episode from your shows to refresh it.",
+        );
+      const sidecar = await resolveSidecar(ep);
+      check(repository);
+      if ((await episodeSidecarDigest(sidecar)) !== source.sidecarHash)
+        throw Error(
+          "Episode timing changed. Reopen this episode from your shows to " +
+            "refresh it.",
+        );
+      const audio = await resolveAudioUrl(ep);
+      try {
+        check(repository);
+        if ((await audioRevision(ep)) !== source.audioMd5)
+          throw Error("Episode audio changed while opening. Try again.");
+        check(repository);
+        return audio;
+      } catch (error) {
+        audio.revoke?.();
+        throw error;
+      }
+    } catch (error) {
+      check(repository);
+      if (error instanceof Error) unavailable = error;
+    }
   }
+  throw (
+    unavailable ??
+    Error(
+      "Original audio is unavailable on this device. Your text is still saved.",
+    )
+  );
 }
 export async function episodeReadingAudioBlob(
   repository: ReadingRepository,

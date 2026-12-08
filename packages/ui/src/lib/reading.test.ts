@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseReadingImport,
   activeReadingIndex,
+  mostRecentReadingIndex,
   validateReadingDocument,
 } from "./reading";
 
@@ -163,6 +164,11 @@ it(
     expect(activeReadingIndex(spans, 150)).toBe(1);
     expect(activeReadingIndex(spans, 350)).toBe(3);
     expect(activeReadingIndex(spans, 250)).toBe(-1);
+    expect(
+      [0, 100, 200, 250, 300, 400, 260, 90].map((t) =>
+        mostRecentReadingIndex(spans, t),
+      ),
+    ).toEqual([-1, 1, 1, 1, 3, 3, 1, -1]);
   },
 );
 it("rejects coerced times and malformed word arrays", () => {

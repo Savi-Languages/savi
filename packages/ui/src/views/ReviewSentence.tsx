@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";
 
@@ -193,7 +194,9 @@ export default function ReviewSentence({
             {error ? (
               <p>{error}</p>
             ) : entries === null ? (
-              <p className="text-muted">Looking up…</p>
+              <p className="text-muted">
+                <LoadingLabel>Looking up…</LoadingLabel>
+              </p>
             ) : entries.length === 0 ? (
               <p className="text-muted">
                 No dictionary entry found for this word.

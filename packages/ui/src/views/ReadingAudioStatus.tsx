@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import type { ReadingSummary } from "../lib/reading";
 
 export type LocalReadingAudio = ReadonlySet<string> | "checking" | "error";
@@ -46,7 +47,7 @@ export default function ReadingAudioStatus({
           : "")
       }
     >
-      {label}
+      {state === "checking" ? <LoadingLabel>{label}</LoadingLabel> : label}
     </span>
   );
 }

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { episodeStudyFault, studyEpisode } from "../lib/episodeStudy";
 import {
@@ -15,10 +16,9 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
 import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
-import { useFakeProgress } from "../lib/fakeProgress";
-import { FakeProgressBar } from "./FakeProgressBar";
+import { transcriptReport } from "../lib/transcriptReport";
 import { daemonApi as api, drainSoon, queue } from "../lib/instances";
-import type { SynthesisEntry, SynthesisReport } from "../lib/types";
+import type { Sidecar, SynthesisEntry, SynthesisReport } from "../lib/types";
 import Icon from "./Icon";
 
 interface Props {
@@ -41,21 +41,40 @@ export default function SynthesisView({ episode, onBack }: Props) {
   const [recap, setRecap] = useState<RecapState | null>(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState<string | null>(null);
-  const recapProgress = useFakeProgress(recapBusy, 12000);
+  const [transcript, setTranscript] = useState<ReturnType<
+    typeof transcriptReport
+  > | null>(null);
 
   const loadGeneration = useRef(0);
   const load = useCallback(() => {
     const generation = ++loadGeneration.current;
     setError(null);
     setReport(null);
-    studyEpisode(episode)
-      .then((r) => {
-        if (generation === loadGeneration.current) setReport(r.synthesis);
-      })
-      .catch((e: unknown) => {
-        if (generation === loadGeneration.current)
-          setError(episodeStudyFault(e, "ui.synthesisView"));
-      });
+    setTranscript(null);
+    void (async () => {
+      let sidecar: Sidecar | undefined;
+      try {
+        if (episode.source === "drive") sidecar = await resolveSidecar(episode);
+        if (generation !== loadGeneration.current) return;
+        const result = await studyEpisode(episode, sidecar);
+        if (generation === loadGeneration.current) setReport(result.synthesis);
+      } catch (error) {
+        if (generation !== loadGeneration.current) return;
+        const fault = episodeStudyFault(error, "ui.synthesisView");
+        if (fault.code !== "episode_study_unavailable" || !sidecar) {
+          setError(fault);
+          return;
+        }
+        // Transcript totals are local. A slow word-box request must not
+        // block the report or a previously saved recap.
+        setTranscript(transcriptReport(sidecar));
+        const knowledge = await cloudApi
+          .wordsReport(episode.lang ?? sidecar.lang)
+          .catch(() => undefined);
+        if (knowledge && generation === loadGeneration.current)
+          setTranscript(transcriptReport(sidecar, knowledge));
+      }
+    })();
   }, [episode]);
 
   useEffect(() => {
@@ -103,10 +122,8 @@ export default function SynthesisView({ episode, onBack }: Props) {
           throw Error(
             "Open this recording in the native Savi app to build a recap.",
           );
-        const [analysis, sidecar] = await Promise.all([
-          studyEpisode(episode),
-          resolveSidecar(episode),
-        ]);
+        const sidecar = await resolveSidecar(episode);
+        const analysis = await studyEpisode(episode, sidecar);
         const knowledge = await cloudApi.wordsReport(analysis.synthesis.lang);
         const plan = recapPlan(analysis.synthesis, knowledge, sidecar);
         wordCount = plan.words.length;
@@ -175,10 +192,42 @@ export default function SynthesisView({ episode, onBack }: Props) {
             </button>
           </section>
         )}
-        {!error && !report && (
+        {!error && !report && !transcript && (
           <p className="study-report-state" role="status">
-            Analyzing vocabulary…
+            <LoadingLabel>Analyzing vocabulary…</LoadingLabel>
           </p>
+        )}
+        {transcript && (
+          <section
+            className="transcript-report"
+            aria-label="Transcript study report"
+          >
+            <h2 className="syn-h">Transcript</h2>
+            <dl>
+              <div>
+                <dt>Time with subtitles</dt>
+                <dd>{formatDuration(transcript.captionedMs)}</dd>
+              </div>
+              <div>
+                <dt>Lines with text</dt>
+                <dd>{transcript.lines}</dd>
+              </div>
+            </dl>
+            {transcript.words.length > 0 && (
+              <>
+                <h2 className="syn-h">From your word box</h2>
+                <ul className="syn-list">
+                  {transcript.words.slice(0, 12).map((word) => (
+                    <li key={word.term}>
+                      <strong>{word.term}</strong>
+                      <span className="syn-pos"> ×{word.count}</span>
+                      <p lang={episode.lang ?? undefined}>{word.example}</p>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
         )}
         {report && coverage !== null && (
           <p className="coverage">
@@ -210,7 +259,6 @@ export default function SynthesisView({ episode, onBack }: Props) {
               {recapNotice !== null && (
                 <p className="recap-notice">{recapNotice}</p>
               )}
-              {recapBusy && <FakeProgressBar value={recapProgress} />}
               {report &&
                 (recap === null ? (
                   <button
@@ -219,7 +267,11 @@ export default function SynthesisView({ episode, onBack }: Props) {
                     disabled={recapBusy}
                     aria-busy={recapBusy}
                   >
-                    {recapBusy ? "Building…" : "Build recap"}
+                    {recapBusy ? (
+                      <LoadingLabel>Building…</LoadingLabel>
+                    ) : (
+                      "Build recap"
+                    )}
                   </button>
                 ) : (
                   <button
@@ -228,7 +280,11 @@ export default function SynthesisView({ episode, onBack }: Props) {
                     disabled={recapBusy}
                     aria-busy={recapBusy}
                   >
-                    {recapBusy ? "Rebuilding…" : "Rebuild"}
+                    {recapBusy ? (
+                      <LoadingLabel>Rebuilding…</LoadingLabel>
+                    ) : (
+                      "Rebuild"
+                    )}
                   </button>
                 ))}
             </div>

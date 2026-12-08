@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 // The browsable word list (SV-22) — a drill-down of the Words charts.
 //
 // Deliberately NOT the pre-renovation word page, which rendered every lemma the
@@ -226,7 +227,9 @@ export default function WordList() {
           </button>
         </Note>
       ) : loading ? (
-        <Note>Loading…</Note>
+        <Note>
+          <LoadingLabel>Loading…</LoadingLabel>
+        </Note>
       ) : rows.length === 0 ? (
         <Note>
           {debounced
@@ -260,7 +263,13 @@ export default function WordList() {
             onClick={loadMore}
             disabled={appending}
           >
-            {appending ? "Loading more…" : appendFailed ? "Retry" : "Load more"}
+            {appending ? (
+              <LoadingLabel>Loading more…</LoadingLabel>
+            ) : appendFailed ? (
+              "Retry"
+            ) : (
+              "Load more"
+            )}
           </button>
         </div>
       )}

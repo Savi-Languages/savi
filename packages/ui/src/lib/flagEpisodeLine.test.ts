@@ -1,11 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { flagEpisodeLine } from "./flagEpisodeLine";
+import { ApiError } from "./api";
+import { saveReadingTarget } from "./readingStudy";
 import { queue } from "./instances";
 import { studyEpisode } from "./episodeStudy";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 const auth = vi.hoisted(() => ({ token: "dev:alice" }));
 vi.mock("./instances", () => ({ api: auth, queue: { enqueue: vi.fn() } }));
+vi.mock("./readingStudy", async (original) => ({
+  ...(await original<typeof import("./readingStudy")>()),
+  saveReadingTarget: vi.fn(),
+}));
 vi.mock("./episodeStudy", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./episodeStudy")>()),
   studyEpisode: vi.fn(),
@@ -82,7 +88,54 @@ it(
         302,
         { owner: "alice", lemmas: [] },
       ),
-    ).rejects.toThrow("No words");
+    ).rejects.toThrow("no text");
     expect(queue.enqueue).not.toHaveBeenCalled();
+  },
+);
+
+it(
+  "saves a playable bookmark with the original " +
+    "timestamp when episode " +
+    "analysis is unavailable",
+  async () => {
+    const line = {
+      index: 302,
+      text: "手配します",
+      sourceStartMs: 19000,
+      startMs: 1200,
+      endMs: 2700,
+    };
+    const transcript = {
+      lang: "ja",
+      lines: [{ ...line, index: 300, text: "それなら" }, line],
+    } as Sidecar;
+    vi.mocked(studyEpisode).mockRejectedValue(
+      new ApiError(404, "", "/v2/study/episode"),
+    );
+    const episode = {
+      id: "Violet/E07",
+      title: "Episode 7",
+      lang: "ja",
+      source: "drive",
+    } as LibraryEpisode;
+    await flagEpisodeLine(episode, transcript, 302);
+    expect(saveReadingTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        episodeId: episode.id,
+        lineText: line.text,
+        focus: "",
+        textTiming: "timed",
+        lineStartMs: 19000,
+        lineEndMs: 20500,
+        context: ["それなら"],
+        kind: "bookmark",
+      }),
+      false,
+    );
+    expect(queue.enqueue).not.toHaveBeenCalled();
+    vi.mocked(saveReadingTarget).mockRejectedValueOnce(Error("Offline"));
+    await expect(
+      flagEpisodeLine(episode, transcript, 302, undefined, true),
+    ).rejects.toThrow("Offline");
   },
 );

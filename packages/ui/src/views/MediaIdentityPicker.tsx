@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useState } from "react";
 import { api } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
@@ -172,7 +173,7 @@ export default function MediaIdentityPicker({
       )}
       {busy && (
         <p role="status" className="text-sm text-muted">
-          Looking up metadata…
+          <LoadingLabel>Looking up metadata…</LoadingLabel>
         </p>
       )}
       <ul className="flex max-h-52 flex-col gap-1 overflow-y-auto">

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import { toSaviError } from "../lib/saviError";
 import type { NetflixShowGroup } from "../lib/netflixPreview";
@@ -90,7 +91,11 @@ export default function NetflixAiReview({
         disabled={busy || loading}
         onClick={() => void suggest()}
       >
-        {loading ? "Working…" : "Suggest matches with AI"}
+        {loading ? (
+          <LoadingLabel>Working…</LoadingLabel>
+        ) : (
+          "Suggest matches with AI"
+        )}
       </button>
       {error && <FaultNotice fault={error} />}
       {result && (

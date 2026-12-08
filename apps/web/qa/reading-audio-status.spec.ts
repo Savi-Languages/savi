@@ -5,6 +5,7 @@ test(
     "and text-only books",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
+    await page.getByRole("button", { name: "Book details" }).click();
     await expect(
       page.getByRole("button", { name: /雨上がりの散歩/ }),
     ).toContainText("Audio on this device", { timeout: 2000 });

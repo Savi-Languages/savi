@@ -12,13 +12,33 @@ export interface RangeWord {
   selected: string;
   reading?: string;
   meaning?: string;
+  senses?: string[];
+  uncertainBoundary?: boolean;
+}
+
+type PrefixLookup = (text: string) => Promise<DictResponse | null>;
+
+async function compoundParts(text: string, longest: PrefixLookup) {
+  let rest = text;
+  const parts: DictResponse[] = [];
+  while (rest && parts.length < 8) {
+    const match = await longest(rest).catch(() => null);
+    if (!match?.term || !match.entries.length || !rest.startsWith(match.term))
+      return [];
+    parts.push(match);
+    rest = rest.slice(match.term.length);
+  }
+  return rest ? [] : parts;
 }
 
 export async function rangeWords(
   tokens: ReadingToken[],
   selected: ReadingToken,
   lookup: (term: string) => Promise<DictResponse | undefined>,
+  lang = "ja",
+  longest?: PrefixLookup,
 ): Promise<RangeWord[]> {
+  const japanese = matchesLanguage(lang, "ja");
   const start = selected.textOffset;
   if (start === undefined || start < 0) return [];
   const end = start + selected.text.length;
@@ -34,19 +54,20 @@ export async function rangeWords(
     }),
   );
   const copula = /^の(でしょう|でした|です)$/u;
-  const lexical = text
-    .split(/(の(?:でしょう|でした|です))/u)
-    .flatMap((chunk) => {
-      const ending = copula.exec(chunk)?.[1];
-      // The explanatory の precedes the polite copula. Some Japanese ICU
-      // versions tokenize のでしょう as ので + しょう.
-      return ending
-        ? [
-            { text: "の", lemma: "の" },
-            { text: ending, lemma: ending },
-          ]
-        : segmentReadingText(chunk);
-    });
+  const lexical = japanese
+    ? text.split(/(の(?:でしょう|でした|です))/u).flatMap((chunk) => {
+        const ending = copula.exec(chunk)?.[1];
+        // The explanatory の precedes the polite copula. Some Japanese ICU
+        // versions tokenize のでしょう as ので + しょう.
+        return ending
+          ? [
+              { text: "の", lemma: "の" },
+              { text: ending, lemma: ending },
+            ]
+          : segmentReadingText(chunk);
+      })
+    : segmentReadingText(text, lang);
+  const verifiedCompounds = new Set<string>();
   const entries = new Map<string, DictResponse | undefined>();
   async function dictionary(term: string) {
     if (!entries.has(term))
@@ -56,7 +77,7 @@ export async function rangeWords(
   // Older Android ICU can split the kana ending off a verb, e.g. 言 + う.
   // Join only a form that the dictionary actually recognizes at this range.
   let pos = 0;
-  for (let i = 0; i < lexical.length - 1 && pos < end; i++) {
+  for (let i = 0; japanese && i < lexical.length - 1 && pos < end; i++) {
     const word = lexical[i].text;
     const suffix = lexical[i + 1].text;
     const combined = word + suffix;
@@ -70,6 +91,29 @@ export async function rangeWords(
     }
     pos += lexical[i].text.length;
   }
+  if (japanese && longest) {
+    // Some Android segmenters return a string of adjacent nouns as one word.
+    // Accept smaller boundaries only when the dictionary covers the entire run.
+    let offset = 0;
+    for (let i = 0; i < lexical.length && offset < end; i++) {
+      const word = lexical[i].text;
+      offset += word.length;
+      if (offset <= start || !/^\p{Script=Han}{3,32}$/u.test(word)) continue;
+      const parts = await compoundParts(word, longest);
+      for (const part of parts) {
+        entries.set(part.term, part);
+        verifiedCompounds.add(part.term);
+      }
+      if (parts.length > 1) {
+        lexical.splice(
+          i,
+          1,
+          ...parts.map(({ term }) => ({ text: term, lemma: term })),
+        );
+        i += parts.length - 1;
+      }
+    }
+  }
   let offset = 0;
   const covered = lexical.flatMap((lexeme) => {
     const at = offset;
@@ -82,20 +126,51 @@ export async function rangeWords(
       : [];
   });
   return Promise.all(
-    covered.slice(0, 4).map(async ({ token, piece }) => {
+    (covered.length <= 4
+      ? covered
+      : [...covered.slice(0, 3), covered[covered.length - 1]]
+    ).map(async ({ token, piece }) => {
+      // An ICU run of adjacent kanji may contain several complete words.
+      // Without dictionary segmentation, its edges cannot prove a fragment.
+      const uncertainBoundary =
+        japanese &&
+        piece !== token.text &&
+        /^\p{Script=Han}{3,}$/u.test(token.text) &&
+        !verifiedCompounds.has(token.text);
+      const surface = uncertainBoundary ? piece : token.text;
       const kana = /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(
-        token.text,
+        surface,
       );
-      const entry = !kana
-        ? await dictionary(token.lemma ?? token.text)
-        : undefined;
+      const entry =
+        japanese && !kana
+          ? await dictionary(
+              uncertainBoundary ? piece : (token.lemma ?? surface),
+            )
+          : undefined;
       const reading =
-        token.reading ?? entry?.readings[0] ?? (kana ? token.text : "");
+        (!uncertainBoundary && token.reading) ||
+        entry?.readings[0] ||
+        (kana ? surface : "");
+      const senses = [
+        ...new Set(
+          entry?.senses
+            .map((s) =>
+              s.glosses.filter(Boolean).slice(0, 2).join(", ").slice(0, 120),
+            )
+            .filter(Boolean),
+        ),
+      ].slice(0, 6);
       return {
-        word: token.text,
+        word: surface,
+        ...(uncertainBoundary ? { uncertainBoundary: true } : {}),
         selected: piece,
-        reading: reading ? hiraganaReading(reading) : undefined,
-        meaning: entry?.senses[0]?.glosses.slice(0, 2).join(", "),
+        reading: reading
+          ? japanese
+            ? hiraganaReading(reading)
+            : reading
+          : undefined,
+        meaning: senses.length === 1 ? senses[0] : undefined,
+        ...(senses.length > 1 ? { senses } : {}),
       };
     }),
   );

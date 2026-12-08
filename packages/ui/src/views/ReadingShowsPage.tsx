@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
@@ -170,7 +171,11 @@ export default function ReadingShowsPage({
           {w}
         </p>
       ))}
-      {!catalog && !error && <p role="status">Loading your shows…</p>}
+      {!catalog && !error && (
+        <p role="status">
+          <LoadingLabel>Loading your shows…</LoadingLabel>
+        </p>
+      )}
       {!inShow ? (
         <ShowShelf
           shows={shows}
@@ -224,7 +229,9 @@ export default function ReadingShowsPage({
                   </span>
                   <span className="reading-episode-action">
                     {busy === key ? (
-                      <span role="status">Opening…</span>
+                      <span role="status">
+                        <LoadingLabel>Opening…</LoadingLabel>
+                      </span>
                     ) : (
                       <span aria-hidden="true">›</span>
                     )}

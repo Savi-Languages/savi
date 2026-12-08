@@ -29,6 +29,22 @@ describe("watching review", () => {
     },
   );
   it(
+    "uses the bookmarked text when two " + "subtitle lines share a timestamp",
+    () => {
+      const sidecar = {
+        lines: [
+          { text: "甲", sourceStartMs: 500, startMs: 100, endMs: 250 },
+          { text: "乙", sourceStartMs: 500, startMs: 250, endMs: 500 },
+        ],
+      } as Sidecar;
+      expect(locateReviewAudio(sidecar, 500, "乙")).toEqual({
+        startMs: 250,
+        endMs: 500,
+      });
+      expect(locateReviewAudio(sidecar, 500, "丙")).toBeNull();
+    },
+  );
+  it(
     "keeps later, " + "dismissed and other-language items out of today's queue",
     () => {
       const base = {

@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
@@ -33,12 +34,21 @@ function shelfProgress(book: ReadingSummary) {
 }
 export function useReadingLibraryState(active: boolean) {
   const [filter, setFilter] = useState("all");
+  const [details, setDetails] = useState(false);
   const [query, setQuery] = useState("");
   const returnTarget = useRef<string | null>(null);
   useEffect(() => {
     if (!active) returnTarget.current = null;
   }, [active]);
-  return { filter, setFilter, query, setQuery, returnTarget };
+  return {
+    filter,
+    setFilter,
+    query,
+    setQuery,
+    returnTarget,
+    details,
+    setDetails,
+  };
 }
 export default function ReadingPage({
   filter,
@@ -46,6 +56,8 @@ export default function ReadingPage({
   query,
   setQuery,
   returnTarget,
+  details,
+  setDetails,
 }: ReturnType<typeof useReadingLibraryState>) {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
@@ -59,6 +71,7 @@ export default function ReadingPage({
   const initialLoad = useRef(true);
   const [localAudio, setLocalAudio] = useState<LocalReadingAudio>("checking");
   useEffect(() => {
+    if (!details) return;
     const ids = books.filter((book) => !book.source).map((book) => book.id);
     if (!ids.length) return;
     let active = true;
@@ -73,7 +86,7 @@ export default function ReadingPage({
     return () => {
       active = false;
     };
-  }, [books, repository]);
+  }, [books, repository, details]);
   function shelfLink(destination: { shows: true } | { bookId: string }) {
     const route = { page: "reading" as const, ...destination };
     const path = routeToPath(route);
@@ -161,8 +174,8 @@ export default function ReadingPage({
         librarySearchKey(`${b.title} ${b.author}`).includes(needle),
       )
     : books;
-  const shelf = matching.filter((b) =>
-    matchesLanguage(b.lang, lang) || inProgress(b),
+  const shelf = matching.filter(
+    (b) => matchesLanguage(b.lang, lang) || inProgress(b),
   );
   const visible = shelf.filter(
     (b) =>
@@ -170,6 +183,31 @@ export default function ReadingPage({
       (filter !== "reading" || !b.progress.finished) &&
       (filter !== "finished" || b.progress.finished),
   );
+  const titles = new Set<string>();
+  const duplicateTitles = new Set<string>();
+  for (const book of visible) {
+    if (titles.has(book.title)) duplicateTitles.add(book.title);
+    titles.add(book.title);
+  }
+  function bookLabel(book: ReadingSummary) {
+    return (
+      <>
+        <strong>{book.title}</strong>
+        {(details || duplicateTitles.has(book.title)) && book.author && (
+          <small>{book.author}</small>
+        )}
+        {!matchesLanguage(book.lang, lang) && (
+          <small>{langName(book.lang)}</small>
+        )}
+        {details && (
+          <>
+            <small>{shelfProgress(book)}</small>
+            <ReadingAudioStatus localAudio={localAudio} book={book} />
+          </>
+        )}
+      </>
+    );
+  }
   const continuing = visible.filter(inProgress).slice(0, 3);
   const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
   const emptyShelf = onlyArchived
@@ -180,7 +218,9 @@ export default function ReadingPage({
         ? "No books saved on this device"
         : "Your library is empty";
   const offerSample =
-    matchesLanguage(lang, "ja") && filter === "all" && !needle &&
+    matchesLanguage(lang, "ja") &&
+    filter === "all" &&
+    !needle &&
     (books.length > 0 || !loading) &&
     !books.some((book) => book.id === READING_SAMPLE_ID);
   return (
@@ -222,12 +262,23 @@ export default function ReadingPage({
             </div>
           ))}
         </div>
-        <input
-          aria-label="Search reading library"
-          placeholder="Find a title or author"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="reading-shelf-search">
+          <input
+            aria-label="Search reading library"
+            placeholder="Find a title or author"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button
+            type="button"
+            aria-label="Book details"
+            title="Book details"
+            aria-pressed={details}
+            onClick={() => setDetails(!details)}
+          >
+            <Icon name="sliders" size={18} />
+          </button>
+        </div>
       </div>
       {continuing.length > 0 && (
         <section aria-label="Continue reading" className="reading-continue">
@@ -239,16 +290,7 @@ export default function ReadingPage({
                 key={book.id}
                 {...shelfLink({ bookId: book.id })}
               >
-                <strong>{book.title}</strong>
-                <small>
-                  {!matchesLanguage(book.lang, lang) && (
-                    <span lang={book.lang}>{langName(book.lang)} · </span>
-                  )}
-                  {book.author && `${book.author} · `}
-                  {shelfProgress(book)}
-                </small>
-                <ReadingAudioStatus localAudio={localAudio} book={book} />
-                {book.preview && <p lang={book.lang}>{book.preview}</p>}
+                {bookLabel(book)}
               </button>
             ))}
           </div>
@@ -256,7 +298,9 @@ export default function ReadingPage({
       )}
       {!error && status && (
         <div className="reading-sync">
-          <span role="status">{status}</span>
+          <span role="status">
+            {loading ? <LoadingLabel>{status}</LoadingLabel> : status}
+          </span>
           {serviceMissing && !loading && (
             <button onClick={() => void load(true)}>Retry sync</button>
           )}
@@ -279,29 +323,7 @@ export default function ReadingPage({
                 className="reading-book-open"
                 {...shelfLink({ bookId: book.id })}
               >
-                <span className="reading-cover" aria-hidden="true">
-                  <Icon name="book" size={22} />
-                </span>
-                <div className="reading-book-info">
-                  <h2>{book.title}</h2>
-                  {book.author && <p>{book.author}</p>}
-                  <ReadingAudioStatus localAudio={localAudio} book={book} />
-                  <progress
-                    aria-label={`Reading progress for ${book.title}`}
-                    value={
-                      book.progress.finished
-                        ? book.sentenceCount
-                        : book.progress.sentence
-                    }
-                    max={book.sentenceCount}
-                  />
-                  <small>
-                    {!matchesLanguage(book.lang, lang) && (
-                      <span lang={book.lang}>{langName(book.lang)} · </span>
-                    )}
-                    {shelfProgress(book)}
-                  </small>
-                </div>
+                <div className="reading-book-info">{bookLabel(book)}</div>
               </button>
               {filter === "archived" && (
                 <button
@@ -341,7 +363,8 @@ export default function ReadingPage({
               View archived books
             </button>
           ) : (
-            filter === "all" && !books.length && (
+            filter === "all" &&
+            !books.length && (
               <button
                 className="reading-primary"
                 onClick={() => setAdding(true)}

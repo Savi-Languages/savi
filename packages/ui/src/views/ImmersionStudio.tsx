@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import PageHeader from "./PageHeader";
 import SettingsGroup from "./SettingsGroup";
 import FaultNotice from "./FaultNotice";
@@ -428,7 +429,9 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         </p>
       )}
       {loading ? (
-        <p>Loading your recordings…</p>
+        <p>
+          <LoadingLabel>Loading your recordings…</LoadingLabel>
+        </p>
       ) : libraryFault ? (
         <div className={panel}>
           <FaultNotice fault={libraryFault} />
@@ -541,7 +544,9 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           {!sidecar &&
             !captionFault &&
             (tab === "listen" || tab === "speak") && (
-              <p role="status">Loading dialogue…</p>
+              <p role="status">
+                <LoadingLabel>Loading dialogue…</LoadingLabel>
+              </p>
             )}
           {sidecar && !lines.length && (
             <p>This recording has no subtitle lines.</p>
@@ -725,7 +730,11 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 disabled={busy || !intention.trim()}
                 onClick={() => void ask("search")}
               >
-                {busy ? "Working…" : "Search my recorded dialogue"}
+                {busy ? (
+                  <LoadingLabel>Working…</LoadingLabel>
+                ) : (
+                  "Search my recorded dialogue"
+                )}
               </button>
               <p className="text-xs text-muted">
                 Sends up to 300 recorded lines to strong AI per search,

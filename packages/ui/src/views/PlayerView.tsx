@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { setPlaybackMediaInfo } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
@@ -1558,14 +1559,19 @@ export default function PlayerView({
       key={line.index}
       episodeId={episode.id}
       lineId={line.index}
-      onFlag={() => {
-        if (!daemonBacked && studyError?.code === "episode_study_unavailable")
-          return Promise.reject(studyError);
-        return flagEpisodeLine(
+      onError={setStudyNotice}
+      onFlag={async () => {
+        const result = await flagEpisodeLine(
           episode,
           transcript,
           line.index,
           flagLemmas.get(line.index),
+          studyError?.code === "episode_study_unavailable",
+        );
+        setStudyNotice(
+          result === "bookmark"
+            ? "Line saved to Review by episode."
+            : "Line flagged for vocabulary review.",
         );
       }}
     />
@@ -1633,7 +1639,9 @@ export default function PlayerView({
       )}
 
       {transcriptError === null && sidecar === null && (
-        <div className="center-state">Loading transcript…</div>
+        <div className="center-state">
+          <LoadingLabel>Loading transcript…</LoadingLabel>
+        </div>
       )}
 
       {sidecar !== null && (
@@ -1680,13 +1688,23 @@ export default function PlayerView({
                   return (
                     <span
                       key={line.index}
-                      aria-current={group.positions[index] === activeIndex || undefined}
-                      className={playing && group.positions[index] === activeIndex ? "speaking-cue" : undefined}
+                      aria-current={
+                        group.positions[index] === activeIndex || undefined
+                      }
+                      className={
+                        playing &&
+                        group.positions[index] === activeIndex &&
+                        currentMs >= line.startMs &&
+                        currentMs < line.endMs
+                          ? "speaking-cue"
+                          : undefined
+                      }
                     >
-                      {index > 0 && transcriptJoiner(
-                        group.lines[index - 1].text,
-                        line.text,
-                      )}
+                      {index > 0 &&
+                        transcriptJoiner(
+                          group.lines[index - 1].text,
+                          line.text,
+                        )}
                       {tokens ? (
                         <EpisodeTranscriptText
                           line={line}
@@ -1696,7 +1714,9 @@ export default function PlayerView({
                           targetLemmas={targetLemmas}
                           onWord={openWord}
                         />
-                      ) : line.text}
+                      ) : (
+                        line.text
+                      )}
                     </span>
                   );
                 })}
@@ -1937,10 +1957,7 @@ export default function PlayerView({
           <span>{formatDuration(shownDurationMs)}</span>
         </div>
         <div className="buttons-row">
-          <button
-            className="speed-btn"
-            onClick={cycleSpeed}
-          >
+          <button className="speed-btn" onClick={cycleSpeed}>
             <span className="sr-only">Playback speed </span>
             {speed.toFixed(2).replace(/0$/, "")}×
           </button>

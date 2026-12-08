@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime, formatDuration } from "../lib/format";
 import { daemonApi as api } from "../lib/instances";
@@ -212,7 +213,11 @@ function CaptureSelection({ episode, onBack }: Props) {
             </button>
           </div>
         )}
-        {!data && !loadError && <p role="status">Loading captures…</p>}
+        {!data && !loadError && (
+          <p role="status">
+            <LoadingLabel>Loading captures…</LoadingLabel>
+          </p>
+        )}
         {data && !saved.length && <p>No captures saved for this episode.</p>}
         <ol className="takes-list" aria-label="Captures by priority">
           {takes.map((take, i) => {

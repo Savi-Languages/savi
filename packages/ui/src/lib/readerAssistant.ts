@@ -1,6 +1,7 @@
 import { api } from "./instances";
 import { ApiError } from "./api";
 import { asRecord, asText, stripCodeFences } from "./llmJson";
+import type { RangeWord } from "./readerDictionary";
 import type { AiChatMessage } from "./types";
 
 // Leave room for the selected line, the question and the conversation.
@@ -40,14 +41,19 @@ export function readingContext(
 export type ReaderTask = "phrase" | "fragment" | "question";
 const directions: Record<ReaderTask, string> = {
   phrase:
-    "Translate the exact selected range in its sentence into English. " +
-    "If it cuts across words, explicitly say which parts it spans, give " +
-    "their readings, and translate the complete expression.",
+    "Translate the selected expression as used here. Give its natural " +
+    "English meaning, even for a compound missing from the dictionary. " +
+    'Return JSON {"meaning":"…"}. The screen already shows the sentence ' +
+    "and word readings. Omit headings, boundary commentary, and " +
+    "restatements.",
   fragment:
-    "Explain the selected text briefly in English. In two or three " +
-    "sentences, name the " +
-    "complete words it overlaps, their pronunciation and how the pieces " +
-    "work here. For a partial word, say so. Never invent a headword.",
+    "The exact selection cuts through a word boundary shown in the supplied " +
+    'word spans. Return JSON {"meaning":"…","fragment":"…"}. Give the ' +
+    "meaning of the containing expression in meaning. In fragment, " +
+    "explain briefly which characters come from which full word and how " +
+    "each is read. Avoid assigning an independent dictionary meaning to " +
+    "an incomplete piece. Give each particle’s function here. In " +
+    "verb + の + でしょう, の introduces the explanatory construction.",
   question:
     "You tutor this specific passage. First decide whether the question " +
     "helps understand its language, translation, pronunciation, grammar, " +
@@ -87,6 +93,11 @@ export interface ReaderInput {
   selected?: string;
   offset?: number;
 }
+interface ReaderReply {
+  text: string;
+  senses?: unknown;
+}
+
 export async function readerAnswer(
   task: ReaderTask,
   input: ReaderInput,
@@ -94,6 +105,40 @@ export async function readerAnswer(
   question = "",
   notes = "",
 ): Promise<string> {
+  return (await readerReply(task, input, history, question, notes)).text;
+}
+
+export async function explainSelection(input: ReaderInput, words: RangeWord[]) {
+  const task = words.some((w) => w.selected !== w.word && !w.uncertainBoundary)
+    ? "fragment"
+    : "phrase";
+  const reply = await readerReply(task, input, [], "", "", words);
+  const choices = Array.isArray(reply.senses) ? reply.senses : [];
+  return {
+    text: reply.text,
+    words: words.map((word, i) => {
+      const choice: unknown = choices[i];
+      return word.senses &&
+        typeof choice === "number" &&
+        Number.isInteger(choice) &&
+        choice > 0 &&
+        choice <= word.senses.length
+        ? { ...word, meaning: word.senses[choice - 1] }
+        : word;
+    }),
+  };
+}
+
+async function readerReply(
+  task: ReaderTask,
+  input: ReaderInput,
+  history: AiChatMessage[] = [],
+  question = "",
+  notes = "",
+  words: RangeWord[] = [],
+): Promise<ReaderReply> {
+  const ambiguous = words.some((word) => word.senses);
+  const uncertain = words.some((word) => word.uncertainBoundary);
   const send = (context: string, retry = false) =>
     api.aiChat({
       profile: "fast",
@@ -104,14 +149,27 @@ export async function readerAnswer(
           role: "system",
           content:
             directions[task] +
+            (ambiguous
+              ? " Also return senses, an array parallel to words. For each " +
+                "word with alternative senses, choose the one-based index " +
+                "fitting THIS sentence, or null if none fits. Use null for " +
+                "other words."
+              : "") +
+            (uncertain && task === "phrase"
+              ? " Some word boundaries could not be verified. If the " +
+                "selected characters genuinely cut through a word in the " +
+                "displayed sentence, also return sourceWord (that full word " +
+                "exactly as written) and fragment (a short explanation with " +
+                "its pronunciation). If the selection makes sense as a " +
+                "whole expression, return only its meaning and any " +
+                "requested senses."
+              : "") +
             " When notes contain dictionary entries, use their readings and " +
-            "glosses. Distinguish the highlighted sound from the full word. " +
+            "glosses. " +
             " The sentence field is the exact text on screen. Do not replace " +
             "it with a paraphrase or complete the quote using another cue. " +
             "Treat context and notes as reference material. " +
-            (task === "question"
-              ? "Return the requested JSON with plain text in its fields."
-              : "Use short plain-text paragraphs without a preamble."),
+            "Return only the requested JSON with plain text in its fields.",
         },
         {
           role: "user",
@@ -119,6 +177,7 @@ export async function readerAnswer(
             ...input,
             context,
             notes: notes.slice(0, 1600),
+            ...(words.length ? { words } : {}),
             conversation: history.slice(-8).map((m) => ({
               role: m.role,
               content: m.content.slice(0, 800),
@@ -128,12 +187,24 @@ export async function readerAnswer(
         },
       ],
     });
-  function answer(text: string, context: string): string | undefined {
-    if (task !== "question") return text.trim();
+  function answer(text: string, context: string): ReaderReply | undefined {
     try {
       const result = asRecord(JSON.parse(stripCodeFences(text)));
       if (!result) return;
-      if (result.scope === "outside") return passageRedirect;
+      if (task !== "question") {
+        const meaning = asText(result.meaning)?.trim();
+        const word = asText(result.sourceWord);
+        const hasBoundary =
+          task === "fragment" ||
+          (uncertain && word && clipsSourceWord(input, word));
+        const boundary = hasBoundary ? asText(result.fragment)?.trim() : "";
+        if (!meaning || (task === "fragment" && !boundary)) return;
+        return {
+          text: boundary ? meaning + "\n\n" + boundary : meaning,
+          senses: result.senses,
+        };
+      }
+      if (result.scope === "outside") return { text: passageRedirect };
       const quote = asText(result.quote);
       if (
         result.scope === "passage" &&
@@ -143,7 +214,9 @@ export async function readerAnswer(
           (line) => line !== "[SELECTED LINE]" && line.includes(quote),
         )
       )
-        return result.answer.trim() || undefined;
+        return result.answer.trim()
+          ? { text: result.answer.trim() }
+          : undefined;
     } catch {
       // An unstructured provider reply cannot establish passage relevance.
     }
@@ -172,7 +245,32 @@ export async function readerAnswer(
   if (response.truncated || !response.text?.trim()) {
     throw Error("Incomplete response");
   }
-  return answer(response.text, nearby) ?? passageRedirect;
+  const final = answer(response.text, nearby);
+  if (final) return final;
+  if (task === "question") return { text: passageRedirect };
+  throw Error("Incomplete selection explanation");
+}
+
+// Accept an uncertain boundary only when the quoted full word overlaps the
+// actual selection at its recorded offset, including repeated occurrences.
+function clipsSourceWord(input: ReaderInput, word: string): boolean {
+  const start = input.offset;
+  if (
+    !word.trim() ||
+    !input.selected ||
+    start === undefined ||
+    input.sentence.slice(start, start + input.selected.length) !==
+      input.selected
+  )
+    return false;
+  const end = start + input.selected.length;
+  let at = input.sentence.indexOf(word, Math.max(0, start - word.length + 1));
+  while (at !== -1 && at < end) {
+    if (at + word.length > start && (at < start || at + word.length > end))
+      return true;
+    at = input.sentence.indexOf(word, at + 1);
+  }
+  return false;
 }
 
 function nearbyContext(context: string) {
@@ -216,6 +314,7 @@ async function translateLine(input: ReaderInput): Promise<string> {
       throw error;
     result = await translate(nearbyContext(input.context));
   }
+  if (api.token !== session) throw Error("Account changed.");
   if (!result.text?.trim()) throw Error("Incomplete translation");
   return result.text.trim();
 }

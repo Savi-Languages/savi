@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import type { ReadingDocument } from "../lib/reading";
 import type { ReadingRepository } from "../lib/readingRepository";
@@ -84,10 +85,12 @@ export default function ReadingEpisodeNext({
   return (
     <div className="reading-next-episode">
       {loading ? (
-        <p>Finding the next episode…</p>
+        <p role="status">
+          <LoadingLabel>Finding the next episode…</LoadingLabel>
+        </p>
       ) : next ? (
         <button className="reading-primary" disabled={busy} onClick={openNext}>
-          {busy ? "Opening…" : `${next.label} →`}
+          {busy ? <LoadingLabel>Opening…</LoadingLabel> : `${next.label} →`}
         </button>
       ) : (
         <p>You’ve reached the last available episode in this view.</p>

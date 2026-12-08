@@ -1281,7 +1281,10 @@ button.reading-primary,
   box-shadow: inset 4px 0 var(--accent);
 }
 @media (forced-colors: active) {
-  .reading-passage.is-active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .reading-passage.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .reading-mode-listen .reading-passage.is-active > p {
   color: var(--text, #e8eaed);
@@ -1990,4 +1993,77 @@ button.reading-primary,
   margin-bottom: .25rem;
   color: var(--muted);
   font-size: .76rem;
+}
+
+.reading-shelf-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reading-shelf-search input {
+  flex: 1;
+  min-width: 0;
+}
+.reading-shelf-search button {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+.reading-shelf-search button[aria-pressed="true"] {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.reading-book-open,
+.reading-resume-card {
+  min-height: 54px;
+}
+.reading-book-info strong,
+.reading-book-info small {
+  display: block;
+}
+
+.reader-phrase-note {
+  margin-block: 1rem;
+  min-width: 0;
+}
+.reader-phrase-note h3 {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0 0 0.4rem;
+}
+.reader-phrase-meaning p {
+  margin: 0.35rem 0 0.65rem;
+  line-height: 1.55;
+}
+.reader-phrase-meaning p:first-child {
+  font-size: 1.08rem;
+  font-weight: 550;
+}
+.reader-phrase-words {
+  margin: 0.7rem 0;
+}
+.reader-phrase-words > div {
+  display: grid;
+  grid-template-columns: minmax(5em, 2fr) minmax(0, 3fr);
+  gap: 0.75rem;
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  padding: 0.55rem 0;
+  overflow-wrap: anywhere;
+}
+.reader-phrase-words dt {
+  font-weight: 600;
+}
+.reader-phrase-words dt small,
+.reader-phrase-words dd span {
+  display: block;
+  font-size: 0.82em;
+  color: var(--muted);
+}
+.reader-phrase-words dd {
+  margin: 0;
 }

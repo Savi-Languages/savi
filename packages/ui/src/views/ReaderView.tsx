@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import {
   Fragment,
   memo,
@@ -20,6 +21,7 @@ import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { hiraganaReading } from "../lib/readingFurigana";
 import {
   activeReadingIndex,
+  mostRecentReadingIndex,
   type ReadingProgress,
   type ReadingRecord,
   type ReadingSentence,
@@ -128,7 +130,9 @@ export default function ReaderView({
     return (
       <div className="reading-loading">
         <button onClick={onBack}>{backLabel}</button>
-        <p role={error ? "alert" : "status"}>{error || "Opening your book…"}</p>
+        <p role={error ? "alert" : "status"}>
+          {error || <LoadingLabel>Opening your book…</LoadingLabel>}
+        </p>
         {error && (
           <button onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         )}
@@ -576,14 +580,20 @@ export function ReaderSession({
       }
     }
   }, [range]);
+  const currentPassage =
+    playback.active >= 0
+      ? playback.active
+      : audioUrl && playback.durationMs > 0
+        ? mostRecentReadingIndex(doc.sentences, playback.timeMs)
+        : -1;
   useEffect(() => {
     if (
       !follow ||
-      playback.active < 0 ||
+      currentPassage < 0 ||
       (!playback.playing && !playback.waiting)
     )
       return;
-    const index = playback.active;
+    const index = currentPassage;
     setPage(Math.floor(index / PAGE_SIZE));
     if (index < range.start || index >= range.end) {
       jumpTo.current = index;
@@ -595,7 +605,7 @@ export function ReaderSession({
       scrollToPlaybackLine(
         scroll.current?.querySelector(`[data-sentence="${index}"]`),
       );
-  }, [playback.active, playback.playing, playback.waiting, follow]);
+  }, [currentPassage, playback.playing, playback.waiting, follow]);
   useEffect(() => {
     if (!scroll.current || !loadMore.current) return;
     const observer = new IntersectionObserver(
@@ -877,7 +887,7 @@ export function ReaderSession({
                 lang={doc.lang}
                 chapter={chaptersByIndex.get(index)}
                 evidence={evidenceByIndex.get(index)}
-                active={playback.active === index}
+                active={currentPassage === index}
                 playing={playback.active === index && playback.playing}
                 listen={prefs.mode === "listen"}
                 timeMs={
@@ -985,7 +995,9 @@ export function ReaderSession({
         />
         {!audioUrl ? (
           <div className="reading-audio-missing">
-            <span role="status">{audioStatus ?? "Loading audio…"}</span>
+            <span role="status">
+              {audioStatus ?? <LoadingLabel>Loading audio…</LoadingLabel>}
+            </span>
             {!doc.source && audioStatus !== null && (
               <label className="reading-file-button">
                 Choose audio
@@ -1290,7 +1302,11 @@ export function ReaderSession({
                         .finally(() => setSyncing(false));
                     }}
                   >
-                    {syncing ? "Saving…" : "Save episode audio offline"}
+                    {syncing ? (
+                      <LoadingLabel>Saving…</LoadingLabel>
+                    ) : (
+                      "Save episode audio offline"
+                    )}
                   </button>
                 </>
               )}
@@ -1303,7 +1319,11 @@ export function ReaderSession({
             </SettingsGroup>
             <SettingsGroup title="Manage book" icon="settings">
               <button disabled={exporting} onClick={() => void exportText()}>
-                {exporting ? "Preparing export…" : "Export text and alignment"}
+                {exporting ? (
+                  <LoadingLabel>Preparing export…</LoadingLabel>
+                ) : (
+                  "Export text and alignment"
+                )}
               </button>
               <button
                 onClick={() =>

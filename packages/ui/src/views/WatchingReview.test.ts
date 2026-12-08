@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
+import { legacyShelfPage } from "../lib/reviewEpisodeShelf";
 import {
   act,
   cleanup,
@@ -34,7 +35,31 @@ vi.mock("../lib/instances", () => ({
 vi.mock("../lib/immersion", () => ({ immersionLibrary: mocks.library }));
 vi.mock("../lib/watchReview", async (original) => ({
   ...(await original<typeof import("../lib/watchReview")>()),
-  watchReviewRequest: mocks.request,
+  watchReviewRequest: async (
+    path = "",
+    method = "GET",
+    body?: unknown,
+    signal?: AbortSignal,
+  ) => {
+    const result = await mocks.request(path, method, body, signal);
+    if (!path.startsWith("/episodes?") || !Array.isArray(result.items))
+      return result;
+    const q = new URL(path, "http://localhost").searchParams;
+    return legacyShelfPage(
+      result.items,
+      {
+        lang: q.get("lang")!,
+        all: q.get("all") === "true",
+        q: q.get("q") ?? "",
+        show: q.get("show") ?? undefined,
+        episode: q.get("episode") ?? undefined,
+        after: q.get("after") ?? undefined,
+        ids: JSON.parse(q.get("ids") ?? "null") ?? undefined,
+        limit: Number(q.get("limit")),
+      },
+      Date.now(),
+    );
+  },
   reviewAudio: mocks.reviewAudio,
 }));
 vi.mock("../lib/reviewCard", async (original) => ({
@@ -81,6 +106,7 @@ const other = {
   focus: "Other episode",
 };
 beforeEach(() => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   HTMLElement.prototype.scrollIntoView = vi.fn();
   mocks.library.mockResolvedValue({ episodes: [], warnings: [] });
 });
@@ -107,6 +133,7 @@ async function enter() {
       name: /Review Trillion Game.*Episode 10/,
     }),
   );
+  await screen.findByRole("article");
 }
 async function grade() {
   const reveal = await screen.findByRole("button", { name: "Show answer" });
@@ -224,7 +251,7 @@ it(
       cb: TimerHandler,
       delay?: number,
     ) => {
-      if (delay === 15000) refresh = cb as () => void;
+      if (delay === 60_000) refresh = cb as () => void;
       return 1;
     }) as typeof window.setInterval);
     setup([first, other]);
@@ -239,36 +266,27 @@ it(
     expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
   },
 );
-it(
-  "includes zero-item recorded episodes " +
-    "and excludes archived review items",
-  async () => {
-    mocks.library.mockResolvedValue({
-      episodes: [
-        { id: "empty", title: "Episode 3", show: "Antihero", lang: "ja" },
-      ],
-      warnings: [],
-    });
-    setup([{ ...first, dismissed: true }, other]);
-    await screen.findByRole("button", { name: /Review Trillion Game/ });
-    expect(screen.queryByRole("button", { name: /Antihero/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "All episodes" }));
-    const empty = await screen.findByRole("button", {
-      name: /Antihero.*Episode 3/,
-    });
-    expect((empty as HTMLButtonElement).disabled).toBe(true);
-    expect(empty.textContent).toContain("No saved items");
-    const search = screen.getByRole("searchbox");
-    fireEvent.change(search, { target: { value: "ＡＮＴＩＨＥＲＯ" } });
-    expect(screen.queryByRole("button", { name: /Trillion Game/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /Antihero/ })).toBeTruthy();
-    fireEvent.change(search, { target: { value: "missing" } });
-    expect(screen.getByText("No matching episodes.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
-    expect(screen.queryByRole("button", { name: /Antihero/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Episode 10/ })).toBeNull();
-  },
-);
+it("searches saved episodes separately from recordings", async () => {
+  setup([{ ...first, dismissed: true }, other]);
+  await screen.findByRole("button", { name: /Review Trillion Game/ });
+  fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+  expect(
+    await screen.findByRole("link", { name: "Browse recordings" }),
+  ).toBeTruthy();
+  expect(mocks.library).not.toHaveBeenCalled();
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "ＴＲＩＬＬＩＯＮ" } });
+  expect(
+    await screen.findByRole("button", {
+      name: /Review Trillion Game.*Episode 2/,
+    }),
+  ).toBeTruthy();
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(await screen.findByText("No matching episodes.")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /Review Trillion Game/ }),
+  ).toBeNull();
+});
 it("cancels pending playback when leaving the episode", async () => {
   let resolve!: (v: unknown) => void;
   const revoke = vi.fn();
@@ -300,7 +318,7 @@ it(
   async () => {
     setup([]);
     mocks.putSetting.mockResolvedValue({ value: false });
-    await screen.findByText("No saved episodes yet");
+    await screen.findByText("No episodes ready to review.");
     expect(
       screen.getByText("Review preferences").closest("details")?.open,
     ).toBe(false);
@@ -308,7 +326,9 @@ it(
     const choice = screen.getByRole("checkbox", {
       name: /Use Anki and Savi as my complete knowledge baseline/,
     });
-    expect((choice as HTMLInputElement).checked).toBe(true);
+    await waitFor(() =>
+      expect((choice as HTMLInputElement).checked).toBe(true),
+    );
     fireEvent.click(choice);
     await waitFor(() =>
       expect(mocks.putSetting).toHaveBeenCalledWith(
@@ -382,10 +402,9 @@ it(
     );
     await screen.findByRole("heading", { name: "Second moment" });
     fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
-    expect(
-      screen.getByRole("button", { name: /Review Trillion Game.*Episode 10/ })
-        .textContent,
-    ).toContain("1 item");
+    await screen.findByRole("button", {
+      name: /Review Trillion Game.*Episode 10, 1 item ready/,
+    });
     await enter();
     expect(screen.queryByRole("heading", { name: "First moment" })).toBeNull();
   },
@@ -538,7 +557,9 @@ it(
     fireEvent.click(
       screen.getByRole("button", { name: "Choose another episode" }),
     );
-    const row = screen.getByRole("button", {
+    await screen.findByText("No episodes ready to review.");
+    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+    const row = await screen.findByRole("button", {
       name: /Review Trillion Game.*Episode 10/,
     });
     expect((row as HTMLButtonElement).disabled).toBe(true);
@@ -549,6 +570,8 @@ it(
     const reloaded = render(
       createElement(WatchingReview, { onBack: () => {} }),
     );
+    await screen.findByText("No episodes ready to review.");
+    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
     await waitFor(() =>
       expect(
         (
@@ -584,32 +607,35 @@ it(
       cb: TimerHandler,
       delay?: number,
     ) => {
-      if (delay === 15000) refresh = cb as () => void;
+      if (delay === 60_000) refresh = cb as () => void;
       return 1;
     }) as typeof window.setInterval);
     setup([first]);
     await enter();
     let resolve!: (v: unknown) => void;
-    mocks.request.mockImplementation(async (_path = "", method = "GET") =>
-      method === "PUT"
-        ? { ...first, dueAtMs: Date.now() + 86400000 }
-        : new Promise((r) => {
-            resolve = r;
-          }),
-    );
-    act(() => refresh?.());
+    const graded = { ...first, dueAtMs: Date.now() + 86400000 };
+    mocks.request.mockImplementation(async (path = "", method = "GET") => {
+      if (method === "PUT") return graded;
+      if (new URL(path, "http://localhost").searchParams.has("ids"))
+        return new Promise((r) => {
+          resolve = r;
+        });
+      return { items: [graded], savePausedHovers: false };
+    });
+    act(() => {
+      void refresh?.();
+    });
     await grade();
     await screen.findByRole("heading", { name: "Episode complete" });
     await act(async () => resolve({ items: [first], savePausedHovers: false }));
     fireEvent.click(
       screen.getByRole("button", { name: "Choose another episode" }),
     );
-    expect(
-      (
-        screen.getByRole("button", {
-          name: /Review Trillion Game.*Episode 10/,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+    await screen.findByText("No episodes ready to review.");
+    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+    const gradedRow = await screen.findByRole("button", {
+      name: /Review Trillion Game.*Episode 10, 0 items ready/,
+    });
+    expect((gradedRow as HTMLButtonElement).disabled).toBe(true);
   },
 );

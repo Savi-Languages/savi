@@ -1,3 +1,4 @@
+import LoadingLabel from "../LoadingLabel";
 // Shown once, before the first scene (SV-10).
 //
 // Scene practice does two things the rest of Savi deliberately does not: it
@@ -64,17 +65,17 @@ export default function ChatDisclosure({
         <div>
           <h2 className="font-medium text-text">Scene transcripts</h2>
           <p className="mt-1 text-muted">
-            Your conversation with the characters is stored in your Savi
-            account so you can continue on another device. Deleting a scene
-            deletes its transcript.
+            Your conversation with the characters is stored in your Savi account
+            so you can continue on another device. Deleting a scene deletes its
+            transcript.
           </p>
         </div>
 
         <div>
           <h2 className="font-medium text-text">Typing or speaking</h2>
           <p className="mt-1 text-muted">
-            You can type any turn. If you speak, Savi sends your recording to
-            a speech-to-text provider and keeps only the text. Your own provider
+            You can type any turn. If you speak, Savi sends your recording to a
+            speech-to-text provider and keeps only the text. Your own provider
             key takes priority. Otherwise Savi tries Groq, then OpenAI.
           </p>
         </div>
@@ -91,8 +92,8 @@ export default function ChatDisclosure({
               monitoring, unless the account has zero data retention enabled.
             </li>
             <li>
-              <strong className="font-medium text-text">OpenAI</strong> lists
-              no abuse-monitoring retention for audio transcriptions.
+              <strong className="font-medium text-text">OpenAI</strong> lists no
+              abuse-monitoring retention for audio transcriptions.
             </li>
           </ul>
         </div>
@@ -119,7 +120,7 @@ export default function ChatDisclosure({
             "disabled:opacity-50"
           }
         >
-          {busy ? "Saving…" : "Got it"}
+          {busy ? <LoadingLabel>Saving…</LoadingLabel> : "Got it"}
         </button>
         <span className="text-xs text-muted">
           You'll only see this once, unless what it says changes.

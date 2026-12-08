@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
@@ -443,7 +444,9 @@ export default function EpisodeList({
       )}
 
       {error === null && !settled && visibleEpisodes.length === 0 && (
-        <div className="center-state">Loading…</div>
+        <div className="center-state">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </div>
       )}
 
       {error === null && settled && visibleEpisodes.length === 0 && (

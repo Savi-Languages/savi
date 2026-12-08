@@ -583,7 +583,12 @@ export const sampleFetch: typeof fetch = async (input, init) => {
               ? "The rain stopped."
               : "The rain stopped, then rain again.";
     return respond({
-      text,
+      text:
+        body.label === "reader-phrase"
+          ? JSON.stringify({ meaning: text })
+          : body.label === "reader-fragment"
+            ? JSON.stringify({ meaning: input.selected, fragment: text })
+            : text,
       truncated: false,
       provider: "fixture",
       model: "qa",

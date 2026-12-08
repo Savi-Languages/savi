@@ -8,6 +8,7 @@
 // supports CORS); the desktop host injects the Tauri HTTP-plugin fetch so the
 // call is made Rust-side against the googleapis.com allowlist.
 
+import { fitId } from "./driveProperties";
 import type { AudioSyncSettings, SyncFileKind } from "./types";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -300,6 +301,31 @@ export class DriveClient {
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
         `appProperties has { key='saviCaptureId' and value='${value}' } and ` +
         `trashed = false`,
+    );
+  }
+
+  /** Reviews can originate in the player (display path) or the extension
+   * (platform ID). Query only the stamps that can identify that episode. */
+  async listReviewEpisodeFiles(
+    episodeId: string,
+    captureId?: string,
+  ): Promise<DriveFile[]> {
+    const stamp = (key: string, value: string) => {
+      const fitted = escapeQueryValue(fitId(key, value));
+      return `appProperties has { key='${key}' and value='${fitted}' }`;
+    };
+    const capture = episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const ids = [
+      stamp("saviEpisodeId", episodeId),
+      stamp("saviCaptureId", episodeId),
+    ];
+    if (capture !== episodeId) ids.push(stamp("saviCaptureId", capture));
+    if (captureId && captureId !== episodeId && captureId !== capture)
+      ids.push(stamp("saviCaptureId", captureId));
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and (` +
+        ids.join(" or ") +
+        ") and trashed = false",
     );
   }
 

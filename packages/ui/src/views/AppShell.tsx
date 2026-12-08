@@ -192,7 +192,13 @@ export default function AppShell({
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main ref={main} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main
+        ref={main}
+        className={
+          "relative min-h-0 min-w-0 flex-1 overflow-y-auto " +
+          "overscroll-contain"
+        }
+      >
         {/* Keyed on the route so navigating away from a broken page clears the
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>

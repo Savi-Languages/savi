@@ -53,7 +53,9 @@ test("returning from a book restores its visible keyboard position", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/reading.html");
   const book = page.getByRole("button", { name: /Library book 25/ });
-  await expect(book.locator("small")).toHaveText("1 passage");
+  await expect(book).toHaveText("Library book 25");
+  await page.getByRole("button", { name: "Book details" }).click();
+  await expect(book).toContainText("1 passage");
   await book.scrollIntoViewIfNeeded();
   await book.focus();
   await page.keyboard.press("Enter");
@@ -61,7 +63,7 @@ test("returning from a book restores its visible keyboard position", async ({
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await expect(book).toBeFocused();
   await expect(book).toBeInViewport({ ratio: 0.9 });
-  await expect(book.locator("small")).toHaveText("Passage 1 of 1");
+  await expect(book).toContainText("Passage 1 of 1");
 });
 
 test("the empty shelf explains a different learning language", async ({
@@ -203,3 +205,30 @@ test("empty filters explain where the books went", async ({ page }) => {
     ).toHaveCount(0);
   }
 });
+
+test(
+  "library progress animates without changing " +
+    "its announcement and " +
+    "respects reduced motion",
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/qa/reading.html?holdLibrary");
+    const status = page
+      .getByRole("status")
+      .filter({ has: page.locator(".savi-loading") })
+      .first();
+    const mark = status.locator(".savi-loading-mark");
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute("aria-hidden", "true");
+    const label = await status.innerText();
+    expect(label.trim().length).toBeGreaterThan(0);
+    await expect(mark).toHaveCSS("animation-name", "savi-loading-turn");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(mark).toHaveCSS("animation-name", "none");
+    await expect(status).toHaveText(label);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa-release-library")),
+    );
+    await expect(mark).toHaveCount(0);
+  },
+);

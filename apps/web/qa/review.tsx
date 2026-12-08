@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../src/index.css";
 import AppShell from "../../../packages/ui/src/views/AppShell";
+import * as shelf from "../../../packages/ui/src/lib/reviewEpisodeShelf";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
@@ -67,6 +68,30 @@ let items = [
     focus: "国際連合教育科学文化機関",
   },
 ];
+const largeShelf = new URLSearchParams(location.search).has("largeShelf");
+if (largeShelf) {
+  items = Array.from({ length: 42 }, (_, i) => ({
+    ...base,
+    id: "show-" + i,
+    episodeId: "show-" + i,
+    show: "Show " + i,
+    episodeTitle: "Pilot",
+  }));
+  for (let i = 0; i < 56; i++) {
+    items.push({
+      ...base,
+      id: "saved-" + i,
+      kind: "bookmark",
+      state: "bookmark",
+      episodeId: i % 2 ? "reading:book:" + i : "netflix:2",
+      episodeTitle: i % 2 ? "Antihero S01E02" : "S01E02 Episode 2",
+      lineStartMs: i * 3000,
+      lineEndMs: i * 3000 + 1500,
+      lineText: "Saved cue " + i,
+      focus: "",
+    });
+  }
+}
 if (spotifyQa)
   items = [
     {
@@ -160,6 +185,10 @@ const morningReview = new Date().setHours(8, 0, 0, 0);
 const sampleFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), location.origin);
   const path = url.pathname;
+  if (largeShelf)
+    window.dispatchEvent(
+      new CustomEvent("qa:review-request", { detail: path + url.search }),
+    );
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
   if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
     const start = Number(url.searchParams.get("reviewedSinceMs"));
@@ -317,8 +346,35 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
-  if (path === "/v2/watch-review")
+  if (path === "/v2/watch-review/episodes") {
+    if (new URLSearchParams(location.search).has("legacyReview"))
+      return respond({}, 404);
+    const params = url.searchParams;
+    return respond(
+      shelf.legacyShelfPage(
+        items,
+        {
+          lang: params.get("lang") ?? "ja",
+          all: params.get("all") === "true",
+          q: params.get("q") ?? "",
+          show: params.get("show") ?? undefined,
+          episode: params.get("episode") ?? undefined,
+          after: params.get("after") ?? undefined,
+          ids: JSON.parse(params.get("ids") ?? "null") ?? undefined,
+          limit: Number(params.get("limit") ?? 12),
+        },
+        Date.now(),
+      ),
+    );
+  }
+  if (path === "/v2/watch-review/activity") return respond({ aiDecisions: [] });
+  if (path === "/v2/watch-review") {
+    if (new URLSearchParams(location.search).has("holdSaved"))
+      await new Promise((resolve) =>
+        window.addEventListener("qa:release-saved", resolve, { once: true }),
+      );
     return respond({ items, savePausedHovers: true });
+  }
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
   if (path === "/v2/review/card") {
     if (new URLSearchParams(location.search).get("ai") === "slow") {

@@ -1,6 +1,7 @@
+import { ApiError } from "./api";
 import { hasReviewTiming } from "./spotifySource";
-import { api, daemonApi } from "./instances";
-import { immersionLibrary } from "./immersion";
+import { api } from "./instances";
+import { recordingSources } from "./recordingSources";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
@@ -35,9 +36,11 @@ export async function watchReviewRequest<T>(
   path = "",
   method = "GET",
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await api.fetchRaw(`${api.baseUrl}/v2/watch-review${path}`, {
     method,
+    signal,
     headers: {
       authorization: `Bearer ${api.token ?? ""}`,
       "content-type": "application/json",
@@ -46,10 +49,12 @@ export async function watchReviewRequest<T>(
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
+    throw new ApiError(
+      response.status,
       detail?.error ||
         `Watching review unavailable (${response.status}). Your saved items ` +
           `are unchanged.`,
+      "/v2/watch-review" + path,
     );
   }
   return response.json() as Promise<T>;
@@ -60,8 +65,15 @@ export async function watchReviewRequest<T>(
 export function locateReviewAudio(
   sidecar: Sidecar,
   sourceStartMs: number,
+  text?: string,
 ): { startMs: number; endMs: number } | null {
-  const line = sidecar.lines.find((l) => l.sourceStartMs === sourceStartMs);
+  const matches = sidecar.lines.filter(
+    (l) => l.sourceStartMs === sourceStartMs,
+  );
+  const line =
+    matches.length === 1
+      ? matches[0]
+      : matches.find((l) => text && l.text === text);
   return line ? { startMs: line.startMs, endMs: line.endMs } : null;
 }
 export async function reviewAudio(item: WatchReviewItem): Promise<{
@@ -85,6 +97,12 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
       sentence.endMs === undefined
     )
       return null;
+    if (record.document.source) {
+      const { resolveEpisodeReadingAudio } =
+        await import("./episodeReadingLibrary");
+      const audio = await resolveEpisodeReadingAudio(repository, record);
+      return { ...audio, startMs: sentence.startMs, endMs: sentence.endMs };
+    }
     const blob = await loadReadingAudio(repository, record);
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
@@ -95,25 +113,23 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
       revoke: () => URL.revokeObjectURL(url),
     };
   }
-  const matches = (e: { id: string; captureId?: string | null }) =>
-    e.id === item.episodeId ||
-    e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
-  // A local clip must not wait on an unavailable Drive account.
-  const local = !daemonApi.hasBaseUrl
-    ? undefined
-    : await daemonApi
-        .getEpisodes()
-        .then((r) => r.episodes.find(matches))
-        .catch(() => undefined);
-  const episode = local
-    ? { ...local, source: "daemon" as const }
-    : (await immersionLibrary()).episodes.find(matches);
-  if (!episode) return null;
-  const span = locateReviewAudio(
-    await resolveSidecar(episode),
-    item.lineStartMs,
-  );
-  return span ? { ...(await resolveAudioUrl(episode)), ...span } : null;
+  for await (const episode of recordingSources(
+    item.episodeId,
+    null,
+    item.lang,
+  )) {
+    try {
+      const span = locateReviewAudio(
+        await resolveSidecar(episode),
+        item.lineStartMs,
+        item.lineText,
+      );
+      if (span) return { ...(await resolveAudioUrl(episode)), ...span };
+    } catch {
+      // A pruned local take can still have a playable native or Drive copy.
+    }
+  }
+  return null;
 }
 export function dueWatchItems(
   items: WatchReviewItem[],

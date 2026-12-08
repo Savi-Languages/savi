@@ -797,6 +797,10 @@ async fn episodes_lists_library_with_metadata() {
     assert_eq!(eps[0]["lineCount"], 2);
     assert_eq!(eps[0]["durationMs"], 3000);
     assert_eq!(eps[1]["lang"], serde_json::Value::Null);
+    let (_, selected) = send(&env, get("/v2/episodes?id=ep2")).await;
+    assert_eq!(selected["episodes"], serde_json::json!([eps[1]]));
+    let (_, missing) = send(&env, get("/v2/episodes?id=absent")).await;
+    assert_eq!(missing["episodes"], serde_json::json!([]));
 }
 
 #[tokio::test]

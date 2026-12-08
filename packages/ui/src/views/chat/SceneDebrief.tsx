@@ -1,3 +1,4 @@
+import LoadingLabel from "../LoadingLabel";
 // After the scene: what happened, and what to do about it.
 //
 // The word lists here are COUNTED, not generated — coverage already knows,
@@ -214,7 +215,7 @@ export default function SceneDebrief({
             "hover:text-accent disabled:opacity-50"
           }
         >
-          {busy ? "Working…" : "Keep going"}
+          {busy ? <LoadingLabel>Working…</LoadingLabel> : "Keep going"}
         </button>
         <button
           type="button"

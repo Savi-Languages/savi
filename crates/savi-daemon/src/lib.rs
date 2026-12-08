@@ -1462,14 +1462,47 @@ pub struct EpisodeSummary {
     pub created_at_ms: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeSelection {
+    id: Option<String>,
+    capture_id: Option<String>,
+}
+
 async fn list_episodes(
     State(state): State<Arc<AppState>>,
+    Query(selection): Query<EpisodeSelection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut episodes = Vec::new();
     for library in &library_sources::roots(&state.config.library_dir) {
         // takeCount + captureId per deliverable path, scanned once from the
         // stores.
         let counts = episode_store::store_index(library);
+        if selection.id.is_some() || selection.capture_id.is_some() {
+            if let Some(id) = &selection.id {
+                push_episode(
+                    &state,
+                    library,
+                    id.clone(),
+                    &counts,
+                    &mut episodes,
+                );
+            }
+            if let Some(capture) = &selection.capture_id {
+                for (id, meta) in &counts {
+                    if &meta.capture_id == capture {
+                        push_episode(
+                            &state,
+                            library,
+                            id.clone(),
+                            &counts,
+                            &mut episodes,
+                        );
+                    }
+                }
+            }
+            continue;
+        }
         let entries = match std::fs::read_dir(library) {
             Ok(entries) => entries,
             Err(e) if library == &state.config.library_dir => {

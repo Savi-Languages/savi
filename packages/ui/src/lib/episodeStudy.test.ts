@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
-import { flaggedActions } from "./episodeStudy";
+import { expect, it, vi } from "vitest";
+import { api } from "./instances";
+import { ApiError } from "./api";
+import type { LibraryEpisode } from "./driveLibrary";
+import { flaggedActions, studyEpisode } from "./episodeStudy";
 import { recapPlan } from "./recapPlan";
 import type { Sidecar, SynthesisReport } from "./types";
 it(
@@ -63,4 +66,27 @@ it("does not silently invent audio for missing recap lines", () => {
       { lines: [] } as unknown as Sidecar,
     ),
   ).toThrow("No words");
+});
+
+it("probes a missing analysis route again after two minutes", async () => {
+  let now = 150000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const error = new ApiError(404, "Missing", "/v2/study/episode");
+  const request = vi.spyOn(api, "postJson").mockRejectedValue(error);
+  const sidecar = { lang: "ja", lines: [] } as unknown as Sidecar;
+  const episode = { source: "drive", id: "one", lang: "ja" } as LibraryEpisode;
+  try {
+    await expect(studyEpisode(episode, sidecar)).rejects.toBe(error);
+    await expect(studyEpisode({ ...episode, id: "two" }, sidecar)).rejects.toBe(
+      error,
+    );
+    expect(request).toHaveBeenCalledOnce();
+    now += 120001;
+    request.mockResolvedValue({ annotated: { lines: [] }, synthesis: {} });
+    expect(await studyEpisode(episode, sidecar)).toHaveProperty("synthesis");
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+    request.mockRestore();
+  }
 });

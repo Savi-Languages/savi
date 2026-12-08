@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SubtitleCue } from "../lib/episodeReading";
 import type { LibraryEpisode } from "../lib/driveLibrary";
-import { displayTitle, showOf } from "../lib/episodeDisplay";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import { ReadingRepository } from "../lib/readingRepository";
-import { passageReviewItem, type ReadingToken } from "../lib/readingStudy";
+import { listeningReviewItem, type ReadingToken } from "../lib/readingStudy";
 import type { Sidecar, SidecarLine } from "../lib/types";
 import WordStudyDialog from "./WordStudyDialog";
 
@@ -65,29 +64,7 @@ export default function EpisodeWordStudy({
   // Review reopens a cue by its original timestamp. The active audio file
   // uses condensed timestamps for replay.
   const item = useMemo(
-    () =>
-      passageReviewItem(
-        {
-          id: JSON.stringify([
-            episode.id,
-            line.index,
-            token.lemma ?? token.text,
-          ]),
-          episodeId: episode.id,
-          lang: episode.lang ?? sidecar.lang,
-          show: showOf(episode) ?? "",
-          episodeTitle: displayTitle(episode),
-          reason: "Saved while listening",
-        },
-        {
-          text: line.text,
-          startMs: line.sourceStartMs,
-          endMs: line.sourceStartMs + (line.endMs - line.startMs),
-        },
-        lines,
-        index,
-        token,
-      ),
+    () => listeningReviewItem(episode, sidecar.lang, line, lines, index, token),
     [episode, sidecar, line, lines, index, token],
   );
   return (
