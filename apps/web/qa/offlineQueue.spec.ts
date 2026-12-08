@@ -85,3 +85,82 @@ test("two reconnecting tabs deliver one offline subtitle exposure", async ({
   }
   expect(requests).toBe(1);
 });
+
+test("saving can recover from a temporary IndexedDB open failure", async ({
+  page,
+}) => {
+  await page.route("**/queue-test", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Queue storage</title>",
+    }),
+  );
+  await page.goto("/queue-test");
+  const result = await page.evaluate(async (path) => {
+    const { IndexedDbQueueStore } = await import(path);
+    let attempts = 0;
+    const store = new IndexedDbQueueStore({
+      open(name: string, version: number) {
+        attempts++;
+        if (attempts > 1) return indexedDB.open(name, version);
+        const request = {
+          error: new DOMException("Storage temporarily busy", "UnknownError"),
+          onerror: () => {},
+        };
+        queueMicrotask(() => request.onerror());
+        return request;
+      },
+    });
+    const first = await store.count().then(
+      () => "opened",
+      () => "failed",
+    );
+    await store.put({
+      id: "offline-line",
+      ts: 10,
+      kind: "heardText",
+      account: "learner",
+      payload: { lang: "es", text: "Una casa" },
+    });
+    return { first, attempts, count: await store.count() };
+  }, modulePath);
+  expect(result).toEqual({ first: "failed", attempts: 2, count: 1 });
+});
+
+test("an idle queue releases its database when another tab upgrades", async ({
+  page,
+}) => {
+  await page.route("**/queue-test", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Queue storage</title>",
+    }),
+  );
+  await page.goto("/queue-test");
+  const saved = await page.evaluate(async (path) => {
+    const { IndexedDbQueueStore } = await import(path);
+    const store = new IndexedDbQueueStore();
+    await store.put({
+      id: "before-upgrade",
+      ts: 1,
+      kind: "flag",
+      account: "learner",
+      payload: { episodeId: "one", lineId: 0 },
+    });
+    return new Promise((resolve, reject) => {
+      const upgrade = indexedDB.open("savi-player", 2);
+      upgrade.onblocked = () => reject(Error("Older tab holds the queue"));
+      upgrade.onerror = () => reject(upgrade.error);
+      upgrade.onsuccess = () => {
+        const db = upgrade.result;
+        const tx = db.transaction("event_queue");
+        const row = tx.objectStore("event_queue").get("before-upgrade");
+        tx.oncomplete = () => {
+          db.close();
+          resolve(row.result?.id);
+        };
+      };
+    });
+  }, modulePath);
+  expect(saved).toBe("before-upgrade");
+});

@@ -143,7 +143,7 @@ export class IndexedDbQueueStore implements QueueStore {
 
   private open(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
-      this.dbPromise = new Promise((resolve, reject) => {
+      const opening = new Promise<IDBDatabase>((resolve, reject) => {
         const req = this.factory.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
@@ -151,9 +151,24 @@ export class IndexedDbQueueStore implements QueueStore {
             db.createObjectStore(STORE_NAME, { keyPath: "id" });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          const forget = () => {
+            if (this.dbPromise === opening) this.dbPromise = null;
+          };
+          db.onclose = forget;
+          db.onversionchange = () => {
+            db.close();
+            forget();
+          };
+          resolve(db);
+        };
         req.onerror = () =>
           reject(req.error ?? new Error("indexedDB open failed"));
+      });
+      this.dbPromise = opening;
+      void opening.catch(() => {
+        if (this.dbPromise === opening) this.dbPromise = null;
       });
     }
     return this.dbPromise;
