@@ -9,26 +9,32 @@ export function readingContext(
   index: number,
   full: boolean,
 ): string {
+  if (index < 0 || index >= lines.length) return "";
+  const marker = "\n[SELECTED LINE]\n";
   const before: string[] = [],
     after: string[] = [];
-  let bytes = 0;
   const encoder = new TextEncoder();
-  for (let distance = 1; distance < (full ? lines.length : 5); distance++) {
-    for (const direction of [-1, 1]) {
-      const line = lines[index + distance * direction]?.text;
-      if (!line) continue;
-      const size = encoder.encode(line).length + 1;
-      if (bytes + size > 24000) return join();
-      bytes += size;
-      (direction < 0 ? before : after).push(line);
-    }
+  let remaining = 24000 - encoder.encode(marker).length;
+  let left = index - 1,
+    right = index + 1;
+  const min = full ? 0 : Math.max(0, index - 4);
+  const max = full ? lines.length - 1 : Math.min(lines.length - 1, index + 4);
+
+  // Keep the nearest contiguous lines on each side. An oversized passage
+  // on one side must not discard the conversation on the other.
+  function append(line: string, side: string[]) {
+    if (!line.trim()) return true;
+    const bytes = encoder.encode(line).length + 1;
+    if (bytes > remaining) return false;
+    remaining -= bytes;
+    side.push(line);
+    return true;
   }
-  return join();
-  function join() {
-    return (
-      before.reverse().join("\n") + "\n[SELECTED LINE]\n" + after.join("\n")
-    );
+  while (left >= min || right <= max) {
+    if (left >= min && !append(lines[left--].text, before)) left = min - 1;
+    if (right <= max && !append(lines[right++].text, after)) right = max + 1;
   }
+  return before.reverse().join("\n") + marker + after.join("\n");
 }
 
 export type ReaderTask = "phrase" | "fragment" | "question";
@@ -187,7 +193,17 @@ function nearbyContext(context: string) {
 async function translateLine(input: ReaderInput): Promise<string> {
   const session = api.token;
   const translate = (context: string) =>
-    api.translate(input.sentence, "en", input.lang, context);
+    api.translate(
+      input.sentence,
+      "en",
+      input.lang,
+      // The translator reads continuous dialogue in source order. The target
+      // is sent separately so only that sentence is translated.
+      context
+        .replace("\n[SELECTED LINE]\n", () => "\n" + input.sentence + "\n")
+        .trim(),
+      "sentence",
+    );
   let result;
   try {
     result = await translate(input.context);

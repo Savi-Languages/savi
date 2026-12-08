@@ -26,11 +26,23 @@ describe("context for reading assistance", () => {
         "何と言うのでしょう？",
         "en",
         "ja",
-        context,
+        "こういうのを…\n何と言うのでしょう？\nうっ… うっ…",
+        "sentence",
       );
     } finally {
       translate.mockRestore();
     }
+  });
+  it("keeps the following dialogue when the previous passage exceeds the budget", () => {
+    const lines = [
+      { text: "猫".repeat(9000) },
+      { text: "そうですか。" },
+      { text: "傘は？" },
+    ];
+    expect(readingContext(lines, 1, false)).toBe("\n[SELECTED LINE]\n傘は？");
+    expect(readingContext(lines, 2, false)).toBe(
+      "そうですか。\n[SELECTED LINE]\n",
+    );
   });
   it("retries truncated answers once", async () => {
     const chat = vi.spyOn(api, "aiChat");

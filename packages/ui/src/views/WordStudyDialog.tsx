@@ -150,7 +150,7 @@ export default function WordStudyDialog(props: StudyProps) {
     if (!contextReady) return;
     const scope = repository?.scope ?? readingAccountScope();
     const cacheKey = JSON.stringify([
-      "contextual-translation-v2",
+      "contextual-translation-v3",
       item.episodeId,
       index,
       input,

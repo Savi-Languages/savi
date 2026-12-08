@@ -915,12 +915,14 @@ export class ApiClient {
     targetLang: string,
     sourceLang?: string,
     context?: string,
+    mode?: "sentence",
   ): Promise<TranslateResponse> {
     return this.postJson<TranslateResponse>("/v2/ai/translate", {
       text,
       targetLang,
       ...(sourceLang ? { sourceLang } : {}),
       ...(context ? { context } : {}),
+      ...(mode ? { mode } : {}),
     });
   }
 
