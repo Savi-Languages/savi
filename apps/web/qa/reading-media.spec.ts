@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 function textPdf() {
   const stream =
     "BT /F1 18 Tf 40 700 Td (A quiet morning. The rain stopped.) Tj ET";
@@ -71,12 +72,16 @@ test(
     await page
       .locator("input[type=file]")
       .nth(1)
-      .setInputFiles(
-        path.resolve(
-          info.config.rootDir,
-          "../../../.test-runtime/reading/speech.wav",
+      .setInputFiles({
+        name: "speech.m4a",
+        mimeType: "audio/mp4",
+        buffer: await readFile(
+          path.resolve(
+            info.config.rootDir,
+            "../../mobile/public/qa-speech-ja.m4a",
+          ),
         ),
-      );
+      });
     await page
       .getByLabel("On-device model")
       .selectOption("Xenova/whisper-tiny");

@@ -76,7 +76,7 @@ pnpm --filter @savi/web typecheck
 pnpm --filter @savi/web build
 ```
 
-The transcription and replacement-audio checks require the original local speech fixture and `RUN_READING_MODEL_QA=1`. They are opt-in so ordinary CI does not depend on a model download or a private workstation path.
+Set `RUN_READING_MODEL_QA=1` to test on-device transcription with the Japanese speech clip bundled in the mobile QA app. The first run downloads the Tiny model.
 
 Run the decoded-signal regression against local episode files (paths must be absolute):
 
