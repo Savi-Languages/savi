@@ -46,7 +46,7 @@ vi.mock("../lib/watchReview", async (original) => ({
       return result;
     const q = new URL(path, "http://localhost").searchParams;
     return legacyShelfPage(
-      result.items,
+      [...result.items],
       {
         lang: q.get("lang")!,
         all: q.get("all") === "true",
@@ -457,6 +457,7 @@ it(
     setup([first]);
     await enter();
     fireEvent.keyDown(window, { key: "s" });
+    expect(mocks.reviewAudio).toHaveBeenCalledOnce();
     await waitFor(() => expect(audios).toHaveLength(1));
     expect(audios[0].currentTime).toBe(4);
     audios[0].currentTime = 5;

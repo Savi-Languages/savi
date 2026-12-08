@@ -5,10 +5,13 @@ import { Preferences } from "@capacitor/preferences";
 import {
   driveLibraryEpisode,
   type DriveEpisode,
+  type LibraryEpisode,
 } from "../../../packages/ui/src/lib/driveLibrary";
 import { api, drive } from "@savi/ui";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
-import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import type {
+  DownloadCursor,
+} from "../../../packages/ui/src/lib/episodeDownloads";
 import type { Sidecar } from "../../../packages/ui/src/lib/types";
 
 const media = registerPlugin<{
@@ -280,7 +283,7 @@ async function fileSizes(
   }
   return sizes;
 }
-async function readSaved(owner: string): Promise<SavedEpisode[]> {
+async function savedManifest(owner: string): Promise<SavedEpisode[] | null> {
   const { value } = await Preferences.get({
     key: await pathFor("saved-library-v1", owner),
   });
@@ -290,6 +293,11 @@ async function readSaved(owner: string): Promise<SavedEpisode[]> {
       throw Error("The downloaded library index could not be read");
     return entries;
   }
+  return null;
+}
+async function readSaved(owner: string): Promise<SavedEpisode[]> {
+  const current = await savedManifest(owner);
+  if (current) return current;
   // Upgrade pre-index installations using only this owner's old manifest and
   // persistent files. A later empty online cache cannot erase these entries.
   const entries: SavedEpisode[] = [];
@@ -312,30 +320,88 @@ async function writeSaved(entries: SavedEpisode[], owner: string) {
     value: JSON.stringify(entries),
   });
 }
+// Old installations have a cached remote manifest but no download index.
+// A targeted lookup checks only its own candidates, without migrating or
+// enumerating the other recordings on disk.
+type Candidate = { episode: DriveEpisode; sizes?: number[] };
+async function savedCandidates(owner: string): Promise<Candidate[]> {
+  return (
+    (await savedManifest(owner)) ??
+    (await libraryCache.read(owner)).map((episode) => ({ episode }))
+  );
+}
+async function available(entry: Candidate, owner: string): Promise<boolean> {
+  try {
+    const actual = await fileSizes(
+      driveLibraryEpisode(entry.episode),
+      owner,
+      true,
+    );
+    const expected = entry.sizes;
+    return !expected || actual.every((n, i) => n === expected[i]);
+  } catch {
+    return false;
+  }
+}
+function recordingOrder(
+  a: DriveEpisode,
+  b: Pick<DriveEpisode, "createdAtMs" | "captureId">,
+) {
+  return (
+    (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0) ||
+    (a.captureId < b.captureId ? -1 : a.captureId > b.captureId ? 1 : 0)
+  );
+}
 export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
   return {
     list(): Promise<DriveEpisode[]> {
       return serial(async (owner, check) => {
         const entries = await readSaved(owner),
-          available: DriveEpisode[] = [];
+          result: DriveEpisode[] = [];
         for (const entry of entries) {
-          try {
-            const sizes = await fileSizes(
-              driveLibraryEpisode(entry.episode),
-              owner,
-              true,
-            );
-            if (sizes.every((n, i) => n === entry.sizes[i]))
-              available.push(entry.episode);
-          } catch {
-            /*
-             * Keep metadata for retry if the disk is temporarily unavailable.
-             */
-          }
+          if (await available(entry, owner)) result.push(entry.episode);
           check();
         }
         check();
-        return available;
+        return result;
+      });
+    },
+    recent(lang: string, limit: number, after?: DownloadCursor) {
+      return serial(async (owner, check) => {
+        const rows = (await savedCandidates(owner))
+          .filter(
+            ({ episode }) =>
+              episode.lang === lang &&
+              (!after || recordingOrder(episode, after) > 0),
+          )
+          .sort((a, b) => recordingOrder(a.episode, b.episode));
+        check();
+        const page = rows.slice(0, Math.max(1, Math.min(limit, 24)));
+        const episodes: DriveEpisode[] = [];
+        for (const row of page) {
+          if (await available(row, owner)) episodes.push(row.episode);
+          check();
+        }
+        const last = page.at(-1)?.episode;
+        const next =
+          last && page.length < rows.length
+            ? { createdAtMs: last.createdAtMs ?? 0, captureId: last.captureId }
+            : undefined;
+        return { episodes, next };
+      });
+    },
+    find(matches: (episode: LibraryEpisode) => boolean) {
+      return serial(async (owner, check) => {
+        const entries = await savedCandidates(owner);
+        check();
+        for (const entry of entries) {
+          const ep = driveLibraryEpisode(entry.episode);
+          if (!matches(ep)) continue;
+          const saved = await available(entry, owner);
+          check();
+          if (saved) return ep;
+        }
+        return null;
       });
     },
     async has(ep: LibraryEpisode) {

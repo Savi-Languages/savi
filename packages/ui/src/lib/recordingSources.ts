@@ -1,3 +1,4 @@
+import { guardAccount } from "./accountSubject";
 import { api, daemonApi, drive } from "./instances";
 import { getAudioSync } from "./audioSyncSettings";
 import { nativeEpisodeDownloads } from "./episodeDownloads";
@@ -14,7 +15,7 @@ export async function* recordingSources(
   captureId?: string | null,
   lang?: string,
 ): AsyncGenerator<LibraryEpisode> {
-  const session = api.token;
+  const check = guardAccount(api);
   const capture = captureId ?? episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   function matches(ep: {
     id: string;
@@ -40,22 +41,24 @@ export async function* recordingSources(
         .then((r) => r.episodes.find(matches))
         .catch(() => undefined)
     : undefined;
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   if (local) yield { ...local, source: "daemon" };
 
-  if (api.token !== session) throw Error("Account changed.");
-  const saved = await nativeEpisodeDownloads()
-    ?.list?.()
-    .catch(() => []);
-  const offline = saved?.map(driveLibraryEpisode).find(matches);
-  if (api.token !== session) throw Error("Account changed.");
+  check();
+  const downloads = nativeEpisodeDownloads();
+  const offline = downloads?.find
+    ? await downloads.find(matches).catch(() => null)
+    : (await downloads?.list?.().catch(() => []))
+        ?.map(driveLibraryEpisode)
+        .find(matches);
+  check();
   if (offline) yield offline;
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   if (!getAudioSync().enabled) return;
   const files = captureId
     ? await drive.listReviewEpisodeFiles(episodeId, captureId)
     : await drive.listReviewEpisodeFiles(episodeId);
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   for (const ep of assembleDriveEpisodes(files).map(driveLibraryEpisode)) {
     if (matches(ep)) yield ep;
   }

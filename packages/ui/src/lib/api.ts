@@ -452,6 +452,14 @@ export class ApiClient {
     );
   }
 
+  recentRecordings(lang: string, limit: number, after?: string) {
+    const query = new URLSearchParams({ lang, limit: String(limit) });
+    if (after) query.set("after", after);
+    return this.getJson<EpisodesResponse & { next: string | null }>(
+      "/v2/library/recent-episodes?" + query,
+    );
+  }
+
   getSidecar(episodeId: string): Promise<Sidecar> {
     return this.getJson<Sidecar>(
       `/v2/episodes/${encodeURIComponent(episodeId)}`,

@@ -1,5 +1,6 @@
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
+import { guardAccount } from "../lib/accountSubject";
 import { api } from "../lib/instances";
 import {
   discoverEpisode,
@@ -7,7 +8,11 @@ import {
   type DiscoveryReport,
   type DiscoveryStatus,
 } from "../lib/episodeDiscovery";
-import type { LibraryEpisode } from "../lib/driveLibrary";
+import {
+  discoveryRecordings,
+  type DiscoveryChoice,
+  type DiscoveryPage,
+} from "../lib/discoveryRecordings";
 import type { WatchReviewItem } from "../lib/watchReview";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
 
@@ -15,17 +20,25 @@ const JMDICT_PROJECT_URL =
   "https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html";
 
 export default function EpisodeDiscoveryPanel({
-  episodes,
   items,
   onAdded,
-  loadRecordings,
+  onEnabledChange,
+  expanded = true,
+  loadPage = discoveryRecordings,
 }: {
-  episodes: LibraryEpisode[];
   items: WatchReviewItem[];
   onAdded: () => void;
-  loadRecordings?: () => void;
+  onEnabledChange?: (enabled: boolean) => void;
+  expanded?: boolean;
+  loadPage?: typeof discoveryRecordings;
 }) {
+  const [browsing, setBrowsing] = useState(expanded);
+  const [recordings, setRecordings] = useState<DiscoveryPage>({ choices: [] });
+  const [loadingRecordings, setLoadingRecordings] = useState(false);
+  const [recordingRetry, setRecordingRetry] = useState(0);
+  const request = useRef(0);
   const [status, setStatus] = useState<DiscoveryStatus | null>(null);
+  const [statusError, setStatusError] = useState(false);
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -33,21 +46,88 @@ export default function EpisodeDiscoveryPanel({
   const [report, setReport] = useState<DiscoveryReport | null>(null);
   const alive = useRef(true);
   const running = useRef(false);
-  const attempted = useRef(new Map<string, number>());
+  const autoDay = useRef<number | null>(null);
   useEffect(() => {
-    if (status?.enabled) loadRecordings?.();
-  }, [status?.enabled, loadRecordings]);
-  const choices = episodes
-    .filter((e) => e.lang === "ja")
-    .slice()
-    .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
-  const episode = choices.find((e) => e.id === selected) ?? choices[0];
+    if (expanded) setBrowsing(true);
+  }, [expanded]);
+  const needsRecordings = !!status?.enabled && (browsing || !!status.remaining);
+  useEffect(() => {
+    const version = ++request.current;
+    if (!needsRecordings) {
+      setRecordings({ choices: [] });
+      setLoadingRecordings(false);
+      return;
+    }
+    setLoadingRecordings(true);
+    loadPage(browsing ? 12 : 1)
+      .then((page) => {
+        if (version === request.current) setRecordings(page);
+      })
+      .catch(() => {
+        if (version === request.current)
+          setRecordings({
+            choices: [],
+            warning: "Recordings could not be loaded.",
+          });
+      })
+      .finally(() => {
+        if (version === request.current) setLoadingRecordings(false);
+      });
+    return () => {
+      request.current++;
+    };
+  }, [needsRecordings, browsing, loadPage, recordingRetry]);
+
+  async function loadMore(retrying = false) {
+    const cursor = retrying ? recordings.retry : recordings.next;
+    if (!cursor || loadingRecordings) return;
+    const version = request.current;
+    setLoadingRecordings(true);
+    try {
+      const page = await loadPage(12, cursor);
+      if (version !== request.current) return;
+      setRecordings((old) => {
+        const seen = new Set(old.choices.map((choice) => choice.key));
+        const next = { ...(retrying ? old.next : {}), ...page.next };
+        const retry = { ...(retrying ? {} : old.retry), ...page.retry };
+        return {
+          next: Object.keys(next).length ? next : undefined,
+          retry: Object.keys(retry).length ? retry : undefined,
+          warning:
+            page.warning || (!retrying && old.retry ? old.warning : undefined),
+          choices: [
+            ...old.choices,
+            ...page.choices.filter((choice) => !seen.has(choice.key)),
+          ],
+        };
+      });
+    } catch {
+      if (version === request.current)
+        setRecordings((old) => ({
+          ...old,
+          next: retrying ? old.next : undefined,
+          retry: { ...old.retry, ...cursor },
+          warning: "More recordings could not be loaded.",
+        }));
+    } finally {
+      if (version === request.current) setLoadingRecordings(false);
+    }
+  }
+  const choices = recordings.choices;
+  const episode = choices.find((e) => e.key === selected) ?? choices[0];
   async function refresh() {
+    setStatusError(false);
     try {
       const s = await discoveryStatus();
-      if (alive.current) setStatus(s);
-    } catch (e) {
-      if (alive.current) setError(String(e));
+      if (alive.current) {
+        setStatus(s);
+        onEnabledChange?.(s.enabled);
+      }
+    } catch {
+      if (alive.current) {
+        setStatus(null);
+        setStatusError(true);
+      }
     }
   }
   useEffect(() => {
@@ -57,20 +137,23 @@ export default function EpisodeDiscoveryPanel({
       alive.current = false;
     };
   }, []);
-  async function scan() {
-    if (!episode || !status?.enabled || running.current) return;
+  async function scan(choice: DiscoveryChoice | undefined = episode) {
+    if (!choice || !status?.enabled || !status.remaining || running.current)
+      return;
     running.current = true;
     setBusy(true);
     setError("");
     setReport(null);
-    const day = Math.floor(Date.now() / 86400000);
-    const key = `${episode.id}:${episode.createdAtMs}:${day}`;
-    attempted.current.set(key, Date.now());
     try {
-      const r = await discoverEpisode(episode, items);
+      const check = guardAccount(api);
+      const recording = await choice.open();
+      check();
+      if (!alive.current) return;
+      const r = await discoverEpisode(recording, items);
+      check();
       if (alive.current) {
         setReport(r);
-        onAdded();
+        if (r.added) onAdded();
         await refresh();
       }
     } catch (e) {
@@ -80,8 +163,8 @@ export default function EpisodeDiscoveryPanel({
       if (alive.current) setBusy(false);
     }
   }
-  // Once per episode/day on opening review; a failed request backs off rather
-  // than starting another expensive model call during every UI render.
+  // Opening Review with the option enabled scans the latest recording once.
+  // Browsing or selecting another recording requires a manual scan.
   useEffect(() => {
     if (
       saving ||
@@ -92,15 +175,11 @@ export default function EpisodeDiscoveryPanel({
     )
       return;
     const day = Math.floor(Date.now() / 86400000);
-    const key = `${episode.id}:${episode.createdAtMs}:${day}`;
-    if (!attempted.current.has(key)) void scan();
-  }, [
-    saving,
-    status?.enabled,
-    status?.remaining,
-    episode?.id,
-    episode?.createdAtMs,
-  ]);
+    if (autoDay.current !== day) {
+      autoDay.current = day;
+      void scan(choices[0]);
+    }
+  }, [saving, status?.enabled, status?.remaining, choices]);
   return (
     <section
       aria-label="Extra discoveries"
@@ -110,7 +189,11 @@ export default function EpisodeDiscoveryPanel({
         <h2 className="font-semibold">Words you may have missed</h2>
         <span className="text-sm text-muted">
           {status ? (
-            `${status.used} / 10 today`
+            `${status.used} / ${status.limit} today`
+          ) : statusError ? (
+            <button className="linklike" onClick={() => void refresh()}>
+              Retry allowance check
+            </button>
           ) : (
             <LoadingLabel>Checking allowance…</LoadingLabel>
           )}
@@ -159,7 +242,7 @@ export default function EpisodeDiscoveryPanel({
               <select
                 aria-label="Episode for extra discoveries"
                 disabled={busy}
-                value={episode?.id ?? ""}
+                value={episode?.key ?? ""}
                 onChange={(e) => setSelected(e.target.value)}
                 className={
                   "mt-2 block min-h-11 w-full min-w-0 rounded-lg border " +
@@ -167,16 +250,49 @@ export default function EpisodeDiscoveryPanel({
                 }
               >
                 {choices.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.show} · {e.title}
+                  <option key={e.key} value={e.key}>
+                    {e.show ? e.show + " · " : ""}
+                    {e.title}
                   </option>
                 ))}
               </select>
             </label>
-          ) : (
+          ) : loadingRecordings ? (
+            <p role="status">
+              <LoadingLabel>Loading recordings…</LoadingLabel>
+            </p>
+          ) : !recordings.warning ? (
             <p className="text-sm text-muted">
               A recorded episode with its full subtitles is needed. It will
               appear here after syncing.
+            </p>
+          ) : null}
+          {recordings.next && (
+            <button
+              className="linklike"
+              disabled={loadingRecordings || busy}
+              onClick={() => void loadMore()}
+            >
+              {loadingRecordings ? (
+                <LoadingLabel>Loading recordings…</LoadingLabel>
+              ) : (
+                "More recordings"
+              )}
+            </button>
+          )}
+          {recordings.warning && (
+            <p role="status">
+              {recordings.warning}{" "}
+              <button
+                className="linklike"
+                disabled={loadingRecordings || busy}
+                onClick={() => {
+                  if (recordings.retry) void loadMore(true);
+                  else setRecordingRetry((n) => n + 1);
+                }}
+              >
+                Retry recordings
+              </button>
             </p>
           )}
           {busy ? (

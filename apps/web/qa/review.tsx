@@ -50,7 +50,9 @@ const base: WatchReviewItem = {
   state: "scheduled",
   context: ["君たちのしたことは", line, "…ですよね？"],
 };
-let discoveriesEnabled = false;
+let discoveriesEnabled = new URLSearchParams(location.search).has(
+  "enabledDiscoveries",
+);
 let discoveryUsed = 0;
 let items = [
   base,
@@ -209,6 +211,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({
       settings: {
         saviDailyAdmissions: { value: 20 },
+        saviEpisodeDiscoveries: { value: discoveriesEnabled },
         saviRecordedHistoryComplete: { value: true },
         mediaIdentity: {
           value: {
@@ -234,8 +237,9 @@ const sampleFetch: typeof fetch = async (input, init) => {
     discoveriesEnabled = body.value;
   if (path.startsWith("/v2/settings/"))
     return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
-  if (path === "/v2/episodes")
+  if (path === "/v2/episodes" || path === "/v2/library/recent-episodes")
     return respond({
+      next: null,
       episodes: new URLSearchParams(location.search).has("discover")
         ? [
             {
@@ -291,6 +295,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
           sourceStartMs: 852000,
           text: line,
         },
+        ...(new URLSearchParams(location.search).has("cueGaps")
+          ? [
+              {
+                index: 1,
+                startMs: 8400,
+                endMs: 11000,
+                sourceStartMs: 860400,
+                text: "本当ですか？",
+              },
+            ]
+          : []),
         ...(new URLSearchParams(location.search).has("grouped")
           ? [
               {
@@ -310,12 +325,15 @@ const sampleFetch: typeof fetch = async (input, init) => {
     if (init?.method === "POST") {
       await new Promise((resolve) => setTimeout(resolve, 2500));
       discoveryUsed = 1;
-      items.push({
-        ...base,
-        id: "discovery-sample",
-        kind: "discovery",
-        focus: "信用",
-      });
+      items = [
+        ...items,
+        {
+          ...base,
+          id: "discovery-sample",
+          kind: "discovery",
+          focus: "信用",
+        },
+      ];
       return respond({
         status: "complete",
         added: 1,
@@ -461,7 +479,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       id: `added-${i}`,
       focus: t.focus,
     }));
-    items.push(...added);
+    items = [...items, ...added];
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {

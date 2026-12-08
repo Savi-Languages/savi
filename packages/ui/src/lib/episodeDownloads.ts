@@ -3,7 +3,22 @@ import {
   type DriveEpisode,
   type LibraryEpisode,
 } from "./driveLibrary";
+export interface DownloadCursor {
+  createdAtMs: number;
+  captureId: string;
+}
 export interface EpisodeDownloads {
+  recent?(
+    lang: string,
+    limit: number,
+    after?: DownloadCursor,
+  ): Promise<{
+    episodes: DriveEpisode[];
+    next?: DownloadCursor;
+  }>;
+  find?(
+    matches: (episode: LibraryEpisode) => boolean,
+  ): Promise<LibraryEpisode | null>;
   list?(): Promise<DriveEpisode[]>;
   verify?(episode: LibraryEpisode): Promise<boolean>;
   has(episode: LibraryEpisode): Promise<boolean>;

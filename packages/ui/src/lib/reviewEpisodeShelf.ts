@@ -71,16 +71,12 @@ function sortKey(text: string) {
   });
 }
 type EpisodeOrder = [string, string, string];
-function compareEpisode(a: EpisodeOrder, b: EpisodeOrder) {
-  for (const [left, right] of [
-    [sortKey(a[0]), sortKey(b[0])],
-    [a[0], b[0]],
-    [sortKey(a[1]), sortKey(b[1])],
-    [a[1], b[1]],
-    [a[2], b[2]],
-  ]) {
-    if (left !== right) return left < right ? -1 : 1;
-  }
+function order([show, title, key]: EpisodeOrder) {
+  return [sortKey(show), show, sortKey(title), title, key];
+}
+function compare(left: readonly string[], right: readonly string[]) {
+  for (let i = 0; i < left.length; i++)
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
   return 0;
 }
 export function reviewShelfUrl(query: ShelfQuery) {
@@ -95,114 +91,176 @@ export function reviewShelfUrl(query: ShelfQuery) {
   return "/episodes?" + params;
 }
 
-// Used only after an explicit legacy-server load. Preserve the original item
-// identifiers and timings so selecting a grouped book still replays its cue.
+interface Group {
+  key: string;
+  show: string;
+  title: string;
+  order: string[];
+  search: string;
+  times: number[];
+  items: WatchReviewItem[];
+  sortedItems: boolean;
+}
+
+function indexLanguage(items: readonly WatchReviewItem[], lang: string) {
+  const known = new Set(
+    items
+      .filter((i) => i.lang === lang && i.feedback === "already_known")
+      .map((i) => i.focus.trim())
+      .filter(Boolean),
+  );
+  const byKey = new Map<string, Group>();
+  for (const item of items) {
+    if (
+      item.lang !== lang ||
+      item.dismissed ||
+      item.feedback === "already_known" ||
+      known.has(item.focus.trim())
+    )
+      continue;
+    const show = item.show.trim() || "Other watching";
+    const { key, title } = reviewEpisodeIdentity(item);
+    const id = JSON.stringify([show, key]);
+    let group = byKey.get(id);
+    if (!group) {
+      group = {
+        key,
+        show,
+        title,
+        search: "",
+        order: order([show, title, key]),
+        times: [],
+        items: [],
+        sortedItems: false,
+      };
+      byKey.set(id, group);
+    } else if (group.title !== title) {
+      const alternative = order([show, title, key]);
+      if (compare(alternative, group.order) < 0) {
+        group.title = title;
+        group.order = alternative;
+      }
+    }
+    group.items.push(item);
+    const at = reviewReadyAt(item);
+    if (at !== null) group.times.push(at);
+  }
+  const groups = [...byKey.values()].sort((a, b) => compare(a.order, b.order));
+  for (const group of groups) {
+    group.search = librarySearchKey(group.show + " " + group.title);
+    group.times.sort((a, b) => a - b);
+  }
+  return { groups, byKey };
+}
+
+// A fresh legacy download or local grade replaces the snapshot. Reuse its
+// per-language ordering for typing, pagination and foreground refreshes.
+const snapshots = new WeakMap<
+  readonly WatchReviewItem[],
+  Map<string, ReturnType<typeof indexLanguage>>
+>();
+
+function readyCount(times: number[], now: number) {
+  let lo = 0,
+    hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (times[mid] <= now) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function compareCard(
+  item: WatchReviewItem,
+  start: number,
+  created: number,
+  id: string,
+) {
+  return (
+    item.lineStartMs - start ||
+    item.createdAtMs - created ||
+    (item.id < id ? -1 : item.id > id ? 1 : 0)
+  );
+}
+
+// Used after the learner explicitly opens a legacy collection. Original
+// IDs and timings stay on the cards even when two sources share a shelf row.
 export function legacyShelfPage(
-  items: WatchReviewItem[],
+  items: readonly WatchReviewItem[],
   query: ShelfQuery,
   now: number,
 ): ShelfPage {
-  const known = new Set(
-    items
-      .filter(
-        (i) =>
-          i.lang === query.lang &&
-          i.feedback === "already_known" &&
-          i.focus.trim(),
-      )
-      .map((i) => i.focus.trim()),
-  );
-  const episodes = new Map<string, ShelfEpisode>();
-  const cards: WatchReviewItem[] = [];
-  for (const item of items) {
-    const show = item.show.trim() || "Other watching";
-    if (
-      item.lang !== query.lang ||
-      item.dismissed ||
-      item.feedback === "already_known" ||
-      known.has(item.focus.trim()) ||
-      (query.show && show !== query.show)
-    )
-      continue;
-    const { key, title } = reviewEpisodeIdentity(item);
-    const at = reviewReadyAt(item);
-    const ready = at !== null && at <= now;
-    if (query.episode) {
-      if (
-        query.episode === key &&
-        ready &&
-        (!query.ids || query.ids.includes(item.id))
-      )
-        cards.push(item);
-      continue;
-    }
-    const id = JSON.stringify([show, key]);
-    const group = episodes.get(id) ?? {
-      key,
-      show,
-      title,
-      saved: 0,
-      ready: 0,
-      nextDue: null,
-    };
-    group.saved++;
-    if (ready) group.ready++;
-    if (
-      at !== null &&
-      at > now &&
-      (group.nextDue === null || at < group.nextDue)
-    )
-      group.nextDue = at;
-    if (compareEpisode([show, title, key], [show, group.title, key]) < 0)
-      group.title = title;
-    episodes.set(id, group);
+  let languages = snapshots.get(items);
+  if (!languages) {
+    languages = new Map();
+    snapshots.set(items, languages);
+  }
+  let index = languages.get(query.lang);
+  if (!index) {
+    index = indexLanguage(items, query.lang);
+    languages.set(query.lang, index);
   }
   const page: ShelfPage = { episodes: [], items: [], next: null };
+  const limit = Math.max(1, Math.min(32, query.limit));
   if (query.episode) {
-    cards.sort(
-      (a, b) =>
-        a.lineStartMs - b.lineStartMs ||
-        a.createdAtMs - b.createdAtMs ||
-        a.id.localeCompare(b.id),
-    );
+    const group = index.byKey.get(JSON.stringify([query.show, query.episode]));
+    if (!group) return page;
+    if (!group.sortedItems) {
+      group.items.sort((a, b) =>
+        compareCard(a, b.lineStartMs, b.createdAtMs, b.id),
+      );
+      group.sortedItems = true;
+    }
     const cursor: [number, number, string] | undefined = query.after
       ? JSON.parse(query.after)
       : undefined;
-    const remaining = !cursor
-      ? cards
-      : cards.filter(
-          (i) =>
-            (i.lineStartMs - cursor[0] ||
-              i.createdAtMs - cursor[1] ||
-              i.id.localeCompare(cursor[2])) > 0,
-        );
-    page.items = remaining.slice(0, query.limit);
-    if (remaining.length > query.limit) {
-      const last = page.items[page.items.length - 1];
-      page.next = JSON.stringify([last.lineStartMs, last.createdAtMs, last.id]);
+    for (const item of group.items) {
+      const at = reviewReadyAt(item);
+      if (
+        at === null ||
+        at > now ||
+        (query.ids && !query.ids.includes(item.id)) ||
+        (cursor && compareCard(item, ...cursor) <= 0)
+      )
+        continue;
+      if (page.items.length === limit) {
+        const last = page.items[limit - 1];
+        page.next = JSON.stringify([
+          last.lineStartMs,
+          last.createdAtMs,
+          last.id,
+        ]);
+        break;
+      }
+      page.items.push(item);
     }
     return page;
   }
   const search = librarySearchKey(query.q ?? "");
-  const sorted = [...episodes.values()]
-    .filter(
-      (e) =>
-        (query.all || e.ready) &&
-        librarySearchKey(e.show + " " + e.title).includes(search),
+  const after = query.after ? order(JSON.parse(query.after)) : null;
+  for (const group of index.groups) {
+    if (
+      (query.show && group.show !== query.show) ||
+      (after && compare(group.order, after) <= 0) ||
+      !group.search.includes(search)
     )
-    .sort((a, b) =>
-      compareEpisode([a.show, a.title, a.key], [b.show, b.title, b.key]),
-    );
-  const cursor: EpisodeOrder | undefined = query.after
-    ? JSON.parse(query.after)
-    : undefined;
-  const remaining = cursor
-    ? sorted.filter((e) => compareEpisode([e.show, e.title, e.key], cursor) > 0)
-    : sorted;
-  page.episodes = remaining.slice(0, query.limit);
-  if (remaining.length > query.limit) {
-    const last = page.episodes[page.episodes.length - 1];
-    page.next = JSON.stringify([last.show, last.title, last.key]);
+      continue;
+    const ready = readyCount(group.times, now);
+    if (!query.all && !ready) continue;
+    if (page.episodes.length === limit) {
+      const last = page.episodes[limit - 1];
+      page.next = JSON.stringify([last.show, last.title, last.key]);
+      break;
+    }
+    page.episodes.push({
+      key: group.key,
+      show: group.show,
+      title: group.title,
+      ready,
+      saved: group.items.length,
+      nextDue: group.times[ready] ?? null,
+    });
   }
   return page;
 }

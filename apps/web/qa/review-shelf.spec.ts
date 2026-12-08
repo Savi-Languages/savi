@@ -25,6 +25,7 @@ test(
     await shelf.getByRole("button", { name: "Next", exact: true }).click();
     await expect(rows.first()).not.toHaveAccessibleName(first[0]);
     expect((await names()).some((row) => first.includes(row))).toBe(false);
+    await expect(shelf.getByRole("heading").first()).toBeFocused();
     await shelf.getByRole("button", { name: "Previous", exact: true }).click();
     await expect(rows.first()).toHaveAccessibleName(first[0]);
     const search = page.getByRole("searchbox", {
@@ -35,7 +36,7 @@ test(
     await search.fill("Antihero");
     await expect(rows).toHaveCount(1);
     await expect(rows).toHaveAccessibleName(
-      "Review Antihero, Antihero S01E02, 56 items ready",
+      "Review Antihero, S01E02, 56 items ready",
     );
     await rows.click();
     await expect(page.getByText("Item 1 of 24", { exact: true })).toBeVisible();
@@ -74,6 +75,7 @@ test(
     expect(await requests()).not.toContain("/v2/episodes");
     await page.getByRole("button", { name: "Back to episodes" }).click();
     await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toBeFocused();
     await search.fill("");
     await expect(rows).toHaveCount(12);
     if (info.project.use.isMobile) {
@@ -137,11 +139,46 @@ test(
     const rows = shelf.getByRole("button", { name: /^Review / });
     await expect(rows).toHaveCount(1);
     await expect(rows).toHaveAccessibleName(
-      "Review Antihero, Antihero " + "S01E02, 56 items ready",
+      "Review Antihero, S01E02, 56 items ready",
     );
     const calls = await page.evaluate(
       () => (window as Window & { reviewRequests: string[] }).reviewRequests,
     );
     expect(calls.filter((path) => path === "/v2/watch-review")).toHaveLength(1);
+  },
+);
+
+test(
+  "an existing discovery opt-in reads " + "one recent recording on entry",
+  async ({ page }) => {
+    await page.goto("/qa/?largeShelf&discover=1&enabledDiscoveries");
+    const calls = () =>
+      page.evaluate(
+        () => (window as Window & { reviewRequests: string[] }).reviewRequests,
+      );
+    await expect
+      .poll(
+        async () =>
+          (await calls()).filter((path) => path === "/v2/watch-review/discover")
+            .length,
+      )
+      .toBeGreaterThanOrEqual(3);
+    const requests = await calls();
+    const recordings = requests.filter((path) =>
+      path.startsWith("/v2/library/recent-episodes?"),
+    );
+    expect(recordings).toHaveLength(1);
+    expect(
+      new URL(recordings[0], "http://localhost").searchParams.get("limit"),
+    ).toBe("1");
+    expect(requests).not.toContain("/v2/episodes");
+    expect(requests).not.toContain("/v2/watch-review");
+    const preferences = page
+      .locator("details")
+      .filter({
+        has: page.getByRole("heading", { name: "Review preferences" }),
+      })
+      .first();
+    await expect(preferences).not.toHaveAttribute("open", "");
   },
 );

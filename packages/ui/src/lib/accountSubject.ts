@@ -33,3 +33,16 @@ export function accountScope(token: string | null | undefined): string {
     return "credential:" + (token ?? "");
   }
 }
+
+/** Capture the account that owns a multi-step request, including its server. */
+export function guardAccount(client: {
+  baseUrl: string;
+  token: string | null;
+}): () => void {
+  const server = client.baseUrl;
+  const owner = accountScope(client.token);
+  return () => {
+    if (client.baseUrl !== server || accountScope(client.token) !== owner)
+      throw Error("Account changed. Reopen the episode.");
+  };
+}

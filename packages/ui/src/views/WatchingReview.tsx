@@ -11,9 +11,13 @@ import ReviewTargetPicker from "./ReviewTargetPicker";
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import Icon from "./Icon";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { immersionLibrary } from "../lib/immersion";
-import type { LibraryEpisode } from "../lib/driveLibrary";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAppLang } from "../lib/appLang";
 import {
   refreshAnkiKnowledge,
@@ -44,6 +48,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const legacyLoad = useRef<Promise<void> | null>(null);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [discoverOnOpen, setDiscoverOnOpen] = useState(false);
   const [decisions, setDecisions] = useState<
     Array<{
       id: string;
@@ -89,10 +94,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
-  const [recordedEpisodes, setRecordedEpisodes] = useState<LibraryEpisode[]>(
-    [],
-  );
-  const [libraryWarning, setLibraryWarning] = useState("");
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">(
     "idle",
   );
@@ -180,27 +181,22 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       audioRevoke.current?.();
     };
   }, []);
-  const refreshLibrary = useCallback(() => {
-    void immersionLibrary()
-      .then(({ episodes, warnings }) => {
-        if (alive.current) {
-          setRecordedEpisodes(episodes);
-          setLibraryWarning(
-            warnings.length
-              ? "Some recordings could not be loaded. Episodes with saved " +
-                  "review items are still available."
-              : "",
-          );
-        }
+  useEffect(() => {
+    if (lang !== "ja") return;
+    let current = true;
+    // Read the saved opt-in before asking for recordings or AI. Settings
+    // share the account-scoped cache used elsewhere in the app.
+    void api
+      .getSettings("episodeDiscovery")
+      .then(({ settings }) => {
+        if (current)
+          setDiscoverOnOpen(settings.saviEpisodeDiscoveries?.value === true);
       })
-      .catch(() => {
-        if (alive.current)
-          setLibraryWarning(
-            "Recordings could not be loaded. Your saved review items are " +
-              "still available.",
-          );
-      });
-  }, []);
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [lang]);
   useEffect(() => {
     if (preferencesOpen) void loadPreferences();
   }, [preferencesOpen]);
@@ -327,7 +323,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       previous.includes(id) ? previous : [...previous, id],
     );
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     requestGeneration.current++;
     playGeneration.current++;
     setRevealed(false);
@@ -341,7 +337,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       reviewCard.current?.focus({ preventScroll: true });
     }
   }, [item?.id, session === null]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
         !item ||
@@ -1027,266 +1023,273 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </section>
       )}
 
-      {!session && (
-        <details
-          className="rounded-2xl border border-border bg-surface"
-          onToggle={(event) => {
-            if (event.target === event.currentTarget)
-              setPreferencesOpen(event.currentTarget.open);
-          }}
+      <details
+        hidden={!!session}
+        className="rounded-2xl border border-border bg-surface"
+        onToggle={(event) => {
+          if (event.target === event.currentTarget)
+            setPreferencesOpen(event.currentTarget.open);
+        }}
+      >
+        <summary
+          className={
+            "flex cursor-pointer list-none items-center justify-between " +
+            "gap-4 p-5 marker:hidden"
+          }
         >
-          <summary
+          <div>
+            <h2 className="font-semibold">Review preferences</h2>
+            <p className="mt-1 text-sm text-muted">
+              Daily limit, AI selection, and learning evidence
+            </p>
+          </div>
+          <span aria-hidden="true" className="text-muted">
+            ⌄
+          </span>
+        </summary>
+        <div className="flex flex-col gap-6 border-t border-border p-5">
+          {lang === "ja" && (preferencesOpen || discoverOnOpen) && (
+            <EpisodeDiscoveryPanel
+              expanded={preferencesOpen && !session}
+              onEnabledChange={setDiscoverOnOpen}
+              items={items}
+              onAdded={() => {
+                if (legacyItems.current)
+                  void openLegacy().catch(() => {
+                    if (alive.current)
+                      setError(
+                        "Your words were saved. Refresh saved " +
+                          "episodes to see them.",
+                      );
+                  });
+                else refreshShelf((n) => n + 1);
+              }}
+            />
+          )}
+          <label
             className={
-              "flex cursor-pointer list-none items-center justify-between " +
-              "gap-4 p-5 marker:hidden"
+              "flex flex-col gap-2 sm:flex-row sm:items-center " +
+              "sm:justify-between"
             }
           >
-            <div>
-              <h2 className="font-semibold">Review preferences</h2>
-              <p className="mt-1 text-sm text-muted">
-                Daily limit, AI selection, and learning evidence
-              </p>
-            </div>
-            <span aria-hidden="true" className="text-muted">
-              ⌄
+            <span>
+              <strong className="block text-sm">New hover items per day</strong>
+              <span className="text-xs text-muted">
+                Up to 20 hover picks, plus a separate allowance of 10 episode
+                discoveries
+              </span>
             </span>
-          </summary>
-          <div className="flex flex-col gap-6 border-t border-border p-5">
-            {lang === "ja" && preferencesOpen && (
-              <EpisodeDiscoveryPanel
-                episodes={recordedEpisodes}
-                items={items}
-                onAdded={() => refreshShelf((n) => n + 1)}
-                loadRecordings={refreshLibrary}
-              />
-            )}
-            {libraryWarning && <p role="status">{libraryWarning}</p>}
-            <label
-              className={
-                "flex flex-col gap-2 sm:flex-row sm:items-center " +
-                "sm:justify-between"
-              }
-            >
-              <span>
-                <strong className="block text-sm">
-                  New hover items per day
-                </strong>
-                <span className="text-xs text-muted">
-                  Up to 20 hover picks, plus a separate allowance of 10 episode
-                  discoveries
-                </span>
-              </span>
-              <select
-                aria-label="New hover items per day"
-                className={`savi-select ${secondaryButton}`}
-                style={{ fontSize: "1rem" }}
-                value={dailyLimit}
-                disabled={busy}
-                onChange={async (event) => {
-                  const value = Number(event.target.value);
-                  setBusy(true);
-                  try {
-                    await api.putSetting(
-                      "saviDailyAdmissions",
-                      value,
-                      Date.now(),
-                    );
-                    setDailyLimit(value);
-                  } catch (cause) {
-                    setError(String(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {[0, 1, 3, 5, 10, 20].map((number) => (
-                  <option key={number} value={number}>
-                    {number}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-start gap-3">
-              <input
-                className="mt-1"
-                type="checkbox"
-                checked={autoAdmit}
-                disabled={busy}
-                onChange={async () => {
-                  setBusy(true);
-                  try {
-                    const result = await api.putSetting(
-                      "saviAutoAdmit",
-                      !autoAdmit,
-                      Date.now(),
-                    );
-                    setAutoAdmit(result.value === true);
-                  } catch (cause) {
-                    setError(String(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-              <span>
-                <strong className="block text-sm">
-                  Automatically add strong AI picks
-                </strong>
-                <span className="text-xs text-muted">
-                  Adds candidates within your daily limit; everything else stays
-                  saved for you to choose.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-3">
-              <input
-                className="mt-1"
-                type="checkbox"
-                checked={hoverEnabled}
-                disabled={busy || loading}
-                onChange={() => void toggleHover()}
-              />
-              <span>
-                <strong className="block text-sm">
-                  Learn from paused subtitle hovers
-                </strong>
-                <span className="text-xs text-muted">
-                  After 1.5 seconds, AI can save useful lines from the browser
-                  extension.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-3">
-              <input
-                className="mt-1"
-                type="checkbox"
-                checked={recordedHistoryComplete}
-                disabled={busy || loading}
-                onChange={async () => {
-                  setBusy(true);
-                  try {
-                    const result = await api.putSetting(
-                      "saviRecordedHistoryComplete",
-                      !recordedHistoryComplete,
-                      Date.now(),
-                    );
-                    setRecordedHistoryComplete(result.value === true);
-                  } catch (cause) {
-                    setError(String(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-              <span>
-                <strong className="block text-sm">
-                  Use Anki and Savi as my complete knowledge baseline
-                </strong>
-                <span className="text-xs text-muted">
-                  Words absent from both histories count as new when AI
-                  evaluates a line.
-                </span>
-              </span>
-            </label>
-            <div className="rounded-xl bg-surface-2 p-4">
-              <p className="text-sm font-medium">
-                Anki evidence ·{" "}
-                {ankiKnowledge.state === "syncing"
-                  ? "refreshing…"
-                  : ankiKnowledge.lastUpdatedMs
-                    ? `${ankiKnowledge.entries.toLocaleString()} entries`
-                    : "not refreshed"}
-              </p>
-              {ankiKnowledge.lastUpdatedMs && (
-                <p className="mt-1 text-xs text-muted">
-                  Updated{" "}
-                  {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}
-                </p>
-              )}
-              {ankiKnowledge.note && (
-                <p className="mt-2 text-xs text-muted">{ankiKnowledge.note}</p>
-              )}
-              {ankiKnowledge.truncated && (
-                <p className="mt-2 text-xs text-muted">
-                  The strongest entries were kept within the snapshot limit.
-                </p>
-              )}
-              <button
-                className={`${secondaryButton} mt-3`}
-                disabled={ankiKnowledge.state === "syncing"}
-                onClick={() => void refreshAnkiKnowledge(lang, { force: true })}
-              >
-                Refresh Anki evidence
-              </button>
-            </div>
-            <details
-              className="rounded-xl border border-border p-4"
-              onToggle={(event) => {
-                if (
-                  event.target === event.currentTarget &&
-                  event.currentTarget.open &&
-                  !legacyItems.current
-                ) {
-                  void watchReviewRequest<{ aiDecisions: typeof decisions }>(
-                    "/activity",
-                  )
-                    .then((value) => {
-                      if (alive.current) setDecisions(value.aiDecisions);
-                    })
-                    .catch(() => {
-                      if (alive.current)
-                        setError("Couldn’t load recent AI activity.");
-                    });
+            <select
+              aria-label="New hover items per day"
+              className={`savi-select ${secondaryButton}`}
+              style={{ fontSize: "1rem" }}
+              value={dailyLimit}
+              disabled={busy}
+              onChange={async (event) => {
+                const value = Number(event.target.value);
+                setBusy(true);
+                try {
+                  await api.putSetting(
+                    "saviDailyAdmissions",
+                    value,
+                    Date.now(),
+                  );
+                  setDailyLimit(value);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
                 }
               }}
             >
-              <summary className="cursor-pointer text-sm font-medium">
-                AI activity ·{" "}
-                {
-                  decisions.filter(
-                    (decision) =>
-                      decision.lang === lang && decision.status === "pending",
-                  ).length
-                }{" "}
-                pending
-              </summary>
-              <p className="my-3 text-xs text-muted">
-                Recent subtitle-hover decisions and the evidence behind them.
-              </p>
-              {decisions.filter((decision) => decision.lang === lang).length ===
-              0 ? (
-                <p className="text-sm text-muted">
-                  No hover candidates assessed yet.
-                </p>
+              {[0, 1, 3, 5, 10, 20].map((number) => (
+                <option key={number} value={number}>
+                  {number}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={autoAdmit}
+              disabled={busy}
+              onChange={async () => {
+                setBusy(true);
+                try {
+                  const result = await api.putSetting(
+                    "saviAutoAdmit",
+                    !autoAdmit,
+                    Date.now(),
+                  );
+                  setAutoAdmit(result.value === true);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            <span>
+              <strong className="block text-sm">
+                Automatically add strong AI picks
+              </strong>
+              <span className="text-xs text-muted">
+                Adds candidates within your daily limit; everything else stays
+                saved for you to choose.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={hoverEnabled}
+              disabled={busy || loading}
+              onChange={() => void toggleHover()}
+            />
+            <span>
+              <strong className="block text-sm">
+                Learn from paused subtitle hovers
+              </strong>
+              <span className="text-xs text-muted">
+                After 1.5 seconds, AI can save useful lines from the browser
+                extension.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={recordedHistoryComplete}
+              disabled={busy || loading}
+              onChange={async () => {
+                setBusy(true);
+                try {
+                  const result = await api.putSetting(
+                    "saviRecordedHistoryComplete",
+                    !recordedHistoryComplete,
+                    Date.now(),
+                  );
+                  setRecordedHistoryComplete(result.value === true);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            <span>
+              <strong className="block text-sm">
+                Use Anki and Savi as my complete knowledge baseline
+              </strong>
+              <span className="text-xs text-muted">
+                Words absent from both histories count as new when AI evaluates
+                a line.
+              </span>
+            </span>
+          </label>
+          <div className="rounded-xl bg-surface-2 p-4">
+            <p className="text-sm font-medium">
+              Anki evidence ·{" "}
+              {ankiKnowledge.state === "syncing" ? (
+                <LoadingLabel>refreshing…</LoadingLabel>
+              ) : ankiKnowledge.lastUpdatedMs ? (
+                `${ankiKnowledge.entries.toLocaleString()} entries`
               ) : (
-                <ul className="flex flex-col gap-3">
-                  {decisions
-                    .filter((decision) => decision.lang === lang)
-                    .map((decision) => (
-                      <li
-                        key={decision.id}
-                        className="border-t border-border pt-3"
-                      >
-                        <strong className="text-sm">
-                          {decision.status === "saved"
-                            ? "Saved"
-                            : decision.status === "skipped"
-                              ? "Skipped"
-                              : "Pending"}
-                        </strong>
-                        <p lang={lang}>{decision.lineText}</p>
-                        <p className="text-sm text-muted">{decision.reason}</p>
-                        {decision.model && (
-                          <p className="text-xs text-muted">{decision.model}</p>
-                        )}
-                      </li>
-                    ))}
-                </ul>
+                "not refreshed"
               )}
-            </details>
+            </p>
+            {ankiKnowledge.lastUpdatedMs && (
+              <p className="mt-1 text-xs text-muted">
+                Updated {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}
+              </p>
+            )}
+            {ankiKnowledge.note && (
+              <p className="mt-2 text-xs text-muted">{ankiKnowledge.note}</p>
+            )}
+            {ankiKnowledge.truncated && (
+              <p className="mt-2 text-xs text-muted">
+                The strongest entries were kept within the snapshot limit.
+              </p>
+            )}
+            <button
+              className={`${secondaryButton} mt-3`}
+              disabled={ankiKnowledge.state === "syncing"}
+              onClick={() => void refreshAnkiKnowledge(lang, { force: true })}
+            >
+              Refresh Anki evidence
+            </button>
           </div>
-        </details>
-      )}
+          <details
+            className="rounded-xl border border-border p-4"
+            onToggle={(event) => {
+              if (
+                event.target === event.currentTarget &&
+                event.currentTarget.open &&
+                !legacyItems.current
+              ) {
+                void watchReviewRequest<{ aiDecisions: typeof decisions }>(
+                  "/activity",
+                )
+                  .then((value) => {
+                    if (alive.current) setDecisions(value.aiDecisions);
+                  })
+                  .catch(() => {
+                    if (alive.current)
+                      setError("Couldn’t load recent AI activity.");
+                  });
+              }
+            }}
+          >
+            <summary className="cursor-pointer text-sm font-medium">
+              AI activity ·{" "}
+              {
+                decisions.filter(
+                  (decision) =>
+                    decision.lang === lang && decision.status === "pending",
+                ).length
+              }{" "}
+              pending
+            </summary>
+            <p className="my-3 text-xs text-muted">
+              Recent subtitle-hover decisions and the evidence behind them.
+            </p>
+            {decisions.filter((decision) => decision.lang === lang).length ===
+            0 ? (
+              <p className="text-sm text-muted">
+                No hover candidates assessed yet.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {decisions
+                  .filter((decision) => decision.lang === lang)
+                  .map((decision) => (
+                    <li
+                      key={decision.id}
+                      className="border-t border-border pt-3"
+                    >
+                      <strong className="text-sm">
+                        {decision.status === "saved"
+                          ? "Saved"
+                          : decision.status === "skipped"
+                            ? "Skipped"
+                            : "Pending"}
+                      </strong>
+                      <p lang={lang}>{decision.lineText}</p>
+                      <p className="text-sm text-muted">{decision.reason}</p>
+                      {decision.model && (
+                        <p className="text-xs text-muted">{decision.model}</p>
+                      )}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </details>
+        </div>
+      </details>
     </div>
   );
 }

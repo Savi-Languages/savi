@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
 import type {
   ShelfEpisode,
@@ -9,6 +9,8 @@ import LoadingLabel from "./LoadingLabel";
 import Icon from "./Icon";
 import { navigate } from "../lib/navigation";
 
+const refreshIntervalMs = 60_000;
+
 interface Props {
   lang: string;
   active: boolean;
@@ -17,6 +19,13 @@ interface Props {
   openLegacy(): Promise<void>;
   sync(): Promise<void>;
   start(episode: ShelfEpisode, page: ShelfPage): void;
+}
+function rowTitle(episode: ShelfEpisode) {
+  const prefix = episode.show + " ";
+  const marker = episode.title.slice(prefix.length);
+  return episode.title.startsWith(prefix) && /^S[0-9]+E[0-9]+$/.test(marker)
+    ? marker
+    : episode.title;
 }
 function episodeStatus(episode: ShelfEpisode) {
   if (episode.ready) return readyCount(episode);
@@ -57,11 +66,17 @@ export default function ReviewEpisodeShelf({
   const [message, setMessage] = useState("");
   const [opening, setOpening] = useState("");
   const version = useRef(0);
+  const requestedAt = useRef(0);
   const lifetime = useRef<AbortController | null>(null);
   const shelf = useRef<HTMLElement>(null);
   const savedScroll = useRef(0);
   const lastRow = useRef<HTMLButtonElement | null>(null);
   const wasActive = useRef(active);
+  const focusAfterLoad = useRef<"return" | "page" | null>(null);
+  const pageQuery = useMemo<ShelfQuery>(
+    () => ({ lang, all, q: query, after, limit: 12 }),
+    [lang, all, query, after],
+  );
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       setQuery(search.trim());
@@ -77,23 +92,21 @@ export default function ReviewEpisodeShelf({
     }
     const controller = new AbortController();
     lifetime.current = controller;
-    const returning = !wasActive.current;
+    if (!wasActive.current) focusAfterLoad.current = "return";
     wasActive.current = true;
     setStatus("loading");
     setMessage("");
     setOpening("");
-    fetchPage({ lang, all, q: query, after, limit: 12 }, controller.signal)
+    requestedAt.current = Date.now();
+    fetchPage(pageQuery, controller.signal)
       .then((result) => {
         if (current !== version.current) return;
+        if (pageQuery.after && !result.episodes.length) {
+          setCursors((old) => old.slice(0, -1));
+          return;
+        }
         setPage(result);
         setStatus("ready");
-        if (returning)
-          requestAnimationFrame(() => {
-            if (current !== version.current) return;
-            const scroller = shelf.current?.closest("main");
-            if (scroller) scroller.scrollTop = savedScroll.current;
-            lastRow.current?.focus({ preventScroll: true });
-          });
       })
       .catch((cause: unknown) => {
         if (current !== version.current) return;
@@ -111,19 +124,58 @@ export default function ReviewEpisodeShelf({
       controller.abort();
       version.current++;
     };
-  }, [active, after, all, fetchPage, lang, query, reload, revision]);
+  }, [active, pageQuery, fetchPage, reload, revision]);
+  useLayoutEffect(() => {
+    const focus = focusAfterLoad.current;
+    if (!active || status !== "ready" || !focus || !shelf.current) return;
+    focusAfterLoad.current = null;
+    const root = shelf.current;
+    if (focus === "return") {
+      const scroller = root.closest("main");
+      if (scroller) scroller.scrollTop = savedScroll.current;
+      if (lastRow.current?.isConnected && !lastRow.current.disabled) {
+        lastRow.current.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const target =
+      root.querySelector<HTMLElement>("h2") ??
+      root.querySelector<HTMLInputElement>("input[type=search]");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  }, [active, page, status]);
   useEffect(() => {
     if (!active || status !== "ready" || opening) return;
-    const refresh = () => {
-      if (document.visibilityState === "visible") setReload((n) => n + 1);
+    const controller = new AbortController();
+    let checking = false;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      requestedAt.current = Date.now();
+      const current = version.current;
+      try {
+        const result = await fetchPage(pageQuery, controller.signal);
+        if (controller.signal.aborted || current !== version.current) return;
+        if (pageQuery.after && !result.episodes.length)
+          setCursors((old) => old.slice(0, -1));
+        else setPage(result);
+      } catch {
+        // Keep usable rows while a background refresh is offline.
+      } finally {
+        checking = false;
+      }
     };
-    const timer = window.setInterval(refresh, 60_000);
+    // The app can sleep between a request and its render. Its old response
+    // may omit words that became due while the screen was off.
+    if (Date.now() - requestedAt.current >= refreshIntervalMs) void refresh();
+    const timer = window.setInterval(refresh, refreshIntervalMs);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      controller.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [active, status, opening]);
+  }, [active, status, opening, fetchPage, pageQuery]);
   async function open(episode: ShelfEpisode, button: HTMLButtonElement) {
     if (opening) return;
     const current = ++version.current;
@@ -162,6 +214,7 @@ export default function ReviewEpisodeShelf({
       ref={shelf}
       hidden={!active}
       aria-label="Episodes"
+      aria-busy={status === "loading"}
       className="review-episode-shelf"
     >
       <div className="review-shelf-tools">
@@ -224,6 +277,11 @@ export default function ReviewEpisodeShelf({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+      {status === "loading" && page && (
+        <p role="status">
+          <LoadingLabel>Updating episodes…</LoadingLabel>
+        </p>
+      )}
       {status === "legacy" ? (
         <button
           className="reading-primary"
@@ -268,21 +326,21 @@ export default function ReviewEpisodeShelf({
       ) : (
         [...groups].map(([show, episodes]) => (
           <section key={show} aria-label={show}>
-            <h2>{show}</h2>
+            <h2 tabIndex={-1}>{show}</h2>
             <ul>
               {episodes.map((e) => (
                 <li key={e.key}>
                   <button
                     type="button"
                     aria-label={
-                      `Review ${show}, ${e.title}, ${readyCount(e)}` +
+                      `Review ${show}, ${rowTitle(e)}, ${readyCount(e)}` +
                       (e.ready ? "" : ", " + episodeStatus(e))
                     }
                     disabled={!e.ready || !!opening || status === "loading"}
                     onClick={(ev) => void open(e, ev.currentTarget)}
                   >
                     <span>
-                      <strong>{e.title}</strong>
+                      <strong>{rowTitle(e)}</strong>
                       <small>{episodeStatus(e)}</small>
                     </span>
                     {opening === e.show + "|" + e.key ? (
@@ -322,15 +380,20 @@ export default function ReviewEpisodeShelf({
         <nav className="review-shelf-pages" aria-label="Episode pages">
           <button
             disabled={!after || status !== "ready"}
-            onClick={() => setCursors((old) => old.slice(0, -1))}
+            onClick={() => {
+              focusAfterLoad.current = "page";
+              setCursors((old) => old.slice(0, -1));
+            }}
           >
             Previous
           </button>
           <button
             disabled={!page?.next || status !== "ready"}
-            onClick={() =>
-              page?.next && setCursors((old) => [...old, page.next!])
-            }
+            onClick={() => {
+              if (!page?.next) return;
+              focusAfterLoad.current = "page";
+              setCursors((old) => [...old, page.next!]);
+            }}
           >
             Next
           </button>

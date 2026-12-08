@@ -292,6 +292,28 @@ export class DriveClient {
     );
   }
 
+  /** One page of recording metadata. Resolve playback and accompanying
+   * subtitles only after a recording is selected. */
+  async recentRecordingAudio(lang: string, limit: number, after?: string) {
+    const params = new URLSearchParams({
+      q:
+        `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
+        "appProperties has { key='saviType' and value='audio' } and " +
+        `appProperties has { key='saviLang' and ` +
+        `value='${escapeQueryValue(lang)}' } and trashed = false`,
+      fields:
+        "nextPageToken,files(id,name,description,appProperties,createdTime)",
+      pageSize: String(Math.min(24, Math.max(1, limit))),
+      orderBy: "createdTime desc",
+      spaces: "drive",
+    });
+    if (after) params.set("pageToken", after);
+    return this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
+      `${DRIVE_API}/files?${params}`,
+      { method: "GET" },
+    );
+  }
+
   /** One episode's files — everything sharing its durable identity. What a
    *  restored episode link needs, instead of the whole library. */
   async listCaptureFiles(captureId: string): Promise<DriveFile[]> {

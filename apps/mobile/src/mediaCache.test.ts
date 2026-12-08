@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   files: new Map<string, string>(),
   download: vi.fn(),
+  stat: vi.fn(),
   removeError: null as Error | null,
   owner: "alice",
   preferences: new Map<string, string>(),
@@ -51,6 +52,7 @@ vi.mock("@capacitor/filesystem", () => ({
       directory: string;
     }) => ({ uri: "file:///" + directory + "/" + path }),
     stat: async ({ path, directory }: { path: string; directory: string }) => {
+      m.stat(path);
       const key = directory + "/" + path;
       if (!m.files.has(key)) throw Error("missing");
       return { size: m.files.get(key)!.length };
@@ -106,6 +108,7 @@ const ep = {
 } as LibraryEpisode;
 beforeEach(() => {
   m.files.clear();
+  m.stat.mockReset();
   m.preferences.clear();
   m.removeError = null;
   m.owner = "alice";
@@ -309,5 +312,70 @@ it(
     );
     await expect(mobileDownloads.download(ep)).rejects.toThrow();
     expect(await mobileDownloads.list()).toEqual([]);
+  },
+);
+
+it(
+  "checks only the selected download or " +
+    "the current page of an old library",
+  async () => {
+    await mobileDownloads.download(ep);
+    m.preferences.clear();
+    const latest = { ...ep.drive!, createdAtMs: 1000 };
+    const old = Array.from({ length: 150 }, (_, i) => ({
+      ...latest,
+      captureId: "old-" + i,
+      episodeId: "old-" + i,
+      audioFileId: "missing-" + i,
+      createdAtMs: 900 - i,
+    }));
+    await libraryCache.write([old[0], latest, ...old.slice(1)], "alice");
+    m.stat.mockClear();
+    const first = await mobileDownloads.recent("ja", 1);
+    expect(first.episodes).toEqual([latest]);
+    expect(first.next).toEqual({
+      createdAtMs: 1000,
+      captureId: latest.captureId,
+    });
+    expect(m.stat).toHaveBeenCalledTimes(2);
+    expect(m.preferences.size).toBe(1);
+    m.stat.mockClear();
+    const second = await mobileDownloads.recent("ja", 2, first.next);
+    expect(second.episodes).toEqual([]);
+    expect(second.next?.captureId).toBe("old-1");
+    expect(m.stat).toHaveBeenCalledTimes(2);
+    m.stat.mockClear();
+    const found = await mobileDownloads.find(
+      (e) => e.captureId === latest.captureId,
+    );
+    expect(found?.drive).toEqual(latest);
+    expect(m.stat).toHaveBeenCalledTimes(2);
+    expect(m.download).toHaveBeenCalledTimes(2);
+  },
+);
+
+it(
+  "keeps local episode pages stable " + "when a newer download arrives",
+  async () => {
+    const make = (id: string, createdAtMs: number) => ({
+      ...ep,
+      drive: {
+        ...ep.drive!,
+        captureId: id,
+        episodeId: id,
+        createdAtMs,
+        audioFileId: id + "-audio",
+        sidecarFileId: id + "-sidecar",
+      },
+    });
+    await mobileDownloads.download(make("c", 1));
+    await mobileDownloads.download(make("b", 2));
+    await mobileDownloads.download(make("a", 2));
+    const first = await mobileDownloads.recent("ja", 1);
+    expect(first.episodes[0].captureId).toBe("a");
+    await mobileDownloads.download(make("new", 3));
+    const tail = await mobileDownloads.recent("ja", 3, first.next);
+    expect(tail.episodes.map((e) => e.captureId)).toEqual(["b", "c"]);
+    expect(tail.next).toBeUndefined();
   },
 );
