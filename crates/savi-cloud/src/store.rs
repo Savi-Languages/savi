@@ -643,6 +643,25 @@ pub trait Store: Send + Sync {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_get(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+        Ok(self
+            .watch_review_list(user)
+            .await?
+            .into_iter()
+            .find(|i| i.id == id))
+    }
+    async fn watch_review_browse(
+        &self,
+        user: &str,
+        query: &crate::watch_shelf::BrowseQuery,
+        now: i64,
+    ) -> anyhow::Result<crate::watch_shelf::Page> {
+        Ok(query.in_memory(self.watch_review_list(user).await?, now))
+    }
     async fn watch_review_save(
         &self,
         user: &str,
@@ -2721,6 +2740,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0033_lemma_scene_lapse.sql",
         include_str!("../migrations/0033_lemma_scene_lapse.sql"),
     ),
+    (
+        "0034_watch_review_shelf.sql",
+        include_str!("../migrations/0034_watch_review_shelf.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2739,6 +2762,10 @@ mod pg {
     use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
     use sqlx::Row;
     use std::str::FromStr;
+
+    mod shelf {
+        include!("watch_shelf_pg.rs");
+    }
 
     /// Supabase Postgres backend. A single `events_seq` sequence stamps both
     /// tables so the pull stream is globally ordered. Idempotency is the
@@ -3704,6 +3731,24 @@ mod pg {
             .fetch_all(&self.pool)
             .await?)
         }
+        async fn watch_review_get(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+            let mut connection = self.pool.acquire().await?;
+            shelf::item(&mut connection, user, id).await
+        }
+
+        async fn watch_review_browse(
+            &self,
+            user: &str,
+            query: &crate::watch_shelf::BrowseQuery,
+            now: i64,
+        ) -> anyhow::Result<crate::watch_shelf::Page> {
+            shelf::browse(self, user, query, now).await
+        }
+
         async fn watch_review_list(
             &self,
             user: &str,
@@ -3748,19 +3793,19 @@ mod pg {
         ) -> anyhow::Result<crate::watch_review::WatchItem> {
             sqlx::query(
                 "INSERT INTO \
-                 watch_review(user_id,id,payload,due_at_ms,dismissed) \
-                 VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING",
+                 watch_review(user_id,id,payload,due_at_ms,dismissed,shelf) \
+                 VALUES($1,$2,$3,$4,false,$5::jsonb)
+                 ON CONFLICT(user_id,id) DO NOTHING",
             )
             .bind(user)
             .bind(&item.id)
             .bind(serde_json::to_string(&item)?)
             .bind(item.due_at_ms)
+            .bind(crate::watch_shelf::projection(&item).to_string())
             .execute(&self.pool)
             .await?;
-            self.watch_review_list(user)
+            self.watch_review_get(user, &item.id)
                 .await?
-                .into_iter()
-                .find(|i| i.id == item.id)
                 .ok_or_else(|| anyhow::anyhow!("Review item unavailable"))
         }
         async fn watch_review_action(
@@ -3778,65 +3823,84 @@ mod pg {
             .bind(user)
             .execute(&mut *tx)
             .await?;
-            let rows = sqlx::query(
-                "SELECT payload,due_at_ms,dismissed FROM \
-                 watch_review WHERE user_id=$1",
-            )
-            .bind(user)
-            .fetch_all(&mut *tx)
-            .await?;
-            let mut items: Vec<crate::watch_review::WatchItem> = rows
-                .iter()
-                .map(|r| -> anyhow::Result<_> {
-                    let mut i =
-                        serde_json::from_str::<crate::watch_review::WatchItem>(
-                            r.get::<&str, _>("payload"),
-                        )?;
-                    i.due_at_ms = r.get("due_at_ms");
-                    i.dismissed = r.get("dismissed");
-                    Ok(i)
-                })
-                .collect::<anyhow::Result<_>>()?;
-            let raw: Vec<String> = sqlx::query_scalar(
-                "SELECT payload FROM \
-                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
-            )
-            .bind(user)
-            .fetch_all(&mut *tx)
-            .await?;
-            let actions = raw
-                .iter()
-                .map(|r| {
-                    serde_json::from_str::<crate::watch_review::WatchAction>(r)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            crate::watch_review::fold_actions(&mut items, &actions);
-            let Some(index) = items.iter().position(|i| i.id == action.item_id)
+            let Some(mut item) =
+                shelf::item(&mut tx, user, &action.item_id).await?
             else {
                 return Ok(None);
             };
-            if let Some(old) = actions.iter().find(|a| a.id == action.id) {
+            let existing: Option<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review_actions
+                 WHERE user_id=$1 AND id=$2",
+            )
+            .bind(user)
+            .bind(action.id.to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(raw) = existing {
+                let old: crate::watch_review::WatchAction =
+                    serde_json::from_str(&raw)?;
                 anyhow::ensure!(
                     old.item_id == action.item_id
                         && old.action == action.action,
                     "Action ID already used for a different action"
                 );
-                return Ok(Some(items[index].clone()));
+                return Ok(Some(item));
             }
             if action.action == "admit"
-                && items[index].state == "scheduled"
-                && !items[index].dismissed
+                && item.state == "scheduled"
+                && !item.dismissed
             {
-                return Ok(Some(items[index].clone()));
+                return Ok(Some(item));
             }
-            crate::watch_review::check_admission(
-                &items,
-                &actions,
-                &action,
-                daily_limit,
-            )
-            .map_err(anyhow::Error::msg)?;
-            crate::watch_review::apply_action(&mut items[index], &action)
+            if crate::watch_review::needs_admission_check(&item, &action) {
+                // Only admission consults competing learning points and the
+                // learner's daily budget. Replaying, grading or archiving a
+                // saved line requires just that line and its own action log.
+                let rows = sqlx::query(
+                    "SELECT payload,due_at_ms,dismissed FROM \
+                 watch_review WHERE user_id=$1",
+                )
+                .bind(user)
+                .fetch_all(&mut *tx)
+                .await?;
+                let mut items: Vec<crate::watch_review::WatchItem> = rows
+                    .iter()
+                    .map(|r| -> anyhow::Result<_> {
+                        let mut i = serde_json::from_str::<
+                            crate::watch_review::WatchItem,
+                        >(
+                            r.get::<&str, _>("payload")
+                        )?;
+                        i.due_at_ms = r.get("due_at_ms");
+                        i.dismissed = r.get("dismissed");
+                        Ok(i)
+                    })
+                    .collect::<anyhow::Result<_>>()?;
+                let raw: Vec<String> = sqlx::query_scalar(
+                    "SELECT payload FROM \
+                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
+                )
+                .bind(user)
+                .fetch_all(&mut *tx)
+                .await?;
+                let actions =
+                    raw.iter()
+                        .map(|r| {
+                            serde_json::from_str::<
+                                crate::watch_review::WatchAction,
+                            >(r)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                crate::watch_review::fold_actions(&mut items, &actions);
+                crate::watch_review::check_admission(
+                    &items,
+                    &actions,
+                    &action,
+                    daily_limit,
+                )
+                .map_err(anyhow::Error::msg)?;
+            }
+            crate::watch_review::apply_action(&mut item, &action)
                 .map_err(anyhow::Error::msg)?;
             sqlx::query(
                 "INSERT INTO \
@@ -3849,8 +3913,17 @@ mod pg {
             .bind(serde_json::to_string(&action)?)
             .execute(&mut *tx)
             .await?;
+            sqlx::query(
+                "UPDATE watch_review SET shelf=$3::jsonb
+                 WHERE user_id=$1 AND id=$2",
+            )
+                .bind(user)
+                .bind(&action.item_id)
+                .bind(crate::watch_shelf::projection(&item).to_string())
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await?;
-            Ok(Some(items[index].clone()))
+            Ok(Some(item))
         }
 
         async fn target_profile_get(

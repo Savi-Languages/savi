@@ -496,31 +496,30 @@ pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
     }
 }
 
+pub fn needs_admission_check(item: &WatchItem, action: &WatchAction) -> bool {
+    item.state != "scheduled"
+        && (action.action == "admit"
+            || (item.kind == "discovery"
+                && matches!(
+                    action.action.as_str(),
+                    "episode_good" | "episode_again"
+                )))
+}
+
 pub fn check_admission(
     items: &[WatchItem],
     actions: &[WatchAction],
     action: &WatchAction,
     daily_limit: usize,
 ) -> Result<(), &'static str> {
-    let discovery = items
-        .iter()
-        .any(|i| i.id == action.item_id && i.kind == "discovery");
-    if action.action != "admit"
-        && !(discovery
-            && matches!(
-                action.action.as_str(),
-                "episode_good" | "episode_again"
-            ))
-    {
+    let Some(candidate) = items.iter().find(|i| i.id == action.item_id) else {
+        return Ok(());
+    };
+    if !needs_admission_check(candidate, action) {
         return Ok(());
     }
-    if items
-        .iter()
-        .any(|i| i.id == action.item_id && i.state == "scheduled")
+    let discovery = candidate.kind == "discovery";
     {
-        return Ok(());
-    }
-    if let Some(candidate) = items.iter().find(|i| i.id == action.item_id) {
         let focus: String = candidate
             .focus
             .split_whitespace()
@@ -620,13 +619,8 @@ pub async fn rate(
         return Err(ApiError::bad_request("Unknown review action"));
     }
     if b.rating == "listening" {
-        let source = s
-            .store
-            .watch_review_list(&user)
-            .await?
-            .into_iter()
-            .find(|i| i.id == id)
-            .ok_or_else(|| {
+        let source =
+            s.store.watch_review_get(&user, &id).await?.ok_or_else(|| {
                 ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
             })?;
         if source.learning_kind == "listening" {
@@ -720,13 +714,8 @@ pub async fn screenshot(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let item = s
-        .store
-        .watch_review_list(&user)
-        .await?
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| {
+    let item =
+        s.store.watch_review_get(&user, &id).await?.ok_or_else(|| {
             ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
         })?;
     let image = if item.text_timing == "untimed" {
@@ -762,13 +751,8 @@ pub async fn add_targets(
     Path(id): Path<String>,
     Json(body): Json<TargetSelection>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let parent = s
-        .store
-        .watch_review_list(&user)
-        .await?
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| {
+    let parent =
+        s.store.watch_review_get(&user, &id).await?.ok_or_else(|| {
             ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
         })?;
     if body.targets.is_empty()

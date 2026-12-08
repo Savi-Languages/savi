@@ -44,6 +44,7 @@ pub mod train;
 pub mod watch_discovery;
 pub mod watch_review;
 pub mod watch_selection;
+mod watch_shelf;
 
 use std::sync::Arc;
 
@@ -146,6 +147,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/v2/watch-review/discover",
             get(watch_discovery::status).post(watch_discovery::discover),
         )
+        .route("/v2/watch-review/episodes", get(watch_shelf::browse))
+        .route("/v2/watch-review/activity", get(watch_shelf::activity))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
             "/v2/watch-review/knowledge",

@@ -1448,3 +1448,102 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
+    use serde_json::json;
+    let app = app();
+    let shelf = "/v2/watch-review/episodes";
+    let path = "/v2/watch-review";
+    let user = "Bearer dev:a";
+    let null = serde_json::Value::Null;
+    assert_eq!(
+        req(&app, "", "GET", &format!("{shelf}?lang=ja"), null.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    for index in 0..36 {
+        let mut capture = item();
+        capture["kind"] = json!("bookmark");
+        capture["show"] = json!("Antihero");
+        capture["focus"] = json!("");
+        capture["episodeId"] = json!(format!("reading:book:{index}"));
+        capture["episodeTitle"] = json!("Antihero S01E02");
+        if index == 35 {
+            capture["episodeId"] = json!("netflix:episode-2");
+            capture["episodeTitle"] = json!("S01E02 Episode 2");
+        }
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    // A shared title alone does not identify a recording.
+    for id in ["quiet-a", "quiet-b"] {
+        let mut capture = item();
+        capture["episodeId"] = json!(id);
+        capture["episodeTitle"] = json!("Quiet evening");
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let get = |params: &[(&str, &str)]| {
+        let qs = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params.iter().copied())
+            .finish();
+        format!("{shelf}?lang=ja&{qs}")
+    };
+    let (_, other) =
+        req(&app, "Bearer dev:b", "GET", &get(&[]), null.clone()).await;
+    assert_eq!(other["episodes"], json!([]));
+    let (_, wrong_language) =
+        req(&app, user, "GET", &format!("{shelf}?lang=es"), null.clone()).await;
+    assert_eq!(wrong_language["episodes"], json!([]));
+    let (_, first) =
+        req(&app, user, "GET", &get(&[("limit", "1")]), null.clone()).await;
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let grouped = &first["episodes"][0];
+    assert_eq!(grouped["title"], "Antihero S01E02");
+    assert_eq!(grouped["ready"], 36);
+    assert_eq!(grouped["saved"], 36);
+    assert_eq!(first["items"], json!([]));
+    assert!(grouped.get("lineText").is_none());
+    let cursor = first["next"].as_str().unwrap();
+    let (_, second) =
+        req(&app, user, "GET", &get(&[("after", cursor)]), null.clone()).await;
+    let rest = second["episodes"].as_array().unwrap();
+    assert_eq!(rest.len(), 2);
+    assert_ne!(rest[0]["key"], rest[1]["key"]);
+    let key = grouped["key"].as_str().unwrap();
+    let card_page =
+        get(&[("episode", key), ("show", "Antihero"), ("limit", "900")]);
+    let (_, batch) = req(&app, user, "GET", &card_page, null.clone()).await;
+    let cards = batch["items"].as_array().unwrap();
+    assert_eq!(cards.len(), 32);
+    assert_eq!(batch["episodes"], json!([]));
+    let next = batch["next"].as_str().unwrap();
+    let (_, tail) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("episode", key), ("show", "Antihero"), ("after", next)]),
+        null.clone(),
+    )
+    .await;
+    let last = tail["items"].as_array().unwrap();
+    assert_eq!(last.len(), 4);
+    assert!(tail["next"].is_null());
+    assert!(last
+        .iter()
+        .all(|i| !cards.iter().any(|c| c["id"] == i["id"])));
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("episode", key)]), null.clone())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("after", next)]), null)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
