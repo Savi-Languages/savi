@@ -3054,15 +3054,6 @@ mod pg {
             // "SAVI MIGR" + version
             const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001;
 
-            sqlx::raw_sql(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (
-                     name          TEXT PRIMARY KEY,
-                     applied_at_ms BIGINT NOT NULL
-                 )",
-            )
-            .execute(&self.pool)
-            .await?;
-
             let mut conn = self.pool.acquire().await?;
             sqlx::query("SELECT pg_advisory_lock($1)")
                 .bind(MIGRATION_LOCK)
@@ -3070,6 +3061,17 @@ mod pg {
                 .await?;
 
             let result = async {
+                // Two fresh instances can race even on CREATE TABLE IF NOT
+                // EXISTS. The ledger itself belongs under the migration lock.
+                sqlx::raw_sql(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations (
+                         name          TEXT PRIMARY KEY,
+                         applied_at_ms BIGINT NOT NULL
+                     )",
+                )
+                .execute(&mut *conn)
+                .await?;
+
                 let applied: std::collections::HashSet<String> =
                     sqlx::query_scalar::<_, String>(
                         "SELECT name FROM \

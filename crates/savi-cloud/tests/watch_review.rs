@@ -233,6 +233,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     assert_eq!(parsed.host_str(), Some("127.0.0.1"));
     assert_eq!(parsed.path(), "/savi_feature_test");
     let store = PgStore::connect_for_tests(&url).await.unwrap();
+    store.migrate().await.unwrap();
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         text_timing: "timed".into(),
