@@ -481,11 +481,15 @@ button {
   content-visibility: hidden;
 }
 
-.line-text .speaking-cue {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+.line-text [aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
   border-radius: 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+.line-text .speaking-cue {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .line.flagged {
@@ -527,6 +531,7 @@ button {
   min-height: 48px;
   color: var(--muted);
 }
+.line-flag-button[data-has-flags="true"],
 .line-flag-button[aria-pressed="true"] {
   color: var(--flag);
 }
@@ -2199,6 +2204,10 @@ button {
 
 /* System palettes can map selected and unselected fills to the same color. */
 @media (forced-colors: active) {
+  .line-text [aria-current="true"] {
+    text-decoration: underline double Highlight;
+    text-underline-offset: 0.2em;
+  }
   :is(button, a, [role="tab"]):is(
     [aria-current="page"],
     [aria-current="true"],

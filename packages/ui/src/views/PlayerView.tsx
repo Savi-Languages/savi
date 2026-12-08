@@ -1,3 +1,4 @@
+import { matchesLanguage } from "../lib/languageTag";
 import LoadingLabel from "./LoadingLabel";
 import { setPlaybackMediaInfo } from "../lib/playbackElement";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
@@ -20,6 +21,7 @@ import { StreamingAudio } from "../lib/streamingAudio";
 import { recoveryPositionMs, shouldAutoRecover } from "../lib/audioRecovery";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { episodeKey, type LibraryEpisode } from "../lib/driveLibrary";
+import { displayTitle } from "../lib/episodeDisplay";
 import { formatDuration } from "../lib/format";
 import { fault, toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
@@ -160,6 +162,14 @@ export default function PlayerView({
   const [playing, setPlaying] = useState(false);
   const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   const [flagGroup, setFlagGroup] = useState<number | null>(null);
+  // Only instantiate a group's individual flag controls after it is opened.
+  // Keep visited controls mounted so a pending save survives a collapse.
+  const [groupFlags, setGroupFlags] = useState(new Map<number, number>());
+  function toggleFlags(group: number) {
+    if (!groupFlags.has(group))
+      setGroupFlags((prev) => new Map(prev).set(group, 0));
+    setFlagGroup((prev) => (prev === group ? null : group));
+  }
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const currentMsRef = useRef(0);
@@ -195,10 +205,10 @@ export default function PlayerView({
   const episodeLang = episode.lang ?? sidecar?.lang;
   const localWords = useMemo(() => {
     const words = new Map<number, AnnotatedToken[]>();
-    if (episodeLang === "ja" && wordTools.enabled && sidecar) {
+    if (matchesLanguage(episodeLang, "ja") && wordTools.enabled && sidecar) {
       for (const line of sidecar.lines) {
         if (!annotated.get(line.index)?.length)
-          words.set(line.index, segmentReadingText(line.text));
+          words.set(line.index, segmentReadingText(line.text, episodeLang));
       }
     }
     return words;
@@ -277,7 +287,7 @@ export default function PlayerView({
   const engagement = useEngagementClock({
     kind: "relisten",
     backgroundKind: "relisten",
-    lang: episode.lang ?? appLang,
+    lang: episodeLang ?? appLang,
     source: `relisten:${episode.id}`,
     speechStats: () => speechRef.current.drain(),
     // Condensed audio has no translation aid — the transcript annotations are
@@ -556,7 +566,7 @@ export default function PlayerView({
                   mediaTimeMs: Math.round(atMs),
                 })
               : queue.enqueue("heardText", {
-                  lang: episode.lang ?? "und",
+                  lang: episode.lang ?? s.lang ?? "und",
                   text: line.text,
                   source: `episode:${episode.id}:line:${line.index}`,
                   // WALL CLOCK, not `atMs`. `atMs` is the playback position —
@@ -1325,56 +1335,59 @@ export default function PlayerView({
   // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
   // again, and resume where it was. Without this an errored element stays
   // errored and every play() rejects with NotSupportedError until remount.
-  const recoverAudio = useCallback(async (andPlay: boolean) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    // One at a time: a second tap / lock-screen play / auto-retry during the
-    // await would `load()` again and abort the first `play()`.
-    if (recoveringRef.current) return;
-    recoveringRef.current = true;
-    let reloaded = false;
-    try {
-      setAudioError(null);
+  const recoverAudio = useCallback(
+    async (andPlay: boolean) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      // One at a time: a second tap / lock-screen play / auto-retry during the
+      // await would `load()` again and abort the first `play()`.
+      if (recoveringRef.current) return;
+      recoveringRef.current = true;
+      let reloaded = false;
       try {
-        await primeServiceWorkerToken();
-      } catch {
-        // The worker can still pull a token itself; let the load decide.
+        setAudioError(null);
+        try {
+          await primeServiceWorkerToken();
+        } catch {
+          // The worker can still pull a token itself; let the load decide.
+        }
+        // Left the player during the wait: a detached <audio> with a src
+        // still plays, and nothing on screen could stop it.
+        if (
+          !mountedRef.current ||
+          audioRef.current !== audio ||
+          audio.isConnected === false
+        )
+          return;
+        // A second line tap can land while the token is being refreshed.
+        // Read the latest seek immediately before resetting the element.
+        const at =
+          pendingSeekRef.current ??
+          seekShowRef.current?.ms ??
+          recoveryPositionMs(
+            audio.currentTime * 1000,
+            lastGoodRef.current?.posMs ?? currentMsRef.current,
+          );
+        if (at !== null) {
+          pendingSeekRef.current = at;
+          heldRestoreRef.current = false;
+          showSeekTarget(at); // the reload snaps the element to 0 meanwhile
+        }
+        // A MediaSource URL can't be reloaded: the stream starts a fresh one.
+        if (streamRef.current) streamRef.current.restart();
+        else audio.load();
+        reloaded = true;
+      } finally {
+        // Released as soon as the reload is issued — NOT after `play()`: a
+        // network error after metadata never settles the pending play
+        // promise, and a guard held across it would block every later
+        // Retry and Play for the rest of the mount.
+        recoveringRef.current = false;
       }
-      // Left the player during the wait: a detached <audio> with a src
-      // still plays, and nothing on screen could stop it.
-      if (
-        !mountedRef.current ||
-        audioRef.current !== audio ||
-        audio.isConnected === false
-      )
-        return;
-      // A second line tap can land while the token is being refreshed.
-      // Read the latest seek immediately before resetting the element.
-      const at =
-        pendingSeekRef.current ??
-        seekShowRef.current?.ms ??
-        recoveryPositionMs(
-          audio.currentTime * 1000,
-          lastGoodRef.current?.posMs ?? currentMsRef.current,
-        );
-      if (at !== null) {
-        pendingSeekRef.current = at;
-        heldRestoreRef.current = false;
-        showSeekTarget(at); // the reload snaps the element to 0 meanwhile
-      }
-      // A MediaSource URL can't be reloaded: the stream starts a fresh one.
-      if (streamRef.current) streamRef.current.restart();
-      else audio.load();
-      reloaded = true;
-    } finally {
-      // Released as soon as the reload is issued — NOT after `play()`: a
-      // network error after metadata never settles the pending play
-      // promise, and a guard held across it would block every later
-      // Retry and Play for the rest of the mount.
-      recoveringRef.current = false;
-    }
-    if (reloaded && andPlay) await playAudio(audio);
-  }, [playAudio]);
+      if (reloaded && andPlay) await playAudio(audio);
+    },
+    [playAudio],
+  );
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -1547,14 +1560,18 @@ export default function PlayerView({
       setStudyNotice("");
       setDefinition({
         line,
-        tokens: readingTokens(line.text, undefined, tokens),
+        tokens: readingTokens(line.text, undefined, tokens, episodeLang),
         token,
       });
     },
-    [],
+    [episodeLang],
   );
 
-  const flagButton = (line: SidecarLine, transcript: Sidecar) => (
+  const flagButton = (
+    line: SidecarLine,
+    transcript: Sidecar,
+    group?: number,
+  ) => (
     <LineFlagButton
       key={line.index}
       episodeId={episode.id}
@@ -1568,6 +1585,10 @@ export default function PlayerView({
           flagLemmas.get(line.index),
           studyError?.code === "episode_study_unavailable",
         );
+        if (group !== undefined)
+          setGroupFlags((prev) =>
+            new Map(prev).set(group, (prev.get(group) ?? 0) + 1),
+          );
         setStudyNotice(
           result === "bookmark"
             ? "Line saved to Review by episode."
@@ -1587,6 +1608,11 @@ export default function PlayerView({
       return suspendDistantTranscriptRows(transcriptRoot.current);
   }, [modalOpen, transcriptGroups, furigana, annotated, localWords]);
 
+  const heading = useMemo(
+    () => displayTitle({ ...episode, title: sidecar?.title || episode.title }),
+    [episode, sidecar?.title],
+  );
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <div className="screen" inert={covered} hidden={covered}>
@@ -1594,7 +1620,7 @@ export default function PlayerView({
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           <Icon name="back" size={22} />
         </button>
-        <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+        <h1 className="topbar-title">{heading}</h1>
         <button
           type="button"
           className="icon-btn synthesis-btn"
@@ -1733,15 +1759,18 @@ export default function PlayerView({
                     aria-label={
                       "Flag a line at " + formatDuration(group.startMs)
                     }
+                    data-has-flags={
+                      !!groupFlags.get(group.positions[0]) || undefined
+                    }
+                    aria-description={
+                      groupFlags.get(group.positions[0])
+                        ? `${groupFlags.get(group.positions[0])} of ` +
+                          `${group.lines.length} lines saved`
+                        : undefined
+                    }
                     aria-controls={`flag-lines-${group.positions[0]}`}
                     aria-expanded={flagGroup === group.positions[0]}
-                    onClick={() =>
-                      setFlagGroup(
-                        flagGroup === group.positions[0]
-                          ? null
-                          : group.positions[0],
-                      )
-                    }
+                    onClick={() => toggleFlags(group.positions[0])}
                   >
                     <Icon name="flag" size={16} />
                   </button>
@@ -1750,12 +1779,13 @@ export default function PlayerView({
                     id={`flag-lines-${group.positions[0]}`}
                     hidden={flagGroup !== group.positions[0]}
                   >
-                    {group.lines.map((line) => (
-                      <div key={line.index}>
-                        <span>{line.text}</span>
-                        {flagButton(line, sidecar)}
-                      </div>
-                    ))}
+                    {groupFlags.has(group.positions[0]) &&
+                      group.lines.map((line) => (
+                        <div key={line.index}>
+                          <span>{line.text}</span>
+                          {flagButton(line, sidecar, group.positions[0])}
+                        </div>
+                      ))}
                   </div>
                 </>
               )}
@@ -1815,7 +1845,11 @@ export default function PlayerView({
                       disabled={studyPending}
                       onClick={() => setStudyRevision((n) => n + 1)}
                     >
-                      {studyPending ? "Retrying…" : "Retry word tools"}
+                      {studyPending ? (
+                        <LoadingLabel>Retrying…</LoadingLabel>
+                      ) : (
+                        "Retry word tools"
+                      )}
                     </button>
                   </div>
                 ) : (
@@ -1846,7 +1880,7 @@ export default function PlayerView({
                 )}
               </SettingsGroup>
             )}
-            {episodeLang === "ja" && wordTools.enabled && (
+            {matchesLanguage(episodeLang, "ja") && wordTools.enabled && (
               <SettingsGroup
                 title="Offline Japanese dictionary"
                 icon="download"
@@ -1869,7 +1903,7 @@ export default function PlayerView({
               title={
                 episode.show ? `${episode.show}/${episode.title}` : episode.id
               }
-              lang={episode.lang ?? appLang}
+              lang={episodeLang ?? appLang}
               playing={playing}
               onTargets={setTargetWords}
             />

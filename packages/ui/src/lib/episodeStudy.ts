@@ -13,11 +13,19 @@ export interface EpisodeStudy {
 function missingStudyRoute(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
-    error.status === 404 &&
+    [404, 405].includes(error.status) &&
     error.url?.endsWith("/v2/study/episode") === true &&
     !error.code
   );
 }
+export function hasTranscriptFallback(error: unknown): boolean {
+  return (
+    missingStudyRoute(error) ||
+    (error instanceof ApiError &&
+      ([0, 408, 429].includes(error.status) || error.status >= 500))
+  );
+}
+
 export function episodeStudyFault(error: unknown, component: string) {
   const missing = missingStudyRoute(error);
   return toSaviError(error, {
@@ -69,7 +77,7 @@ export async function studyEpisode(
   const task = api
     .postJson<EpisodeStudy>("/v2/study/episode", body)
     .then((result) => {
-      if (api.token !== token)
+      if (api.token !== token || api.baseUrl !== server)
         throw Error("Account changed while analyzing the episode");
       return result;
     })

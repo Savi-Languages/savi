@@ -48,3 +48,24 @@ it("offers retry if the action could not be stored", async () => {
   expect(screen.getByRole("button").hasAttribute("disabled")).toBe(false);
   expect(drainSoon).not.toHaveBeenCalled();
 });
+
+it("shows progress until the exact line is stored", async () => {
+  let done!: () => void;
+  const onFlag = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+  );
+  render(<LineFlagButton episodeId="episode" lineId={3} onFlag={onFlag} />);
+  const flag = screen.getByRole("button");
+  fireEvent.click(flag);
+  expect(flag.getAttribute("aria-label")).toBe("Saving line 4 for review");
+  expect(flag.getAttribute("aria-busy")).toBe("true");
+  expect(flag.querySelector(".savi-loading-mark")).toBeTruthy();
+  fireEvent.click(flag);
+  expect(onFlag).toHaveBeenCalledTimes(1);
+  done();
+  await screen.findByRole("button", { name: "Line 4 flagged" });
+  expect(flag.getAttribute("aria-busy")).toBeNull();
+});

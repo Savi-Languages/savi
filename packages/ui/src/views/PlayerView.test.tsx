@@ -387,6 +387,23 @@ afterEach(() => {
 });
 
 describe("PlayerView transcript tools", () => {
+  it(
+    "attributes heard lines to the " +
+      "transcript language on older " +
+      "recordings",
+    async () => {
+      const { media } = await mount({ ...episode, lang: null });
+      media.metadata();
+      play();
+      for (const second of [1, 2, 3, 4, 5, 6]) media.at(second);
+      await flush();
+      expect(h.state.enqueued).toContainEqual({
+        kind: "heardText",
+        payload: expect.objectContaining({ lang: "es", text: "hola" }),
+      });
+    },
+  );
+
   it("defines Japanese words without episode analysis", async () => {
     const { offlineReadingDictionary } =
       await import("../lib/offlineReadingDictionary");

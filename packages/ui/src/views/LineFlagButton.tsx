@@ -26,10 +26,13 @@ export default function LineFlagButton({
         type="button"
         className="line-flag-button"
         disabled={flagged || saving}
+        aria-busy={saving || undefined}
         aria-label={
           flagged
             ? `Line ${lineId + 1} flagged`
-            : `Flag line ${lineId + 1} for review`
+            : saving
+              ? `Saving line ${lineId + 1} for review`
+              : `Flag line ${lineId + 1} for review`
         }
         aria-pressed={flagged}
         onClick={() => {
@@ -54,7 +57,11 @@ export default function LineFlagButton({
             .finally(() => setSaving(false));
         }}
       >
-        <Icon name="flag" size={16} />
+        {saving ? (
+          <span aria-hidden="true" className="savi-loading-mark" />
+        ) : (
+          <Icon name="flag" size={16} />
+        )}
       </button>
       {error && <span role="alert">{error}</span>}
     </>

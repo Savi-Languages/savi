@@ -141,3 +141,163 @@ it("keeps the recap and builds a transcript report offline", async () => {
     words.mockRestore();
   }
 });
+
+it(
+  "keeps local subtitle totals on " + "screen while retrying a cloud outage",
+  async () => {
+    vi.mocked(existingRecap).mockResolvedValue(null);
+    vi.mocked(resolveSidecar).mockResolvedValue({
+      title: "Rain",
+      source: "",
+      lang: "ja",
+      spans: [],
+      lines: [
+        {
+          index: 0,
+          text: "猫です。",
+          startMs: 0,
+          endMs: 3000,
+          sourceStartMs: 0,
+        },
+      ],
+    });
+    const words = vi
+      .spyOn(api, "wordsReport")
+      .mockRejectedValue(Error("Offline"));
+    let finish!: (value: Awaited<ReturnType<typeof studyEpisode>>) => void;
+    vi.mocked(studyEpisode)
+      .mockRejectedValueOnce(
+        new ApiError(503, "Unavailable", "/v2/study/episode"),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            finish = done;
+          }),
+      );
+    try {
+      render(<SynthesisView episode={episode} onBack={() => {}} />);
+      expect(await screen.findByText("0:03")).toBeTruthy();
+      expect(
+        screen.queryByText("Vocabulary analysis could not be loaded."),
+      ).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Retry vocabulary " + "analysis" }),
+      );
+      expect(await screen.findByText("Retrying vocabulary…")).toBeTruthy();
+      expect(screen.getByText("0:03")).toBeTruthy();
+      await act(async () =>
+        finish({
+          annotated: { lang: "ja", lines: [] },
+          synthesis: {
+            episodeId: episode.id,
+            lang: "ja",
+            knownTokens: 1,
+            reportableTokens: 1,
+            new: [],
+            wordBox: [],
+          },
+        }),
+      );
+      expect(await screen.findByText("100%")).toBeTruthy();
+      expect(screen.queryByText("Retrying vocabulary…")).toBeNull();
+    } finally {
+      words.mockRestore();
+    }
+  },
+);
+
+it.each([401, 403])(
+  "drops old word-box evidence after a retry loses access (%i)",
+  async (status) => {
+    vi.mocked(existingRecap).mockResolvedValue(null);
+    vi.mocked(resolveSidecar).mockResolvedValue({
+      title: "Rain",
+      source: "",
+      lang: "ja",
+      spans: [],
+      lines: [
+        { index: 0, text: "猫", startMs: 0, endMs: 4000, sourceStartMs: 0 },
+      ],
+    });
+    const temporary = new ApiError(503, "Unavailable", "/v2/study/episode");
+    vi.mocked(studyEpisode)
+      .mockRejectedValueOnce(temporary)
+      .mockRejectedValueOnce(temporary)
+      .mockRejectedValueOnce(
+        new ApiError(status, "Access", "/v2/study/episode"),
+      );
+    let finish!: (value: Awaited<ReturnType<typeof api.wordsReport>>) => void;
+    const words = vi
+      .spyOn(api, "wordsReport")
+      .mockResolvedValueOnce({ new: [], wordBox: [] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            finish = done;
+          }),
+      );
+    try {
+      render(<SynthesisView episode={episode} onBack={() => {}} />);
+      expect(await screen.findByText("0:04")).toBeTruthy();
+      const retry = () =>
+        screen.getByRole("button", { name: "Retry " + "vocabulary analysis" });
+      fireEvent.click(retry());
+      await screen.findByRole("button", { name: "Retry vocabulary analysis" });
+      fireEvent.click(retry());
+      expect(
+        await screen.findByText(
+          "Vocabulary analysis could not be " + "loaded.",
+        ),
+      ).toBeTruthy();
+      await act(async () => finish({ new: [], wordBox: [] }));
+      expect(
+        screen.queryByRole("region", { name: "Transcript study report" }),
+      ).toBeNull();
+      expect(words).toHaveBeenCalledTimes(2);
+    } finally {
+      words.mockRestore();
+    }
+  },
+);
+
+it(
+  "reads the local daemon transcript when " +
+    "its analysis service is unavailable",
+  async () => {
+    vi.mocked(existingRecap).mockResolvedValue(null);
+    vi.mocked(studyEpisode).mockRejectedValue(
+      new ApiError(503, "Unavailable", "/synthesis"),
+    );
+    vi.mocked(resolveSidecar).mockResolvedValue({
+      title: "Rain",
+      source: "",
+      lang: "ja",
+      spans: [],
+      lines: [
+        {
+          index: 0,
+          text: "雨です。",
+          startMs: 0,
+          endMs: 3000,
+          sourceStartMs: 0,
+        },
+      ],
+    });
+    const words = vi
+      .spyOn(api, "wordsReport")
+      .mockResolvedValue({ new: [], wordBox: [] });
+    try {
+      render(
+        <SynthesisView
+          episode={{ ...episode, source: "daemon" }}
+          onBack={() => {}}
+        />,
+      );
+      expect(await screen.findByText("0:03")).toBeTruthy();
+      expect(resolveSidecar).toHaveBeenCalledTimes(1);
+    } finally {
+      words.mockRestore();
+    }
+  },
+);

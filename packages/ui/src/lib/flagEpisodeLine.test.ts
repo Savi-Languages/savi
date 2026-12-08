@@ -93,11 +93,11 @@ it(
   },
 );
 
-it(
+it.each([404, 405, 503])(
   "saves a playable bookmark with the original " +
     "timestamp when episode " +
-    "analysis is unavailable",
-  async () => {
+    "analysis is unavailable (%i)",
+  async (status) => {
     const line = {
       index: 302,
       text: "手配します",
@@ -110,7 +110,7 @@ it(
       lines: [{ ...line, index: 300, text: "それなら" }, line],
     } as Sidecar;
     vi.mocked(studyEpisode).mockRejectedValue(
-      new ApiError(404, "", "/v2/study/episode"),
+      new ApiError(status, "", "/v2/study/episode"),
     );
     const episode = {
       id: "Violet/E07",

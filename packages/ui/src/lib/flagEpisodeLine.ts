@@ -4,6 +4,7 @@ import { api, queue } from "./instances";
 import {
   episodeStudyFault,
   flaggedActions,
+  hasTranscriptFallback,
   studyEpisode,
 } from "./episodeStudy";
 import type { LibraryEpisode } from "./driveLibrary";
@@ -30,8 +31,8 @@ export async function flagEpisodeLine(
     analyzed || analysisUnavailable
       ? undefined
       : await studyEpisode(episode, sidecar).catch((error: unknown) => {
-          const fault = episodeStudyFault(error, "ui.lineFlag");
-          if (fault.code !== "episode_study_unavailable") throw fault;
+          if (!hasTranscriptFallback(error))
+            throw episodeStudyFault(error, "ui.lineFlag");
           return undefined;
         });
   if (accountSubject(api.token) !== owner)

@@ -1,6 +1,10 @@
 import LoadingLabel from "./LoadingLabel";
 import type { LibraryEpisode } from "../lib/driveLibrary";
-import { episodeStudyFault, studyEpisode } from "../lib/episodeStudy";
+import {
+  episodeStudyFault,
+  hasTranscriptFallback,
+  studyEpisode,
+} from "../lib/episodeStudy";
 import {
   existingRecap,
   canBuildLocalRecap,
@@ -9,6 +13,7 @@ import {
 import { api as cloudApi } from "../lib/instances";
 import { resolveSidecar } from "../lib/audioSource";
 import { recapPlan } from "../lib/recapPlan";
+import { displayTitle } from "../lib/episodeDisplay";
 import { formatDuration } from "../lib/format";
 import { PlaybackElement } from "../lib/playbackElement";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -46,36 +51,59 @@ export default function SynthesisView({ episode, onBack }: Props) {
   > | null>(null);
 
   const loadGeneration = useRef(0);
-  const load = useCallback(() => {
-    const generation = ++loadGeneration.current;
-    setError(null);
-    setReport(null);
-    setTranscript(null);
-    void (async () => {
-      let sidecar: Sidecar | undefined;
-      try {
-        if (episode.source === "drive") sidecar = await resolveSidecar(episode);
-        if (generation !== loadGeneration.current) return;
-        const result = await studyEpisode(episode, sidecar);
-        if (generation === loadGeneration.current) setReport(result.synthesis);
-      } catch (error) {
-        if (generation !== loadGeneration.current) return;
-        const fault = episodeStudyFault(error, "ui.synthesisView");
-        if (fault.code !== "episode_study_unavailable" || !sidecar) {
-          setError(fault);
-          return;
+  const [retrying, setRetrying] = useState(false);
+  const load = useCallback(
+    (keepTranscript = false) => {
+      const generation = ++loadGeneration.current;
+      setError(null);
+      setReport(null);
+      if (!keepTranscript) setTranscript(null);
+      setRetrying(keepTranscript);
+      void (async () => {
+        let sidecar: Sidecar | undefined;
+        try {
+          if (episode.source === "drive")
+            sidecar = await resolveSidecar(episode);
+          if (generation !== loadGeneration.current) return;
+          const result = await studyEpisode(episode, sidecar);
+          if (generation === loadGeneration.current) {
+            setTranscript(null);
+            setReport(result.synthesis);
+          }
+        } catch (error) {
+          if (generation !== loadGeneration.current) return;
+          const fault = episodeStudyFault(error, "ui.synthesisView");
+          if (
+            !sidecar &&
+            episode.source === "daemon" &&
+            hasTranscriptFallback(error)
+          ) {
+            sidecar = await resolveSidecar(episode).catch(() => undefined);
+            if (generation !== loadGeneration.current) return;
+          }
+          if (!sidecar || !hasTranscriptFallback(error)) {
+            setTranscript(null);
+            setError(fault);
+            return;
+          }
+          // Transcript totals are local. A slow word-box request must not
+          // block the report or a previously saved recap.
+          if (fault.code !== "episode_study_unavailable") setError(fault);
+          if (!keepTranscript) setTranscript(transcriptReport(sidecar));
+          setRetrying(false);
+          if (navigator.onLine === false) return;
+          const knowledge = await cloudApi
+            .wordsReport(episode.lang ?? sidecar.lang)
+            .catch(() => undefined);
+          if (knowledge && generation === loadGeneration.current)
+            setTranscript(transcriptReport(sidecar, knowledge));
+        } finally {
+          if (generation === loadGeneration.current) setRetrying(false);
         }
-        // Transcript totals are local. A slow word-box request must not
-        // block the report or a previously saved recap.
-        setTranscript(transcriptReport(sidecar));
-        const knowledge = await cloudApi
-          .wordsReport(episode.lang ?? sidecar.lang)
-          .catch(() => undefined);
-        if (knowledge && generation === loadGeneration.current)
-          setTranscript(transcriptReport(sidecar, knowledge));
-      }
-    })();
-  }, [episode]);
+      })();
+    },
+    [episode],
+  );
 
   useEffect(() => {
     load();
@@ -179,15 +207,15 @@ export default function SynthesisView({ episode, onBack }: Props) {
 
       <main className="overlay-body">
         <div className="study-episode-summary">
-          <h2>{episode.title}</h2>
+          <h2>{displayTitle(episode)}</h2>
           <p>
             {formatDuration(episode.durationMs)} · {episode.lineCount} {lines}
           </p>
         </div>
-        {error && (
+        {error && !transcript && (
           <section className="study-report-state" aria-label="Vocabulary">
             <FaultNotice fault={error} tone="muted" />
-            <button className="linklike" onClick={load}>
+            <button className="linklike" onClick={() => load()}>
               Retry vocabulary analysis
             </button>
           </section>
@@ -213,6 +241,19 @@ export default function SynthesisView({ episode, onBack }: Props) {
                 <dd>{transcript.lines}</dd>
               </div>
             </dl>
+            {(error || retrying) && (
+              <button
+                className="linklike"
+                disabled={retrying}
+                onClick={() => load(true)}
+              >
+                {retrying ? (
+                  <LoadingLabel>Retrying vocabulary…</LoadingLabel>
+                ) : (
+                  "Retry vocabulary analysis"
+                )}
+              </button>
+            )}
             {transcript.words.length > 0 && (
               <>
                 <h2 className="syn-h">From your word box</h2>

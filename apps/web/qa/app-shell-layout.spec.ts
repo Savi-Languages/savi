@@ -109,3 +109,33 @@ test("a short landscape sidebar scrolls without moving the page", async ({
   expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
+
+test(
+  "Re-listen keeps its last cue through " + "a pause and follows the next one",
+  async ({ page }) => {
+    await page.route("**/v2/**", (route) => route.fulfill({ json: {} }));
+    await page.goto("/qa/?surface=player&cueGaps");
+    const cue = page.locator('.line-text [aria-current="true"]');
+    await page.getByRole("button", { name: "Play from 0:00" }).click();
+    const audio = page.locator("audio");
+    await audio.evaluate((el) => {
+      el.currentTime = 4.4;
+    });
+    await expect(cue).toContainText("弁護士");
+    await expect
+      .poll(() => audio.evaluate((el) => el.currentTime))
+      .toBeGreaterThan(5.2);
+    await expect(cue).not.toHaveClass(/speaking-cue/);
+    await expect(cue).toContainText("弁護士");
+    await expect(cue).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(cue).toContainText("本当ですか", { timeout: 12000 });
+    await expect(cue).toHaveClass(/speaking-cue/);
+    const next = await cue.textContent();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await expect(cue).toHaveText(next!);
+    await audio.evaluate((el) => {
+      el.currentTime = 6;
+    });
+    await expect(cue).toContainText("弁護士");
+  },
+);
