@@ -88,6 +88,9 @@ if (translationCase) {
   ];
 }
 const largeShelf = new URLSearchParams(location.search).has("largeShelf");
+const flashcardLibrary = new URLSearchParams(location.search).has(
+  "flashcardLibrary",
+);
 if (largeShelf) {
   items = Array.from({ length: 42 }, (_, i) => ({
     ...base,
@@ -277,6 +280,63 @@ const sampleFetch: typeof fetch = async (input, init) => {
     discoveriesEnabled = body.value;
   if (path.startsWith("/v2/settings/"))
     return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
+  if (flashcardLibrary) {
+    const episodes = Array.from({ length: 30 }, (_, i) => ({
+      id: "flashcard-" + (i + 1),
+      title: "Recording " + (i + 1),
+      lang: "ja",
+      lineCount: 1,
+      durationMs: 5000,
+      takeCount: 1,
+      createdAtMs: 1,
+      show: "Flashcard samples",
+    }));
+    if (path === "/v2/episodes") {
+      const id = url.searchParams.get("id");
+      return respond({
+        episodes: id ? episodes.filter((e) => e.id === id) : episodes,
+      });
+    }
+    const episode = episodes.find((e) => path === "/v2/episodes/" + e.id);
+    if (episode)
+      return respond({
+        ...episode,
+        source: "sample",
+        spans: [],
+        lines: [
+          {
+            index: 0,
+            startMs: 0,
+            endMs: 1200,
+            sourceStartMs: 0,
+            text: episode.title + " example.",
+          },
+        ],
+      });
+    if (/^\/v2\/review\/[^/]+\/session$/.test(path))
+      return respond({
+        backlogSize: 30,
+        throughputPerDay: 2,
+        generatedAt: 1,
+        cards: episodes.map((e, i) => ({
+          lemma: "単語" + (i + 1),
+          direction: "comprehension",
+          urgency: 1,
+          senses: [
+            {
+              senseKey: "word",
+              gloss: "word",
+              generated: false,
+              urgency: 1,
+              retrievability: 0,
+            },
+          ],
+          contexts: [
+            { source: "episode:" + e.id + ":line:0", surface: "単語", atMs: 1 },
+          ],
+        })),
+      });
+  }
   if (path === "/v2/episodes" || path === "/v2/library/recent-episodes")
     return respond({
       next: null,

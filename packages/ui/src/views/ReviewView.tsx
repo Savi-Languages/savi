@@ -66,7 +66,6 @@ import type {
   ReviewDirection,
   ReviewRatePayload,
 } from "../lib/types";
-import { useShowLibrary } from "../lib/showLibrary";
 import {
   parseLineRef,
   resolveEncounterLine,
@@ -100,19 +99,18 @@ export function clipFailureReason(error: unknown): string {
   return "other";
 }
 
-/** How deep into a card's rotation the client resolves lines.
- *
- *  A card is shown once, twice or at most three times in a sitting — an Again
- *  re-queues it behind only `RELEARN_GAP` others — so resolving all 8
- *  candidates would fetch sidecars for episodes the learner will never reach
- *  this session. */
-const MAX_ROTATION_DEPTH = 3;
+function audioCacheKey({ episode }: ResolvedLine): string {
+  return JSON.stringify([
+    episode.source,
+    episode.id,
+    episode.captureId,
+    episode.drive?.audioFileId,
+    episode.drive?.audioRevision,
+  ]);
+}
 
-/** How many episodes NOT already needed for a first view the deeper ranks may
- *  pull sidecars for. A sidecar is a whole episode's subtitles, fetched from
- *  Drive on web over a link measured at 9–112 KB/s; the first-view set is
- *  paid for either way, so this bounds only the speculative part. */
-const MAX_EXTRA_EPISODES = 4;
+const MAX_CONTEXT_ATTEMPTS = 3;
+const emptyLines: ReadonlyMap<string, ResolvedLine> = new Map();
 
 /** The context and line a card is currently showing, as ONE value.
  *
@@ -206,7 +204,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
   useEffect(() => {
     let cancelled = false;
     api
-      .getSettings()
+      .getSettings("flashcards")
       .then((res) => {
         if (cancelled || sizeTouched.current) return;
         const value = res.settings?.["review"]?.value as
@@ -248,42 +246,16 @@ export default function ReviewView({ onBack, embedded }: Props) {
       });
   }, [lang, size, mode]);
 
-  // ── Example lines, resolved ONCE for the whole session ────────────────
-  //
-  // Originally each card resolved its own line on mount. That put
-  // `useShowLibrary` inside the card component, so every card kicked off a
-  // fresh library load — daemon + Drive + a 20s refresh loop — and the line
-  // arrived about a second after the word. Resolving the session up front
-  // makes it present the moment a card appears, which for a flashcard is the
-  // difference between context and interruption.
-  //
-  // Keyed by the source string: two cards from the same line share an entry,
-  // and the key is exactly what a card carries.
-  const { episodes } = useShowLibrary();
-  const [lines, setLines] = useState<ReadonlyMap<string, ResolvedLine>>(
-    new Map(),
-  );
-  // Keyed on WHAT the library holds, not on the array's identity. The 20 s
-  // poll allocates a fresh array every time, so depending on `episodes`
-  // directly threw away a session's worth of cached sidecars three times a
-  // minute and re-ran the resolve effect with it. `createdAtMs` is when the
-  // deliverable was last WRITTEN (daemon: sidecar mtime), so re-condensing an
-  // episode mid-session still invalidates — the one case where a cached
-  // sidecar really has gone stale.
-  const librarySignature = episodes
-    .map((e) => `${e.id} ${e.source} ${e.createdAtMs ?? ""}`)
-    .join(" ");
-  // `episodes` is read through `librarySignature`, which is exactly the
-  // content-based key.
-  const sidecars = useMemo(
-    () => new SidecarCache(episodes),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [librarySignature],
-  );
-  // One index probe per episode per session; see clipPlayback.ts.
-  const clipCache = useMemo(() => new EpisodeAudioCache(), []);
-  /** Bytes for the handful of clips around where the learner is. */
-  const clipBytes = useMemo(() => new ClipBytesCache(), []);
+  const session = phase.name === "review" ? phase.session : null;
+  const cards = session?.cards;
+  const sidecars = useMemo(() => new SidecarCache(lang), [lang, cards]);
+  const [located, setLocated] = useState<{
+    cache: SidecarCache;
+    lines: ReadonlyMap<string, ResolvedLine>;
+  }>();
+  const lines = located?.cache === sidecars ? located.lines : emptyLines;
+  const clipCache = useMemo(() => new EpisodeAudioCache(), [sidecars]);
+  const clipBytes = useMemo(() => new ClipBytesCache(), [sidecars]);
   const nativeClips = hasNativePlayback();
   const clipSupported = useMemo(
     () => nativeClips || isSupported(),
@@ -313,96 +285,44 @@ export default function ReviewView({ onBack, embedded }: Props) {
    *  production build: a learner mid-flashcard is owed the sentence, not the
    *  reason. */
   const [clipError, setClipError] = useState<string | null>(null);
-  const cards = phase.name === "review" ? phase.session.cards : null;
+  const current = session ? currentCard(session) : null;
+  const nextEntry = session?.queue[session.pos + 1];
+  const next = nextEntry ? cards?.[nextEntry.cardIndex] : null;
+  const currentView = session ? viewOrdinal(session) : 0;
+  const nextView =
+    session && nextEntry
+      ? viewOrdinal({ ...session, pos: session.pos + 1 })
+      : 0;
   useEffect(() => {
-    if (!cards) return;
-    let cancelled = false;
-
-    /** The distinct sources at one depth of every card's rotation. */
-    const sourcesAt = (rank: number): string[] => [
-      ...new Set(
-        cards
-          .map((c) => contextsOf(c)[rank]?.source)
-          .filter((s): s is string => !!s),
-      ),
-    ];
-    const resolve = async (sources: string[]) => {
-      const pairs = await Promise.all(
-        sources.map(
-          async (s) => [s, await resolveEncounterLine(s, sidecars)] as const,
-        ),
-      );
-      return pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null);
+    let active = true;
+    const prepare = async (card: typeof current, view: number) => {
+      const sources = contextsOf(card)
+        .map((context) => context.source)
+        .filter(
+          (source): source is string => !!source && !!parseLineRef(source),
+        );
+      // Try another recorded example if this one was removed. Ambient
+      // encounters have no caption and require no library request.
+      for (let i = 0; i < Math.min(sources.length, MAX_CONTEXT_ATTEMPTS); i++) {
+        const source = sources[(view + i) % sources.length];
+        const line = await resolveEncounterLine(source, sidecars);
+        if (!active) return;
+        if (!line) continue;
+        setLocated((previous) => {
+          const rows =
+            previous?.cache === sidecars ? previous.lines : emptyLines;
+          if (rows.has(source)) return previous;
+          return { cache: sidecars, lines: new Map(rows).set(source, line) };
+        });
+        return;
+      }
     };
-
-    void (async () => {
-      // ── Phase 1: what every card opens on ──────────────────────────────
-      // Byte-for-byte the set this resolved before per-view rotation existed
-      // (`context` is `contexts[0]`), so first paint and the clip warm-up
-      // below are unchanged by the feature.
-      const first = await resolve(sourcesAt(0));
-      if (cancelled) return;
-      // MERGE, never replace. `useShowLibrary` re-polls the daemon every 20 s
-      // and hands back a fresh array each time, so `sidecars` gets a new
-      // identity and this whole effect re-runs on a 20-second cycle. Replacing
-      // the map there dropped every rank-1+ line until it re-resolved — and
-      // because `contextForView` picks from the sources that HAVE resolved,
-      // the visible sentence changed or vanished for a few seconds each cycle,
-      // on a card the learner was in the middle of reading.
-      //
-      // Nothing here can go stale enough to be worth that: a line is (text,
-      // bounds, episode) for an immutable subtitle, so re-resolving only ever
-      // reproduces it.
-      setLines((prev) => new Map([...prev, ...first]));
-
-      // Warm the per-episode index while the user is reading the first card.
-      // Two of the three round trips a clip needs (init segment + fragment
-      // index) are per-EPISODE, so paying them on the first `o` press is what
-      // made the first play feel slow. They are ~68 KB per episode and a
-      // session spans only a handful.
-      const episodes = new Set<string>();
-      for (const [, line] of first) episodes.add(line.episode.id);
-      if (clipSupported) {
-        for (const [, line] of first) {
-          void clipCache.get(
-            line.episode.id,
-            episodeRangeFetcher(line.episode),
-          );
-        }
-      }
-
-      // ── Phase 2: the rest of the rotation ──────────────────────────────
-      // Only reached if the learner re-sees a card, so it must not compete
-      // with the first paint — and it deliberately does NOT warm clip
-      // indexes, which would double the speculative bytes for a repeat that
-      // may not happen.
-      //
-      // `parseLineRef`/`episodeFor` are synchronous, so a source belonging to
-      // an episode nobody has fetched yet is identifiable BEFORE a byte moves
-      // — which is what makes a cap on the speculative fetch possible at all.
-      let budget = MAX_EXTRA_EPISODES;
-      const affordable = (source: string): boolean => {
-        const ref = parseLineRef(source);
-        const id = ref && sidecars.episodeFor(ref)?.id;
-        if (!id || episodes.has(id)) return true; // already paid for
-        if (budget <= 0) return false;
-        budget--;
-        episodes.add(id);
-        return true;
-      };
-
-      for (let rank = 1; rank < MAX_ROTATION_DEPTH; rank++) {
-        const deeper = await resolve(sourcesAt(rank).filter(affordable));
-        if (cancelled) return;
-        if (deeper.length > 0)
-          setLines((prev) => new Map([...prev, ...deeper]));
-      }
-    })();
-
+    void prepare(current, currentView);
+    if (next) void prepare(next, nextView);
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [cards, sidecars, clipCache, clipSupported]);
+  }, [current, currentView, next, nextView, sidecars]);
 
   /** Source strings that resolved to a real line — what `contextForView` uses
    *  to prefer a candidate that has a sentence behind it. */
@@ -425,25 +345,12 @@ export default function ReviewView({ onBack, embedded }: Props) {
     [lines, resolvedSources],
   );
 
-  // ── Warm the clip the learner is about to ask for ─────────────────────
-  //
-  // The per-episode index probe was already warmed for the session, which left
-  // the clip's own bytes as the entire remaining wait — and on a Drive episode
-  // that is ~98 KB over a 9–112 KB/s link, measured at 1.5–1.8 s with
-  // `warmed: true`. Nothing about that is avoidable once the key is pressed;
-  // it is entirely avoidable BEFORE, because the card is on screen being read
-  // for several seconds first.
-  //
-  // Deliberately ONE card, not the session. The line on screen is the only one
-  // `o` can play, so this is a single request for the thing about to be asked
-  // for rather than speculation about twenty. On the slow links this exists to
-  // help, prefetching a whole session would compete with the very fetch the
-  // learner is waiting on.
+  // Prepare the visible example while the learner reads the card.
   const shownLine =
     phase.name === "review" ? presentedFor(phase.session).line : null;
   const shownClipKey = shownLine
     ? ClipBytesCache.key(
-        shownLine.episode.id,
+        audioCacheKey(shownLine),
         shownLine.startMs,
         shownLine.endMs,
       )
@@ -452,7 +359,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     if (nativeClips || !clipSupported || !shownLine || !shownClipKey) return;
     void (async () => {
       const fetchRange = episodeRangeFetcher(shownLine.episode);
-      const probe = await clipCache.get(shownLine.episode.id, fetchRange);
+      const probe = await clipCache.get(audioCacheKey(shownLine), fetchRange);
       if (!probe.meta) return; // no index: playback will fall back to speech
       // Failures are swallowed: this is speculative, and the keypress path
       // reports its own errors. Warming must never surface as one. (The cache
@@ -462,7 +369,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         .get(shownClipKey, () =>
           loadClip(
             clipCache,
-            shownLine.episode.id,
+            audioCacheKey(shownLine),
             fetchRange,
             shownLine.startMs,
             shownLine.endMs,
@@ -577,7 +484,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
             return;
           }
           const fetchRange = episodeRangeFetcher(line.episode);
-          const probe = await clipCache.get(line.episode.id, fetchRange);
+          const key = audioCacheKey(line);
+          const probe = await clipCache.get(key, fetchRange);
           indexed = Date.now();
           if (request !== clipRequest.current) return;
           // Say which of the two happened. "not fragmented" is a claim about
@@ -601,15 +509,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
             // Through the index cache, so audio the migration replaced since
             // the index was read is re-probed rather than mis-sliced.
             clipBytes.get(
-              ClipBytesCache.key(line.episode.id, line.startMs, line.endMs),
+              ClipBytesCache.key(key, line.startMs, line.endMs),
               () =>
-                loadClip(
-                  clipCache,
-                  line.episode.id,
-                  fetchRange,
-                  line.startMs,
-                  line.endMs,
-                ),
+                loadClip(clipCache, key, fetchRange, line.startMs, line.endMs),
             ),
           );
           // Timing, because "it takes about five seconds" is not something the

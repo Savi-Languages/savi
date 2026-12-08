@@ -73,7 +73,7 @@ export default function ReviewPage() {
   if (open === "episodes") return <WatchingReview key={lang} onBack={goBack} />;
 
   if (open === "flashcards") {
-    return <ReviewView embedded onBack={goBack} />;
+    return <ReviewView key={lang} embedded onBack={goBack} />;
   }
   if (open === "chat") {
     return <ChatPage lang={lang} onBack={goBack} />;
