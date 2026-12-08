@@ -104,6 +104,10 @@ test(
     await page.goto("/qa/?largeShelf&legacyReview");
     const load = page.getByRole("button", { name: "Open saved episodes" });
     await expect(load).toBeVisible();
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(
+      page.getByRole("group", { name: "Episode list filter" }),
+    ).toHaveCount(0);
     const count = () =>
       page.evaluate(
         () =>
@@ -112,11 +116,13 @@ test(
           ).reviewRequests.filter((x) => x === "/v2/watch-review").length,
       );
     expect(await count()).toBe(0);
-    await load.click();
+    await load.focus();
+    await load.press("Enter");
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
     await expect(shelf.getByRole("button", { name: /^Review / })).toHaveCount(
       12,
     );
+    await expect(shelf.getByRole("heading").first()).toBeFocused();
     await shelf.getByRole("button", { name: "Next", exact: true }).click();
     await shelf.getByRole("button", { name: "Previous", exact: true }).click();
     expect(await count()).toBe(1);
@@ -138,6 +144,7 @@ test(
     );
     const rows = shelf.getByRole("button", { name: /^Review / });
     await expect(rows).toHaveCount(1);
+    await expect(search).toBeFocused();
     await expect(rows).toHaveAccessibleName(
       "Review Antihero, S01E02, 56 items ready",
     );
@@ -182,3 +189,64 @@ test(
     await expect(preferences).not.toHaveAttribute("open", "");
   },
 );
+
+test("pauses episode preparation while the app is in the background", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let visible = true;
+    Object.defineProperty(document, "visibilityState", {
+      get: () => (visible ? "visible" : "hidden"),
+      configurable: true,
+    });
+    window.addEventListener(
+      "qa:review-request",
+      (e) => {
+        if (
+          !(e as CustomEvent<string>).detail.startsWith(
+            "/v2/watch-review/episodes?",
+          )
+        )
+          return;
+        if (visible) {
+          visible = false;
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      },
+      { capture: true },
+    );
+    window.addEventListener("qa:foreground", () => {
+      visible = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  });
+  await page.goto("/qa/?largeShelf&preparing=2");
+  const preparing = page.getByText("Preparing your saved episodes…");
+  await expect(preparing).toBeVisible();
+  const count = () =>
+    page.evaluate(
+      () =>
+        (window as Window & { reviewRequests: string[] }).reviewRequests.filter(
+          (url) => url.startsWith("/v2/watch-review/episodes?"),
+        ).length,
+    );
+  await page.waitForTimeout(900);
+  expect(await count()).toBe(1);
+  const foreground = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("qa:foreground")));
+  await foreground();
+  await expect.poll(count).toBe(2);
+  await page.waitForTimeout(1000);
+  expect(await count()).toBe(2);
+  // A filter change cancels the hidden retry. Only the new query resumes.
+  await page.getByRole("searchbox").fill("Antihero");
+  await expect(page.getByText("Loading your episodes…")).toBeVisible();
+  expect(await count()).toBe(2);
+  await foreground();
+  const rows = page.getByRole("button", { name: /^Review / });
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAccessibleName(
+    "Review Antihero, S01E02, 56 items ready",
+  );
+  expect(await count()).toBe(3);
+});

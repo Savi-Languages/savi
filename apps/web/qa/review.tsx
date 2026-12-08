@@ -201,6 +201,9 @@ const identity = {
 };
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
 const morningReview = new Date().setHours(8, 0, 0, 0);
+let preparingPages = Number(
+  new URLSearchParams(location.search).get("preparing"),
+);
 const sampleFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), location.origin);
   const path = url.pathname;
@@ -420,6 +423,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/watch-review/episodes") {
     if (new URLSearchParams(location.search).has("legacyReview"))
       return respond({}, 404);
+    if (preparingPages > 0) {
+      preparingPages--;
+      return respond({ preparing: true, episodes: [], items: [], next: null });
+    }
     const params = url.searchParams;
     return respond(
       shelf.legacyShelfPage(

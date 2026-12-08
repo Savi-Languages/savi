@@ -38,6 +38,32 @@ import {
   type WatchReviewItem,
 } from "../lib/watchReview";
 
+/** Let an index batch finish before polling, and pause while the app sleeps. */
+function waitForReviewRetry(signal: AbortSignal, delay: number) {
+  return new Promise<void>((resolve, reject) => {
+    let timer: number | undefined;
+    let elapsed = delay === 0;
+    function finish() {
+      const visible = document.visibilityState !== "hidden";
+      if (!signal.aborted && (!elapsed || !visible)) return;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", finish);
+      signal.removeEventListener("abort", finish);
+      if (signal.aborted) reject(new DOMException("Cancelled", "AbortError"));
+      else resolve();
+    }
+    if (delay) {
+      timer = window.setTimeout(() => {
+        elapsed = true;
+        finish();
+      }, delay);
+    }
+    document.addEventListener("visibilitychange", finish);
+    signal.addEventListener("abort", finish);
+    finish();
+  });
+}
+
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
@@ -115,24 +141,30 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const alive = useRef(true);
   const pageLifetime = useRef(new AbortController());
   const fetchPage = useCallback(
-    async (query: ShelfQuery, signal = pageLifetime.current.signal) => {
+    async (
+      query: ShelfQuery,
+      signal = pageLifetime.current.signal,
+      onPreparing?: () => void,
+    ) => {
       if (legacyLoad.current) await legacyLoad.current;
       if (legacyItems.current)
         return legacyShelfPage(legacyItems.current, query, Date.now());
       const path = reviewShelfUrl(query);
-      let batch: ShelfPage;
-      do {
+      let delay = 0;
+      for (;;) {
+        if (delay || document.visibilityState === "hidden")
+          await waitForReviewRetry(signal, delay);
         if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-        batch = await watchReviewRequest<ShelfPage>(
+        const batch = await watchReviewRequest<ShelfPage>(
           path,
           "GET",
           undefined,
           signal,
         );
-        if (batch.preparing)
-          await new Promise((resolve) => setTimeout(resolve, 350));
-      } while (batch.preparing);
-      return batch;
+        if (!batch.preparing) return batch;
+        if (!delay) onPreparing?.();
+        delay = Math.min(2000, delay ? delay * 2 : 350);
+      }
     },
     [],
   );
