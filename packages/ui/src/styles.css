@@ -1815,9 +1815,23 @@ button {
 }
 
 .review-size input[type="range"] {
-  height: 32px;
+  height: 48px;
   accent-color: var(--accent);
   margin: 0;
+}
+
+.review-estimates-setting {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.review-estimates-setting input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
 }
 
 .review-backlog {
@@ -1827,42 +1841,49 @@ button {
   font-size: 13px;
 }
 
+.flashcard-view {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .review-stage {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
-  padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px);
-  max-width: 480px;
+  gap: 12px;
+  padding: 8px 16px 16px;
+  max-width: 36rem;
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
 }
 
 .review-progress {
-  /* The counter stays optically centred; undo sits to its right without
-     shifting it, so the number doesn't jump when the button appears after
-     the first rating. */
-  position: relative;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
+.review-progress progress {
+  flex: 1;
+  min-width: 1rem;
+  height: 4px;
+  accent-color: var(--accent);
+}
+
 .review-undo {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  white-space: nowrap;
-  background: none;
   border: none;
-  padding: 4px 8px;
-  min-height: 32px;
-  color: var(--muted);
-  font-size: 13px;
+  background: none;
+  color: var(--accent);
+  min-height: 48px;
+  padding: 0 10px;
+  font-size: 14px;
   cursor: pointer;
   border-radius: 8px;
 }
@@ -1878,7 +1899,7 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
+  gap: 18px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1888,30 +1909,41 @@ button {
 }
 
 .review-front-word {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 34px;
   font-weight: 700;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
+.review-front-word h2 {
+  margin: 0;
+  font: inherit;
+}
+
 /* The sentence the word was last met in. Deliberately quiet: it is context for
    the headword, not a second thing to read. Sized so a long subtitle line
    still fits without pushing the rating buttons off a phone screen. */
 .review-context-line {
-  margin: 14px auto 0;
-  max-width: 34em;
-  font-size: 15px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 auto;
+  max-width: min(100%, 34em);
+  font-size: 16px;
+  text-align: start;
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-/* The line's own play button sits inline, at the end of the sentence, so it
-   reads as part of the line rather than as another control competing with the
-   word's. */
 .review-context-line .review-replay {
-  vertical-align: -3px;
-  opacity: 0.75;
+  background: transparent;
 }
 
 /* The form actually heard — `mía` where the headword is `mío`. The whole point
@@ -1921,59 +1953,40 @@ button {
   font-weight: 700;
 }
 
-.review-front-glosses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: center;
-  font-size: 22px;
-  font-weight: 650;
-}
-
-.review-answer-word {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--accent);
-  overflow-wrap: anywhere;
-}
-
-.review-flip-hint {
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .review-senses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: center;
+  display: grid;
+  gap: 4px;
   width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
 }
 
 .review-sense {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface-2);
-  border: 2px solid var(--border);
-  border-radius: 12px;
-  padding: 10px 14px;
-  font-size: 18px;
-  max-width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid transparent;
   overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.45;
 }
 
-.review-sense.focused {
+.review-sense[aria-current] {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--surface-2);
+  border-radius: 4px;
 }
 
-/* Marks a gloss written from the lemma alone, with no line of context —
-   renamed from `.review-ai-badge`, whose label described provenance rather
-   than the caveat the reader needs. Lower-case and quiet: it is a footnote on
-   the definition, not a feature to advertise. */
+.review-estimate {
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .review-generic-badge {
-  font-size: 10px;
+  justify-self: start;
+  font-size: 12px;
   letter-spacing: 0.02em;
   color: var(--muted);
   background: var(--surface-2);
@@ -2021,10 +2034,37 @@ button {
 }
 
 .review-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--bg);
   display: flex;
   flex-direction: column;
   gap: 10px;
   align-items: center;
+}
+
+.review-actions > .primary-btn {
+  width: 100%;
+  min-height: 48px;
+}
+@media (min-width: 768px) and (min-height: 600px) {
+  .review-stage {
+    flex: none;
+    margin-block: auto;
+  }
+  .review-card {
+    min-height: min(24rem, 45dvh);
+  }
+}
+@media (hover: none) {
+  .review-grades .grade-key { display: none; }
+}
+@media (max-height: 470px) {
+  .review-stage { gap: 6px; }
+  .review-card { min-height: 0; }
+  .review-actions { position: static; }
 }
 
 .review-focus-hint {
@@ -2042,6 +2082,7 @@ button {
 }
 
 .grade-btn {
+  justify-content: center;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2151,10 +2192,10 @@ button {
   align-items: center;
   justify-content: center;
   vertical-align: middle;
-  margin-left: 0.5em;
+  flex-shrink: 0;
   padding: 6px;
-  min-height: 34px;
-  min-width: 34px;
+  min-height: 48px;
+  min-width: 48px;
   border-radius: 999px;
   color: var(--muted);
   background: var(--surface-2);
@@ -2184,18 +2225,11 @@ button {
   position: relative;
   color: var(--accent);
 }
-/* DEV builds only (see EncounterLine): why the real clip fell back to speech.
-   A learner is owed the sentence, not the reason — this never ships enabled. */
-.review-clip-error {
-  display: inline-block;
-  margin-left: 0.5em;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 0.72em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #b45309;
-  background: rgba(180, 83, 9, 0.12);
-  vertical-align: middle;
+.review-audio-status {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 0.875em;
+  color: var(--muted);
 }
 @keyframes review-replay-spin {
   to {

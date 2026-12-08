@@ -91,6 +91,7 @@ const largeShelf = new URLSearchParams(location.search).has("largeShelf");
 const flashcardLibrary = new URLSearchParams(location.search).has(
   "flashcardLibrary",
 );
+const meanings = new URLSearchParams(location.search).has("cardMeanings");
 if (largeShelf) {
   items = Array.from({ length: 42 }, (_, i) => ({
     ...base,
@@ -309,7 +310,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
             startMs: 0,
             endMs: 1200,
             sourceStartMs: 0,
-            text: episode.title + " example.",
+            text:
+              meanings && episode === episodes[0]
+                ? "出かける前に、祖母に電話をかけた。"
+                : episode.title + " example.",
           },
         ],
       });
@@ -319,20 +323,29 @@ const sampleFetch: typeof fetch = async (input, init) => {
         throughputPerDay: 2,
         generatedAt: 1,
         cards: episodes.map((e, i) => ({
-          lemma: "単語" + (i + 1),
-          direction: "comprehension",
+          lemma: meanings && i === 0 ? "かける" : "単語" + (i + 1),
+          direction: url.searchParams.get("mode") ?? "comprehension",
           urgency: 1,
-          senses: [
-            {
-              senseKey: "word",
-              gloss: "word",
-              generated: false,
-              urgency: 1,
-              retrievability: 0,
-            },
-          ],
+          senses: (meanings && i === 0
+            ? [
+                "to make a phone call",
+                "to hang or suspend something",
+                "to spend time, money, or effort on something",
+              ]
+            : ["word"]
+          ).map((gloss) => ({
+            senseKey: gloss,
+            gloss,
+            generated: false,
+            urgency: 1,
+            retrievability: 0,
+          })),
           contexts: [
-            { source: "episode:" + e.id + ":line:0", surface: "単語", atMs: 1 },
+            {
+              source: "episode:" + e.id + ":line:0",
+              surface: meanings && i === 0 ? "かけた" : "単語",
+              atMs: 1,
+            },
           ],
         })),
       });

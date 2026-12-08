@@ -342,7 +342,7 @@ export function keyAction(state: SessionState, key: string): KeyAction | null {
   // on an unflipped card too — that is exactly when you notice the mis-tap you
   // just made, having already been advanced past it.
   if (key === "ArrowLeft") {
-    return state.ratings.length > 0 ? { type: "undo" } : null;
+    return state.past.length > 0 ? { type: "undo" } : null;
   }
   if (isDone(state)) return null;
   if (!state.flipped) {

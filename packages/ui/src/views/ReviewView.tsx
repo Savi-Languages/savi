@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { api, drainSoon, queue } from "../lib/instances";
-import { guardAccount } from "../lib/accountSubject";
+import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import {
   onVoicesChanged,
@@ -201,18 +201,24 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
+  const [estimates, setEstimates] = useState(false);
+  const estimatesTouched = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     api
       .getSettings("flashcards")
       .then((res) => {
-        if (cancelled || sizeTouched.current) return;
+        if (cancelled) return;
         const value = res.settings?.["review"]?.value as
-          { sessionSize?: unknown } | undefined;
-        if (value && value.sessionSize !== undefined) {
+          { sessionSize?: unknown; showRecallEstimates?: unknown } | undefined;
+        if (!sizeTouched.current && value?.sessionSize !== undefined)
           setSize(clampSessionSize(value.sessionSize));
-        }
+        if (
+          !estimatesTouched.current &&
+          typeof value?.showRecallEstimates === "boolean"
+        )
+          setEstimates(value.showRecallEstimates);
       })
       .catch(() => {
         // Roaming default unavailable — keep 20.
@@ -224,11 +230,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
   const start = useCallback(() => {
     setPhase({ name: "loading" });
-    // Persist the last choice (roaming, LWW) — fire and forget.
-    void api.putSetting(SIZE_SETTING_KEY, size, Date.now()).catch(() => {});
+    const assertSameAccount = guardAccount(api);
+    if (sizeTouched.current)
+      void api.putSetting(SIZE_SETTING_KEY, size, Date.now()).catch(() => {});
     api
       .getReviewSession(lang, size, mode)
       .then((res) => {
+        assertSameAccount();
         if (res.cards.length === 0) {
           setPhase({ name: "empty" });
         } else {
@@ -275,17 +283,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
    *  handle, so leaving the session left an element the OS still considered
    *  the current media target. */
   const playingClip = useRef<PlayingClip | null>(null);
-  /** Why the last clip fell back to speech — shown in the UI on DEV builds
-   *  only.
-   *
-   *  The console is the natural home for this and stays the detailed one, but
-   *  the desktop app runs in a WKWebView whose inspector is a right-click and
-   *  a menu item away, and its output never reaches the `tauri dev` terminal.
-   *  So the one fact needed to tell "not fragmented" from "decoded to an empty
-   *  buffer" was, in practice, unreachable while dogfooding. Never in a
-   *  production build: a learner mid-flashcard is owed the sentence, not the
-   *  reason. */
-  const [clipError, setClipError] = useState<string | null>(null);
+  const [failedLine, setFailedLine] = useState<string | null>(null);
   const current = session ? currentCard(session) : null;
   const nextEntry = session?.queue[session.pos + 1];
   const next = nextEntry ? cards?.[nextEntry.cardIndex] : null;
@@ -432,7 +430,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     playingClip.current = null;
     stopSpeaking();
     setLoadingLine(null);
-    setClipError(null);
+    setFailedLine(null);
   }, []);
 
   const playWord = useCallback(
@@ -466,10 +464,18 @@ export default function ReviewView({ onBack, embedded }: Props) {
         if (request.signal.aborted) return;
         recordPlay(line.text, "line_incidental", focusSurface, delivery);
       };
-      const speakLine = () =>
+      const speakLine = () => {
+        let started = false;
         speak(line.text, lang, {
-          onStart: () => credit("tts"),
+          onStart: () => {
+            started = true;
+            credit("tts");
+          },
+          onDone: () => {
+            if (!started && !request.signal.aborted) setFailedLine(line.text);
+          },
         });
+      };
       const accept = (clip: PlayingClip) => {
         if (request.signal.aborted) {
           clip.stop();
@@ -543,7 +549,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
           // fetch are separate round trips, and MediaSource setup is a third
           // cost that no network tab attributes to anything. Splitting them is
           // the difference between fixing it and guessing at it.
-          setClipError(null);
           const done = Date.now();
           if (done - began > 750) {
             // warn, not info: WebKit's Web Inspector hides Info by default, so
@@ -568,7 +573,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
           }
         } catch (e) {
           if (request.signal.aborted) return;
-          setClipError(e instanceof Error ? e.message : String(e));
           trackAnalyticsEvent({
             event: "clip_playback_failed",
             properties: {
@@ -579,9 +583,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
               index_ms: indexed - began,
             },
           });
-          // Every clip failure is audible as speech AND visible in the console.
-          // Swallowing it left a dead key with nothing to diagnose from, which
-          // cost several rounds of guessing at symptoms.
           console.warn("savi: clip playback failed, speaking instead", {
             episode: line.episode.id,
             source: line.episode.source,
@@ -615,18 +616,31 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // Holding exactly one back costs nothing — the flush happens on the very
   // next rating, on finishing, and on teardown — and buys a real correction
   // without a retraction event or a replay that skips records.
-  const pendingRef = useRef<ReviewRatePayload | null>(null);
+  const pendingRef = useRef<{
+    payload: ReviewRatePayload;
+    owner: string;
+  } | null>(null);
 
   const flushPending = useCallback(() => {
-    const payload = pendingRef.current;
-    if (!payload) return;
+    const pending = pendingRef.current;
+    if (!pending) return;
     pendingRef.current = null;
-    void queue.enqueue("review", payload).then(drainSoon);
+    void queue
+      .enqueue("review", pending.payload, { owner: pending.owner })
+      .then(drainSoon);
   }, []);
 
   // A closed tab must not eat the last rating of the session.
   useEffect(() => {
-    const onHide = () => flushPending();
+    const onHide = () => {
+      flushPending();
+      // A page restored from the back/forward cache still has its React state.
+      setPhase((previous) =>
+        previous.name === "review" && previous.session.past.length
+          ? { name: "review", session: { ...previous.session, past: [] } }
+          : previous,
+      );
+    };
     window.addEventListener("pagehide", onHide);
     return () => {
       window.removeEventListener("pagehide", onHide);
@@ -636,29 +650,46 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
   const applyRate = useCallback(
     (session: SessionState, rating: number) => {
-      const { state, rated } = rate(session, rating);
-      if (rated) {
-        // Write the PREVIOUS one now that it can no longer be undone, and
-        // take its place in the holding slot.
-        flushPending();
-        pendingRef.current = buildRatePayload(
-          rated,
-          lang,
-          Date.now(),
-          newId(),
-          newId(),
-        );
-        // Finishing the session makes the last rating final too.
-        if (isDone(state)) flushPending();
+      try {
+        checkOwner();
+      } catch {
+        setPhase({
+          name: "error",
+          message: "Reopen Flashcards for this account.",
+        });
+        return;
       }
+      // Only this new rating can still be undone after the previous write.
+      const { state, rated } = rate({ ...session, past: [] }, rating);
+      if (!rated) return;
+      flushPending();
+      const owner = optionalAccountSubject(api.token);
+      if (!owner) {
+        setPhase({ name: "error", message: "Sign in to save your rating." });
+        return;
+      }
+      const payload = buildRatePayload(
+        rated,
+        lang,
+        Date.now(),
+        newId(),
+        newId(),
+      );
+      pendingRef.current = { owner, payload };
+      const done = isDone(state);
+      if (done) flushPending();
       if (state.pos !== session.pos) cancelAudio();
-      setPhase({ name: "review", session: state });
+      setPhase({
+        name: "review",
+        session: done ? { ...state, past: [] } : state,
+      });
     },
-    [cancelAudio, lang, flushPending],
+    [cancelAudio, checkOwner, lang, flushPending],
   );
 
   const applyUndo = useCallback(
     (session: SessionState) => {
+      if (!pendingRef.current) return;
       const { state, undone } = undo(session);
       if (!undone) return;
       // Only the held-back rating is undoable. Anything older has already been
@@ -675,7 +706,22 @@ export default function ReviewView({ onBack, embedded }: Props) {
     if (phase.name !== "review") return;
     const session = phase.session;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.repeat ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        isTypingTarget(e.target)
+      )
+        return;
+      if (
+        (e.key === " " || e.key === "Enter") &&
+        e.target instanceof Element &&
+        e.target.closest("button, a[href], [role=button]")
+      )
+        return;
       const action = keyAction(session, e.key);
       if (!action) return;
       e.preventDefault();
@@ -713,7 +759,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
   const Container = embedded ? "div" : "main";
   return (
-    <Container className={embedded ? "flex flex-col" : "screen"}>
+    <Container className={embedded ? "flashcard-view" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
           <PageHeader title="Flashcards" onBack={onBack} />
@@ -782,6 +828,21 @@ export default function ReviewView({ onBack, embedded }: Props) {
             />
           </label>
 
+          <label className="review-estimates-setting">
+            <input
+              type="checkbox"
+              checked={estimates}
+              onChange={(event) => {
+                const enabled = event.currentTarget.checked;
+                estimatesTouched.current = true;
+                setEstimates(enabled);
+                void api
+                  .putSetting("review.showRecallEstimates", enabled, Date.now())
+                  .catch(() => {});
+              }}
+            />
+            Show estimated recall on answers
+          </label>
           <button className="primary-btn" onClick={start}>
             Start
           </button>
@@ -831,11 +892,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
           session={phase.session}
+          lang={lang}
           presented={presentedFor(phase.session)}
           onPlayWord={playWord}
           onPlayLine={playLine}
           loadingLine={loadingLine}
-          clipError={clipError}
+          failedLine={failedLine}
+          estimates={estimates}
+          recordedAudio={clipSupported}
+          voices={voices}
           onFlip={() =>
             setPhase({ name: "review", session: flip(phase.session) })
           }
@@ -857,16 +922,21 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
 function CardStage({
   session,
+  lang,
   presented,
   onPlayWord,
   onPlayLine,
   loadingLine,
-  clipError,
+  failedLine,
+  estimates,
+  recordedAudio,
+  voices,
   onFlip,
   onRate,
   onUndo,
 }: {
   session: SessionState;
+  lang: string;
   /** The rotation entry this view of the card shows, and its pre-resolved
    *  line — as one value, so the highlighted surface always belongs to the
    *  sentence printed beside it. */
@@ -878,8 +948,10 @@ function CardStage({
   onPlayLine(line: ResolvedLine, focusSurface?: string): void;
   /** Which line's real audio is currently being fetched, if any. */
   loadingLine: string | null;
-  /** Why the last clip fell back to speech. Rendered on DEV builds only. */
-  clipError: string | null;
+  failedLine: string | null;
+  estimates: boolean;
+  recordedAudio: boolean;
+  voices: VoiceStatus;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -903,7 +975,8 @@ function CardStage({
 
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
-  const replay = (
+  const canSpeak = voices !== "missing" && speechAvailable();
+  const replay = canSpeak && (
     <ReplayButton
       onPlay={() => onPlayWord(card.lemma)}
       label={`Play ${card.lemma} again`}
@@ -915,11 +988,13 @@ function CardStage({
   const context =
     line && (comprehension || session.flipped) ? (
       <EncounterLine
+        lang={lang}
         line={line.text}
         surface={shown?.surface ?? ""}
+        playable={recordedAudio || canSpeak}
         onPlay={() => onPlayLine(line, shown?.surface)}
         loading={loadingLine === line.text}
-        error={clipError}
+        failed={failedLine === line.text}
       />
     ) : null;
 
@@ -928,22 +1003,23 @@ function CardStage({
   return (
     <section className="review-stage">
       <div className="review-progress">
-        {/* Presentations, not unique words: a lapsed sense comes back, so the
-            denominator grows mid-session. Showing the original card count
-            would tick past its own total. */}
-        {session.pos + 1} / {session.queue.length}
-        {/* A hotkey alone would be undiscoverable, and mis-rating is common
-            enough that the founder asked for this by name. Hidden rather than
-            disabled at zero ratings: there is nothing to go back TO on the
-            first card, and a permanently-greyed control is just noise. */}
-        {session.ratings.length > 0 && (
+        <span>
+          Card {session.pos + 1} of {session.queue.length}
+        </span>
+        <progress
+          aria-label="Session progress"
+          value={session.pos}
+          max={session.queue.length}
+        />
+        {session.past.length > 0 && (
           <button
             type="button"
             className="review-undo"
             onClick={onUndo}
-            title="Go back and rate that one again (←)"
+            aria-label="Undo last rating"
+            title="Undo last rating (Left arrow)"
           >
-            ← previous card
+            Undo
           </button>
         )}
       </div>
@@ -952,97 +1028,53 @@ function CardStage({
         className="review-card"
         onClick={session.flipped ? undefined : onFlip}
       >
-        {comprehension ? (
+        {targetVisible && (
           <>
             <div className="review-front-word">
-              {card.lemma}
+              <h2 lang={lang}>{card.lemma}</h2>
               {replay}
             </div>
             {context}
           </>
-        ) : (
-          <div className="review-front-glosses">
-            {card.senses.map((s) => (
-              <span key={s.senseKey} className="review-gloss-text">
-                {s.gloss}
-              </span>
-            ))}
-          </div>
         )}
-
-        {session.flipped ? (
-          comprehension ? (
-            <div className="review-senses">
-              {card.senses.map((s, i) => (
-                <div
-                  key={s.senseKey}
-                  className={
-                    i === focusedSenseIndex(session)
-                      ? "review-sense focused"
-                      : "review-sense"
-                  }
+        {(session.flipped || !comprehension) && (
+          <ul aria-label="Meanings" className="review-senses">
+            {card.senses.map((sense, index) => {
+              const active =
+                session.flipped && index === focusedSenseIndex(session);
+              return (
+                <li
+                  key={sense.senseKey}
+                  className="review-sense"
+                  aria-current={active ? "step" : undefined}
                 >
-                  <span className="review-gloss-text">{s.gloss}</span>
-                  {/* "AI" described where the text came from; what matters to
-                      the reader is that it is NOT the sense they heard. This
-                      gloss was written from the lemma alone, with no line of
-                      context, so for a polysemous word it can be the wrong
-                      meaning entirely. */}
-                  {s.generated && (
-                    <span
-                      className="review-generic-badge"
-                      title={
-                        "Generic definition — this word has no gloss from " +
-                        "your own subtitles yet, so it may not be the sense " +
-                        "you heard."
-                      }
-                    >
-                      generic
-                    </span>
+                  <span>{sense.gloss}</span>
+                  {session.flipped && sense.generated && (
+                    <small className="review-generic-badge">
+                      General definition
+                    </small>
                   )}
-                  {/* The scheduler's recall estimate BEFORE this review —
-                      shown only after the flip, so it can't short-circuit the
-                      retrieval attempt. Dotted underline because a bare number
-                      with a silent tooltip reads as unexplained. */}
-                  <span
-                    className={
-                      "ml-auto shrink-0 cursor-help text-xs tabular-nums " +
-                      "text-muted decoration-dotted underline-offset-2 " +
-                      "hover:underline"
-                    }
-                    title="Your chance of recalling this, before this review."
-                  >
-                    {Math.round(s.retrievability * 100)}%
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <>
-              <div className="review-answer-word">
-                {card.lemma}
-                {replay}
-              </div>
-              {context}
-            </>
-          )
-        ) : (
-          <div className="review-flip-hint">tap or press Space to reveal</div>
+                  {session.flipped && estimates && (
+                    <small className="review-estimate">
+                      Estimated recall {Math.round(sense.retrievability * 100)}%
+                    </small>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 
       {session.flipped ? (
         <div className="review-actions">
-          {currentSenses(session).length > 1 && comprehension && (
-            <p className="review-focus-hint">
-              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” (
-              {session.slot + 1}/{currentSenses(session).length})
-            </p>
-          )}
-          {!comprehension && currentSenses(session).length > 1 && (
-            <p className="review-focus-hint">
-              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” →{" "}
-              {card.lemma} ({session.slot + 1}/{currentSenses(session).length})
+          {currentSenses(session).length > 1 && (
+            <p className="review-focus-hint" role="status">
+              Rate meaning {session.slot + 1} of {currentSenses(session).length}
+              <span className="sr-only">
+                {" "}
+                — {card.senses[focusedSenseIndex(session)].gloss}
+              </span>
             </p>
           )}
           <div className="review-grades">
@@ -1060,7 +1092,11 @@ function CardStage({
         </div>
       ) : (
         <div className="review-actions">
-          <button className="primary-btn" onClick={onFlip}>
+          <button
+            className="primary-btn"
+            onClick={onFlip}
+            title="Show answer (Space)"
+          >
             Show answer
           </button>
         </div>
@@ -1114,83 +1150,49 @@ function Summary({
   );
 }
 
-/** Replay the card's target-language audio.
- *
- *  `stopPropagation` matters: the whole card is a click target for flipping,
- *  and hearing a word again must not also reveal the answer. Renders nothing
- *  where Web Speech is unavailable rather than offering a dead control. */
-/**
- * The sentence this word was last met in, with the form the learner actually
- * heard emphasised.
- *
- * A card is keyed by LEMMA, and `mío` may be a word the learner has never seen
- * written — they heard `mía`, inside a sentence, in an episode. Showing that
- * restores the episodic context the memory is anchored to, and (because the
- * server rotates which form it sends between sessions) teaches that the forms
- * are one word rather than teaching one surface.
- *
- * Renders nothing at all when the line cannot be resolved — an ambient
- * encounter has no line, a deleted episode has no sidecar, and on web an
- * episode has one only if the user synced it to Drive. A silent absence is
- * correct here: the card works perfectly without it, and an error or a
- * "couldn't load" placeholder on a flashcard is pure noise.
- */
-/**
- * The sentence this word was last met in, with the form the learner actually
- * heard emphasised.
- *
- * A card is keyed by LEMMA, and `mío` may be a word the learner has never seen
- * written — they heard `mía`, inside a sentence, in an episode. Showing that
- * restores the episodic context the memory is anchored to, and (because the
- * server rotates which form it sends between sessions) teaches that the forms
- * are one word rather than teaching one surface.
- *
- * Purely presentational: the caller resolves the line for the whole session up
- * front, so a card never waits on a fetch. It renders only when there IS a
- * line — an ambient encounter has none, a deleted episode has no sidecar, and
- * on web an episode has one only if synced. That absence is silent by design:
- * the card is complete without it, so an error or a "couldn't load" placeholder
- * would be pure noise on a flashcard.
- */
 function EncounterLine({
+  lang,
+  playable,
   line,
   surface,
   onPlay,
   loading,
-  error,
+  failed,
 }: {
+  playable: boolean;
+  lang: string;
   line: string;
   surface: string;
   onPlay(): void;
   loading?: boolean;
-  /** Why the last clip fell back to speech, on DEV builds only. */
-  error?: string | null;
+  failed: boolean;
 }) {
   const split = splitAroundSurface(line, surface);
   return (
     <p className="review-context-line">
-      {split ? (
-        <>
-          {split[0]}
-          <strong className="review-context-surface">{split[1]}</strong>
-          {split[2]}
-        </>
-      ) : (
-        line
-      )}{" "}
-      <ReplayButton
-        onPlay={onPlay}
-        label="Play this line (o)"
-        loading={loading}
-      />
-      {import.meta.env.DEV && error ? (
-        <span
-          className="review-clip-error"
-          title="Real audio failed; spoken instead (dev only)"
-        >
-          {error}
+      <span lang={lang}>
+        {split ? (
+          <>
+            {split[0]}
+            <strong className="review-context-surface">{split[1]}</strong>
+            {split[2]}
+          </>
+        ) : (
+          line
+        )}
+      </span>
+      {playable && (
+        <ReplayButton
+          onPlay={onPlay}
+          label={failed ? "Retry line audio" : "Play this line (o)"}
+          loading={loading}
+        />
+      )}
+      {failed && (
+        <span className="review-audio-status" role="status">
+          Audio unavailable. Tap play to retry.
         </span>
-      ) : null}
+      )}
     </p>
   );
 }
@@ -1212,17 +1214,17 @@ function ReplayButton({
    *  encounter for a sentence they have not heard yet. */
   loading?: boolean;
 }) {
-  if (!speechAvailable()) return null;
   return (
     <button
       type="button"
       className={loading ? "review-replay is-loading" : "review-replay"}
       aria-label={loading ? `${label} — loading` : label}
       aria-busy={loading || undefined}
+      aria-disabled={loading || undefined}
       title={label}
       onClick={(e) => {
         e.stopPropagation();
-        onPlay();
+        if (!loading) onPlay();
       }}
     >
       <svg
