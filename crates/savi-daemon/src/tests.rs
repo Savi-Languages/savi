@@ -804,6 +804,24 @@ async fn episodes_lists_library_with_metadata() {
 }
 
 #[tokio::test]
+async fn recent_recordings_page_by_language_without_repeating_a_cue() {
+    let env = test_env();
+    for (id, lang) in [("A/one", "ja"), ("two", "ja"), ("three", "es")] {
+        write_sidecar(&env, id, Some(lang), &[(0, "line", 0, 1000)]);
+    }
+    let route = "/v2/library/recent-episodes?lang=ja&limit=1";
+    let (status, first) = send(&env, get(route)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let after = first["next"].as_str().unwrap();
+    let cursor: String = after.bytes().map(|b| format!("%{b:02X}")).collect();
+    let (_, second) = send(&env, get(&format!("{route}&after={cursor}"))).await;
+    assert_ne!(first["episodes"][0]["id"], second["episodes"][0]["id"]);
+    assert_eq!(second["episodes"][0]["lang"], "ja");
+    assert!(second["next"].is_null());
+}
+
+#[tokio::test]
 async fn episodes_lists_both_subfolder_and_flat_legacy_ids() {
     let env = test_env();
     // Flat legacy episode at the library root…

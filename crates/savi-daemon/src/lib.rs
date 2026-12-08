@@ -38,6 +38,7 @@ mod library_sources;
 pub mod proc;
 pub mod reading_tools;
 pub mod recap;
+mod recent_episodes;
 mod review_prompt;
 pub mod silence_watch;
 pub mod stats;
@@ -929,6 +930,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/config/ambient-langs", post(post_config_ambient_langs))
         .route("/v2/episodes", get(list_episodes))
+        .route("/v2/library/recent-episodes", get(recent_episodes::recent))
         // DELETE is the audio-sync ack: the client confirmed the upload
         // (checksums matched in Drive), so every local artifact goes.
         .route("/v2/episodes/{id}", get(get_episode).delete(delete_episode))
@@ -1503,52 +1505,14 @@ async fn list_episodes(
             }
             continue;
         }
-        let entries = match std::fs::read_dir(library) {
-            Ok(entries) => entries,
-            Err(e) if library == &state.config.library_dir => {
-                return Err(ApiError::internal(format!("library dir: {e}")))
-            }
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            // Skip the daemon's own dot-dirs (`.capture` in-flight working
-            // dirs, `.episodes` take stores) — they hold no deliverable
-            // sidecars.
-            if name.starts_with('.') {
-                continue;
-            }
-            if let Some(stem) = name.strip_suffix(".sidecar.json") {
-                // Flat legacy episode: `<library>/<id>.sidecar.json`.
-                push_episode(
-                    &state,
-                    library,
-                    stem.to_string(),
-                    &counts,
-                    &mut episodes,
-                );
-            } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one
-                // level deep only — captures live exactly one folder under the
-                // root).
-                let Ok(inner) = std::fs::read_dir(entry.path()) else {
-                    continue;
-                };
-                for sub in inner.flatten() {
-                    let sub_name =
-                        sub.file_name().to_string_lossy().to_string();
-                    let Some(stem) = sub_name.strip_suffix(".sidecar.json")
-                    else {
-                        continue;
-                    };
-                    push_episode(
-                        &state,
-                        library,
-                        format!("{name}/{stem}"),
-                        &counts,
-                        &mut episodes,
-                    );
-                }
+        let result = recent_episodes::visit_sidecars(library, |id, _| {
+            push_episode(&state, library, id, &counts, &mut episodes);
+        });
+        if let Err(error) = result {
+            if library == &state.config.library_dir {
+                return Err(ApiError::internal(format!(
+                    "library dir: {error}"
+                )));
             }
         }
     }
