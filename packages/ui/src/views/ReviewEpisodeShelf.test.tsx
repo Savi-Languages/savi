@@ -99,3 +99,36 @@ it("updates a page that was loaded before the phone went to sleep",
     await screen.findByRole("button", { name: /Review Show, Episode 2/ });
     expect(fetchPage).toHaveBeenCalledTimes(2);
   });
+
+it(
+  "keeps a quickly opened page when " + "the search text has not changed",
+  async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchPage = vi.fn(async (query: ShelfQuery) =>
+        query.after ? last : first,
+      );
+      render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
+      await act(async () => {});
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      });
+      const previous = screen.getByRole("button", { name: "Previous" });
+      expect((previous as HTMLButtonElement).disabled).toBe(false);
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect((previous as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.change(screen.getByRole("searchbox"), {
+        target: { value: " " },
+      });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect((previous as HTMLButtonElement).disabled).toBe(false);
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

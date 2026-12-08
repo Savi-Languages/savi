@@ -105,7 +105,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   } | null>(null);
   const reviewCard = useRef<HTMLElement | null>(null);
   const practicePanel = useRef<HTMLElement | null>(null);
-  const [translation, setTranslation] = useState("");
+  const [translation, setTranslation] = useState<
+    { status: "loading" | "error" } | { status: "ready"; text: string } | null
+  >(null);
   const [audioMessage, setAudioMessage] = useState("");
   const requestGeneration = useRef(0);
   const playGeneration = useRef(0);
@@ -318,7 +320,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }
   function finishItem(id: string) {
     setRevealed(false);
-    setTranslation("");
+    setTranslation(null);
     setCompleted((previous) =>
       previous.includes(id) ? previous : [...previous, id],
     );
@@ -327,7 +329,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     requestGeneration.current++;
     playGeneration.current++;
     setRevealed(false);
-    setTranslation("");
+    setTranslation(null);
     setAudioMessage("");
     setAudioState("idle");
     player.current?.pause();
@@ -510,20 +512,31 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setRevealed(true);
     // Selected extra targets receive their definition from the rich card.
     // Do not block ratings on a redundant whole-sentence translation.
-    if (item.meaning || translation || item.kind === "learn") return;
-    setBusy(true);
+    if (
+      item.meaning ||
+      item.kind === "learn" ||
+      (translation && translation.status !== "error")
+    )
+      return;
+    setTranslation({ status: "loading" });
     try {
-      const r = await api.translate(item.lineText, "en", item.lang);
+      const surrounding = item.context ?? [];
+      const context = surrounding.includes(item.lineText)
+        ? surrounding
+        : [...surrounding, item.lineText];
+      const result = await api.translate(
+        item.focus || item.lineText,
+        "en",
+        item.lang,
+        context.join("\n"),
+        item.focus ? undefined : "sentence",
+      );
+      if (!result.text?.trim()) throw Error("Empty translation");
       if (alive.current && generation === requestGeneration.current)
-        setTranslation(r.text);
+        setTranslation({ status: "ready", text: result.text.trim() });
     } catch {
       if (alive.current && generation === requestGeneration.current)
-        setTranslation(
-          "Translation unavailable. Replay the line and explain it in your " +
-            "own words; you can revisit it later.",
-        );
-    } finally {
-      setBusy(false);
+        setTranslation({ status: "error" });
     }
   }
   async function toggleHover() {
@@ -787,17 +800,32 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                       text={item.lineText}
                       lang={item.lang}
                     />
-                    <p className="mt-3 leading-relaxed text-muted">
-                      {item.meaning ||
-                        translation ||
-                        (busy ? <LoadingLabel>Translating…</LoadingLabel> : "")}
-                    </p>
-                    {!item.meaning && translation && (
-                      <p className="mt-3 text-xs text-muted">
-                        Machine translation — use the scene to confirm the
-                        nuance.
+                    {item.meaning ? (
+                      <p className="mt-3 leading-relaxed text-muted">
+                        {item.meaning}
                       </p>
-                    )}
+                    ) : translation?.status === "ready" ? (
+                      <div className="mt-3">
+                        <p>{translation.text}</p>
+                        <small className="text-muted">
+                          Machine translation
+                        </small>
+                      </div>
+                    ) : translation?.status === "loading" ? (
+                      <p className="mt-3" role="status">
+                        <LoadingLabel>Translating…</LoadingLabel>
+                      </p>
+                    ) : translation?.status === "error" ? (
+                      <p className="mt-3" role="status">
+                        Translation unavailable.{" "}
+                        <button
+                          className="linklike"
+                          onClick={() => void reveal()}
+                        >
+                          Retry translation
+                        </button>
+                      </p>
+                    ) : null}
                   </div>
                   {!item.dismissed && (
                     <div className="grid gap-3 sm:grid-cols-2">

@@ -510,6 +510,7 @@ test("grouped captions keep flags outside the sentence", async ({ page }) => {
   const caption = page.locator(".line-text").first();
   await expect(caption).toHaveAttribute("lang", "ja");
   await expect(caption).toContainText("本当ですか？");
+  await expect(page.locator(".line-flag-choices button")).toHaveCount(0);
   await choices.focus();
   await page.keyboard.press("Space");
   await expect(choices).toHaveAttribute("aria-expanded", "true");
@@ -521,6 +522,10 @@ test("grouped captions keep flags outside the sentence", async ({ page }) => {
   ).toBeVisible();
   await choices.click();
   await expect(choices).toHaveAttribute("aria-expanded", "false");
+  await choices.click();
+  await expect(
+    page.getByRole("button", { name: "Flag line 1 for review" }),
+  ).toBeVisible();
 });
 
 test("the player draws its controls as icons, not glyphs", async ({
@@ -634,4 +639,68 @@ test("a debrief that could not be written says so, with a retry", async ({
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   await checkLayout(page, info, "debrief-failed");
   expect(errors).toEqual([]);
+});
+
+test(
+  "keeps grading and navigation " +
+    "available during a review " +
+    "translation",
+  async ({ page }) => {
+    await page.goto("/qa/?reviewTranslation=hold");
+    await page.getByRole("button", { name: /Review Antihero/ }).click();
+    await page.getByRole("button", { name: "Show answer" }).click();
+    await expect(page.getByText("Translating…", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /I remembered it/ }),
+    ).toBeEnabled();
+    const input = await page.evaluate(() =>
+      JSON.parse(document.body.dataset.reviewTranslation!),
+    );
+    expect(input.text).toBe("著しい");
+    expect(input.context).toContain("君たちのしたことは");
+    expect(input.context).toContain("…ですよね？");
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(
+      page.getByRole("heading", { name: "What does this line " + "mean?" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Show answer" }).click();
+    await expect(
+      page.getByText("Is that true?", { exact: true }),
+    ).toBeVisible();
+    const second = await page.evaluate(() =>
+      JSON.parse(document.body.dataset.reviewTranslation!),
+    );
+    expect(second).toMatchObject({
+      text: "本当ですか？",
+      mode: "sentence",
+      context: "そうなんです。\n本当ですか？",
+    });
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa:release-translation")),
+    );
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-review-translation-done",
+      "1",
+    );
+    await expect(
+      page.getByText("Is that true?", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("striking", { exact: true })).toHaveCount(0);
+  },
+);
+
+test("lets the learner retry a failed word gloss in episode review", async ({
+  page,
+}) => {
+  await page.goto("/qa/?reviewTranslation=retry");
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const retry = page.getByRole("button", { name: "Retry translation" });
+  await expect(retry).toBeVisible();
+  await expect(
+    page.getByText("Machine translation", { exact: true }),
+  ).toHaveCount(0);
+  await retry.click();
+  await expect(page.getByText("striking", { exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
 });

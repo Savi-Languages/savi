@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -213,3 +214,49 @@ it(
     expect(mocks.scan).not.toHaveBeenCalled();
   },
 );
+
+it("renews the allowance after sleep without starting a new scan", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const reset = Date.now() + 5_000;
+  try {
+    mocks.status
+      .mockResolvedValueOnce({
+        ...allowance,
+        used: 10,
+        remaining: 0,
+        resetsAtMs: reset,
+      })
+      .mockResolvedValue({
+        ...allowance,
+        resetsAtMs: reset + 86_400_000,
+      });
+    const loadPage = vi.fn(firstPage);
+    render(
+      createElement(EpisodeDiscoveryPanel, {
+        loadPage,
+        items: [],
+        onAdded: vi.fn(),
+        expanded: false,
+      }),
+    );
+    await act(async () => {});
+    expect(screen.getByText("10 / 10 today")).toBeTruthy();
+    expect(screen.queryByText(/will appear here after syncing/)).toBeNull();
+    expect(loadPage).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(mocks.status).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      fireEvent(document, new Event("visibilitychange"));
+    });
+    expect(screen.getByText("0 / 10 today")).toBeTruthy();
+    expect(loadPage).toHaveBeenCalledWith(1);
+    expect(mocks.scan).not.toHaveBeenCalled();
+  } finally {
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});

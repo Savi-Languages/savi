@@ -1,5 +1,5 @@
 import LoadingLabel from "./LoadingLabel";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { guardAccount } from "../lib/accountSubject";
 import { api } from "../lib/instances";
 import {
@@ -46,7 +46,8 @@ export default function EpisodeDiscoveryPanel({
   const [report, setReport] = useState<DiscoveryReport | null>(null);
   const alive = useRef(true);
   const running = useRef(false);
-  const autoDay = useRef<number | null>(null);
+  const autoAttempted = useRef(false);
+  const statusRequest = useRef(0);
   useEffect(() => {
     if (expanded) setBrowsing(true);
   }, [expanded]);
@@ -115,28 +116,50 @@ export default function EpisodeDiscoveryPanel({
   }
   const choices = recordings.choices;
   const episode = choices.find((e) => e.key === selected) ?? choices[0];
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    const id = ++statusRequest.current;
     setStatusError(false);
     try {
       const s = await discoveryStatus();
-      if (alive.current) {
+      if (alive.current && id === statusRequest.current) {
         setStatus(s);
         onEnabledChange?.(s.enabled);
       }
     } catch {
-      if (alive.current) {
+      if (alive.current && id === statusRequest.current) {
         setStatus(null);
         setStatusError(true);
       }
     }
-  }
+  }, [onEnabledChange]);
   useEffect(() => {
     alive.current = true;
     void refresh();
     return () => {
       alive.current = false;
     };
-  }, []);
+  }, [refresh]);
+  const resetAt = status?.resetsAtMs;
+  useEffect(() => {
+    if (!resetAt) return;
+    let checking = false;
+    const checkReset = async () => {
+      if (checking || document.hidden || Date.now() < resetAt) return;
+      checking = true;
+      try {
+        await refresh();
+      } finally {
+        checking = false;
+      }
+    };
+    const delay = resetAt - Date.now();
+    const timer = window.setTimeout(checkReset, delay > 0 ? delay : 60_000);
+    document.addEventListener("visibilitychange", checkReset);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkReset);
+    };
+  }, [resetAt, refresh]);
   async function scan(choice: DiscoveryChoice | undefined = episode) {
     if (!choice || !status?.enabled || !status.remaining || running.current)
       return;
@@ -166,17 +189,16 @@ export default function EpisodeDiscoveryPanel({
   // Opening Review with the option enabled scans the latest recording once.
   // Browsing or selecting another recording requires a manual scan.
   useEffect(() => {
-    if (
-      saving ||
-      !status?.enabled ||
-      !status.remaining ||
-      !episode ||
-      running.current
-    )
+    if (saving || !status) return;
+    if (!status.enabled) {
+      autoAttempted.current = false;
       return;
-    const day = Math.floor(Date.now() / 86400000);
-    if (autoDay.current !== day) {
-      autoDay.current = day;
+    }
+    // A new allowance while this screen stays open enables manual scanning.
+    // It must not start another chargeable task unprompted.
+    if (!status.remaining) autoAttempted.current = true;
+    if (!autoAttempted.current && episode && !running.current) {
+      autoAttempted.current = true;
       void scan(choices[0]);
     }
   }, [saving, status?.enabled, status?.remaining, choices]);
@@ -261,7 +283,7 @@ export default function EpisodeDiscoveryPanel({
             <p role="status">
               <LoadingLabel>Loading recordings…</LoadingLabel>
             </p>
-          ) : !recordings.warning ? (
+          ) : needsRecordings && !recordings.warning ? (
             <p className="text-sm text-muted">
               A recorded episode with its full subtitles is needed. It will
               appear here after syncing.

@@ -70,6 +70,23 @@ let items = [
     focus: "国際連合教育科学文化機関",
   },
 ];
+const translationCase = new URLSearchParams(location.search).get(
+  "reviewTranslation",
+);
+let translationCalls = 0;
+if (translationCase) {
+  items = [
+    { ...base, meaning: "" },
+    {
+      ...base,
+      id: "sample-2",
+      focus: "",
+      meaning: "",
+      lineText: "本当ですか？",
+      context: ["そうなんです。"],
+    },
+  ];
+}
 const largeShelf = new URLSearchParams(location.search).has("largeShelf");
 if (largeShelf) {
   items = Array.from({ length: 42 }, (_, i) => ({
@@ -222,6 +239,22 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   // Scene practice: a transcript that takes long enough to SEE the wait,
   // and a debrief reply that is not usable.
+  if (path === "/v2/ai/translate" && translationCase) {
+    const call = ++translationCalls;
+    document.body.dataset.reviewTranslation = JSON.stringify(body);
+    if (call === 1 && translationCase === "hold")
+      await new Promise((resolve) =>
+        window.addEventListener("qa:release-translation", resolve, {
+          once: true,
+        }),
+      );
+    if (call === 1 && translationCase === "retry") return respond({}, 503);
+    document.body.dataset.reviewTranslationDone = String(call);
+    return respond({
+      text: body.mode === "sentence" ? "Is that true?" : "striking",
+      provider: "fixture",
+    });
+  }
   if (path === "/v2/ai/transcribe") {
     await (heldTranscript ?? new Promise((r) => setTimeout(r, 1500)));
     return respond({ text: "Quiero comprar un martillo", provider: "qa" });

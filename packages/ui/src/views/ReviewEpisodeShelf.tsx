@@ -78,12 +78,14 @@ export default function ReviewEpisodeShelf({
     [lang, all, query, after],
   );
   useEffect(() => {
+    const term = search.trim();
+    if (term === query) return;
     const timeout = window.setTimeout(() => {
-      setQuery(search.trim());
+      setQuery(term);
       setCursors([]);
     }, 200);
     return () => window.clearTimeout(timeout);
-  }, [search]);
+  }, [search, query]);
   useEffect(() => {
     const current = ++version.current;
     if (!active) {
