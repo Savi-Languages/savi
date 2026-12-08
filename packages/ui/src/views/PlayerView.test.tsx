@@ -404,6 +404,19 @@ describe("PlayerView transcript tools", () => {
     },
   );
 
+  it("excludes sound labels from synced listening history", async () => {
+    h.state.firstLine = "（エンジン音）";
+    const { media } = await mount({ ...episode, lang: "ja" });
+    media.metadata();
+    play();
+    for (let second = 1; second <= 16; second++) media.at(second);
+    await flush();
+    const lines = h.state.enqueued
+      .filter((e) => e.kind === "heardText")
+      .map((e) => (e.payload as { text: string }).text);
+    expect(lines).toEqual(["line 1"]);
+  });
+
   it("defines Japanese words without episode analysis", async () => {
     const { offlineReadingDictionary } =
       await import("../lib/offlineReadingDictionary");

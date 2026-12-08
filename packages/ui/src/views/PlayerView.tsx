@@ -1,4 +1,7 @@
-import { captionDialoguePositions } from "../lib/captionDialogue";
+import {
+  captionDialoguePositions,
+  isSpokenCaption,
+} from "../lib/captionDialogue";
 import { matchesLanguage } from "../lib/languageTag";
 import LoadingLabel from "./LoadingLabel";
 import { setPlaybackMediaInfo } from "../lib/playbackElement";
@@ -37,7 +40,7 @@ import { suspendDistantTranscriptRows } from "../lib/studyTranscriptLayout";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import {
   setCondensedPlayback,
-  skipTarget,
+  createSkipTarget,
   useCondensedPlayback,
 } from "../lib/condensedPlayback";
 import {
@@ -206,11 +209,19 @@ export default function PlayerView({
     () => sidecar && captionDialoguePositions(sidecar.lines, episodeLang),
     [sidecar, episodeLang],
   );
-  const transportLines = useMemo(() => {
-    const lines = sidecar?.lines ?? [];
-    if (!dialogue?.some((position) => position >= 0)) return lines;
-    return lines.filter((_, i) => dialogue[i] === i);
-  }, [sidecar, dialogue]);
+  const spokenLines = useMemo(
+    () => sidecar?.lines.filter((_, i) => dialogue?.[i] === i) ?? [],
+    [sidecar, dialogue],
+  );
+  const transportLines = spokenLines.length
+    ? spokenLines
+    : (sidecar?.lines ?? []);
+  const skipSilence = useMemo(
+    () => createSkipTarget(spokenLines),
+    [spokenLines],
+  );
+  const skipSilenceRef = useRef(skipSilence);
+  skipSilenceRef.current = skipSilence;
   const dialogueRef = useRef(dialogue);
   dialogueRef.current = dialogue;
   const displayedIndex = dialogue?.[activeIndex] ?? -1;
@@ -569,6 +580,7 @@ export default function PlayerView({
         linesRef.current = s.lines;
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
+          if (!isSpokenCaption(line.text, episode.lang ?? s.lang)) return;
           speechRef.current.addLine(line);
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
@@ -682,10 +694,7 @@ export default function PlayerView({
     });
     audio.currentTime = toMs / 1000;
     engagement.sample();
-    trackerRef.current?.tick(audio.currentTime * 1000, {
-      wallMs: Date.now(),
-      rate,
-    });
+    trackerRef.current?.seek(audio.currentTime * 1000, Date.now());
   };
 
   // Is the element's position the LISTENER's? Not before metadata (it reads
@@ -870,7 +879,7 @@ export default function PlayerView({
       !audio.paused &&
       !audio.ended
     ) {
-      const target = skipTarget(linesRef.current, tMs);
+      const target = skipSilenceRef.current(tMs);
       if (target !== null) {
         // Skipped, not listened: move the late-answer anchors with the jump.
         restoreAnchorRef.current += target - tMs;
@@ -1797,7 +1806,7 @@ export default function PlayerView({
               </div>
               <p className="playback-mode-hint">
                 {condensed.enabled
-                  ? "Skips long stretches without subtitles."
+                  ? "Skips ahead to the next spoken line."
                   : "Includes music, ambience, and other non-subtitled " +
                     "audio."}
               </p>

@@ -18,6 +18,10 @@ function hasDialogue(text: string, japanese: boolean) {
   return /[\p{L}\p{N}]/u.test(plain.replace(/[ーｰ]/gu, ""));
 }
 
+export function isSpokenCaption(text: string, language?: string | null) {
+  return hasDialogue(text, matchesLanguage(language ?? undefined, "ja"));
+}
+
 /** Previous timed dialogue at each subtitle index. Built once per episode. */
 export function captionDialoguePositions(
   cues: readonly Caption[],

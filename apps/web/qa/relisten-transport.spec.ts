@@ -82,3 +82,22 @@ test("next and previous follow speech across a sound-only caption", async ({
     .click();
   await expect(current).toContainText("弁護士");
 });
+
+test("credits speech and holds the highlight through effects", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const heard: number[] = [];
+    Object.assign(window, { heardCues: heard });
+    window.addEventListener("qa:heard-cue", (event) =>
+      heard.push((event as CustomEvent<{ lineId: number }>).detail.lineId),
+    );
+  });
+  await page.goto("/qa/?surface=player&cueEffects&cueGaps");
+  const events = () =>
+    page.evaluate(() => (window as Window & { heardCues: number[] }).heardCues);
+  await page.getByRole("button", { name: "Play from 0:00" }).click();
+  await expect.poll(events, { timeout: 15_000 }).toContain(0);
+  await expect.poll(events, { timeout: 15_000 }).toContain(1);
+  expect(await events()).toEqual([0, 1]);
+});

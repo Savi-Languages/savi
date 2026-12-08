@@ -212,6 +212,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
       new CustomEvent("qa:review-request", { detail: path + url.search }),
     );
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (path === "/v2/events/heard") {
+    window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
+    return respond({ lemmas: 1 });
+  }
   if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
     const start = Number(url.searchParams.get("reviewedSinceMs"));
     return respond({

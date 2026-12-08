@@ -117,20 +117,41 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   const middle = root.locator(".line").nth(61);
   const word = middle.getByRole("button", { name: "雨", exact: true }).first();
   await word.scrollIntoViewIfNeeded();
-  const geometry = () => root.evaluate((e) => [e.scrollTop, e.scrollHeight]);
-  const original = await geometry();
+  // As a long transcript scrolls, the browser replaces offscreen row
+  // estimates with measured heights. Capture the layout at the actual tap.
+  const geometry = () =>
+    word.evaluate((el) => {
+      const list = el.closest(".transcript")!;
+      return [list.scrollTop, list.scrollHeight, el.getBoundingClientRect().y];
+    });
+  await word.evaluate((el) =>
+    el.addEventListener(
+      "pointerdown",
+      () => {
+        const list = el.closest(".transcript")! as HTMLElement;
+        list.dataset.tapLayout = JSON.stringify([
+          list.scrollTop,
+          list.scrollHeight,
+          el.getBoundingClientRect().y,
+        ]);
+      },
+      { once: true },
+    ),
+  );
   const distant = root.locator("[data-study-offscreen]");
   const canSkip = await page.evaluate(() =>
     CSS.supports("content-visibility", "hidden"),
   );
   await word.click();
   if (canSkip) {
-    const atOpen = await page.getByRole("dialog")
+    const atOpen = await page
+      .getByRole("dialog")
       .getAttribute("data-captions-at-open");
     expect(Number(atOpen)).toBeGreaterThan(1);
     await expect.poll(() => distant.count()).toBeGreaterThan(1);
     await expect(middle).not.toHaveAttribute("data-study-offscreen", "");
   }
+  const original = JSON.parse((await root.getAttribute("data-tap-layout"))!);
   expect(await geometry()).toEqual(original);
   const close = page.getByRole("button", { name: "Close 雨" });
   await close.click();

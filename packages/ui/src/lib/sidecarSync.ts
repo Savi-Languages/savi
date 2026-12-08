@@ -18,7 +18,7 @@ export const DEFAULT_PREV_GRACE_MS = 800;
  * (the daemon emits them in condensed-timeline order).
  */
 export function lastLineStartingAtOrBefore(
-  lines: SidecarLine[],
+  lines: readonly Pick<SidecarLine, "startMs">[],
   tMs: number,
 ): number {
   let lo = 0;
