@@ -17,6 +17,8 @@ export interface ReadingCache {
   keys?(prefix: string): Promise<string[]>;
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
+  /** Commit a document and its lookup entry together when supported. */
+  putMany?(entries: ReadonlyArray<readonly [string, unknown]>): Promise<void>;
   delete?(key: string): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
   scan?<T>(prefix: string, visit: (value: T) => void): Promise<void>;
@@ -70,24 +72,32 @@ export class IndexedReadingCache implements ReadingCache {
       };
     });
   }
-  async put<T>(key: string, value: T): Promise<void> {
+  put<T>(key: string, value: T): Promise<void> {
+    return this.putMany([[key, value]]);
+  }
+  async putMany(entries: ReadonlyArray<readonly [string, unknown]>) {
     const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache", "readwrite");
-      tx.objectStore("cache").put(value, key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(
-          Error(
-            "Could not save reading on this device. Check available storage.",
-          ),
-        );
-      };
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("cache", "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onabort = tx.onerror = () =>
+          reject(
+            Error(
+              "Could not save reading on this device. Check available storage.",
+            ),
+          );
+        try {
+          const store = tx.objectStore("cache");
+          for (const [key, value] of entries) store.put(value, key);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      });
+    } finally {
+      db.close();
+    }
   }
   async delete(key: string): Promise<void> {
     const db = await this.db();
@@ -191,6 +201,9 @@ class ReadingServiceMissing extends ApiError {}
 const unavailable = (e: unknown) =>
   e instanceof ReadingServiceMissing ||
   (e instanceof ApiError && (e.status === 0 || e.status >= 500));
+function transcriptLookup(episodeKey: string, sidecarHash: string) {
+  return encodeURIComponent(JSON.stringify([episodeKey, sidecarHash]));
+}
 interface Cached {
   record: ReadingRecord;
   pending: boolean;
@@ -212,6 +225,29 @@ export class ReadingRepository {
   private key(id: string) {
     return this.prefix + "book:" + id;
   }
+  private transcriptKey(id: string, document: ReadingDocument) {
+    const source = document.source;
+    const digest =
+      source?.transcriptScope === "raw-track"
+        ? transcriptLookup(source.episodeKey, source.sidecarHash)
+        : "-";
+    return this.prefix + "raw-transcript:" + digest + ":" + id;
+  }
+  private async putBook(id: string, cached: Cached) {
+    const key = this.key(id);
+    if (this.cache.putMany) {
+      try {
+        await this.cache.putMany([
+          [key, cached],
+          [this.transcriptKey(id, cached.record.document), true],
+        ]);
+        return;
+      } catch {
+        // A derived lookup entry must not take the last space for progress.
+      }
+    }
+    await this.cache.put(key, cached);
+  }
   private async savedIndex(): Promise<ReadingSummary[]> {
     const index = await this.cache.get<ReadingSummary[]>(this.prefix + "index");
     return Array.isArray(index) ? index : [];
@@ -221,19 +257,70 @@ export class ReadingRepository {
   }
 
   async cachedEpisodeTranscript(episodeKey: string, sidecarHash: string) {
-    const rows = await this.cache.all<Cached>(this.prefix + "book:");
     if (readingAccountScope() !== this.scope) return;
-    return rows
-      .filter(({ record }) => {
-        const source = record.document.source;
-        return (
-          source?.episodeKey === episodeKey &&
-          source.sidecarHash === sidecarHash &&
-          source.transcriptScope === "raw-track"
-        );
-      })
-      .sort((a, b) => b.record.updatedAtMs - a.record.updatedAtMs)[0]?.record
-      .document.sentences;
+    let latest: ReadingRecord | undefined;
+    const consider = (book: Cached) => {
+      const record = book?.record;
+      if (!Array.isArray(record?.document?.sentences)) return false;
+      const source = record.document.source;
+      if (
+        source?.episodeKey === episodeKey &&
+        source.sidecarHash === sidecarHash &&
+        source.transcriptScope === "raw-track" &&
+        (!latest || record.updatedAtMs > latest.updatedAtMs)
+      )
+        latest = record;
+      return true;
+    };
+    if (this.cache.keys) {
+      const books = this.prefix + "book:";
+      const lookup = this.prefix + "raw-transcript:";
+      const [bookKeys, hints] = await Promise.all([
+        this.cache.keys(books),
+        this.cache.keys(lookup),
+      ]);
+      const indexed = new Set<string>();
+      const matches = new Set<string>();
+      const wanted = transcriptLookup(episodeKey, sidecarHash);
+      for (const hint of hints) {
+        const split = hint.indexOf(":", lookup.length);
+        if (split < 0) continue;
+        const id = hint.slice(split + 1);
+        indexed.add(id);
+        if (hint.slice(lookup.length, split) === wanted) matches.add(id);
+      }
+      const missing: Array<[string, true]> = [];
+      const visit = (id: string, book: Cached) => {
+        if (consider(book) && !indexed.has(id))
+          missing.push([this.transcriptKey(id, book.record.document), true]);
+      };
+      if (!hints.length && bookKeys.length && this.cache.scan) {
+        // One cursor and one small index write for a pre-index library.
+        await this.cache.scan<Cached>(books, (book) => {
+          if (book?.record?.document) visit(book.record.document.id, book);
+        });
+      } else {
+        for (const key of bookKeys) {
+          const id = key.slice(books.length);
+          if (indexed.has(id) && !matches.has(id)) continue;
+          const book = await this.cache.get<Cached>(key);
+          if (book) visit(id, book);
+        }
+      }
+      if (missing.length) {
+        try {
+          if (this.cache.putMany) await this.cache.putMany(missing);
+          else
+            for (const [key, value] of missing)
+              await this.cache.put(key, value);
+        } catch {
+          // Indexing is optional. Keep saved subtitles readable on a full disk.
+        }
+      }
+    } else {
+      await this.eachBook(consider);
+    }
+    if (readingAccountScope() === this.scope) return latest?.document.sentences;
   }
 
   private async eachBook(visit: (book: Cached) => void) {
@@ -340,7 +427,7 @@ export class ReadingRepository {
           const latest = await this.cache.get<Cached>(this.key(id));
           if (latest?.pending) return latest;
           if (latest && acceptRemote && !acceptRemote(record)) return latest;
-          await this.cache.put(this.key(id), { record, pending: false });
+          await this.putBook(id, { record, pending: false });
           return { record, pending: false };
         });
       } catch (e) {
@@ -364,7 +451,7 @@ export class ReadingRepository {
           };
           if (acceptRemote && !acceptRemote(record)) return local;
           const restored = { record, pending: false };
-          await this.cache.put(this.key(id), restored);
+          await this.putBook(id, restored);
           return restored;
         });
       }
@@ -395,7 +482,7 @@ export class ReadingRepository {
         updatedAtMs: Date.now(),
       };
       const next = { record, pending: true };
-      await this.cache.put(this.key(document.id), next);
+      await this.putBook(document.id, next);
       return this.flush(next);
     });
   }
@@ -415,7 +502,7 @@ export class ReadingRepository {
         pending: true,
         lastAttempt: old.lastAttempt,
       };
-      await this.cache.put(this.key(id), next);
+      await this.putBook(id, next);
       return next;
     };
     if (localOnly) return withReadingLock(this.key(id) + ":local", write);
@@ -522,7 +609,7 @@ export class ReadingRepository {
               canonical(latest.record.progress) !== canonical(c.record.progress)
             )
               record = { ...record, progress: latest.record.progress };
-            await this.cache.put(this.key(record.document.id), {
+            await this.putBook(record.document.id, {
               record,
               pending: true,
             });
@@ -593,7 +680,7 @@ export class ReadingRepository {
                 pending: true,
               }
             : { record: saved, pending: false };
-          await this.cache.put(this.key(record.document.id), clean);
+          await this.putBook(record.document.id, clean);
           return clean;
         },
       );
@@ -604,6 +691,9 @@ export class ReadingRepository {
         [400, 413, 422].includes(e.status)
       ) {
         await this.cache.delete?.(this.key(record.document.id));
+        await this.cache.delete?.(
+          this.transcriptKey(record.document.id, record.document),
+        );
         await this.cache.delete?.(this.prefix + "audio:" + record.document.id);
       }
       if (!unavailable(e)) throw e;
@@ -618,7 +708,7 @@ export class ReadingRepository {
   private async rememberAttempt(record: ReadingRecord): Promise<void> {
     await withReadingLock(this.key(record.document.id) + ":local", async () => {
       const latest = await this.cache.get<Cached>(this.key(record.document.id));
-      await this.cache.put(this.key(record.document.id), {
+      await this.putBook(record.document.id, {
         record: {
           ...record,
           progress: latest?.record.progress ?? record.progress,
@@ -639,7 +729,7 @@ export class ReadingRepository {
         undefined,
         this.scope,
       );
-      await this.cache.put(this.key(id), { record: r, pending: false });
+      await this.putBook(id, { record: r, pending: false });
       return r;
     });
   }

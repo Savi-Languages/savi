@@ -707,3 +707,20 @@ it(
     expect(preview).not.toHaveBeenCalled();
   },
 );
+
+it("saves progress when a lookup entry exceeds the quota", async () => {
+  const s = server();
+  s.offline = true;
+  const cache = Object.assign(new Cache(), {
+    putMany: vi.fn(async () => {
+      throw Error("index quota reached");
+    }),
+  });
+  const repo = new ReadingRepository("small-device", cache, s.request);
+  await repo.add(doc);
+  const edited = { ...emptyReadingProgress(), sentence: 1, bookmarks: [1] };
+  await repo.save(doc.id, edited, true);
+  expect(cache.putMany).toHaveBeenCalled();
+  const reopened = new ReadingRepository("small-device", cache, s.request);
+  expect((await reopened.open(doc.id)).record.progress).toEqual(edited);
+});
