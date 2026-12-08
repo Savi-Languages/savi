@@ -46,7 +46,9 @@ const directions: Record<ReaderTask, string> = {
     "Keep its grammatical scope: a noun compound naming a person should " +
     "give an English noun phrase. For a particle or ending, explain what " +
     "the full form contributes here, including the tone of a question. " +
-    "Preserve an honorific when appropriate. " +
+    "Use idiomatic English for professional titles and forms of address. " +
+    "When a profession already names the person, convey respect through " +
+    "natural wording. Keep honorific readings in the word breakdown. " +
     "Read beforeSelection and afterSelection for word sense only; exclude " +
     "their comparisons, negation, possessors and connecting phrases from " +
     "the gloss. The sentence translation is already on screen. " +
