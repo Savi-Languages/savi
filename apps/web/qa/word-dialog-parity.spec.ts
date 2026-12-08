@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { waitForAudioProgress } from "./audioProgress";
 
 async function open(page: Page, mode: string, flags = "") {
   // WebKit on Windows needs HTTP audio, including in word-clip playback.
@@ -203,12 +204,13 @@ for (const mode of ["reading", "episode"]) {
       sheet.getByText("雨 is read あめ.", { exact: true }),
     ).toBeVisible();
     await sheet.getByRole("button", { name: "Play sentence" }).click();
+    const audio = page.locator("audio").first();
+    await waitForAudioProgress(audio, 2);
     await expect
       .poll(() =>
-        page
-          .locator("audio")
-          .first()
-          .evaluate((e: HTMLAudioElement) => e.currentTime >= 2 && e.paused),
+        audio.evaluate((e: HTMLAudioElement) =>
+          e.paused && Math.abs(e.currentTime - 3.5) < 0.3,
+        ),
       )
       .toBe(true);
     if (mode === "episode") {

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { waitForAudioProgress } from "./audioProgress";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -48,6 +49,7 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
+    await waitForAudioProgress(page.locator("audio"));
     // Listen through both passages. A fast first passage can already be
     // paused by the time a remote WebKit client inspects the Play button.
     await expect(
