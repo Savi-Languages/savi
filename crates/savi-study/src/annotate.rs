@@ -133,7 +133,7 @@ fn gap_token(text: &str) -> AnnotatedToken {
 
 /// For a failed model split, return only the surfaces that can be restored
 /// from the caption without moving a word boundary. Offsets are UTF-8 bytes.
-pub(crate) fn caption_substitutions<'a>(
+pub fn caption_substitutions<'a>(
     line: &str,
     surfaces: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<(usize, std::ops::Range<usize>)>, (usize, usize)> {

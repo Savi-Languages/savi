@@ -2510,9 +2510,10 @@ async fn post_flag(
             .map(|t| t.lemma)
     })?;
     let mut flagged = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for token in analyzer.reportable_lemmas(&line.text) {
         let bucket = prior.get(&token.lemma).copied();
-        if bucket == Some(Bucket::Known) {
+        if bucket == Some(Bucket::Known) || !seen.insert(token.lemma.clone()) {
             continue;
         }
         store.insert_action(&LearningAction::flagged(

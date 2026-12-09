@@ -9,7 +9,8 @@ it(
   "uses server analyzer identities and immutable retry-safe flag IDs, not " +
     "compound display words",
   () => {
-    const actions = flaggedActions("ja", "ep", 7, ["秩序", "守る"], 1234);
+    const lemmas = ["秩序", "守る", "秩序"];
+    const actions = flaggedActions("ja", "ep", 7, lemmas, 1234);
     expect(actions.map((a) => a.lemma)).toEqual(["秩序", "守る"]);
     expect(
       actions.every((a) => a.kind === "flagged" && a.occurredAtMs === 1234),

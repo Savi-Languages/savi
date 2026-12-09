@@ -112,7 +112,7 @@ export function flaggedActions(
   lemmas: readonly string[],
   now = Date.now(),
 ) {
-  return lemmas.map((lemma) => ({
+  return Array.from(new Set(lemmas), (lemma) => ({
     id: crypto.randomUUID(),
     kind: "flagged",
     lang,

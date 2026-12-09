@@ -1481,7 +1481,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
         &env,
         "ep1",
         Some("xx"),
-        &[(0, "shitteru shiranai", 0, 2000)],
+        &[(0, "shitteru shiranai shiranai", 0, 2000)],
     );
     {
         let store = env.state.store.lock().unwrap();
@@ -1505,6 +1505,8 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     assert_eq!(flagged[0]["reading"], "yomi-shiranai");
 
     let store = env.state.store.lock().unwrap();
+    let actions = store.pending_actions(10).unwrap();
+    assert_eq!(actions.iter().filter(|a| a.lemma == "shiranai").count(), 1);
     // Lemma-only actions (flag/mark-known) — no encounters, so the lemmatizer
     // is never consulted; `|_| None` is fine here.
     let buckets = savi_core::vocab::buckets(&*store, "xx", |_| None).unwrap();
