@@ -379,11 +379,38 @@ test("sound captions keep the previous spoken passage selected", async ({
   await expect(effect).toContainText("（エンジン音）");
   await timeline.fill("6000");
   await expect(current).toHaveAttribute("data-sentence", "0");
+  // Capture the rendered states against the decoder clock. Cold media can
+  // wait for data after Play, and the next spoken cue lasts only two seconds.
+  const audio = page.locator("audio");
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.addEventListener("timeupdate", () => {
+      const row = document.querySelector<HTMLElement>(
+        '.reading-passage[aria-current="true"]',
+      );
+      if (!row || el.paused) return;
+      const time = el.currentTime;
+      if (time > 6.1 && time < 8.9) {
+        if (row.dataset.sentence === "0" && row.dataset.playing !== "true")
+          el.dataset.keptSpokenLine = "true";
+        else el.dataset.lostSpokenLine = "true";
+      }
+      if (
+        time >= 9 &&
+        time < 11 &&
+        row.dataset.sentence === "3" &&
+        row.dataset.playing === "true"
+      )
+        el.dataset.nextSpokenLine = "true";
+    });
+  });
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  await expect(current).not.toHaveAttribute("data-playing", "true");
-  await expect(effect).not.toHaveAttribute("aria-current", "true");
-  await expect(current).toHaveAttribute("data-sentence", "3");
-  await expect(current).toHaveAttribute("data-playing", "true");
+  await expect(audio).toHaveAttribute("data-kept-spoken-line", "true", {
+    timeout: 20_000,
+  });
+  await expect(audio).toHaveAttribute("data-next-spoken-line", "true", {
+    timeout: 20_000,
+  });
+  await expect(audio).not.toHaveAttribute("data-lost-spoken-line", "true");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await timeline.fill("8000");
   await expect(current).toHaveAttribute("data-sentence", "0");
