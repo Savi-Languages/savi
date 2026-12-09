@@ -72,6 +72,55 @@ fn item() -> serde_json::Value {
         "kind":"learn"})
 }
 #[tokio::test]
+async fn revealed_words_use_authenticated_tokenization_and_dictionary() {
+    use serde_json::{json, Value};
+    let app = app();
+    let user = "Bearer dev:reader";
+    let text = "窓を\n 開けてもいいですか。";
+    let sentence = json!({"lang":"ja-JP","text":text});
+    let word = "/v2/dict/ja-JP/%E7%AA%93";
+    for (route, method) in [("/v2/tokenize", "POST"), (word, "GET")] {
+        assert_eq!(
+            req(&app, "", method, route, sentence.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (status, result) =
+        req(&app, user, "POST", "/v2/tokenize", sentence).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in ["tokens", "rawTokens"] {
+        let tokens = result[field].as_array().unwrap();
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|t| t["text"].as_str().unwrap())
+                .collect::<String>(),
+            text
+        );
+        assert!(tokens.iter().any(|t| t["lemma"] == "窓"));
+    }
+    let (status, result) = req(&app, user, "GET", word, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(result["entries"].to_string().contains("window"));
+    assert_eq!(result["kanji"][0]["kanji"], "窓");
+    assert!(result["kanji"][0].get("story").is_none());
+    let (_, spanish) =
+        req(&app, user, "GET", "/v2/dict/es/gato", Value::Null).await;
+    assert_eq!(spanish["entries"], json!([]));
+    assert_eq!(
+        req(
+            &app,
+            user,
+            "POST",
+            "/v2/tokenize",
+            json!({"lang":"ja","text":"x".repeat(16_001)})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+#[tokio::test]
 async fn interest_is_private_deduplicated_and_does_not_reset_a_review() {
     let a = app();
     let path = "/v2/watch-review";

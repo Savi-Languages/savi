@@ -35,6 +35,8 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `POST` | `/v2/tokenize` | Split a review sentence into selectable words. | [post-tokenize.md](./post-tokenize.md) |
+| `GET` | `/v2/dict/{lang}/{term}` | Look up a word and its kanji. | [get-dict-lang-term.md](./get-dict-lang-term.md) |
 | `POST` | `/v2/review/card` | Look up, preview or enrich a Japanese word card. | [post-review-card.md](./post-review-card.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
