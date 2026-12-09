@@ -1,5 +1,7 @@
 # watch_review_actions
 
+Migration `0035_watch_review_shelf.sql` adds a nullable `shelf` JSONB column to `watch_review`. The episode browser indexes the original capture and its action history in batches of 128 rows for the requested account and language. Inserting an action invalidates that item's projection in the same transaction. Existing captures, actions and schedules remain authoritative.
+
 Migration: `0024_watch_review_actions.sql`.
 
 Append-only sentence-review actions: `seq BIGSERIAL`, account `user_id`, client UUID `id` (text), `item_id`, JSON `payload` containing action and server timestamp. Unique `(user_id,id)` provides retry deduplication. The composite foreign key targets `watch_review(user_id,id)` with account-removal cascade. Index `(user_id,seq)` serves deterministic projection order.

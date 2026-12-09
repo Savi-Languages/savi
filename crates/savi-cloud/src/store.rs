@@ -603,6 +603,14 @@ pub trait Store: Send + Sync {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<String>>;
+    async fn watch_review_browse(
+        &self,
+        user: &str,
+        query: &crate::watch_shelf::BrowseQuery,
+        now: i64,
+    ) -> anyhow::Result<crate::watch_shelf::Page> {
+        Ok(query.in_memory(self.watch_review_list(user).await?, now))
+    }
     async fn watch_review_list(
         &self,
         user: &str,
@@ -2601,6 +2609,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0034_reading_documents.sql",
         include_str!("../migrations/0034_reading_documents.sql"),
     ),
+    (
+        "0035_watch_review_shelf.sql",
+        include_str!("../migrations/0035_watch_review_shelf.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2609,6 +2621,9 @@ pub use pg::PgStore;
 #[cfg(feature = "postgres")]
 mod pg {
     use super::*;
+    mod shelf {
+        include!("watch_shelf_pg.rs");
+    }
     // Imported HERE rather than at file scope: the only call site is inside
     // this feature-gated module, so a top-level import reads as dead in a
     // default build and invites exactly the removal that broke the postgres
@@ -3382,6 +3397,14 @@ mod pg {
             .bind(user)
             .fetch_all(&self.pool)
             .await?)
+        }
+        async fn watch_review_browse(
+            &self,
+            user: &str,
+            query: &crate::watch_shelf::BrowseQuery,
+            now: i64,
+        ) -> anyhow::Result<crate::watch_shelf::Page> {
+            shelf::browse(self, user, query, now).await
         }
         async fn watch_review_list(
             &self,

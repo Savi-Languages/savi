@@ -11,8 +11,14 @@ fn app() -> axum::Router {
     app_with_ai(None)
 }
 fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
+    app_with_store(Arc::new(InMemoryStore::default()), ai)
+}
+fn app_with_store(
+    store: Arc<dyn savi_cloud::store::Store>,
+    ai: Option<Arc<savi_cloud::ai::AiState>>,
+) -> axum::Router {
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
@@ -217,16 +223,25 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
 }
 
 #[cfg(feature = "postgres")]
+async fn migrated_test_store(url: &str) -> savi_cloud::store::PgStore {
+    let parsed = url::Url::parse(url).unwrap();
+    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+    assert_eq!(parsed.path(), "/savi_feature_test");
+    let store = savi_cloud::store::PgStore::connect_for_tests(url)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    store
+}
+
+#[cfg(feature = "postgres")]
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
     use savi_cloud::store::{PgStore, Store};
     let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
         return;
     };
-    let parsed = url::Url::parse(&url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/savi_feature_test");
-    let store = PgStore::connect_for_tests(&url).await.unwrap();
+    let store = migrated_test_store(&url).await;
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         id: "test-line".into(),
@@ -1416,4 +1431,183 @@ async fn discoveries_exclude_saved_targets_and_allow_zero_results() {
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(r["added"], 0);
+}
+
+#[tokio::test]
+async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
+    check_shelf(app(), "test-shelf").await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(migrated_test_store(&url).await);
+    let owner = format!("shelf-{}", uuid::Uuid::new_v4());
+    let app = app_with_store(store, None);
+    check_shelf(app.clone(), &owner).await;
+
+    // Simulate pre-shelf clients. Each request may project at most 128
+    // legacy rows, while a newer grade must be visible on the next page.
+    let user = format!("Bearer dev:{owner}");
+    let mut source = item();
+    source["kind"] = "bookmark".into();
+    source["episodeTitle"] = "Cold shelf".into();
+    source["episodeId"] = "legacy-batch".into();
+    source["focus"] = "".into();
+    let (_, seed) = req(&app, &user, "POST", "/v2/watch-review", source).await;
+    let seed_id = seed["id"].as_str().unwrap();
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    use sqlx::Connection;
+    sqlx::query(
+        "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
+         SELECT $1, 'old-' || i, ($2::jsonb ||
+           jsonb_build_object('id','old-' || i))::text, $3
+         FROM generate_series(1,129) i",
+    )
+    .bind(&owner)
+    .bind(seed.to_string())
+    .bind(seed["dueAtMs"].as_i64().unwrap())
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let path = "/v2/watch-review/episodes?lang=ja&q=cold";
+    let nil = serde_json::Value::Null;
+    let (status, warming) = req(&app, &user, "GET", path, nil.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{warming}");
+    assert_eq!(warming["preparing"], true);
+    assert_eq!(warming["episodes"], serde_json::json!([]));
+    let (_, ready) = req(&app, &user, "GET", path, nil.clone()).await;
+    assert_eq!(ready["episodes"][0]["ready"], 130);
+    let rate = format!("/v2/watch-review/{seed_id}");
+    let (status, graded) = req(
+        &app,
+        &user,
+        "PUT",
+        &rate,
+        serde_json::json!({"rating":"episode_good"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{graded}");
+    let (_, after) = req(&app, &user, "GET", path, nil).await;
+    assert_eq!(after["episodes"][0]["ready"], 129);
+}
+
+async fn check_shelf(app: axum::Router, owner: &str) {
+    use serde_json::json;
+    let shelf = "/v2/watch-review/episodes";
+    let path = "/v2/watch-review";
+    let user: &str = &format!("Bearer dev:{owner}");
+    let null = serde_json::Value::Null;
+    assert_eq!(
+        req(&app, "", "GET", &format!("{shelf}?lang=ja"), null.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    for index in 0..36 {
+        let mut capture = item();
+        capture["kind"] = json!("bookmark");
+        capture["show"] = json!("Antihero");
+        capture["focus"] = json!("");
+        capture["episodeId"] = json!(format!("reading:book:{index}"));
+        capture["episodeTitle"] = json!("Antihero S01E02");
+        if index == 35 {
+            capture["episodeId"] = json!("netflix:episode-2");
+            capture["episodeTitle"] = json!("S01E02 Episode 2");
+        }
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    // A shared title alone does not identify a recording.
+    for id in ["quiet-a", "quiet-b"] {
+        let mut capture = item();
+        capture["episodeId"] = json!(id);
+        capture["episodeTitle"] = json!("Quiet evening");
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let get = |params: &[(&str, &str)]| {
+        let qs = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params.iter().copied())
+            .finish();
+        format!("{shelf}?lang=ja&{qs}")
+    };
+    let (_, other) =
+        req(&app, "Bearer dev:b", "GET", &get(&[]), null.clone()).await;
+    assert_eq!(other["episodes"], json!([]));
+    let (_, wrong_language) =
+        req(&app, user, "GET", &format!("{shelf}?lang=es"), null.clone()).await;
+    assert_eq!(wrong_language["episodes"], json!([]));
+    let (_, first) =
+        req(&app, user, "GET", &get(&[("limit", "1")]), null.clone()).await;
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let grouped = &first["episodes"][0];
+    assert_eq!(grouped["title"], "Antihero S01E02");
+    assert_eq!(grouped["ready"], 36);
+    assert_eq!(grouped["saved"], 36);
+    assert_eq!(first["items"], json!([]));
+    assert!(grouped.get("lineText").is_none());
+    let cursor = first["next"].as_str().unwrap();
+    let (_, second) =
+        req(&app, user, "GET", &get(&[("after", cursor)]), null.clone()).await;
+    let rest = second["episodes"].as_array().unwrap();
+    assert_eq!(rest.len(), 2);
+    assert_ne!(rest[0]["key"], rest[1]["key"]);
+    let key = grouped["key"].as_str().unwrap();
+    let card_page =
+        get(&[("episode", key), ("show", "Antihero"), ("limit", "900")]);
+    let (_, batch) = req(&app, user, "GET", &card_page, null.clone()).await;
+    let cards = batch["items"].as_array().unwrap();
+    assert_eq!(cards.len(), 32);
+    assert_eq!(batch["episodes"], json!([]));
+    let selected = cards[7]["id"].as_str().unwrap();
+    let set = json!([selected, "unrelated"]).to_string();
+    let set_path =
+        get(&[("episode", key), ("show", "Antihero"), ("ids", &set)]);
+    let (status, refreshed) =
+        req(&app, user, "GET", &set_path, null.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["items"][0]["id"], selected);
+    let (_, private) =
+        req(&app, "Bearer dev:b", "GET", &set_path, null.clone()).await;
+    assert_eq!(private["items"], json!([]));
+    for invalid in ["garbage".to_string(), json!(vec!["x"; 33]).to_string()] {
+        let path =
+            get(&[("episode", key), ("show", "Antihero"), ("ids", &invalid)]);
+        assert_eq!(
+            req(&app, user, "GET", &path, null.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let next = batch["next"].as_str().unwrap();
+    let (_, tail) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("episode", key), ("show", "Antihero"), ("after", next)]),
+        null.clone(),
+    )
+    .await;
+    let last = tail["items"].as_array().unwrap();
+    assert_eq!(last.len(), 4);
+    assert!(tail["next"].is_null());
+    assert!(last
+        .iter()
+        .all(|i| !cards.iter().any(|c| c["id"] == i["id"])));
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("episode", key)]), null.clone())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("after", next)]), null)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }
