@@ -15,6 +15,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -470,9 +471,12 @@ describe("PlayerView transcript tools", () => {
   it("retries an unavailable analyzer from Player settings", async () => {
     await mount({ ...episode, source: "daemon" });
     fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
-    fireEvent.click(screen.getByText("Transcript display"));
-    expect(screen.queryByRole("button", { name: "Colors" })).toBeNull();
-    const retry = await screen.findByRole("button", {
+    const settings = within(
+      screen.getByRole("dialog", { name: "Player settings" }),
+    );
+    fireEvent.click(settings.getByText("Transcript display"));
+    expect(settings.queryByRole("button", { name: "Colors" })).toBeNull();
+    const retry = await settings.findByRole("button", {
       name: "Retry word tools",
     });
     h.state.annotations = {
@@ -480,10 +484,10 @@ describe("PlayerView transcript tools", () => {
       lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
     };
     fireEvent.click(retry);
-    await flush();
-    expect(screen.getByRole("button", { name: "Colors" })).toBeTruthy();
+    const colors = await settings.findByRole("button", { name: "Colors" });
+    expect(colors).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Retry word tools" }),
+      settings.queryByRole("button", { name: "Retry word tools" }),
     ).toBeNull();
   });
 
