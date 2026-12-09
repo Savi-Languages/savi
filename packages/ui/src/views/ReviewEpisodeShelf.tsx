@@ -157,7 +157,9 @@ export default function ReviewEpisodeShelf({
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest" });
   }, [active, page, status]);
-  useEffect(() => {
+  // A phone can resume as soon as the new page is visible. Register the
+  // refresh listener in the same commit that makes its rows available.
+  useLayoutEffect(() => {
     if (!active || status !== "ready" || opening) return;
     const controller = new AbortController();
     let checking = false;
