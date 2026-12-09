@@ -185,10 +185,13 @@ export default function ReviewEpisodeShelf({
     if (Date.now() - requestedAt.current >= refreshIntervalMs) void refresh();
     const timer = window.setInterval(refresh, refreshIntervalMs);
     document.addEventListener("visibilitychange", refresh);
+    // MobileApp also signals a native resume through the online event.
+    window.addEventListener("online", refresh);
     return () => {
       controller.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [active, status, opening, fetchPage, pageQuery]);
   async function open(episode: ShelfEpisode, button: HTMLButtonElement) {

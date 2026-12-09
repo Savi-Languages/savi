@@ -60,6 +60,8 @@ it(
     row.focus();
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2));
+    fireEvent(window, new Event("online"));
+    expect(fetchPage).toHaveBeenCalledTimes(2);
     expect((row as HTMLButtonElement).disabled).toBe(false);
     await act(async () => fail(Error("Offline")));
     expect(document.activeElement).toBe(row);
@@ -78,7 +80,8 @@ it(
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     await screen.findByRole("button", { name: /Review Show, Episode 2/ });
     empty = true;
-    fireEvent(document, new Event("visibilitychange"));
+    // The native shell also signals a return while the document is visible.
+    fireEvent(window, new Event("online"));
     await screen.findByRole("button", { name: /Review Show, Episode 1/ });
     expect(screen.queryByText("No episodes ready to review.")).toBeNull();
     expect(fetchPage.mock.calls.at(-1)?.[0].after).toBeUndefined();
