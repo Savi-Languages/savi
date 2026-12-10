@@ -1650,6 +1650,29 @@ async fn check_shelf(app: axum::Router, owner: &str) {
         req(&app, "", "HEAD", shelf, null.clone()).await.0,
         StatusCode::UNAUTHORIZED
     );
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri(shelf)
+                .header("origin", "https://savi-languages-prod.web.app")
+                .header("access-control-request-method", "HEAD")
+                .header("access-control-request-headers", "authorization")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        preflight.headers()["access-control-allow-origin"],
+        "https://savi-languages-prod.web.app"
+    );
+    assert!(preflight.headers()["access-control-allow-methods"]
+        .to_str()
+        .unwrap()
+        .split(',')
+        .any(|m| m.trim() == "HEAD"));
     for index in 0..36 {
         let mut capture = item();
         capture["kind"] = json!("bookmark");
