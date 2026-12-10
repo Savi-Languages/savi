@@ -85,6 +85,9 @@ jobs:
     name: rust (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Each cloud integration suite links a binary on this disk-limited host.
+      CARGO_PROFILE_TEST_DEBUG: "0"
     services:
       postgres:
         image: postgres:17
