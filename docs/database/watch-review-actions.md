@@ -1,6 +1,6 @@
 # watch_review_actions
 
-Migration `0035_watch_review_shelf.sql` adds a nullable `shelf` JSONB column to `watch_review`. The episode browser indexes the original capture and its action history in batches of 128 rows for the requested account and language. Inserting an action invalidates that item's projection in the same transaction. Existing captures, actions and schedules remain authoritative.
+Migration `0035_watch_review_shelf.sql` adds a nullable `shelf` JSONB column to `watch_review`. Migrations 0036–0040 remove the earlier preview index and build each replacement concurrently after the schema change commits. New captures store their shelf fields at save time. A background worker starts after migration and resumes on cache misses. For older captures the episode browser reads missing fields in batches of 256, folds grades in a consistent account snapshot, and includes the result in the first page. Large backfills persist in the background. Writes check the original row version so a simultaneous grade wins. Inserting an action invalidates that item's projection in the same transaction. Existing captures, actions and schedules remain authoritative.
 
 Migration: `0024_watch_review_actions.sql`.
 

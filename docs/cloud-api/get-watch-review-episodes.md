@@ -12,4 +12,4 @@ Returns one page of the signed-in account's episode summaries. Opening a single 
 | `episode` | With `show`, select the episode by its returned `key` to request practice items. |
 | `ids` | Optional JSON array of up to 32 item IDs to select within that episode. |
 
-The response contains `episodes`, `items`, `next`, and `preparing`. Episode summaries contain the display name, stable key, saved and ready counts, and next due time. Subtitle text is returned only when opening practice items. A null `next` ends pagination. When `preparing` is true, the server has indexed a batch of older captures. Retry the same page with backoff.
+The response contains `episodes`, `items`, `next`, and `preparing`. Episode summaries contain the display name, stable key, saved and ready counts, and next due time. Subtitle text is returned only when opening practice items. A null `next` ends pagination. The server includes older captures in the first response while it updates its index. The compatibility field `preparing` is false.

@@ -2613,6 +2613,26 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0035_watch_review_shelf.sql",
         include_str!("../migrations/0035_watch_review_shelf.sql"),
     ),
+    (
+        "0036_drop_legacy_shelf_dirty.sql",
+        include_str!("../migrations/0036_drop_legacy_shelf_dirty.sql"),
+    ),
+    (
+        "0037_watch_review_shelf_pending.sql",
+        include_str!("../migrations/0037_watch_review_shelf_pending.sql"),
+    ),
+    (
+        "0038_watch_review_shelf_episode.sql",
+        include_str!("../migrations/0038_watch_review_shelf_episode.sql"),
+    ),
+    (
+        "0039_watch_review_shelf_known.sql",
+        include_str!("../migrations/0039_watch_review_shelf_known.sql"),
+    ),
+    (
+        "0040_watch_review_actions_item_seq.sql",
+        include_str!("../migrations/0040_watch_review_actions_item_seq.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -2705,6 +2725,10 @@ mod pg {
             Ok(Self { pool })
         }
 
+        pub fn start_review_shelf_backfill(&self) {
+            shelf::start_backfill(self.pool.clone());
+        }
+
         /// Apply any migrations this database has not seen.
         ///
         /// Previously every migration ran on EVERY startup. That is why each
@@ -2755,6 +2779,25 @@ mod pg {
                 for (name, sql) in super::MIGRATIONS {
                     if applied.contains(*name) {
                         continue;
+                    }
+                    const ONLINE_INDEX: &str = "CREATE INDEX CONCURRENTLY IF NOT EXISTS ";
+                    if let Some(ddl) = sql.strip_prefix(ONLINE_INDEX) {
+                        // An interrupted build can leave an invalid index.
+                        // IF NOT EXISTS alone would mark it as complete.
+                        let index = ddl.split_whitespace().next()
+                            .expect("index name in embedded migration");
+                        let invalid: bool = sqlx::query_scalar(
+                            "SELECT EXISTS (SELECT 1 FROM pg_index
+                             WHERE indexrelid=to_regclass($1) AND NOT indisvalid)",
+                        )
+                        .bind(index)
+                        .fetch_one(&mut *conn)
+                        .await?;
+                        if invalid {
+                            sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY {index}"))
+                                .execute(&mut *conn)
+                                .await?;
+                        }
                     }
                     sqlx::raw_sql(sql).execute(&mut *conn).await.map_err(
                         |e| {
@@ -3450,13 +3493,14 @@ mod pg {
         ) -> anyhow::Result<crate::watch_review::WatchItem> {
             sqlx::query(
                 "INSERT INTO \
-                 watch_review(user_id,id,payload,due_at_ms,dismissed) \
-                 VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING",
+                 watch_review(user_id,id,payload,due_at_ms,dismissed,shelf) \
+                 VALUES($1,$2,$3,$4,false,$5::text::jsonb) ON CONFLICT(user_id,id) DO NOTHING",
             )
             .bind(user)
             .bind(&item.id)
             .bind(serde_json::to_string(&item)?)
             .bind(item.due_at_ms)
+            .bind(crate::watch_shelf::projection(&item).to_string())
             .execute(&self.pool)
             .await?;
             self.watch_review_list(user)

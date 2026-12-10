@@ -236,6 +236,7 @@ async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
     }
     let store = savi_cloud::store::PgStore::connect(&url).await?;
     store.migrate().await?;
+    store.start_review_shelf_backfill();
     Ok(Arc::new(store))
 }
 

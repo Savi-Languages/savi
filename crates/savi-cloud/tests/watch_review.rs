@@ -1498,8 +1498,7 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
     let app = app_with_store(store, None);
     check_shelf(app.clone(), &owner).await;
 
-    // Simulate pre-shelf clients. Each request may project at most 128
-    // legacy rows, while a newer grade must be visible on the next page.
+    // Mix a current capture with a library from before the shelf migration.
     let user = format!("Bearer dev:{owner}");
     let mut source = item();
     source["kind"] = "bookmark".into();
@@ -1514,7 +1513,7 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
         "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
          SELECT $1, 'old-' || i, ($2::jsonb ||
            jsonb_build_object('id','old-' || i))::text, $3
-         FROM generate_series(1,129) i",
+         FROM generate_series(1,4096) i",
     )
     .bind(&owner)
     .bind(seed.to_string())
@@ -1524,12 +1523,44 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
     .unwrap();
     let path = "/v2/watch-review/episodes?lang=ja&q=cold";
     let nil = serde_json::Value::Null;
-    let (status, warming) = req(&app, &user, "GET", path, nil.clone()).await;
-    assert_eq!(status, StatusCode::OK, "{warming}");
-    assert_eq!(warming["preparing"], true);
-    assert_eq!(warming["episodes"], serde_json::json!([]));
-    let (_, ready) = req(&app, &user, "GET", path, nil.clone()).await;
-    assert_eq!(ready["episodes"][0]["ready"], 130);
+    // Another device is grading an unindexed card. The page must remain
+    // readable while that writer holds its lock.
+    let mut writer = db.begin().await.unwrap();
+    sqlx::query(
+        "SELECT id FROM watch_review WHERE user_id=$1 AND id='old-1' FOR UPDATE",
+    )
+    .bind(&owner)
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    let (status, ready) = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        req(&app, &user, "GET", path, nil.clone()),
+    )
+    .await
+    .expect("first page waited for the writer");
+    assert_eq!(status, StatusCode::OK, "{ready}");
+    assert_eq!(ready["preparing"], false);
+    assert_eq!(ready["items"], serde_json::json!([]));
+    assert_eq!(ready["episodes"][0]["ready"], 4097);
+    let action = savi_cloud::watch_review::WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: "old-1".into(),
+        action: "dismiss".into(),
+        at_ms: savi_core::event::now_ms(),
+    };
+    sqlx::query(
+        "INSERT INTO watch_review_actions(user_id,id,item_id,payload)
+         VALUES($1,$2,$3,$4)",
+    )
+    .bind(&owner)
+    .bind(action.id.to_string())
+    .bind(&action.item_id)
+    .bind(serde_json::to_string(&action).unwrap())
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    writer.commit().await.unwrap();
     let rate = format!("/v2/watch-review/{seed_id}");
     let (status, graded) = req(
         &app,
@@ -1541,7 +1572,62 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
     .await;
     assert_eq!(status, StatusCode::OK, "{graded}");
     let (_, after) = req(&app, &user, "GET", path, nil).await;
-    assert_eq!(after["episodes"][0]["ready"], 129);
+    assert_eq!(after["episodes"][0]["ready"], 4095);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
+{
+    use serde_json::json;
+    use sqlx::Connection;
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(migrated_test_store(&url).await);
+    let app = app_with_store(store, None);
+    let owner = format!("unicode-{}", uuid::Uuid::new_v4());
+    let auth = format!("Bearer dev:{owner}");
+    let mut source = item();
+    source["show"] = json!("ΝΙΚΟΣ");
+    source["episodeTitle"] = json!("Before\u{1}\0after");
+    source["lineText"] = json!("本\0を読む。");
+    source["context"] = json!(["context\0line"]);
+    source["focus"] = json!("本\0");
+    let (status, saved) =
+        req(&app, &auth, "POST", "/v2/watch-review", source).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    // Old captures and projections created by the initial PR must both refresh.
+    sqlx::query("UPDATE watch_review SET shelf='{}'::jsonb WHERE user_id=$1")
+        .bind(&owner)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let shelf = "/v2/watch-review/episodes?lang=ja";
+    for q in ["ΝΙΚΟΣ", "νικος", "νικοσ"] {
+        let term = url::form_urlencoded::byte_serialize(q.as_bytes())
+            .collect::<String>();
+        let (status, page) = req(
+            &app,
+            &auth,
+            "GET",
+            &format!("{shelf}&q={term}"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let episode = &page["episodes"][0];
+        assert_eq!(episode["title"], "Before\u{1}\0after");
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("show", episode["show"].as_str().unwrap())
+            .append_pair("episode", episode["key"].as_str().unwrap())
+            .finish();
+        let (_, page) =
+            req(&app, &auth, "GET", &format!("{shelf}&{query}"), json!(null))
+                .await;
+        assert_eq!(page["items"][0], saved);
+    }
 }
 
 async fn check_shelf(app: axum::Router, owner: &str) {

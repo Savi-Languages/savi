@@ -68,9 +68,12 @@ pub struct Page {
 }
 
 fn search_key(text: &str) -> String {
-    let normalized: String = text.nfkc().flat_map(char::to_lowercase).collect();
+    let normalized = unicase::UniCase::unicode(text.nfkc().collect::<String>())
+        .to_folded_case();
     normalized
-        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'))
+        .split(|c: char| {
+            c.is_whitespace() || matches!(c, '\0' | '.' | '_' | '-')
+        })
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -174,13 +177,26 @@ fn identity(item: &WatchItem) -> (String, String) {
     )
 }
 #[cfg(feature = "postgres")]
-pub fn projection(item: &WatchItem) -> Value {
+pub(super) fn db_label(text: &str) -> String {
+    // Map the two lowest code points to ordered, prefix-free pairs. This
+    // preserves binary cursor order and lets ordinary labels stay readable.
+    text.replace('\u{1}', "\u{1}\u{2}")
+        .replace('\0', "\u{1}\u{1}")
+}
+#[cfg(feature = "postgres")]
+pub(super) fn display_label(text: &str) -> String {
+    text.replace("\u{1}\u{1}", "\0")
+        .replace("\u{1}\u{2}", "\u{1}")
+}
+#[cfg(feature = "postgres")]
+pub(super) fn projection(item: &WatchItem) -> Value {
     let (key, title) = identity(item);
     json!({
-        "lang": item.lang, "show": show(item), "episodeKey": key,
+        "lang": db_label(&item.lang), "show": db_label(show(item)), "episodeKey": key,
         "sortShow": sort_key(show(item)), "sortTitle": sort_key(&title),
         "search": search_key(&format!("{} {title}", show(item))),
-        "episodeTitle": title, "focus": item.focus.trim(),
+        "episodeTitle": db_label(&title), "focus": db_label(item.focus.trim()),
+        "lineStartMs": item.line_start_ms, "createdAtMs": item.created_at_ms,
         "readyAtMs": ready_at(item), "dueAtMs": item.due_at_ms,
         "state": item.state, "dismissed": item.dismissed,
         "feedback": item.feedback,
