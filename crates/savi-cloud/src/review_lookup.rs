@@ -60,12 +60,16 @@ pub async fn dictionary(
         if lang == "ja" {
             entries.extend(dict::grammar_entry(&term));
             entries.extend(dict::lookup(&term));
-            characters.extend(kanji::breakdown(&term).into_iter().map(|k| json!({
-                "kanji":k.kanji, "keyword":k.keyword, "meanings":k.meanings,
-                "on":k.on, "kun":k.kun, "components":k.components,
-                "communityStory":k.community_story
-            })));
+            characters.extend(kanji::breakdown(&term).into_iter().map(|k| {
+                json!({
+                    "kanji":k.kanji, "keyword":k.keyword, "meanings":k.meanings,
+                    "on":k.on, "kun":k.kun, "components":k.components,
+                    "communityStory":k.community_story
+                })
+            }));
         }
-        Json(json!({"lang":lang,"term":term,"entries":entries,"kanji":characters}))
+        Json(json!({
+            "lang":lang, "term":term, "entries":entries, "kanji":characters
+        }))
     }).await.map_err(|_| ApiError::internal("Dictionary lookup failed"))
 }
