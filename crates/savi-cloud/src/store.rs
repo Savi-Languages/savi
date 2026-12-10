@@ -2780,7 +2780,8 @@ mod pg {
                     if applied.contains(*name) {
                         continue;
                     }
-                    const ONLINE_INDEX: &str = "CREATE INDEX CONCURRENTLY IF NOT EXISTS ";
+                    const ONLINE_INDEX: &str =
+                        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ";
                     if let Some(ddl) = sql.strip_prefix(ONLINE_INDEX) {
                         // An interrupted build can leave an invalid index.
                         // IF NOT EXISTS alone would mark it as complete.
@@ -2788,15 +2789,18 @@ mod pg {
                             .expect("index name in embedded migration");
                         let invalid: bool = sqlx::query_scalar(
                             "SELECT EXISTS (SELECT 1 FROM pg_index
-                             WHERE indexrelid=to_regclass($1) AND NOT indisvalid)",
+                             WHERE indexrelid=to_regclass($1)
+                             AND NOT indisvalid)",
                         )
                         .bind(index)
                         .fetch_one(&mut *conn)
                         .await?;
                         if invalid {
-                            sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY {index}"))
-                                .execute(&mut *conn)
-                                .await?;
+                            sqlx::raw_sql(&format!(
+                                "DROP INDEX CONCURRENTLY {index}"
+                            ))
+                            .execute(&mut *conn)
+                            .await?;
                         }
                     }
                     sqlx::raw_sql(sql).execute(&mut *conn).await.map_err(
@@ -3494,7 +3498,8 @@ mod pg {
             sqlx::query(
                 "INSERT INTO \
                  watch_review(user_id,id,payload,due_at_ms,dismissed,shelf) \
-                 VALUES($1,$2,$3,$4,false,$5::text::jsonb) ON CONFLICT(user_id,id) DO NOTHING",
+                 VALUES($1,$2,$3,$4,false,$5::text::jsonb) \
+                 ON CONFLICT(user_id,id) DO NOTHING",
             )
             .bind(user)
             .bind(&item.id)

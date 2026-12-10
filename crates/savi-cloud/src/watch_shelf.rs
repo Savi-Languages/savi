@@ -198,7 +198,8 @@ pub(super) fn display_label(text: &str) -> String {
 pub(super) fn projection(item: &WatchItem) -> Value {
     let (key, title) = identity(item);
     json!({
-        "lang": db_label(&item.lang), "show": db_label(show(item)), "episodeKey": key,
+        "lang": db_label(&item.lang), "show": db_label(show(item)),
+        "episodeKey": key,
         "sortShow": sort_key(show(item)), "sortTitle": sort_key(&title),
         "search": search_key(&format!("{} {title}", show(item))),
         "episodeTitle": db_label(&title), "focus": db_label(item.focus.trim()),

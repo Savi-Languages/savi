@@ -1527,7 +1527,8 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
     // readable while that writer holds its lock.
     let mut writer = db.begin().await.unwrap();
     sqlx::query(
-        "SELECT id FROM watch_review WHERE user_id=$1 AND id='old-1' FOR UPDATE",
+        "SELECT id FROM watch_review WHERE user_id=$1 AND id='old-1' \
+         FOR UPDATE",
     )
     .bind(&owner)
     .execute(&mut *writer)
