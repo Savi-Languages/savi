@@ -208,6 +208,25 @@ pub(super) async fn browse(
             page.items
                 .push(serde_json::from_value(Value::Object(item))?);
         }
+    } else if q.shows {
+        let after = match &q.after {
+            Some(Cursor::Show(name)) => Some(name.as_str()),
+            _ => None,
+        };
+        let names: Vec<String> = sqlx::query_scalar(concat!(
+            include_str!("watch_shelf_rows.sql"),
+            include_str!("watch_shelf_groups.sql"),
+            r#"SELECT show COLLATE "C" FROM episodes WHERE ($6 OR ready > 0)
+               AND ($7 = '' OR strpos(names[3], $7) > 0)
+               AND ($8::text IS NULL OR (sort_show, show COLLATE "C") > ($9, $8))
+               GROUP BY sort_show, show COLLATE "C"
+               ORDER BY sort_show, show COLLATE "C" LIMIT $10"#
+        ))
+        .bind(user).bind(&overlay).bind(db_label(&q.lang)).bind(now)
+        .bind(None::<String>).bind(q.all).bind(&q.query)
+        .bind(after.map(db_label)).bind(after.map(sort_key)).bind(q.limit as i64 + 1)
+        .fetch_all(&mut *tx).await?;
+        page.shows = Some(names.iter().map(|s| display_label(s)).collect());
     } else {
         let cursor = match &q.after {
             Some(Cursor::Episode(a, b, c)) => Some((a, b, c)),
@@ -215,6 +234,7 @@ pub(super) async fn browse(
         };
         let rows = sqlx::query(concat!(
             include_str!("watch_shelf_rows.sql"),
+            include_str!("watch_shelf_groups.sql"),
             include_str!("watch_shelf_episodes.sql")
         ))
         .bind(user)

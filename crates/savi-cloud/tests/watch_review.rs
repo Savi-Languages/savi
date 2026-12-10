@@ -1642,6 +1642,14 @@ async fn check_shelf(app: axum::Router, owner: &str) {
             .0,
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(
+        req(&app, user, "HEAD", shelf, null.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&app, "", "HEAD", shelf, null.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
     for index in 0..36 {
         let mut capture = item();
         capture["kind"] = json!("bookmark");
@@ -1676,6 +1684,58 @@ async fn check_shelf(app: axum::Router, owner: &str) {
     let (_, wrong_language) =
         req(&app, user, "GET", &format!("{shelf}?lang=es"), null.clone()).await;
     assert_eq!(wrong_language["episodes"], json!([]));
+    let (_, shows) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("limit", "1")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(shows["shows"], json!(["Antihero"]));
+    assert_eq!(shows["episodes"], json!([]));
+    assert_eq!(shows["items"], json!([]));
+    let after_show = shows["next"].as_str().unwrap();
+    let (_, more) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("after", after_show)]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(more["shows"].as_array().unwrap().len(), 1);
+    assert!(more["next"].is_null());
+    assert_eq!(
+        req(
+            &app,
+            user,
+            "GET",
+            &get(&[("after", after_show)]),
+            null.clone()
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, matched) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("q", "S01E02")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(matched["shows"], json!(["Antihero"]));
+    let (_, private_shows) = req(
+        &app,
+        "Bearer dev:b",
+        "GET",
+        &get(&[("shows", "true")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(private_shows["shows"], json!([]));
     let (_, first) =
         req(&app, user, "GET", &get(&[("limit", "1")]), null.clone()).await;
     assert_eq!(first["episodes"].as_array().unwrap().len(), 1);

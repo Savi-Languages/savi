@@ -147,7 +147,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/review/card", post(review_card::review_card))
         .route("/v2/tokenize", post(review_lookup::tokenize))
         .route("/v2/dict/{lang}/{term}", get(review_lookup::dictionary))
-        .route("/v2/watch-review/episodes", get(watch_shelf::browse))
+        .route(
+            "/v2/watch-review/episodes",
+            get(watch_shelf::browse).head(watch_shelf::available),
+        )
         .route("/v2/watch-review/activity", get(watch_shelf::activity))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
