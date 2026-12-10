@@ -11,8 +11,14 @@ fn app() -> axum::Router {
     app_with_ai(None)
 }
 fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
+    app_with_store(Arc::new(InMemoryStore::default()), ai)
+}
+fn app_with_store(
+    store: Arc<dyn savi_cloud::store::Store>,
+    ai: Option<Arc<savi_cloud::ai::AiState>>,
+) -> axum::Router {
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
@@ -64,6 +70,55 @@ fn item() -> serde_json::Value {
         "meaning":"Took longer than expected",
         "reason":"Useful expression",
         "kind":"learn"})
+}
+#[tokio::test]
+async fn revealed_words_use_authenticated_tokenization_and_dictionary() {
+    use serde_json::{json, Value};
+    let app = app();
+    let user = "Bearer dev:reader";
+    let text = "窓を\n 開けてもいいですか。";
+    let sentence = json!({"lang":"ja-JP","text":text});
+    let word = "/v2/dict/ja-JP/%E7%AA%93";
+    for (route, method) in [("/v2/tokenize", "POST"), (word, "GET")] {
+        assert_eq!(
+            req(&app, "", method, route, sentence.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (status, result) =
+        req(&app, user, "POST", "/v2/tokenize", sentence).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in ["tokens", "rawTokens"] {
+        let tokens = result[field].as_array().unwrap();
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|t| t["text"].as_str().unwrap())
+                .collect::<String>(),
+            text
+        );
+        assert!(tokens.iter().any(|t| t["lemma"] == "窓"));
+    }
+    let (status, result) = req(&app, user, "GET", word, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(result["entries"].to_string().contains("window"));
+    assert_eq!(result["kanji"][0]["kanji"], "窓");
+    assert!(result["kanji"][0].get("story").is_none());
+    let (_, spanish) =
+        req(&app, user, "GET", "/v2/dict/es/gato", Value::Null).await;
+    assert_eq!(spanish["entries"], json!([]));
+    assert_eq!(
+        req(
+            &app,
+            user,
+            "POST",
+            "/v2/tokenize",
+            json!({"lang":"ja","text":"x".repeat(16_001)})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
 }
 #[tokio::test]
 async fn interest_is_private_deduplicated_and_does_not_reset_a_review() {
@@ -217,16 +272,25 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
 }
 
 #[cfg(feature = "postgres")]
+async fn migrated_test_store(url: &str) -> savi_cloud::store::PgStore {
+    let parsed = url::Url::parse(url).unwrap();
+    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+    assert_eq!(parsed.path(), "/savi_feature_test");
+    let store = savi_cloud::store::PgStore::connect_for_tests(url)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    store
+}
+
+#[cfg(feature = "postgres")]
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
     use savi_cloud::store::{PgStore, Store};
     let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
         return;
     };
-    let parsed = url::Url::parse(&url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/savi_feature_test");
-    let store = PgStore::connect_for_tests(&url).await.unwrap();
+    let store = migrated_test_store(&url).await;
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         id: "test-line".into(),
@@ -1416,4 +1480,352 @@ async fn discoveries_exclude_saved_targets_and_allow_zero_results() {
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(r["added"], 0);
+}
+
+#[tokio::test]
+async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
+    check_shelf(app(), "test-shelf").await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(migrated_test_store(&url).await);
+    let owner = format!("shelf-{}", uuid::Uuid::new_v4());
+    let app = app_with_store(store, None);
+    check_shelf(app.clone(), &owner).await;
+
+    // Mix a current capture with a library from before the shelf migration.
+    let user = format!("Bearer dev:{owner}");
+    let mut source = item();
+    source["kind"] = "bookmark".into();
+    source["episodeTitle"] = "Cold shelf".into();
+    source["episodeId"] = "legacy-batch".into();
+    source["focus"] = "".into();
+    let (_, seed) = req(&app, &user, "POST", "/v2/watch-review", source).await;
+    let seed_id = seed["id"].as_str().unwrap();
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    use sqlx::Connection;
+    sqlx::query(
+        "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
+         SELECT $1, 'old-' || i, ($2::jsonb ||
+           jsonb_build_object('id','old-' || i))::text, $3
+         FROM generate_series(1,4096) i",
+    )
+    .bind(&owner)
+    .bind(seed.to_string())
+    .bind(seed["dueAtMs"].as_i64().unwrap())
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let path = "/v2/watch-review/episodes?lang=ja&q=cold";
+    let nil = serde_json::Value::Null;
+    // Another device is grading an unindexed card. The page must remain
+    // readable while that writer holds its lock.
+    let mut writer = db.begin().await.unwrap();
+    sqlx::query(
+        "SELECT id FROM watch_review WHERE user_id=$1 AND id='old-1' FOR UPDATE",
+    )
+    .bind(&owner)
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    let (status, ready) = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        req(&app, &user, "GET", path, nil.clone()),
+    )
+    .await
+    .expect("first page waited for the writer");
+    assert_eq!(status, StatusCode::OK, "{ready}");
+    assert_eq!(ready["preparing"], false);
+    assert_eq!(ready["items"], serde_json::json!([]));
+    assert_eq!(ready["episodes"][0]["ready"], 4097);
+    let action = savi_cloud::watch_review::WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: "old-1".into(),
+        action: "dismiss".into(),
+        at_ms: savi_core::event::now_ms(),
+    };
+    sqlx::query(
+        "INSERT INTO watch_review_actions(user_id,id,item_id,payload)
+         VALUES($1,$2,$3,$4)",
+    )
+    .bind(&owner)
+    .bind(action.id.to_string())
+    .bind(&action.item_id)
+    .bind(serde_json::to_string(&action).unwrap())
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    writer.commit().await.unwrap();
+    let rate = format!("/v2/watch-review/{seed_id}");
+    let (status, graded) = req(
+        &app,
+        &user,
+        "PUT",
+        &rate,
+        serde_json::json!({"rating":"episode_good"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{graded}");
+    let (_, after) = req(&app, &user, "GET", path, nil).await;
+    assert_eq!(after["episodes"][0]["ready"], 4095);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
+{
+    use serde_json::json;
+    use sqlx::Connection;
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(migrated_test_store(&url).await);
+    let app = app_with_store(store, None);
+    let owner = format!("unicode-{}", uuid::Uuid::new_v4());
+    let auth = format!("Bearer dev:{owner}");
+    let mut source = item();
+    source["show"] = json!("ΝΙΚΟΣ");
+    source["episodeTitle"] = json!("Before\u{1}\0after");
+    source["lineText"] = json!("本\0を読む。");
+    source["context"] = json!(["context\0line"]);
+    source["focus"] = json!("本\0");
+    let (status, saved) =
+        req(&app, &auth, "POST", "/v2/watch-review", source).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    // Old captures and projections created by the initial PR must both refresh.
+    sqlx::query("UPDATE watch_review SET shelf='{}'::jsonb WHERE user_id=$1")
+        .bind(&owner)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let shelf = "/v2/watch-review/episodes?lang=ja";
+    for q in ["ΝΙΚΟΣ", "νικος", "νικοσ"] {
+        let term = url::form_urlencoded::byte_serialize(q.as_bytes())
+            .collect::<String>();
+        let (status, page) = req(
+            &app,
+            &auth,
+            "GET",
+            &format!("{shelf}&q={term}"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let episode = &page["episodes"][0];
+        assert_eq!(episode["title"], "Before\u{1}\0after");
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("show", episode["show"].as_str().unwrap())
+            .append_pair("episode", episode["key"].as_str().unwrap())
+            .finish();
+        let (_, page) =
+            req(&app, &auth, "GET", &format!("{shelf}&{query}"), json!(null))
+                .await;
+        assert_eq!(page["items"][0], saved);
+    }
+}
+
+async fn check_shelf(app: axum::Router, owner: &str) {
+    use serde_json::json;
+    let shelf = "/v2/watch-review/episodes";
+    let path = "/v2/watch-review";
+    let user: &str = &format!("Bearer dev:{owner}");
+    let null = serde_json::Value::Null;
+    assert_eq!(
+        req(&app, "", "GET", &format!("{shelf}?lang=ja"), null.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        req(&app, user, "HEAD", shelf, null.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&app, "", "HEAD", shelf, null.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri(shelf)
+                .header("origin", "https://savi-languages-prod.web.app")
+                .header("access-control-request-method", "HEAD")
+                .header("access-control-request-headers", "authorization")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        preflight.headers()["access-control-allow-origin"],
+        "https://savi-languages-prod.web.app"
+    );
+    assert!(preflight.headers()["access-control-allow-methods"]
+        .to_str()
+        .unwrap()
+        .split(',')
+        .any(|m| m.trim() == "HEAD"));
+    for index in 0..36 {
+        let mut capture = item();
+        capture["kind"] = json!("bookmark");
+        capture["show"] = json!("Antihero");
+        capture["focus"] = json!("");
+        capture["episodeId"] = json!(format!("reading:book:{index}"));
+        capture["episodeTitle"] = json!("Antihero S01E02");
+        if index == 35 {
+            capture["episodeId"] = json!("netflix:episode-2");
+            capture["episodeTitle"] = json!("S01E02 Episode 2");
+        }
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    // A shared title alone does not identify a recording.
+    for id in ["quiet-a", "quiet-b"] {
+        let mut capture = item();
+        capture["episodeId"] = json!(id);
+        capture["episodeTitle"] = json!("Quiet evening");
+        let (status, reply) = req(&app, user, "POST", path, capture).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let get = |params: &[(&str, &str)]| {
+        let qs = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params.iter().copied())
+            .finish();
+        format!("{shelf}?lang=ja&{qs}")
+    };
+    let (_, other) =
+        req(&app, "Bearer dev:b", "GET", &get(&[]), null.clone()).await;
+    assert_eq!(other["episodes"], json!([]));
+    let (_, wrong_language) =
+        req(&app, user, "GET", &format!("{shelf}?lang=es"), null.clone()).await;
+    assert_eq!(wrong_language["episodes"], json!([]));
+    let (_, shows) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("limit", "1")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(shows["shows"], json!(["Antihero"]));
+    assert_eq!(shows["episodes"], json!([]));
+    assert_eq!(shows["items"], json!([]));
+    let after_show = shows["next"].as_str().unwrap();
+    let (_, more) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("after", after_show)]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(more["shows"].as_array().unwrap().len(), 1);
+    assert!(more["next"].is_null());
+    assert_eq!(
+        req(
+            &app,
+            user,
+            "GET",
+            &get(&[("after", after_show)]),
+            null.clone()
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, matched) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("shows", "true"), ("q", "S01E02")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(matched["shows"], json!(["Antihero"]));
+    let (_, private_shows) = req(
+        &app,
+        "Bearer dev:b",
+        "GET",
+        &get(&[("shows", "true")]),
+        null.clone(),
+    )
+    .await;
+    assert_eq!(private_shows["shows"], json!([]));
+    let (_, first) =
+        req(&app, user, "GET", &get(&[("limit", "1")]), null.clone()).await;
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let grouped = &first["episodes"][0];
+    assert_eq!(grouped["title"], "Antihero S01E02");
+    assert_eq!(grouped["ready"], 36);
+    assert_eq!(grouped["saved"], 36);
+    assert_eq!(first["items"], json!([]));
+    assert!(grouped.get("lineText").is_none());
+    let cursor = first["next"].as_str().unwrap();
+    let (_, second) =
+        req(&app, user, "GET", &get(&[("after", cursor)]), null.clone()).await;
+    let rest = second["episodes"].as_array().unwrap();
+    assert_eq!(rest.len(), 2);
+    assert_ne!(rest[0]["key"], rest[1]["key"]);
+    let key = grouped["key"].as_str().unwrap();
+    let card_page =
+        get(&[("episode", key), ("show", "Antihero"), ("limit", "900")]);
+    let (_, batch) = req(&app, user, "GET", &card_page, null.clone()).await;
+    let cards = batch["items"].as_array().unwrap();
+    assert_eq!(cards.len(), 32);
+    assert_eq!(batch["episodes"], json!([]));
+    let selected = cards[7]["id"].as_str().unwrap();
+    let set = json!([selected, "unrelated"]).to_string();
+    let set_path =
+        get(&[("episode", key), ("show", "Antihero"), ("ids", &set)]);
+    let (status, refreshed) =
+        req(&app, user, "GET", &set_path, null.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["items"][0]["id"], selected);
+    let (_, private) =
+        req(&app, "Bearer dev:b", "GET", &set_path, null.clone()).await;
+    assert_eq!(private["items"], json!([]));
+    for invalid in ["garbage".to_string(), json!(vec!["x"; 33]).to_string()] {
+        let path =
+            get(&[("episode", key), ("show", "Antihero"), ("ids", &invalid)]);
+        assert_eq!(
+            req(&app, user, "GET", &path, null.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let next = batch["next"].as_str().unwrap();
+    let (_, tail) = req(
+        &app,
+        user,
+        "GET",
+        &get(&[("episode", key), ("show", "Antihero"), ("after", next)]),
+        null.clone(),
+    )
+    .await;
+    let last = tail["items"].as_array().unwrap();
+    assert_eq!(last.len(), 4);
+    assert!(tail["next"].is_null());
+    assert!(last
+        .iter()
+        .all(|i| !cards.iter().any(|c| c["id"] == i["id"])));
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("episode", key)]), null.clone())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        req(&app, user, "GET", &get(&[("after", next)]), null)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }

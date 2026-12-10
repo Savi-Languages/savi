@@ -48,6 +48,8 @@ jmdict = { version = "2", default-features = false, features = [
 # backtracks only where asked. Hand-rolling 9 lookaround sites against
 # prose was the alternative, and prose is where it would go wrong.
 fancy-regex = "0.14"
+unicode-normalization = "0.1"
+unicase = "2.9"
 rand = "0.8"
 base64 = "0.22"
 url = "2"

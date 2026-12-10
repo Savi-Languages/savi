@@ -35,6 +35,8 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `POST` | `/v2/tokenize` | Split a review sentence into selectable words. | [post-tokenize.md](./post-tokenize.md) |
+| `GET` | `/v2/dict/{lang}/{term}` | Look up a word and its kanji. | [get-dict-lang-term.md](./get-dict-lang-term.md) |
 | `POST` | `/v2/review/card` | Look up, preview or enrich a Japanese word card. | [post-review-card.md](./post-review-card.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
@@ -42,6 +44,8 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
 | `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |
+| `GET` | `/v2/watch-review/episodes` | Page the account's episode summaries or practice items. | [get-watch-review-episodes.md](./get-watch-review-episodes.md) |
+| `GET` | `/v2/watch-review/activity` | Read recent review decisions. | [get-watch-review-activity.md](./get-watch-review-activity.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
 | `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |

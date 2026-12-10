@@ -28,6 +28,7 @@ pub mod posters;
 pub mod read_cache;
 pub mod reading;
 mod review_card;
+mod review_lookup;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -44,6 +45,7 @@ pub mod train;
 pub mod watch_discovery;
 pub mod watch_review;
 pub mod watch_selection;
+mod watch_shelf;
 
 use std::sync::Arc;
 
@@ -143,6 +145,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(watch_discovery::status).post(watch_discovery::discover),
         )
         .route("/v2/review/card", post(review_card::review_card))
+        .route("/v2/tokenize", post(review_lookup::tokenize))
+        .route("/v2/dict/{lang}/{term}", get(review_lookup::dictionary))
+        .route(
+            "/v2/watch-review/episodes",
+            get(watch_shelf::browse).head(watch_shelf::available),
+        )
+        .route("/v2/watch-review/activity", get(watch_shelf::activity))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
             "/v2/watch-review/knowledge",
@@ -403,7 +412,13 @@ fn cors_layer() -> CorsLayer {
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
             origin.to_str().map(is_allowed_web_origin).unwrap_or(false)
         }))
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
