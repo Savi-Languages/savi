@@ -34,6 +34,9 @@ import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
 import { nativeRecap, nativeStudyClip } from "./nativeRecap";
 import { configureReadingClip } from "@ui/lib/readingLocalTools";
 import { cachedNativeFetch } from "./nativeFetch";
+import { Capacitor } from "@capacitor/core";
+import { configureEpisodeReadingStorage } from "@ui/lib/readingRepository";
+import { NativeEpisodeReadingStorage } from "./episodeReadingStorage";
 import { sessionStorage } from "./sessionStorage";
 import { useEffect, useState } from "react";
 import { installNativeBack } from "./nativeBack";
@@ -58,6 +61,8 @@ import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
 import { mobileCloudUrl } from "./buildConfig";
 configurePlaybackElement(nativeAudio);
+if (Capacitor.getPlatform() === "android")
+  configureEpisodeReadingStorage(new NativeEpisodeReadingStorage());
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);

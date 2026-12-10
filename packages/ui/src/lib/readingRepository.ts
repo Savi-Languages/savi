@@ -207,10 +207,20 @@ const unavailable = (e: unknown) =>
 function transcriptLookup(episodeKey: string, sidecarHash: string) {
   return encodeURIComponent(JSON.stringify([episodeKey, sidecarHash]));
 }
-interface Cached {
+export interface CachedReading {
   record: ReadingRecord;
   pending: boolean;
   lastAttempt?: { version: number; progress: ReadingProgress };
+}
+type Cached = CachedReading;
+export interface EpisodeReadingStorage {
+  restore(scope: string, cache: ReadingCache): Promise<void>;
+  save(scope: string, book: CachedReading): Promise<void>;
+  remove(scope: string, id: string): Promise<void>;
+}
+let episodeStorage: EpisodeReadingStorage | undefined;
+export function configureEpisodeReadingStorage(storage: EpisodeReadingStorage) {
+  episodeStorage = storage;
 }
 export interface StoredReadingAudio {
   bytes: ArrayBuffer;
@@ -237,6 +247,13 @@ export class ReadingRepository {
     return this.prefix + "raw-transcript:" + digest + ":" + id;
   }
   private async putBook(id: string, cached: Cached) {
+    if (cached.record.document.source && episodeStorage) {
+      await episodeStorage.save(this.scope, cached).catch(async (error) => {
+        // Keep the device copy usable even if its native backup is full.
+        await this.cache.put(this.key(id), cached);
+        throw error;
+      });
+    }
     const key = this.key(id);
     if (this.cache.putMany) {
       try {
@@ -256,11 +273,15 @@ export class ReadingRepository {
     return Array.isArray(index) ? index : [];
   }
   private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
-    return withReadingLock(this.key(id), fn);
+    return withReadingLock(this.key(id), async () => {
+      await episodeStorage?.restore(this.scope, this.cache);
+      return fn();
+    });
   }
 
   async cachedEpisodeTranscript(episodeKey: string, sidecarHash: string) {
     if (readingAccountScope() !== this.scope) return;
+    await episodeStorage?.restore(this.scope, this.cache);
     let latest: ReadingRecord | undefined;
     const consider = (book: Cached) => {
       const record = book?.record;
@@ -327,6 +348,7 @@ export class ReadingRepository {
   }
 
   private async eachBook(visit: (book: Cached) => void) {
+    await episodeStorage?.restore(this.scope, this.cache);
     const prefix = this.prefix + "book:";
     if (this.cache.scan) return this.cache.scan<Cached>(prefix, visit);
     for (const book of await this.cache.all<Cached>(prefix)) visit(book);
@@ -508,7 +530,10 @@ export class ReadingRepository {
       await this.putBook(id, next);
       return next;
     };
-    if (localOnly) return withReadingLock(this.key(id) + ":local", write);
+    if (localOnly) {
+      await episodeStorage?.restore(this.scope, this.cache);
+      return withReadingLock(this.key(id) + ":local", write);
+    }
     return this.serial(id, async () =>
       this.flush(await withReadingLock(this.key(id) + ":local", write)),
     );
@@ -693,6 +718,8 @@ export class ReadingRepository {
         e instanceof ApiError &&
         [400, 413, 422].includes(e.status)
       ) {
+        if (record.document.source)
+          await episodeStorage?.remove(this.scope, record.document.id);
         await this.cache.delete?.(this.key(record.document.id));
         await this.cache.delete?.(
           this.transcriptKey(record.document.id, record.document),
