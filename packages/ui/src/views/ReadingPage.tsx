@@ -20,8 +20,11 @@ import { latestEpisodeReadings } from "../lib/episodeReading";
 import { READING_SAMPLE_ID, readingSample } from "../lib/readingSample";
 
 function started({ progress }: ReadingSummary) {
-  return progress.startedAtMs !== undefined ||
-    progress.sentence > 0 || progress.audioMs > 0;
+  return (
+    progress.startedAtMs !== undefined ||
+    progress.sentence > 0 ||
+    progress.audioMs > 0
+  );
 }
 function inProgress(book: ReadingSummary) {
   return !book.progress.finished && !book.progress.archived && started(book);
@@ -38,12 +41,18 @@ function shelfProgress(book: ReadingSummary) {
 export function useReadingLibraryState(active: boolean) {
   const [filter, setFilter] = useState("all");
   const [details, setDetails] = useState(false);
+  const [expandedShow, setExpandedShow] = useState<string>();
   const [query, setQuery] = useState("");
   const returnTarget = useRef<string | null>(null);
   useEffect(() => {
-    if (!active) returnTarget.current = null;
+    if (!active) {
+      returnTarget.current = null;
+      setExpandedShow(undefined);
+    }
   }, [active]);
   return {
+    expandedShow,
+    setExpandedShow,
     filter,
     setFilter,
     query,
@@ -54,6 +63,8 @@ export function useReadingLibraryState(active: boolean) {
   };
 }
 export default function ReadingPage({
+  expandedShow,
+  setExpandedShow,
   filter,
   setFilter,
   query,
@@ -174,7 +185,9 @@ export default function ReadingPage({
   const needle = librarySearchKey(query);
   const matching = needle
     ? books.filter((b) =>
-        librarySearchKey(`${b.title} ${b.author}`).includes(needle),
+        librarySearchKey(
+          `${b.title} ${b.author} ${b.source?.showTitle ?? ""}`,
+        ).includes(needle),
       )
     : books;
   const shelf = matching.filter(
@@ -192,10 +205,10 @@ export default function ReadingPage({
     if (titles.has(book.title)) duplicateTitles.add(book.title);
     titles.add(book.title);
   }
-  function bookLabel(book: ReadingSummary) {
+  function bookLabel(book: ReadingSummary, title = book.title) {
     return (
       <>
-        <strong>{book.title}</strong>
+        <strong>{title}</strong>
         {(details || duplicateTitles.has(book.title)) && book.author && (
           <small>{book.author}</small>
         )}
@@ -211,7 +224,77 @@ export default function ReadingPage({
       </>
     );
   }
-  const continuing = visible.filter(inProgress).slice(0, 3);
+  const shows = new Map<string, ReadingSummary[]>();
+  for (const book of visible) {
+    if (!book.source) continue;
+    const key = book.source.showKey;
+    const group = shows.get(key);
+    if (group) group.push(book);
+    else shows.set(key, [book]);
+  }
+  const continuing: ReadingSummary[] = [];
+  const continuingShows = new Set<string>();
+  for (const book of visible.filter(inProgress)) {
+    if (book.source && continuingShows.has(book.source.showKey)) continue;
+    continuing.push(book);
+    if (book.source) continuingShows.add(book.source.showKey);
+    if (continuing.length === 3) break;
+  }
+  function bookRow(book: ReadingSummary, title = book.title) {
+    return (
+      <article key={book.id} className="reading-book">
+        <button
+          className="reading-book-open"
+          {...shelfLink({ bookId: book.id })}
+        >
+          <div className="reading-book-info">
+            {bookLabel(book, title)}
+            {details && inProgress(book) && book.preview && (
+              <p lang={book.lang}>{book.preview}</p>
+            )}
+          </div>
+        </button>
+        {filter === "archived" && (
+          <button
+            className="reading-restore"
+            onClick={() => void restore(book)}
+          >
+            Restore to library
+          </button>
+        )}
+      </article>
+    );
+  }
+  function showRow(key: string, episodes: ReadingSummary[]) {
+    const title = episodes[0].source!.showTitle;
+    const expanded = expandedShow === key;
+    return (
+      <section key={key} className="reading-show-group">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="reading-show-toggle"
+          onClick={() => setExpandedShow(expanded ? undefined : key)}
+        >
+          <strong>{title}</strong>
+          <span aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+        </button>
+        {expanded &&
+          [...episodes]
+            .sort((a, b) =>
+              a.title.localeCompare(b.title, undefined, { numeric: true }),
+            )
+            .map((book) =>
+              bookRow(
+                book,
+                book.title.startsWith(title + " ")
+                  ? book.title.slice(title.length + 1)
+                  : book.title,
+              ),
+            )}
+      </section>
+    );
+  }
   const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
   const emptyShelf = onlyArchived
     ? "Your books are archived"
@@ -288,18 +371,22 @@ export default function ReadingPage({
         <section aria-label="Continue reading" className="reading-continue">
           <h2>Continue reading</h2>
           <div className="reading-continue-grid">
-            {continuing.map((book) => (
-              <button
-                className="reading-resume-card"
-                key={book.id}
-                {...shelfLink({ bookId: book.id })}
-              >
-                {bookLabel(book)}
-                {details && book.preview && (
-                  <p lang={book.lang}>{book.preview}</p>
-                )}
-              </button>
-            ))}
+            {continuing.map((book) =>
+              book.source ? (
+                showRow(book.source.showKey, shows.get(book.source.showKey)!)
+              ) : (
+                <button
+                  className="reading-resume-card"
+                  key={book.id}
+                  {...shelfLink({ bookId: book.id })}
+                >
+                  {bookLabel(book)}
+                  {details && book.preview && (
+                    <p lang={book.lang}>{book.preview}</p>
+                  )}
+                </button>
+              ),
+            )}
           </div>
         </section>
       )}
@@ -322,26 +409,14 @@ export default function ReadingPage({
         </div>
       )}
       <div className="reading-grid">
+        {[...shows]
+          .filter(([key]) => !continuingShows.has(key))
+          .map(([key, episodes]) => showRow(key, episodes))}
         {visible
-          .filter((book) => !continuing.some((c) => c.id === book.id))
-          .map((book) => (
-            <article key={book.id} className="reading-book">
-              <button
-                className="reading-book-open"
-                {...shelfLink({ bookId: book.id })}
-              >
-                <div className="reading-book-info">{bookLabel(book)}</div>
-              </button>
-              {filter === "archived" && (
-                <button
-                  className="reading-restore"
-                  onClick={() => void restore(book)}
-                >
-                  Restore to library
-                </button>
-              )}
-            </article>
-          ))}
+          .filter(
+            (book) => !book.source && !continuing.some((c) => c.id === book.id),
+          )
+          .map((book) => bookRow(book))}
       </div>
       {!visible.length && !continuing.length && !loading && !error && (
         <div className="reading-empty">

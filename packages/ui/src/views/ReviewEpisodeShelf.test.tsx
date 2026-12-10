@@ -27,6 +27,8 @@ const last: ShelfPage = {
 const props = {
   lang: "ja",
   active: true,
+  show: "Show",
+  selectShow: vi.fn(),
   revision: 0,
   openLegacy: vi.fn(),
   sync: vi.fn(),
@@ -135,3 +137,13 @@ it(
     }
   },
 );
+
+it("retains the open list when a manual refresh goes offline", async () => {
+  const fetchPage = vi.fn().mockResolvedValueOnce(first).mockRejectedValueOnce(Error("Offline"));
+  render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
+  const row = await screen.findByRole("button", {name: /Review Show, Episode 1/});
+  fireEvent.click(screen.getByRole("button", {name:"Sync now"}));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", {name: /Review Show, Episode 1/})).toBe(row);
+  expect((row as HTMLButtonElement).disabled).toBe(false);
+});

@@ -14,6 +14,8 @@ const refreshIntervalMs = 60_000;
 interface Props {
   lang: string;
   active: boolean;
+  show?: string;
+  selectShow(name: string): void;
   revision: number;
   fetchPage(
     query: ShelfQuery,
@@ -51,6 +53,8 @@ function readyCount(episode: ShelfEpisode) {
 export default function ReviewEpisodeShelf({
   lang,
   active,
+  show,
+  selectShow,
   revision,
   fetchPage,
   openLegacy,
@@ -60,10 +64,17 @@ export default function ReviewEpisodeShelf({
   const [all, setAll] = useState(false);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [cursors, setCursors] = useState<string[]>([]);
+  const [showsCursors, setShowsCursors] = useState<string[]>([]);
+  const [episodeCursors, setEpisodeCursors] = useState<string[]>([]);
+  const cursors = show ? episodeCursors : showsCursors;
+  const setCursors = show ? setEpisodeCursors : setShowsCursors;
+  const showReturn = useRef<{ name: string; top: number } | undefined>(
+    undefined,
+  );
   const after = cursors[cursors.length - 1];
   const [reload, setReload] = useState(0);
-  const [page, setPage] = useState<ShelfPage>();
+  const [loadedPage, setPage] = useState<ShelfPage>();
+  const loadedQuery = useRef<ShelfQuery | undefined>(undefined);
   const [status, setStatus] = useState<
     "loading" | "ready" | "legacy" | "error"
   >("loading");
@@ -79,15 +90,30 @@ export default function ReviewEpisodeShelf({
   const wasActive = useRef(active);
   const focusAfterLoad = useRef<"return" | "page" | "legacy" | null>(null);
   const pageQuery = useMemo<ShelfQuery>(
-    () => ({ lang, all, q: query, after, limit: 12 }),
-    [lang, all, query, after],
+    () => ({
+      lang,
+      all,
+      q: query,
+      show,
+      shows: show ? undefined : true,
+      after,
+      limit: 12,
+    }),
+    [lang, all, query, show, after],
   );
+  const page = loadedQuery.current === pageQuery ? loadedPage : undefined;
+  const hasRows = (result: ShelfPage) =>
+    (result.shows ?? result.episodes).length > 0;
+  function firstPages() {
+    setShowsCursors([]);
+    setEpisodeCursors([]);
+  }
   useEffect(() => {
     const term = search.trim();
     if (term === query) return;
     const timeout = window.setTimeout(() => {
       setQuery(term);
-      setCursors([]);
+      firstPages();
     }, 200);
     return () => window.clearTimeout(timeout);
   }, [search, query]);
@@ -111,15 +137,27 @@ export default function ReviewEpisodeShelf({
     })
       .then((result) => {
         if (current !== version.current) return;
-        if (pageQuery.after && !result.episodes.length) {
+        if (pageQuery.after && !hasRows(result)) {
           setCursors((old) => old.slice(0, -1));
           return;
         }
+        loadedQuery.current = pageQuery;
         setPage(result);
         setStatus("ready");
       })
       .catch((cause: unknown) => {
         if (current !== version.current) return;
+        if (
+          page &&
+          !(
+            cause instanceof ApiError &&
+            [401, 403, 404, 405].includes(cause.status)
+          )
+        ) {
+          setStatus("ready");
+          setMessage("Couldn’t update this list. Tap Sync now to retry.");
+          return;
+        }
         setPage(undefined);
         // The old server has one unpaged route. Do not download that collection
         // as a side effect of visiting the shelf.
@@ -137,7 +175,8 @@ export default function ReviewEpisodeShelf({
   }, [active, pageQuery, fetchPage, reload, revision]);
   useLayoutEffect(() => {
     const focus = focusAfterLoad.current;
-    if (!active || status !== "ready" || !focus || !shelf.current) return;
+    if (!active || !page || status !== "ready" || !focus || !shelf.current)
+      return;
     focusAfterLoad.current = null;
     const root = shelf.current;
     // The download button disappears when the shelf opens. Move keyboard
@@ -171,7 +210,7 @@ export default function ReviewEpisodeShelf({
       try {
         const result = await fetchPage(pageQuery, controller.signal);
         if (controller.signal.aborted || current !== version.current) return;
-        if (pageQuery.after && !result.episodes.length)
+        if (pageQuery.after && !hasRows(result))
           setCursors((old) => old.slice(0, -1));
         else setPage(result);
       } catch {
@@ -222,11 +261,21 @@ export default function ReviewEpisodeShelf({
       if (current === version.current) setOpening("");
     }
   }
-  const groups = new Map<string, ShelfEpisode[]>();
-  for (const episode of page?.episodes ?? []) {
-    if (!groups.has(episode.show)) groups.set(episode.show, []);
-    groups.get(episode.show)!.push(episode);
-  }
+  // Earlier paginated servers return bounded episode summaries for this request.
+  const shows = page?.shows ?? [...new Set(page?.episodes.map((e) => e.show))];
+  useLayoutEffect(() => {
+    if (show || !active || !page || !showReturn.current) return;
+    const saved = showReturn.current;
+    showReturn.current = undefined;
+    const scroller = shelf.current?.closest("main");
+    if (scroller) scroller.scrollTop = saved.top;
+    Array.from(
+      shelf.current?.querySelectorAll<HTMLButtonElement>("[data-show]") ?? [],
+    )
+      .find((button) => button.dataset.show === saved.name)
+      ?.focus({ preventScroll: true });
+  }, [show, active, page]);
+  const updating = opening === "sync" || (status === "loading" && !!page);
   return (
     <section
       ref={shelf}
@@ -235,115 +284,114 @@ export default function ReviewEpisodeShelf({
       aria-busy={status === "loading"}
       className="review-episode-shelf"
     >
-      {(status !== "legacy" || opening === "legacy") && (
-        <>
-          <div className="review-shelf-tools">
-            <div
-              className="episode-review-filter"
-              role="group"
-              aria-label="Episode list filter"
-            >
-              <button
-                aria-pressed={!all}
-                onClick={() => {
-                  setAll(false);
-                  setCursors([]);
-                }}
-              >
-                Ready
-              </button>
-              <button
-                aria-pressed={all}
-                onClick={() => {
-                  setAll(true);
-                  setCursors([]);
-                }}
-              >
-                All saved
-              </button>
-            </div>
+      <>
+        <div className="review-shelf-tools">
+          <div
+            className="episode-review-filter"
+            role="group"
+            aria-label="Episode list filter"
+          >
             <button
-              aria-label={opening === "sync" ? "Syncing episodes" : "Sync now"}
-              aria-busy={opening === "sync"}
-              title="Sync now"
-              className="icon-btn"
-              disabled={status === "loading" || !!opening}
-              onClick={async () => {
-                const current = ++version.current;
-                setOpening("sync");
-                try {
-                  await sync();
-                  if (current === version.current) setReload((n) => n + 1);
-                } catch {
-                  if (current === version.current)
-                    setMessage("Couldn’t sync your episodes. Try again.");
-                } finally {
-                  if (current === version.current) setOpening("");
-                }
+              aria-pressed={!all}
+              onClick={() => {
+                setAll(false);
+                firstPages();
               }}
             >
-              {opening === "sync" ? (
-                <LoadingLabel>
-                  <span className="sr-only">Syncing…</span>
-                </LoadingLabel>
-              ) : (
-                <Icon name="refresh" size={20} />
-              )}
+              Ready
+            </button>
+            <button
+              aria-pressed={all}
+              onClick={() => {
+                setAll(true);
+                firstPages();
+              }}
+            >
+              All saved
             </button>
           </div>
-          <input
-            type="search"
-            aria-label="Find a show or episode"
-            placeholder="Find a show or episode"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </>
-      )}
-      {status === "loading" && page && (
-        <p role="status">
-          <LoadingLabel>Updating episodes…</LoadingLabel>
-        </p>
-      )}
+          <button
+            aria-label={updating ? "Syncing episodes" : "Sync now"}
+            aria-busy={updating}
+            title="Sync now"
+            className="icon-btn"
+            disabled={status === "legacy" || status === "loading" || !!opening}
+            onClick={async () => {
+              const current = ++version.current;
+              setOpening("sync");
+              try {
+                await sync();
+                if (current === version.current) setReload((n) => n + 1);
+              } catch {
+                if (current === version.current)
+                  setMessage("Couldn’t sync your episodes. Try again.");
+              } finally {
+                if (current === version.current) setOpening("");
+              }
+            }}
+          >
+            {updating ? (
+              <LoadingLabel>
+                <span className="sr-only">Syncing…</span>
+              </LoadingLabel>
+            ) : (
+              <Icon name="refresh" size={20} />
+            )}
+          </button>
+        </div>
+        <input
+          type="search"
+          aria-label={show ? "Find an episode" : "Find a show or episode"}
+          placeholder={show ? "Find an episode" : "Find a show or episode"}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </>
+      <h2 tabIndex={-1}>{show ? "Episodes" : "Shows"}</h2>
       {status === "legacy" ? (
-        <button
-          className="reading-primary"
-          disabled={!!opening}
-          onClick={async () => {
-            const current = ++version.current;
-            focusAfterLoad.current = "legacy";
-            setOpening("legacy");
-            setMessage("");
-            try {
-              await openLegacy();
-              if (current === version.current) setReload((n) => n + 1);
-            } catch {
-              if (current === version.current)
-                setMessage("Couldn’t open your saved episodes. Try again.");
-            } finally {
-              if (current === version.current) setOpening("");
-            }
-          }}
-        >
-          {opening === "legacy" ? (
-            <LoadingLabel>Opening saved episodes…</LoadingLabel>
-          ) : (
-            "Open saved episodes"
-          )}
-        </button>
+        <div className="review-legacy-download">
+          <p>This server downloads your saved reviews together.</p>
+          <button
+            className="reading-primary"
+            disabled={!!opening}
+            onClick={async () => {
+              const current = ++version.current;
+              focusAfterLoad.current = "legacy";
+              setOpening("legacy");
+              setMessage("");
+              try {
+                await openLegacy();
+                if (current === version.current) setReload((n) => n + 1);
+              } catch {
+                if (current === version.current)
+                  setMessage("Couldn’t download saved reviews. Try again.");
+              } finally {
+                if (current === version.current) setOpening("");
+              }
+            }}
+          >
+            {opening === "legacy" ? (
+              <LoadingLabel>Opening saved episodes…</LoadingLabel>
+            ) : (
+              "Download saved reviews"
+            )}
+          </button>
+        </div>
       ) : status === "error" ? (
         <button className="linklike" onClick={() => setReload((n) => n + 1)}>
           Retry episodes
         </button>
-      ) : status === "loading" && !page ? (
-        <p role="status">
+      ) : !page ? (
+        <p role="status" className="review-shelf-pending">
           <LoadingLabel>
             {preparing
               ? "Preparing your saved episodes…"
-              : "Loading your episodes…"}
+              : show
+                ? "Loading episodes…"
+                : "Loading shows…"}
           </LoadingLabel>
         </p>
-      ) : groups.size === 0 ? (
+      ) : !hasRows(page) ? (
         <p className="text-muted">
           {query
             ? "No matching episodes."
@@ -351,37 +399,55 @@ export default function ReviewEpisodeShelf({
               ? "No saved episodes yet."
               : "No episodes ready to review."}
         </p>
+      ) : !show ? (
+        <ul aria-label="Shows">
+          {shows.map((name) => (
+            <li key={name}>
+              <button
+                type="button"
+                data-show={name}
+                onClick={() => {
+                  showReturn.current = {
+                    name,
+                    top: shelf.current?.closest("main")?.scrollTop ?? 0,
+                  };
+                  setEpisodeCursors([]);
+                  focusAfterLoad.current = "page";
+                  selectShow(name);
+                }}
+              >
+                <strong>{name}</strong>
+                <span aria-hidden="true">›</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : (
-        [...groups].map(([show, episodes]) => (
-          <section key={show} aria-label={show}>
-            <h2 tabIndex={-1}>{show}</h2>
-            <ul>
-              {episodes.map((e) => (
-                <li key={e.key}>
-                  <button
-                    type="button"
-                    aria-label={
-                      `Review ${show}, ${rowTitle(e)}, ${readyCount(e)}` +
-                      (e.ready ? "" : ", " + episodeStatus(e))
-                    }
-                    disabled={!e.ready || !!opening || status === "loading"}
-                    onClick={(ev) => void open(e, ev.currentTarget)}
-                  >
-                    <span>
-                      <strong>{rowTitle(e)}</strong>
-                      <small>{episodeStatus(e)}</small>
-                    </span>
-                    {opening === e.show + "|" + e.key ? (
-                      <LoadingLabel>Opening…</LoadingLabel>
-                    ) : (
-                      e.ready > 0 && <span aria-hidden="true">›</span>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))
+        <ul aria-label={show}>
+          {page.episodes.map((e) => (
+            <li key={e.key}>
+              <button
+                type="button"
+                aria-label={
+                  `Review ${show}, ${rowTitle(e)}, ${readyCount(e)}` +
+                  (e.ready ? "" : ", " + episodeStatus(e))
+                }
+                disabled={!e.ready || !!opening || status === "loading"}
+                onClick={(ev) => void open(e, ev.currentTarget)}
+              >
+                <span>
+                  <strong>{rowTitle(e)}</strong>
+                  <small>{episodeStatus(e)}</small>
+                </span>
+                {opening === e.show + "|" + e.key ? (
+                  <LoadingLabel>Opening…</LoadingLabel>
+                ) : (
+                  e.ready > 0 && <span aria-hidden="true">›</span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       {all && status === "ready" && (
         <a
@@ -405,7 +471,10 @@ export default function ReviewEpisodeShelf({
       )}
       {!!message && <p role="alert">{message}</p>}
       {(after || page?.next) && (
-        <nav className="review-shelf-pages" aria-label="Episode pages">
+        <nav
+          className="review-shelf-pages"
+          aria-label={show ? "Episode pages" : "Show pages"}
+        >
           <button
             disabled={!after || status !== "ready"}
             onClick={() => {

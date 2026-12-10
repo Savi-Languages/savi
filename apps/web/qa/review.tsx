@@ -87,6 +87,7 @@ if (translationCase) {
     },
   ];
 }
+const legacyReview = new URLSearchParams(location.search).has("legacyReview");
 const largeShelf = new URLSearchParams(location.search).has("largeShelf");
 const flashcardLibrary = new URLSearchParams(location.search).has(
   "flashcardLibrary",
@@ -498,8 +499,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   }
   if (path === "/v2/watch-review/episodes") {
-    if (new URLSearchParams(location.search).has("legacyReview"))
-      return respond({}, 404);
+    if (legacyReview) return respond({}, 404);
     if (preparingPages > 0) {
       preparingPages--;
       return respond({ preparing: true, episodes: [], items: [], next: null });
@@ -511,6 +511,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
         {
           lang: params.get("lang") ?? "ja",
           all: params.get("all") === "true",
+          shows: params.get("shows") === "true",
           q: params.get("q") ?? "",
           show: params.get("show") ?? undefined,
           episode: params.get("episode") ?? undefined,

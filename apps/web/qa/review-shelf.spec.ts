@@ -16,24 +16,28 @@ test(
     await page.goto("/qa/?largeShelf");
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
     const rows = shelf.getByRole("button", { name: /^Review / });
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(0);
+    await expect(shelf.locator("button[data-show]")).toHaveCount(12);
+    const shows = shelf.locator("button[data-show]");
     const names = () =>
-      rows.evaluateAll((elements) =>
-        elements.map((el) => el.getAttribute("aria-label")!),
+      shows.evaluateAll((elements) =>
+        elements.map((el) => el.getAttribute("data-show")!),
       );
     const first = await names();
     await shelf.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(rows.first()).not.toHaveAccessibleName(first[0]);
+    await expect(shows.first()).not.toHaveAccessibleName(first[0]);
     expect((await names()).some((row) => first.includes(row))).toBe(false);
     await expect(shelf.getByRole("heading").first()).toBeFocused();
     await shelf.getByRole("button", { name: "Previous", exact: true }).click();
-    await expect(rows.first()).toHaveAccessibleName(first[0]);
+    await expect(shows.first()).toHaveAccessibleName(first[0]);
     const search = page.getByRole("searchbox", {
       name: "Find a show or episode",
     });
     await search.fill("missing");
     await expect(shelf.getByText("No matching episodes.")).toBeVisible();
     await search.fill("Antihero");
+    await expect(shows).toHaveCount(1);
+    await shows.click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toHaveAccessibleName(
       "Review Antihero, S01E02, 56 items ready",
@@ -76,8 +80,9 @@ test(
     await page.getByRole("button", { name: "Back to episodes" }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toBeFocused();
+    await shelf.page().getByRole("button", { name: "Back to shows" }).click();
     await search.fill("");
-    await expect(rows).toHaveCount(12);
+    await expect(shows).toHaveCount(12);
     if (info.project.use.isMobile) {
       await page.locator("main").evaluate((el) => {
         el.scrollTop = 400;
@@ -102,12 +107,12 @@ test(
     "and reuse one result across pages",
   async ({ page }) => {
     await page.goto("/qa/?largeShelf&legacyReview");
-    const load = page.getByRole("button", { name: "Open saved episodes" });
+    const load = page.getByRole("button", { name: "Download saved reviews" });
     await expect(load).toBeVisible();
-    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(page.getByRole("searchbox")).toBeVisible();
     await expect(
       page.getByRole("group", { name: "Episode list filter" }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     const count = () =>
       page.evaluate(
         () =>
@@ -119,9 +124,7 @@ test(
     await load.focus();
     await load.press("Enter");
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
-    await expect(shelf.getByRole("button", { name: /^Review / })).toHaveCount(
-      12,
-    );
+    await expect(shelf.locator("button[data-show]")).toHaveCount(12);
     await expect(shelf.getByRole("heading").first()).toBeFocused();
     await shelf.getByRole("button", { name: "Next", exact: true }).click();
     await shelf.getByRole("button", { name: "Previous", exact: true }).click();
@@ -134,20 +137,23 @@ test(
   async ({ page }) => {
     await page.goto("/qa/?largeShelf&legacyReview&holdSaved");
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
-    await shelf.getByRole("button", { name: "Open saved episodes" }).click();
+    await shelf.getByRole("button", { name: "Download saved reviews" }).click();
     const search = shelf.getByRole("searchbox");
     await search.fill("Antihero");
     // A debounced shelf request is now waiting for the old server's item list.
-    await expect(shelf.getByText("Loading your episodes…")).toBeVisible();
+    await expect(shelf.getByText("Loading shows…")).toBeVisible();
     await page.evaluate(() =>
       window.dispatchEvent(new Event("qa:release-saved")),
     );
-    const rows = shelf.getByRole("button", { name: /^Review / });
-    await expect(rows).toHaveCount(1);
+    const show = shelf.getByRole("button", { name: "Antihero", exact: true });
+    await expect(show).toBeVisible();
     await expect(search).toBeFocused();
-    await expect(rows).toHaveAccessibleName(
-      "Review Antihero, S01E02, 56 items ready",
-    );
+    await show.click();
+    await expect(
+      shelf.getByRole("button", {
+        name: "Review Antihero, S01E02, 56 items ready",
+      }),
+    ).toBeVisible();
     const calls = await page.evaluate(
       () => (window as Window & { reviewRequests: string[] }).reviewRequests,
     );
@@ -240,13 +246,33 @@ test("pauses episode preparation while the app is in the background", async ({
   expect(await count()).toBe(2);
   // A filter change cancels the hidden retry. Only the new query resumes.
   await page.getByRole("searchbox").fill("Antihero");
-  await expect(page.getByText("Loading your episodes…")).toBeVisible();
+  await expect(page.getByText("Loading shows…")).toBeVisible();
   expect(await count()).toBe(2);
   await foreground();
-  const rows = page.getByRole("button", { name: /^Review / });
-  await expect(rows).toHaveCount(1);
-  await expect(rows).toHaveAccessibleName(
-    "Review Antihero, S01E02, 56 items ready",
-  );
+  await expect(
+    page.getByRole("button", { name: "Antihero", exact: true }),
+  ).toBeVisible();
   expect(await count()).toBe(3);
+});
+
+test("opens an older collection directly from its labeled Review menu action", async ({
+  page,
+}) => {
+  await page.goto("/qa/?surface=menu&largeShelf&legacyReview");
+  const entry = page.getByRole("button", { name: /^Review by episode/ });
+  await expect(entry).toContainText("Download saved reviews");
+  const downloads = () =>
+    page.evaluate(
+      () =>
+        (window as Window & { reviewRequests: string[] }).reviewRequests.filter(
+          (path) => path === "/v2/watch-review",
+        ).length,
+    );
+  expect(await downloads()).toBe(0);
+  await entry.click();
+  await expect(page.locator("button[data-show]")).toHaveCount(12);
+  await expect(
+    page.getByRole("button", { name: "Download saved reviews" }),
+  ).toHaveCount(0);
+  expect(await downloads()).toBe(1);
 });

@@ -1,3 +1,5 @@
+import { ApiError } from "../lib/api";
+import { formatDuration } from "../lib/format";
 import LoadingLabel from "./LoadingLabel";
 import PageHeader from "./PageHeader";
 import {
@@ -64,7 +66,13 @@ function waitForReviewRetry(signal: AbortSignal, delay: number) {
   });
 }
 
-export default function WatchingReview({ onBack }: { onBack: () => void }) {
+export default function WatchingReview({
+  onBack,
+  downloadOnLegacy = false,
+}: {
+  onBack: () => void;
+  downloadOnLegacy?: boolean;
+}) {
   const lang = useAppLang();
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
@@ -73,6 +81,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const legacyItems = useRef<WatchReviewItem[] | null>(null);
   const legacyLoad = useRef<Promise<void> | null>(null);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
+  const [show, setShow] = useState<string>();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [discoverOnOpen, setDiscoverOnOpen] = useState(false);
   const [decisions, setDecisions] = useState<
@@ -108,21 +117,24 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   } | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
   useEffect(() => {
-    if (!session) return;
+    if (!session && !show) return;
     const back = (event: Event) => {
       if (event.defaultPrevented) return;
       event.preventDefault();
-      if (!busyRef.current) setSession(null);
+      if (!busyRef.current) {
+        if (session) setSession(null);
+        else setShow(undefined);
+      }
     };
     window.addEventListener("savi:native-back", back);
     return () => window.removeEventListener("savi:native-back", back);
-  }, [session]);
+  }, [session, show]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
-  const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">(
-    "idle",
-  );
+  const [audioState, setAudioState] = useState<
+    "idle" | "loading" | "playing" | "paused"
+  >("idle");
   const audioRevoke = useRef<(() => void) | undefined>(undefined);
   const pendingAction = useRef<{
     item: string;
@@ -155,18 +167,31 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         if (delay || document.visibilityState === "hidden")
           await waitForReviewRetry(signal, delay);
         if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-        const batch = await watchReviewRequest<ShelfPage>(
-          path,
-          "GET",
-          undefined,
-          signal,
-        );
+        let batch: ShelfPage;
+        try {
+          batch = await watchReviewRequest<ShelfPage>(
+            path,
+            "GET",
+            undefined,
+            signal,
+          );
+        } catch (error) {
+          if (
+            !downloadOnLegacy ||
+            signal.aborted ||
+            !(error instanceof ApiError) ||
+            ![404, 405].includes(error.status)
+          )
+            throw error;
+          await openLegacy();
+          return legacyShelfPage(legacyItems.current ?? [], query, Date.now());
+        }
         if (!batch.preparing) return batch;
         if (!delay) onPreparing?.();
         delay = Math.min(2000, delay ? delay * 2 : 350);
       }
     },
-    [],
+    [downloadOnLegacy],
   );
   function openLegacy() {
     if (legacyLoad.current) return legacyLoad.current;
@@ -179,8 +204,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         if (signal.aborted) return;
         legacyItems.current = loaded.items;
         setDecisions(loaded.aiDecisions ?? []);
-        // A search or filter may have changed during the first download.
-        refreshShelf((n) => n + 1);
       })
       .finally(() => {
         legacyLoad.current = null;
@@ -364,7 +387,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setTranslation(null);
     setAudioMessage("");
     setAudioState("idle");
-    player.current?.pause();
+    disposePlaybackAudio(player.current);
+    player.current = null;
+    audioRevoke.current?.();
+    audioRevoke.current = undefined;
     if (item && session !== null) {
       const list = practicePanel.current?.closest("main");
       if (list) list.scrollTop = 0;
@@ -401,9 +427,27 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [item, session, audioState]);
   async function play(restart = false) {
-    if (!item || (audioState === "loading" && !restart)) return;
+    if (
+      !item ||
+      !hasReviewTiming(item) ||
+      (audioState === "loading" && !restart)
+    )
+      return;
     if (audioState === "playing" && !restart) {
       player.current?.pause();
+      return;
+    }
+    if (!restart && audioState === "paused" && player.current) {
+      const generation = playGeneration.current;
+      setAudioState("loading");
+      try {
+        await player.current.play();
+      } catch {
+        if (alive.current && generation === playGeneration.current) {
+          setAudioState("idle");
+          setAudioMessage("Audio could not play. Try again.");
+        }
+      }
       return;
     }
     const generation = ++playGeneration.current;
@@ -438,7 +482,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         if (active()) setAudioState("playing");
       });
       audio.addEventListener("pause", () => {
-        if (active()) setAudioState("idle");
+        if (active())
+          setAudioState(
+            audio.currentTime >= clip.endMs / 1000 || audio.ended
+              ? "idle"
+              : "paused",
+          );
       });
       audio.addEventListener("ended", () => {
         if (active()) setAudioState("idle");
@@ -447,12 +496,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         "loadedmetadata",
         () => {
           if (!alive.current || generation !== playGeneration.current) return;
-          const mm = Math.floor(clip.startMs / 60000);
-          const ss = String(Math.floor(clip.startMs / 1000) % 60).padStart(
-            2,
-            "0",
-          );
-          setAudioMessage(`Episode line at ${mm}:${ss}.`);
           audio.currentTime = clip.startMs / 1000;
           void audio.play().catch(() => {
             if (!active()) return;
@@ -603,14 +646,22 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       }
     >
       <PageHeader
-        title={session ? session.title : "Review by episode"}
+        title={session?.title ?? show ?? "Review by episode"}
         subtitle={
           session && !session.title.startsWith(session.show + " ")
             ? session.show
             : undefined
         }
-        backLabel={session ? "Back to episodes" : "Back to Review"}
-        onBack={() => (session ? setSession(null) : onBack())}
+        backLabel={
+          session
+            ? "Back to episodes"
+            : show
+              ? "Back to shows"
+              : "Back to Review"
+        }
+        onBack={() =>
+          session ? setSession(null) : show ? setShow(undefined) : onBack()
+        }
         backDisabled={busy}
       />
 
@@ -632,6 +683,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       <ReviewEpisodeShelf
         lang={lang}
         active={!session}
+        show={show}
+        selectShow={setShow}
         revision={revision}
         fetchPage={fetchPage}
         openLegacy={openLegacy}
@@ -648,21 +701,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             "bg-surface shadow-sm"
           }
         >
-          <div
-            className={
-              "flex flex-wrap items-center justify-between gap-3 border-b " +
-              "border-border bg-surface-2 px-5 py-4"
-            }
-          >
-            <span className="text-sm font-semibold">Episode session</span>
-            <span role="status" className="text-sm text-muted">
-              {session.setNumber > 1 && item && `Set ${session.setNumber} · `}
-              {item
-                ? `Item ${session.ids.length - remaining.length + 1} of ` +
-                  `${session.ids.length}`
-                : "Session finished"}
-            </span>
-          </div>
+          {item && (
+            <p
+              role="status"
+              className="border-b border-border px-5 py-3 text-sm text-muted"
+            >
+              {session.setNumber > 1 && `Set ${session.setNumber} · `}
+              {`Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}`}
+            </p>
+          )}
           <div
             role="progressbar"
             aria-label="Episode progress"
@@ -681,11 +728,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               }}
             />
           </div>
-          {loading ? (
-            <div className="p-8 text-center text-muted">
-              <LoadingLabel>Loading your next moment…</LoadingLabel>
-            </div>
-          ) : item ? (
+          {item ? (
             <article
               key={item.id}
               ref={reviewCard}
@@ -750,7 +793,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
 
               {hasReviewTiming(item) && (
-                <div className="flex flex-wrap gap-2">
+                <div className="grid gap-2">
+                  <p className="text-sm text-muted tabular-nums">
+                    Episode line at{" "}
+                    {formatDuration(Math.floor(item.lineStartMs / 1000) * 1000)}
+                  </p>
                   <button
                     className={`${primaryButton} w-full sm:w-fit`}
                     disabled={audioState === "loading"}
@@ -765,7 +812,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     ) : (
                       <>
                         <Icon name="play" size={14} className="mr-1.5" />
-                        Play episode audio
+                        {audioState === "paused"
+                          ? "Resume audio"
+                          : "Play episode audio"}
                       </>
                     )}
                     <kbd
@@ -779,20 +828,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                       S
                     </kbd>
                   </button>
-                  <button
-                    className={secondaryButton}
-                    onClick={() => void play(true)}
-                    aria-label="Replay from start"
-                  >
-                    Replay from start
-                  </button>
                 </div>
-              )}
-              {!hasReviewTiming(item) && (
-                <p className="text-sm text-muted">
-                  Untimed text · exact line replay is unavailable. Open the
-                  source to listen.
-                </p>
               )}
               {reviewSourceLink(item) && (
                 <a
@@ -893,30 +929,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         }
                       >
                         I remembered it
-                        <span
-                          className={
-                            "mt-1 block text-xs font-normal opacity-80"
-                          }
-                        >
-                          Savi chooses the next interval
-                        </span>
                       </button>
                     </div>
-                  )}
-                  {item.reason && (
-                    <details className="text-sm">
-                      <summary
-                        className={
-                          "cursor-pointer font-medium text-muted " +
-                          "hover:text-text"
-                        }
-                      >
-                        Why Savi picked this
-                      </summary>
-                      <p className="mt-3 leading-relaxed text-muted">
-                        {item.reason}
-                      </p>
-                    </details>
                   )}
                 </div>
               )}
@@ -941,74 +955,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   onAdded={addSelectedTargets}
                 />
               )}
-              <CardDisplayOptions
-                value={cardDisplay}
-                onChange={(value) => {
-                  setCardDisplay(value);
-                  saveCardDisplay(value);
-                }}
-              />
+
               {revealed && (
                 <ReviewCardDetails item={item} display={cardDisplay} />
               )}
-              <details className="border-t border-border pt-5">
-                <summary
-                  className={
-                    "cursor-pointer text-sm font-medium text-muted " +
-                    "hover:text-text"
-                  }
-                >
-                  More options
-                </summary>
-                <div className="mt-4 flex flex-col gap-4">
-                  <div className="flex flex-wrap gap-2">
-                    {item.state !== "bookmark" && (
-                      <button
-                        className={secondaryButton}
-                        disabled={busy}
-                        onClick={() => void rate("bookmark")}
-                      >
-                        Save as bookmark
-                      </button>
-                    )}
-                    <button
-                      className={secondaryButton}
-                      disabled={busy}
-                      onClick={() => void rate("listening")}
-                    >
-                      I knew it, but missed the sound
-                    </button>
-                    <button
-                      className={secondaryButton}
-                      disabled={busy}
-                      onClick={() => void rate("interesting")}
-                    >
-                      Interesting, not for study
-                    </button>
-                    <button
-                      className={secondaryButton}
-                      disabled={busy}
-                      onClick={() => void rate("too_hard")}
-                    >
-                      Too hard for now
-                    </button>
-                    <button
-                      className={secondaryButton}
-                      disabled={busy}
-                      onClick={() =>
-                        void rate(item.dismissed ? "restore" : "dismiss")
-                      }
-                    >
-                      {item.dismissed ? "Restore item" : "Archive item"}
-                    </button>
-                  </div>
-                  {item.feedback && (
-                    <p className="text-sm text-muted">
-                      Your last choice: {item.feedback.replace(/_/g, " ")}
-                    </p>
-                  )}
-                </div>
-              </details>
             </article>
           ) : (
             <div className="flex flex-col items-center gap-3 p-10 text-center">
@@ -1100,7 +1050,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <div>
             <h2 className="font-semibold">Review preferences</h2>
             <p className="mt-1 text-sm text-muted">
-              Daily limit, AI selection, and learning evidence
+              Card display and study settings
             </p>
           </div>
           <span aria-hidden="true" className="text-muted">
@@ -1108,6 +1058,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           </span>
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-5">
+          <CardDisplayOptions
+            value={cardDisplay}
+            onChange={(value) => {
+              setCardDisplay(value);
+              saveCardDisplay(value);
+            }}
+          />
           {lang === "ja" && (preferencesOpen || discoverOnOpen) && (
             <EpisodeDiscoveryPanel
               expanded={preferencesOpen && !session}
@@ -1115,13 +1072,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               items={items}
               onAdded={() => {
                 if (legacyItems.current)
-                  void openLegacy().catch(() => {
-                    if (alive.current)
-                      setError(
-                        "Your words were saved. Refresh saved " +
-                          "episodes to see them.",
-                      );
-                  });
+                  void openLegacy()
+                    .then(() => refreshShelf((n) => n + 1))
+                    .catch(() => {
+                      if (alive.current)
+                        setError(
+                          "Your words were saved. Refresh saved " +
+                            "episodes to see them.",
+                        );
+                    });
                 else refreshShelf((n) => n + 1);
               }}
             />

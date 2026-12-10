@@ -1,10 +1,20 @@
 export interface ReviewSource {
   episodeId: string;
   lineStartMs: number;
+  lineEndMs?: number;
   textTiming?: string;
 }
-export const hasReviewTiming = (item: { textTiming?: string }) =>
-  item.textTiming !== "untimed";
+export const hasReviewTiming = (item: {
+  textTiming?: string;
+  lineStartMs?: number;
+  lineEndMs?: number;
+}) =>
+  item.textTiming !== "untimed" &&
+  (item.lineEndMs === undefined ||
+    (Number.isFinite(item.lineEndMs) &&
+      item.lineStartMs !== undefined &&
+      item.lineStartMs >= 0 &&
+      item.lineEndMs > item.lineStartMs));
 /**
  * Construct trusted links from canonical IDs, never from arbitrary saved HTML.
  */

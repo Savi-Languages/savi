@@ -224,3 +224,17 @@ it(
     await expect(fetch(analysis())).rejects.toThrow("offline");
   },
 );
+
+it("keeps downloaded reviews available offline after checking server support", async () => {
+  const send = vi.fn<typeof fetch>();
+  const read = cachedNativeFetch(send);
+  const url = "https://savi.example/v2/watch-review/episodes?lang=ja";
+  const headers = { authorization: "Bearer dev:show-browser" };
+  send.mockResolvedValueOnce(Response.json({ shows: ["A"] }));
+  await read(url, { headers });
+  send.mockResolvedValueOnce(new Response(null));
+  await read(url, { method: "HEAD", headers });
+  send.mockRejectedValueOnce(Error("offline"));
+  const offline = await read(url, { headers });
+  expect(await offline.json()).toEqual({ shows: ["A"] });
+});

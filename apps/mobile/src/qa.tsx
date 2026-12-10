@@ -403,6 +403,28 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
+  if (path === "/v2/watch-review/episodes") {
+    const params = new URL(String(input), location.origin).searchParams;
+    const { legacyShelfPage } =
+      await import("../../../packages/ui/src/lib/reviewEpisodeShelf");
+    return respond(
+      legacyShelfPage(
+        items,
+        {
+          lang: params.get("lang") ?? "ja",
+          all: params.get("all") === "true",
+          shows: params.get("shows") === "true",
+          q: params.get("q") ?? "",
+          show: params.get("show") ?? undefined,
+          episode: params.get("episode") ?? undefined,
+          after: params.get("after") ?? undefined,
+          limit: Number(params.get("limit") ?? 12),
+          ids: JSON.parse(params.get("ids") ?? "null") ?? undefined,
+        },
+        Date.now(),
+      ),
+    );
+  }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });

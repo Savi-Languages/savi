@@ -11,6 +11,7 @@ export interface ShelfEpisode {
 }
 export interface ShelfPage {
   preparing?: boolean;
+  shows?: string[];
   episodes: ShelfEpisode[];
   items: WatchReviewItem[];
   next: string | null;
@@ -18,6 +19,7 @@ export interface ShelfPage {
 export interface ShelfQuery {
   lang: string;
   all: boolean;
+  shows?: boolean;
   q?: string;
   show?: string;
   episode?: string;
@@ -238,6 +240,28 @@ export function legacyShelfPage(
     return page;
   }
   const search = librarySearchKey(query.q ?? "");
+  if (query.shows) {
+    const names: string[] = [];
+    const after: string | undefined = query.after
+      ? JSON.parse(query.after)
+      : undefined;
+    const cursor = after === undefined ? null : [sortKey(after), after];
+    for (const group of index.groups) {
+      if (
+        names.at(-1) === group.show ||
+        !group.search.includes(search) ||
+        (cursor && compare(group.order.slice(0, 2), cursor) <= 0) ||
+        (!query.all && !readyCount(group.times, now))
+      )
+        continue;
+      if (names.length === limit) {
+        page.next = JSON.stringify(names.at(-1));
+        break;
+      }
+      names.push(group.show);
+    }
+    return { ...page, shows: names };
+  }
   const after = query.after ? order(JSON.parse(query.after)) : null;
   for (const group of index.groups) {
     if (

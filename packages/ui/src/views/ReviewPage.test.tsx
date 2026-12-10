@@ -22,8 +22,6 @@ it(
     expect(options.map((b) => b.textContent)).toEqual([
       expect.stringContaining("Review by episode"),
       expect.stringContaining("Flashcards"),
-      expect.stringContaining("Immersion practice"),
-      expect.stringContaining("Situation practice"),
     ]);
 
     // One layout, one border, one hover treatment — the #56 cards had drifted

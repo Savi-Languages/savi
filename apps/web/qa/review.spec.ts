@@ -79,6 +79,10 @@ test(
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/qa/");
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
+    );
     await expect(
       page.getByRole("button", { name: /Review Antihero/ }),
     ).toBeVisible();
@@ -87,6 +91,12 @@ test(
     await page.getByLabel("New hover items per day").selectOption("10");
     await expect(page.getByLabel("New hover items per day")).toHaveValue("10");
     await checkLayout(page, info, "preferences");
+    await activate(page.getByText("Card display", { exact: true }), info);
+    await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
+    await page.getByLabel("Example sentences", { exact: true }).check();
+    await page.getByLabel("Meaning and usage", { exact: true }).check();
+    await checkLayout(page, info, "display-options");
+
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await expect(
       page.getByRole("button", { name: "I already know this" }),
@@ -144,11 +154,6 @@ test(
       info,
     );
     await expect(page.getByText(/Saved to this episode/)).toBeVisible();
-    await activate(page.getByText("Card display", { exact: true }), info);
-    await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
-    await page.getByLabel("Example sentences", { exact: true }).check();
-    await page.getByLabel("Meaning and usage", { exact: true }).check();
-    await checkLayout(page, info, "display-options");
     await page
       .getByRole("heading", { name: "Screenshot", exact: true })
       .scrollIntoViewIfNeeded();
@@ -207,6 +212,8 @@ test(
       page.getByRole("button", { name: "Choose another episode" }),
       info,
     );
+    await activate(page.getByRole("button", { name: "Back to shows" }), info);
+    await activate(page.getByRole("button", { name: /^A show with/ }), info);
     await activate(
       page.getByRole("button", { name: /Review A show with/ }),
       info,
@@ -220,6 +227,10 @@ test(
   "long titles and revealed Japanese " + "remain usable with larger text",
   async ({ page }, info) => {
     await page.goto("/qa/");
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
+    );
     await page.addStyleTag({ content: "html { font-size: 20px; }" });
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await activate(
@@ -296,6 +307,10 @@ test("AI generation and regeneration show a visible loading indicator", async ({
 }, info) => {
   await page.clock.install();
   await page.goto("/qa/?ai=slow");
+  await activate(
+    page.getByRole("button", { name: "Antihero", exact: true }),
+    info,
+  );
   await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
   await activate(
     page.getByRole("button", { name: "Show answer", exact: true }),
@@ -362,6 +377,10 @@ test(
   async ({ page }, info) => {
     await page.clock.install();
     await page.goto("/qa/");
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
+    );
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await activate(
       page.getByRole("button", { name: "Show answer", exact: true }),
@@ -465,12 +484,7 @@ test("the review menu renders every option in one card style", async ({
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/qa/?surface=menu");
   const options = page.getByRole("list").getByRole("button");
-  await expect(options).toHaveText([
-    /Review by episode/,
-    /Flashcards/,
-    /Immersion practice/,
-    /Situation practice/,
-  ]);
+  await expect(options).toHaveText([/Review by episode/, /Flashcards/]);
   // One class list across the three cards, an inline SVG icon in each, and no
   // emoji — emoji render with a different font on each webview we ship on.
   expect(
@@ -559,8 +573,9 @@ test("the player draws its controls as icons, not glyphs", async ({
   // This fixture has one line starting at zero. Neither skip can move
   // anywhere until playback has advanced enough to restart that line.
   await expect(page.getByRole("button", { name: "Next line" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Previous line" }))
-    .toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Previous line" }),
+  ).toBeDisabled();
 });
 
 /** A microphone that always works and always records enough to send. */
@@ -647,6 +662,7 @@ test(
     "translation",
   async ({ page }) => {
     await page.goto("/qa/?reviewTranslation=hold");
+    await page.getByRole("button", { name: "Antihero", exact: true }).click();
     await page.getByRole("button", { name: /Review Antihero/ }).click();
     await page.getByRole("button", { name: "Show answer" }).click();
     await expect(page.getByText("Translating…", { exact: true })).toBeVisible();
@@ -693,6 +709,7 @@ test("lets the learner retry a failed word gloss in episode review", async ({
   page,
 }) => {
   await page.goto("/qa/?reviewTranslation=retry");
+  await page.getByRole("button", { name: "Antihero", exact: true }).click();
   await page.getByRole("button", { name: /Review Antihero/ }).click();
   await page.getByRole("button", { name: "Show answer" }).click();
   const retry = page.getByRole("button", { name: "Retry translation" });

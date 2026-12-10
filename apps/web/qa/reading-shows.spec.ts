@@ -25,11 +25,13 @@ test("show and episode lists keep independent scroll positions", async ({
   await expect(page.getByRole("heading", { name: /S01E20/ })).toBeVisible();
   await page.getByRole("button", { name: "Back to episodes" }).click();
   await expect(episode).toBeInViewport();
-  await expect.poll(async () => Math.abs(await scroll() - episodeTop))
+  await expect
+    .poll(async () => Math.abs((await scroll()) - episodeTop))
     .toBeLessThan(3);
   await page.getByRole("button", { name: "← Your shows" }).click();
   await expect(show).toBeInViewport();
-  await expect.poll(async () => Math.abs(await scroll() - shelfTop))
+  await expect
+    .poll(async () => Math.abs((await scroll()) - shelfTop))
     .toBeLessThan(3);
 });
 
@@ -90,7 +92,8 @@ test("cold links keep the show and a book's parent", async ({ page }) => {
     const url = new URL("/qa/reading.html?shows", page.url()).href;
     const response = await route.fetch({ url });
     const html = (await response.text()).replace(
-      "<head>", '<head><base href="/qa/">',
+      "<head>",
+      '<head><base href="/qa/">',
     );
     await route.fulfill({ response, body: html });
   });
@@ -102,8 +105,9 @@ test("cold links keep the show and a book's parent", async ({ page }) => {
   await expect(show).toBeVisible();
   await expect(page.locator(".reading-episode-row")).toHaveCount(3);
   await page.goto("/reading/shows/" + "0".repeat(16) + "?shows");
-  await expect(page.getByText("This show has no saved episodes."))
-    .toBeVisible();
+  await expect(
+    page.getByText("This show has no saved episodes."),
+  ).toBeVisible();
   await page.getByRole("button", { name: "← Your shows" }).click();
   await expect(page.getByRole("button", { name: /QA Show/ })).toBeVisible();
 });
@@ -130,13 +134,18 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.getByRole("button", { name: "← Your shows", exact: true }).click();
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
   const resume = page.getByRole("region", { name: "Continue reading" });
+  const group = resume.getByRole("button", { name: "QA Show", exact: true });
+  await expect(group).toHaveAttribute("aria-expanded", "false");
   await expect(
-    resume.getByRole("button", { name: "QA Show S01E01" }),
-  ).toBeVisible();
+    resume.getByRole("button", { name: "S01E01", exact: true }),
+  ).toHaveCount(0);
+  await group.click();
+  await expect(resume.getByRole("button", { name: "S01E01" })).toBeVisible();
   await expect(resume).not.toContainText("第25節");
   await page.getByRole("button", { name: "Book details" }).click();
   await expect(resume).toContainText("第25節");
   await page.goto("/qa/reading.html?shows");
+  await group.click();
   await resume.getByRole("button", { name: /S01E01/ }).click();
   await expect(
     page.getByRole("button", { name: "Open passage 25", exact: true }),
@@ -178,6 +187,10 @@ test(
     await page.goto("/qa/reading.html?shows&oldReadingServer");
     await page
       .getByRole("region", { name: "Continue reading" })
+      .getByRole("button", { name: "QA Show", exact: true })
+      .click();
+    await page
+      .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
@@ -207,6 +220,10 @@ test(
     await page.goto("/qa/reading.html?shows&libraryOffline");
     await page
       .getByRole("region", { name: "Continue reading" })
+      .getByRole("button", { name: "QA Show", exact: true })
+      .click();
+    await page
+      .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
@@ -229,12 +246,17 @@ test("resume previews include a show opened in another language", async ({
   await page.getByRole("button", { name: "← Reading", exact: true }).click();
   const search = page.getByLabel("Search reading library");
   await search.fill("　Ｓ０１Ｅ０１　");
+  await page
+    .getByRole("region", { name: "Continue reading" })
+    .getByRole("button", { name: "QA Show", exact: true })
+    .click();
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
   ).toContainText("S01E01");
   await search.fill("　Ｓａｖｉ　");
-  await expect(page.getByRole("button", { name: /雨上がりの散歩/ }))
-    .toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /雨上がりの散歩/ }),
+  ).toBeVisible();
 });
 
 test(
@@ -274,6 +296,10 @@ test(
         true,
       );
     });
+    await page
+      .getByRole("region", { name: "Continue reading" })
+      .getByRole("button", { name: "QA Show", exact: true })
+      .click();
     await page
       .getByRole("region", { name: "Continue reading" })
       .getByRole("button", { name: /S01E01/ })

@@ -2079,3 +2079,32 @@ button.reading-primary,
 .reader-phrase-words li + li {
   margin-top: 0.35rem;
 }
+
+.reading-show-group {
+  align-self: start;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 0.85rem;
+}
+.reading-show-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  text-align: start;
+}
+.reading-show-toggle strong {
+  overflow-wrap: anywhere;
+}
+.reading-show-toggle span {
+  color: var(--color-accent);
+}
+.reading-show-group .reading-book {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+}

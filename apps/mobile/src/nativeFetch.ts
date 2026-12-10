@@ -15,7 +15,10 @@ const digest = async (value: string) =>
 export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
   return async (input, init) => {
     const req = new Request(input, init);
-    if (req.method === "GET" && req.cache === "no-store")
+    if (
+      req.method === "HEAD" ||
+      (req.method === "GET" && req.cache === "no-store")
+    )
       return transport(input, init);
     let owner: string | null = null;
     try {

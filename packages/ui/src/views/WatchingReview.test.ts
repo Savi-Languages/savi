@@ -50,6 +50,7 @@ vi.mock("../lib/watchReview", async (original) => ({
       {
         lang: q.get("lang")!,
         all: q.get("all") === "true",
+        shows: q.get("shows") === "true",
         q: q.get("q") ?? "",
         show: q.get("show") ?? undefined,
         episode: q.get("episode") ?? undefined,
@@ -127,7 +128,15 @@ function setup(items = [first, second, other]) {
   );
   render(createElement(WatchingReview, { onBack: () => {} }));
 }
+async function openShow() {
+  if (!screen.queryByRole("button", { name: "Back to shows" })) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Trillion Game" }),
+    );
+  }
+}
 async function enter() {
+  await openShow();
   fireEvent.click(
     await screen.findByRole("button", {
       name: /Review Trillion Game.*Episode 10/,
@@ -167,6 +176,10 @@ it(
     "practice card",
   async () => {
     setup();
+    expect(
+      screen.queryByRole("button", { name: /^Review Trillion Game/ }),
+    ).toBeNull();
+    await openShow();
     const rows = await screen.findAllByRole("button", {
       name: /Review Trillion Game/,
     });
@@ -268,7 +281,7 @@ it(
 );
 it("searches saved episodes separately from recordings", async () => {
   setup([{ ...first, dismissed: true }, other]);
-  await screen.findByRole("button", { name: /Review Trillion Game/ });
+  await openShow();
   fireEvent.click(screen.getByRole("button", { name: "All saved" }));
   expect(
     await screen.findByRole("link", { name: "Browse recordings" }),
@@ -471,7 +484,7 @@ it(
     expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
   },
 );
-it("touch replay restarts current card audio without grading", async () => {
+it("keeps the source timestamp through play, pause, resume and end", async () => {
   const audios: Array<{ currentTime: number; pause: () => void }> = [];
   class FakeAudio extends EventTarget {
     currentTime = 0;
@@ -496,16 +509,31 @@ it("touch replay restarts current card audio without grading", async () => {
     startMs: 4000,
     endMs: 6000,
   });
-  setup([first]);
+  setup([{ ...first, lineStartMs: 247000, lineEndMs: 249000 }]);
   await enter();
-  fireEvent.keyDown(window, { key: "s" });
+  const stamp = screen.getByText("Episode line at 4:07");
+  fireEvent.click(screen.getByRole("button", { name: /Play episode audio/ }));
+  expect(stamp.isConnected).toBe(true);
   await waitFor(() => expect(audios).toHaveLength(1));
   expect(audios[0].currentTime).toBe(4);
   audios[0].currentTime = 5;
-  await screen.findByRole("button", { name: "Replay from start" });
-  fireEvent.click(screen.getByRole("button", { name: "Replay from start" }));
-  await waitFor(() => expect(audios).toHaveLength(2));
-  expect(audios[1].currentTime).toBe(4);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause audio" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Resume audio/ }));
+  await screen.findByRole("button", { name: "Pause audio" });
+  expect(stamp.isConnected).toBe(true);
+  expect(audios).toHaveLength(1);
+  expect(audios[0].currentTime).toBe(5);
+  await act(async () => {
+    audios[0].currentTime = 6;
+    (audios[0] as unknown as EventTarget).dispatchEvent(
+      new Event("timeupdate"),
+    );
+  });
+  await screen.findByRole("button", { name: /Play episode audio/ });
+  expect(stamp.isConnected).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: "Replay from start" }),
+  ).toBeNull();
   expect(screen.getByText("Item 1 of 1")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
 });
@@ -573,6 +601,7 @@ it(
     );
     await screen.findByText("No episodes ready to review.");
     fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+    await openShow();
     await waitFor(() =>
       expect(
         (
@@ -640,3 +669,15 @@ it(
     expect((gradedRow as HTMLButtonElement).disabled).toBe(true);
   },
 );
+
+it("hides playback on an older untimed bookmark while keeping the question usable", async () => {
+  setup([{ ...first, lineStartMs: 0, lineEndMs: 0 }]);
+  await enter();
+  expect(
+    screen.queryByRole("button", { name: /Play episode audio/ }),
+  ).toBeNull();
+  expect(screen.queryByText(/^Episode line at/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "s" });
+  expect(mocks.reviewAudio).not.toHaveBeenCalled();
+});
