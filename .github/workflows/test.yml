@@ -85,6 +85,9 @@ jobs:
     name: rust (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Leave room for the cloud test binaries on hosted runners.
+      CARGO_PROFILE_TEST_DEBUG: "0"
     services:
       postgres-egress:
         image: postgres:17
