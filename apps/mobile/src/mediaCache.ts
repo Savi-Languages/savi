@@ -354,12 +354,20 @@ function recordingOrder(
 }
 export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
   return {
-    list(): Promise<DriveEpisode[]> {
+    list(
+      matches?: (episode: DriveEpisode) => boolean,
+    ): Promise<DriveEpisode[]> {
       return serial(async (owner, check) => {
-        const entries = await readSaved(owner),
+        const entries = matches
+            ? await savedCandidates(owner)
+            : await readSaved(owner),
           result: DriveEpisode[] = [];
         for (const entry of entries) {
-          if (await available(entry, owner)) result.push(entry.episode);
+          if (
+            (!matches || matches(entry.episode)) &&
+            (await available(entry, owner))
+          )
+            result.push(entry.episode);
           check();
         }
         check();

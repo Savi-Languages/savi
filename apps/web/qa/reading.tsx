@@ -16,7 +16,8 @@ import {
   readingSummary,
   type ReadingRecord,
 } from "../../../packages/ui/src/lib/reading";
-import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
+import SaviApp from "@ui/App";
+import { navigate } from "@ui/lib/navigation";
 import ReadingPage, { useReadingLibraryState } from "@ui/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import PlayerView from "@ui/views/PlayerView";
@@ -27,10 +28,11 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 const fixtureOptions = new URLSearchParams(location.search);
 if (fixtureOptions.has("httpAudio")) {
   // Let Vite resolve the same clip in development and release QA builds.
-  const audioUrl = new URL(
-    "../../mobile/public/qa-speech-ja.m4a",
-    import.meta.url,
-  ).href;
+  // The speech clip ends before the second passage starts at four seconds.
+  const audioUrl =
+    fixtureOptions.get("httpAudio") === "long"
+      ? new URL("../../mobile/public/qa-audio.m4a", import.meta.url).href
+      : new URL("../../mobile/public/qa-speech-ja.m4a", import.meta.url).href;
   const original = URL.createObjectURL.bind(URL);
   URL.createObjectURL = (blob) =>
     blob instanceof Blob && blob.type.startsWith("audio/")
@@ -319,6 +321,37 @@ export const sampleFetch: typeof fetch = async (input, init) => {
         ),
       });
     return respond({}, 404);
+  }
+  if (path === "/v2/library/recent-episodes") {
+    if (fixtureOptions.has("pagedShows")) {
+      const page = Number(url.searchParams.get("after") ?? 0);
+      const data = document.body.dataset;
+      data.showPages = (data.showPages ?? "") + page;
+      if (fixtureOptions.has("failPage") && data.showPages === "012") {
+        return respond({}, 503);
+      }
+      // One long season, a mixed page, then two pages of four shows each.
+      const perShow = [24, 2, 6, 6, 3][page];
+      const first = [1, 2, 14, 18, 22][page];
+      const episodes = Array.from({ length: 24 }, (_, i) => {
+        const show = "Series " + (first + Math.floor(i / perShow));
+        const title = "S01E" + String(i + 1).padStart(2, "0");
+        return {
+          ...showEpisodes[0],
+          id: show + "/" + title,
+          show,
+          title,
+          showId: show,
+          captureId: "capture-" + page + "-" + i,
+          createdAtMs: 1000 - (page * 24 + i),
+        };
+      });
+      return respond({ episodes, next: page < 4 ? String(page + 1) : null });
+    }
+    return respond({
+      episodes: showFixture && showLanguage === "ja" ? showEpisodes : [],
+      next: null,
+    });
   }
   if (path === "/v2/episodes") {
     if (fixtureOptions.has("libraryOffline")) throw Error("Library offline");
@@ -613,7 +646,7 @@ export const sampleFetch: typeof fetch = async (input, init) => {
                 fixtureOptions.has("clippedDictionaryHit")
               ? "It softens the question to “I wonder”."
               : input.selected === "木の葉"
-                ? "tree leaves"
+                ? "tree leaves\r\n\r\n \r\n\r\n"
                 : input.selected
           : body.label === "reader-fragment"
             ? "This span crosses a word boundary."
@@ -671,6 +704,9 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       );
     }
     const translations: Record<string, string> = {
+      "木の葉に、小さな水の玉が光っていた。私はゆっくり歩いて、朝の空気を吸い込んだ。1":
+        "Tiny drops of water glistened on the leaves. " +
+        "I walked slowly, breathing in the morning air.",
       "雨が止んだ。": "The rain stopped.",
       "雨が止んだ。雨。": "The rain stopped, then rain again.",
       "雨あめが止んだ。雨。": "The rain stopped, then rain again.",
@@ -720,7 +756,6 @@ daemonApi.setBaseUrl(
 daemonApi.setFetchFn(sampleFetch);
 function App() {
   const route = useRoute();
-  const showSearch = useState("");
   const [scrollPositions] = useState(() => new Map<string, number>());
   const [choosingCapture, setChoosingCapture] = useState(false);
   const readingLibrary = useReadingLibraryState(route.page === "reading");
@@ -744,6 +779,7 @@ function App() {
       />
     );
   }
+  if (showFixture || fixtureOptions.has("library")) return <SaviApp />;
   return route.page === "reading" && route.bookId ? (
     <ReaderView
       id={route.bookId}
@@ -755,15 +791,8 @@ function App() {
       route={route.page === "reading" ? route : { page: "reading" }}
       scrollPositions={scrollPositions}
     >
-      {route.page === "reading" && route.shows ? (
-        <ReadingShowsPage
-          showKey={route.showKey}
-          pendingShow={route.pendingShow}
-          search={showSearch}
-        />
-      ) : (
-        <ReadingPage {...readingLibrary} />
-      )}
+      {/* Standalone harness exercises imports even while hidden in SaviApp. */}
+      <ReadingPage {...readingLibrary} allowBookImport />
     </AppShell>
   );
 }
@@ -773,6 +802,10 @@ if (showFixture || wordDialog) {
     : URL.createObjectURL(sampleAudio(12));
   daemonApi.audioUrl = () => audio;
   if (capturePreview) daemonApi.takeAudioUrl = () => audio;
+}
+if (showFixture && location.pathname.startsWith("/qa/") &&
+    !fixtureOptions.has("library")) {
+  navigate({ page: "reading" }, { replace: true });
 }
 const repository = new ReadingRepository();
 void repository

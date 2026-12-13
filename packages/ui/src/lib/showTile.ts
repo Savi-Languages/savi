@@ -26,6 +26,7 @@ export interface GeneratedTile {
   background: string;
   /** One or two letters drawn over it. */
   initials: string;
+  scene: number;
 }
 
 /**
@@ -48,6 +49,7 @@ export function generatedTile(showKey: string, label: string): GeneratedTile {
       `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), ` +
       `hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
     initials: initialsOf(label),
+    scene: (h ^ (h >>> 16)) & 3,
   };
 }
 

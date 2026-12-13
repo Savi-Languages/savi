@@ -635,7 +635,10 @@ function WordDetails({
           .catch(() => undefined);
         if (local?.entries.length) return local;
         if (repository && readingAccountScope() !== repository.scope) return;
-        return readerDictionary(cardItem, term);
+        const result = await readerDictionary(cardItem, term);
+        if (result?.entries.length)
+          await studyCache?.saveDictionary(item.lang, term, result);
+        return result;
       },
       item.lang,
       offlineReadingDictionary.longest,
@@ -653,15 +656,19 @@ function WordDetails({
     const translated = await loadTranslation?.().catch(() => undefined);
     if (!active() || readingAccountScope() !== scope)
       throw Error("Selection changed.");
-    return explainSelection(
-      {
-        ...input,
-        selected: choice.text,
-        offset: choice.textOffset,
-        sentenceTranslation: translated,
-      },
-      words,
-    );
+    const request = {
+      ...input,
+      selected: choice.text,
+      offset: choice.textOffset,
+      sentenceTranslation: translated,
+    };
+    const load = async () => {
+      if (!active() || readingAccountScope() !== scope)
+        throw Error("Selection changed.");
+      return explainSelection(request, words);
+    };
+    const key = JSON.stringify([item.episodeId, request, words]);
+    return studyCache ? studyCache.selection(key, load) : load();
   }
   const checkRange =
     !!token?.characterSelection && !!dictionary?.entries.length;
@@ -858,6 +865,7 @@ function WordDetails({
             item={cardItem}
             kanjiFirst
             onStudyNotes={setNotes}
+            studyCache={studyCache}
             studyContext={input.context}
             display={{
               ...readCardDisplay(),

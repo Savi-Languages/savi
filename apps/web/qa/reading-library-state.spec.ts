@@ -1,36 +1,27 @@
 import { expect, test } from "@playwright/test";
 
-test("the library keeps the shows shortcut beside its heading when it fits",
-  async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/qa/reading.html");
-    const shelf = page.getByRole("heading", { name: "Your library" });
-    const shows = page.getByRole("button", { name: "Read from your shows" });
-    const search = page.getByRole("textbox", {
-      name: "Search reading library",
-    });
-    await expect(search).toBeInViewport();
-    const heading = (await shelf.boundingBox())!;
-    const button = (await shows.boundingBox())!;
-    expect(button.height).toBeGreaterThanOrEqual(48);
-    expect(button.x).toBeGreaterThanOrEqual(heading.x + heading.width);
-    const headingCenter = heading.y + heading.height / 2;
-    expect(headingCenter).toBeGreaterThan(button.y);
-    expect(headingCenter).toBeLessThan(button.y + button.height);
-    await page.setViewportSize({ width: 320, height: 740 });
-    await page.addStyleTag({
-      content: ".reading-shelf-heading > * { font-size: 200% }",
-    });
-    await expect(shows).toBeInViewport({ ratio: 1 });
-    await expect(search).toBeInViewport();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth))
-      .toBeLessThanOrEqual(320);
-    await shows.click();
-    await expect(page.getByRole("heading", { name: "Read from your shows" }))
-      .toBeVisible();
-    await page.getByRole("button", { name: "← Reading", exact: true }).click();
-    await expect(shows).toBeFocused();
+test("both shelves fit on a narrow screen with large text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/qa/reading.html?shows");
+  await page.addStyleTag({
+    content: ".library-shelves > button { font-size: 150% }",
   });
+  const shows = page.getByRole("button", { name: "Shows", exact: true });
+  const books = page.getByRole("button", { name: "Books", exact: true });
+  await expect(shows).toBeInViewport({ ratio: 1 });
+  await expect(books).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel("Search reading library")).toBeInViewport();
+  await shows.click();
+  await expect(shows).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Show language")).toBeInViewport();
+  expect(await page.getByRole("main").evaluate((el) => el.scrollWidth))
+    .toBeLessThanOrEqual(320);
+  await books.click();
+  await expect(books).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Search reading library")).toBeInViewport();
+});
 
 test("returning from a book restores its visible keyboard position", async ({
   page,

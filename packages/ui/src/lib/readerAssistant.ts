@@ -1,3 +1,4 @@
+import { hiraganaReading } from "./readingFurigana";
 import { api } from "./instances";
 import { ApiError } from "./api";
 import { matchesLanguage } from "./languageTag";
@@ -106,6 +107,7 @@ export interface ReaderInput {
 interface ReaderReply {
   text: string;
   needsDetail?: boolean;
+  readings?: (string | undefined)[];
   glosses?: (string | undefined)[];
 }
 
@@ -158,7 +160,13 @@ export async function explainSelection(input: ReaderInput, words: RangeWord[]) {
     text: reply.text,
     words: words.map((word, i) => {
       const meaning = reply.glosses?.[i];
-      return meaning ? { ...word, meaning } : word;
+      const reading = reply.readings?.[i];
+      if (!reading && !meaning) return word;
+      return {
+        ...word,
+        ...(reading && { reading }),
+        ...(meaning && { meaning }),
+      };
     }),
   };
 }
@@ -171,14 +179,17 @@ function selectionGlosses(
   words: RangeWord[],
 ) {
   const uses = Array.isArray(rawUses) ? rawUses.map(asRecord) : [];
-  const choices = Array.isArray(rawSenses) && rawSenses.length === words.length
-    ? rawSenses : [];
+  const choices =
+    Array.isArray(rawSenses) && rawSenses.length === words.length
+      ? rawSenses
+      : [];
   return words.map((word, i) => {
     const choice: unknown = choices[i];
     if (word.meaning) return word.meaning;
     if (word.senses && choice !== undefined) {
       return typeof choice === "number" && Number.isInteger(choice)
-        ? word.senses[choice - 1] : undefined;
+        ? word.senses[choice - 1]
+        : undefined;
     }
     let use = uses[i];
     if (use?.word !== word.word || uses.length !== words.length) {
@@ -194,9 +205,9 @@ function selectionGlosses(
     // index. Only an exact and unique match identifies a dictionary sense.
     const term = gloss.trim().toLowerCase();
     const matched = word.senses.filter((sense) =>
-      [sense, ...sense.split(",")].some((part) =>
-        part.trim().toLowerCase() === term
-      )
+      [sense, ...sense.split(",")].some(
+        (part) => part.trim().toLowerCase() === term,
+      ),
     );
     return matched.length === 1 ? matched[0] : undefined;
   });
@@ -230,6 +241,10 @@ async function readerReply(
       : undefined;
   const ambiguous = words.some((word) => word.senses);
   const uncertain = words.some((word) => word.uncertainBoundary);
+  const needReading =
+    task !== "question" &&
+    matchesLanguage(input.lang, "ja") &&
+    words.some((w) => /\p{Script=Han}/u.test(w.word) && !w.reading);
   const send = (context: string, retry = false) =>
     api.aiChat({
       profile: "fast",
@@ -257,6 +272,11 @@ async function readerReply(
             (matchesLanguage(input.lang, "ja") && task === "question"
               ? " For example, 父の車と同じ色です leaves unstated what is " +
                 "the same color as the father's car."
+              : "") +
+            (needReading
+              ? " Include readings, one entry per word in input order. " +
+                "Use {word, kana}, copying word exactly, with its complete " +
+                "surface pronunciation in hiragana. Use null if uncertain."
               : "") +
             (ambiguous
               ? " Also return senses, an array parallel to words. For each " +
@@ -312,6 +332,16 @@ async function readerReply(
         const boundary = hasBoundary ? asText(result.fragment)?.trim() : "";
         if (!meaning) return;
         const glosses = selectionGlosses(result.uses, result.senses, words);
+        const raw = result.readings;
+        const readings =
+          needReading && Array.isArray(raw) && raw.length === words.length
+            ? words.map((word, i) => {
+                const match = asRecord(raw[i]);
+                if (word.reading || match?.word !== word.word) return;
+                const kana = hiraganaReading(asText(match.kana) ?? "");
+                if (/^[ぁ-ゖー]{1,100}$/u.test(kana)) return kana;
+              })
+            : undefined;
         const choices = Array.isArray(result.senses) ? result.senses : [];
         const needsDetail = words.some(
           (word, i) =>
@@ -323,6 +353,7 @@ async function readerReply(
         return {
           text: boundary ? meaning + "\n\n" + boundary : meaning,
           needsDetail,
+          readings,
           glosses,
         };
       }

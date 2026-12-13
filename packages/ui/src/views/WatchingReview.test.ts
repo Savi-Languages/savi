@@ -29,6 +29,7 @@ vi.mock("../lib/instances", () => ({
     getSettings: async () => ({
       settings: { saviRecordedHistoryComplete: { value: true } },
     }),
+    translate: async () => ({ text: "Sentence example" }),
     putSetting: mocks.putSetting,
   },
 }));

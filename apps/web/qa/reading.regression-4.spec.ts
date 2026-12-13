@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("empty dictionary results explain the missing entry", async ({ page }) => {
+test("AI meanings fit between selection and kanji", async ({ page }) => {
   await page.goto("/qa/reading.html?emptyDictionary=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
@@ -9,6 +9,24 @@ test("empty dictionary results explain the missing entry", async ({ page }) => {
     .click();
   const phrase = page.getByRole("region", { name: "Phrase in context" });
   await expect(phrase).toContainText("tree leaves");
+  await expect(phrase.locator(".reader-phrase-meaning p")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).toContainText("Tiny drops of water");
+  await expect(
+    page.getByRole("heading", { name: "Kanji and mnemonics" }),
+  ).toBeVisible();
+  const gaps = await phrase.evaluate((section) => {
+    const previous = section.previousElementSibling!.getBoundingClientRect();
+    const next = section.nextElementSibling!.getBoundingClientRect();
+    const title = section.querySelector("h3")!.getBoundingClientRect();
+    const meaning = section
+      .querySelector(".reader-phrase-meaning p:last-child")!
+      .getBoundingClientRect();
+    return [title.top - previous.bottom, next.top - meaning.bottom];
+  });
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThanOrEqual(8);
+    expect(gap).toBeLessThanOrEqual(20);
+  }
   await expect(phrase).not.toContainText(/boundary|starts inside|ends inside/);
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
 });

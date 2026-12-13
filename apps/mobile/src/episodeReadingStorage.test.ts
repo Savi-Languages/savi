@@ -83,6 +83,28 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+it("restores pending bookmark removals and their acknowledgement", async () => {
+  const cache = memory();
+  const key = "account:a:book:" + id;
+  const book = captured();
+  book.roaming = {
+    prefix: "rd1_" + "d".repeat(32) + "_",
+    writer: "a".repeat(16),
+    clock: 1000,
+    marks: [[1, -1000]],
+    dirty: [0],
+  };
+  const store = new NativeEpisodeReadingStorage();
+  await store.save("a", book);
+  await new NativeEpisodeReadingStorage().restore("a", cache);
+  expect(await cache.get(key)).toEqual(book);
+  // No position, version or timestamp changed during acknowledgement.
+  book.roaming.dirty = [];
+  await store.save("a", book);
+  await new NativeEpisodeReadingStorage().restore("a", cache);
+  expect(await cache.get(key)).toEqual(book);
+});
+
 it("migrates an existing episode, preserves its bookmarks after WebView storage loss, and isolates accounts", async () => {
   const first = memory(),
     key = "account:a:book:" + id,

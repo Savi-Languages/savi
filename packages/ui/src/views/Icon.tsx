@@ -16,6 +16,26 @@ const ICONS = {
       <path d="M5.4 8a7.5 7.5 0 0 1 12-2l2.6 3M4 15l2.6 3a7.5 7.5 0 0 0 12-2" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.8" />
+      <path d="m16 16 5 5" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+      <path d="M3 12h18" />
+    </>
+  ),
+  forward: <path d="m9 5 7 7-7 7" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
   back: <path d="m11 5-7 7 7 7M4 12h16" />,
   sliders: (
     <>
@@ -25,6 +45,7 @@ const ICONS = {
     </>
   ),
   // ── App navigation (AppShell) ─────────────────────────────────────
+  library: <path d="M4 4v16M8 4v16M12 6v14M16 4l4 16" />,
   headphones: (
     <>
       <path d="M3 18v-6a9 9 0 0 1 18 0v6" />

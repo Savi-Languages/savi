@@ -1,5 +1,6 @@
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { Preferences } from "@capacitor/preferences";
+import { storeReadingCopy } from "@ui/lib/readingRepository";
 import type {
   CachedReading,
   EpisodeReadingStorage,
@@ -55,6 +56,7 @@ export class NativeEpisodeReadingStorage implements EpisodeReadingStorage {
       this.documents.add(path);
     }
     const copy: ProgressCopy = {
+      roaming: book.roaming,
       pending: book.pending,
       lastAttempt: book.lastAttempt,
       record,
@@ -115,26 +117,27 @@ export class NativeEpisodeReadingStorage implements EpisodeReadingStorage {
           await this.save(scope, local);
           continue;
         }
-        // The native write commits first. Recover an interrupted IndexedDB write.
+        // The native write commits first. Recover interrupted IndexedDB saves.
         const current: CachedReading = {
           ...copy,
           record: { ...copy.record, document: local.record.document },
         };
         if (
           local.pending !== copy.pending ||
+          JSON.stringify(local.roaming) !== JSON.stringify(copy.roaming) ||
           local.record.version !== copy.record.version ||
           local.record.updatedAtMs !== copy.record.updatedAtMs ||
           JSON.stringify(local.record.progress) !==
             JSON.stringify(copy.record.progress) ||
           JSON.stringify(local.lastAttempt) !== JSON.stringify(copy.lastAttempt)
         )
-          await cache.put(localKey, current);
+          await storeReadingCopy(cache, scope, current);
       } else {
         const { data } = await Filesystem.readFile({ ...files, path });
         const document: ReadingDocument = JSON.parse(String(data));
         if (document.id !== id || !document.source)
           throw Error("Could not restore the saved episode.");
-        await cache.put(localKey, {
+        await storeReadingCopy(cache, scope, {
           ...copy,
           record: { ...copy.record, document },
         });

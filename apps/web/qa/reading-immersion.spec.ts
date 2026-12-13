@@ -6,7 +6,6 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await expect(
       page.getByRole("navigation", { name: "Book pages" }),
     ).toHaveCount(0);
@@ -26,16 +25,31 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
-    await expect(tools).toMatchAriaSnapshot(`
-      - button "Play passage 1"
-    `);
+    const row = page.locator('[data-sentence="0"]');
+    await expect(
+      row.getByRole("button", { name: "Play passage 1" }),
+    ).toBeVisible();
+    await expect(
+      row.getByRole("button", { name: "Open passage 1" }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Playback options" }).click();
     await page.getByLabel("Pause after each passage", { exact: true }).check();
     await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
+    // Separate real media time from the UI response. A busy emulator
+    // can stop rendering for several seconds even while audio is playing.
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector("audio");
+        return audio && audio.currentTime > 0 && audio.paused && !audio.ended;
+      },
+      undefined,
+      { timeout: 20_000 },
+    );
     const study = page.getByRole("group", { name: "Sentence study" });
     await expect(study).toBeVisible({ timeout: 7000 });
+    const audio = page.locator("audio").first();
+    await expect(audio).toHaveJSProperty("paused", true);
     await study.getByRole("button", { name: "Study sentence" }).click();
     await expect(page.getByRole("dialog", { name: "Passage 1" })).toBeVisible();
     await page
@@ -80,7 +94,6 @@ test(
       .getByRole("button", { name: "Add to my library", exact: true })
       .click();
     expect(await page.locator("[data-sentence]").count()).toBeLessThan(100);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("300");
     await page.getByRole("button", { name: "Go", exact: true }).click();

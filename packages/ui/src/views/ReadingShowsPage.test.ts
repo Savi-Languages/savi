@@ -57,12 +57,15 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it("names a shared language once and skips empty progress", async () => {
+it("shows the language and both actions without empty progress", async () => {
   render(view(show));
-  expect(await screen.findByRole("button", { name: "S01E01" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: /Read S01E01/ }),
+  ).toBeTruthy();
   expect(screen.getByText("日本語").getAttribute("lang")).toBe("ja");
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByText("Not started")).toBeNull();
+  expect(screen.getByRole("button", { name: /Listen to S01E01/ })).toBeTruthy();
 });
 
 it("distinguishes and filters language versions of a show", async () => {
@@ -73,15 +76,19 @@ it("distinguishes and filters language versions of a show", async () => {
   });
   render(view(show));
   const select = await screen.findByRole("combobox");
-  expect(screen.getByRole("button", { name: /S01E01.*日本語/ })).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: /S01E01.*français/i }),
+    screen.getByRole("button", { name: /Read S01E01.*日本語/ }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Read S01E01.*français/i }),
   ).toBeTruthy();
   fireEvent.change(select, { target: { value: "current" } });
-  expect(screen.getByRole("button", { name: "S01E01" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Read S01E01/ })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Test show" })).toBeTruthy();
   fireEvent.change(select, { target: { value: "all" } });
-  expect(screen.getAllByRole("button", { name: /S01E01/ })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /Read S01E01/ })).toHaveLength(
+    2,
+  );
 });
 
 it("retries the episode that failed to open", async () => {
@@ -89,7 +96,7 @@ it("retries the episode that failed to open", async () => {
     .mockRejectedValueOnce(Error("Subtitles offline"))
     .mockResolvedValueOnce({ document: { id: "book" } });
   render(view(show));
-  fireEvent.click(await screen.findByRole("button", { name: /S01E01/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Read S01E01/ }));
   const alert = await screen.findByRole("alert");
   fireEvent.click(
     within(alert.parentElement!).getByRole("button", {
@@ -119,9 +126,47 @@ it("stays on the shelf after leaving a slow episode", async () => {
       }),
   );
   const page = render(view(show));
-  fireEvent.click(await screen.findByRole("button", { name: /S01E01/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Read S01E01/ }));
   expect(mocks.prepare).toHaveBeenCalledTimes(1);
   page.rerender(view());
   await act(async () => finish({ document: { id: "late-book" } }));
   expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+it("plays forward in the selected language without making a book", async () => {
+  const next = { ...episode, id: "next", title: "S01E02" };
+  const other = { ...episode, id: "other", lang: "fr" };
+  mocks.catalog.mockResolvedValue({
+    episodes: [next, other, episode],
+    warnings: [],
+  });
+  render(view(show));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Listen to S01E01.*日本語/ }),
+  );
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    page: "relisten",
+    episode,
+    view: "player",
+    episodeQueue: [episode, next],
+    showKey: show,
+  });
+});
+
+it("keeps capture tools and requires confirmation to delete", async () => {
+  const captured = { ...episode, takeCount: 2 };
+  mocks.catalog.mockResolvedValue({ episodes: [captured], warnings: [] });
+  render(view(show));
+  const takes = await screen.findByRole("button", { name: /2 captures/ });
+  fireEvent.click(takes);
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    page: "relisten",
+    episode: captured,
+    view: "takes",
+    showKey: show,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Delete S01E01/ }));
+  expect(screen.getByRole("button", { name: /Confirm deleting/ })).toBeTruthy();
+  expect(mocks.prepare).not.toHaveBeenCalled();
 });

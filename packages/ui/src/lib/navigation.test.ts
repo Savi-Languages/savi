@@ -172,8 +172,8 @@ describe("the route store", () => {
 });
 
 describe("media navigation", () => {
-  it("replaces the shows destination with media", () => {
-    expect(PAGES).toContain("media");
+  it("keeps Media links but hides the tab", () => {
+    expect(PAGES).not.toContain("media");
     expect(PAGES).not.toContain("shows");
     expect(PAGE_LABELS.media).toBe("Media");
   });
@@ -532,13 +532,19 @@ describe("pendingOutcome", () => {
 
   it("opens a saved single-episode URL after legacy episodes group", () => {
     const legacy = {
-      ...episode, id: "flat", title: "Series-S01E04-ja-Netflix",
-      show: null, showId: null,
+      ...episode,
+      id: "flat",
+      title: "Series-S01E04-ja-Netflix",
+      show: null,
+      showId: null,
     } as LibraryEpisode;
     for (const key of ["episode:flat", "legacy-show:series"]) {
-      expect(pendingOutcome(listing(true, [legacy]), {
-        page: "relisten", pendingShow: showToken(key),
-      })).toEqual({ kind: "found", route: { page: "relisten", showKey: key } });
+      expect(
+        pendingOutcome(listing(true, [legacy]), {
+          page: "relisten",
+          pendingShow: showToken(key),
+        }),
+      ).toEqual({ kind: "found", route: { page: "relisten", showKey: key } });
     }
   });
 
@@ -765,6 +771,27 @@ describe("the route store in a browser", () => {
       expect(b.entries()).toEqual(["/stats"]);
     },
   );
+
+  it("returns to the original show when the study mode changes", async () => {
+    const { nav, b } = await loadWithBrowser("/relisten");
+    expect(nav.PAGES.map((id) => nav.PAGE_LABELS[id])).toEqual([
+      "Library",
+      "Review",
+      "Stats",
+      "Settings",
+    ]);
+    nav.navigate({ page: "relisten", showKey: SHOW_KEY });
+    nav.navigate({
+      page: "reading",
+      showKey: SHOW_KEY,
+      bookId: "11111111-1111-4111-8111-111111111111",
+    });
+    nav.goBack();
+    expect(nav.getRoute()).toEqual({ page: "relisten", showKey: SHOW_KEY });
+    expect(b.entries()).toHaveLength(3);
+    nav.goBack();
+    expect(nav.getRoute()).toEqual({ page: "relisten" });
+  });
 
   it("restores a show/episode URL as pending tokens", async () => {
     const { nav } = await loadWithBrowser(`/relisten/show/${S}/episode/${E}`);

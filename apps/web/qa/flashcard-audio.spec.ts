@@ -37,15 +37,18 @@ test("credits only the example that actually started speaking", async ({
       Object.defineProperty(window, name, { configurable: true, value });
   });
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
-  await page.getByRole("button", { name: /^Flashcards/ }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByRole("button", { name: "Play this line (o)" }).click();
   await page.evaluate(() => {
     const { utterances } = (window as Window & { voiceProbe: VoiceProbe })
       .voiceProbe;
-    if (utterances.length !== 2) throw Error("Expected word and line audio");
+    if (
+      utterances.length !== 1 ||
+      utterances[0].text !== "Recording 1 example."
+    )
+      throw Error("Expected only sentence audio");
     // Engines may deliver a stale start after cancel, or a duplicate start.
-    for (const u of [utterances[0], utterances[1], utterances[1]]) {
+    for (const u of [utterances[0], utterances[0]]) {
       u.onstart?.call(u, new Event("start") as SpeechSynthesisEvent);
     }
   });

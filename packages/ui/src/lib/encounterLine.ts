@@ -155,6 +155,7 @@ export class SidecarCache {
  *  for it rather than synthesising speech — the condensed-timeline bounds and
  *  the episode to range-fetch from. */
 export interface ResolvedLine {
+  context?: string[];
   text: string;
   startMs: number;
   endMs: number;
@@ -190,7 +191,11 @@ export async function resolveEncounterLine(
   );
   const text = line?.text;
   if (!line || typeof text !== "string" || !text.trim()) return null;
-  return { text, startMs: line.startMs, endMs: line.endMs, episode };
+  const i = sidecar.lines.indexOf(line);
+  const context = sidecar.lines
+    .slice(Math.max(0, i - 3), i + 4)
+    .map((cue) => cue.text);
+  return { text, startMs: line.startMs, endMs: line.endMs, episode, context };
 }
 
 /**

@@ -77,3 +77,23 @@ it(
     expect(await study.dictionary("ja", "204")).toEqual(result);
   },
 );
+
+it("reuses successful selections and never caches a failed retry", async () => {
+  const cache = new Cache();
+  const saved = new ReadingStudyCache(repository(cache));
+  const load = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({ text: "two", words: [] });
+  await expect(saved.selection("first", load)).rejects.toThrow("offline");
+  await saved.selection("first", load);
+  const again = new ReadingStudyCache(repository(cache));
+  await again.selection("first", load);
+  expect(load).toHaveBeenCalledTimes(2);
+  await again.selection("other context", load);
+  expect(load).toHaveBeenCalledTimes(3);
+  api.setToken("dev:other");
+  await expect(saved.selection("first", load)).rejects.toThrow("Account");
+  await new ReadingStudyCache(repository(cache)).selection("first", load);
+  expect(load).toHaveBeenCalledTimes(4);
+});

@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openCards(page: Page) {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
-  await page.getByRole("button", { name: /^Flashcards/ }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("Recording 1 example.")).toBeVisible();
 }
@@ -59,7 +58,6 @@ test("production reveals and announces the meaning being rated", async ({
   page,
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
-  await page.getByRole("button", { name: /^Flashcards/ }).click();
   await page.getByRole("radio", { name: "Production" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("to make a phone call")).toBeVisible();
@@ -80,7 +78,7 @@ test("recall estimates are opt-in and only appear on answers", async ({
   page,
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
-  await page.getByRole("button", { name: /^Flashcards/ }).click();
+  await page.getByText("Card display", { exact: true }).click();
   const setting = page.getByLabel("Show estimated recall on answers");
   await expect(setting).not.toBeChecked();
   await setting.check();

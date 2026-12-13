@@ -151,7 +151,7 @@ export default function ReviewSentence({
             )
           : text}
       </p>
-      {tokenError ? (
+      {tokenError && (
         <button
           type="button"
           className="mt-2 text-xs text-accent"
@@ -159,10 +159,6 @@ export default function ReviewSentence({
         >
           Word lookup unavailable · Retry
         </button>
-      ) : (
-        <p className="mt-2 text-xs text-muted">
-          Hover or tap a word for its meaning.
-        </p>
       )}
       {token && (
         <aside

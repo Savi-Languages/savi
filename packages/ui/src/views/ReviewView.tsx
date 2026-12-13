@@ -1,3 +1,11 @@
+import type { ReactNode } from "react";
+import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
+import ReviewLineMeaning from "./ReviewLineMeaning";
+import {
+  frontAudioEnabled,
+  readCardDisplay,
+  saveCardDisplay,
+} from "../lib/reviewCard";
 import LoadingLabel from "./LoadingLabel";
 import { hasNativePlayback } from "../lib/playbackElement";
 import { playNativeEpisodeClip } from "../lib/nativeEpisodeClip";
@@ -123,6 +131,8 @@ interface Presented {
 }
 
 interface Props {
+  episodeChoice?: ReactNode;
+  belowSetup?: ReactNode;
   /** Optional: the shell has no global back button, and Review is a top-level
    *  destination rather than a drill-down. */
   onBack?(): void;
@@ -138,6 +148,19 @@ type Phase =
   | { name: "error"; message: string };
 
 const SIZE_SETTING_KEY = "review.sessionSize";
+
+// Reuse the last size on a warm visit. Keep the account check in memory
+// only, including when a desktop session uses an opaque credential.
+let recentSize: { owner: () => void; size: number } | undefined;
+function previousSize() {
+  try {
+    recentSize?.owner();
+    return recentSize?.size;
+  } catch {
+    recentSize = undefined;
+    return undefined;
+  }
+}
 
 function newId(): string {
   if (
@@ -159,7 +182,13 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-export default function ReviewView({ onBack, embedded }: Props) {
+export default function ReviewView({
+  onBack,
+  embedded,
+  episodeChoice,
+  belowSetup,
+}: Props) {
+  const [display, setDisplay] = useState(readCardDisplay);
   const lang = useAppLang();
   // Review time counts toward Stats like everything else (SV-21). `playing` is
   // false and `backgroundKind` null: a card session has no media, and a hidden
@@ -197,7 +226,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
   });
   const [phase, setPhase] = useState<Phase>({ name: "setup" });
   const [mode, setMode] = useState<ReviewDirection>("comprehension");
-  const [size, setSize] = useState(DEFAULT_SESSION_SIZE);
+  const [size, setSize] = useState(previousSize);
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
@@ -206,33 +235,50 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
   useEffect(() => {
     let cancelled = false;
+    const check = guardAccount(api);
+    // Keep the space reserved while roaming preferences arrive. A stalled
+    // server must never prevent starting a session or move a live slider.
+    const useDefault = () => {
+      if (!cancelled) setSize((old) => old ?? DEFAULT_SESSION_SIZE);
+    };
+    const timer = window.setTimeout(useDefault, 1800);
     api
       .getSettings("flashcards")
       .then((res) => {
         if (cancelled) return;
         const value = res.settings?.["review"]?.value as
           { sessionSize?: unknown; showRecallEstimates?: unknown } | undefined;
-        if (!sizeTouched.current && value?.sessionSize !== undefined)
-          setSize(clampSessionSize(value.sessionSize));
+        check();
+        if (!sizeTouched.current && value?.sessionSize !== undefined) {
+          const current = clampSessionSize(value.sessionSize);
+          recentSize = { owner: check, size: current };
+          setSize((old) => old ?? current);
+        }
         if (
           !estimatesTouched.current &&
           typeof value?.showRecallEstimates === "boolean"
         )
           setEstimates(value.showRecallEstimates);
       })
-      .catch(() => {
-        // Roaming default unavailable — keep 20.
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        useDefault();
       });
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, []);
 
   const start = useCallback(() => {
+    if (size === undefined) return;
     setPhase({ name: "loading" });
     const assertSameAccount = guardAccount(api);
-    if (sizeTouched.current)
+    if (sizeTouched.current) {
+      recentSize = { owner: assertSameAccount, size };
       void api.putSetting(SIZE_SETTING_KEY, size, Date.now()).catch(() => {});
+    }
     api
       .getReviewSession(lang, size, mode)
       .then((res) => {
@@ -287,6 +333,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const current = session ? currentCard(session) : null;
   const nextEntry = session?.queue[session.pos + 1];
   const next = nextEntry ? cards?.[nextEntry.cardIndex] : null;
+  const [resolved, setResolved] = useState<{
+    card: typeof current;
+    view: number;
+  }>();
   const currentView = session ? viewOrdinal(session) : 0;
   const nextView =
     session && nextEntry
@@ -316,7 +366,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
         return;
       }
     };
-    void prepare(current, currentView);
+    void prepare(current, currentView).then(() => {
+      if (active) setResolved({ card: current, view: currentView });
+    });
     if (next) void prepare(next, nextView);
     return () => {
       active = false;
@@ -345,6 +397,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
   );
 
   // Prepare the visible example while the learner reads the card.
+  const resolving =
+    resolved?.card !== current || resolved?.view !== currentView;
   const shownLine =
     phase.name === "review" ? presentedFor(phase.session).line : null;
   const shownClipKey = shownLine
@@ -729,25 +783,16 @@ export default function ReviewView({ onBack, embedded }: Props) {
         setPhase({ name: "review", session: flip(session) });
       } else if (action.type === "undo") {
         applyUndo(session);
-      } else if (action.type === "replay") {
-        // Only speak what is actually on screen: in production mode the
-        // target word is hidden until the flip, and saying it aloud would
-        // hand over the answer the card is asking for.
-        const card = currentCard(session);
-        if (card && (card.direction === "comprehension" || session.flipped)) {
-          playWord(card.lemma);
-        }
-      } else if (action.type === "replay-line") {
-        // Same visibility rule as the word: in production the line contains
-        // the answer, so it stays silent until the flip.
+      } else if (action.type === "replay" || action.type === "replay-line") {
         const card = currentCard(session);
         const { context, line } = presentedFor(session);
         if (
-          line &&
           card &&
-          (card.direction === "comprehension" || session.flipped)
+          (card.direction === "comprehension" || session.flipped) &&
+          (session.flipped || frontAudioEnabled())
         ) {
-          playLine(line, context?.surface);
+          if (line) playLine(line, context?.surface);
+          else if (!resolving && action.type === "replay") playWord(card.lemma);
         }
       } else {
         applyRate(session, action.rating);
@@ -755,14 +800,30 @@ export default function ReviewView({ onBack, embedded }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, applyRate, applyUndo, presentedFor, playWord, playLine]);
+  }, [
+    phase,
+    applyRate,
+    applyUndo,
+    presentedFor,
+    playWord,
+    playLine,
+    resolving,
+  ]);
 
+  const exitSession = () => {
+    cancelAudio();
+    flushPending();
+    setPhase({ name: "setup" });
+  };
   const Container = embedded ? "div" : "main";
   return (
     <Container className={embedded ? "flashcard-view" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader title="Flashcards" onBack={onBack} />
+          <PageHeader
+            title="Review"
+            onBack={phase.name === "review" ? exitSession : onBack}
+          />
         </div>
       ) : (
         <header className="topbar">
@@ -777,6 +838,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
       {phase.name === "setup" && (
         <section className="review-setup">
+          <h2 className="text-lg font-semibold">Mixed practice</h2>
           {/* Before the session, not during it: the learner should know the
               cards will be silent while they can still act on it, rather than
               wondering mid-review why nothing is being read aloud. */}
@@ -813,13 +875,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
           <label className="review-size">
             <span>
-              Cards this session: <strong>{size}</strong>
+              Cards this session: <strong>{size ?? "…"}</strong>
             </span>
             <input
               type="range"
               min={MIN_SESSION_SIZE}
               max={MAX_SESSION_SIZE}
-              value={size}
+              value={size ?? DEFAULT_SESSION_SIZE}
+              disabled={size === undefined}
+              style={{ visibility: size === undefined ? "hidden" : undefined }}
               onChange={(e) => {
                 sizeTouched.current = true;
                 setSize(clampSessionSize(Number(e.target.value)));
@@ -828,24 +892,42 @@ export default function ReviewView({ onBack, embedded }: Props) {
             />
           </label>
 
-          <label className="review-estimates-setting">
-            <input
-              type="checkbox"
-              checked={estimates}
-              onChange={(event) => {
-                const enabled = event.currentTarget.checked;
-                estimatesTouched.current = true;
-                setEstimates(enabled);
-                void api
-                  .putSetting("review.showRecallEstimates", enabled, Date.now())
-                  .catch(() => {});
-              }}
-            />
-            Show estimated recall on answers
-          </label>
-          <button className="primary-btn" onClick={start}>
+          <button
+            className="primary-btn"
+            onClick={start}
+            disabled={size === undefined}
+          >
             Start
           </button>
+          {episodeChoice}
+          <CardDisplayOptions
+            value={display}
+            onChange={(value) => {
+              setDisplay(value);
+              saveCardDisplay(value);
+            }}
+          >
+            <label className="review-estimates-setting">
+              <input
+                type="checkbox"
+                checked={estimates}
+                onChange={(event) => {
+                  const enabled = event.currentTarget.checked;
+                  estimatesTouched.current = true;
+                  setEstimates(enabled);
+                  void api
+                    .putSetting(
+                      "review.showRecallEstimates",
+                      enabled,
+                      Date.now(),
+                    )
+                    .catch(() => {});
+                }}
+              />
+              Show estimated recall on answers
+            </label>
+          </CardDisplayOptions>
+          {belowSetup}
         </section>
       )}
 
@@ -893,6 +975,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
         <CardStage
           session={phase.session}
           lang={lang}
+          key={phase.session.pos}
+          resolving={resolving}
           presented={presentedFor(phase.session)}
           onPlayWord={playWord}
           onPlayLine={playLine}
@@ -921,6 +1005,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
 }
 
 function CardStage({
+  resolving,
   session,
   lang,
   presented,
@@ -935,6 +1020,7 @@ function CardStage({
   onRate,
   onUndo,
 }: {
+  resolving: boolean;
   session: SessionState;
   lang: string;
   /** The rotation entry this view of the card shows, and its pre-resolved
@@ -961,22 +1047,16 @@ function CardStage({
   // the flip in production (speaking it early would give the answer away).
   const targetVisible =
     card !== null && (card.direction === "comprehension" || session.flipped);
-  // Keyed by card + side so per-sense rating re-renders don't re-speak, but a
-  // genuine flip or advance does.
-  const spokenKey =
-    card === null ? "" : `${session.pos}:${targetVisible ? "target" : "front"}`;
-  const spokenRef = useRef<string>("");
+  const stage = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (card === null || !targetVisible || spokenRef.current === spokenKey)
-      return;
-    spokenRef.current = spokenKey;
-    onPlayWord(card.lemma);
-  }, [card, targetVisible, spokenKey, onPlayWord]);
-
+    const main = stage.current?.closest("main");
+    if (main) main.scrollTop = 0;
+  }, [session.pos]);
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
   const canSpeak = voices !== "missing" && speechAvailable();
-  const replay = canSpeak && (
+  const canPlay = session.flipped || frontAudioEnabled();
+  const replay = canPlay && canSpeak && !resolving && !presented.line && (
     <ReplayButton
       onPlay={() => onPlayWord(card.lemma)}
       label={`Play ${card.lemma} again`}
@@ -991,7 +1071,7 @@ function CardStage({
         lang={lang}
         line={line.text}
         surface={shown?.surface ?? ""}
-        playable={recordedAudio || canSpeak}
+        playable={canPlay && (recordedAudio || canSpeak)}
         onPlay={() => onPlayLine(line, shown?.surface)}
         loading={loadingLine === line.text}
         failed={failedLine === line.text}
@@ -1001,7 +1081,7 @@ function CardStage({
   // Front: comprehension shows the word; production shows the meaning(s).
   // Back adds the other side as the sense-card row, rated one by one.
   return (
-    <section className="review-stage">
+    <section className="review-stage" ref={stage}>
       <div className="review-progress">
         <span>
           Card {session.pos + 1} of {session.queue.length}
@@ -1063,6 +1143,39 @@ function CardStage({
               );
             })}
           </ul>
+        )}
+        {session.flipped && line && (
+          <ReviewLineMeaning
+            key={line.text}
+            line={line.text}
+            lang={lang}
+            context={line.context}
+          />
+        )}
+        {session.flipped && lang === "ja" && (
+          <div className="w-full min-w-0 text-left">
+            <ReviewCardDetails
+              display={{ ...readCardDisplay(), screenshot: false }}
+              item={{
+                id: "mixed:" + card.lemma,
+                lang,
+                focus: card.lemma,
+                meaning: card.senses[0]?.gloss ?? "",
+                episodeId: line?.episode.id ?? "",
+                episodeTitle: line?.episode.title ?? "",
+                show: line?.episode.show ?? "",
+                lineText: line?.text ?? "",
+                lineStartMs: line?.startMs ?? 0,
+                lineEndMs: line?.endMs ?? 0,
+                context: line?.context,
+                kind: "refresh",
+                reason: "",
+                createdAtMs: 0,
+                dueAtMs: 0,
+                dismissed: false,
+              }}
+            />
+          </div>
         )}
       </div>
 

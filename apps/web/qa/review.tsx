@@ -11,6 +11,7 @@ import * as shelf from "../../../packages/ui/src/lib/reviewEpisodeShelf";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import EpisodeList from "../../../packages/ui/src/views/EpisodeList";
 import ConsentScreen from "../../../packages/ui/src/auth/ConsentScreen";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import {
@@ -212,11 +213,28 @@ let preparingPages = Number(
 const sampleFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), location.origin);
   const path = url.pathname;
+  const slowSetup = new URLSearchParams(location.search).has("slowSetup");
+  if (slowSetup && (path === "/v2/settings" || init?.method === "HEAD"))
+    await new Promise((resolve) => setTimeout(resolve, 900));
   if (largeShelf)
     window.dispatchEvent(
       new CustomEvent("qa:review-request", { detail: path + url.search }),
     );
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (path === "/v2/words/ja/buckets")
+    return respond({
+      buckets: { 今日: "known", 信用: "known", 秩序: "word_box" },
+    });
+  if (path === "/v2/words/ja/list")
+    return respond({ words: [], total: 0, limit: 100, offset: 0 });
+  if (path === "/v2/words/mark-known") {
+    document.body.dataset.confirmedWord = body.lemma;
+    return respond({ ok: true });
+  }
+  if (path === "/v2/events" && body.actions?.[0]?.kind === "marked_known") {
+    document.body.dataset.confirmedWord = body.actions[0].lemma;
+    return respond({ stored: body.actions.length, maxSeq: 1 });
+  }
   if (path === "/v2/events/heard") {
     window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
     return respond({ lemmas: 1 });
@@ -239,6 +257,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/settings")
     return respond({
       settings: {
+        ...(slowSetup ? { review: { value: { sessionSize: 12 } } } : {}),
         saviDailyAdmissions: { value: 20 },
         saviEpisodeDiscoveries: { value: discoveriesEnabled },
         saviRecordedHistoryComplete: { value: true },
@@ -251,6 +270,14 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   // Scene practice: a transcript that takes long enough to SEE the wait,
   // and a debrief reply that is not usable.
+  if (
+    path === "/v2/ai/translate" &&
+    body.mode === "sentence" &&
+    body.text !== "本当ですか？"
+  ) {
+    document.body.dataset.sentenceTranslation = JSON.stringify(body);
+    return respond({ text: "Full sentence in context.", provider: "fixture" });
+  }
   if (path === "/v2/ai/translate" && translationCase) {
     const call = ++translationCalls;
     document.body.dataset.reviewTranslation = JSON.stringify(body);
@@ -285,7 +312,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (flashcardLibrary) {
     const episodes = Array.from({ length: 30 }, (_, i) => ({
       id: "flashcard-" + (i + 1),
-      title: "Recording " + (i + 1),
+      title:
+        surface === "episodes" && i === 0
+          ? "A very long title ".repeat(6)
+          : "Recording " + (i + 1),
       lang: "ja",
       lineCount: 1,
       durationMs: 5000,
@@ -524,6 +554,14 @@ const sampleFetch: typeof fetch = async (input, init) => {
     );
   }
   if (path === "/v2/watch-review/activity") return respond({ aiDecisions: [] });
+  if (
+    path === "/v2/watch-review" &&
+    init?.method === "POST" &&
+    body.reason === "Saved while listening"
+  ) {
+    document.body.dataset.savedSuggestion = JSON.stringify(body);
+    return respond({ ...body, id: "suggestion" });
+  }
   if (path === "/v2/watch-review") {
     if (new URLSearchParams(location.search).has("holdSaved"))
       await new Promise((resolve) =>
@@ -744,8 +782,19 @@ createRoot(document.getElementById("root")!).render(
       onTakes={() => {}}
     />
   ) : (
-    <AppShell route={{ page: surface === "import" ? "settings" : "review" }}>
-      {surface === "menu" ? (
+    <AppShell
+      route={{
+        page:
+          surface === "episodes"
+            ? "relisten"
+            : surface === "import"
+              ? "settings"
+              : "review",
+      }}
+    >
+      {surface === "episodes" ? (
+        <EpisodeList onOpen={() => {}} onOpenTakes={() => {}} />
+      ) : surface === "menu" ? (
         <ReviewPage />
       ) : surface === "import" ? (
         <div className="mx-auto flex max-w-4xl flex-col gap-4 p-3">

@@ -129,10 +129,7 @@ export async function rangeWords(
       : [];
   });
   return Promise.all(
-    (covered.length <= 4
-      ? covered
-      : [...covered.slice(0, 3), covered[covered.length - 1]]
-    ).map(async ({ token, piece, from }) => {
+    covered.map(async ({ token, piece, from }, i) => {
       const kana = /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(
         token.text,
       );
@@ -166,13 +163,15 @@ export async function rangeWords(
           surface = piece;
         }
       }
-      if (japanese && !kana)
+      // Bound remote lookups, but never splice the middle out of a reading.
+      if (japanese && !kana && (i < 3 || i === covered.length - 1))
         entry = await dictionary(
           surface === token.text ? (token.lemma ?? surface) : surface,
         );
       const reading =
         (surface === token.text && token.reading) ||
-        entry?.readings[0] ||
+        ((surface !== token.text || token.lemma === surface) &&
+          entry?.readings[0]) ||
         (kana ? surface : "");
       const senses = [
         ...new Set(

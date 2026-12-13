@@ -27,7 +27,7 @@ interface Props {
 
 /** The nav glyph for each page — see `Icon` for why these are inline SVG. */
 const PAGE_ICONS: Record<PageId, IconName> = {
-  relisten: "headphones",
+  relisten: "library",
   reading: "book",
   review: "review",
   media: "media",
@@ -50,9 +50,12 @@ function Badge({ count }: { count: number }): ReactNode {
 }
 
 export default function AppShell({
-  route, scrollPositions, badges, children,
+  route,
+  scrollPositions,
+  badges,
+  children,
 }: Props) {
-  const active = route.page;
+  const active = route.page === "reading" ? "relisten" : route.page;
   const main = useRef<HTMLElement>(null);
   const path = routeToPath(route);
   useLayoutEffect(() => {
@@ -128,7 +131,7 @@ export default function AppShell({
       // The Android text size can double without changing viewport width.
       // Keep every destination visible, in balanced rows with whole labels.
       const columns =
-        [PAGES.length, 3, 2, 1].find(
+        [PAGES.length, 2, 1].find(
           (n) => n * widest + (n - 1) * gap <= available,
         ) ?? 1;
       nav.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
@@ -210,7 +213,7 @@ export default function AppShell({
         aria-label="Main"
         ref={bottomNav}
         className={
-          "grid shrink-0 grid-cols-6 items-stretch gap-1 " +
+          "grid shrink-0 grid-cols-4 items-stretch gap-1 " +
           "border-t border-border bg-surface px-2 pt-1 " +
           "pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
         }

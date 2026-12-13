@@ -212,6 +212,7 @@ button {
 }
 
 .episode-card {
+  flex: none;
   display: flex;
   align-items: stretch;
   width: 100%;
@@ -290,6 +291,7 @@ button {
 }
 
 .episode-title {
+  overflow-wrap: anywhere;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
@@ -297,8 +299,9 @@ button {
 
 .episode-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 3px 10px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -344,6 +347,36 @@ button {
   overflow-y: auto;
   min-height: 0;
   padding: 4px 12px 16px;
+}
+
+/* Keep captions and controls within reach on wide screens. */
+.app:has(> .playback-screen) {
+  max-width: 760px;
+}
+.playback-screen .topbar {
+  border-bottom: 1px solid var(--border);
+}
+.playback-screen .transcript {
+  padding-top: 12px;
+}
+.playback-screen .buttons-row {
+  width: 100%;
+  margin-inline: auto;
+  max-width: 456px;
+}
+.playback-screen .seek-row {
+  font-size: 0.8125rem;
+}
+.playback-screen .seek-row input {
+  min-width: 0;
+}
+.playback-screen .line.active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: transparent;
+  box-shadow: inset 3px 0 var(--accent);
+}
+@media (forced-colors: active) {
+  .playback-screen .line.active { border-color: Highlight; }
 }
 
 .player-audio-fault {
@@ -1780,6 +1813,20 @@ button {
   margin: 0;
 }
 
+.review-episode-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 16px;
+  text-align: left;
+  color: var(--accent);
+  font-weight: 500;
+  background: var(--surface);
+}
 .review-setup {
   flex: 1;
   display: flex;
@@ -1788,12 +1835,22 @@ button {
   justify-content: center;
   gap: 18px;
   padding: 20px;
-  max-width: 420px;
+  max-width: 36rem;
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
 }
 
+.review-setup .review-modes .chip {
+  flex: 1;
+  min-height: 48px;
+  padding: 8px 4px;
+}
+.review-setup summary,
+.review-setup label:has(input[type="checkbox"]) {
+  min-height: 44px;
+  align-content: center;
+}
 .review-modes {
   display: flex;
   gap: 8px;
@@ -1814,6 +1871,7 @@ button {
   font-size: 14px;
 }
 
+.review-setup input { font-size: 16px; }
 .review-size input[type="range"] {
   height: 48px;
   accent-color: var(--accent);
@@ -1894,6 +1952,8 @@ button {
 }
 
 .review-card {
+  overflow-wrap: anywhere;
+  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -2033,6 +2093,22 @@ button {
   font-weight: 700;
 }
 
+.episode-grades {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.watching-review .episode-grades button {
+  font-size: .875rem;
+  min-height: 52px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  padding: 10px 8px;
+}
+
 .review-actions {
   position: sticky;
   bottom: 0;
@@ -2064,7 +2140,7 @@ button {
 @media (max-height: 470px) {
   .review-stage { gap: 6px; }
   .review-card { min-height: 0; }
-  .review-actions { position: static; }
+  .review-actions { gap: 4px; padding-block: 4px; }
 }
 
 .review-focus-hint {

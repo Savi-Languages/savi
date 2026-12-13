@@ -1,27 +1,24 @@
 import LoadingLabel from "./LoadingLabel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
-import {
-  loadReadingCatalog,
-  prepareEpisodeReading,
-} from "../lib/episodeReadingLibrary";
-import {
-  latestEpisodeReadings,
-  orderedReadingEpisodes,
-  readingEpisodeKey,
-} from "../lib/episodeReading";
+import { loadReadingCatalog } from "../lib/episodeReadingLibrary";
+import { orderedReadingEpisodes } from "../lib/episodeReading";
 import { displayTitle, episodeLabel, showGroups } from "../lib/episodeDisplay";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
 import { goBack, navigate } from "../lib/navigation";
 import { findShowKey } from "../lib/episodeRoute";
-import type { LibraryEpisode } from "../lib/driveLibrary";
-import type { ReadingSummary } from "../lib/reading";
-import { toSaviError, type SaviError } from "../lib/saviError";
-import FaultNotice from "./FaultNotice";
+import { useLibraryRevision } from "../lib/libraryRevision";
+import { useAudioSync } from "../lib/audioSyncSettings";
 import { ShowShelf, type ShowSearch } from "./RelistenPage";
-import { buildShowLibrary, singleEpisodeId } from "../lib/showLibrary";
-import "../reading.css";
+import { singleEpisodeId } from "../lib/showLibrary";
+import { EpisodeRows } from "./EpisodeList";
+import LibraryHeader from "./LibraryHeader";
+import PageHeader from "./PageHeader";
+import ShowArtwork from "./ShowArtwork";
+
+/** The all-languages filter also serves saved /reading/shows links. Keep
+ * full listings and the offline catalog off the paginated startup path. */
 export default function ReadingShowsPage({
   showKey: knownKey,
   pendingShow,
@@ -31,21 +28,17 @@ export default function ReadingShowsPage({
   pendingShow?: string;
   search: ShowSearch;
 }) {
-  const openAttempt = useRef(0);
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
   const [catalog, setCatalog] = useState<Awaited<
     ReturnType<typeof loadReadingCatalog>
   > | null>(null);
-  const [books, setBooks] = useState<ReadingSummary[]>([]),
-    [scope, setScope] = useState("all"),
-    [busy, setBusy] = useState(""),
-    [error, setError] = useState(""),
-    [revision, setRevision] = useState(0);
-  const [openFailure, setOpenFailure] = useState<{
-    key: string;
-    fault: SaviError;
-  } | null>(null);
+  const [scope, setScope] = useState("all");
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const libraryRevision = useLibraryRevision();
+  const sync = useAudioSync().enabled;
+  const retry = () => setRevision((v) => v + 1);
   useEffect(() => {
     let alive = true;
     setError("");
@@ -56,18 +49,10 @@ export default function ReadingShowsPage({
       .catch((e) => {
         if (alive) setError(String(e));
       });
-    void repository
-      .list()
-      .then((r) => {
-        if (alive) setBooks(latestEpisodeReadings(r.books));
-      })
-      .catch((e) => {
-        if (alive) setError(String(e));
-      });
     return () => {
       alive = false;
     };
-  }, [repository, revision]);
+  }, [repository, revision, libraryRevision, sync]);
   const showKey = useMemo(
     () =>
       knownKey ??
@@ -77,191 +62,118 @@ export default function ReadingShowsPage({
     [knownKey, pendingShow, catalog],
   );
   const inShow = Boolean(showKey || pendingShow);
-  useEffect(() => {
-    setBusy("");
-    setOpenFailure(null);
-    return () => {
-      openAttempt.current++;
-    };
-  }, [showKey, scope, lang]);
   const all = catalog?.episodes ?? [];
   const groups = showGroups(all);
-  const matchesScope = (e: LibraryEpisode) =>
-    scope === "all" || matchesLanguage(e.lang, lang) || e.lang === null;
-  const shows = buildShowLibrary(all.filter(matchesScope), groups).shows;
   const single = singleEpisodeId(showKey);
   const showEpisodes = all.filter((e) =>
     single !== undefined ? e.id === single : groups.keyFor(e) === showKey,
   );
-  const rows = orderedReadingEpisodes(showEpisodes.filter(matchesScope));
+  const rows = orderedReadingEpisodes(
+    showEpisodes.filter(
+      (ep) => scope === "all" || !ep.lang || matchesLanguage(ep.lang, lang),
+    ),
+  );
   const first = showEpisodes[0];
   const title = first && (groups.labelFor(first) ?? displayTitle(first));
-  const showScope = (inShow ? showEpisodes : all).some(
+  const showScope = showEpisodes.some(
     (ep) => ep.lang && !matchesLanguage(ep.lang, lang),
   );
-  const commonLang =
-    rows[0]?.lang && rows.every((e) => e.lang === rows[0].lang)
-      ? rows[0].lang
-      : undefined;
-  async function open(ep: LibraryEpisode) {
-    const key = readingEpisodeKey(ep);
-    if (busy === key) return;
-    const attempt = ++openAttempt.current;
-    setBusy(key);
-    setOpenFailure(null);
-    try {
-      const record = await prepareEpisodeReading(repository, ep);
-      if (attempt === openAttempt.current)
-        navigate({ page: "reading", bookId: record.document.id, showKey });
-    } catch (e) {
-      if (attempt === openAttempt.current)
-        setOpenFailure({
-          key,
-          fault: toSaviError(e, {
-            component: "ui.readingShowsPage",
-            code: "reading_unloadable",
-          }),
-        });
-    } finally {
-      if (attempt === openAttempt.current) setBusy("");
-    }
-  }
+  const available = useMemo(
+    () => catalog?.episodes.flatMap((ep) => ep.drive ?? []) ?? [],
+    [catalog],
+  );
+  const warnings = catalog?.warnings ?? [];
   return (
-    <section className="reading-library">
-      <button className="reading-show-back" onClick={goBack}>
-        ← {inShow ? "Your shows" : "Reading"}
-      </button>
-      <header className="reading-library-head">
-        <div>
-          <h1>{title || (inShow ? "Episodes" : "Read from your shows")}</h1>
-          {inShow && rows.length > 0 && (
-            <p>
-              {rows.length} {rows.length === 1 ? "episode" : "episodes"}
-              {commonLang && (
-                <>
-                  {" "}
-                  · <span lang={commonLang}>{langName(commonLang)}</span>
-                </>
-              )}
-            </p>
-          )}
+    <section className={inShow ? "library-episodes" : "library-shows"}>
+      {inShow ? (
+        <div className="episode-heading">
+          <PageHeader
+            artwork={
+              showKey && first && title ? (
+                <ShowArtwork
+                  showKey={showKey}
+                  title={title}
+                  captureId={first.captureId}
+                />
+              ) : undefined
+            }
+            title={title || "Episodes"}
+            onBack={goBack}
+            backLabel="Back to shows"
+            subtitle={
+              rows.length
+                ? `${rows.length} ${rows.length === 1 ? "episode" : "episodes"}`
+                : undefined
+            }
+            actions={
+              (showScope || scope !== "all") && (
+                <select
+                  className="library-language"
+                  aria-label="Episode language"
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                >
+                  <option value="all">All languages</option>
+                  <option value="current">{langName(lang)}</option>
+                </select>
+              )
+            }
+          />
         </div>
-        {(showScope || scope !== "all") && (
-          <label className="reading-show-scope">
-            Language
-            <select
-              aria-label="Show reading language"
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-            >
-              <option value="all">All languages</option>
-              <option value="current">{langName(lang)}</option>
-            </select>
-          </label>
-        )}
-      </header>
-      {error && (
+      ) : (
+        <LibraryHeader shelf="all" />
+      )}
+      {(error || !!warnings.length) && (
         <div role="alert" className="reading-error">
-          {error}{" "}
-          <button onClick={() => setRevision((v) => v + 1)}>Retry</button>
+          {error || warnings.join(" ")} <button onClick={retry}>Retry</button>
         </div>
       )}
-      {catalog?.warnings.map((w) => (
-        <p role="status" key={w}>
-          {w}
-        </p>
-      ))}
       {!catalog && !error && (
         <p role="status">
           <LoadingLabel>Loading your shows…</LoadingLabel>
         </p>
       )}
-      {!inShow ? (
+      {!inShow && catalog && (
         <ShowShelf
-          shows={shows}
+          shows={catalog.shows ?? []}
           search={search}
-          onOpen={(key) =>
-            navigate({ page: "reading", shows: true, showKey: key })
+          onOpen={(key) => {
+            setScope("all");
+            navigate({ page: "reading", shows: true, showKey: key });
+          }}
+        />
+      )}
+      {inShow && rows.length > 0 && (
+        <EpisodeRows
+          key={JSON.stringify([showKey, scope, lang])}
+          rows={rows}
+          label={episodeLabel}
+          showKey={showKey}
+          remote={catalog?.remote ?? []}
+          available={available}
+          onDeleted={(removed) =>
+            setCatalog(
+              (prev) =>
+                prev && {
+                  ...prev,
+                  episodes: prev.episodes.filter((ep) => ep !== removed),
+                },
+            )
           }
         />
-      ) : (
-        <div className="reading-show-episodes">
-          {rows.map((ep) => {
-            const key = readingEpisodeKey(ep),
-              book = books.find(
-                (b) => b.source?.episodeKey === key && !b.progress.archived,
-              );
-            const language = !commonLang && ep.lang;
-            const percent =
-              book &&
-              Math.min(
-                99,
-                Math.round(
-                  (book.progress.sentence / Math.max(1, book.sentenceCount)) *
-                    100,
-                ),
-              );
-            const progress = book?.progress.finished
-              ? "Finished"
-              : percent
-                ? `${percent}% read`
-                : book
-                  ? "Started"
-                  : "";
-            return (
-              <div key={key}>
-                <button
-                  disabled={busy === key}
-                  className="reading-episode-row"
-                  onClick={() => void open(ep)}
-                >
-                  <span>
-                    <strong>{episodeLabel(ep)}</strong>
-                    {(language || progress) && (
-                      <small>
-                        {language && (
-                          <span lang={language}>{langName(language)}</span>
-                        )}
-                        {language && progress && " · "}
-                        {progress}
-                      </small>
-                    )}
-                  </span>
-                  <span className="reading-episode-action">
-                    {busy === key ? (
-                      <span role="status">
-                        <LoadingLabel>Opening…</LoadingLabel>
-                      </span>
-                    ) : (
-                      <span aria-hidden="true">›</span>
-                    )}
-                  </span>
-                </button>
-                {openFailure?.key === key && (
-                  <div className="reading-episode-failure">
-                    <FaultNotice fault={openFailure.fault} />
-                    <button onClick={() => void open(ep)}>Retry</button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
       )}
       {catalog &&
-        !(inShow ? rows : shows).length &&
+        !(inShow ? rows : all).length &&
         !error &&
-        (catalog.warnings.length ? (
-          <button onClick={() => setRevision((v) => v + 1)}>Retry</button>
-        ) : (
-          <p>
-            {scope === "current"
+        !warnings.length && (
+          <p className="center-state">
+            {scope === "current" && inShow
               ? "No titles in this language. Try All languages."
               : inShow
                 ? "This show has no saved episodes."
                 : "Capture a show on a computer or connect Drive in Settings."}
           </p>
-        ))}
+        )}
     </section>
   );
 }

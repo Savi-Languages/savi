@@ -92,6 +92,39 @@ function highlighted(raw: string): string[] {
     found.push(cleanAnkiField(match[1].split("::")[0]));
   return [...new Set(found)].sort();
 }
+/** A sentence the learner reviewed is not proof they know each word. */
+export function japaneseWord(value: string) {
+  const word = value.normalize("NFKC").trim();
+  return /^[\p{Script=Han}ぁ-ゖァ-ヺー々〆]{1,32}$/u.test(word) ? word : "";
+}
+
+export function matureTargets(notes: EvidenceNote[], minimum = 21) {
+  const found = new Map<string, number>();
+  for (const note of notes) {
+    const days = note.cards.reduce(
+      (max, card) =>
+        card.queue === 2 && card.reps > 0 && card.intervalDays >= minimum
+          ? Math.max(max, card.intervalDays)
+          : max,
+      0,
+    );
+    if (!days) continue;
+    for (const field of fieldChoices(note)) {
+      const words = field.highlighted.length
+        ? field.highlighted
+        : preferred.indexOf(field.name) < 5
+          ? [field.whole]
+          : [];
+      const targets = words.map(japaneseWord).filter(Boolean);
+      if (!targets.length) continue;
+      for (const word of targets)
+        found.set(word, Math.max(found.get(word) ?? 0, days));
+      break;
+    }
+  }
+  return [...found].sort((a, b) => b[1] - a[1]).map(([word]) => word);
+}
+
 function fieldChoices(note: EvidenceNote) {
   return preferred.flatMap((name) => {
     const raw = Object.entries(note.fields).find(

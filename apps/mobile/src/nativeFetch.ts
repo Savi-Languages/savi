@@ -30,6 +30,9 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     }
     const url = new URL(req.url),
       resource = url.pathname.split("/")[2];
+    // A stored response must never settle the player's decision about
+    // whether another device has moved on. The player has its own cache.
+    if (resource === "playback-positions") return transport(input, init);
     const prefix = owner
       ? "response:" + (await digest(JSON.stringify([owner, url.origin]))) + ":"
       : null;
@@ -79,13 +82,22 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
         generation === (generations.get(group) ?? 0)
       ) {
         const { value } = await Preferences.get({ key });
-        if (value !== null)
-          return new Response(value, {
+        if (value !== null) {
+          let offline = value;
+          if (resource === "settings") {
+            // Cached preferences allow offline use, but cannot authorize
+            // sending private transcripts after a reconnect.
+            const cached = JSON.parse(value);
+            if (cached?.settings) delete cached.settings.transcriptSync;
+            offline = JSON.stringify(cached);
+          }
+          return new Response(offline, {
             headers: {
               "content-type": "application/json",
               "x-savi-offline": "1",
             },
           });
+        }
       }
       throw error;
     }

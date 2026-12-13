@@ -10,6 +10,33 @@ import {
   type MintedToken,
 } from "./drive";
 
+it("only looks for the selected show and missing sidecars", async () => {
+  const { fetchFn, calls } = scriptedFetch([
+    () =>
+      jsonRes({
+        files: [
+          {
+            id: "file",
+            appProperties: { saviType: "audio", saviCaptureId: "c" },
+          },
+        ],
+      }),
+    () => jsonRes({ files: [] }),
+  ]);
+  const client = new DriveClient({
+    mintToken: async () => freshToken(),
+    fetchFn,
+  });
+  await client.listShowFiles("show", "Ren's", ["folder"], []);
+  const queries = calls.map((c) => new URL(c.url).searchParams.get("q"));
+  expect(queries).toHaveLength(2);
+  expect(queries[0]).toContain("saviShowId");
+  expect(queries[0]).toContain("Ren\\'s");
+  expect(queries[0]).toContain("'folder' in parents");
+  expect(queries[1]).toContain("saviCaptureId");
+  expect(queries.every((q) => q?.includes("trashed = false"))).toBe(true);
+});
+
 interface Call {
   url: string;
   method: string;

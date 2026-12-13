@@ -17,12 +17,12 @@ import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
 import { displayTitle, showGroups } from "./episodeDisplay";
 import {
-  loadDriveLibrary,
   mergeLibrary,
   type DriveEpisode,
   type LibraryEpisode,
 } from "./driveLibrary";
-import { daemonApi, drive } from "./instances";
+import { daemonApi } from "./instances";
+import { computerLibrary, driveLibrary } from "./libraryReads";
 import { useLibraryRevision } from "./libraryRevision";
 import type { EpisodeSummary } from "./types";
 
@@ -182,8 +182,7 @@ export function useShowLibrary(): ShowLibrary {
         return;
       }
       if (!silent) setError(null);
-      daemonApi
-        .getEpisodes()
+      computerLibrary()
         .then((r) => {
           if (alive.current) setLocal(r.episodes);
         })
@@ -232,7 +231,7 @@ export function useShowLibrary(): ShowLibrary {
     const refresh = () => {
       if (busy || !on) return;
       busy = true;
-      void loadDriveLibrary(drive)
+      void driveLibrary()
         .then((eps) => {
           if (on) setDriveEps(eps);
         })
@@ -256,7 +255,7 @@ export function useShowLibrary(): ShowLibrary {
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [audioSync.enabled]);
+  }, [audioSync.enabled, revision]);
 
   return useMemo(() => {
     const merged = mergeLibrary(

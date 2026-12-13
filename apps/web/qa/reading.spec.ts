@@ -80,7 +80,6 @@ test(
         { timeout: 8000 },
       )
       .toBeCloseTo(7, 1);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await page
       .getByRole("button", { name: "Open passage 2", exact: true })
       .click();
@@ -98,7 +97,7 @@ test(
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to reading library" }).click();
     await expect(
-      page.getByRole("heading", { name: "Reading", exact: true }),
+      page.getByRole("heading", { name: "Library", exact: true }),
     ).toBeVisible();
     // Back commits locally before the background sync reaches the server.
     await expect
@@ -139,6 +138,7 @@ test(
       });
     await page.getByRole("button", { name: "Add to my library" }).click();
     await expect(page.getByRole("heading", { name: "Short" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open passage 1", exact: true })).toBeVisible();
     await expect(
       page.getByText("Add the audiobook on this device to listen."),
     ).toBeVisible();

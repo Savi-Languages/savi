@@ -1,15 +1,12 @@
 import LoadingLabel from "./LoadingLabel";
 import "./showShelf.css";
-import { useState } from "react";
-import { generatedTile, youtubeThumbnail } from "../lib/showTile";
-import { usePoster } from "../lib/usePoster";
-import {
-  useShowLibrary,
-  needsDesktopForRelisten,
-  type ShowEntry,
-} from "../lib/showLibrary";
+import { useEffect, useRef } from "react";
+import { useRelistenCatalog } from "../lib/relistenCatalog";
+import ShowArtwork from "./ShowArtwork";
+import Icon from "./Icon";
+import { needsDesktopForRelisten, type ShowEntry } from "../lib/showLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
-import PageHeader from "./PageHeader";
+import LibraryHeader from "./LibraryHeader";
 import { librarySearchKey } from "../lib/librarySearch";
 
 export type ShowSearch = [query: string, setQuery: (value: string) => void];
@@ -18,50 +15,117 @@ interface Props {
   search: ShowSearch;
 }
 
-/** Re-listen (SV-22): shows first, episodes one level in. The old list put
- *  every episode of every show in one flat column, which stopped being
- *  navigable at about two shows. */
+/** Paged shows in the current study language. */
 export default function RelistenPage({ onOpenShow, search }: Props) {
-  const { shows, loading, unwired, error } = useShowLibrary();
+  const { key, shows, loading, unwired, error, load, busy, more } =
+    useRelistenCatalog();
   const audioSync = useAudioSync();
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6">
-      <PageHeader
-        title="Re-listen"
-        subtitle={
-          shows.length > 0
-            ? `${shows.length} show${shows.length === 1 ? "" : "s"}`
-            : undefined
-        }
-      />
-
-      {/* `unwired` (no daemon — i.e. the web host) is NOT on its own a reason
-          to send the user to the desktop. With Drive audio sync on, the synced
-          half of the library plays here perfectly well: `useShowLibrary` merges
-          it in regardless of the daemon, and `resolveAudioUrl` serves a
-          drive-sourced episode without one. Short-circuiting on `unwired`
-          hid a library the user could already play. EpisodeList has always
-          drawn the line at `unwired && !audioSync.enabled`; this now
-          matches. */}
-      {error ? (
-        <Empty>Couldn't reach the library — {error}</Empty>
+    <div className="library-shows">
+      <LibraryHeader shelf="shows" />
+      {error && !shows.length ? (
+        <Empty>{error}</Empty>
       ) : loading ? (
         <Empty>
           <LoadingLabel>Loading…</LoadingLabel>
         </Empty>
-      ) : shows.length === 0 ? (
+      ) : shows.length === 0 && !more ? (
         <Empty>
           {needsDesktopForRelisten(unwired, audioSync.enabled)
-            ? "Re-listen episodes live on your computer. Open Savi on the " +
-              "desktop to capture and play them — or turn on Google Drive " +
-              "audio sync in settings to play your synced library here."
-            : "Nothing captured yet. Watch something with the browser " +
-              "extension and it will appear here."}
+            ? "Recordings live on your computer. Open Savi on the " +
+              "desktop to capture them or turn on Google Drive " +
+              "audio sync in Settings to read or listen here."
+            : "No shows in this language yet. Try All languages or capture " +
+              "a show with the browser extension."}
         </Empty>
       ) : (
-        <ShowShelf shows={shows} search={search} onOpen={onOpenShow} />
+        <ShowShelf
+          shows={shows}
+          search={search}
+          onOpen={onOpenShow}
+          partial={more || !!error}
+        />
       )}
+      {error && (
+        <button
+          className="secondary-btn"
+          disabled={busy}
+          onClick={() => load("retry")}
+        >
+          Retry recordings
+        </button>
+      )}
+      {more && (
+        <ShowShelfTail
+          key={key}
+          shows={shows}
+          filtering={!!librarySearchKey(search[0])}
+          busy={busy}
+          load={load}
+        />
+      )}
+    </div>
+  );
+}
+
+// Each source pages recordings, so a whole page may add just one title.
+// Show each result immediately, then fill a batch of distinct shows. Stop
+// speculating after four pages unless the user still cannot scroll.
+function ShowShelfTail({
+  shows,
+  filtering,
+  busy,
+  load,
+}: Pick<ReturnType<typeof useRelistenCatalog>, "shows" | "busy" | "load"> & {
+  filtering: boolean;
+}) {
+  const tail = useRef<HTMLDivElement>(null);
+  const batch = useRef({ goal: 12, remaining: 3 });
+  useEffect(() => {
+    const marker = tail.current;
+    if (!marker || busy) return;
+    const root = marker.closest("main");
+    if (!root) return;
+    let requested = false;
+    function request() {
+      if (requested) return;
+      requested = true;
+      const demand = batch.current;
+      if (shows.length >= demand.goal || !demand.remaining) {
+        demand.goal = shows.length + 8;
+        demand.remaining = 4;
+      }
+      demand.remaining--;
+      load("more");
+    }
+    const nearEnd = () => {
+      const space = root.scrollHeight - root.clientHeight;
+      if (
+        (!filtering && space <= 0) ||
+        (root.scrollTop > 0 && space - root.scrollTop < 340)
+      )
+        request();
+    };
+    // A local search with no matches must not drain the entire catalog.
+    // A scroll through filtered results still requests the next batch.
+    const frame = requestAnimationFrame(() => {
+      if (filtering) return;
+      const { goal, remaining } = batch.current;
+      if (shows.length < goal && remaining) request();
+      else nearEnd();
+    });
+    root.addEventListener("scroll", nearEnd, { passive: true });
+    window.addEventListener("resize", nearEnd);
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeEventListener("scroll", nearEnd);
+      window.removeEventListener("resize", nearEnd);
+    };
+  }, [busy, shows, load, filtering]);
+  return (
+    <div ref={tail} className="show-shelf-tail" role="status">
+      {busy && <LoadingLabel>Loading shows…</LoadingLabel>}
     </div>
   );
 }
@@ -83,10 +147,12 @@ export function ShowShelf({
   shows,
   search: [query, setQuery],
   onOpen,
+  partial = false,
 }: {
   shows: ShowEntry[];
   search: ShowSearch;
   onOpen(key: string): void;
+  partial?: boolean;
 }) {
   const needle = librarySearchKey(query);
   const visible = shows.filter((show) =>
@@ -94,25 +160,32 @@ export function ShowShelf({
   );
   return (
     <div className="show-shelf">
-      {(shows.length > 1 || query) && (
-        <input
-          type="search"
-          aria-label="Find a show"
-          placeholder="Find a show"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      {(partial || shows.length > 1 || query) && (
+        <div className="library-search">
+          <Icon name="search" size={19} />
+          <input
+            type="search"
+            aria-label="Find a show"
+            placeholder="Find a show"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       )}
       <ul>
         {visible.map((show) => (
           <li key={show.key}>
-            <ShowTile show={show} onOpen={() => onOpen(show.key)} />
+            <ShowTile
+              show={show}
+              partial={partial}
+              onOpen={() => onOpen(show.key)}
+            />
           </li>
         ))}
       </ul>
       {!!needle && !visible.length && (
         <div role="status">
-          No matching shows.{" "}
+          {partial ? "No matches in loaded shows." : "No matching shows."}{" "}
           <button onClick={() => setQuery("")}>Clear search</button>
         </div>
       )}
@@ -123,56 +196,29 @@ export function ShowShelf({
 export function ShowTile({
   show,
   onOpen,
+  partial = false,
 }: {
   show: ShowEntry;
   onOpen(): void;
+  partial?: boolean;
 }) {
-  const tile = generatedTile(show.key, show.label);
-  // A YouTube capture already supplies artwork without a poster lookup.
-  const thumb = youtubeThumbnail(show.cover.captureId);
-  // Only ask the cloud when nothing cheaper already answered. A 501 (no TMDB
-  // token on this deployment) resolves to null like any other failure, so the
-  // generated tile below is always a complete fallback.
-  const fetched = usePoster(show.key, show.label, thumb === null);
-  // Tiles are 16:9, so the BACKDROP is the primary artwork and the portrait
-  // poster is the fallback — a poster cropped to landscape usually loses the
-  // title treatment, which is the part that makes a show recognisable.
-  const [failed, setFailed] = useState<string[]>([]);
-  const [loaded, setLoaded] = useState<string>();
-  const art = [fetched?.backdropUrl, fetched?.posterUrl, thumb].find(
-    (url): url is string => !!url && !failed.includes(url),
-  );
-  // A portrait poster in a landscape frame still needs letterboxing; a
-  // backdrop and a YouTube thumbnail both fill it natively.
-  const letterbox = art && art === fetched?.posterUrl;
-
   return (
     <button type="button" onClick={onOpen} className="show-tile">
-      <span
-        className="show-art"
-        aria-hidden="true"
-        style={{ background: tile.background }}
-      >
-        {(!art || loaded !== art) && tile.initials}
-        {art && (
-          <img
-            key={art}
-            src={art}
-            alt=""
-            loading="lazy"
-            className={letterbox ? "show-poster" : undefined}
-            style={{ opacity: loaded === art ? 1 : 0 }}
-            onLoad={() => setLoaded(art)}
-            onError={() => setFailed((urls) => [...urls, art])}
-          />
-        )}
-      </span>
+      <ShowArtwork
+        showKey={show.key}
+        title={show.label}
+        captureId={show.cover.captureId}
+      />
       <span className="show-caption">
         <strong>{show.label}</strong>{" "}
-        <small>
-          {show.episodeCount} {show.episodeCount === 1 ? "episode" : "episodes"}
-        </small>
+        {!partial && (
+          <small>
+            {show.episodeCount}{" "}
+            {show.episodeCount === 1 ? "episode" : "episodes"}
+          </small>
+        )}
       </span>
+      <Icon className="show-disclosure" name="forward" size={17} />
     </button>
   );
 }

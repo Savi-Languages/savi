@@ -6,7 +6,9 @@ import {
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { resetTranscriptSync } from "./lib/transcriptSyncSettings";
-import { drainSoon, drive } from "./lib/instances";
+import { clearRelistenCatalog } from "./lib/relistenCatalog";
+import { drive } from "./lib/instances";
+import { startProgressSync } from "./lib/accountProgress";
 import {
   goBack,
   isEpisodeView,
@@ -49,18 +51,12 @@ export default function App({
   const route = useRoute();
   const lang = useAppLang();
   const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
-  const relistenSearch = useState("");
-  const readingShowSearch = useState("");
-  const readingLibrary = useReadingLibraryState(route.page === "reading");
+  const showSearch = useState("");
+  const readingLibrary = useReadingLibraryState(
+    route.page === "reading" || route.page === "relisten",
+  );
 
-  // Drain anything queued from a previous offline session, and again
-  // whenever connectivity returns.
-  useEffect(() => {
-    drainSoon();
-    const onOnline = () => drainSoon();
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
-  }, []);
+  useEffect(startProgressSync, []);
 
   // Desktop-only in practice: daemonApi has no configured base URL on web.
   // Read AnkiConnect locally, upload only a compact study-evidence snapshot,
@@ -76,6 +72,7 @@ export default function App({
   // those threw away the URL the listener was on.
   useEffect(() => {
     return () => {
+      clearRelistenCatalog();
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
@@ -180,30 +177,10 @@ export default function App({
     <AppShell key={route.page} route={route} scrollPositions={scrollPositions}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
-          <EpisodeList
-            showKey={route.showKey}
-            onBack={goBack}
-            onOpen={(episode, episodeQueue) =>
-              navigate({
-                page: "relisten",
-                episode,
-                view: "player",
-                showKey: route.showKey,
-                episodeQueue,
-              })
-            }
-            onOpenTakes={(episode) =>
-              navigate({
-                page: "relisten",
-                episode,
-                view: "takes",
-                showKey: route.showKey,
-              })
-            }
-          />
+          <EpisodeList key={route.showKey} showKey={route.showKey} />
         ) : (
           <RelistenPage
-            search={relistenSearch}
+            search={showSearch}
             onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
           />
         ))}
@@ -213,7 +190,7 @@ export default function App({
           <ReadingShowsPage
             showKey={route.showKey}
             pendingShow={route.pendingShow}
-            search={readingShowSearch}
+            search={showSearch}
           />
         ) : (
           <ReadingPage {...readingLibrary} />

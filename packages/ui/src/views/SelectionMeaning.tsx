@@ -1,3 +1,5 @@
+import { matchesLanguage } from "../lib/languageTag";
+import { hiraganaReading } from "../lib/readingFurigana";
 import type { RangeWord } from "../lib/readerDictionary";
 import ReaderAnswerText from "./ReaderAnswerText";
 
@@ -32,7 +34,23 @@ export default function SelectionMeaning({
   words,
   lang,
 }: SelectionResult & { lang: string }) {
+  const paragraphs = text
+    .trim()
+    .split(/\r?\n(?:[ \t]*\r?\n)+/)
+    .filter(Boolean);
   const boundary = boundaryNote(words);
+  const spoken = words.map(
+    (part) =>
+      part.reading || (!/\p{Script=Han}/u.test(part.word) ? part.word : ""),
+  );
+  const phrase = words.map((part) => part.word).join("");
+  const kana =
+    matchesLanguage(lang, "ja") &&
+    !boundary &&
+    /\p{Script=Han}/u.test(phrase) &&
+    spoken.every(Boolean)
+      ? hiraganaReading(spoken.join(""))
+      : "";
   const visible = words.filter(
     (part) =>
       part.meaning ||
@@ -42,9 +60,14 @@ export default function SelectionMeaning({
   );
   return (
     <>
-      {text && (
+      {kana && (
+        <p className="reader-phrase-kana" lang="ja" aria-label="Reading">
+          {kana}
+        </p>
+      )}
+      {paragraphs.length > 0 && (
         <div className="reader-phrase-meaning">
-          {text.split("\n\n").map((paragraph, i) => (
+          {paragraphs.map((paragraph, i) => (
             <p key={i}>
               <ReaderAnswerText text={paragraph} />
             </p>
@@ -77,23 +100,25 @@ export default function SelectionMeaning({
                   <small>{part.reading}</small>
                 )}
               </dt>
-              <dd>
-                {part.meaning ||
-                  (part.senses?.length ? (
-                    <details>
-                      <summary
-                        aria-label={"Dictionary meanings for " + part.word}
-                      >
-                        Dictionary meanings
-                      </summary>
-                      <ul>
-                        {part.senses.map((sense) => (
-                          <li key={sense}>{sense}</li>
-                        ))}
-                      </ul>
-                    </details>
-                  ) : null)}
-              </dd>
+              {(part.meaning || !!part.senses?.length) && (
+                <dd>
+                  {part.meaning ||
+                    (part.senses?.length ? (
+                      <details>
+                        <summary
+                          aria-label={"Dictionary meanings for " + part.word}
+                        >
+                          Dictionary meanings
+                        </summary>
+                        <ul>
+                          {part.senses.map((sense) => (
+                            <li key={sense}>{sense}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null)}
+                </dd>
+              )}
             </div>
           ))}
         </dl>

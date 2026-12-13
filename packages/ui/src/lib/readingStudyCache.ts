@@ -5,7 +5,14 @@ import {
 } from "./readingRepository";
 import type { DictResponse } from "./types";
 
-type Row = { key: string; value: DictResponse | string };
+import type { RangeWord } from "./readerDictionary";
+import type { WordExamples } from "./wordExamples";
+
+type Selection = { text: string; words: RangeWord[] };
+type Row = {
+  key: string;
+  value: DictResponse | string | Selection | WordExamples;
+};
 /**
  * Device-only study aids. These never create knowledge, review, or exposure
  * events.
@@ -59,6 +66,22 @@ export class ReadingStudyCache {
         return false;
       }
     });
+  }
+  async selection(key: string, load: () => Promise<Selection>) {
+    const kind = "selected-kana-v1";
+    const old = await this.read<Selection>(kind, [key]);
+    if (old) return old;
+    const value = await load();
+    if (value.text.trim()) await this.save(kind, [key], value, 64);
+    return value;
+  }
+  async examples(key: string, load: () => Promise<WordExamples>) {
+    const kind = "word-examples-v1";
+    const old = await this.read<WordExamples>(kind, [key]);
+    if (old) return old;
+    const value = await load();
+    if (value.examples.length) await this.save(kind, [key], value, 32);
+    return value;
   }
   dictionary(lang: string, word: string) {
     return this.read<DictResponse>("dictionary", [lang, word]);

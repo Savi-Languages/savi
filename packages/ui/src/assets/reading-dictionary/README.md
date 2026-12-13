@@ -23,3 +23,13 @@ Installation checks the download size and SHA-256. The worker saves the compress
 A successful installation atomically replaces older packs. Removing the dictionary clears its original and index together. Cancelling an installation stops the worker. Online lookup remains available during the download.
 
 The pack covers dictionary definitions and expression matching. Kanji/RTK details, pitch/frequency metadata and AI explanations continue through their existing Savi services. Only explicitly labelled community RTK stories are rendered; personal stories remain excluded.
+
+## Episode suggestions
+
+Run `python3 scripts/build-study-terms.py` after regenerating the pack.
+The optional `study-terms.bin` index contains sorted written forms of
+dictionary entries with kanji, restricted to two through seven characters
+and selected parts of speech. It is derived from the same JMdict pack
+and carries the same EDRDG copyright and CC BY-SA 4.0 licence above.
+Suggestions load this smaller index on demand to check rare words without
+downloading definitions or sending captions to a vocabulary service.

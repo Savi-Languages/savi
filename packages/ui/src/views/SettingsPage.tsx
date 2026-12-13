@@ -1,3 +1,4 @@
+import VocabularySetup from "./VocabularySetup";
 import LoadingLabel from "./LoadingLabel";
 import { accountSubject } from "../lib/accountSubject";
 import TargetSettingsSection from "./TargetSettingsSection";
@@ -11,7 +12,9 @@ import {
   setWordToolsPreference,
   useWordToolsPreference,
 } from "../lib/wordToolsPreference";
-import { api, daemonApi, queue } from "../lib/instances";
+import { api, queue } from "../lib/instances";
+import { syncAccountProgress } from "../lib/accountProgress";
+import ProgressSyncPanel from "./ProgressSyncPanel";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
 import ScenePracticeSection from "./ScenePracticeSection";
@@ -55,7 +58,6 @@ export default function SettingsPage({
   mobile,
   mobileCapture,
 }: Props) {
-  const [queued, setQueued] = useState(0);
   const [retained, setRetained] = useState(0);
   const [recoverable, setRecoverable] = useState(0);
   const [ownsLegacy, setOwnsLegacy] = useState(false);
@@ -68,7 +70,6 @@ export default function SettingsPage({
     }
   });
   const [status, setStatus] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [privacyStatus, setPrivacyStatus] = useState("");
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
@@ -83,7 +84,6 @@ export default function SettingsPage({
   const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
 
   useEffect(() => {
-    void queue.count().then(setQueued);
     void queue.retainedCount().then(setRetained);
     void queue.recoverableCount().then(setRecoverable);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
@@ -112,30 +112,12 @@ export default function SettingsPage({
       .catch(() => {});
   };
 
-  const syncNow = async () => {
-    if (syncing) return;
-    setSyncing(true);
-    setStatus(null);
-    try {
-      const result = await queue.drain(api, daemonApi);
-      setQueued(result.remaining);
-      setStatus(
-        result.remaining === 0
-          ? "Activity synced."
-          : "Some activity is still on this device. Try syncing again.",
-      );
-    } catch {
-      setStatus("Sync failed. Your activity is still on this device.");
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   async function savePrivacy(enabled: boolean) {
     setSavingPrivacy(true);
     setPrivacyStatus("");
     try {
       const saved = await updateTranscriptSync(api, enabled);
+      if (saved.enabled) void syncAccountProgress().catch(() => {});
       setPrivacyStatus(
         saved.enabled
           ? "Captured transcripts can sync across devices."
@@ -234,10 +216,12 @@ export default function SettingsPage({
         </section>
       </SettingsGroup>
       <SettingsGroup title="Study and practice" icon="review">
+        {lang === "ja" && <VocabularySetup />}
         <TargetSettingsSection />
         <ScenePracticeSection />
       </SettingsGroup>
       <SettingsGroup title="Privacy and sync" icon="cloud">
+        <ProgressSyncPanel key={String(transcriptSync.enabled)} />
         <section className="settings-item">
           <label className="settings-toggle">
             <span>Sync captured transcripts</span>
@@ -251,9 +235,10 @@ export default function SettingsPage({
             />
           </label>
           <p id="savi-transcript-privacy" className="text-sm text-muted">
-            When off, new captures and their reading progress stay here.
-            Existing cloud copies remain. Translation and study can send
-            selected passages.
+            Bookmarks and positions sync automatically when signed in. Turn this
+            on to also upload transcript text. Turning it off leaves existing
+            cloud copies in place. Translation and study can send selected
+            passages.
           </p>
           <p role="status" className="empty:hidden text-sm text-muted">
             {savingPrivacy ? (
@@ -274,7 +259,7 @@ export default function SettingsPage({
             </button>
           )}
         </section>
-        {(queued > 0 || retained > 0 || status) && (
+        {(retained > 0 || status) && (
           <section
             className={
               "flex flex-wrap items-center justify-between gap-3 " +
@@ -289,21 +274,7 @@ export default function SettingsPage({
                   syncing.
                 </span>
               )}
-              {queued > 0 &&
-                `${queued} event${queued === 1 ? "" : "s"} waiting to sync`}
             </span>
-            {queued > 0 && (
-              <button
-                className={
-                  "min-h-11 rounded-[10px] border border-border px-4 " +
-                  "text-accent hover:bg-surface-2"
-                }
-                disabled={syncing}
-                onClick={() => void syncNow()}
-              >
-                {syncing ? <LoadingLabel>Syncing…</LoadingLabel> : "Sync now"}
-              </button>
-            )}
             {status && (
               <p role="status" className="w-full text-sm text-muted">
                 {status}
@@ -343,12 +314,10 @@ export default function SettingsPage({
                 void queue
                   .recoverLegacy(recoveryOwner)
                   .then(async (count) => {
-                    setQueued(await queue.count());
                     setRetained(await queue.retainedCount());
                     setRecoverable(await queue.recoverableCount());
-                    setStatus(
-                      `Recovered ${count} events. Choose Sync now to send.`,
-                    );
+                    setStatus(`Recovered ${count} events for this account.`);
+                    void syncAccountProgress().catch(() => {});
                   })
                   .catch((e) =>
                     setStatus(

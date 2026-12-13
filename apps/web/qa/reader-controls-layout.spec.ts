@@ -1,20 +1,38 @@
 import { expect, test } from "@playwright/test";
 
-test("reader controls align and passage actions match the mode", async ({
+test("one reader offers playback and study together", async ({
   page,
+  browserName,
 }) => {
   test.setTimeout(120_000);
-  await page.goto("/qa/reading.html");
+  // Windows WebKit needs an HTTP clip that covers both timed passages.
+  const httpAudio = process.platform === "win32" && browserName === "webkit";
+  await page.goto("/qa/reading.html" + (httpAudio ? "?httpAudio=long" : ""));
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await button("Listen").click();
+  await expect(page.getByRole("group", { name: "Reader mode" })).toHaveCount(0);
+  await expect(button("Listen")).toHaveCount(0);
+  await expect(button("Read")).toHaveCount(0);
   const second = button("Play passage 2");
+  const study = button("Open passage 2");
+  await expect(study).toBeVisible();
   await page.waitForFunction(
     () =>
       (document.querySelector("audio")?.readyState ?? 0) >=
       HTMLMediaElement.HAVE_CURRENT_DATA,
   );
+  await expect(second).toBeVisible();
+  const playCue = (await second.boundingBox())!;
+  const openStudy = (await study.boundingBox())!;
+  expect(
+    Math.min(playCue.width, playCue.height, openStudy.width, openStudy.height),
+  ).toBeGreaterThanOrEqual(44);
+  expect(playCue.x + playCue.width).toBeLessThan(openStudy.x);
+  expect(playCue.y).toBe(openStudy.y);
+  await expect(button("Open passage 3")).toBeVisible();
+  await expect(button("Play passage 3")).toHaveCount(0);
+  await expect(page.locator("audio")).toHaveJSProperty("paused", true);
   await second.click();
   await expect(button("Pause")).toBeVisible({ timeout: 30_000 });
   await expect
@@ -48,7 +66,6 @@ test("reader controls align and passage actions match the mode", async ({
   expect(Math.abs(input.y - go.y)).toBeLessThan(2);
   expect(input.x + input.width).toBeLessThan(go.x);
   await button("Close Book contents").click();
-  await button("Read").click();
   const slider = page.getByLabel("Audio position");
   const labels = page.locator(".reader-timeline span").first();
   const box = (await slider.boundingBox())!;
@@ -56,11 +73,60 @@ test("reader controls align and passage actions match the mode", async ({
   expect(box.y + box.height).toBeLessThanOrEqual(
     (await labels.boundingBox())!.y + 1,
   );
-  await button("Open passage 2").click();
+  await study.click();
   await expect(page.getByRole("dialog", { name: "Passage 2" })).toBeVisible();
+  await button("Add bookmark for passage 2").click();
+  await button("Close Passage 2").click();
+  await expect(page.locator('[data-sentence="1"]')).toHaveAttribute(
+    "data-bookmarked",
+    "true",
+  );
+  await expect(second).toBeVisible();
+  await expect(study).toBeVisible();
 });
 
-test("Read marks the spoken cue and holds it at the pause boundary", async ({
+test("following playback keeps a separate reading position", async ({
+  page,
+  browserName,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const httpAudio = process.platform === "win32" && browserName === "webkit";
+  await page.goto("/qa/reading.html" + (httpAudio ? "?httpAudio=long" : ""));
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.waitForFunction(
+    () =>
+      (document.querySelector("audio")?.readyState ?? 0) >=
+      HTMLMediaElement.HAVE_CURRENT_DATA,
+  );
+  await button("Book contents").click();
+  const passage = page.getByLabel("Go to passage");
+  await passage.fill("25");
+  await button("Go").click();
+  const saved = page.locator('[data-sentence="24"]');
+  const location = page.locator(".reader-location");
+  await expect(saved).toBeInViewport();
+  await expect(location).toContainText("Passage 25 of 60");
+  await button("Play").click();
+  await expect(page.locator(".reading-reader")).toHaveAttribute(
+    "data-listening-focus",
+    "true",
+  );
+  await expect(page.locator('[data-sentence="0"]')).toBeInViewport();
+  await page.waitForFunction(
+    () => document.querySelector("audio")!.currentTime > 0.5,
+  );
+  await button("Pause").click();
+  await expect(location).toContainText(/Passage [12] of 60/);
+  await button("Book contents").click();
+  await expect(passage).toHaveValue("25");
+  await button("Resume reading").click();
+  await expect(saved).toBeInViewport();
+  await expect(location).toContainText("Passage 25 of 60");
+});
+
+test("The reader marks the spoken cue and holds it at the pause boundary", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -68,7 +134,6 @@ test("Read marks the spoken cue and holds it at the pause boundary", async ({
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await button("Read").click();
   await page.waitForFunction(
     () =>
       (document.querySelector("audio")?.readyState ?? 0) >=
@@ -101,12 +166,23 @@ test("Read marks the spoken cue and holds it at the pause boundary", async ({
     });
     return seen;
   });
+  const round = () =>
+    page.locator(".reader-transport .reading-play").evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      return (
+        r.width === r.height &&
+        r.height >= 48 &&
+        getComputedStyle(b).borderRadius === "50%"
+      );
+    });
+  expect(await round()).toBe(true);
   await button("Play").click();
   await expect(button("Continue to next sentence")).toBeVisible({
     timeout: 20000,
   });
   await expect(current).toHaveAttribute("data-sentence", "1");
   await expect(current).not.toHaveAttribute("data-playing", "true");
+  expect(await round()).toBe(true);
   await button("Continue to next sentence").click();
   await expect
     .poll(() => observed.evaluate((seen) => [...seen]))

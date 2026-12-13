@@ -6,7 +6,8 @@ test("show and episode lists keep independent scroll positions", async ({
   test.slow();
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto("/qa/reading.html?shows&longShelf");
-  await page.getByRole("button", { name: /Read from your shows/ }).click();
+  await page.getByRole("button", { name: "Shows", exact: true }).click();
+  await page.getByLabel("Show language").selectOption("all");
   const main = page.getByRole("main");
   const scroll = () => main.evaluate((el) => Math.round(el.scrollTop));
   const show = page.getByRole("button", { name: /Series 33/ });
@@ -14,10 +15,10 @@ test("show and episode lists keep independent scroll positions", async ({
   await expect.poll(scroll).toBeGreaterThan(100);
   const shelfTop = await scroll();
   await show.click();
-  const first = page.getByRole("button", { name: /S01E01/ });
+  const first = page.getByRole("button", { name: /Read S01E01/ });
   await expect(first).toBeInViewport();
   expect(await scroll()).toBe(0);
-  const episode = page.getByRole("button", { name: /S01E20/ });
+  const episode = page.getByRole("button", { name: /Read S01E20/ });
   await episode.scrollIntoViewIfNeeded();
   await expect.poll(scroll).toBeGreaterThan(100);
   const episodeTop = await scroll();
@@ -28,7 +29,7 @@ test("show and episode lists keep independent scroll positions", async ({
   await expect
     .poll(async () => Math.abs((await scroll()) - episodeTop))
     .toBeLessThan(3);
-  await page.getByRole("button", { name: "← Your shows" }).click();
+  await page.getByRole("button", { name: "Back to shows" }).click();
   await expect(show).toBeInViewport();
   await expect
     .poll(async () => Math.abs((await scroll()) - shelfTop))
@@ -37,12 +38,13 @@ test("show and episode lists keep independent scroll positions", async ({
 
 async function openFirst(page: import("@playwright/test").Page, query = "") {
   await page.goto("/qa/reading.html?shows" + query);
-  await page.getByRole("button", { name: /Read from your shows/ }).click();
+  await page.getByRole("button", { name: "Shows", exact: true }).click();
+  await page.getByLabel("Show language").selectOption("all");
   await page.getByRole("button", { name: /QA Show/ }).click();
-  const rows = page.locator(".reading-episode-row");
+  const rows = page.locator(".episode-read");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText("S01E01");
-  await expect(rows.nth(1)).toContainText("S01E02");
+  await expect(rows.nth(0)).toHaveAccessibleName(/Read S01E01/);
+  await expect(rows.nth(1)).toHaveAccessibleName(/Read S01E02/);
   await rows.first().click();
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 }
@@ -103,12 +105,12 @@ test("cold links keep the show and a book's parent", async ({ page }) => {
   await expect(show).toBeVisible();
   await page.goto(showPath + "?shows");
   await expect(show).toBeVisible();
-  await expect(page.locator(".reading-episode-row")).toHaveCount(3);
+  await expect(page.locator(".episode-read")).toHaveCount(3);
   await page.goto("/reading/shows/" + "0".repeat(16) + "?shows");
   await expect(
     page.getByText("This show has no saved episodes."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "← Your shows" }).click();
+  await page.getByRole("button", { name: "Back to shows" }).click();
   await expect(page.getByRole("button", { name: /QA Show/ })).toBeVisible();
 });
 
@@ -120,9 +122,19 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await page.getByText("Audiobook", { exact: true }).click();
   await expect(source).toContainText("Audio for some passages");
   await page.getByRole("button", { name: "Close Reader settings" }).click();
+  await expect(page.getByRole("group", { name: "Reader mode" })).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Read", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Open passage 1", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play passage 1", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play passage 2", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open passage 2", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("25");
   await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -131,8 +143,10 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   ).toBeVisible();
   await page.getByRole("button", { name: "Back to episodes" }).click();
   // Back returns to the episode list when opened through a show.
-  await page.getByRole("button", { name: "← Your shows", exact: true }).click();
-  await page.getByRole("button", { name: "← Reading", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Back to shows", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Books", exact: true }).click();
   const resume = page.getByRole("region", { name: "Continue reading" });
   const group = resume.getByRole("button", { name: "QA Show", exact: true });
   await expect(group).toHaveAttribute("aria-expanded", "false");
@@ -170,9 +184,9 @@ test(
     await openFirst(page, "&oldReadingServer");
     await page.getByRole("button", { name: "Back to episodes" }).click();
     await page
-      .getByRole("button", { name: "← Your shows", exact: true })
+      .getByRole("button", { name: "Back to shows", exact: true })
       .click();
-    await page.getByRole("button", { name: "← Reading", exact: true }).click();
+    await page.getByRole("button", { name: "Books", exact: true }).click();
     await expect(
       page.getByText(/cloud sync needs a server update/),
     ).toHaveCount(0);
@@ -242,8 +256,10 @@ test("resume previews include a show opened in another language", async ({
 }) => {
   await openFirst(page, "&showLanguage=en");
   await page.getByRole("button", { name: "Back to episodes" }).click();
-  await page.getByRole("button", { name: "← Your shows", exact: true }).click();
-  await page.getByRole("button", { name: "← Reading", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Back to shows", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Books", exact: true }).click();
   const search = page.getByLabel("Search reading library");
   await search.fill("　Ｓ０１Ｅ０１　");
   await page
@@ -279,9 +295,9 @@ test(
     await expect(timeline).toHaveValue("5000");
     await page.getByRole("button", { name: "Back to episodes" }).click();
     await page
-      .getByRole("button", { name: "← Your shows", exact: true })
+      .getByRole("button", { name: "Back to shows", exact: true })
       .click();
-    await page.getByRole("button", { name: "← Reading", exact: true }).click();
+    await page.getByRole("button", { name: "Books", exact: true }).click();
     await page.goto("/qa/reading.html?shows&slowAudio");
     // WebKit may announce a provisional seek during startup. Verify the
     // decoder actually finishes a seek near the saved clock.

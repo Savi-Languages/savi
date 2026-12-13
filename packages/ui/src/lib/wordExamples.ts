@@ -122,6 +122,6 @@ export function loadWordExamples(
       throw error;
     });
   requests.set(key, promise);
-  if (requests.size > 8) requests.delete(requests.keys().next().value!);
+  if (requests.size > 32) requests.delete(requests.keys().next().value!);
   return promise;
 }

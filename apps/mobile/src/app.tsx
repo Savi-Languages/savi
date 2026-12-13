@@ -1,3 +1,6 @@
+import { configureVocabularyImport } from "@ui/lib/vocabularySetup";
+import { readAnkiCollectionFile } from "./ankiCollectionFile";
+configureVocabularyImport(readAnkiCollectionFile);
 import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import { configureAnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
 import { nativeAnkiEvidence } from "./nativeAnkiEvidence";

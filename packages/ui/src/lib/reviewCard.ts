@@ -34,7 +34,7 @@ const defaults: CardDisplay = {
   screenshot: true,
   audio: true,
   meaning: false,
-  kanji: false,
+  kanji: true,
   examples: false,
   similar: false,
   opposites: false,
@@ -42,6 +42,13 @@ const defaults: CardDisplay = {
   furigana: true,
   context: true,
 };
+export function frontAudioEnabled() {
+  try {
+    return localStorage.getItem("savi.frontAudio") !== "off";
+  } catch {
+    return true;
+  }
+}
 export function readCardDisplay(): CardDisplay {
   try {
     const saved = JSON.parse(
@@ -179,7 +186,7 @@ export function loadReviewCard(
         // dictionary data.
         const savedKey = JSON.stringify([...identity, false]);
         requests.set(savedKey, request);
-        if (requests.size > 8) requests.delete(requests.keys().next().value!);
+        if (requests.size > 32) requests.delete(requests.keys().next().value!);
       }
       return result;
     })
@@ -188,7 +195,7 @@ export function loadReviewCard(
       throw error;
     });
   requests.set(key, request);
-  if (requests.size > 8) requests.delete(requests.keys().next().value!);
+  if (requests.size > 32) requests.delete(requests.keys().next().value!);
   return request;
 }
 

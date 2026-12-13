@@ -12,6 +12,7 @@ import { navigate } from "../lib/navigation";
 const refreshIntervalMs = 60_000;
 
 interface Props {
+  size?: number;
   lang: string;
   active: boolean;
   show?: string;
@@ -51,6 +52,7 @@ function readyCount(episode: ShelfEpisode) {
   return `${episode.ready} ${unit} ready`;
 }
 export default function ReviewEpisodeShelf({
+  size = 24,
   lang,
   active,
   show,
@@ -247,7 +249,7 @@ export default function ReviewEpisodeShelf({
           all: false,
           show: episode.show,
           episode: episode.key,
-          limit: 24,
+          limit: size,
         },
         lifetime.current?.signal,
       );

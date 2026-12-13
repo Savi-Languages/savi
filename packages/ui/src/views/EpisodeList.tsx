@@ -1,6 +1,12 @@
+import { cachedShow, loadShow, savedShowFilter } from "../lib/relistenCatalog";
+import { computerLibrary } from "../lib/libraryReads";
+import { goBack, navigate } from "../lib/navigation";
+import { readingEpisodeKey } from "../lib/episodeReading";
+import { readingProgress, useEpisodeReading } from "./useEpisodeReading";
+import "./library.css";
 import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
-import { useAppLang } from "../lib/appLang";
+import { useAppLang, langName } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
@@ -13,6 +19,7 @@ import {
 } from "../lib/driveLibrary";
 import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
 import {
+  cleanTitle,
   compareEpisodesLatestFirst,
   displayTitle,
   episodeLabel,
@@ -27,6 +34,7 @@ import {
   withSavedEpisodes,
 } from "../lib/episodeDownloads";
 import PageHeader from "./PageHeader";
+import ShowArtwork from "./ShowArtwork";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
 import { toSaviError } from "../lib/saviError";
@@ -43,8 +51,8 @@ import FaultNotice from "./FaultNotice";
 import { faultHeadline } from "./faultPresentation";
 
 interface Props {
-  onOpen(episode: LibraryEpisode, episodeQueue: LibraryEpisode[]): void;
-  onOpenTakes(episode: LibraryEpisode): void;
+  onOpen?(episode: LibraryEpisode, episodeQueue: LibraryEpisode[]): void;
+  onOpenTakes?(episode: LibraryEpisode): void;
   /** Restrict to one show (a `showGroups` key). Empty string = every episode,
    *  which is how the Re-listen page's "browse all" entry point works. */
   showKey?: string;
@@ -57,43 +65,37 @@ export default function EpisodeList({
   onOpen,
   onOpenTakes,
   showKey,
-  onBack,
+  onBack = goBack,
 }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   // `null` until the Drive half answers — see showLibrary.ts: a Drive-synced
   // library has no local episodes, so gating the empty state on the daemon
   // fetch alone flashed "No episodes" before Drive arrived.
-  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
+  const lang = useAppLang();
+  const audioSync = useAudioSync();
+  const libraryRevision = useLibraryRevision();
+  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(() =>
+    audioSync.enabled && showKey ? (cachedShow(showKey, lang) ?? null) : null,
+  );
+  const savedFilter = useMemo(
+    () => savedShowFilter(showKey, lang),
+    [showKey, lang, libraryRevision],
+  );
   const [error, setError] = useState<SaviError | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const nativeDownloads = nativeEpisodeDownloads();
-  const saved = useSavedEpisodeLibrary();
+
+  const saved = useSavedEpisodeLibrary(savedFilter);
   const availableDrive = useMemo(
     () => withSavedEpisodes(driveEps ?? [], saved ?? []),
     [driveEps, saved],
   );
   const [offline, setOffline] = useState(false);
-  const [downloads, setDownloads] = useState<
-    ReadonlyMap<string, DownloadState>
-  >(new Map());
   const aliveRef = useRef(true);
-  const audioSync = useAudioSync();
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
     };
-  }, []);
-
-  const setDownload = useCallback((id: string, state: DownloadState | null) => {
-    if (!aliveRef.current) return;
-    setDownloads((prev) => {
-      const next = new Map(prev);
-      if (state === null) next.delete(id);
-      else next.set(id, state);
-      return next;
-    });
   }, []);
 
   // No daemon configured on this host (web today) — that's an expected state,
@@ -106,7 +108,7 @@ export default function EpisodeList({
   // An episode with NO language (a capture whose subtitle language was
   // unknown, e.g. sideloaded subs) shows under every mode — a null lang must
   // never make an episode unreachable.
-  const lang = useAppLang();
+
   // Merge local (daemon) + Drive episodes; local wins on a display-id
   // collision (a re-captured episode hides its still-present Drive copy).
   const merged = mergeLibrary(episodes ?? [], availableDrive);
@@ -154,14 +156,6 @@ export default function EpisodeList({
     // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
     .slice()
     .sort(compareEpisodesLatestFirst);
-  // The list is newest-first for browsing, but a finishing episode should
-  // continue forward through the show (S01E01 → S01E02). Pass this compact
-  // in-memory queue to the player rather than making completion wait on Drive.
-  const playbackQueue = useMemo(
-    () => [...visibleEpisodes].sort((a, b) => compareEpisodesLatestFirst(b, a)),
-    [visibleEpisodes],
-  );
-
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
   useEffect(() => {
@@ -170,9 +164,9 @@ export default function EpisodeList({
       return;
     }
     let alive = true;
-    setDriveEps(null);
+    setDriveEps(showKey ? (cachedShow(showKey, lang) ?? null) : null);
     const refreshDrive = () =>
-      void loadDriveLibrary(drive)
+      void (showKey ? loadShow(showKey, lang) : loadDriveLibrary(drive))
         .then((eps) => {
           if (alive) setDriveEps(eps);
         })
@@ -192,35 +186,7 @@ export default function EpisodeList({
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [audioSync.enabled]);
-
-  useEffect(() => {
-    if (!nativeDownloads) return;
-    let active = true;
-    void Promise.all(
-      availableDrive.map(
-        async (ep) =>
-          [
-            ep.episodeId,
-            await nativeDownloads.has(driveLibraryEpisode(ep)),
-          ] as const,
-      ),
-    ).then((states) => {
-      if (active)
-        setDownloads((prev) => {
-          const next = new Map(prev);
-          for (const [id, saved] of states)
-            if (next.get(id) !== "downloading") {
-              if (saved) next.set(id, "downloaded");
-              else next.delete(id);
-            }
-          return next;
-        });
-    });
-    return () => {
-      active = false;
-    };
-  }, [availableDrive, nativeDownloads]);
+  }, [audioSync.enabled, showKey, lang, libraryRevision]);
 
   // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
   // you're normally in the language you're capturing). Durable on the daemon
@@ -256,26 +222,10 @@ export default function EpisodeList({
     setEpisodes(null);
     setOffline(false);
 
-    const markDownloaded = () =>
-      episodeCache
-        .listDownloaded()
-        .then((ids) => {
-          if (!aliveRef.current) return;
-          setDownloads((prev) => {
-            const next = new Map(prev);
-            for (const id of ids)
-              if (next.get(id) !== "downloading") next.set(id, "downloaded");
-            return next;
-          });
-        })
-        .catch(() => {});
-
-    api
-      .getEpisodes()
+    computerLibrary()
       .then((r) => {
         if (!aliveRef.current) return;
         setEpisodes(r.episodes);
-        void markDownloaded();
       })
       .catch(async (e: unknown) => {
         // Daemon unreachable — fall back to episodes downloaded for offline.
@@ -286,7 +236,6 @@ export default function EpisodeList({
         if (cached.length > 0) {
           setOffline(true);
           setEpisodes(cached);
-          setDownloads(new Map(cached.map((ep) => [ep.id, "downloaded"])));
         } else {
           setError(
             toSaviError(e, {
@@ -301,7 +250,7 @@ export default function EpisodeList({
   // Reload on mount, and whenever the library changes elsewhere (e.g. episodes
   // restored to disk on Drive disconnect, so they show up without an app
   // reload).
-  const libraryRevision = useLibraryRevision();
+
   useEffect(() => {
     load();
   }, [load, libraryRevision]);
@@ -313,8 +262,7 @@ export default function EpisodeList({
   // waiting.
   const refresh = useCallback(() => {
     if (unwired) return;
-    api
-      .getEpisodes()
+    computerLibrary()
       .then((r) => {
         if (!aliveRef.current) return;
         setEpisodes(r.episodes);
@@ -336,6 +284,192 @@ export default function EpisodeList({
       window.clearInterval(timer);
     };
   }, [refresh]);
+
+  return (
+    <div className="library-episodes">
+      {/* The shell owns the app chrome now (SV-22); this header is just the
+          drill-down's own title + back. */}
+      <div className="episode-heading">
+        <PageHeader
+          artwork={
+            showKey && visibleEpisodes[0] && headerTitle ? (
+              <ShowArtwork
+                showKey={showKey}
+                title={headerTitle}
+                captureId={visibleEpisodes[0].captureId}
+              />
+            ) : undefined
+          }
+          title={headerTitle}
+          subtitle={
+            visibleEpisodes.length > 0
+              ? `${visibleEpisodes.length} ` +
+                `episode${visibleEpisodes.length === 1 ? "" : "s"}`
+              : undefined
+          }
+          onBack={onBack}
+          backLabel="Back to shows"
+        />
+      </div>
+
+      {error !== null && (
+        <div className="center-state">
+          <div>
+            <FaultNotice fault={error} />
+            <button className="primary-btn" onClick={load}>
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error === null && !settled && visibleEpisodes.length === 0 && (
+        <div className="center-state">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </div>
+      )}
+
+      {error === null && settled && visibleEpisodes.length === 0 && (
+        <div className="center-state">
+          {unwired && !audioSync.enabled
+            ? "Turn on Google Drive audio sync in Settings to listen to " +
+              "episodes from your computer."
+            : merged.length > 0
+              ? `No “${lang}” episodes — the library has ${merged.length} ` +
+                `in other languages. Switch language in settings.`
+              : "No episodes in your library yet — capture one with the " +
+                "browser extension while you watch (or ingest a subtitle + " +
+                "audio pair) and it will show up here."}
+        </div>
+      )}
+
+      {visibleEpisodes.length > 0 && (
+        <>
+          {offline && (
+            <p className="offline-hint">
+              Offline — showing downloaded episodes.{" "}
+              <button className="linklike inline" onClick={load}>
+                Retry
+              </button>
+            </p>
+          )}
+          <EpisodeRows
+            showKey={showKey}
+            rows={visibleEpisodes}
+            label={(ep) =>
+              inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))
+            }
+            remote={driveEps ?? []}
+            available={availableDrive}
+            onOpen={onOpen}
+            onOpenTakes={onOpenTakes}
+            onDeleted={(ep, removedCaptureId) => {
+              setEpisodes(
+                (prev) => prev?.filter((e) => e.id !== ep.id) ?? prev,
+              );
+              if (removedCaptureId !== undefined) {
+                setDriveEps(
+                  (prev) =>
+                    prev?.filter((d) => d.captureId !== removedCaptureId) ??
+                    prev,
+                );
+              }
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One set of actions for paged shows, multilingual results and old links. */
+export function EpisodeRows({
+  rows,
+  showKey,
+  label,
+  available,
+  remote,
+  onDeleted,
+  onOpen,
+  onOpenTakes,
+}: Props & {
+  rows: LibraryEpisode[];
+  label(ep: LibraryEpisode): string;
+  available: DriveEpisode[];
+  remote: DriveEpisode[];
+  onDeleted(ep: LibraryEpisode, captureId?: string): void;
+}) {
+  const reading = useEpisodeReading(showKey);
+  const nativeDownloads = nativeEpisodeDownloads();
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloads, setDownloads] = useState<
+    ReadonlyMap<string, DownloadState>
+  >(new Map());
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const setDownload = useCallback((id: string, state: DownloadState | null) => {
+    if (!aliveRef.current) return;
+    setDownloads((prev) => {
+      const next = new Map(prev);
+      if (state === null) next.delete(id);
+      else next.set(id, state);
+      return next;
+    });
+  }, []);
+
+  const revision = useLibraryRevision();
+  useEffect(() => {
+    if (!episodeCache.available) return;
+    void episodeCache
+      .listDownloaded()
+      .then((ids) => {
+        if (!aliveRef.current) return;
+        setDownloads((prev) => {
+          const next = new Map(prev);
+          for (const id of ids)
+            if (next.get(id) !== "downloading") next.set(id, "downloaded");
+          return next;
+        });
+      })
+      .catch(() => {});
+  }, [revision]);
+  useEffect(() => {
+    if (!nativeDownloads) return;
+    let active = true;
+    const visible = new Set(rows.map((row) => row.captureId));
+    void Promise.all(
+      available
+        .filter((ep) => visible.has(ep.captureId))
+        .map(
+          async (ep) =>
+            [
+              ep.episodeId,
+              await nativeDownloads.has(driveLibraryEpisode(ep)),
+            ] as const,
+        ),
+    ).then((states) => {
+      if (active)
+        setDownloads((prev) => {
+          const next = new Map(prev);
+          for (const [id, saved] of states)
+            if (next.get(id) !== "downloading") {
+              if (saved) next.set(id, "downloaded");
+              else next.delete(id);
+            }
+          return next;
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, [available, nativeDownloads, revision]);
 
   const download = (ep: LibraryEpisode) => {
     setDownload(ep.id, "downloading");
@@ -410,109 +544,122 @@ export default function EpisodeList({
     );
   };
 
+  function listen(ep: LibraryEpisode) {
+    trackAnalyticsEvent({
+      event: "episode_opened",
+      properties: { source: ep.source },
+    });
+    // Browsing order never reverses autoplay or mixes dubbed versions.
+    const queue = rows
+      .filter((row) => !row.lang || row.lang === (ep.lang ?? currentLanguage))
+      .sort((a, b) => compareEpisodesLatestFirst(b, a));
+    if (onOpen) return onOpen(ep, queue);
+    navigate({
+      page: "relisten",
+      episode: ep,
+      view: "player",
+      showKey,
+      episodeQueue: queue,
+    });
+  }
+  function openTakes(ep: LibraryEpisode) {
+    if (onOpenTakes) return onOpenTakes(ep);
+    navigate({ page: "relisten", episode: ep, view: "takes", showKey });
+  }
+  const currentLanguage = useAppLang();
   return (
-    <div className="screen">
+    <section className="episode-list" aria-label="Episodes">
       {downloadError && (
         <p className="state-detail" role="alert">
           {downloadError}
         </p>
       )}
-      {/* The shell owns the app chrome now (SV-22); this header is just the
-          drill-down's own title + back. */}
-      <div className="p-4 pb-2">
-        <PageHeader
-          title={headerTitle}
-          subtitle={
-            visibleEpisodes.length > 0
-              ? `${visibleEpisodes.length} ` +
-                `episode${visibleEpisodes.length === 1 ? "" : "s"}`
-              : undefined
-          }
-          onBack={onBack}
-        />
-      </div>
-
-      {error !== null && (
-        <div className="center-state">
-          <div>
-            <FaultNotice fault={error} />
-            <button className="primary-btn" onClick={load}>
-              Retry
-            </button>
-          </div>
-        </div>
+      {reading.failed && (
+        <p role="alert" className="offline-hint">
+          Reading progress unavailable.{" "}
+          <button className="linklike inline" onClick={reading.retry}>
+            Retry
+          </button>
+        </p>
       )}
-
-      {error === null && !settled && visibleEpisodes.length === 0 && (
-        <div className="center-state">
-          <LoadingLabel>Loading…</LoadingLabel>
-        </div>
-      )}
-
-      {error === null && settled && visibleEpisodes.length === 0 && (
-        <div className="center-state">
-          {unwired && !audioSync.enabled
-            ? "Turn on Google Drive audio sync in Settings to listen to " +
-              "episodes from your computer."
-            : merged.length > 0
-              ? `No “${lang}” episodes — the library has ${merged.length} ` +
-                `in other languages. Switch language in settings.`
-              : "No episodes in your library yet — capture one with the " +
-                "browser extension while you watch (or ingest a subtitle + " +
-                "audio pair) and it will show up here."}
-        </div>
-      )}
-
-      {error === null && visibleEpisodes.length > 0 && (
-        <section className="episode-list" aria-label="Episodes">
-          {offline && (
-            <p className="offline-hint">
-              Offline — showing downloaded episodes.{" "}
-              <button className="linklike inline" onClick={load}>
-                Retry
-              </button>
-            </p>
-          )}
-          {visibleEpisodes.map((ep) => (
-            <div key={`${ep.source}:${ep.id}`} className="episode-card">
+      {rows.map((ep) => {
+        const key = readingEpisodeKey(ep);
+        const title = label(ep);
+        // Only expand a bare season code when the capture has a named episode.
+        const clean = cleanTitle(ep.title);
+        const subtitle =
+          /^S\d+E\d+$/i.test(title) &&
+          clean.toLowerCase().startsWith(title.toLowerCase())
+            ? clean.slice(title.length).match(/^\s*[-–—:·]\s*(.+)$/)?.[1]
+            : undefined;
+        const language = ep.lang && langName(ep.lang);
+        const fullTitle = subtitle ? title + " · " + subtitle : title;
+        const name = language ? fullTitle + " · " + language : fullTitle;
+        const opening = reading.busy === key;
+        const progress = readingProgress(reading.books.get(key));
+        const readEpisode = () =>
+          void reading.open({
+            ...ep,
+            drive: driveCopyOf(ep, available),
+          });
+        return (
+          <article key={key} className="episode-card">
+            <div className="episode-summary">
+              <span className="episode-title">
+                {title}
+                {subtitle && (
+                  <span className="episode-subtitle"> {subtitle}</span>
+                )}
+              </span>
+              <span className="episode-meta">
+                <span className="episode-time">
+                  <Icon name="clock" size={14} />
+                  {formatDuration(ep.durationMs)}
+                </span>
+                <span lang={ep.lang ?? undefined}>{language ?? "?"}</span>
+                <span>
+                  {ep.lineCount} {ep.lineCount === 1 ? "line" : "lines"}
+                </span>
+                {ep.source === "drive" && (
+                  <span
+                    className="cloud-chip"
+                    title="Synced to your Google Drive"
+                  >
+                    <Icon name="cloud" size={14} />
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="episode-modes">
               <button
                 className="episode-open"
-                onClick={() => {
-                  trackAnalyticsEvent({
-                    event: "episode_opened",
-                    properties: { source: ep.source },
-                  });
-                  onOpen(ep, playbackQueue);
-                }}
+                onClick={() => listen(ep)}
+                aria-label={`Listen to ${name}`}
               >
-                <span className="episode-title">
-                  {inShow
-                    ? episodeLabel(ep)
-                    : displayTitle(ep, groups.labelFor(ep))}
-                </span>
-                <span className="episode-meta">
-                  <span className="lang-chip">{ep.lang ?? "?"}</span>
-                  <span>
-                    {ep.lineCount} {ep.lineCount === 1 ? "line" : "lines"}
-                  </span>
-                  <span>{formatDuration(ep.durationMs)}</span>
-                  {ep.source === "drive" && (
-                    <span
-                      className="cloud-chip"
-                      title="Synced to your Google Drive"
-                    >
-                      <Icon name="cloud" size={14} />
-                    </span>
-                  )}
+                <span className="episode-listen">
+                  <Icon name="headphones" size={17} /> Listen
                 </span>
               </button>
-              {/* Takes + offline download are daemon-only (a Drive episode has
-                  no local take store and streams from Drive). */}
+              <button
+                className="episode-read"
+                onClick={readEpisode}
+                aria-label={`Read ${name}${progress ? " · " + progress : ""}`}
+                disabled={opening}
+                aria-busy={opening}
+              >
+                <span>
+                  <Icon name="book" size={17} />
+                  {opening ? <LoadingLabel>Opening…</LoadingLabel> : "Read"}
+                </span>
+                {progress && <small>{progress}</small>}
+              </button>
+            </div>
+            <div className="episode-actions">
               {ep.source === "daemon" && ep.takeCount > 1 && (
                 <button
                   className="takes-btn"
                   aria-label={`${ep.takeCount} captures — choose which to keep`}
-                  onClick={() => onOpenTakes(ep)}
+                  onClick={() => openTakes(ep)}
                 >
                   <span className="takes-ico" aria-hidden="true">
                     <Icon name="copies" size={16} />
@@ -525,33 +672,24 @@ export default function EpisodeList({
                 downloadButton(ep)}
               <DeleteEpisodeButton
                 episode={ep}
-                driveCopy={driveCopyOf(ep, driveEps ?? [])}
-                onDeleted={(removedCaptureId) => {
-                  // Drop it locally AND bump the revision, so the shows grid
-                  // (a separate loader) re-counts instead of showing a stale
-                  // episode count for the show.
-                  // Drop BOTH halves optimistically. The Drive list is not
-                  // refetched by `load()` (it reloads only when audio-sync
-                  // toggles), so without this the row survives until the
-                  // view is remounted — which is what the founder saw.
-                  setEpisodes(
-                    (prev) => prev?.filter((e) => e.id !== ep.id) ?? prev,
-                  );
-                  if (removedCaptureId !== undefined) {
-                    setDriveEps((prev) =>
-                      prev
-                        ? prev.filter((d) => d.captureId !== removedCaptureId)
-                        : prev,
-                    );
-                  }
+                driveCopy={driveCopyOf(ep, remote)}
+
+                onDeleted={(removed) => {
+                  onDeleted(ep, removed);
                   bumpLibrary();
                 }}
               />
             </div>
-          ))}
-        </section>
-      )}
-    </div>
+            {reading.openFailure?.key === key && (
+              <div className="reading-episode-failure">
+                <FaultNotice fault={reading.openFailure.fault} />
+                <button onClick={readEpisode}>Retry</button>
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </section>
   );
 }
 

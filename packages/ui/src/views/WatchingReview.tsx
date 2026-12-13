@@ -1,3 +1,6 @@
+import { frontAudioEnabled } from "../lib/reviewCard";
+import { speak, speechAvailable, stopSpeaking } from "../lib/speech";
+import ReviewLineMeaning from "./ReviewLineMeaning";
 import { ApiError } from "../lib/api";
 import { formatDuration } from "../lib/format";
 import LoadingLabel from "./LoadingLabel";
@@ -7,6 +10,7 @@ import {
   disposePlaybackAudio,
 } from "../lib/playbackElement";
 import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
+import EpisodeSuggestions from "./EpisodeSuggestions";
 import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import ReviewSentence from "./ReviewSentence";
 import ReviewTargetPicker from "./ReviewTargetPicker";
@@ -74,6 +78,8 @@ export default function WatchingReview({
   downloadOnLegacy?: boolean;
 }) {
   const lang = useAppLang();
+  const [episodeSize, setEpisodeSize] = useState(24);
+  const speaking = useRef(false);
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
   const [now, setNow] = useState(Date.now);
@@ -193,6 +199,16 @@ export default function WatchingReview({
     },
     [downloadOnLegacy],
   );
+  function refreshAfterAdding() {
+    if (legacyItems.current)
+      void openLegacy()
+        .then(() => refreshShelf((n) => n + 1))
+        .catch(() => {
+          if (alive.current)
+            setError("Words saved. Refresh your episodes to see them.");
+        });
+    else refreshShelf((n) => n + 1);
+  }
   function openLegacy() {
     if (legacyLoad.current) return legacyLoad.current;
     const signal = pageLifetime.current.signal;
@@ -232,6 +248,7 @@ export default function WatchingReview({
     pageLifetime.current = new AbortController();
     return () => {
       pageLifetime.current.abort();
+      if (speaking.current) stopSpeaking();
       alive.current = false;
       requestGeneration.current++;
       disposePlaybackAudio(player.current);
@@ -383,6 +400,8 @@ export default function WatchingReview({
   useLayoutEffect(() => {
     requestGeneration.current++;
     playGeneration.current++;
+    if (speaking.current) stopSpeaking();
+    speaking.current = false;
     setRevealed(false);
     setTranslation(null);
     setAudioMessage("");
@@ -425,14 +444,25 @@ export default function WatchingReview({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, session, audioState]);
+  }, [item, session, audioState, revealed]);
   async function play(restart = false) {
     if (
       !item ||
-      !hasReviewTiming(item) ||
+      (!revealed &&
+        item.learningKind !== "listening" &&
+        !frontAudioEnabled()) ||
+      (!hasReviewTiming(item) && !speechAvailable()) ||
       (audioState === "loading" && !restart)
     )
       return;
+    if (speaking.current) {
+      playGeneration.current++;
+      speaking.current = false;
+      stopSpeaking();
+      setAudioState("idle");
+      setAudioMessage("");
+      if (!restart) return;
+    }
     if (audioState === "playing" && !restart) {
       player.current?.pause();
       return;
@@ -451,6 +481,44 @@ export default function WatchingReview({
       return;
     }
     const generation = ++playGeneration.current;
+    const fallback = () => {
+      if (
+        !alive.current ||
+        generation !== playGeneration.current ||
+        speaking.current
+      )
+        return;
+      const text = item.lineText.trim() || item.focus.trim();
+      if (!text || !speechAvailable()) {
+        setAudioState("idle");
+        setAudioMessage("This line has no saved audio or available voice.");
+        return;
+      }
+      const version = ++playGeneration.current;
+      const valid = () => alive.current && version === playGeneration.current;
+      disposePlaybackAudio(player.current);
+      player.current = null;
+      audioRevoke.current?.();
+      audioRevoke.current = undefined;
+      speaking.current = true;
+      let started = false;
+      speak(text, item.lang, {
+        onStart() {
+          if (!valid()) return;
+          started = true;
+          setAudioState("playing");
+          setAudioMessage("Device voice");
+        },
+        onDone() {
+          if (!valid()) return;
+          speaking.current = false;
+          setAudioState("idle");
+          setAudioMessage(
+            started ? "" : "This line has no saved audio or available voice.",
+          );
+        },
+      });
+    };
     if (restart) player.current?.pause();
     setAudioMessage("");
     setAudioState("loading");
@@ -460,14 +528,7 @@ export default function WatchingReview({
         clip?.revoke?.();
         return;
       }
-      if (!clip) {
-        setAudioState("idle");
-        setAudioMessage(
-          "This line has no saved audio on this device. You can still review " +
-            "its text.",
-        );
-        return;
-      }
+      if (!clip) return fallback();
       disposePlaybackAudio(player.current);
       audioRevoke.current?.();
       audioRevoke.current = clip.revoke;
@@ -499,10 +560,7 @@ export default function WatchingReview({
           audio.currentTime = clip.startMs / 1000;
           void audio.play().catch(() => {
             if (!active()) return;
-            setAudioState("idle");
-            setAudioMessage(
-              "Audio could not play. Try Play episode audio again.",
-            );
+            fallback();
           });
         },
         { once: true },
@@ -512,14 +570,12 @@ export default function WatchingReview({
       });
       audio.addEventListener("error", () => {
         if (!active()) return;
-        setAudioState("idle");
-        setAudioMessage("Audio is unavailable. Your review item is saved.");
+        fallback();
       });
       audio.load();
     } catch {
       if (!alive.current || generation !== playGeneration.current) return;
-      setAudioState("idle");
-      setAudioMessage("Audio is unavailable. Your review item is saved.");
+      fallback();
     }
   }
   async function rate(rating: string) {
@@ -681,6 +737,7 @@ export default function WatchingReview({
       )}
 
       <ReviewEpisodeShelf
+        size={episodeSize}
         lang={lang}
         active={!session}
         show={show}
@@ -697,7 +754,7 @@ export default function WatchingReview({
         <section
           ref={practicePanel}
           className={
-            "scroll-mt-4 overflow-hidden rounded-2xl border border-border " +
+            "scroll-mt-4 overflow-clip rounded-2xl border border-border " +
             "bg-surface shadow-sm"
           }
         >
@@ -738,45 +795,21 @@ export default function WatchingReview({
                 "sm:p-6"
               }
             >
-              <div
-                className={"flex flex-wrap items-center justify-between gap-3"}
-              >
-                <div
-                  className={
-                    "flex flex-wrap items-center gap-2 text-xs font-medium"
-                  }
-                >
-                  <span
-                    className={
-                      "rounded-full bg-accent-dim px-3 py-1 text-accent"
-                    }
-                  >
-                    {item.kind === "discovery"
-                      ? "AI discovery"
-                      : item.kind === "hover"
-                        ? "Paused moment"
-                        : item.kind === "bookmark"
-                          ? "Saved line"
-                          : item.kind === "refresh"
-                            ? "Brush up"
-                            : "Pick up"}
-                  </span>
-                </div>
-                <button
-                  className={secondaryButton}
-                  disabled={busy}
-                  onClick={() => void rate("already_known")}
-                >
-                  I already know this
-                </button>
-              </div>
-
               <div className="flex flex-col gap-2">
-                <h2 className="text-2xl font-semibold leading-snug sm:text-3xl">
-                  {item.learningKind === "listening" && !revealed
-                    ? "What did you hear?"
-                    : item.focus || "What does this line mean?"}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="min-w-0 break-words text-2xl font-semibold">
+                    {item.learningKind === "listening" && !revealed
+                      ? "What did you hear?"
+                      : item.focus || "What does this line mean?"}
+                  </h2>
+                  <button
+                    className="ml-auto min-h-11 text-sm text-accent"
+                    disabled={busy}
+                    onClick={() => void rate("already_known")}
+                  >
+                    I already know this
+                  </button>
+                </div>
                 {!revealed &&
                   item.learningKind !== "listening" &&
                   item.lineText !== item.focus && (
@@ -792,44 +825,57 @@ export default function WatchingReview({
                   )}
               </div>
 
-              {hasReviewTiming(item) && (
-                <div className="grid gap-2">
-                  <p className="text-sm text-muted tabular-nums">
-                    Episode line at{" "}
-                    {formatDuration(Math.floor(item.lineStartMs / 1000) * 1000)}
-                  </p>
-                  <button
-                    className={`${primaryButton} w-full sm:w-fit`}
-                    disabled={audioState === "loading"}
-                    onClick={() => void play()}
-                    aria-keyshortcuts="s"
-                    title="Press S to replay this card’s audio"
-                  >
-                    {audioState === "loading" ? (
-                      <LoadingLabel>Loading audio…</LoadingLabel>
-                    ) : audioState === "playing" ? (
-                      "Pause audio"
-                    ) : (
-                      <>
-                        <Icon name="play" size={14} className="mr-1.5" />
-                        {audioState === "paused"
-                          ? "Resume audio"
-                          : "Play episode audio"}
-                      </>
+              {(revealed ||
+                item.learningKind === "listening" ||
+                frontAudioEnabled()) &&
+                (hasReviewTiming(item) || speechAvailable()) && (
+                  <div className="grid gap-2">
+                    {hasReviewTiming(item) && (
+                      <p className="text-sm text-muted tabular-nums">
+                        Episode line at{" "}
+                        {formatDuration(
+                          Math.floor(item.lineStartMs / 1000) * 1000,
+                        )}
+                      </p>
                     )}
-                    <kbd
-                      aria-hidden="true"
-                      className={
-                        "review-shortcut ml-3 rounded border " +
-                        "border-current/30 " +
-                        "px-1.5 py-0.5 text-xs font-normal"
-                      }
+                    <button
+                      className={`${primaryButton} w-full sm:w-fit`}
+                      disabled={audioState === "loading"}
+                      onClick={() => void play()}
+                      aria-keyshortcuts="s"
+                      title="Press S to replay this card’s audio"
                     >
-                      S
-                    </kbd>
-                  </button>
-                </div>
-              )}
+                      {audioState === "loading" ? (
+                        <LoadingLabel>Loading audio…</LoadingLabel>
+                      ) : audioState === "playing" ? (
+                        speaking.current ? (
+                          "Stop voice"
+                        ) : (
+                          "Pause audio"
+                        )
+                      ) : (
+                        <>
+                          <Icon name="play" size={14} className="mr-1.5" />
+                          {audioState === "paused"
+                            ? "Resume audio"
+                            : hasReviewTiming(item)
+                              ? "Play episode audio"
+                              : "Play with device voice"}
+                        </>
+                      )}
+                      <kbd
+                        aria-hidden="true"
+                        className={
+                          "review-shortcut ml-3 rounded border " +
+                          "border-current/30 " +
+                          "px-1.5 py-0.5 text-xs font-normal"
+                        }
+                      >
+                        S
+                      </kbd>
+                    </button>
+                  </div>
+                )}
               {reviewSourceLink(item) && (
                 <a
                   className="text-accent underline py-2"
@@ -895,43 +941,15 @@ export default function WatchingReview({
                       </p>
                     ) : null}
                   </div>
-                  {!item.dismissed && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <button
-                        className={secondaryButton}
-                        disabled={busy}
-                        onClick={() =>
-                          void rate(
-                            (item.state ?? "scheduled") === "scheduled"
-                              ? "again"
-                              : "episode_again",
-                          )
-                        }
-                      >
-                        Review again soon
-                        <span
-                          className={
-                            "mt-1 block text-xs font-normal text-muted"
-                          }
-                        >
-                          About 10 minutes
-                        </span>
-                      </button>
-                      <button
-                        className={primaryButton}
-                        disabled={busy}
-                        onClick={() =>
-                          void rate(
-                            (item.state ?? "scheduled") === "scheduled"
-                              ? "good"
-                              : "episode_good",
-                          )
-                        }
-                      >
-                        I remembered it
-                      </button>
-                    </div>
-                  )}
+                  {item.focus &&
+                    item.lineText.trim() &&
+                    item.lineText !== item.focus && (
+                      <ReviewLineMeaning
+                        lang={item.lang}
+                        line={item.lineText}
+                        context={item.context}
+                      />
+                    )}
                 </div>
               )}
 
@@ -958,6 +976,49 @@ export default function WatchingReview({
 
               {revealed && (
                 <ReviewCardDetails item={item} display={cardDisplay} />
+              )}
+              {revealed && (
+                <div className="episode-grades">
+                  {!item.dismissed && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        className={secondaryButton}
+                        aria-label="Review again soon, about 10 minutes"
+                        disabled={busy}
+                        onClick={() =>
+                          void rate(
+                            (item.state ?? "scheduled") === "scheduled"
+                              ? "again"
+                              : "episode_again",
+                          )
+                        }
+                      >
+                        Again
+                        <span
+                          className={
+                            "mt-1 block text-xs font-normal text-muted"
+                          }
+                        >
+                          About 10 minutes
+                        </span>
+                      </button>
+                      <button
+                        className={primaryButton}
+                        aria-label="I remembered it"
+                        disabled={busy}
+                        onClick={() =>
+                          void rate(
+                            (item.state ?? "scheduled") === "scheduled"
+                              ? "good"
+                              : "episode_good",
+                          )
+                        }
+                      >
+                        Remembered
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </article>
           ) : (
@@ -991,7 +1052,7 @@ export default function WatchingReview({
                         show: session.show,
                         episode: session.key,
                         after: session.next!,
-                        limit: 24,
+                        limit: episodeSize,
                       });
                       if (!alive.current) return;
                       setNow(Date.now());
@@ -1033,6 +1094,9 @@ export default function WatchingReview({
         </section>
       )}
 
+      {lang === "ja" && !session && (
+        <EpisodeSuggestions onSaved={refreshAfterAdding} />
+      )}
       <details
         hidden={!!session}
         className="rounded-2xl border border-border bg-surface"
@@ -1058,6 +1122,18 @@ export default function WatchingReview({
           </span>
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-5">
+          <label className="flex items-center justify-between gap-3">
+            Cards per episode set
+            <select
+              className="rounded-lg bg-surface-2 p-3"
+              value={episodeSize}
+              onChange={(e) => setEpisodeSize(Number(e.target.value))}
+            >
+              {[5, 10, 15, 20, 24].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
           <CardDisplayOptions
             value={cardDisplay}
             onChange={(value) => {
@@ -1070,19 +1146,7 @@ export default function WatchingReview({
               expanded={preferencesOpen && !session}
               onEnabledChange={setDiscoverOnOpen}
               items={items}
-              onAdded={() => {
-                if (legacyItems.current)
-                  void openLegacy()
-                    .then(() => refreshShelf((n) => n + 1))
-                    .catch(() => {
-                      if (alive.current)
-                        setError(
-                          "Your words were saved. Refresh saved " +
-                            "episodes to see them.",
-                        );
-                    });
-                else refreshShelf((n) => n + 1);
-              }}
+              onAdded={refreshAfterAdding}
             />
           )}
           <label

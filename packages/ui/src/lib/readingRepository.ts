@@ -11,6 +11,14 @@ import {
   type ReadingSummary,
 } from "./reading";
 import { getTranscriptSync } from "./transcriptSyncSettings";
+import {
+  capturedReading,
+  editMarks,
+  markWrites,
+  mergeMarks,
+  newMarks,
+  type ReadingMarks,
+} from "./readingMarks";
 
 export interface ReadingCache {
   has?(key: string): Promise<boolean>;
@@ -209,10 +217,63 @@ function transcriptLookup(episodeKey: string, sidecarHash: string) {
 }
 export interface CachedReading {
   record: ReadingRecord;
+  // pending belongs to the legacy document/version API. Progress has
+  // its own persistent outbox, including when transcripts stay private.
+  roaming?: ReadingMarks;
   pending: boolean;
   lastAttempt?: { version: number; progress: ReadingProgress };
 }
 type Cached = CachedReading;
+interface ReadingCheckpoint {
+  id: string;
+  captured: boolean;
+  pending: boolean;
+  progressPending?: boolean;
+}
+function checkpoint({ record, pending, roaming }: Cached): ReadingCheckpoint {
+  const captured = capturedReading(record.document);
+  if (!captured) return { id: record.document.id, pending, captured };
+  const p = record.progress;
+  const progressPending = roaming
+    ? !!roaming.dirty.length
+    : !!(
+        p.startedAtMs ||
+        p.sentence ||
+        p.audioMs ||
+        p.finished ||
+        p.bookmarks.length
+      );
+  return { id: record.document.id, pending, captured, progressPending };
+}
+
+// A resume or reconnect should not deserialize every novel or transcript.
+// Write the small sync index atomically, including during native recovery.
+export async function storeReadingCopy(
+  cache: ReadingCache,
+  scope: string,
+  book: Cached,
+  transcriptKey?: string,
+) {
+  const meta = checkpoint(book);
+  const key = `account:${scope}:book:${meta.id}`;
+  const index = `account:${scope}:checkpoint:${meta.id}`;
+  if (cache.putMany) {
+    const entries: [string, unknown][] = [
+      [key, book],
+      [index, meta],
+    ];
+    if (transcriptKey) entries.push([transcriptKey, true]);
+    try {
+      await cache.putMany(entries);
+      return;
+    } catch {
+      // Give the document priority if the derived entries exceed quota.
+      // Missing index rows are repaired on the next sync.
+      await cache.delete?.(index).catch(() => {});
+    }
+  }
+  await cache.put(key, book);
+}
 export interface EpisodeReadingStorage {
   restore(scope: string, cache: ReadingCache): Promise<void>;
   save(scope: string, book: CachedReading): Promise<void>;
@@ -247,30 +308,131 @@ export class ReadingRepository {
     return this.prefix + "raw-transcript:" + digest + ":" + id;
   }
   private async putBook(id: string, cached: Cached) {
+    // A legacy document acknowledgement must not discard bookmark
+    // removals or the stable per-device writer on an opted-in book.
+    if (!cached.roaming && capturedReading(cached.record.document)) {
+      const old = await this.cache.get<Cached>(this.key(id));
+      if (old?.roaming) cached = { ...cached, roaming: old.roaming };
+    }
     if (cached.record.document.source && episodeStorage) {
       await episodeStorage.save(this.scope, cached).catch(async (error) => {
         // Keep the device copy usable even if its native backup is full.
-        await this.cache.put(this.key(id), cached);
+        await storeReadingCopy(this.cache, this.scope, cached);
         throw error;
       });
     }
-    const key = this.key(id);
-    if (this.cache.putMany) {
-      try {
-        await this.cache.putMany([
-          [key, cached],
-          [this.transcriptKey(id, cached.record.document), true],
-        ]);
-        return;
-      } catch {
-        // A derived lookup entry must not take the last space for progress.
-      }
-    }
-    await this.cache.put(key, cached);
+    await storeReadingCopy(
+      this.cache,
+      this.scope,
+      cached,
+      this.transcriptKey(id, cached.record.document),
+    );
   }
   private async savedIndex(): Promise<ReadingSummary[]> {
     const index = await this.cache.get<ReadingSummary[]>(this.prefix + "index");
     return Array.isArray(index) ? index : [];
+  }
+  private signedIn() {
+    try {
+      return this.scope === readingAccountScope();
+    } catch {
+      return false;
+    }
+  }
+
+  private async tracked(book: Cached): Promise<ReadingMarks> {
+    if (book.roaming) return book.roaming;
+    const { document, progress, updatedAtMs } = book.record;
+    // Migrate the original edit time, never the time of this upgrade.
+    const baseline = emptyReadingProgress();
+    if (progress.startedAtMs) baseline.sentence = -1;
+    return editMarks(
+      await newMarks(document),
+      baseline,
+      progress,
+      progress.lastReadAtMs || updatedAtMs || 1,
+    );
+  }
+
+  // Never keep a network lock across a local checkpoint. Commit the new
+  // state only if the reader has not moved while we were waiting.
+  private async readMarks(
+    cached: Cached,
+    accept?: (record: ReadingRecord, progressOnly?: boolean) => boolean,
+  ): Promise<Cached> {
+    const { record } = cached;
+    const key = this.key(record.document.id);
+    const state = await this.tracked(cached);
+    const remote = await withRequestTimeout(
+      () => api.getSettings("readingMarks", true),
+      4000,
+    ).catch(() => null);
+    return withReadingLock(key + ":local", async () => {
+      if (!this.signedIn()) throw new ApiError(401, "Account changed.");
+      const latest = await this.cache.get<Cached>(key);
+      if (
+        !latest ||
+        canonical(latest.record.progress) !== canonical(record.progress)
+      )
+        return latest ?? cached;
+      const merged = remote
+        ? mergeMarks(state, record, remote.settings)
+        : { state, progress: record.progress };
+      const updated = { ...record, progress: merged.progress };
+      const changed =
+        canonical(record.progress) !== canonical(updated.progress);
+      if (changed && accept && !accept(updated, true)) return latest;
+      const result = { ...latest, roaming: merged.state, record: updated };
+      if (
+        changed ||
+        !latest.roaming ||
+        latest.roaming.clock !== merged.state.clock
+      )
+        await this.putBook(record.document.id, result);
+      return result;
+    });
+  }
+
+  private async uploadMarks(cached: Cached): Promise<Cached> {
+    const id = cached.record.document.id;
+    const key = this.key(id);
+    const state = await this.tracked(cached);
+    if (cached.roaming && !state.dirty.length) return cached;
+    // Persist the writer before sending. A lost response then retries the
+    // same settings keys with the original edit timestamps.
+    const saved = await withReadingLock(key + ":local", async () => {
+      const latest = await this.cache.get<Cached>(key);
+      if (!latest || latest.roaming) return latest;
+      const seeded = { ...latest, roaming: state };
+      await this.putBook(id, seeded);
+      return seeded;
+    });
+    if (!saved?.roaming?.dirty.length) return saved ?? cached;
+    const attempt = saved.roaming;
+    try {
+      for (const { key, value, at } of markWrites(attempt)) {
+        if (!this.signedIn()) return saved;
+        const row = await withRequestTimeout(() =>
+          api.putSetting(key, value, at),
+        );
+        if (canonical(row.value) !== canonical(value)) return saved;
+      }
+    } catch {
+      // Durable progress remains queued through outages and token expiry.
+      return saved;
+    }
+    return withReadingLock(key + ":local", async () => {
+      const latest = await this.cache.get<Cached>(key);
+      if (
+        !latest ||
+        !this.signedIn() ||
+        canonical(latest.roaming) !== canonical(attempt)
+      )
+        return latest ?? saved;
+      const clean = { ...latest, roaming: { ...attempt, dirty: [] } };
+      await this.putBook(id, clean);
+      return clean;
+    });
   }
   private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
     return withReadingLock(this.key(id), async () => {
@@ -354,6 +516,43 @@ export class ReadingRepository {
     for (const book of await this.cache.all<Cached>(prefix)) visit(book);
   }
 
+  async pendingChanges(): Promise<ReadingCheckpoint[]> {
+    const pending: ReadingCheckpoint[] = [];
+    if (!this.cache.keys || !this.cache.putMany) {
+      await this.eachBook((book) => {
+        const row = checkpoint(book);
+        if (row.pending || row.progressPending) pending.push(row);
+      });
+      return pending;
+    }
+    await episodeStorage?.restore(this.scope, this.cache);
+    const prefix = this.prefix + "checkpoint:";
+    const keys = await this.cache.keys(this.prefix + "book:");
+    const rows = await this.cache.all<ReadingCheckpoint>(prefix);
+    const indexed = new Map(rows.map((row) => [row.id, row]));
+    for (const key of keys) {
+      const id = key.slice(this.key("").length);
+      // Upgrade pre-index books once, without racing a reader checkpoint.
+      const row =
+        indexed.get(id) ??
+        (await withReadingLock(key + ":local", async () => {
+          const book = await this.cache.get<Cached>(key);
+          if (!book) return;
+          const meta = checkpoint(book);
+          await this.cache.put(prefix + id, meta).catch(() => {});
+          return meta;
+        }));
+      if (
+        row &&
+        (row.pending ||
+          row.progressPending ||
+          (row.captured && row.progressPending === undefined))
+      )
+        pending.push(row);
+    }
+    return pending;
+  }
+
   async list(onCached?: (books: ReadingSummary[]) => void): Promise<{
     books: ReadingSummary[];
     offline: boolean;
@@ -377,13 +576,21 @@ export class ReadingRepository {
     );
     const index = await this.savedIndex();
     const indexed = new Map(index.map((book) => [book.id, book]));
-    const cached: { book: ReadingSummary; pending: boolean }[] = [];
+    const cached: {
+      book: ReadingSummary;
+      pending: boolean;
+      roaming?: ReadingMarks;
+    }[] = [];
     const candidates: ReadingSummary[] = [];
     let previewed = false;
-    await this.eachBook(({ record, pending }) => {
+    await this.eachBook(({ record, pending, roaming }) => {
       const book = readingSummary(record);
-      cached.push({ book, pending });
-      if (pending) candidates.push(book);
+      cached.push({ book, pending, roaming });
+      if (
+        (pending && (!roaming || getTranscriptSync().enabled)) ||
+        roaming?.dirty.length
+      )
+        candidates.push(book);
       // Render a usable first screen without retaining the rest of the
       // library's sentence arrays. Every previewed row has been read.
       if (onCached && !forbidden && !previewed && cached.length === 8) {
@@ -402,7 +609,12 @@ export class ReadingRepository {
       const books = new Map(rows.map((book) => [book.id, book]));
       for (const { book, pending } of cached) {
         const known = books.get(book.id);
-        if (pending || (known ? book.version > known.version : includeLocal))
+        if (
+          pending ||
+          (known
+            ? book.version > known.version
+            : includeLocal || !!book.source || !!book.origin)
+        )
           books.set(book.id, book);
       }
       return [...books.values()];
@@ -412,6 +624,33 @@ export class ReadingRepository {
       if (preview.length) onCached(preview);
     }
     const result = await fetched;
+    // One settings snapshot for the visible library, never a request for
+    // each book. The local preview above does not wait on the network.
+    if (!forbidden && this.signedIn() && cached.some((row) => row.roaming)) {
+      const result = await withRequestTimeout(
+        () => api.getSettings("readingShelf"),
+        4000,
+      ).catch(() => null);
+      if (!this.signedIn()) throw new ApiError(401, "Account changed.");
+      if (result) {
+        const byPrefix = new Map<string, typeof result.settings>();
+        for (const [key, value] of Object.entries(result.settings)) {
+          if (!key.startsWith("rd1_")) continue;
+          const prefix = key.slice(0, 37);
+          const group = byPrefix.get(prefix) ?? {};
+          group[key] = value;
+          byPrefix.set(prefix, group);
+        }
+        for (const row of cached) {
+          if (!row.roaming) continue;
+          const group = byPrefix.get(row.roaming.prefix);
+          if (!group) continue;
+          const { progress } = mergeMarks(row.roaming, row.book, group);
+          row.book = { ...row.book, progress };
+          row.pending = true;
+        }
+      }
+    }
     const queue = { pending: candidates.length, candidates };
     if (!result.ok) {
       if (!unavailable(result.error)) throw result.error;
@@ -436,10 +675,19 @@ export class ReadingRepository {
   }
   async open(
     id: string,
-    acceptRemote?: (record: ReadingRecord) => boolean,
+    acceptRemote?: (record: ReadingRecord, progressOnly?: boolean) => boolean,
   ): Promise<Cached> {
     return this.serial(id, async () => {
       const cached = await this.cache.get<Cached>(this.key(id));
+      if (cached?.roaming && !this.signedIn())
+        throw new ApiError(401, "Account changed.");
+      if (
+        cached &&
+        capturedReading(cached.record.document) &&
+        this.signedIn() &&
+        (cached.pending || !getTranscriptSync().enabled)
+      )
+        return this.readMarks(cached, acceptRemote);
       if (cached?.pending) return cached;
       try {
         const record = await this.requestFn<ReadingRecord>(
@@ -448,13 +696,29 @@ export class ReadingRepository {
           undefined,
           this.scope,
         );
-        return withReadingLock(this.key(id) + ":local", async () => {
-          const latest = await this.cache.get<Cached>(this.key(id));
-          if (latest?.pending) return latest;
-          if (latest && acceptRemote && !acceptRemote(record)) return latest;
-          await this.putBook(id, { record, pending: false });
-          return { record, pending: false };
-        });
+        const result = await withReadingLock(
+          this.key(id) + ":local",
+          async () => {
+            const latest = await this.cache.get<Cached>(this.key(id));
+            if (latest?.pending) return latest;
+            if (latest?.roaming) {
+              // Only the document revision comes from the transcript route.
+              // The progress snapshot has its own per-field clocks.
+              const next = {
+                ...latest,
+                record: { ...record, progress: latest.record.progress },
+              };
+              await this.putBook(id, next);
+              return next;
+            }
+            if (latest && acceptRemote && !acceptRemote(record)) return latest;
+            await this.putBook(id, { record, pending: false });
+            return { record, pending: false };
+          },
+        );
+        return capturedReading(result.record.document) && this.signedIn()
+          ? this.readMarks(result, acceptRemote)
+          : result;
       } catch (e) {
         if (!cached && e instanceof ApiError && e.status === 0)
           throw new ApiError(0, "This book hasn’t downloaded yet.");
@@ -508,7 +772,7 @@ export class ReadingRepository {
       };
       const next = { record, pending: true };
       await this.putBook(document.id, next);
-      return this.flush(next);
+      return this.flush(next, true);
     });
   }
 
@@ -522,11 +786,20 @@ export class ReadingRepository {
       if (!old) throw Error("Reading is not cached. Reopen it before saving.");
       if (localOnly && canonical(old.record.progress) === canonical(progress))
         return old;
-      const next = {
+      const next: Cached = {
+        ...old,
         record: { ...old.record, progress, updatedAtMs: Date.now() },
         pending: true,
         lastAttempt: old.lastAttempt,
       };
+      if (capturedReading(old.record.document) && this.signedIn()) {
+        next.roaming = editMarks(
+          await this.tracked(old),
+          old.record.progress,
+          progress,
+          next.record.updatedAtMs,
+        );
+      }
       await this.putBook(id, next);
       return next;
     };
@@ -538,35 +811,56 @@ export class ReadingRepository {
       this.flush(await withReadingLock(this.key(id) + ":local", write)),
     );
   }
-  async sync(id: string): Promise<Cached> {
+  async sync(id: string, capabilities?: string[]): Promise<Cached> {
     return this.serial(id, async () => {
       const c = await this.cache.get<Cached>(this.key(id));
       if (!c) throw Error("Reading not found on this device.");
-      return this.flush(c);
+      return this.flush(c, false, capabilities);
     });
   }
-  async syncAll(candidates?: ReadingSummary[]): Promise<boolean> {
-    if (!candidates) {
-      const pending: ReadingSummary[] = [];
-      await this.eachBook((row) => {
-        if (row.pending) pending.push(readingSummary(row.record));
-      });
-      candidates = pending;
-    }
+  async syncAll(
+    candidates?: ReadingSummary[] | ReadingCheckpoint[],
+    privateOnly = false,
+  ): Promise<boolean> {
+    const pending = candidates ?? (await this.pendingChanges());
     const failures: string[] = [];
     let synced = false;
-    for (const book of candidates) {
+    let capabilities: string[] | undefined;
+    for (const book of pending) {
+      const captured =
+        "captured" in book
+          ? book.captured
+          : !!book.source || book.origin === "device-capture";
+      const uploadContent =
+        captured && !privateOnly && getTranscriptSync().enabled;
       if (
-        (book.source || book.origin === "device-capture") &&
-        !getTranscriptSync().enabled
+        captured &&
+        !uploadContent &&
+        (!this.signedIn() ||
+          ("progressPending" in book && book.progressPending === false))
       )
         continue;
       try {
-        const result = await this.sync(book.id);
+        if (captured && this.signedIn()) {
+          await this.serial(book.id, async () => {
+            const cached = await this.cache.get<Cached>(this.key(book.id));
+            if (cached) await this.uploadMarks(cached);
+          });
+          if (!uploadContent) continue;
+        }
+        if (captured && privateOnly) continue;
+        // One capability check per batch, never one shelf GET per episode.
+        if (uploadContent && !capabilities)
+          capabilities = await this.capabilities();
+        const result = await this.sync(book.id, capabilities);
         if (!result.pending) synced = true;
       } catch (e) {
+        if (readingAccessDenied(e)) throw e;
+        if (unavailable(e)) break;
         failures.push(
-          book.title + ": " + (e instanceof Error ? e.message : String(e)),
+          ("title" in book ? book.title : "Reading") +
+            ": " +
+            (e instanceof Error ? e.message : String(e)),
         );
       }
     }
@@ -574,42 +868,52 @@ export class ReadingRepository {
     return synced;
   }
 
-  private async flush(c: Cached): Promise<Cached> {
+  private async capabilities() {
+    const result = await this.requestFn<{ capabilities?: string[] }>(
+      "",
+      "GET",
+      undefined,
+      this.scope,
+    );
+    return result.capabilities ?? [];
+  }
+
+  private async flush(
+    c: Cached,
+    newImport = false,
+    capabilities?: string[],
+  ): Promise<Cached> {
+    const captured = capturedReading(c.record.document);
+    if (captured && this.signedIn()) c = await this.uploadMarks(c);
     if (!c.pending) return c;
     let record = c.record;
-    // Captured-show readings contain subtitle text. With transcript sync off
-    // (the default, and the state used when settings cannot load), keep the
-    // exact same local pending record used offline and make no cloud request.
-    const captured =
-      !!record.document.source || record.document.origin === "device-capture";
+    // Only the opt-in path below can post a document.
     if (captured && !getTranscriptSync().enabled) return c;
+    let creating = false;
     try {
       if (captured) {
-        const capabilities = await this.requestFn<{ capabilities?: string[] }>(
-          "",
-          "GET",
-          undefined,
-          this.scope,
-        );
+        capabilities ??= await this.capabilities();
         // Do not send episode documents to an older server which would silently
         // strip their provenance. Keep the full local reading usable until
         // rollout.
         if (
           (record.document.source &&
-            !capabilities.capabilities?.includes("episode-reading-v1")) ||
+            !capabilities.includes("episode-reading-v1")) ||
           (record.document.origin === "device-capture" &&
-            !capabilities.capabilities?.includes("device-capture-reading-v1"))
+            !capabilities.includes("device-capture-reading-v1"))
         )
           return { record, pending: true };
       }
       if (captured && !getTranscriptSync().enabled) return c;
       if (record.version === 0) {
+        creating = true;
         const created = await this.requestFn<ReadingRecord>(
           "",
           "POST",
           record.document,
           this.scope,
         );
+        creating = false;
         if (
           created.version > 1 &&
           canonical(record.progress) !== canonical(emptyReadingProgress()) &&
@@ -714,17 +1018,29 @@ export class ReadingRepository {
       );
     } catch (e) {
       if (
-        record.version === 0 &&
+        newImport &&
+        creating &&
         e instanceof ApiError &&
         [400, 413, 422].includes(e.status)
       ) {
-        if (record.document.source)
-          await episodeStorage?.remove(this.scope, record.document.id);
-        await this.cache.delete?.(this.key(record.document.id));
-        await this.cache.delete?.(
-          this.transcriptKey(record.document.id, record.document),
-        );
-        await this.cache.delete?.(this.prefix + "audio:" + record.document.id);
+        const id = record.document.id;
+        await withReadingLock(this.key(id) + ":local", async () => {
+          const latest = await this.cache.get<Cached>(this.key(id));
+          // Never roll back a previously accepted offline import, or a
+          // checkpoint edited while this first POST was in flight.
+          if (
+            !latest ||
+            latest.record.updatedAtMs !== record.updatedAtMs ||
+            canonical(latest.record.progress) !== canonical(record.progress)
+          )
+            return;
+          if (record.document.source)
+            await episodeStorage?.remove(this.scope, id);
+          await this.cache.delete?.(this.key(id));
+          await this.cache.delete?.(this.prefix + "checkpoint:" + id);
+          await this.cache.delete?.(this.transcriptKey(id, record.document));
+          await this.cache.delete?.(this.prefix + "audio:" + id);
+        });
       }
       if (!unavailable(e)) throw e;
       return (

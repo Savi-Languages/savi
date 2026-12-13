@@ -19,7 +19,7 @@ export interface EpisodeDownloads {
   find?(
     matches: (episode: LibraryEpisode) => boolean,
   ): Promise<LibraryEpisode | null>;
-  list?(): Promise<DriveEpisode[]>;
+  list?(matches?: (episode: DriveEpisode) => boolean): Promise<DriveEpisode[]>;
   verify?(episode: LibraryEpisode): Promise<boolean>;
   has(episode: LibraryEpisode): Promise<boolean>;
   download(episode: LibraryEpisode): Promise<void>;

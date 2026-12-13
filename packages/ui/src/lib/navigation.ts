@@ -25,7 +25,7 @@ import { useSyncExternalStore } from "react";
 import { episodeKey, type LibraryEpisode } from "./driveLibrary";
 import { sha256Hex } from "./sha256";
 
-/** The five sidebar destinations. */
+/** Routes stay distinct so existing app links keep working. */
 export type PageId =
   "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
@@ -98,16 +98,15 @@ export type MediaTab = "shows" | "movies";
 
 export const PAGES: readonly PageId[] = [
   "relisten",
-  "reading",
   "review",
-  "media",
+  // Media remains accessible via saved links while its tab is hidden.
   "stats",
   "settings",
 ];
 
 export const PAGE_LABELS: Record<PageId, string> = {
-  relisten: "Re-listen",
-  reading: "Reading",
+  relisten: "Library",
+  reading: "Library",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -146,7 +145,7 @@ export function backTarget(route: Route): Route | null {
     }
     if (route.showKey || route.pendingShow)
       return { page: "reading", shows: true };
-    return route.shows ? { page: "reading" } : null;
+    return null;
   }
   if (route.page !== "relisten") return null;
 
@@ -583,10 +582,26 @@ export function navigate(route: Route, opts: NavigateOptions = {}): void {
  *  back gesture agree and history doesn't grow. Otherwise (opened from a URL,
  *  nothing beneath) the target replaces this entry. */
 export function goBack(): void {
-  const target = backTarget(current);
+  let target = backTarget(current);
   if (!target) return;
   const b = browser();
   const prev = (b?.history.state as Partial<EntryState> | null)?.saviPrev;
+  // A show can open either the reader or the player. Return to the exact
+  // filter and scroll position that launched it, even after a page reload.
+  const token =
+    "showKey" in target && target.showKey !== undefined
+      ? showToken(target.showKey)
+      : "pendingShow" in target
+        ? target.pendingShow
+        : undefined;
+  if (prev && token && !isEpisodeView(target)) {
+    if (
+      prev === `/relisten/show/${token}` ||
+      prev === `/reading/shows/${token}`
+    ) {
+      target = hydrate(parsePath(prev));
+    }
+  }
   if (b && prev === routeToPath(target)) {
     // Update in memory now (keeps the episode object for synthesis → player);
     // the popstate that follows re-parses the same path.

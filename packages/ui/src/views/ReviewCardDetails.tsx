@@ -1,3 +1,5 @@
+import type { ReadingStudyCache } from "../lib/readingStudyCache";
+import { frontAudioEnabled } from "../lib/reviewCard";
 import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
@@ -140,12 +142,15 @@ export function safeCardNode(
   );
 }
 export function CardDisplayOptions({
+  children,
   value,
   onChange,
 }: {
+  children?: React.ReactNode;
   value: CardDisplay;
   onChange: (v: CardDisplay) => void;
 }) {
+  const [frontAudio, setFrontAudio] = useState(frontAudioEnabled);
   return (
     <details className="rounded-xl border border-border p-3 text-sm">
       <summary className="cursor-pointer font-medium">Card display</summary>
@@ -153,6 +158,23 @@ export function CardDisplayOptions({
         Choose what appears after Show answer. Saved on this device.
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={frontAudio}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setFrontAudio(checked);
+              try {
+                localStorage.setItem("savi.frontAudio", checked ? "on" : "off");
+              } catch {
+                /* storage disabled */
+              }
+            }}
+          />
+          Show play button before the answer
+        </label>
+        {children}
         {Object.entries(cardSections).map(([key, label]) => (
           <label key={key} className="flex items-center gap-2">
             <input
@@ -172,12 +194,14 @@ export default function ReviewCardDetails({
   display,
   kanjiFirst = false,
   onStudyNotes,
+  studyCache,
   studyContext = "",
 }: {
   item: WatchReviewItem;
   display: CardDisplay;
   kanjiFirst?: boolean;
   onStudyNotes?: (text: string) => void;
+  studyCache?: ReadingStudyCache;
   studyContext?: string;
 }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
@@ -228,7 +252,17 @@ export default function ReviewCardDetails({
     async function loadPassageDetails() {
       setChatFallback(true);
       try {
-        const result = await loadWordExamples(item, studyContext);
+        const key = JSON.stringify([
+          item.episodeId,
+          item.lang,
+          item.focus,
+          item.lineText,
+          studyContext || item.context,
+        ]);
+        const load = () => loadWordExamples(item, studyContext);
+        const result = studyCache
+          ? await studyCache.examples(key, load)
+          : await load();
         if (alive) setWordExamples(result);
       } catch {
         if (alive) setError("Couldn’t load AI examples and explanation.");
@@ -269,6 +303,7 @@ export default function ReviewCardDetails({
     item.episodeId,
     item.lang,
     contextKey,
+    studyCache,
     studyContext,
     kanjiFirst,
     attempt,
@@ -377,7 +412,7 @@ export default function ReviewCardDetails({
   if (error && !chatFallback)
     return (
       <>
-        {kanjiFirst && display.kanji && matchesLanguage(item.lang, "ja") && (
+        {display.kanji && matchesLanguage(item.lang, "ja") && (
           <OfflineKanjiDetails term={item.focus} />
         )}
         <div role="status" className="text-sm text-muted">
@@ -429,12 +464,9 @@ export default function ReviewCardDetails({
         </section>
       ) : null;
     }
-    if (!elements.length && key !== "context")
-      return key === "screenshot" ? (
-        <p key={key} className="text-sm text-muted">
-          No screenshot was captured for this moment.
-        </p>
-      ) : null;
+    if (key === "kanji" && !elements.length)
+      return <OfflineKanjiDetails key={key} term={item.focus} mnemonics />;
+    if (!elements.length && key !== "context") return null;
     return (
       <section key={key} aria-label={cardSections[key]} className="space-y-2">
         {key === "context" && !onStudyNotes && (
@@ -461,14 +493,11 @@ export default function ReviewCardDetails({
   const extraDetails = (
     <div className="space-y-4">
       {passageDetails}
-      {!chatFallback && (
+      {!chatFallback && (card.source === "anki" || card.enriched) && (
         <p className="text-xs text-muted">
           {card.source === "anki"
             ? "From your existing Anki Savi card"
-            : card.enriched
-              ? "Dictionary readings and kanji · AI-generated explanations"
-              : "Dictionary details · Generate AI explanations when you want " +
-                "them"}
+            : "Dictionary readings and kanji · AI-generated explanations"}
         </p>
       )}
       {card.source === "savi" && !card.enriched && !display.context && (

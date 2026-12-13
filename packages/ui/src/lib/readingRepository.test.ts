@@ -86,8 +86,85 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("resumes on a fresh device after an offline restart", async () => {
+    const s = server(),
+      disk = new Cache();
+    const phone = new ReadingRepository("alice", disk, s.request);
+    await phone.add(doc);
+    s.offline = true;
+    const first = {
+      ...emptyReadingProgress(),
+      sentence: 1,
+      audioMs: 4507,
+      bookmarks: [1],
+    };
+    await phone.save(doc.id, first);
+    s.offline = false;
+    const other = new ReadingRepository("bob", disk, s.request);
+    expect(await other.syncAll()).toBe(false);
+    expect(s.remote?.progress).not.toEqual(first);
+    const resumed = new ReadingRepository("alice", disk, s.request);
+    expect(await resumed.syncAll()).toBe(true);
+    const web = new ReadingRepository("alice", new Cache(), s.request);
+    expect((await web.open(doc.id)).record.progress).toEqual(first);
+    const second = { ...first, sentence: 0, bookmarks: [0], audioMs: 814 };
+    await web.save(doc.id, second);
+    expect((await resumed.open(doc.id)).record.progress).toEqual(second);
+    expect(await resumed.pendingChanges()).toEqual([]);
+  });
+
+  it.each([400, 413, 422])(
+    "preserves saved offline text, progress and audio on retry HTTP %s",
+    async (status) => {
+      const s = server(),
+        disk = new Cache();
+      s.offline = true;
+      const phone = new ReadingRepository("alice", disk, s.request);
+      await phone.add(doc, new Blob(["audio"]));
+      const edit = { ...emptyReadingProgress(), sentence: 1, bookmarks: [1] };
+      await phone.save(doc.id, edit, true);
+      const retry = new ReadingRepository("alice", disk, async () => {
+        throw new ApiError(status, "rejected");
+      });
+      await expect(retry.syncAll()).rejects.toThrow("rejected");
+      expect((await retry.open(doc.id)).record).toMatchObject({
+        document: doc,
+        progress: edit,
+      });
+      expect(await retry.hasAudio(doc.id)).toBe(true);
+      expect(await retry.pendingChanges()).toHaveLength(1);
+    },
+  );
+
+  it("indexes old books once for later retries", async () => {
+    const s = server(),
+      disk = new Cache();
+    const first = new ReadingRepository("alice", disk, s.request);
+    await first.add(doc);
+    const indexed = Object.assign(disk, {
+      keys: async (prefix: string) =>
+        [...disk.values.keys()].filter((key) => key.startsWith(prefix)),
+      putMany: async (pairs: ReadonlyArray<readonly [string, unknown]>) => {
+        for (const [key, value] of pairs) await disk.put(key, value);
+      },
+    });
+    const repo = new ReadingRepository("alice", indexed, s.request);
+    const get = vi.spyOn(indexed, "get");
+    expect(await repo.pendingChanges()).toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
+    get.mockClear();
+    await repo.syncAll();
+    expect(get).not.toHaveBeenCalled();
+    await repo.save(doc.id, { ...emptyReadingProgress(), sentence: 1 }, true);
+    expect(await repo.pendingChanges()).toEqual([
+      { id: doc.id, pending: true, captured: false },
+    ]);
+    await repo.syncAll();
+    expect(await repo.pendingChanges()).toEqual([]);
+  });
   it("opens an offline book even if its shelf index is damaged", async () => {
-    const s = server(), cache = new Cache();
+    const s = server(),
+      cache = new Cache();
     const repository = new ReadingRepository("phone", cache, s.request);
     const book = await repository.add(doc);
     await cache.put("account:phone:index", { incomplete: true });
@@ -144,10 +221,14 @@ describe("reading persistence", () => {
     const { record } = await phone.add(doc);
     let started!: () => void;
     let fail!: (reason: Error) => void;
-    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const opening = new ReadingRepository("shared", cache, async () => {
       started();
-      return new Promise((_resolve, reject) => { fail = reject; });
+      return new Promise((_resolve, reject) => {
+        fail = reject;
+      });
     }).open(doc.id);
     await waiting;
     const edit = { ...record.progress, sentence: 1, bookmarks: [1] };
@@ -446,8 +527,9 @@ it(
       "account:presence-test:audio:present",
       "account:presence-test:audio:missing",
     ]);
-    expect(await repository.localAudioIds(["present", "missing"]))
-      .toEqual(new Set(["present"]));
+    expect(await repository.localAudioIds(["present", "missing"])).toEqual(
+      new Set(["present"]),
+    );
   },
 );
 
@@ -593,9 +675,54 @@ it("rechecks consent after a delayed capability response", async () => {
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it("syncs opted-in captures with a single capability check", async () => {
+  const cache = new Cache();
+  const documents = new Map<string, ReadingDocument>();
+  let checks = 0;
+  const repo = new ReadingRepository(
+    "batch",
+    cache,
+    async <T>(path: string, method: string, body: unknown) => {
+      if (!path && method === "GET") {
+        checks++;
+        return { capabilities: ["device-capture-reading-v1"] } as T;
+      }
+      if (method === "POST") {
+        const book = body as ReadingDocument;
+        documents.set(book.id, book);
+        return {
+          document: book,
+          version: 1,
+          progress: emptyReadingProgress(),
+        } as T;
+      }
+      const { progress } = body as Pick<ReadingRecord, "progress">;
+      return {
+        document: documents.get(path.slice(1)),
+        version: 2,
+        progress,
+      } as T;
+    },
+  );
+  for (const id of [doc.id, "22222222-2222-4222-8222-222222222222"])
+    await repo.add({ ...doc, origin: "device-capture", id });
+  expect(checks).toBe(0);
+  expect(documents.size).toBe(0);
+  await loadTranscriptSync({
+    getSettings: async () => ({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+  } as never);
+  await repo.syncAll();
+  expect(checks).toBe(1);
+  expect(documents.size).toBe(2);
+  expect(await repo.pendingChanges()).toEqual([]);
+});
+
 it("keeps a capture local when its opt-out cannot sync", async () => {
   const api = {
-    baseUrl: "https://capture.test", token: "dev:privacy-choice",
+    baseUrl: "https://capture.test",
+    token: "dev:privacy-choice",
     getSettings: async () => ({
       settings: { transcriptSync: { value: { enabled: true } } },
     }),
@@ -606,12 +733,15 @@ it("keeps a capture local when its opt-out cannot sync", async () => {
   const request = vi.fn(async <T>(_path: string, method: string) => {
     methods.push(method);
     if (method !== "GET") throw Error("Unexpected upload");
-    await expect(updateTranscriptSync(api as never, false)).rejects
-      .toThrow("offline");
+    await expect(updateTranscriptSync(api as never, false)).rejects.toThrow(
+      "offline",
+    );
     return { capabilities: ["device-capture-reading-v1"] } as T;
   });
   const repo = new ReadingRepository(
-    "capture", new Cache(), request as Request,
+    "capture",
+    new Cache(),
+    request as Request,
   );
   const saved = await repo.add({ ...doc, origin: "device-capture" });
   await repo.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });

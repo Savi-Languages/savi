@@ -73,7 +73,8 @@ it("lets readers choose and persist each card section", () => {
     screen.getByRole("checkbox", { name: "Kanji and mnemonics" }),
   );
   saveCardDisplay(onChange.mock.calls[0][0]);
-  expect(readCardDisplay().kanji).toBe(true);
+  expect(value.kanji).toBe(true);
+  expect(readCardDisplay().kanji).toBe(false);
   expect(readCardDisplay().screenshot).toBe(true);
 });
 

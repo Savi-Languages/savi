@@ -3,7 +3,9 @@ import type { DriveEpisode } from "./driveLibrary";
 import { nativeEpisodeDownloads } from "./episodeDownloads";
 import { useLibraryRevision } from "./libraryRevision";
 /** Saved native files are independent of Drive's connection and sync toggle. */
-export function useSavedEpisodeLibrary(): DriveEpisode[] | null {
+export function useSavedEpisodeLibrary(
+  matches?: (episode: DriveEpisode) => boolean,
+): DriveEpisode[] | null {
   const host = nativeEpisodeDownloads(),
     revision = useLibraryRevision();
   const [saved, setSaved] = useState<DriveEpisode[] | null>(
@@ -19,7 +21,7 @@ export function useSavedEpisodeLibrary(): DriveEpisode[] | null {
     const refresh = () => {
       if (busy || !active) return;
       busy = true;
-      void host.list!()
+      void host.list!(matches)
         .then((eps) => {
           if (active) setSaved(eps);
         })
@@ -43,6 +45,6 @@ export function useSavedEpisodeLibrary(): DriveEpisode[] | null {
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [host, revision]);
+  }, [host, revision, matches]);
   return saved;
 }

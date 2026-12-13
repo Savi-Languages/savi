@@ -10,7 +10,7 @@ test("large type preserves the title and all four filters", async ({
       ".reading-home h1{font-size:48px}" +
       ".reading-primary,.reading-toolbar .reading-tabs button{font-size:26px}",
   });
-  const heading = page.getByRole("heading", { name: "Reading", exact: true });
+  const heading = page.getByRole("heading", { name: "Library", exact: true });
   expect(
     await heading.evaluate((el) => {
       const range = document.createRange();

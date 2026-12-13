@@ -78,6 +78,9 @@ test(
     test.setTimeout(300_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "speechSynthesis", { value: null });
+    });
     await page.goto("/qa/");
     await activate(
       page.getByRole("button", { name: "Antihero", exact: true }),
@@ -477,26 +480,20 @@ test("recall ranges expose exact counts by keyboard and touch", async ({
   await expect(table).toHaveCount(0);
 });
 
-test("the review menu renders every option in one card style", async ({
+test("Review opens mixed practice directly with an episode choice", async ({
   page,
 }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/qa/?surface=menu");
-  const options = page.getByRole("list").getByRole("button");
-  await expect(options).toHaveText([/Review by episode/, /Flashcards/]);
-  // One class list across the three cards, an inline SVG icon in each, and no
-  // emoji — emoji render with a different font on each webview we ship on.
-  expect(
-    new Set(await options.evaluateAll((els) => els.map((el) => el.className)))
-      .size,
-  ).toBe(1);
-  for (const option of await options.all()) {
-    await expect(option.locator("svg[aria-hidden]")).toHaveCount(1);
-    expect(await option.textContent()).not.toMatch(
-      /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u,
-    );
-  }
+  await expect(
+    page.getByRole("button", { name: "Start", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Session size")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Review by episode/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Flashcards")).toHaveCount(0);
   await checkLayout(page, info, "review-menu");
   expect(errors).toEqual([]);
 });

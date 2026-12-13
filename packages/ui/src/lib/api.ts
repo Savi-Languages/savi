@@ -190,6 +190,44 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
+  private readonly studyReads = new Map<
+    string,
+    {
+      until: number;
+      request: Promise<unknown>;
+    }
+  >();
+
+  private studyRead<T>(
+    parts: unknown[],
+    load: () => Promise<T>,
+    valid: (value: T) => boolean,
+  ): Promise<T> {
+    const key = JSON.stringify([this.baseUrl, this.token, parts]);
+    // Full episode transcripts remain in the dedicated reading cache.
+    if (key.length > 24000) return load();
+    const cached = this.studyReads.get(key);
+    if (cached && cached.until > Date.now())
+      return cached.request as Promise<T>;
+    const drop = () => {
+      if (this.studyReads.get(key)?.request === request)
+        this.studyReads.delete(key);
+    };
+    const request: Promise<T> = load()
+      .then((result) => {
+        if (!valid(result)) drop();
+        return result;
+      })
+      .catch((error) => {
+        drop();
+        throw error;
+      });
+    this.studyReads.set(key, { until: Date.now() + 30 * 60_000, request });
+    if (this.studyReads.size > 96)
+      this.studyReads.delete(this.studyReads.keys().next().value!);
+    return request;
+  }
+
   private settingsGeneration = 0;
   private settingsWrites = new Map<string, Set<Promise<void>>>();
   private settingsScope = "";
@@ -254,7 +292,10 @@ export class ApiClient {
     const v = url.trim().replace(/\/+$/, "");
     const changed =
       (v || this.defaultOrigin.replace(/\/+$/, "")) !== this.baseUrl;
-    if (changed) this.invalidateSettings();
+    if (changed) {
+      this.studyReads.clear();
+      this.invalidateSettings();
+    }
     if (v) this.storage.setItem(this.baseUrlKey, v);
     else this.storage.removeItem(this.baseUrlKey);
   }
@@ -266,7 +307,10 @@ export class ApiClient {
   setToken(token: string): void {
     const v = token.trim();
     const changed = (v || null) !== this.token;
-    if (changed) this.invalidateSettings();
+    if (changed) {
+      this.studyReads.clear();
+      this.invalidateSettings();
+    }
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
   }
@@ -483,8 +527,13 @@ export class ApiClient {
   /** JP→EN dictionary lookup for tap-to-define (`entries` empty if no match
    * or no dictionary for the language). */
   getDict(lang: string, term: string): Promise<DictResponse> {
-    return this.getJson<DictResponse>(
-      `/v2/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+    return this.studyRead(
+      ["dictionary", lang, term],
+      () =>
+        this.getJson<DictResponse>(
+          `/v2/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+        ),
+      (result) => !!result?.entries?.length,
     );
   }
 
@@ -502,9 +551,8 @@ export class ApiClient {
     return this.postJson<FlagResponse>("/v2/events/flag", payload);
   }
 
-  /** Idempotent batch ingest — the whole sync protocol. The UI only ever
-   *  pushes `sessions`; encounters and actions reach the cloud through the
-   *  daemon's outbox, drained by the desktop shell. */
+  /** Shared event ingest for engagement sessions and confirmed word actions.
+   * Replaying the same UUID never stores a duplicate event. */
   postEvents(batch: EventBatchPayload): Promise<PushResponse> {
     return this.postJson<PushResponse>("/v2/events", batch);
   }
@@ -933,19 +981,27 @@ export class ApiClient {
     context?: string,
     mode?: "sentence",
   ): Promise<TranslateResponse> {
-    return this.postJson<TranslateResponse>("/v2/ai/translate", {
-      text,
-      targetLang,
-      ...(sourceLang ? { sourceLang } : {}),
-      ...(context ? { context } : {}),
-      ...(mode ? { mode } : {}),
-    });
+    return this.studyRead(
+      ["translation", text, targetLang, sourceLang, context, mode],
+      () =>
+        this.postJson<TranslateResponse>("/v2/ai/translate", {
+          text,
+          targetLang,
+          ...(sourceLang ? { sourceLang } : {}),
+          ...(context ? { context } : {}),
+          ...(mode ? { mode } : {}),
+        }),
+      (result) => !!result?.text?.trim(),
+    );
   }
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
   /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
-  getSettings(reason = "unspecified"): Promise<SettingsResponse> {
+  getSettings(
+    reason = "unspecified",
+    fresh = false,
+  ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
       /^[a-zA-Z]{1,40}$/.test(reason) &&
@@ -966,7 +1022,7 @@ export class ApiClient {
       return Promise.allSettled([...writes]).then(() => {
         if (scope !== this.settingsIdentity())
           throw new Error("Account changed while loading settings");
-        return this.getSettings(reason);
+        return this.getSettings(reason, fresh);
       });
     const generation = this.settingsGeneration;
     const current = () =>
@@ -984,14 +1040,18 @@ export class ApiClient {
         scope === this.settingsIdentity() &&
         generation !== this.settingsGeneration
       )
-        return this.getSettings(reason);
+        return this.getSettings(reason, fresh);
       throw error;
     };
     if (this.settingsPending) {
       this.settingsCounters.shared++;
       return this.settingsPending.then(copy).catch(recoverSuperseded);
     }
-    if (this.settingsCached && this.settingsCached.until > Date.now()) {
+    if (
+      !fresh &&
+      this.settingsCached &&
+      this.settingsCached.until > Date.now()
+    ) {
       this.settingsCounters.cached++;
       return Promise.resolve(copy(this.settingsCached.value));
     }

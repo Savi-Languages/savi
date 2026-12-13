@@ -4,6 +4,7 @@ import Icon from "./Icon";
 interface Props {
   title: string;
   subtitle?: string;
+  artwork?: ReactNode;
   /** Shown when set — the shell has no global back button, so drill-down
    *  pages inside the shell bring their own. */
   onBack?: () => void;
@@ -17,6 +18,7 @@ interface Props {
 export default function PageHeader({
   title,
   subtitle,
+  artwork,
   onBack,
   backLabel = "Back",
   backDisabled,
@@ -45,6 +47,7 @@ export default function PageHeader({
             <Icon name="back" size={22} />
           </button>
         )}
+        {artwork}
         <div className="min-w-0 flex-1">
           <h1
             className={

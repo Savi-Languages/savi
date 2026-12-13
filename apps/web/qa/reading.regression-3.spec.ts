@@ -26,7 +26,6 @@ test("saving a word confirms success inside the open study sheet", async ({
   await expect(saved).toBeInViewport();
   await expect(failure).toHaveCount(0);
   await sheet.getByRole("button", { name: "Close 雨" }).click();
-  await page.getByRole("button", { name: "Read", exact: true }).click();
   await page.getByRole("button", { name: "Open passage 1", exact: true })
     .click();
   await sheet.getByRole("button", { name: "Save passage" }).click();

@@ -160,7 +160,6 @@ test("reader settings, replay controls, timer, and display persist", async ({
   if (Math.abs(from - target) > 0.05)
     await expect(audio).toHaveAttribute("data-rewind-landed", "true");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("button", { name: "Read", exact: true }).click();
   await expect(page.locator(".reading-word rt")).toHaveCount(0);
   await expect(page.locator(".reading-paper")).toHaveCSS(
     "--reading-font",
@@ -171,9 +170,14 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
+  await expect(page.locator(".reading-paper")).toHaveCSS(
+    "--reading-font",
+    "24px",
+  );
   await expect(
-    page.getByRole("button", { name: "Read", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Open passage 1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("group", { name: "Reader mode" })).toHaveCount(0);
 });
 
 test(
@@ -209,11 +213,8 @@ test(
     );
     await page.getByText("Ask a follow-up").click();
     await shot(page, info, "follow-up");
-    await page
-      .getByRole("button", { name: "Mark known", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Mark known", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("60");
     await page.getByRole("button", { name: "Go", exact: true }).click();

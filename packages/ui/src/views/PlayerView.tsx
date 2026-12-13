@@ -1696,7 +1696,7 @@ export default function PlayerView({
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="screen" inert={covered} hidden={covered}>
+    <div className="screen playback-screen" inert={covered} hidden={covered}>
       <header className="topbar">
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           <Icon name="back" size={22} />

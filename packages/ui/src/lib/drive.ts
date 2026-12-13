@@ -302,7 +302,8 @@ export class DriveClient {
         `appProperties has { key='saviLang' and ` +
         `value='${escapeQueryValue(lang)}' } and trashed = false`,
       fields:
-        "nextPageToken,files(id,name,description,appProperties,createdTime)",
+        "nextPageToken,files(id,name,description,appProperties," +
+        "createdTime,parents)",
       pageSize: String(Math.min(24, Math.max(1, limit))),
       orderBy: "createdTime desc",
       spaces: "drive",
@@ -312,6 +313,48 @@ export class DriveClient {
       `${DRIVE_API}/files?${params}`,
       { method: "GET" },
     );
+  }
+
+  /** Only the selected series. Older sidecars lack show properties, so
+   * include its folder and explicitly resolve any missing companions. */
+  async listShowFiles(
+    key: string,
+    label: string,
+    folders: string[],
+    captures: string[],
+  ): Promise<DriveFile[]> {
+    const prop = (name: string, value: string) =>
+      `appProperties has { key='${name}' and ` +
+      `value='${escapeQueryValue(value)}' }`;
+    const query = (filters: string[]) =>
+      this.listWhere(
+        prop("saviV", SAVI_SCHEMA) +
+          " and trashed = false and (" +
+          filters.join(" or ") +
+          ")",
+      );
+    const files = await query([
+      prop("saviShowId", fitId("saviShowId", key)),
+      prop("saviShow", label),
+      ...folders
+        .slice(0, 6)
+        .map((id) => `'${escapeQueryValue(id)}' in parents`),
+    ]);
+    const missing = new Set(captures);
+    for (const { appProperties: p } of files)
+      if (p?.saviCaptureId && p.saviType === "audio")
+        missing.add(p.saviCaptureId);
+    for (const { appProperties: p } of files)
+      if (p?.saviCaptureId && p.saviType === "sidecar")
+        missing.delete(p.saviCaptureId);
+    const ids = [...missing];
+    for (let i = 0; i < ids.length; i += 8)
+      files.push(
+        ...(await query(
+          ids.slice(i, i + 8).map((id) => prop("saviCaptureId", id)),
+        )),
+      );
+    return files;
   }
 
   /** One episode's files — everything sharing its durable identity. What a

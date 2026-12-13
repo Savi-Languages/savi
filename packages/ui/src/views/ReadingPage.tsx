@@ -11,7 +11,7 @@ import { type ReadingSummary } from "../lib/reading";
 import { navigate, routeToPath } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
-import PageHeader from "./PageHeader";
+import LibraryHeader from "./LibraryHeader";
 import Icon from "./Icon";
 import ReadingAudioStatus, {
   type LocalReadingAudio,
@@ -63,6 +63,8 @@ export function useReadingLibraryState(active: boolean) {
   };
 }
 export default function ReadingPage({
+  // Temporarily hide manual imports. Keep the importer for capture flows.
+  allowBookImport = false,
   expandedShow,
   setExpandedShow,
   filter,
@@ -72,7 +74,7 @@ export default function ReadingPage({
   returnTarget,
   details,
   setDetails,
-}: ReturnType<typeof useReadingLibraryState>) {
+}: ReturnType<typeof useReadingLibraryState> & { allowBookImport?: boolean }) {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
   const [books, setBooks] = useState<ReadingSummary[]>([]),
@@ -101,7 +103,7 @@ export default function ReadingPage({
       active = false;
     };
   }, [books, repository, details]);
-  function shelfLink(destination: { shows: true } | { bookId: string }) {
+  function shelfLink(destination: { bookId: string }) {
     const route = { page: "reading" as const, ...destination };
     const path = routeToPath(route);
     return {
@@ -143,8 +145,7 @@ export default function ReadingPage({
       setServiceMissing(!!r.serviceMissing);
       setStatus(
         r.serviceMissing
-          ? "Cloud sync is unavailable. " +
-              "You can add books and save progress on this device."
+          ? "Cloud sync is unavailable. Progress is saved on this device."
           : r.offline
             ? "Offline"
             : "",
@@ -247,6 +248,9 @@ export default function ReadingPage({
           className="reading-book-open"
           {...shelfLink({ bookId: book.id })}
         >
+          <span className="library-spine">
+            <Icon name="book" size={20} />
+          </span>
           <div className="reading-book-info">
             {bookLabel(book, title)}
             {details && inProgress(book) && book.preview && (
@@ -276,8 +280,11 @@ export default function ReadingPage({
           className="reading-show-toggle"
           onClick={() => setExpandedShow(expanded ? undefined : key)}
         >
+          <span className="library-spine">
+            <Icon name="headphones" size={20} />
+          </span>
           <strong>{title}</strong>
-          <span aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+          <Icon name="forward" size={17} />
         </button>
         {expanded &&
           [...episodes]
@@ -302,7 +309,7 @@ export default function ReadingPage({
       ? "No books in this language"
       : serviceMissing
         ? "No books saved on this device"
-        : "Your library is empty";
+        : "No books yet";
   const offerSample =
     !error &&
     matchesLanguage(lang, "ja") &&
@@ -312,24 +319,16 @@ export default function ReadingPage({
     !books.some((book) => book.id === READING_SAMPLE_ID);
   return (
     <section className="reading-library reading-home">
-      <PageHeader
-        title="Reading"
+      <LibraryHeader
+        shelf="books"
         actions={
-          <button className="reading-primary" onClick={() => setAdding(true)}>
-            ＋ Add a book
-          </button>
+          allowBookImport && (
+            <button className="reading-primary" onClick={() => setAdding(true)}>
+              ＋ Add a book
+            </button>
+          )
         }
       />
-      <div className="reading-shelf-heading">
-        <h2>Your library</h2>
-        <button
-          className="reading-from-shows"
-          aria-label="Read from your shows"
-          {...shelfLink({ shows: true })}
-        >
-          Your shows <span aria-hidden="true">›</span>
-        </button>
-      </div>
       <div className="reading-toolbar">
         <div className="reading-tabs" role="group" aria-label="Reading status">
           {[
@@ -350,12 +349,15 @@ export default function ReadingPage({
           ))}
         </div>
         <div className="reading-shelf-search">
-          <input
-            aria-label="Search reading library"
-            placeholder="Find a title or author"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <div className="library-search">
+            <Icon name="search" size={19} />
+            <input
+              aria-label="Search reading library"
+              placeholder="Find a title or author"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
           <button
             type="button"
             aria-label="Book details"
@@ -380,10 +382,16 @@ export default function ReadingPage({
                   key={book.id}
                   {...shelfLink({ bookId: book.id })}
                 >
-                  {bookLabel(book)}
-                  {details && book.preview && (
-                    <p lang={book.lang}>{book.preview}</p>
-                  )}
+                  <span className="library-spine">
+                    <Icon name="book" size={20} />
+                  </span>
+                  <div className="reading-book-info">
+                    {bookLabel(book)}
+                    {details && book.preview && (
+                      <p lang={book.lang}>{book.preview}</p>
+                    )}
+                  </div>
+                  <Icon name="forward" size={17} />
                 </button>
               ),
             )}
@@ -430,7 +438,7 @@ export default function ReadingPage({
                   ? "No books to read"
                   : `No ${filter} books`}
           </h2>
-          {!needle && filter === "all" && !books.length && (
+          {allowBookImport && !needle && filter === "all" && !books.length && (
             <p>Add a text, an audiobook, or an aligned transcript.</p>
           )}
           {needle ? (
@@ -445,6 +453,7 @@ export default function ReadingPage({
               View archived books
             </button>
           ) : (
+            allowBookImport &&
             filter === "all" &&
             !books.length && (
               <button
@@ -475,7 +484,7 @@ export default function ReadingPage({
           Read an original Savi short story
         </button>
       )}
-      {adding && (
+      {allowBookImport && adding && (
         <ReadingImport
           lang={lang}
           repository={repository}

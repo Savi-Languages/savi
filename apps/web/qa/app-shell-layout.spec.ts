@@ -12,8 +12,10 @@ test("selected controls stay distinct in high contrast", async ({
   const main = page.getByRole("navigation", { name: "Main" });
   const review = main.getByRole("button", { name: "Review" });
   await expect(review).toHaveCSS("outline-style", "solid");
-  await expect(main.getByRole("button", { name: "Media" }))
-    .not.toHaveCSS("outline-style", "solid");
+  await expect(main.getByRole("button", { name: "Library" })).not.toHaveCSS(
+    "outline-style",
+    "solid",
+  );
   await page.keyboard.press("Tab");
   await review.focus();
   await expect(review).toHaveCSS("outline-style", "dashed");
@@ -45,23 +47,28 @@ test("both transcripts follow the system motion setting", async ({ page }) => {
     const motion = reduce ? "instant" : "smooth";
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", { name: "Play passage 1", exact: true })
+    await page
+      .getByRole("button", { name: "Play passage 1", exact: true })
       .click();
-    await expect(page.locator("body"))
-      .toHaveAttribute("data-follow-motion", motion);
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-follow-motion",
+      motion,
+    );
     await page.goto("/qa/?surface=player");
     await page.getByRole("button", { name: "Play from 0:00" }).click();
-    await expect(page.locator("body"))
-      .toHaveAttribute("data-follow-motion", motion);
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-follow-motion",
+      motion,
+    );
   }
 });
 
-test("all six navigation labels fit when text doubles", async ({ page }) => {
+test("all four navigation labels fit when text doubles", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/?surface=menu");
   const nav = page.getByRole("navigation", { name: "Main" });
   const largeText = await page.addStyleTag({
-    content: "nav button > span { font-size: 22px }",
+    content: "nav button > span { font-size: 28px }",
   });
   const rows = () =>
     nav.locator("button").evaluateAll((buttons) => {
@@ -70,7 +77,7 @@ test("all six navigation labels fit when text doubles", async ({ page }) => {
     });
   await expect.poll(rows).toBe(2);
   const controls = nav.getByRole("button");
-  await expect(controls).toHaveCount(6);
+  await expect(controls).toHaveCount(4);
   for (const control of await controls.all()) {
     await expect(control).toBeInViewport({ ratio: 1 });
     await control.click({ trial: true });

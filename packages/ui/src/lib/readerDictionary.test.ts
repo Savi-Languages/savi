@@ -224,3 +224,23 @@ describe("dictionary facts for a partial selection", () => {
     expect(lookup).toHaveBeenCalledOnce();
   });
 });
+
+it("does not drop middle words from long pronunciation ranges", async () => {
+  const tokens = [
+    ["二人", "ふたり"],
+    ["が", "が"],
+    ["午後", "ごご"],
+    ["に", "に"],
+    ["出勤", "しゅっきん"],
+  ].map(([text, reading]) => ({ text, lemma: text, reading }));
+  const parts = await rangeWords(
+    tokens,
+    {
+      text: tokens.map((t) => t.text).join(""),
+      textOffset: 0,
+    },
+    async () => undefined,
+  );
+  expect(parts.map((w) => w.selected).join("")).toBe("二人が午後に出勤");
+  expect(parts.map((w) => w.reading).join("")).toBe("ふたりがごごにしゅっきん");
+});

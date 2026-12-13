@@ -1,79 +1,17 @@
+import VocabularySetup from "./VocabularySetup";
 import { goBack, navigate, useRoute } from "../lib/navigation";
-import type { ReviewSection } from "../lib/navigation";
 import { useAppLang } from "../lib/appLang";
-import PageHeader from "./PageHeader";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
 import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
-import Icon, { type IconName } from "./Icon";
-
-const OPTION_ICONS: Record<ReviewSection, IconName> = {
-  episodes: "captions",
-  flashcards: "cards",
-  immersion: "waveform",
-  chat: "speech",
-};
-
-/** One card style for every review option: icon, title + description, and a
- *  trailing chevron, with the accent edge reserved for hover. */
-function ReviewOption({
-  option,
-  title,
-  description,
-  onOpen,
-}: {
-  option: ReviewSection;
-  title: string;
-  description: string;
-  onOpen?: () => void;
-}) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={() => {
-          onOpen?.();
-          navigate({ page: "review", section: option });
-        }}
-        className={
-          "flex w-full items-center gap-3 px-4 py-3 text-left " +
-          "transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
-        }
-      >
-        <span
-          className={
-            "flex h-10 w-10 shrink-0 items-center justify-center " +
-            "rounded-full " +
-            "bg-accent-dim text-accent"
-          }
-        >
-          <Icon name={OPTION_ICONS[option]} size={24} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-medium text-text">
-            {title}
-          </span>
-          <span className="block text-sm text-muted">{description}</span>
-        </span>
-        <span className="text-xl text-muted" aria-hidden>
-          ›
-        </span>
-      </button>
-    </li>
-  );
-}
-
-/**
- * Review options: contextual watching review and the existing word scheduler.
- */
 export default function ReviewPage() {
   const lang = useAppLang();
   const route = useRoute();
   const open = route.page === "review" ? route.section : undefined;
 
-  const [pagedHost, setPagedHost] = useState<string>();
+  const [legacyHost, setLegacyHost] = useState<string>();
   const downloadFor = useRef<string | undefined>(undefined);
   const host = api.baseUrl;
   useEffect(() => {
@@ -95,7 +33,9 @@ export default function ReviewPage() {
       )
       .then((response) => {
         if (!controller.signal.aborted)
-          setPagedHost(response.ok ? host : undefined);
+          setLegacyHost(
+            [404, 405].includes(response.status) ? host : undefined,
+          );
       })
       .catch(() => {});
     return () => controller.abort();
@@ -109,39 +49,36 @@ export default function ReviewPage() {
       />
     );
 
-  if (open === "flashcards") {
-    return <ReviewView key={lang} embedded onBack={goBack} />;
-  }
-  // Immersion and situation practice are paused, including saved deep links.
-
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader title="Review" />
-      <ul
-        className={
-          "divide-y divide-border overflow-hidden rounded-card " +
-          "border border-border bg-surface"
-        }
-      >
-        <ReviewOption
-          option="episodes"
-          title="Review by episode"
-          description={
-            host && pagedHost !== host
-              ? "Download saved reviews to browse by show."
-              : "Practice words and lines from a saved episode."
-          }
-          onOpen={() => {
-            downloadFor.current = pagedHost === host ? undefined : host;
+    <ReviewView
+      key={lang}
+      embedded
+      onBack={open === "flashcards" ? goBack : undefined}
+      episodeChoice={
+        <button
+          className="review-episode-choice"
+          onClick={() => {
+            downloadFor.current = legacyHost === host ? host : undefined;
+            navigate({ page: "review", section: "episodes" });
           }}
-        />
-        <ReviewOption
-          option="flashcards"
-          title="Flashcards"
-          description="Review words due today."
-        />
-      </ul>
-      <UrgencyCurve lang={lang} mode="comprehension" />
-    </div>
+        >
+          <span>
+            Review by episode
+            {host && legacyHost === host && (
+              <small className="block text-muted">
+                Download saved reviews to browse by show.
+              </small>
+            )}
+          </span>
+          <span aria-hidden>›</span>
+        </button>
+      }
+      belowSetup={
+        <>
+          {lang === "ja" && <VocabularySetup welcome />}
+          <UrgencyCurve lang={lang} mode="comprehension" />
+        </>
+      }
+    />
   );
 }

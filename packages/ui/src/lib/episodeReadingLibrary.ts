@@ -1,15 +1,11 @@
+import { computerLibrary, driveLibrary } from "./libraryReads";
 import { recordingSources } from "./recordingSources";
 import { withRequestTimeout } from "./requestTimeout";
 import { ApiError } from "./api";
 import { daemonApi, drive } from "./instances";
 import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import { getAudioSync } from "./audioSyncSettings";
-import {
-  loadDriveLibrary,
-  driveCopyOf,
-  mergeLibrary,
-  type LibraryEpisode,
-} from "./driveLibrary";
+import { driveCopyOf, mergeLibrary, type LibraryEpisode } from "./driveLibrary";
 import { buildShowLibrary } from "./showLibrary";
 import {
   buildEpisodeReading,
@@ -38,9 +34,9 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
   check(repository);
   const results = await Promise.allSettled([
     daemonApi.hasBaseUrl
-      ? daemonApi.getEpisodes().then((r) => r.episodes)
+      ? computerLibrary().then((r) => r.episodes)
       : Promise.resolve([]),
-    getAudioSync().enabled ? loadDriveLibrary(drive) : Promise.resolve([]),
+    getAudioSync().enabled ? driveLibrary() : Promise.resolve([]),
     nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
   ]);
   check(repository);
@@ -71,7 +67,13 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
   );
   check(repository);
   await repository.cache.put(cacheKey(repository), episodes);
-  return { episodes, shows: buildShowLibrary(episodes).shows, warnings };
+  return {
+    episodes,
+    shows: buildShowLibrary(episodes).shows,
+    warnings,
+    // Only a live Drive listing can identify the current cloud revision.
+    remote: results[1].status === "fulfilled" ? results[1].value : [],
+  };
 }
 async function daemonResponse<T>(
   ep: LibraryEpisode,

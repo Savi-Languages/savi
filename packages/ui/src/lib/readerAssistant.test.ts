@@ -575,3 +575,39 @@ describe("contextual word senses", () => {
     },
   );
 });
+
+it("fills only exact missing surface readings", async () => {
+  const chat = vi.spyOn(api, "aiChat").mockResolvedValue({
+    text: JSON.stringify({
+      meaning: "two people at work",
+      readings: [
+        { word: "二人", kana: "フタリ" },
+        { word: "が", kana: "は" },
+        { word: "朝", kana: "あさ" },
+        { word: "出勤", kana: "出勤" },
+      ],
+    }),
+    model: "test",
+    provider: "fixture",
+    truncated: false,
+  });
+  try {
+    const sentence = "二人が午後出勤";
+    const result = await explainSelection(
+      { lang: "ja", sentence, selected: sentence, offset: 0, context: "" },
+      ["二人", "が", "午後", "出勤"].map((word) => ({
+        word,
+        selected: word,
+        reading: word === "が" ? "が" : undefined,
+      })),
+    );
+    expect(result.words.map((w) => w.reading)).toEqual([
+      "ふたり",
+      "が",
+      undefined,
+      undefined,
+    ]);
+  } finally {
+    chat.mockRestore();
+  }
+});
