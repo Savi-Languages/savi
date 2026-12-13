@@ -1,0 +1,41 @@
+# Working in Savi
+
+One permanent checkout owns workspace allocation. Codex, Claude and shell
+users share the same local registry. Read-only research needs no reservation.
+
+## Before writing
+
+1. From the permanent checkout run `node scripts/workspace.mjs start TASK`.
+   Use a short lowercase task name with hyphens. Use one reservation per
+   independent writer. Reuse your own active reservation across follow-ups.
+2. Use the returned path and branch exclusively. Record the ID for finish.
+   The command uses the clean primary folder when free. Busy, dirty, detached
+   or protected branches cause automatic isolation. For explicit parallel
+   tasks add `--parallel`. Use `--base REF` for a specific committed base.
+   A parallel task does not inherit another writer's uncommitted files.
+   Coordinate dependent tasks using commits or wait for the first writer.
+3. The user authorizes the tool to create worktrees without confirmation.
+   Do not clone again, call raw worktree add, use another writer's folder,
+   switch the primary branch, or bypass a failed reservation. Codex must
+   attach a newly allocated linked worktree to its chat using its path.
+   If the app already allocated an isolated checkout, stay there, report
+   it as unmanaged and never claim the primary folder for the same task.
+
+## Finish and cleanup
+
+- Check status and test the feature. Commit only your changes on your assigned
+  feature branch. Keep pushes, deployments, PR creation and merges into main
+  under user control. Never reset, clean or stash another writer's work.
+- Stop your servers. Run `node scripts/workspace.mjs finish ID` from the
+  permanent checkout. After finish, never write to that path under the old ID.
+  If deliberately parking a completed, clean branch for later, use
+  `finish ID --park`. Do not park pending work by default.
+- `node scripts/workspace.mjs cleanup` previews eligibility. Only the manager
+  may retire released temporary trees, after seven days. It never deletes a
+  branch. No age alone proves that work is abandoned. See docs/workspaces.md.
+- If a session was interrupted, inspect the lease and establish that the
+  writer is done before releasing it. Leave uncertain leases alone.
+- Keep server and client migrations, user data, credentials and generated
+  recordings private. Follow the project testing and privacy guidance in
+  CLAUDE.md. In Codex, use savi-premerge for final PR checks, merge-readiness
+  advice and PR merges in Savi-Languages/savi.

@@ -4,6 +4,12 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "workspace:start": "node scripts/workspace.mjs start",
+    "workspace:finish": "node scripts/workspace.mjs finish",
+    "workspace:status": "node scripts/workspace.mjs status",
+    "workspace:audit": "node scripts/workspace.mjs audit",
+    "workspace:cleanup": "node scripts/workspace.mjs cleanup",
+    "workspace:backup": "node scripts/workspace.mjs backup",
     "test": "node scripts/test-all.mjs",
     "test:mobile": "pnpm --filter @savi/web test:mobile",
     "dev:prod:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/with-env.mjs --win-toolchain VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
