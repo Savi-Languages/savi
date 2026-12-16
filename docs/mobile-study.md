@@ -7,6 +7,13 @@ under **Settings → Study and practice → Known words**. Quick check asks abou
 up to ten familiar words. Repeated exposure across days, recall probability
 and stability help choose questions. Only the learner's selections are saved.
 
+**Placement · 12 words** estimates written recognition using a bank of
+60 prompts across 15 groups. Correct answers allow for a one-in-four
+chance of guessing. A miss or **I don’t know** lowers the estimate.
+**Skip** gives no evidence. After at least six scored answers, **Use this
+estimate** saves the 12 results as an account preference. Retaking the
+check replaces the previous results. Placement never changes known words.
+
 A UTF-8 text file should have one Japanese target per line. On Android you
 can also choose a full Anki collection export without media. The importer
 reads the collection locally. It selects active reviewed cards, extracts
@@ -51,8 +58,19 @@ recent recording metadata. Choosing a recording and asking for suggestions
 reads its saved captions and compares them with the account word buckets.
 The client prioritizes SAVI’s 15,000 ranked Japanese lemmas and checks
 rarer written forms against an optional JMdict index. It drops speaker
-labels and favors repeated vocabulary from separate lines. The
-first group of 1,000 lemmas with less than 65% marked known gets priority.
+labels and favors repeated vocabulary from separate lines. Each group
+keeps its original ranks and counts eligible written forms only once,
+after Unicode compatibility normalization. The first group advances at
+325 of 499 eligible words. A saved placement can suggest harder material
+without giving credit toward that 65% target. Known words, including
+those mature through review, and words already in the learning list
+are excluded.
+
+Listening across distinct episodes and shows gives a larger boost than
+looping one line. This bonus halves after 60 days without new listening.
+In mixed practice it breaks close calls among the scheduled cards with
+at most a 20% increase in priority. The set of cards and the positions
+reserved for random exploration stay unchanged.
 The rank and repetition weights are heuristics. A general writing corpus
 can miss inflections and rare vocabulary or still include proper names.
 See the [frequency data attribution][credits].
@@ -66,6 +84,35 @@ recording index supplies source text and timing. It currently has no aligned
 English track. Sentence translations use surrounding cues when available.
 Reusing a separately aligned subtitle track would require persisting its
 language and timing alongside the primary one.
+
+## Check estimates in Stats
+
+Expand a Japanese word to see estimated reading, listening and production
+recall. Each skill has its own evidence. The written placement check and
+known status inform reading. Passive encounters, dictionary lookups and
+episode grades have limited weight. Direct review grades receive more
+weight, especially on separate days. Evidence weakens over time.
+Confidence describes the evidence behind an estimate. No probability
+automatically marks a word known or changes its review schedule.
+
+The signed-in reader queues distinct Japanese word forms after a passage
+stays visible. It omits titles, passage text, positions and document IDs.
+An episode grade contributes a contact for its focus word only.
+These account events use the existing offline queue. Additional skill
+evidence, compact identifiers for heard sources and accuracy totals stay
+on this device, separated by server and account. Clearing app storage
+removes them. Device history covers up to 4,096 recent words.
+
+Under **Vocabulary progress and recall**, the recall check compares
+predictions made before a mixed session with committed first answers
+for each word. Again is a miss. Hard, Good and Easy count as recall.
+Undo, extra senses and immediate retries do not add samples. After 20
+scheduled attempts in a direction, the difference between actual and
+predicted successes divided by the sample count plus 40 adjusts future
+predictions by up to ten percentage points. Random exploration cards
+stay out of this calculation. After 20 random checks the Brier score
+shows the mean squared error before and after the adjustment. A lower
+score is better. Listening has no independent word test yet.
 
 ## Library
 

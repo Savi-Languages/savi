@@ -7,6 +7,10 @@ import {
   type DiscoveryPage,
 } from "../lib/discoveryRecordings";
 import { listeningReviewItem, saveReadingTarget } from "../lib/readingStudy";
+import { studyVocabulary } from "../lib/vocabularySetup";
+import { placementKey, readPlacement } from "../lib/placement";
+import { evidenceReader } from "../lib/localEvidence";
+import { readCalibration } from "../lib/calibration";
 import type { WatchReviewItem } from "../lib/watchReview";
 import LoadingLabel from "./LoadingLabel";
 
@@ -75,15 +79,21 @@ export default function EpisodeSuggestions({ onSaved }: { onSaved(): void }) {
     void run("Checking recorded lines", async (check) => {
       const episode = await recording.open();
       check();
-      const [record, known, study] = await Promise.all([
+      const [record, known, study, settings] = await Promise.all([
         resolveSidecar(episode),
-        api.wordsBuckets("ja"),
+        studyVocabulary(AbortSignal.timeout(30000)),
         import("../lib/episodeSuggestions"),
+        api.getSettings("episodeSuggestions").catch(() => undefined),
       ]);
       check();
       const terms = await study.loadStudyTerms();
       check();
-      const result = study.episodeSuggestions(record.lines, known, terms);
+      const result = study.episodeSuggestions(record.lines, known, terms, {
+        read: evidenceReader(),
+        stats: readCalibration(),
+        placement: readPlacement(settings?.settings?.[placementKey]?.value),
+        now: Date.now(),
+      });
       setItems(
         result.map(({ word, index }) =>
           listeningReviewItem(

@@ -32,6 +32,7 @@ import type {
 // ── Event shapes ─────────────────────────────────────────────────────────
 
 export interface QueuePayloadMap {
+  vocabulary: { account: string; encounters: SurfaceEncounter[] };
   netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   targetFeedback: { account: string; actions: unknown[] };
   flaggedWords: { account: string; actions: unknown[] };
@@ -49,6 +50,16 @@ export interface QueuePayloadMap {
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
+
+export interface SurfaceEncounter {
+  id: string;
+  lang: string;
+  surface: string;
+  source: string;
+  encounterContext: "line_incidental" | "bare";
+  occurredAtMs: number;
+  createdAtMs: number;
+}
 
 export type QueuedEvent = {
   [K in QueuedEventKind]: {
@@ -497,6 +508,11 @@ async function postEvent(
   event: QueuedEvent,
 ): Promise<void> {
   switch (event.kind) {
+    case "vocabulary":
+      if (accountSubject(cloudApi.token) !== event.payload.account)
+        throw Error("Vocabulary belongs to another account");
+      await cloudApi.postEvents({ encounters: event.payload.encounters });
+      return;
     case "netflixImport":
       if (importAccount(cloudApi.token ?? "") !== event.payload.account)
         throw new Error("Import belongs to another account");

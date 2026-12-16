@@ -14,6 +14,7 @@ import { useAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import type { Bucket, WordListRow, WordListSort } from "../lib/types";
 import FaultNotice from "./FaultNotice";
+import WordEstimates from "./WordEstimates";
 
 /** Rows per request. Small enough that the first page paints immediately,
  *  large enough that a fast scroller doesn't outrun the loader. */
@@ -284,11 +285,16 @@ const BUCKET_STYLE: Record<Bucket, [string, string]> = {
 };
 
 function WordRow({ word }: { word: WordListRow }) {
+  const [open, setOpen] = useState(false);
+  const lang = useAppLang();
   const [label, tone] = BUCKET_STYLE[word.bucket];
   const overdue = word.dueAtMs !== null && word.dueAtMs <= Date.now();
   return (
     <li className="bg-surface">
-      <details className="word-row">
+      <details
+        className="word-row"
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
         <summary>
           <span className="min-w-0">
             <strong className="block break-words text-base">
@@ -305,6 +311,7 @@ function WordRow({ word }: { word: WordListRow }) {
           <ProficiencyMeter value={word.retrievability ?? word.proficiency} />
         </summary>
         <div className="word-row-details">
+          {open && lang === "ja" && <WordEstimates word={word} />}
           {/* Every figure carries its own noun. The first cut read
             "41 times · 2d ago · due now" — three bare quantities the reader
             has to guess the meaning of, and "2d ago due now" in particular
@@ -342,7 +349,7 @@ function WordRow({ word }: { word: WordListRow }) {
                 label="holds"
                 value={formatDays(word.stability)}
                 title={`\
-Stability: this memory decays to a 50/50 recall in roughly ${formatDays(
+Stability: predicted recall reaches 90% in roughly ${formatDays(
                   word.stability,
                 )}. Savi counts a word as known at 21d — Anki's mature line.`}
               />

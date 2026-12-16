@@ -29,7 +29,8 @@ import {
   refreshAnkiKnowledge,
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
-import { api } from "../lib/instances";
+import { api, queue } from "../lib/instances";
+import { episodeContact } from "../lib/vocabularyEvidence";
 import ReviewEpisodeShelf from "./ReviewEpisodeShelf";
 import {
   legacyShelfPage,
@@ -580,6 +581,7 @@ export default function WatchingReview({
   }
   async function rate(rating: string) {
     if (!item || busyRef.current) return;
+    const owner = queue.currentOwner();
     busyRef.current = true;
     ratingVersion.current++;
     setBusy(true);
@@ -594,11 +596,13 @@ export default function WatchingReview({
           rating,
           id: crypto.randomUUID(),
         };
+      const actionId = pendingAction.current.id;
       const updated = await watchReviewRequest<WatchReviewItem>(
         `/${encodeURIComponent(item.id)}`,
         "PUT",
-        { rating, actionId: pendingAction.current.id },
+        { rating, actionId },
       );
+      episodeContact(owner, item, rating, actionId);
       if (!alive.current) return;
       if (legacyItems.current)
         legacyItems.current = legacyItems.current.map((i) =>
@@ -764,7 +768,8 @@ export default function WatchingReview({
               className="border-b border-border px-5 py-3 text-sm text-muted"
             >
               {session.setNumber > 1 && `Set ${session.setNumber} · `}
-              {`Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}`}
+              Item {session.ids.length - remaining.length + 1} of{" "}
+              {session.ids.length}
             </p>
           )}
           <div

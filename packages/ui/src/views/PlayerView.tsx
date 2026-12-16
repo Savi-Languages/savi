@@ -31,6 +31,8 @@ import { formatDuration } from "../lib/format";
 import { fault, toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api, drainSoon, positions, queue } from "../lib/instances";
+import { learnerKey, observe } from "../lib/localEvidence";
+import { passageWords } from "../lib/vocabularyEvidence";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
@@ -575,6 +577,7 @@ export default function PlayerView({
   useEffect(() => {
     let cancelled = false;
     setTranscriptError(null);
+    const profile = learnerKey();
     resolveSidecar(episode)
       .then((s) => {
         if (cancelled) return;
@@ -583,6 +586,17 @@ export default function PlayerView({
           const line = s.lines[lineIndex];
           if (!isSpokenCaption(line.text, episode.lang ?? s.lang)) return;
           speechRef.current.addLine(line);
+          if (profile && /^ja(?:-|$)/i.test(episode.lang ?? s.lang ?? "")) {
+            observe(
+              profile,
+              passageWords(line.text),
+              "listening",
+              "exposure",
+              Date.now(),
+              "",
+              episode,
+            );
+          }
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
           const enqueued =

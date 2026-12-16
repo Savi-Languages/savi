@@ -1,6 +1,8 @@
 import frequency from "../../../../crates/savi-core/data/frequency-ja.txt?raw";
 import { expect, it } from "vitest";
 import { episodeSuggestions } from "./episodeSuggestions";
+import { updateEvidence } from "./wordKnowledge";
+import { prompts, type Placement } from "./placement";
 
 function cue(text: string, index: number) {
   return {
@@ -52,6 +54,48 @@ it("filters speaker names, counters and sounds even on repeated lines", () => {
   lines[6].endMs = Infinity;
   const words = episodeSuggestions(lines, { buckets: {} }).map((p) => p.word);
   expect(words).toEqual(["旅行"]);
+});
+
+it("uses actual listening across shows without recycling known words", () => {
+  const lines = ["学校", "食事"].map(cue);
+  const now = Date.now();
+  const listening = {
+    ...updateEvidence(undefined, "exposure", now),
+    episodes: [1, 2, 3],
+    shows: [5, 6],
+  };
+  const profile = {
+    read: (word: string) => (word === "食事" ? { listening } : undefined),
+    now,
+  };
+  const picks = episodeSuggestions(lines, { buckets: {} }, [], profile);
+  expect(picks.map((p) => p.word)).toEqual(["食事", "学校"]);
+  for (const state of ["known", "word_box"] as const) {
+    const filtered = episodeSuggestions(
+      lines,
+      { buckets: { 食事: state } },
+      [],
+      profile,
+    );
+    expect(filtered.map((p) => p.word)).toEqual(["学校"]);
+  }
+});
+
+it("offers harder material after placement without editing state", () => {
+  const lines = ["学校", "食事"].map(cue);
+  const placement: Placement = {
+    version: 1,
+    at: 1,
+    answers: prompts.slice(0, 12).map(({ word }) => ({ word, result: "hit" })),
+  };
+  const buckets = {};
+  const result = episodeSuggestions(lines, { buckets }, [], {
+    read: () => undefined,
+    placement,
+    now: Date.now(),
+  });
+  expect(result[0].word).toBe("食事");
+  expect(buckets).toEqual({});
 });
 
 it("shifts the priority band without promoting unconfirmed words", () => {

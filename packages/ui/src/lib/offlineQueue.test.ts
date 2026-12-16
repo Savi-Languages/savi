@@ -513,6 +513,38 @@ it(
   },
 );
 
+it("retries vocabulary for its owner using the original event ID", async () => {
+  let owner = "alice";
+  let offline = true;
+  const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+  const { posted, poster } = stubPoster(() => offline);
+  Object.assign(poster, { token: "dev:alice" });
+  const encounters = [
+    {
+      id: "contact-id",
+      lang: "ja",
+      surface: "学校",
+      source: "reader:read",
+      encounterContext: "line_incidental" as const,
+      occurredAtMs: 1,
+      createdAtMs: 1,
+    },
+  ];
+  await queue.enqueue("vocabulary", { account: owner, encounters });
+  await queue.drain(poster, poster);
+  expect(await queue.count()).toBe(1);
+  offline = false;
+  owner = "bob";
+  Object.assign(poster, { token: "dev:bob" });
+  await queue.drain(poster, poster);
+  expect(posted).toHaveLength(0);
+  owner = "alice";
+  Object.assign(poster, { token: "dev:alice" });
+  await queue.drain(poster, poster);
+  expect(posted[0].payload).toEqual({ encounters });
+  expect(await queue.count()).toBe(0);
+});
+
 it(
   "keeps target feedback attached to its account across retries and account " +
     "changes",

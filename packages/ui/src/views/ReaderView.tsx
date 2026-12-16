@@ -16,6 +16,7 @@ import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { ReadingRepository } from "../lib/readingRepository";
+import { usePassageContact } from "../lib/vocabularyEvidence";
 import ReadingExportQueue from "./ReadingExportQueue";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { hiraganaReading } from "../lib/readingFurigana";
@@ -179,7 +180,7 @@ export function ReaderSession({
     update: preferences,
     status: preferenceStatus,
   } = useReadingPreferences(repository.scope);
-  // The visible passage can follow playback without moving the saved reading place.
+  // Playback can move the visible passage without changing saved progress.
   const [location, setLocation] = useState(initial.progress.sentence);
   const page = Math.floor(location / PAGE_SIZE);
   const [range, setRange] = useState({
@@ -834,6 +835,15 @@ export function ReaderSession({
   const evidenceByIndex = useMemo(
     () => new Map(evidence?.sentences.map((s) => [s.index, s.tokens])),
     [evidence],
+  );
+  const studyIndex = playback.playing ? playback.active : location;
+  usePassageContact(
+    scroll,
+    doc,
+    studyIndex,
+    evidenceByIndex.get(studyIndex),
+    playback.playing,
+    !!selection || settings || contents || exportQueue || playback.waiting,
   );
   const chaptersByIndex = useMemo(
     () => new Map(doc.chapters?.map((c) => [c.sentence, c.title])),

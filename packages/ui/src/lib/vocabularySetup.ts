@@ -43,10 +43,14 @@ export function checkCandidates(words: WordListRow[]) {
 }
 
 /** Stats also counts mature review senses. The raw buckets alone miss
- * those promotions. Only load this index on an explicit import. */
-export async function knownForImport(signal: AbortSignal) {
+ * those promotions. Only load this index on explicit demand. */
+export async function knownForImport(
+  signal: AbortSignal,
+  existing?: Record<string, WordListRow["bucket"]>,
+) {
   const check = guardAccount(api);
-  const { buckets } = await api.wordsBuckets("ja");
+  const buckets = existing ?? (await api.wordsBuckets("ja")).buckets;
+  check();
   const known = new Set(
     Object.keys(buckets).filter((word) => buckets[word] === "known"),
   );
@@ -72,12 +76,24 @@ export async function knownForImport(signal: AbortSignal) {
       throw Error("The known list changed. Refresh your preview.");
     for (const word of page.words) {
       if (word.bucket !== "known") throw Error("Unexpected known list.");
-      known.add(word.lemma);
+      known.add(word.lemma.normalize("NFKC").trim());
     }
     total = page.total;
     offset += page.words.length;
   } while (offset < total);
-  return known;
+  return new Set([...known].map((w) => w.normalize("NFKC").trim()));
+}
+
+/** Also covers servers whose /buckets only projects explicit actions. */
+export async function studyVocabulary(signal: AbortSignal) {
+  const check = guardAccount(api);
+  const { buckets } = await api.wordsBuckets("ja");
+  check();
+  const known = await knownForImport(signal, buckets);
+  check();
+  const combined = { ...buckets };
+  for (const lemma of known) combined[lemma] = "known";
+  return { buckets: combined };
 }
 
 export async function saveKnown(

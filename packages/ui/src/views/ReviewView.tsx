@@ -47,6 +47,15 @@ import {
 import { episodeRangeFetcher } from "../lib/audioSource";
 import MissingVoiceNotice from "./MissingVoiceNotice";
 import PageHeader from "./PageHeader";
+import { learnerKey, observe, evidenceReader } from "../lib/localEvidence";
+import { personalPractice } from "../lib/personalPractice";
+import {
+  onPlacementSaved,
+  placementKey,
+  readPlacement,
+  type Placement,
+} from "../lib/placement";
+import { reviewForecast } from "../lib/reviewForecast";
 import {
   buildRatePayload,
   clampSessionSize,
@@ -232,6 +241,13 @@ export default function ReviewView({
   const sizeTouched = useRef(false);
   const [estimates, setEstimates] = useState(false);
   const estimatesTouched = useRef(false);
+  const placement = useRef<Placement | undefined>(undefined);
+  const ranks = useRef<Promise<Map<string, number> | undefined> | undefined>(
+    undefined,
+  );
+  const forecast = useRef<ReturnType<typeof reviewForecast> | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -242,6 +258,21 @@ export default function ReviewView({
       if (!cancelled) setSize((old) => old ?? DEFAULT_SESSION_SIZE);
     };
     const timer = window.setTimeout(useDefault, 1800);
+    function adopt(result?: Placement) {
+      if (!result || (placement.current?.at ?? 0) >= result.at) return;
+      placement.current = result;
+      ranks.current = import("../lib/studyFrequency")
+        .then((index) => index.ranks)
+        .catch(() => undefined);
+    }
+    const unsubscribe = onPlacementSaved((result) => {
+      try {
+        check();
+      } catch {
+        return;
+      }
+      adopt(result);
+    });
     api
       .getSettings("flashcards")
       .then((res) => {
@@ -249,6 +280,7 @@ export default function ReviewView({
         const value = res.settings?.["review"]?.value as
           { sessionSize?: unknown; showRecallEstimates?: unknown } | undefined;
         check();
+        adopt(readPlacement(res.settings?.[placementKey]?.value));
         if (!sizeTouched.current && value?.sessionSize !== undefined) {
           const current = clampSessionSize(value.sessionSize);
           recentSize = { owner: check, size: current };
@@ -267,6 +299,7 @@ export default function ReviewView({
       });
     return () => {
       cancelled = true;
+      unsubscribe();
       clearTimeout(timer);
     };
   }, []);
@@ -281,7 +314,10 @@ export default function ReviewView({
     }
     api
       .getReviewSession(lang, size, mode)
-      .then((res) => {
+      .then(async (res) => {
+        // A cold start can return cards before the frequency index loads.
+        // Resolve both before freezing the predictions for this session.
+        const index = lang === "ja" ? await ranks.current : undefined;
         assertSameAccount();
         if (res.cards.length === 0) {
           setPhase({ name: "empty" });
@@ -290,7 +326,15 @@ export default function ReviewView({
             event: "flashcard_session_started",
             properties: { card_count: res.cards.length },
           });
-          setPhase({ name: "review", session: startSession(res.cards) });
+          const cards =
+            lang === "ja"
+              ? personalPractice(res.cards, evidenceReader(), Date.now())
+              : res.cards;
+          forecast.current =
+            lang === "ja"
+              ? reviewForecast(cards, placement.current, index)
+              : undefined;
+          setPhase({ name: "review", session: startSession(cards) });
         }
       })
       .catch((e: unknown) => {
@@ -673,12 +717,28 @@ export default function ReviewView({
   const pendingRef = useRef<{
     payload: ReviewRatePayload;
     owner: string;
+    score?: () => void;
   } | null>(null);
 
   const flushPending = useCallback(() => {
     const pending = pendingRef.current;
     if (!pending) return;
     pendingRef.current = null;
+    const review = pending.payload.review;
+    if (
+      review.lang === "ja" &&
+      pending.owner === optionalAccountSubject(api.token)
+    ) {
+      pending.score?.();
+      observe(
+        learnerKey(),
+        [review.lemma],
+        review.direction === "production" ? "production" : "reading",
+        (["again", "hard", "good", "easy"] as const)[review.rating - 1],
+        review.occurredAtMs,
+        review.id,
+      );
+    }
     void queue
       .enqueue("review", pending.payload, { owner: pending.owner })
       .then(drainSoon);
@@ -729,7 +789,13 @@ export default function ReviewView({
         newId(),
         newId(),
       );
-      pendingRef.current = { owner, payload };
+      const card = currentCard(session);
+      const record = forecast.current;
+      const score =
+        card && record && session.slot === 0 && viewOrdinal(session) === 0
+          ? () => record.commit(card, rating)
+          : undefined;
+      pendingRef.current = { owner, payload, score };
       const done = isDone(state);
       if (done) flushPending();
       if (state.pos !== session.pos) cancelAudio();
@@ -983,6 +1049,7 @@ export default function ReviewView({
           loadingLine={loadingLine}
           failedLine={failedLine}
           estimates={estimates}
+          forecasts={forecast.current}
           recordedAudio={clipSupported}
           voices={voices}
           onFlip={() =>
@@ -1014,6 +1081,7 @@ function CardStage({
   loadingLine,
   failedLine,
   estimates,
+  forecasts,
   recordedAudio,
   voices,
   onFlip,
@@ -1036,6 +1104,7 @@ function CardStage({
   loadingLine: string | null;
   failedLine: string | null;
   estimates: boolean;
+  forecasts?: ReturnType<typeof reviewForecast>;
   recordedAudio: boolean;
   voices: VoiceStatus;
   onFlip(): void;
@@ -1136,7 +1205,13 @@ function CardStage({
                   )}
                   {session.flipped && estimates && (
                     <small className="review-estimate">
-                      Estimated recall {Math.round(sense.retrievability * 100)}%
+                      Estimated recall{" "}
+                      {Math.round(
+                        ((index === 0
+                          ? forecasts?.prediction(card)
+                          : undefined) ?? sense.retrievability) * 100,
+                      )}
+                      %
                     </small>
                   )}
                 </li>

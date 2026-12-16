@@ -435,6 +435,47 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       503,
     );
   if (path === "/v2/settings") return respond({ settings });
+  if (fixtureOptions.has("vocabulary") && path === "/v2/events") {
+    const batches = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
+    batches.push(body);
+    sessionStorage.setItem("qa.events", JSON.stringify(batches));
+    const stored = (body.encounters?.length ?? 0) + (body.reviews?.length ?? 0);
+    return respond({ stored, maxSeq: batches.length });
+  }
+  if (fixtureOptions.has("vocabulary") && path === "/v2/words/ja/list") {
+    return respond({
+      words: [],
+      total: 0,
+      limit: 200,
+      offset: 0,
+      generatedAt: Date.now(),
+    });
+  }
+  if (fixtureOptions.has("vocabulary") && path === "/v2/words/ja/buckets") {
+    return respond({ buckets: { 学校: "known" } });
+  }
+  if (fixtureOptions.has("vocabulary") && path === "/v2/review/ja/session") {
+    return respond({
+      cards: ["学校", "食事"].map((lemma, i) => ({
+        lemma,
+        direction: "comprehension",
+        urgency: 1,
+        exploration: i === 1,
+        senses: [
+          {
+            senseKey: "1",
+            gloss: i ? "meal" : "school",
+            generated: false,
+            urgency: 1,
+            retrievability: 0.9,
+          },
+        ],
+      })),
+      backlogSize: 2,
+      throughputPerDay: 2,
+      generatedAt: Date.now(),
+    });
+  }
   if (path.startsWith("/v2/settings/") && method === "PUT") {
     const key = decodeURIComponent(path.split("/").pop()!);
     settings[key] = body;

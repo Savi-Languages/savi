@@ -22,6 +22,7 @@ import type {
   WordsSummary,
 } from "../lib/types";
 import FaultNotice from "./FaultNotice";
+import StudyCoverage from "./StudyCoverage";
 
 /** Gain periods, newest-first. `days: 1` means "since local midnight", not
  *  "the last 24 hours" — see `windows` below. */
@@ -160,6 +161,7 @@ export default function CoverageBands() {
       <Legend />
 
       <BandHistogram bands={visible} />
+      {lang === "ja" && <StudyCoverage />}
       <details className="text-sm text-muted">
         <summary className="min-h-12 cursor-pointer py-3">
           How ranks are counted

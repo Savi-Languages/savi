@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
+  queue: { currentOwner: () => null },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -485,7 +486,7 @@ it(
     expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
   },
 );
-it("keeps the source timestamp through play, pause, resume and end", async () => {
+it("keeps the source time through play, pause, resume and end", async () => {
   const audios: Array<{ currentTime: number; pause: () => void }> = [];
   class FakeAudio extends EventTarget {
     currentTime = 0;
@@ -671,7 +672,7 @@ it(
   },
 );
 
-it("hides playback on an older untimed bookmark while keeping the question usable", async () => {
+it("keeps untimed bookmarks usable without playback", async () => {
   setup([{ ...first, lineStartMs: 0, lineEndMs: 0 }]);
   await enter();
   expect(

@@ -9,6 +9,7 @@ import {
   saveKnown,
 } from "../lib/vocabularySetup";
 import LoadingLabel from "./LoadingLabel";
+import JapanesePlacement from "./JapanesePlacement";
 
 const link = "min-h-11 px-2 text-sm font-medium text-accent";
 const initial = [
@@ -38,6 +39,7 @@ export default function VocabularySetup({ welcome = false }) {
     }
   });
   const [busy, setBusy] = useState("");
+  const [placing, setPlacing] = useState(false);
   const [note, setNote] = useState("");
   const [list, setList] = useState<string[]>([]);
   const [selected, setSelected] = useState(new Set<string>());
@@ -151,13 +153,23 @@ export default function VocabularySetup({ welcome = false }) {
       <summary className="cursor-pointer font-medium">
         {welcome ? "Already know some Japanese?" : "Known words"}
       </summary>
-      <fieldset disabled={!!busy} className="mt-3 min-w-0 space-y-3 text-sm">
+      {placing && (
+        <JapanesePlacement key={key} close={() => setPlacing(false)} />
+      )}
+      <fieldset
+        hidden={placing}
+        disabled={!!busy || placing}
+        className="mt-3 min-w-0 space-y-3 text-sm"
+      >
         <p className="text-muted">
           Check familiar words or import a Japanese list with one word per line.
           {acceptsCollection() &&
             " Use Anki .colpkg without media for targets at 21+ days."}
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          <button className={link} onClick={() => setPlacing(true)}>
+            Placement · 12 words
+          </button>
           <button className={link} onClick={() => prepare()}>
             Quick check
           </button>

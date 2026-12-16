@@ -16,6 +16,7 @@ import {
 } from "../lib/readerAssistant";
 import ReaderQuestions from "./ReaderQuestions";
 import SelectionMeaning from "./SelectionMeaning";
+import { learnerKey, observe } from "../lib/localEvidence";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import DictionaryMeanings from "./DictionaryMeanings";
 import { verifiedReading } from "../lib/readerPronunciation";
@@ -526,6 +527,20 @@ function WordDetails({
   const [dictionary, setDictionary] = useState<DictResponse | null>(
     () => definitions.get(word) ?? null,
   );
+  useEffect(() => {
+    if (
+      !isJapanese ||
+      !word ||
+      !dictionary?.entries.length ||
+      token?.characterSelection === "range"
+    )
+      return;
+    const owner = learnerKey();
+    const timer = setTimeout(() => {
+      if (!document.hidden) observe(owner, [word], "reading", "lookup");
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [word, dictionary, isJapanese, token?.characterSelection]);
   useEffect(() => {
     let alive = true;
     setDictionaryError("");
