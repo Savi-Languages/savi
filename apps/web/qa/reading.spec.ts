@@ -138,7 +138,9 @@ test(
       });
     await page.getByRole("button", { name: "Add to my library" }).click();
     await expect(page.getByRole("heading", { name: "Short" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open passage 1", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Open passage 1", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByText("Add the audiobook on this device to listen."),
     ).toBeVisible();

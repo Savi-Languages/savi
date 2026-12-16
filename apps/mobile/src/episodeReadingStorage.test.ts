@@ -105,7 +105,8 @@ it("restores pending bookmark removals and their acknowledgement", async () => {
   expect(await cache.get(key)).toEqual(book);
 });
 
-it("migrates an existing episode, preserves its bookmarks after WebView storage loss, and isolates accounts", async () => {
+it("migrates an existing episode, preserves its bookmarks " +
+  "after WebView storage loss, and isolates accounts", async () => {
   const first = memory(),
     key = "account:a:book:" + id,
     book = captured();
@@ -133,7 +134,8 @@ it("migrates an existing episode, preserves its bookmarks after WebView storage 
   expect(await next.get(key)).toBeUndefined();
 });
 
-it("recovers progress when the process stopped between its native and IndexedDB writes", async () => {
+it("recovers progress when the process stopped between " +
+  "its native and IndexedDB writes", async () => {
   const cache = memory(),
     book = captured(),
     key = "account:a:book:" + id;
@@ -144,7 +146,8 @@ it("recovers progress when the process stopped between its native and IndexedDB 
   expect(await cache.get(key)).toEqual(book);
 });
 
-it("keeps the acknowledged server revision when the earlier device clock ran ahead", async () => {
+it("keeps the acknowledged server revision when the " +
+  "earlier device clock ran ahead", async () => {
   const cache = memory(),
     book = captured(),
     key = "account:a:book:" + id;

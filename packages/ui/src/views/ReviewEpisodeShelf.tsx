@@ -263,7 +263,8 @@ export default function ReviewEpisodeShelf({
       if (current === version.current) setOpening("");
     }
   }
-  // Earlier paginated servers return bounded episode summaries for this request.
+  // Earlier paginated servers return
+  // bounded episode summaries for this request.
   const shows = page?.shows ?? [...new Set(page?.episodes.map((e) => e.show))];
   useLayoutEffect(() => {
     if (show || !active || !page || !showReturn.current) return;

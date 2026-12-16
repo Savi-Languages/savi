@@ -97,7 +97,8 @@
   width: 100%;
 }
 
-/* A single line of controls when space permits. Preserve filter pairs at large type. */
+/* A single line of controls when space
+ * permits. Preserve filter pairs at large type. */
 .reading-home .reading-toolbar {
   flex-flow: row wrap;
   gap: 10px 20px;
@@ -199,7 +200,8 @@
   display: none;
 }
 
-/* Keep secondary actions on the title line on phones. The title remains a play target. */
+/* Keep secondary actions on the title line
+ * on phones. The title remains a play target. */
 .library-episodes {
   max-width: 944px;
 }

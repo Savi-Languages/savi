@@ -126,7 +126,8 @@ test("following playback keeps a separate reading position", async ({
   await expect(location).toContainText("Passage 25 of 60");
 });
 
-test("The reader marks the spoken cue and holds it at the pause boundary", async ({
+test("The reader marks the spoken cue and holds it at the " +
+  "pause boundary", async ({
   page,
 }) => {
   test.setTimeout(120_000);

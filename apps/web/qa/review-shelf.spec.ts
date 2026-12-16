@@ -255,7 +255,8 @@ test("pauses episode preparation while the app is in the background", async ({
   expect(await count()).toBe(3);
 });
 
-test("opens an older collection directly from its labeled Review menu action", async ({
+test("opens an older collection directly from its labeled " +
+  "Review menu action", async ({
   page,
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&legacyReview");

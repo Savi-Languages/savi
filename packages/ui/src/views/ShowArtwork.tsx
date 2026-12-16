@@ -3,7 +3,8 @@ import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
 import "./showShelf.css";
 
-/** These small silhouettes keep the offline monogram recognizable at either size. */
+/** These small silhouettes keep the
+ * offline monogram recognizable at either size. */
 function Landscape({ scene }: { scene: number }) {
   return (
     <svg
@@ -27,7 +28,10 @@ function Landscape({ scene }: { scene: number }) {
         />
         <path
           opacity=".65"
-          d="M74 16h2v2h-2zm24 13h1v1h-1zm83-13h2v2h-2zm-65 32h2v2h-2zM34 23h1v1h-1z"
+          d={
+            "M74 16h2v2h-2zm24 13h1v1h-1zm83-13h2v2h-2zm-65 32h2v2" +
+            "h-2zM34 23h1v1h-1z"
+          }
         />
       </g>
       {scene === 0 ? (
@@ -64,7 +68,10 @@ function Landscape({ scene }: { scene: number }) {
           <path
             fill="#080a26"
             opacity=".72"
-            d="m100 112 36-20-9 1 11-16-6 2 9-17 9 17-6-2 10 16-8-2 17 9-9-10 15-24-9 4 13-27 12 24-6-2 14 25-8-2 15 11v13z"
+            d={
+              "m100 112 36-20-9 1 11-16-6 2 9-17 9 17-6-2 10 16-8-2 " +
+              "17 9-9-10 15-24-9 4 13-27 12 24-6-2 14 25-8-2 15 11v13z"
+            }
           />
         </>
       ) : scene === 2 ? (
@@ -82,7 +89,10 @@ function Landscape({ scene }: { scene: number }) {
           <path
             fill="#fff3d4"
             opacity=".68"
-            d="M129 82h41v2h-41zm11 5h17v2h-17zm-9 6h32v2h-32zm8 8h7v2h-7zM112 112l-4-42 4 10 16 16z"
+            d={
+              "M129 82h41v2h-41zm11 5h17v2h-17zm-9 6h32v2h-32zm8 8h7" +
+              "v2h-7zM112 112l-4-42 4 10 16 16z"
+            }
           />
           <path fill="#0b1125" d="M93 99h36l-6 5h-24zm13-27v24H95z" />
         </>
@@ -96,12 +106,18 @@ function Landscape({ scene }: { scene: number }) {
           <path
             fill="#090e22"
             opacity=".74"
-            d="M0 100h57V86h37V75h22v15h12V62h5V37h2v25h6v22h12V69h25V55h7V36h2v19h6v23h7v34H0Z"
+            d={
+              "M0 100h57V86h37V75h22v15h12V62h5V37h2v25h6v22h12V69h2" +
+              "5V55h7V36h2v19h6v23h7v34H0Z"
+            }
           />
           <path
             fill="#ffdfa1"
             opacity=".8"
-            d="M99 81h3v3h-3zm7 0h3v3h-3zm27-13h3v6h-3zm26 8h4v3h-4zm8 0h4v3h-4zm0 7h4v3h-4zm17-22h3v4h-3z"
+            d={
+              "M99 81h3v3h-3zm7 0h3v3h-3zm27-13h3v6h-3zm26 8h4v3h-4z" +
+              "m8 0h4v3h-4zm0 7h4v3h-4zm17-22h3v4h-3z"
+            }
           />
         </>
       )}
