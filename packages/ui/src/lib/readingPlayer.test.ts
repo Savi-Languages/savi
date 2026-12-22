@@ -25,6 +25,55 @@ const sentences = [
 ];
 afterEach(() => vi.useRealTimers());
 describe("reading audio", () => {
+  it("never requests one byte past a local recording when rewinding from the end", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 12,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.seek(12000);
+    expect(audio.currentTime).toBeLessThan(12);
+    expect(audio.currentTime).toBeGreaterThanOrEqual(11.99);
+    audio.dispatchEvent(new Event("timeupdate"));
+    expect(p.snapshot().timeMs).toBe(12000);
+    p.seek(p.snapshot().timeMs - 10000);
+    await p.play();
+    expect(audio.currentTime).toBe(2);
+    expect(p.snapshot().playing).toBe(true);
+    p.dispose();
+  });
+
+  it("restarts normally when Play is pressed at the local file boundary", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 12,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.seek(12000);
+    await p.play();
+    expect(audio.currentTime).toBe(0);
+    expect(p.snapshot().timeMs).toBe(0);
+    expect(p.snapshot().playing).toBe(true);
+    p.dispose();
+  });
+
+  it("keeps a final sentence boundary without seeking past the blob", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 7,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    p.setIntensive(true);
+    await p.playFromSentence(1);
+    audio.currentTime = 7;
+    audio.dispatchEvent(new Event("timeupdate"));
+    expect(audio.paused).toBe(true);
+    expect(audio.currentTime).toBeLessThan(7);
+    expect(p.snapshot().timeMs).toBe(7000);
+    await p.play();
+    expect(audio.paused).toBe(true);
+    p.dispose();
+  });
+
   it("waits for a backward seek from the end before resuming", async () => {
     const audio = Object.assign(new AudioStub(), { seeking: true });
     audio.currentTime = audio.duration;
