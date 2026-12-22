@@ -83,25 +83,23 @@ test("reading library, dictionary, playback and persistent resume fit the viewpo
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("25");
   await page.getByRole("button", { name: "Go", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Play passage 25" }),
-  ).toBeVisible();
+  const passage = page.getByRole("button", { name: "Play passage 25" });
+  await expect(passage).toBeVisible();
+  await expect(passage).toBeInViewport();
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await expect(
     page.getByRole("heading", { name: "Reading", exact: true }),
   ).toBeVisible();
-  expect(
-    await page.evaluate(
-      () =>
-        JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0].progress
-          .sentence,
+  // Leaving the reader flushes local state first, then syncs in the background.
+  await expect.poll(() =>
+    page.evaluate(() =>
+      JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0].progress.sentence,
     ),
   ).toBeGreaterThanOrEqual(24);
   await page.reload();
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await expect(
-    page.getByRole("button", { name: "Play passage 25" }),
-  ).toBeVisible();
+  await expect(passage).toBeVisible();
+  await expect(passage).toBeInViewport();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
   await page.getByRole("button", { name: "Book contents" }).click();
   await expect(page.getByRole("button", { name: /2 · 猫/ })).toBeVisible();

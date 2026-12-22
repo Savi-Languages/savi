@@ -31,6 +31,8 @@ export class ReadingPlayer {
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
   private stoppedAtBoundary = false;
+  private seekingFromEnd = false;
+  private resumeAfterSeek?: (resume: boolean) => void;
   /** A native pause event can arrive after a backward seek was requested. Do
    * not interpret that stale pre-seek position as the new boundary ending
    * until native playback confirms it started near the requested position. */
@@ -56,6 +58,19 @@ export class ReadingPlayer {
       audio.addEventListener(name, fn);
       this.handlers.push([name, fn]);
     };
+    listen("seeked", () => {
+      if (audio.seeking) return;
+      this.seekingFromEnd = false;
+      // A background tab can deliver seeked before its overdue timer tick.
+      if (this.resumeAfterSeek && this.state.sleepUntil !== null) this.tick();
+      this.resumeAfterSeek?.(true);
+    });
+    for (const event of ["abort", "emptied", "error"]) {
+      listen(event, () => {
+        this.seekingFromEnd = false;
+        this.resumeAfterSeek?.(false);
+      });
+    }
     listen("playing", () => {
       this.release ??= this.hold();
       this.update({ error: "" });
@@ -135,6 +150,7 @@ export class ReadingPlayer {
   }
   tick = (observedMediaState = false) => {
     if (this.state.sleepUntil !== null && Date.now() >= this.state.sleepUntil) {
+      this.resumeAfterSeek?.(false);
       this.update({ sleepUntil: null });
       this.audio.pause();
       this.restore();
@@ -177,7 +193,19 @@ export class ReadingPlayer {
         : activeReadingIndex(this.sentences, this.audio.currentTime * 1000),
     });
   };
-  async play() {
+  async play(): Promise<void> {
+    // WebKit can restart from zero if play() races a seek away from EOF.
+    // Leave ordinary seeks and native players on the immediate play path.
+    this.resumeAfterSeek?.(false);
+    if (this.seekingFromEnd && this.audio.seeking) {
+      return new Promise<void>((resolve, reject) => {
+        this.resumeAfterSeek = (resume) => {
+          this.resumeAfterSeek = undefined;
+          if (resume) this.play().then(resolve, reject);
+          else resolve();
+        };
+      });
+    }
     if (this.state.waiting) {
       const next = this.sentences.findIndex(
         (s, i) => i > this.waitingAfter && s.startMs !== undefined,
@@ -209,11 +237,13 @@ export class ReadingPlayer {
     }
   }
   pause() {
+    this.resumeAfterSeek?.(false);
     this.audio.pause();
     this.restore();
     this.tick();
   }
   seek(ms: number) {
+    this.resumeAfterSeek?.(false);
     this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
@@ -224,7 +254,10 @@ export class ReadingPlayer {
       0,
       Math.min(ms, this.state.durationMs || Infinity),
     );
+    const { ended, duration, currentTime } = this.audio;
+    const atEnd = ended || (Number.isFinite(duration) && currentTime >= duration);
     this.audio.currentTime = target / 1000;
+    this.seekingFromEnd = atEnd && target < duration * 1000 && this.audio.seeking;
     this.armIntensive();
     this.tick();
     // Set this after the synchronous tick above. Native currentTime setters
