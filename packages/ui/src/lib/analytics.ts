@@ -71,6 +71,7 @@ export interface AnalyticsEnv {
  * which would have made keys mandatory to develop at all.)
  */
 export function analyticsEnabled(env: AnalyticsEnv): boolean {
-  if (!env.VITE_POSTHOG_KEY || !env.VITE_POSTHOG_HOST) return false;
+  if (!env.VITE_POSTHOG_KEY?.trim() ||
+      !env.VITE_POSTHOG_HOST?.trim()) return false;
   return Boolean(env.PROD) || env.VITE_POSTHOG_ENABLE_IN_DEV === "1";
 }

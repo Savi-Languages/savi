@@ -148,10 +148,15 @@ capture off in code. Two layers of tests cover it:
 - [apps/web/qa/analytics.spec.ts](../apps/web/qa/analytics.spec.ts)
   (Playwright, `pnpm --filter @savi/web test:mobile analytics`) runs the real
   SDK against the real `PlayerView`. It taps an annotated word and checks
-  every request the SDK tries to send. Nothing leaves the machine, because
+  mocked analytics URLs and bodies through network idle after the tap.
+  Unexpected external requests fail the test. For local isolation,
   the spec answers PostHog itself. A control run without the config must
   show the word leaking, so the protected run can't pass just because
   autocapture never fired.
+
+Web deployment injects both variables only for the live main channel.
+Previews omit analytics. Web exception capture is disabled because error
+messages can contain arbitrary study text.
 
 ### Every event carries which build it came from
 

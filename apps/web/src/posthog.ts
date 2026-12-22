@@ -22,17 +22,11 @@ if (analyticsOn) {
     // would send clicked text. Redact both — see lib/analyticsPrivacy.ts.
     ...POSTHOG_PRIVACY_CONFIG,
     api_host: import.meta.env.VITE_POSTHOG_HOST,
-    capture_exceptions: {
-      capture_unhandled_errors: true,
-      capture_unhandled_rejections: true,
-      // Our console lines are developer breadcrumbs, deliberately verbose, and
-      // several carry episode ids. Diagnostics reach PostHog as explicit
-      // events with reason CODES instead — see lib/analytics.ts.
-      capture_console_errors: false,
-    },
+    // Exceptions can contain arbitrary study text.
+    capture_exceptions: false,
   });
 
-  // Which deploy an event came from, on every event including $exception.
+  // Which deploy an event came from, on every event.
   // Platform and browser are the UA's to report and PostHog autocaptures them,
   // so unlike the desktop host this needs only the version — a desktop
   // bundle's architecture is the part no user agent can see.
@@ -62,7 +56,7 @@ if (analyticsOn) {
  * hand a build to, so every session is a test session. Tagging them puts them
  * in PostHog's built-in "Internal/Test Users" cohort, which the project's
  * "filter out internal and test users" setting excludes from insights and
- * dashboards — while leaving events, session replays and $exception reports
+ * dashboards — while leaving events
  * fully visible, which is exactly what dogfooding needs.
  *
  * Doing it here rather than by listing account ids in the PostHog UI means a

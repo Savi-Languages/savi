@@ -11,22 +11,31 @@ import { test, expect, type Page } from '@playwright/test';
 const STUDY_TEXT = ['秩序', 'ちつじょ', '弁護士', '信用', 'Antihero', 'S01E02', 'sample-ep2'];
 
 /** Every event the page tried to send to PostHog, as decoded JSON text. */
-async function collectPostHog(page: Page): Promise<string[]> {
+async function collectPostHog(page: Page): Promise<{ sent: string[]; unexpected: string[] }> {
   const sent: string[] = [];
+  const unexpected: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== 'http://127.0.0.1:5194') {
+      unexpected.push(url.origin);
+    } else if (url.pathname.startsWith('/qa-posthog/')) {
+      sent.push(decodeURIComponent(url.href));
+      const body = request.postData();
+      if (body) sent.push(decode(body));
+    }
+  });
   // Fail closed: nothing may reach a real host.
-  await page.route('**/*', (route) => (new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()));
+  await page.route('**/*', (route) => (new URL(route.request().url()).origin === 'http://127.0.0.1:5194' ? route.continue() : route.abort()));
   // The <audio> element loads directly, outside the stubbed API client; an
   // unplayable source swaps the transcript for an error screen.
   await page.route('**/v2/episodes/sample-ep2/audio**', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav(5) }));
   await page.route('**/qa-posthog/**', (route) => {
-    const body = route.request().postData();
-    if (body) sent.push(decode(body));
     if (new URL(route.request().url()).pathname.endsWith('.js')) return route.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
     // Answer remote config / flags as a default project does: autocapture on.
     // (The protected config never asks, as it sets advanced_disable_flags.)
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ autocapture_opt_out: false, featureFlags: {} }) });
   });
-  return sent;
+  return { sent, unexpected };
 }
 
 /** `seconds` of 8 kHz mono 8-bit silence. */
@@ -64,7 +73,7 @@ function eventsOf(text: string): Event[] {
 /** Tap a study word in the real player and return everything sent to
  *  PostHog, plus the properties of the tap's own $autocapture event. */
 async function tapStudyWord(page: Page, privacy: 'on' | 'off'): Promise<{ raw: string; click: Record<string, unknown> }> {
-  const sent = await collectPostHog(page);
+  const { sent, unexpected } = await collectPostHog(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`/qa/analytics.html${privacy === 'off' ? '?privacy=off' : ''}`);
@@ -76,6 +85,10 @@ async function tapStudyWord(page: Page, privacy: 'on' | 'off'): Promise<{ raw: s
   // ...and posthog-js turned the click into an $autocapture event.
   const click = () => sent.flatMap(eventsOf).find((e) => e.event === '$autocapture')?.properties;
   await expect.poll(() => click() !== undefined).toBe(true);
+  // Bound observation to at least 500 ms after the click event.
+  await page.waitForTimeout(500);
+  await page.waitForLoadState('networkidle');
+  expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
   return { raw: sent.join('\n'), click: click()! };
 }
@@ -84,11 +97,28 @@ test.describe('analytics never carries study content', () => {
   // One browser engine is enough: this is about the SDK's payload, not layout.
   test.skip(({ browserName, isMobile }) => browserName !== 'chromium' || !!isMobile, 'payload check runs once, on desktop Chromium');
 
+  test('collector sees delayed query and body markers and blocks other origins', async ({ page }) => {
+    const { sent, unexpected } = await collectPostHog(page);
+    await page.route('**/collector-fixture', route =>
+      route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
+    await page.goto('/collector-fixture');
+    await page.evaluate(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await fetch('/qa-posthog/e?title=' + encodeURIComponent('秩序'), {
+        method: 'POST', body: JSON.stringify({ title: 'Antihero' }),
+      });
+      await fetch('https://example.invalid/blocked').catch(() => {});
+    });
+    expect(sent.join(' ')).toContain('秩序');
+    expect(sent.join(' ')).toContain('Antihero');
+    expect(unexpected).toEqual(['https://example.invalid']);
+  });
+
   test('control: without the privacy config, a study-word tap DOES leak its text and attributes', async ({ page }) => {
     // If this ever stops leaking, the protected test below proves nothing:
     // the harness has stopped exercising autocapture.
-    const { raw, click } = await tapStudyWord(page, 'off');
-    expect(raw).toContain('秩序');
+    const { click } = await tapStudyWord(page, 'off');
+    expect(JSON.stringify(click)).toContain('秩序');
     expect(click.$elements_chain).toContain('attr__class');
   });
 

@@ -13,8 +13,8 @@ one file per OS behind the `CaptureSource` trait, exactly as
 
 ## Requirements
 
-Both **x64** and **Arm** (Snapdragon X, Surface Pro 11 and friends) are built
-and released; the Arm build is a native `aarch64-pc-windows-msvc` binary, not
+**x64** is standard. **Arm** is optional. The Arm build is a
+native `aarch64-pc-windows-msvc` binary, not
 x64 under emulation. It ships as an `.exe` installer only — the MSI bundler is
 WiX v3, which has no Arm support.
 
@@ -287,6 +287,5 @@ falls back to `taskkill` where `pkill` does not exist.
   builds normally on Windows with MSVC + CMake. Everything else, the Tauri
   shell included, type-checks cross-target, and that is what verified this port
   before any Windows machine saw it.
-- **Signing.** Unsigned builds trip SmartScreen ("More info" → "Run anyway"),
-  the counterpart of Gatekeeper's Privacy & Security → Open Anyway. Authenticode signing is a
+- **Signing.** Stop and report any SmartScreen block. Authenticode signing is a
   productization task, alongside macOS notarization.

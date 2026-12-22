@@ -25,6 +25,7 @@ posthog.init('phc_qa_analytics_privacy', {
   // Test-only knobs. They change how events are delivered, never what an event
   // contains:
   // - plain, unbatched requests, so the spec can read each event as it is sent;
+  capture_exceptions: false,
   disable_compression: true,
   request_batching: false,
   // - headless Chromium is a "likely bot", and posthog-js silently drops a
