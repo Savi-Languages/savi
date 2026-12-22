@@ -63,7 +63,7 @@ test("study actions, empty search, finished filter, archive and restore", async 
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Search reading library" })).toHaveValue("");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await page.getByRole("button", { name: "Learn this word", exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Added to Savi review.");
   await shot(page, info, "study");

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { test, expect, type Page, type TestInfo, type Locator } from '@playwright/test';
 
 test.beforeEach(async({page})=>{
@@ -261,19 +262,22 @@ test('the definition play button stops at the end of only that subtitle',async({
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
-    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    path:fileURLToPath(new URL('../../mobile/public/qa-audio.m4a',import.meta.url)),
     contentType:'audio/mp4',
   }));
   await page.goto('/qa/?surface=player');
   const audio=page.locator('audio');
   await expect(audio).toHaveCount(1);
   await activate(page.getByRole('button',{name:'著しく',exact:true}),info);
-  const playSubtitle=page.getByRole('button',{name:'Play this subtitle',exact:true});
+  const dialog = page.getByRole('dialog', {name:'著しく',exact:true});
+  const playSubtitle = dialog.getByRole('button',{
+    name:'Play sentence',exact:true,
+  });
   await expect(playSubtitle).toBeVisible();
   // Dictionary data can replace the sheet contents while its offline result
   // is refreshed. Wait for that swap, then use the project's real mouse/touch
   // activation so media playback receives a trusted user gesture.
-  await expect(page.getByText('Looking up…')).toHaveCount(0);
+  await expect(dialog.getByText('著しい', {exact:true})).toBeVisible();
   await activate(playSubtitle,info);
 
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1);
@@ -284,7 +288,7 @@ test('the definition play button stops at the end of only that subtitle',async({
 
   // The one-shot boundary must be cleared. Regular playback should continue
   // into the rest of the episode after the learner closes the definition.
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Close 著しく',exact:true}).click();
   await page.getByRole('button',{name:'Play',exact:true}).click();
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(1.4);
   await page.getByRole('button',{name:'Pause',exact:true}).click();
@@ -295,7 +299,7 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
-    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    path:fileURLToPath(new URL('../../mobile/public/qa-audio.m4a',import.meta.url)),
     contentType:'audio/mp4',
   }));
   await page.goto('/qa/?surface=player');
@@ -305,7 +309,7 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1);
 
   await activate(page.getByRole('button',{name:'著しく',exact:true}),info);
-  await expect(page.getByRole('dialog',{name:'Definition of 著しい'})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'著しく',exact:true})).toBeVisible();
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).paused),{timeout:4000}).toBe(true);
   const stoppedAt=await audio.evaluate(node=>(node as HTMLAudioElement).currentTime);
   expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
@@ -313,7 +317,7 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
 
   // Dismissing the sheet removes its temporary guard. The learner explicitly
   // chose to return to the episode, so ordinary Play can continue onward.
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Close 著しく',exact:true}).click();
   await page.getByRole('button',{name:'Play',exact:true}).click();
   await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(1.4);
   await page.getByRole('button',{name:'Pause',exact:true}).click();
@@ -328,9 +332,11 @@ test('the player translates full subtitle thoughts inline and in word details',a
   // Word details translate the whole displayed thought even while persistent
   // inline translations are still off.
   await activate(word,info);
-  const definition=page.getByRole('dialog',{name:'Definition of 秩序'});
-  await expect(definition.getByText('弁護士の信用と秩序を著しく低下させたんだぞ。',{exact:true})).toBeVisible();
-  await expect(definition.getByText('You significantly undermined the trust and order of the legal profession.',{exact:true})).toBeVisible();
+  const definition=page.getByRole('dialog',{name:'秩序',exact:true});
+  const quote = definition.locator('.reading-quote');
+  await expect(quote).toBeVisible();
+  await expect(quote).toHaveText('弁護士の信用と秩序を著しく低下させたんだぞ。');
+  await expect(definition.getByRole('region', { name: 'Sentence translation' }).getByText('You significantly undermined the trust and order of the legal profession.',{exact:true})).toBeVisible();
   await definition.getByRole('button',{name:'Close'}).click();
 
   await activate(page.getByRole('button',{name:'Player settings'}),info);
@@ -348,7 +354,7 @@ test('the player translates full subtitle thoughts inline and in word details',a
 
 test('the first resumable seconds are checkpointed before the five-second throttle',async({page})=>{
   await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
-    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    path:fileURLToPath(new URL('../../mobile/public/qa-audio.m4a',import.meta.url)),
     contentType:'audio/mp4',
   }));
   await page.goto('/qa/?surface=player');
@@ -369,7 +375,7 @@ test('the first resumable seconds are checkpointed before the five-second thrott
 
 test('current audio survives a fresh app load and stays on the home surface',async({page})=>{
   await page.route('**/v2/episodes/sample-current/audio*',route=>route.fulfill({
-    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    path:fileURLToPath(new URL('../../mobile/public/qa-audio.m4a',import.meta.url)),
     contentType:'audio/mp4',
   }));
 
@@ -455,7 +461,7 @@ test('current audio survives a fresh app load and stays on the home surface',asy
 test('a show finale keeps playing into the next show and wraps the library',async({page})=>{
   for(const id of ['continuous-one-1','continuous-one-2','continuous-two-1']){
     await page.route(`**/v2/episodes/${id}/audio*`,route=>route.fulfill({
-      path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+      path:fileURLToPath(new URL('../../mobile/public/qa-audio.m4a',import.meta.url)),
       contentType:'audio/mp4',
     }));
   }

@@ -110,6 +110,16 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   }
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
   if(path==='/v2/ai/translate')return respond({text:body.text===playerSentence?playerTranslation:'Sample translation'});
+  if (path.startsWith('/v2/dict/') &&
+      decodeURIComponent(path.split('/').at(-1)!) === '著しい') {
+    return respond({
+      kanji: [],
+      entries: [{
+        kanji: ['著しい'], readings: ['いちじるしい'],
+        senses: [{glosses:['marked','considerable'], pos:['adjective']}],
+      }],
+    });
+  }
   if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{kanji:['秩序'],readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){
     const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});

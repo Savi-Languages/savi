@@ -91,7 +91,7 @@ test("kanji is visible directly while examples and AI stay expandable", async ({
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .getByRole("button", { name: "雨 (あめ), known: look up", exact: true })
     .click();
   await expect(
     page.getByRole("region", { name: "Kanji and mnemonics" }),
