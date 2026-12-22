@@ -6,6 +6,7 @@ import { ApiClient, type KeyValueStore } from "./api";
 import { DEFAULT_AUDIO_SYNC } from "./drive";
 import {
   getAudioSync,
+  getAudioSyncForSession,
   isAudioSyncLoadFailed,
   isAudioSyncLoaded,
   loadAudioSync,
@@ -431,4 +432,41 @@ it("does not dispatch a queued save after switching accounts", async () => {
   const results = await Promise.allSettled([a, b]);
   expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
   expect(writes).toBe(1);
+});
+
+it("rejects a pending vault write after switching accounts", async () => {
+  let token = "account-a";
+  let finish!: () => void;
+  const api = {
+    get token() {
+      return token;
+    },
+    getSettings: async () => ({
+      settings: {
+        audioSync: {
+          value: {
+            enabled: true,
+            vaultFolderId: token + "-vault",
+          },
+        },
+      },
+    }),
+    putSetting: () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            value: { enabled: true, vaultFolderId: "account-a-vault" },
+          });
+      }),
+  } as unknown as ApiClient;
+
+  await loadAudioSync(api);
+  const pending = updateAudioSync(api, { enabled: true });
+  token = "account-b";
+  expect(getAudioSyncForSession(token).enabled).toBe(false);
+  await loadAudioSync(api);
+  expect(getAudioSyncForSession(token).vaultFolderId).toBe("account-b-vault");
+  finish();
+  await expect(pending).rejects.toThrow(/account changed/);
+  expect(getAudioSync().vaultFolderId).toBe("account-b-vault");
 });

@@ -54,6 +54,61 @@ const freshToken = (): MintedToken => ({
   expiresAtMs: Date.now() + 3600_000,
 });
 
+describe("DriveClient session scope", () => {
+  it("stops a 401 retry after switching accounts", async () => {
+    let current = true;
+    const { fetchFn, calls } = scriptedFetch([
+      () => {
+        current = false;
+        return jsonRes({}, 401);
+      },
+    ]);
+    const mintToken = vi.fn(async () => freshToken());
+    const scoped = new DriveClient({ mintToken, fetchFn }).forSession(() => {
+      if (!current) throw Error("session changed");
+    });
+
+    await expect(
+      scoped.updateMetadata("account-a-file", { description: "x" }),
+    ).rejects.toThrow("session changed");
+    expect(mintToken).toHaveBeenCalledOnce();
+    expect(calls.map((call) => call.headers.authorization)).toEqual([
+      "Bearer tok-1",
+    ]);
+  });
+
+  it("drops a late mint before it reaches Drive or the cache", async () => {
+    let current = true;
+    let finishMint!: (token: MintedToken) => void;
+    const mintToken = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<MintedToken>((resolve) => {
+            finishMint = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...freshToken(),
+        accessToken: "account-b-token",
+      });
+    const { fetchFn, calls } = scriptedFetch([() => jsonRes({})]);
+    const drive = new DriveClient({ mintToken, fetchFn });
+    const scoped = drive.forSession(() => {
+      if (!current) throw Error("session changed");
+    });
+
+    const pending = scoped.updateMetadata("account-a-file", {
+      description: "x",
+    });
+    current = false;
+    finishMint(freshToken());
+    await expect(pending).rejects.toThrow("session changed");
+    expect(calls).toHaveLength(0);
+    expect(await drive.accessToken()).toBe("account-b-token");
+  });
+});
+
 describe("query helpers", () => {
   it("escapes single quotes and backslashes for Drive q literals", () => {
     expect(escapeQueryValue("Bob's \\ folder")).toBe("Bob\\'s \\\\ folder");

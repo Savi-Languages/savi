@@ -13,6 +13,7 @@ import type { AudioSyncSettings } from "./types";
 const SETTING_KEY = "audioSync";
 
 let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
+let settingsToken: string | null = null;
 let loaded = false;
 let loadFailed = false;
 let generation = 0;
@@ -33,6 +34,15 @@ function subscribe(listener: () => void): () => void {
 
 export function getAudioSync(): AudioSyncSettings {
   return current;
+}
+
+/** Sync may only use a vault checked with its own cloud credentials. */
+export function getAudioSyncForSession(
+  token: string | null,
+): AudioSyncSettings {
+  return token && token === settingsToken && !loadFailed
+    ? current
+    : DEFAULT_AUDIO_SYNC;
 }
 
 /** Whether the cloud value has been loaded yet (vs. the default placeholder).
@@ -73,18 +83,22 @@ export async function loadAudioSync(
   settings = api.getSettings("audioSyncSettings"),
   active = () => true,
 ): Promise<AudioSyncLoadResult> {
+  const token = api.token;
   const request = ++generation;
   try {
     const res = await settings;
-    if (!active() || request !== generation) return "stale";
+    if (!active() || request !== generation || token !== api.token)
+      return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_AUDIO_SYNC };
+    settingsToken = token;
     loadFailed = false;
     loaded = true;
     emit();
     return "loaded";
   } catch {
-    if (!active() || request !== generation) return "stale";
+    if (!active() || request !== generation || token !== api.token)
+      return "stale";
     // Unreachable cloud → keep the default (disabled); retried on next load.
     //
     // But REMEMBER that it failed. The default is indistinguishable from a
@@ -109,23 +123,29 @@ export function updateAudioSync(
   patch: Partial<AudioSyncSettings>,
 ): Promise<AudioSyncSettings> {
   const account = accountGeneration;
+  const token = api.token;
   const previous = pendingWrite;
   const save = async () => {
     // Partial writes must start from the previous server winner. A failed
     // save does not block later changes or leak them into a new session.
     if (previous) await previous.catch(() => {});
-    if (account !== accountGeneration)
+    if (
+      account !== accountGeneration ||
+      token !== api.token ||
+      (settingsToken !== null && settingsToken !== token)
+    )
       throw new Error("The account changed before saving audio sync settings.");
     generation++;
     const next = normalize({ ...current, ...patch });
     const winner = await api.putSetting(SETTING_KEY, next, Date.now());
-    if (account !== accountGeneration)
+    if (account !== accountGeneration || token !== api.token)
       throw new Error("The account changed while saving audio sync settings.");
     // A successful save fences reads that began while the write was pending.
     generation++;
     loaded = true;
     loadFailed = false;
     current = normalize(winner.value);
+    settingsToken = token;
     emit();
     return current;
   };
@@ -144,6 +164,7 @@ export function resetAudioSync(): void {
   pendingWrite = undefined;
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
+  settingsToken = null;
   loadFailed = false;
   emit();
 }

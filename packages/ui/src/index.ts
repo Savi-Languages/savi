@@ -16,6 +16,7 @@ export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";
 export { bytesToBase64 } from "./lib/restoreFromDrive";
 export {
   getAudioSync,
+  getAudioSyncForSession,
   isAudioSyncLoaded,
   isAudioSyncLoadFailed,
   loadAudioSync,
