@@ -142,7 +142,9 @@ fn parse_timestamp(ts: &str, context: &str) -> Result<i64, SubtitleError> {
         None => (secs_part, 0),
     };
     let seconds = parse_uint(secs_str).ok_or_else(bad)?;
-    Ok(((hours * 60 + minutes) * 60 + seconds) * 1000 + millis)
+    let ms = ((i128::from(hours) * 60 + i128::from(minutes)) * 60
+        + i128::from(seconds)) * 1000 + i128::from(millis);
+    i64::try_from(ms).map_err(|_| bad())
 }
 
 fn parse_uint(s: &str) -> Option<i64> {
@@ -230,7 +232,9 @@ fn parse_ttml(text: &str) -> Result<Vec<SubtitleLine>, SubtitleError> {
             },
             // `dur` is the other spelling: a length, not an instant.
             None => match attr_value(open_tag, "dur").and_then(|d| parse_ttml_time(&d, tick_rate)) {
-                Some(dur) => start_ms + dur,
+                Some(dur) => start_ms.checked_add(dur).ok_or_else(|| {
+                    SubtitleError::Parse("TTML duration exceeds timestamp range".into())
+                })?,
                 None => continue,
             },
         };
@@ -348,7 +352,7 @@ fn parse_ttml_time(value: &str, tick_rate: f64) -> Option<i64> {
         // Frames/subframes would need frameRate; nothing we've met uses them.
         _ => return None,
     };
-    Some(ms.round() as i64)
+    (ms.is_finite() && ms < i64::MAX as f64).then(|| ms.round() as i64)
 }
 
 /// Replace every tag with a SPACE rather than deleting it.
@@ -458,6 +462,15 @@ pub fn speaking_time_ms(lines: &[SubtitleLine]) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_overflowing_subtitle_times() {
+        let bad = "9223372036854775807:00:00,000 --> 00:00:02,000\ninvalid";
+        assert!(parse_subtitles(bad).is_err());
+        let xml = r#"<tt><body><p begin="9000000000000000000ms" dur="9000000000000000000ms">text</p></body></tt>"#;
+        assert!(parse_subtitles(xml).is_err());
+        assert_eq!(parse_ttml_time("999999999999999999999h", 1.0), None);
+    }
 
     #[test]
     fn parses_srt_with_crlf_comma_decimals_and_multiline_cues() {

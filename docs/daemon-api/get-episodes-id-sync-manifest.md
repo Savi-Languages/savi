@@ -55,7 +55,20 @@ Fetch each kind's raw bytes (md5 matches the manifest) from:
 | `subtitles` | [`GET /v2/episodes/{id}/subtitles`](./get-episodes-id-subtitles.md) |
 | `recap` | [`GET /v2/episodes/{id}/recap/audio`](./get-episodes-id-recap-audio.md) |
 
+## Conditional cleanup
+
+After verifying all files in Drive and completing vocabulary preparation,
+send `DELETE /v2/episodes/{id}/sync-manifest` with a JSON body containing
+the verified `captureId` (null for a flat ingest) and the complete `files`
+array in manifest order. The daemon rechecks identity, sizes and checksums
+under the episode lock. Both audio and sidecar must still exist.
+
+A 409 keeps the local episode when its files changed, capture is active,
+a take is disabled, or previous or rejected subtitle tracks exist locally.
+An older daemon may reject this method. Keep the local files and never
+fall back to unconditional deletion.
+
 ## Related
 
-- [`DELETE /v2/episodes/{id}`](./delete-episodes-id.md) — the post-verification ack
+- [`DELETE /v2/episodes/{id}`](./delete-episodes-id.md) — explicit local deletion
 - [`GET /v2/episodes/{id}/subtitles`](./get-episodes-id-subtitles.md), [`GET /v2/episodes/{id}/audio`](./get-episodes-id-audio.md)

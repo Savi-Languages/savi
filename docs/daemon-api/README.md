@@ -61,12 +61,13 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/config/ambient-langs` | Scope ambient capture to the language(s) being studied. | [post-config-ambient-langs.md](post-config-ambient-langs.md) |
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
-| DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
+| DELETE | `/v2/episodes/{id}` | Explicit local episode deletion. | [delete-episodes-id.md](delete-episodes-id.md) |
 | POST | `/v2/episodes/{id}/restore` | Write a Drive-synced episode back to local disk (on disconnect). | [post-episodes-id-restore.md](post-episodes-id-restore.md) |
 | POST | `/v2/episodes/{id}/lang` | Durably set an episode's language (survives rebuilds). | [post-episodes-id-lang.md](post-episodes-id-lang.md) |
 | GET | `/v2/episodes/{id}/audio` | Stream the episode deliverable `.m4a` (full audible capture since 0.36.0; Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
 | GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |
 | GET | `/v2/episodes/{id}/sidecar` | Raw sidecar bytes (byte-exact for upload; md5 matches the manifest). | [get-episodes-id-sidecar.md](get-episodes-id-sidecar.md) |
+| DELETE | `/v2/episodes/{id}/sync-manifest` | Reclaim a verified, unchanged episode after sync. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md#conditional-cleanup) |
 | GET | `/v2/episodes/{id}/sync-manifest` | Per-file sizes + MD5s + capture signals for the Drive upload loop. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md) |
 | GET | `/v2/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
 | GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |

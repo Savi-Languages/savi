@@ -13,20 +13,38 @@ fn key(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+// Keep the parser's time order, but count a repeated block only once.
+fn distinct(mut lines: Vec<SubtitleLine>) -> Vec<SubtitleLine> {
+    let mut seen = std::collections::HashSet::new();
+    lines.retain(|l| seen.insert((l.start_ms, l.end_ms, key(&l.text))));
+    lines
+}
+
 pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
     let Ok(next) = parse_subtitles(incoming) else {
         return Decision::Keep("invalid incoming track");
     };
+    let next = distinct(next);
     if next.is_empty() {
         return Decision::Keep("empty incoming track");
     }
     let Some(old) = existing
         .and_then(|s| parse_subtitles(s).ok())
+        .map(distinct)
         .filter(|v| !v.is_empty())
     else {
         return Decision::Accept;
     };
-    if old == next {
+    // A uniform shift preserves even short or repeated dialogue. Compare
+    // both boundaries so a damaged final cue cannot masquerade as an offset.
+    let shift = next[0].start_ms - old[0].start_ms;
+    if next.len() == old.len()
+        && old.iter().zip(&next).all(|(a, b)| {
+            key(&a.text) == key(&b.text)
+                && b.start_ms - a.start_ms == shift
+                && b.end_ms - a.end_ms == shift
+        })
+    {
         return Decision::Accept;
     }
     // A tiny bootstrap/trailer must not permanently lock out a later full
@@ -40,10 +58,24 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
     {
         return Decision::Accept;
     }
-    // A partial fetch must not erase a full episode, even when its first cues
-    // agree. Minor caption edits and timing jitter remain legal.
-    let last = |v: &[SubtitleLine]| v.iter().map(|l| l.end_ms).max().unwrap_or(0);
-    if next.len() * 5 < old.len() * 4 || last(&next) + 2_000 < last(&old) * 4 / 5 {
+    // Do not let an otherwise matching prefix, suffix or sparse subset
+    // erase known cues. The tolerant parser may skip a broken final block.
+    if next.len() < old.len() {
+        let known: std::collections::HashSet<_> = old
+            .iter()
+            .map(|l| (l.start_ms, l.end_ms, key(&l.text)))
+            .collect();
+        if next
+            .iter()
+            .all(|l| known.contains(&(l.start_ms, l.end_ms, key(&l.text))))
+        {
+            return Decision::Keep("incoming track is a partial fetch");
+        }
+    }
+    // Compare spans, not absolute end times: a legitimate negative offset
+    // can move an entire episode earlier without losing coverage.
+    let span = |v: &[SubtitleLine]| i128::from(end(v) - v[0].start_ms);
+    if next.len() * 5 < old.len() * 4 || (span(&next) + 2_000) * 5 < span(&old) * 4 {
         return Decision::Keep("incoming track loses episode coverage");
     }
     // Exact supersets preserve every known cue, including very short dialogue
@@ -58,40 +90,52 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
     {
         return Decision::Accept;
     }
-    // Count distinct text anchors, not repeated yes/no or sound-effect cues.
-    let mut anchors: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
-    for line in &old {
-        anchors
-            .entry(key(&line.text))
-            .or_default()
-            .push(line.start_ms);
-    }
+    // A unique phrase must be unique on BOTH sides. Repeated phrases
+    // must not move the median offset or multiply evidence for a match.
+    let unique = |lines: &[SubtitleLine]| {
+        let mut positions = std::collections::HashMap::new();
+        for (i, line) in lines.iter().enumerate() {
+            positions
+                .entry(key(&line.text))
+                .and_modify(|position| *position = None)
+                .or_insert(Some(i));
+        }
+        positions
+    };
+    let before = unique(&old);
+    let after = unique(&next);
     let mut offsets = Vec::new();
-    for n in &next {
-        let text = key(&n.text);
-        if text.chars().count() < 4 {
+    let mut eligible = 0;
+    for (text, position) in before {
+        let Some(i) = position else { continue };
+        if text.chars().count() < 4 && old.len() > 3 {
             continue;
         }
-        // Repeated phrases are weak anchors; use unique lines for alignment.
-        if let Some(times) = anchors.get(&text).filter(|v| v.len() == 1) {
-            offsets.push((text, n.start_ms - times[0]));
+        eligible += 1;
+        if let Some(&Some(j)) = after.get(&text) {
+            offsets.push((i, next[j].start_ms - old[i].start_ms));
         }
     }
-    offsets.sort_by_key(|(_, delta)| *delta);
-    let center = offsets.get(offsets.len() / 2).map(|x| x.1).unwrap_or(0);
-    let matched: std::collections::HashSet<_> = offsets
-        .iter()
-        .filter(|(_, delta)| (*delta - center).abs() <= 2_000)
-        .map(|(text, _)| text)
-        .collect();
-    let anchorable = anchors
-        .iter()
-        .filter(|(text, times)| text.chars().count() >= 4 && times.len() == 1)
-        .count();
-    // A few shared opening credits cannot authorize replacing a whole episode.
-    let needed = 3.min(anchorable).max((anchorable + 2) / 3);
-    if needed == 0 || matched.len() < needed {
+    offsets.sort_unstable_by_key(|&(_, delta)| delta);
+    let Some(&(_, center)) = offsets.get(offsets.len() / 2) else {
         return Decision::Keep("incoming track has no matching episode anchors");
+    };
+    let mut thirds = [false; 3];
+    let mut matched = 0;
+    for (i, delta) in offsets {
+        if delta.abs_diff(center) <= 2_000 {
+            matched += 1;
+            thirds[3 * i / old.len()] = true;
+        }
+    }
+    // Two aligned cues can support one correction in a three-cue track.
+    // For longer tracks require evidence across the episode, so shared
+    // opening and closing credits cannot stand in for missing dialogue.
+    if matched < 2
+        || matched * 3 < eligible * 2
+        || (old.len() >= 6 && !thirds.iter().all(|present| *present))
+    {
+        return Decision::Keep("incoming track lacks distributed episode anchors");
     }
     Decision::Accept
 }
@@ -275,6 +319,56 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn shared_credits_cannot_replace_the_episode() {
+        let words: Vec<_> = (0..12).map(|n| format!("dialogue {n}")).collect();
+        let original: Vec<_> = words.iter().map(String::as_str).collect();
+        let old = track(&original);
+        for changed in [4..12, 0..8, 4..8] {
+            let mut other = original.clone();
+            other[changed].fill("unrelated dialogue");
+            assert!(matches!(
+                decide(Some(&old), &track(&other)),
+                Decision::Keep(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn incomplete_or_duplicate_padded_tracks_cannot_erase_dialogue() {
+        let words: Vec<_> = (0..12).map(|n| format!("dialogue {n}")).collect();
+        let old = track(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        let blocks: Vec<_> = old.trim_end().split("\n\n").collect();
+        let padded = [blocks[..4].to_vec(), vec![blocks[11]; 8]].concat();
+        for partial in [
+            padded.join("\n\n"),
+            blocks[..11].join("\n\n"),
+            old.replace("00:11:00,000 -->", "00:11:00,000 ->"),
+            old.replace("00:11:00,000", "9223372036854775807:00:00,000"),
+        ] {
+            assert!(matches!(decide(Some(&old), &partial), Decision::Keep(_)));
+        }
+        let reordered = blocks.into_iter().rev().collect::<Vec<_>>().join("\n\n");
+        assert_eq!(decide(Some(&old), &reordered), Decision::Accept);
+    }
+
+    #[test]
+    fn short_corrections_and_uniform_offsets_preserve_identity() {
+        let old = track(&["alpha dialogue", "beta typo", "gamma dialogue"]);
+        let corrected = old.replace("beta typo", "beta dialogue");
+        assert_eq!(decide(Some(&old), &corrected), Decision::Accept);
+        let short = track(&["はい", "いいえ"]);
+        let shifted = short
+            .replace(":00,000", ":05,000")
+            .replace(":02,000", ":07,000");
+        assert_eq!(decide(Some(&short), &shifted), Decision::Accept);
+        assert_eq!(decide(Some(&shifted), &short), Decision::Accept);
+        assert!(matches!(
+            decide(Some(&short), &track(&["白", "黒"])),
+            Decision::Keep(_)
+        ));
+    }
+
     #[test]
     fn unrelated_full_length_track_is_rejected() {
         assert!(matches!(
