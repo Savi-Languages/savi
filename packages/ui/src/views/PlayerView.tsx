@@ -1,5 +1,6 @@
+import { playExclusively } from "../lib/nowPlaying";
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -127,7 +128,9 @@ export default function PlayerView({
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
+  const reviewing = useRef(reviewActive);
+  useLayoutEffect(() => {
+    reviewing.current = reviewActive;
     pauseForCompetingReview(audioRef.current, reviewActive);
   }, [reviewActive]);
   const appLang = useAppLang();
@@ -174,7 +177,7 @@ export default function PlayerView({
     },
     // Sitting on a loaded-but-unstarted episode, or on one that has finished,
     // is not relistening — even with the tab focused and the mouse moving.
-    everPlayed: () => (audioRef.current?.played.length ?? 0) > 0,
+    everPlayed: () => !minimized && (audioRef.current?.played.length ?? 0) > 0,
     ended: () => audioRef.current?.ended ?? false,
   });
   const trackerRef = useRef<PlaybackTracker | null>(null);
@@ -321,7 +324,7 @@ export default function PlayerView({
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (now - lastSaveRef.current > 5000) {
+      if (restoredRef.current && !audio.ended && now - lastSaveRef.current > 5000) {
         lastSaveRef.current = now;
         positions.save(episode.id, tMs);
       }
@@ -406,9 +409,10 @@ export default function PlayerView({
   // run on a hard browser refresh — exactly the case to cover — hence the
   // pagehide + visibilitychange listeners.
   useEffect(() => {
+    // React clears the ref before passive cleanup. Keep the actual node.
+    const audio = audioRef.current;
     const persist = () => {
-      const audio = audioRef.current;
-      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+      if (restoredRef.current && audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist();
@@ -417,6 +421,7 @@ export default function PlayerView({
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       persist();
+      audio?.pause();
       window.removeEventListener("pagehide", persist);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -513,6 +518,7 @@ export default function PlayerView({
       artist: "savi",
     });
     navigator.mediaSession.setActionHandler("play", () => {
+      if (reviewing.current) return;
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
@@ -625,6 +631,7 @@ export default function PlayerView({
   // player toggles between full-bleed and mini, or playback would restart.
   const audioEl = (
       <audio
+        data-relisten=""
         ref={audioRef}
         src={audioSrc ?? undefined}
         preload="metadata"
@@ -641,7 +648,10 @@ export default function PlayerView({
           );
         }}
         onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
+        onPlay={(e) => {
+          if (pauseForCompetingReview(e.currentTarget, reviewing.current)) return;
+          if (e.currentTarget.paused) return;
+          playExclusively(e.currentTarget);
           setPlaying(true);
           startClock();
           holdAudible();
@@ -654,7 +664,7 @@ export default function PlayerView({
           sample(); // capture the exact stop position
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
-          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+          if (restoredRef.current && audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
         }}
         onEnded={() => {
           setPlaying(false);
@@ -676,6 +686,7 @@ export default function PlayerView({
             // A user seek that arrived before metadata was ready — apply it now.
             audio.currentTime = pendingSeekRef.current / 1000;
             pendingSeekRef.current = null;
+            restoredRef.current = true;
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per mount).
             restoredRef.current = true;
@@ -706,7 +717,7 @@ export default function PlayerView({
             type="button"
             onClick={onExpand}
             className="flex min-w-0 flex-1 flex-col text-left"
-            aria-label="Open the player"
+            aria-label={`Open the player: ${sidecar?.title ?? episode.title}`}
           >
             <span className="truncate text-sm font-medium">{sidecar?.title ?? episode.title}</span>
             <span className="text-xs tabular-nums text-muted">
@@ -728,7 +739,14 @@ export default function PlayerView({
               // Persist synchronously before the external-store update
               // unmounts this component; cleanup timing must not decide
               // whether the user's last position survives.
-              dismissPlayer(audioRef.current, episode.id, positions.save.bind(positions), onDismiss);
+              dismissPlayer(
+                audioRef.current,
+                episode.id,
+                (id, ms) => {
+                  if (restoredRef.current) positions.save(id, ms);
+                },
+                onDismiss,
+              );
             }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
             aria-label="Close the player"

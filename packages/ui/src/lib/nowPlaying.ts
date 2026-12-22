@@ -18,6 +18,7 @@ import type { LibraryEpisode } from "./driveLibrary";
 
 export interface NowPlaying {
   episode: LibraryEpisode;
+  revision: number;
   /** The show the episode was opened from — expanding the mini player
    *  navigates back INTO that context, so its back button still works. */
   showKey?: string;
@@ -36,10 +37,10 @@ export function setNowPlaying(episode: LibraryEpisode, showKey?: string): void {
   if (current?.episode.id === episode.id) {
     // Same episode re-opened: keep the object identity so the mounted player
     // is not needlessly remounted mid-playback.
-    if (current.showKey !== showKey) current = { episode: current.episode, showKey };
+    if (current.showKey !== showKey) current = { ...current, showKey };
     else return;
   } else {
-    current = { episode, showKey };
+    current = { episode, showKey, revision: 0 };
   }
   emit();
 }
@@ -66,4 +67,32 @@ export function subscribeNowPlaying(listener: () => void): () => void {
 
 export function useNowPlaying(): NowPlaying | null {
   return useSyncExternalStore(subscribeNowPlaying, getNowPlaying, getNowPlaying);
+}
+
+let session = 0;
+
+export function resetPlayerSession(): void {
+  session++;
+  clearNowPlaying();
+}
+
+// Bind the completion to this account, even if Takes is no longer open.
+export function afterTakeChange(id: string): () => void {
+  const owner = session;
+  return () => {
+    if (session !== owner || current?.episode.id !== id) return;
+    if (current.episode.source !== "daemon") return;
+    current = { ...current, revision: current.revision + 1 };
+    emit();
+  };
+}
+
+export function playExclusively(active: HTMLAudioElement): void {
+  if (active.paused) return;
+  const peers = document.querySelectorAll<HTMLAudioElement>(
+    "audio[data-relisten]",
+  );
+  peers.forEach((peer) => {
+    if (peer !== active && !peer.paused) peer.pause();
+  });
 }

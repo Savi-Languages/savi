@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEpisode } from "./driveLibrary";
 import {
+  afterTakeChange,
+  resetPlayerSession,
   clearNowPlaying,
   getNowPlaying,
   setNowPlaying,
@@ -50,4 +52,20 @@ describe("nowPlaying store", () => {
     expect(listener).not.toHaveBeenCalled();
     un();
   });
+});
+
+it("reloads only the rebuilt episode in its original session", () => {
+  const episode = { ...ep("a"), source: "daemon" as const };
+  setNowPlaying(episode);
+  const refresh = afterTakeChange("a");
+  afterTakeChange("b")();
+  expect(getNowPlaying()?.revision).toBe(0);
+  refresh();
+  expect(getNowPlaying()?.revision).toBe(1);
+  setNowPlaying(episode, "show");
+  expect(getNowPlaying()?.revision).toBe(1);
+  resetPlayerSession();
+  setNowPlaying(episode);
+  refresh();
+  expect(getNowPlaying()?.revision).toBe(0);
 });

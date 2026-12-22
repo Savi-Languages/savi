@@ -7,7 +7,7 @@ import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
-import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
+import { resetPlayerSession, clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
@@ -59,7 +59,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
-      clearNowPlaying();
+      resetPlayerSession();
       resetRoute();
     };
   }, []);
@@ -91,7 +91,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     routeEpisode.episode.id === playing.episode.id;
   const player = playing !== null && (
     <PlayerView
-      key={playing.episode.id}
+      key={JSON.stringify([playing.episode.id, playing.revision])}
       episode={playing.episode}
       minimized={!playerIsFullBleed}
       reviewActive={route.page === "review"}
