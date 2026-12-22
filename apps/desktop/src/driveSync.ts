@@ -376,6 +376,11 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
     const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    const listedId = episode.captureId ?? `ingest:${episode.id}`;
+    if (manifest.episodeId !== episode.id || captureId !== listedId) {
+      result.waiting += 1;
+      continue;
+    }
     // The FITTED id — what actually gets stamped remotely, so it is also what
     // every remote-index lookup must use.
     const captureKey = fitId("saviCaptureId", captureId);
@@ -385,6 +390,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     const folderKey = folderPath;
 
     try {
+      let imported = false;
       // ── Merge-back: the cloud holds audio this local build doesn't ────────
       // An earlier session may have been uploaded and its local takes deleted
       // (or another device synced) while a NEW capture of the same episode
@@ -474,26 +480,50 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             result.waiting += 1;
             continue;
           }
-          if ((manifest.captureId ?? `ingest:${manifest.episodeId}`) !== captureId) {
+          if (manifest.episodeId !== episode.id ||
+              (manifest.captureId ?? `ingest:${episode.id}`) !== captureId) {
             throw new Error("Episode identity changed during merge");
           }
 
-          // Import rebuilds the transcript as well as the audio. The initial
-          // listing still describes the short recapture; publishing it would
-          // make a full cloud episode appear truncated. Refresh the summary
-          // before any upload, and retain both copies if it is unavailable.
-          const refreshed = await deps.fetchFn(`${daemonBase}/v2/episodes`, { headers: daemonAuth });
-          if (!refreshed.ok) throw new Error(`merged episode summary ${refreshed.status}`);
-          const summaries = ((await refreshed.json()) as { episodes: EpisodeSummary[] }).episodes;
-          const merged = summaries.find((e) =>
-            e.id === manifest.episodeId && (e.captureId ?? `ingest:${e.id}`) === captureId,
-          );
-          if (!merged || !Number.isFinite(merged.durationMs) || merged.durationMs < 0 ||
-              !Number.isInteger(merged.lineCount) || merged.lineCount < 0) {
-            throw new Error("Merged episode summary missing or invalid");
+          const available = new Set(manifest.files.map((f) => f.kind));
+          if (!available.has("audio") || !available.has("sidecar")) {
+            result.waiting += 1;
+            continue;
           }
-          episode = merged;
+          imported = true;
         }
+      }
+
+      // A rebuild can finish between the listing and the manifest.
+      // Recheck before overwriting counts, including after an import.
+      const audio = index.get(indexKey(captureKey, "audio"));
+      const remote = audio?.appProperties;
+      const matching = manifest.files.some(
+        (f) => f.kind === "audio" && f.md5 === audio?.md5Checksum,
+      );
+      if (imported || (matching && (
+        remote?.saviDurationMs !== String(episode.durationMs) ||
+        remote?.saviLineCount !== String(episode.lineCount)
+      ))) {
+        const refreshed = await deps.fetchFn(`${daemonBase}/v2/episodes`, {
+          headers: daemonAuth,
+        });
+        if (!refreshed.ok) {
+          throw new Error(`episode summary ${refreshed.status}`);
+        }
+        const { episodes: summaries } = await refreshed.json() as {
+          episodes: EpisodeSummary[];
+        };
+        const merged = summaries.find((e) =>
+          e.id === manifest.episodeId &&
+          (e.captureId ?? `ingest:${e.id}`) === captureId,
+        );
+        if (!merged || !Number.isFinite(merged.durationMs) ||
+            merged.durationMs < 0 ||
+            !Number.isInteger(merged.lineCount) || merged.lineCount < 0) {
+          throw new Error("Episode summary missing or invalid");
+        }
+        episode = merged;
       }
 
       if (!folderCache.has(folderKey)) {
@@ -512,16 +542,21 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           // older sync. Repair it without uploading the media again.
           const desired = appProps(kind, captureKey, manifest, episode, lang);
           const have = existing.appProperties;
-          if (
-            existing.description !== description ||
-            (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
-            (desired.saviShow && have?.saviShow !== desired.saviShow) ||
-            (kind === "audio" && (
-              have?.saviDurationMs !== desired.saviDurationMs ||
-              have?.saviLineCount !== desired.saviLineCount
-            ))
-          ) {
-            await deps.drive.updateMetadata(existing.id, { appProperties: desired, description });
+          const patch: Partial<SaviAppProperties> = {};
+          const keys = [
+            "saviShowId", "saviShow", "saviDurationMs", "saviLineCount",
+          ] as const;
+          for (const key of keys) {
+            if (desired[key] && desired[key] !== have?.[key]) {
+              patch[key] = desired[key];
+            }
+          }
+          const rename = existing.description !== description;
+          if (rename || Object.keys(patch).length) {
+            await deps.drive.updateMetadata(existing.id, {
+              ...(rename ? { description } : {}),
+              ...(Object.keys(patch).length ? { appProperties: patch } : {}),
+            });
           }
           continue;
         }

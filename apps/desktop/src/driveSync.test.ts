@@ -48,7 +48,10 @@ class FakeDrive {
   updated: string[] = [];
   uploadMetadata: Array<{ id: string; props: SaviAppProperties }> = [];
   trashed: string[] = [];
-  metadataUpdates: Array<{ id: string; props?: SaviAppProperties }> = [];
+  metadataUpdates: Array<{
+    id: string;
+    props?: Partial<SaviAppProperties>;
+  }> = [];
   /** Every getMedia id, so a test can assert the big audio download was
    *  AVOIDED — the whole point of deciding from the sidecar first. */
   fetched: string[] = [];
@@ -68,7 +71,10 @@ class FakeDrive {
       text: async () => new TextDecoder().decode(bytes),
     } as unknown as Response;
   }
-  async updateMetadata(fileId: string, meta: { appProperties?: SaviAppProperties }): Promise<void> {
+  async updateMetadata(
+    fileId: string,
+    meta: { appProperties?: Partial<SaviAppProperties> },
+  ): Promise<void> {
     this.metadataUpdates.push({ id: fileId, props: meta.appProperties });
   }
   async folderExists(): Promise<boolean> {
@@ -137,6 +143,7 @@ interface DaemonScript {
   }>;
   manifests?: Record<string, SyncManifest>;
   episodesAfterImport?: DaemonScript["episodes"];
+  rebuilt?: boolean;
   episodeRefreshFails?: boolean;
   manifestAfterImport?: SyncManifest;
   /** Response body for POST /takes/import (default success). */
@@ -156,6 +163,7 @@ interface DaemonScript {
 function daemonFetch(script: DaemonScript) {
   const calls: Array<{ url: string; method: string }> = [];
   const importBodies: Array<Record<string, unknown>> = [];
+  let listed = false;
   const episodes = script.episodes ?? [{ id: "Show/Ep1", title: "Ep 1", lang: "ja", lineCount: 5, durationMs: 60000, captureId: "netflix_81" }];
   const fetchFn = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -167,6 +175,12 @@ function daemonFetch(script: DaemonScript) {
       return res(script.importResult ?? { ok: true, alreadyImported: false });
     }
     if (url.endsWith("/v2/episodes")) {
+      if (listed && script.rebuilt) {
+        return res({ episodes: [
+          { ...episodes[0], durationMs: 1000, lineCount: 1 },
+        ] });
+      }
+      listed = true;
       if (importBodies.length && script.episodeRefreshFails) return res({}, false, 500);
       return res({ episodes: importBodies.length ? script.episodesAfterImport ?? episodes : episodes });
     }
@@ -301,18 +315,51 @@ describe("driveSyncCycle upload", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(true);
   });
 
-  it("repairs stale counts even when audio bytes and identity already match", async () => {
+  function syncedFiles() {
     const existing: DriveFile[] = KINDS.map((kind) => ({
       id: `remote-${kind}`, name: kind, md5Checksum: md5For(kind),
       description: JSON.stringify({ saviCaptureId: "netflix_81", saviEpisodeId: "Show/Ep1" }),
       appProperties: {
         saviV: "1", saviType: kind, saviCaptureId: "netflix_81",
+        saviTitle: "New title", saviLang: "en",
         saviDurationMs: "1000", saviLineCount: "1",
       },
     }));
+
+    return existing;
+  }
+
+  it("defers a reclaimed episode path", async () => {
+    const existing = syncedFiles();
     const drive = new FakeDrive({ list: existing });
-    await driveSyncCycle(deps({ drive }));
-    expect(drive.metadataUpdates.find((f) => f.id === "remote-audio")?.props).toMatchObject({
+    const { fetchFn, calls } = daemonFetch({
+      episodes: [{
+        id: "Show/Ep1", captureId: "other", title: null, lang: "ja",
+        lineCount: 5, durationMs: 60000,
+      }],
+    });
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(drive.metadataUpdates).toHaveLength(0);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("checks current counts before repairing matching audio", async () => {
+    const drive = new FakeDrive({ list: syncedFiles() });
+    const { fetchFn } = daemonFetch({ rebuilt: true });
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(drive.metadataUpdates).toHaveLength(0);
+  });
+
+  it("retries a count repair without replacing title or language", async () => {
+    const existing = syncedFiles();
+    const drive = new FakeDrive({ list: existing });
+    vi.spyOn(drive, "updateMetadata").mockRejectedValueOnce(Error("retry"));
+    const { fetchFn, calls } = daemonFetch({});
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    const patch = drive.metadataUpdates.find((f) => f.id === "remote-audio");
+    expect(patch?.props).toEqual({
       saviDurationMs: "60000", saviLineCount: "5",
     });
     expect(drive.updated).toHaveLength(0);
@@ -464,6 +511,18 @@ describe("driveSyncCycle merge-back", () => {
     },
   );
 
+  it.each(["audio", "sidecar"])("waits for merged %s", async (missing) => {
+    const drive = new FakeDrive({ list: cloudFiles(), media });
+    const files = manifest().files.filter((f) => f.kind !== missing);
+    const { fetchFn, calls } = daemonFetch({
+      manifestAfterImport: manifest({ files }),
+    });
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(drive.created).toHaveLength(0);
+    expect(drive.updated).toHaveLength(0);
+  });
+
   it("does not upload a different capture that reclaims the path during merge", async () => {
     const drive = new FakeDrive({ list: cloudFiles(), media });
     const { fetchFn, calls } = daemonFetch({ manifestAfterImport: manifest({ captureId: "netflix_other" }) });
@@ -573,6 +632,7 @@ describe("driveSyncCycle merge-back", () => {
 
 describe("driveSyncCycle show identity", () => {
   const showEpisode = {
+    captureId: "netflix_81",
     id: "Show/Ep1",
     title: "Ep 1",
     lang: "es",

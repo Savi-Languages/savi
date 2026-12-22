@@ -352,7 +352,10 @@ export class DriveClient {
    *  properties existed, and to refresh them after a show rename. */
   async updateMetadata(
     fileId: string,
-    metadata: { appProperties?: SaviAppProperties; description?: string },
+    metadata: {
+      appProperties?: Partial<SaviAppProperties>;
+      description?: string;
+    },
   ): Promise<void> {
     const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
       method: "PATCH",
