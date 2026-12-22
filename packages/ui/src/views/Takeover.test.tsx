@@ -41,6 +41,7 @@ const props = {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -103,4 +104,48 @@ it("starts once at the preview offset", async () => {
   fireEvent.loadedMetadata(audio);
   expect(audio.play).toHaveBeenCalledOnce();
   expect(audio.currentTime).toBe(15);
+});
+
+it("cancels pending takeover on MediaSession pause", async () => {
+  let pause!: () => void;
+  const mediaSession = {
+    setActionHandler(action: string, handler: (() => void) | null) {
+      if (action === "pause" && handler) pause = handler;
+    },
+  };
+  vi.stubGlobal("MediaMetadata", class {});
+  vi.stubGlobal("navigator", { mediaSession });
+  const view = render(<PlayerView {...props} autoplay />);
+  await screen.findByText("Line 1");
+  const audio = view.container.querySelector("audio")!;
+  Object.defineProperty(audio, "duration", { value: 40 });
+  audio.play = vi.fn(async () => {});
+  audio.pause = vi.fn();
+  pause();
+  expect(audio.pause).toHaveBeenCalledOnce();
+  fireEvent.loadedMetadata(audio);
+  expect(audio.play).not.toHaveBeenCalled();
+});
+
+it("leaves Space on the owner's controls to the focused button", async () => {
+  const request = vi.fn();
+  render(
+    <>
+      <PlayerView {...props} minimized />
+      <PlayerView
+        {...props}
+        episode={{ ...props.episode, id: "b" }}
+        preview
+        onPlayRequest={request}
+      />
+    </>
+  );
+  await screen.findByText("Line 1");
+  const close = screen.getByLabelText("Close the player");
+  close.focus();
+  const allowed = fireEvent.keyDown(close, { key: " " });
+  expect(request).not.toHaveBeenCalled();
+  expect(allowed).toBe(true);
+  fireEvent.keyDown(window, { key: " " });
+  expect(request).toHaveBeenCalledOnce();
 });

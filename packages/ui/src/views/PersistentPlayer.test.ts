@@ -28,6 +28,7 @@ describe("persistent player coordination", () => {
   it("saves the exact position before pausing and dismissing", () => {
     const order: string[] = [];
     const audio = {
+      readyState: 1,
       currentTime: 42.25,
       ended: false,
       pause: vi.fn(() => order.push("pause")),
@@ -45,4 +46,18 @@ describe("persistent player coordination", () => {
     expect(previewStartPositionMs(42_250, 600_000)).toBe(42_250);
     expect(previewStartPositionMs(599_000, 600_000)).toBe(0);
   });
+});
+
+it("preserves saved progress when dismissed before metadata", () => {
+  let saved = 42000;
+  const audio = {
+    currentTime: 0,
+    readyState: 0,
+    ended: false,
+    pause: vi.fn(),
+  };
+  const dismiss = vi.fn();
+  dismissPlayer(audio, "a", (_, ms) => (saved = ms), dismiss);
+  expect(saved).toBe(42000);
+  expect(dismiss).toHaveBeenCalledOnce();
 });

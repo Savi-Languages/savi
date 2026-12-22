@@ -55,12 +55,17 @@ export function previewStartPositionMs(savedMs: number | null, durationMs: numbe
 }
 
 export function dismissPlayer(
-  audio: Pick<HTMLAudioElement, "currentTime" | "ended" | "pause"> | null,
+  audio: Pick<
+    HTMLAudioElement,
+    "currentTime" | "ended" | "pause" | "readyState"
+  > | null,
   episodeId: string,
   save: (episodeId: string, positionMs: number) => void,
   dismiss?: () => void,
 ) {
-  if (audio && !audio.ended) save(episodeId, audio.currentTime * 1000);
+  if (audio && audio.readyState >= 1 && !audio.ended) {
+    save(episodeId, audio.currentTime * 1000);
+  }
   audio?.pause();
   dismiss?.();
 }
@@ -550,7 +555,14 @@ export default function PlayerView({
   useEffect(() => {
     if (minimized) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest(
+          "input, textarea, select, button, a[href], [contenteditable], " +
+            "[role='button'], [role='slider']",
+        )
+      ) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -597,7 +609,10 @@ export default function PlayerView({
       const audio = audioRef.current;
       if (audio) playAudio(audio);
     });
-    navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+    navigator.mediaSession.setActionHandler("pause", () => {
+      pendingPlay.current = false;
+      audioRef.current?.pause();
+    });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
     navigator.mediaSession.setActionHandler("previoustrack", goPrev);
     navigator.mediaSession.setActionHandler("nexttrack", goNext);
