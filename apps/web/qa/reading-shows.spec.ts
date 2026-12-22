@@ -1,3 +1,4 @@
+import { wav } from "./reading-wav";
 import { test, expect } from "@playwright/test";
 const heading = /S01E01/;
 async function openFirst(page: import("@playwright/test").Page, query = "") {
@@ -125,28 +126,24 @@ test("resume previews include a show opened in another language", async ({
 });
 
 test("a slow audio load preserves the saved playback position on resume", async ({ page }) => {
+  // Generate the same synthetic audio in the runner. Sending 384,044 numbers
+  // across the browser boundary per range request masked the resume behavior.
+  const bytes = Buffer.from(await wav().arrayBuffer());
   await page.addInitScript(() => {
     const original = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = (blob) => {
-      if (blob instanceof Blob && blob.type.startsWith("audio/")) {
-        void blob.arrayBuffer().then(bytes => {
-          (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
-        });
-        return location.origin + "/qa/slow-reader.wav";
-      }
-      return original(blob);
-    };
+    URL.createObjectURL = (blob) =>
+      blob instanceof Blob && blob.type.startsWith("audio/")
+        ? location.origin + "/qa/slow-reader.wav"
+        : original(blob);
   });
   await page.route("**/qa/slow-reader.wav", async route => {
-    await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
-    const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
     await new Promise(resolve => setTimeout(resolve, 1100));
     const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     await route.fulfill({status:range ? 206 : 200,contentType:"audio/wav",
       headers:{"Accept-Ranges":"bytes",...(range ? {"Content-Range":`bytes ${start}-${end}/${bytes.length}`} : {})},
-      body:Buffer.from(bytes.slice(start,end+1))});
+      body:bytes.subarray(start,end+1)});
   });
   await openFirst(page);
   await page.getByRole("button",{name:"Play",exact:true}).click();

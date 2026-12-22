@@ -22,14 +22,17 @@ test("reading library, dictionary, playback and persistent resume fit the viewpo
     ),
   ).toBe(true);
   await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .getByRole("button", { name: "雨 (あめ), known: look up", exact: true })
     .click();
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Sentence translation" }),
+  ).toContainText("The rain stopped.");
   await page
-    .getByRole("button", { name: "Translate selected word or phrase", exact: true })
+    .getByRole("button", { name: "Update translation", exact: true })
     .click();
   await expect(
     page.getByRole("region", { name: "Selected text translation" }).getByText("rain", { exact: true }),
@@ -132,24 +135,23 @@ test("word hold seeks without opening a dictionary; original story keeps chapter
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   const word = page.getByRole("button", {
-    name: "猫 (ねこ): look up",
+    name: "猫 (ねこ), known: look up",
     exact: true,
   });
-  await word.scrollIntoViewIfNeeded();
-  await word.dispatchEvent("pointerdown", {
-    button: 0,
-    clientX: 20,
-    clientY: 20,
-  });
-  await page.waitForTimeout(550);
-  await word.dispatchEvent("pointerup");
-  await word.dispatchEvent("click");
+  const audio = page.locator("audio");
+  // A browser may preload metadata alone until the user starts playback.
+  await expect(audio).toHaveJSProperty("duration", 12);
+  // Use a trusted down/up/click sequence. The hold threshold is 500 ms.
+  await word.click({ delay: 650 });
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect
-    .poll(() =>
-      page.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime),
-    )
-    .toBeGreaterThan(4);
+  await expect.poll(() =>
+    audio.evaluate((el: HTMLAudioElement) =>
+      el.readyState >= el.HAVE_FUTURE_DATA && !el.seeking && !el.paused,
+    ),
+  ).toBe(true);
+  await expect.poll(() =>
+    audio.evaluate((el: HTMLAudioElement) => el.currentTime),
+  ).toBeGreaterThan(4);
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await page
     .getByRole("button", { name: "Read an original Savi short story" })
