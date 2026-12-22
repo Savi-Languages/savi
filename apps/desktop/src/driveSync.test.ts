@@ -144,6 +144,8 @@ interface DaemonScript {
   manifests?: Record<string, SyncManifest>;
   episodesAfterImport?: DaemonScript["episodes"];
   rebuilt?: boolean;
+  changed?: boolean;
+  duringUpload?: boolean;
   episodeRefreshFails?: boolean;
   manifestAfterImport?: SyncManifest;
   /** Response body for POST /takes/import (default success). */
@@ -164,6 +166,7 @@ function daemonFetch(script: DaemonScript) {
   const calls: Array<{ url: string; method: string }> = [];
   const importBodies: Array<Record<string, unknown>> = [];
   let listed = false;
+  let reads = 0;
   const episodes = script.episodes ?? [{ id: "Show/Ep1", title: "Ep 1", lang: "ja", lineCount: 5, durationMs: 60000, captureId: "netflix_81" }];
   const fetchFn = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -177,14 +180,20 @@ function daemonFetch(script: DaemonScript) {
     if (url.endsWith("/v2/episodes")) {
       if (listed && script.rebuilt) {
         return res({ episodes: [
-          { ...episodes[0], durationMs: 1000, lineCount: 1 },
+          { ...episodes[0], durationMs: script.changed ? 2571107 : 1000,
+            lineCount: script.changed ? 710 : 1 },
         ] });
       }
       listed = true;
       if (importBodies.length && script.episodeRefreshFails) return res({}, false, 500);
       return res({ episodes: importBodies.length ? script.episodesAfterImport ?? episodes : episodes });
     }
-    if (url.includes("/sync-manifest")) {
+    if (url.includes("/sync-manifest") && method === "GET") {
+      if (script.changed && reads++ > 0) {
+        return res(manifest({
+          files: manifest().files.map((f) => ({ ...f, md5: "new" })),
+        }));
+      }
       const id = decodeURIComponent(url.split("/v2/episodes/")[1].split("/sync-manifest")[0]);
       return res((importBodies.length ? script.manifestAfterImport : undefined) ?? script.manifests?.[id] ?? manifest({ episodeId: id }));
     }
@@ -202,6 +211,11 @@ function daemonFetch(script: DaemonScript) {
       if (url.endsWith("/subtitles")) return bytesRes(bytesFor("subtitles"));
     }
     if (method === "DELETE") {
+      if (script.duringUpload && url.endsWith("/sync-manifest")) {
+        const sent = JSON.parse(String(init?.body));
+        expect(sent.files).toEqual(manifest().files);
+        return res({}, false, 409);
+      }
       const st = script.deleteStatus ?? 200;
       return res(st === 200 ? { ok: true, deleted: [] } : { error: "declined" }, st === 200, st);
     }
@@ -343,6 +357,43 @@ describe("driveSyncCycle upload", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
+  it("defers repair if the summary belongs to newer bytes", async () => {
+    const drive = new FakeDrive({ list: syncedFiles() });
+    const { fetchFn, calls } = daemonFetch({ changed: true, rebuilt: true });
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(drive.metadataUpdates).toHaveLength(0);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("conditions deletion on the files verified before a rebuild", async () => {
+    const drive = new FakeDrive();
+    const { fetchFn } = daemonFetch({ duringUpload: true });
+    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(r.uploaded).toBe(KINDS.length);
+    expect(r.keptLocal).toBe(1);
+    expect(r.deleted).toBe(0);
+  });
+
+  it("refreshes counts for a sidecar-only rebuild", async () => {
+    const list = syncedFiles();
+    for (const file of list) {
+      if (file.id === "remote-sidecar") file.md5Checksum = "old";
+      if (file.id === "remote-audio") {
+        file.appProperties!.saviDurationMs = "60000";
+        file.appProperties!.saviLineCount = "5";
+      }
+    }
+    const drive = new FakeDrive({ list });
+    const { fetchFn } = daemonFetch({ rebuilt: true });
+    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(drive.updated).toContain("remote-sidecar");
+    expect(drive.metadataUpdates).toContainEqual({
+      id: "remote-audio",
+      props: { saviDurationMs: "1000", saviLineCount: "1" },
+    });
+    expect(r.deleted).toBe(1);
+  });
+
   it("checks current counts before repairing matching audio", async () => {
     const drive = new FakeDrive({ list: syncedFiles() });
     const { fetchFn } = daemonFetch({ rebuilt: true });
@@ -469,9 +520,12 @@ describe("driveSyncCycle merge-back", () => {
     expect(importBodies[0].createdAtMs).toBe(Date.parse("2026-07-20T00:00:00Z"));
     expect(typeof importBodies[0].audioBase64).toBe("string");
 
-    // The manifest was re-read after the merge (fresh md5s), the cloud audio
-    // updated in place, and the (now merged) local episode deleted.
-    expect(calls.filter((c) => c.url.includes("/sync-manifest"))).toHaveLength(2);
+    // Recheck the merged files after reading the summary, then acknowledge
+    // the verified manifest after the in-place upload.
+    const manifests = calls.filter((c) => c.url.endsWith("/sync-manifest"));
+    expect(manifests.map((c) => c.method)).toEqual([
+      "GET", "GET", "GET", "DELETE",
+    ]);
     expect(drive.updated).toContain("cloud-audio");
     expect(r.deleted).toBe(1);
 
@@ -569,6 +623,36 @@ describe("driveSyncCycle merge-back", () => {
       ),
     });
 
+  it.each([
+    [null, '{"spans":[]}'],
+    [undefined, '{"spans":[{}]}'],
+    [null, '{"spans":[{"sourceStartMs":0,"sourceEndMs":5000}]}'],
+  ] as const)("keeps conflicting legacy %s %s", async (id, cloud) => {
+    const list = cloudFiles();
+    for (const file of list) {
+      file.appProperties!.saviCaptureId = "ingest:Show/Ep1";
+    }
+    const drive = new FakeDrive({
+      list, media: { ...media, "cloud-sidecar": cloud },
+    });
+    const { fetchFn, importBodies, calls } = daemonFetch({
+      episodes: [{
+        id: "Show/Ep1", captureId: id, title: null, lang: "ja",
+        lineCount: 5, durationMs: 60000,
+      }],
+      localSidecarJson: sidecarOf([span(0, 1000)]),
+      manifests: { "Show/Ep1": manifest({ captureId: id }) },
+      importFails: true,
+    });
+    for (let i = 0; i < 2; i++) {
+      await driveSyncCycle(deps({ drive, fetchFn }));
+    }
+    expect(importBodies).toHaveLength(0);
+    expect(drive.updated).toHaveLength(0);
+    expect(drive.created).toHaveLength(0);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
   it("does NOT re-import our own stale upload as a duplicate take", async () => {
     // The regression: a differing audio md5 means "cloud ≠ local", which is
     // ALSO true the moment we capture another take — our own upload goes stale
@@ -579,10 +663,14 @@ describe("driveSyncCycle merge-back", () => {
     const cloud = sidecarOf([span(0, 1_122_000)]); // a subset — adds nothing
     const drive = new FakeDrive({ list: cloudFiles(), media: { ...media, "cloud-sidecar": cloud } });
     const { fetchFn, importBodies } = daemonFetch({
+      rebuilt: true,
       localSidecarJson: local,
       manifests: { "Show/Ep1": manifestWithSidecar(local) },
     });
     const r = await driveSyncCycle(deps({ drive, fetchFn }));
+    const audio = drive.uploadMetadata.find((f) => f.id === "cloud-audio");
+    expect(audio?.props.saviDurationMs).toBe("1000");
+    expect(audio?.props.saviLineCount).toBe("1");
 
     expect(importBodies).toHaveLength(0);
     // Decided from the sidecar alone — the episode-sized audio was never pulled.

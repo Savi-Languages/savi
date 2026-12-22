@@ -3612,6 +3612,27 @@ fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: 
 }
 
 #[tokio::test]
+async fn sync_ack_rejects_a_rebuild_and_accepts_the_current_files() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:sync", "cap", "Show", "Ep");
+    let uri = "/v2/episodes/Show%2FEp/sync-manifest";
+    let ack = |body| {
+        let mut req = post_json(uri, body);
+        *req.method_mut() = axum::http::Method::DELETE;
+        req
+    };
+    let (status, old) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let audio = env.state.audio_path(&id);
+    std::fs::write(&audio, b"rebuilt").unwrap();
+    assert_eq!(send(&env, ack(old)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio).unwrap(), b"rebuilt");
+    let (_, current) = send(&env, get(uri)).await;
+    assert_eq!(send(&env, ack(current)).await.0, StatusCode::OK);
+    assert!(!audio.exists());
+}
+
+#[tokio::test]
 async fn sync_manifest_reports_hashes_identity_and_quiescence() {
     let env = test_env();
     let id = seed_synced_episode(&env, "netflix:sync-ep", "sync_cap", "SyncShow", "Ep1");

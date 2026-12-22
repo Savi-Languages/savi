@@ -403,11 +403,17 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       const cloudAudio = index.get(indexKey(captureKey, "audio"));
       const cloudSidecar = index.get(indexKey(captureKey, "sidecar"));
       const checksumsDiffer =
-        manifest.captureId !== undefined &&
         localAudio !== undefined &&
         cloudAudio?.md5Checksum !== undefined &&
         cloudAudio.md5Checksum !== localAudio.md5 &&
         cloudSidecar !== undefined;
+      // Flat ingests cannot import a competing version as a take.
+      // Keep both copies. Empty or malformed spans can look redundant.
+      if (manifest.captureId == null && cloudAudio &&
+          cloudAudio.md5Checksum !== localAudio?.md5) {
+        result.keptLocal += 1;
+        continue;
+      }
       if (checksumsDiffer) {
         // Sidecar FIRST. A differing checksum only says cloud ≠ local, and the
         // usual reason is our own last upload going stale the moment we
@@ -501,10 +507,14 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       const matching = manifest.files.some(
         (f) => f.kind === "audio" && f.md5 === audio?.md5Checksum,
       );
-      if (imported || (matching && (
+      const sidecar = index.get(indexKey(captureKey, "sidecar"));
+      const sameSidecar = manifest.files.some(
+        (f) => f.kind === "sidecar" && f.md5 === sidecar?.md5Checksum,
+      );
+      if (imported || !matching || !sameSidecar || (
         remote?.saviDurationMs !== String(episode.durationMs) ||
         remote?.saviLineCount !== String(episode.lineCount)
-      ))) {
+      )) {
         const refreshed = await deps.fetchFn(`${daemonBase}/v2/episodes`, {
           headers: daemonAuth,
         });
@@ -522,6 +532,21 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             merged.durationMs < 0 ||
             !Number.isInteger(merged.lineCount) || merged.lineCount < 0) {
           throw new Error("Episode summary missing or invalid");
+        }
+        // The listing and manifest are separate reads. A rebuild can
+        // finish between them even when the capture ID is unchanged.
+        const path = encodeURIComponent(manifest.episodeId);
+        const check = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${path}/sync-manifest`,
+          { headers: daemonAuth },
+        );
+        if (!check.ok) throw new Error("Manifest recheck failed");
+        const current = await check.json() as SyncManifest;
+        if (current.capturing || current.episodeId !== manifest.episodeId ||
+            current.captureId !== manifest.captureId ||
+            JSON.stringify(current.files) !== JSON.stringify(manifest.files)) {
+          result.waiting += 1;
+          continue;
         }
         episode = merged;
       }
@@ -607,10 +632,20 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           continue;
         }
         // Every artifact is verified in Drive → drop all local copies.
-        const del = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`, {
-          method: "DELETE",
-          headers: daemonAuth,
-        });
+        // Older daemons reject this route. Never fall back to an
+        // unconditional delete when the local version is unknown.
+        const path = encodeURIComponent(manifest.episodeId);
+        const del = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${path}/sync-manifest`,
+          {
+            method: "DELETE",
+            headers: { ...daemonAuth, "content-type": "application/json" },
+            body: JSON.stringify({
+              captureId: manifest.captureId ?? null,
+              files: manifest.files,
+            }),
+          },
+        );
         if (del.ok) {
           result.deleted += 1;
         } else if (del.status === 409) {
