@@ -22,7 +22,39 @@ const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2'
 let discoveriesEnabled=false;
 let discoveryUsed=0;
 let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
-if (spotifyQa) items = [{...base, id:'spotify-untimed', episodeId:'spotify:track:1234567890123456789012',show:'Synthetic artist',episodeTitle:'Synthetic song',textTiming:'untimed',lineStartMs:0,lineEndMs:0}, {...base,id:'spotify-podcast',episodeId:'spotify:episode:abcdefghijklmnopqrstuv',show:'Synthetic podcast',episodeTitle:'Synthetic episode',textTiming:'timed'}];
+const song = {
+  ...base,
+  lineText: '青い鳥が星を数える',
+  context: ['青い鳥が星を数える'],
+  focus: '星',
+  meaning: 'Star',
+  reason: 'A noun in the song.',
+};
+if (spotifyQa) items = [
+  {
+    ...song,
+    id: 'spotify-untimed',
+    episodeId: 'spotify:track:1234567890123456789012',
+    show: 'Synthetic artist',
+    episodeTitle: 'Synthetic song',
+    textTiming: 'untimed',
+    lineStartMs: 0,
+    lineEndMs: 0,
+  },
+  {
+    ...song,
+    lineText: '朝の雲を観察します',
+    context: ['朝の雲を観察します'],
+    focus: '雲',
+    meaning: 'Cloud',
+    reason: 'A weather word.',
+    id: 'spotify-podcast',
+    episodeId: 'spotify:episode:abcdefghijklmnopqrstuv',
+    show: 'Synthetic podcast',
+    episodeTitle: 'Synthetic episode',
+    textTiming: 'timed',
+  },
+];
 const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
 const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
 const shot=canvas.toDataURL('image/jpeg');
@@ -55,7 +87,21 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
   }
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
-  if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
+  if (path.endsWith('/screenshot')) {
+    return respond({dataUrl: spotifyQa ? null : shot});
+  }
+  if (spotifyQa && path === '/v2/review/card') {
+    return respond({html:'',media:{},enriched:false,source:'savi'});
+  }
+  if (spotifyQa && path === '/v2/tokenize') {
+    const words = String(body.text).includes('雲')
+      ? ['朝','の','雲','を','観察','します']
+      : ['青い','鳥','が','星','を','数える'];
+    return respond({tokens:words.map(text => ({text,lemma:text}))});
+  }
+  if (spotifyQa && path.startsWith('/v2/dict/')) {
+    return respond({kanji:[],entries:[]});
+  }
   if(path==='/v2/review/card'){
     if(new URLSearchParams(location.search).get('ai')==='slow'){
       if(!body.enrich&&!body.promptOnly)return respond({html:'<div class="reading">いちじるしい</div>',media:{},enriched:false,source:'savi'});
@@ -66,7 +112,18 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
   if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){
-    const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});
+    const source = items.find(i => path.endsWith('/'+i.id+'/targets'));
+    const added = body.targets.map(({focus}: {focus:string}, i:number) => {
+      if (!spotifyQa || !source) return {...base,id:`added-${i}`,focus};
+      const existing = items.find(item =>
+        item.episodeId === source.episodeId && item.focus === focus
+      );
+      return existing ?? {
+        ...source,id:source.episodeId + '-' + focus,focus,meaning:'',
+      };
+    });
+    for (const item of added) if (!items.includes(item)) items.push(item);
+    return respond({items:added});
   }
   if(path.startsWith('/v2/watch-review/')&&init?.method==='PUT'){
     const old=items.find(i=>path.endsWith('/'+i.id));

@@ -1018,3 +1018,71 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
     b["lineEndMs"] = serde_json::json!(3000);
     assert_eq!(req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b).await.0, StatusCode::BAD_REQUEST);
 }
+
+fn song_line() -> serde_json::Value {
+    serde_json::json!({
+        "lang":"ja", "episodeId":"spotify:track:1234567890123456789012",
+        "show":"Synthetic artist", "episodeTitle":"Synthetic song",
+        "textTiming":"untimed", "lineStartMs":0, "lineEndMs":0,
+        "lineText":"青い鳥が星を数える", "focus":"星", "kind":"learn"
+    })
+}
+
+#[tokio::test]
+async fn untimed_targets_share_one_schedule_across_parents_and_direct_saves() {
+    let a = app();
+    let auth = "Bearer dev:a";
+    let api = "/v2/watch-review";
+    let (_, parent) = req(&a, auth, "POST", api, song_line()).await;
+    let mut direct = song_line();
+    direct["focus"] = " 鳥 ".into();
+    direct["lineText"] = " 青い鳥が星を数える ".into();
+    let (_, bird) = req(&a, auth, "POST", api, direct).await;
+    let path = format!("{api}/{}", bird["id"].as_str().unwrap());
+    let grade = serde_json::json!({"rating":"good"});
+    let (status, rated) = req(&a, auth, "PUT", &path, grade).await;
+    assert_eq!(status, StatusCode::OK);
+    let targets = serde_json::json!({"targets":[
+        {"quote":"鳥","focus":"鳥"}, {"quote":"青い","focus":"青い"}
+    ]});
+    let path = format!("{api}/{}/targets", parent["id"].as_str().unwrap());
+    let (_, saved) = req(&a, auth, "POST", &path, targets.clone()).await;
+    assert_eq!(saved["items"][0]["id"], bird["id"]);
+    let sibling = saved["items"][1]["id"].as_str().unwrap();
+    let nested = format!("{api}/{sibling}/targets");
+    for route in [&nested, &path] {
+        let (_, r) = req(&a, auth, "POST", route, targets.clone()).await;
+        assert_eq!(r["items"][0]["id"], bird["id"]);
+        assert_eq!(r["items"][0]["dueAtMs"], rated["dueAtMs"]);
+    }
+    let (_, list) = req(&a, auth, "GET", api, serde_json::Value::Null).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn untimed_hover_only_reuses_the_submitted_focus() {
+    let a = app();
+    let auth = "Bearer dev:a";
+    let api = "/v2/watch-review";
+    let enabled = serde_json::json!({"value":true,"updatedAtMs":1});
+    req(&a, auth, "PUT", "/v2/settings/saviSavePausedHovers", enabled).await;
+    let mut line = song_line();
+    line["kind"] = "bookmark".into();
+    let (_, bookmark) = req(&a, auth, "POST", api, line.clone()).await;
+    line["kind"] = "hover".into();
+    line["dwellMs"] = 1500.into();
+    let mut other = line.clone();
+    other["focus"] = "鳥".into();
+    // Without a selector, a new focus must stay pending.
+    for _ in 0..2 {
+        let (same, different) = tokio::join!(
+            req(&a, auth, "POST", api, line.clone()),
+            req(&a, auth, "POST", api, other.clone())
+        );
+        assert_eq!(same.0, StatusCode::OK);
+        assert_eq!(same.1["id"], bookmark["id"]);
+        assert_eq!(different.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let (_, list) = req(&a, auth, "GET", api, serde_json::Value::Null).await;
+    assert_eq!(list["aiDecisions"].as_array().unwrap().len(), 1);
+}

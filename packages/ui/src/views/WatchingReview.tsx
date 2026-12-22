@@ -206,7 +206,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }, [item?.id, session === null]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!item || !session || event.defaultPrevented || event.repeat || event.isComposing
+      if (!item || !hasReviewTiming(item) || !session) return;
+      if (event.defaultPrevented || event.repeat || event.isComposing
         || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "s") return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])')) return;

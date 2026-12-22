@@ -154,21 +154,19 @@ async fn save_inner(
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
-    let key = serde_json::to_vec(&(
-        b.lang.as_str(),
-        b.episode_id.as_str(),
+    let focus = if b.kind == "hover" && b.text_timing == "timed" {
+        ""
+    } else {
+        b.focus.trim()
+    };
+    let id = review_id(
+        &b.lang,
+        &b.episode_id,
         b.line_start_ms,
-        if b.kind == "hover" {
-            ""
-        } else {
-            b.focus.trim()
-        },
-    ))
-    .unwrap();
-    let key = if b.text_timing == "untimed" {
-        serde_json::to_vec(&("untimed", &b.lang, &b.episode_id, b.line_text.trim(), b.focus.trim())).unwrap()
-    } else { key };
-    let id = format!("{:x}", Sha256::digest(key));
+        &b.text_timing,
+        &b.line_text,
+        focus,
+    );
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -183,11 +181,14 @@ async fn save_inner(
             .await?
             .into_iter()
             .find(|v| {
+                // The selector can replace the original submitted focus.
+                if b.text_timing == "untimed" {
+                    return v.id == id;
+                }
                 v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
                     && v.text_timing == b.text_timing
-                    && (b.text_timing != "untimed" || v.line_text.trim() == b.line_text.trim())
             })
         {
             if let Some(image) = &screenshot {
@@ -615,9 +616,16 @@ pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUse
     for target in body.targets {
         let focus=target.focus.trim();
         if focus==parent.focus.trim() { items.push(parent.clone()); continue; }
-        let key=if parent.text_timing == "untimed" { serde_json::to_vec(&("untimed",&parent.id,focus)).unwrap() } else { serde_json::to_vec(&(&parent.lang,&parent.episode_id,parent.line_start_ms,focus)).unwrap() };
-        let mut child=parent.clone();
-        child.id=format!("{:x}",Sha256::digest(key));child.focus=focus.into();
+        let mut child = parent.clone();
+        child.id = review_id(
+            &parent.lang,
+            &parent.episode_id,
+            parent.line_start_ms,
+            &parent.text_timing,
+            &parent.line_text,
+            focus,
+        );
+        child.focus = focus.into();
         child.meaning=String::new();child.reason="You selected this as another unfamiliar word or expression in the sentence.".into();
         child.kind="learn".into();child.state="scheduled".into();child.feedback=None;child.schedule=None;
         child.dismissed=false;child.learning_kind=vocabulary();child.created_at_ms=savi_core::event::now_ms();
@@ -633,6 +641,24 @@ pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUse
         if !items.iter().any(|i:&WatchItem|i.id==saved.id) { items.push(saved); }
     }
     Ok(Json(serde_json::json!({"items":items})))
+}
+
+fn review_id(
+    lang: &str,
+    episode: &str,
+    start: i64,
+    timing: &str,
+    text: &str,
+    focus: &str,
+) -> String {
+    let key = if timing == "untimed" {
+        let key = ("untimed", lang, episode, text.trim(), focus.trim());
+        serde_json::to_vec(&key)
+    } else {
+        serde_json::to_vec(&(lang, episode, start, focus.trim()))
+    }
+    .unwrap();
+    format!("{:x}", Sha256::digest(key))
 }
 
 fn valid_text_timing(timing: &str, start: i64, end: i64) -> bool {
