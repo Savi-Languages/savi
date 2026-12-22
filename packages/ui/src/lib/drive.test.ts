@@ -299,3 +299,21 @@ describe("DriveError classification", () => {
     expect(new DriveError(500, "x").rateLimited).toBe(false);
   });
 });
+
+it("does not send bytes after an account switch during upload initiation", async () => {
+  const { fetchFn, calls } = scriptedFetch([
+    () => {
+      drive.clearToken();
+      return new Response(null, { headers: { location: "https://test.invalid/session" } });
+    },
+    () => jsonRes({ id: "file" }),
+  ]);
+  const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+  await expect(drive.resumableUpdate("file", new Uint8Array([1]), "audio/mp4", {
+    appProperties: {
+      saviV: "1", saviType: "audio", saviCaptureId: "cap",
+      saviEpisodeId: "ep", saviLang: "ja",
+    },
+  })).rejects.toThrow("Account changed");
+  expect(calls.map(c => c.method)).toEqual(["PATCH"]);
+});

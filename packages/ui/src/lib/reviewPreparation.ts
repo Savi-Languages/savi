@@ -55,6 +55,7 @@ async function prepare(episode: Pick<LibraryEpisode, 'id' | 'captureId' | 'lang'
   try {manifest=await commit(expectedRevision);}
   catch(error) {
     if(!(error instanceof ApiError)||error.status!==409)throw error;
+    if(api.token!==token)return false;
     const current=await watchReviewRequest<Manifest|null>(`/content?sourceId=${encodeURIComponent(sourceId)}`);
     if(api.token!==token)return false;
     if(!current || current.deleted || !current.analysisIds.every(id=>ids.includes(id)))throw new Error('This transcript conflicts with a newer or deleted source. Your saved reviews were kept; choose which recording to use before replacing it.');
@@ -105,14 +106,33 @@ export function preparationLines(episode:Pick<LibraryEpisode,'id'|'captureId'|'l
 async function contentSignature(lines:unknown):Promise<string|null>{
  try {const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(lines)));return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');}catch{return null;}
 }
-const inFlight=new Map<string,Promise<boolean>>();
-export async function prepareEpisodeVocabulary(episode:Pick<LibraryEpisode,'id'|'captureId'|'lang'|'title'|'show'>,sidecar:Sidecar):Promise<boolean>{
- const key=JSON.stringify([api.baseUrl,api.token,episode.id]);
- const pending=inFlight.get(key);if(pending)return pending;
- const work=prepare(episode,sidecar);inFlight.set(key,work);
- try{return await work;}finally{if(inFlight.get(key)===work)inFlight.delete(key);}
+// Serialize work for one account and episode path. Only identical snapshots
+// can share a receipt. Keep both the comparison and the queue in memory.
+const inFlight = new Map<string, { snapshot: string; work: Promise<boolean> }>();
+export async function prepareEpisodeVocabulary(
+  episode: Pick<LibraryEpisode, "id" | "captureId" | "lang" | "title" | "show">,
+  sidecar: Sidecar,
+): Promise<boolean> {
+  const { baseUrl, token } = api;
+  const key = JSON.stringify([baseUrl, token, episode.id]);
+  const snapshot = JSON.stringify([
+    episode.captureId, episode.lang, episode.title, episode.show, sidecar.lines,
+  ]);
+  const pending = inFlight.get(key);
+  if (pending?.snapshot === snapshot) return pending.work;
+  const work = (async () => {
+    // A failed predecessor does not acknowledge or block this revision.
+    if (pending) await pending.work.catch(() => false);
+    if (api.baseUrl !== baseUrl || api.token !== token) return false;
+    return prepare(episode, sidecar);
+  })();
+  inFlight.set(key, { snapshot, work });
+  try {
+    return await work;
+  } finally {
+    if (inFlight.get(key)?.work === work) inFlight.delete(key);
+  }
 }
-
 
 /** Drive-only recordings are discovered from the existing metadata listing.
  * Never download every transcript on every Review mount. Desktop-local sources

@@ -66,3 +66,41 @@ it('retires an existing managed source even after background processing is disab
  await retireEpisodeVocabulary(episode);
  expect(mocks.request.mock.calls[1][2]).toMatchObject({expectedRevision:3,deleted:true});
 });
+
+it.each(["edited", "replaced", "rejected"])(
+  "requires an independent receipt for an %s in-flight episode",
+  async change => {
+    const enabled = { settings: { saviBackgroundReview: { value: true } } };
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    mocks.settings.mockResolvedValue(enabled).mockImplementationOnce(async () => {
+      await gate;
+      return enabled;
+    });
+    const first = prepareEpisodeVocabulary(episode, sidecar);
+    const updated = change === "replaced" ? { ...episode, captureId: "other" } : episode;
+    const next = change === "replaced" ? sidecar : {
+      ...sidecar, lines: [{ ...sidecar.lines[0], text: "new" }],
+    };
+    const current = prepareEpisodeVocabulary(updated, next);
+    if (change === "rejected") {
+      mocks.request.mockImplementation(async (path, _method, body) => {
+        if (path === "/prepare") {
+          if (body.lines[0].lineText === "new") throw Error("offline");
+          return { analysisIds: ["id"], status: "staged", contentVersioning: 1 };
+        }
+        return { sourceId: body.sourceId, analysisIds: body.analysisIds, revision: 1 };
+      });
+    }
+    resume();
+    await expect(first).resolves.toBe(true);
+    if (change === "rejected") await expect(current).rejects.toThrow("offline");
+    else await expect(current).resolves.toBe(true);
+    const requests = mocks.request.mock.calls.filter(([url]) => url === "/prepare");
+    expect(requests).toHaveLength(2);
+    expect(requests.some(([, , body]) =>
+      body.lines[0].episodeId === updated.captureId &&
+      body.lines[0].lineText === next.lines[0].text
+    )).toBe(true);
+  },
+);

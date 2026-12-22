@@ -180,14 +180,21 @@ export class DriveClient {
     return minted.accessToken;
   }
 
+  private requireAccount(generation: number): void {
+    if (this.generation !== generation) throw new Error("Account changed during Drive sync");
+  }
+
   private async authHeader(): Promise<Record<string, string>> {
     return { authorization: `Bearer ${await this.accessToken()}` };
   }
 
   /** One Drive request with a single auto-remint-on-401 retry. */
   private async driveFetch(url: string, init: RequestInit, retryOn401 = true): Promise<Response> {
+    const generation = this.generation;
     const headers = { ...(init.headers as Record<string, string>), ...(await this.authHeader()) };
+    this.requireAccount(generation);
     const res = await this.fetchFn(url, { ...init, headers });
+    this.requireAccount(generation);
     if (res.status === 401 && retryOn401) {
       this.cached = null; // force a re-mint, then retry once
       return this.driveFetch(url, init, false);
@@ -210,8 +217,10 @@ export class DriveClient {
    *  so a same-named pre-existing folder is invisible and a fresh one is made
    *  (documented caveat). Idempotent: re-running returns the same ids. */
   async ensureFolderPath(path: string, startParent = "root"): Promise<string> {
+    const generation = this.generation;
     let parent = startParent;
     for (const segment of vaultSegments(path)) {
+      this.requireAccount(generation);
       parent = await this.findOrCreateFolder(segment, parent);
     }
     return parent;
@@ -222,7 +231,9 @@ export class DriveClient {
       `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
     const url = `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`;
+    const generation = this.generation;
     const found = await this.json<{ files: { id: string }[] }>(url, { method: "GET" });
+    this.requireAccount(generation);
     if (found.files.length > 0) return found.files[0].id;
 
     const created = await this.json<{ id: string }>(`${DRIVE_API}/files?fields=id`, {
@@ -290,11 +301,13 @@ export class DriveClient {
     mimeType: string,
     metadata: { name: string; parents: string[]; appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
+    const generation = this.generation;
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
       "POST",
       metadata,
     );
+    this.requireAccount(generation);
     return this.uploadBytes(session, body, mimeType);
   }
 
@@ -305,11 +318,13 @@ export class DriveClient {
     mimeType: string,
     metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
+    const generation = this.generation;
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=resumable&fields=id,md5Checksum,size`,
       "PATCH",
       metadata,
     );
+    this.requireAccount(generation);
     return this.uploadBytes(session, body, mimeType);
   }
 
