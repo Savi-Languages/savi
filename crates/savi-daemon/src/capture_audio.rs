@@ -266,6 +266,17 @@ struct Active {
     retired: Retired,
 }
 
+impl Active {
+    // Keep the engine reserved until the WAV header and close callback
+    // have completed. The caller must not hold the session mutex here.
+    fn stop_and_join(self) {
+        let _ = self.cmd_tx.send(Cmd::Stop);
+        if let Some(handle) = self.thread {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// One engine per daemon (held on `AppState`); one live recording at a time.
 #[derive(Default)]
 pub struct AudioEngine {
@@ -389,10 +400,7 @@ impl AudioEngine {
                 let active = inner.take().expect("checked above");
                 // Stop closes the open segment, so the audio recorded before
                 // the client vanished is banked rather than discarded.
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                if let Some(handle) = active.thread {
-                    let _ = handle.join();
-                }
+                active.stop_and_join();
             }
         }
         // Both survive a re-arm for the same capture: the seq counter so
@@ -530,11 +538,8 @@ impl AudioEngine {
     /// open segment is closed (and reported) on the way out.
     pub fn stop(&self, capture_id: &str) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(active) = inner.as_ref() {
-            if active.capture_id == capture_id {
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                *inner = None;
-            }
+        if inner.as_ref().is_some_and(|a| a.capture_id == capture_id) {
+            inner.take().expect("checked above").stop_and_join();
         }
     }
 }
@@ -1040,6 +1045,40 @@ pub(crate) mod tests {
 
         engine.stop("cap1");
         assert_eq!(engine.status("cap1"), (false, None));
+    }
+
+    #[test]
+    fn stop_waits_for_the_segment_close_callback() {
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(AudioEngine::new());
+        let (entered, closing) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        engine.start(
+            "cap1",
+            Box::new(EndlessSource { running: false }),
+            Arc::new(move |_, _| {
+                entered.send(()).unwrap();
+                wait.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            }),
+        ).unwrap();
+        let path = dir.path().join("s0.wav");
+        engine.apply_ops("cap1", 1, [EngineOp::Begin {
+            segment_id: "s0".into(), path: path.clone(),
+        }]);
+        wait_for("audio", || std::fs::metadata(&path).is_ok_and(|m| m.len() > 44));
+        let (done, stopped) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            engine.stop("cap1");
+            done.send(()).unwrap();
+        });
+        closing.recv_timeout(Duration::from_secs(10)).unwrap();
+        let early = stopped.recv_timeout(Duration::from_millis(200));
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
     }
 
     #[test]

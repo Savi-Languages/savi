@@ -2879,6 +2879,7 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let _starting = capture::start_guard();
     let capture_id = manager.start(
         body.episode_id,
         body.show,
@@ -3094,38 +3095,7 @@ async fn post_capture_playback_state(
     }
 
     let outcome = state.audio_engine.try_apply_ops(&body.capture_id, body.seq, || {
-        // Ids are namespaced by the session's resume generation: the client
-        // renumbers from `s0` on every `capture/start`, but the captureId is
-        // deterministic, so without this a re-entered episode's `s0` collides with
-        // the previous run's — same wav (truncated away) and the previous run's
-        // media time, which files the new audio under minutes already covered.
-        let mut engine_ops = Vec::with_capacity(body.ops.len());
-        for op in &body.ops {
-            match op {
-                capture_audio::WireSegmentOp::Start { segment } => {
-                    let (key, path) = manager.begin_local_segment(
-                        &body.capture_id,
-                        &segment.segment_id,
-                        segment.media_time_ms,
-                        segment.rate,
-                    )?;
-                    // One line per segment opened — a few dozen an episode. Behind
-                    // SAVI_VERBOSE: indispensable while proving the tap records at
-                    // all, noise once it demonstrably does. The once-per-capture
-                    // "recording audio from …" and "stored as …" lines stay on, so
-                    // the default log still answers whether a capture worked.
-                    if verbose_logging() {
-                        eprintln!(
-                            "savi: capture {} opening segment {key} at {}ms",
-                            body.capture_id, segment.media_time_ms
-                        );
-                    }
-                    engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
-                }
-                capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
-            }
-        }
-        Ok(engine_ops)
+        manager.prepare_playback(&body.capture_id, &body.ops)
     })?;
     // What is ACTUALLY being recorded, so the client can notice that a segment
     // it believes open was closed underneath it (liveness timeout, refused

@@ -2902,6 +2902,41 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
 }
 
 #[tokio::test]
+async fn capture_finish_waits_for_tap_startup() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // Pause the route between session registration and tap activation.
+    let (entered, ready) = mpsc::channel();
+    let (attempt, attempting) = mpsc::channel();
+    let (done, finished) = mpsc::channel();
+    let attempting = Mutex::new(attempting);
+    let finished = Mutex::new(finished);
+    let env = capture_test_env_with_factory(Box::new(move |_| {
+        entered.send(()).unwrap();
+        attempting.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        let early = finished.lock().unwrap().recv_timeout(Duration::from_millis(200));
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+        Box::new(crate::tap::FakeCaptureSource::new(3))
+    }));
+    let state = env.state.clone();
+    let id = "cap-start-finish-race";
+    let finisher = std::thread::spawn(move || {
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        attempt.send(()).unwrap();
+        let claimed = claim_capture(&state, id, None);
+        done.send(()).unwrap();
+        claimed.is_some()
+    });
+    let (_, reply) = send(&env, post_json("/v2/capture/start",
+        serde_json::json!({ "episodeId": id, "audio": true }))).await;
+    assert_eq!(reply["audio"]["state"], "recording");
+    assert!(finisher.join().unwrap());
+    assert!(!capture::CaptureManager::global(&env.state.config.library_dir).is_active(id));
+    assert!(!env.state.audio_engine.status(id).0);
+}
+
+#[tokio::test]
 async fn playback_state_resume_survives_idle_claim_and_stale_start() {
     use std::time::{Duration, Instant};
     let env = capture_test_env_with_factory(Box::new(|_| {
@@ -2954,7 +2989,10 @@ async fn playback_state_resume_survives_idle_claim_and_stale_start() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let (session, _permit) = claim_capture(&env.state, id, None).unwrap();
-    assert_eq!(session.segments[0].bytes, std::fs::metadata(wav).unwrap().len());
+    let data = std::fs::read(wav).unwrap();
+    assert_eq!(session.segments[0].bytes, data.len() as u64);
+    let payload = u32::from_le_bytes(data[40..44].try_into().unwrap());
+    assert_eq!(payload as usize, data.len() - 44, "WAV must be finalized");
 }
 
 #[tokio::test]
