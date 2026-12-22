@@ -7,7 +7,7 @@ import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
-import { resetPlayerSession, clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
+import { playerIdentity, resetPlayerSession, clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
@@ -88,10 +88,10 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     playing !== null &&
     routeEpisode !== null &&
     routeWantsPlayer &&
-    routeEpisode.episode.id === playing.episode.id;
+    playerIdentity(routeEpisode.episode) === playerIdentity(playing.episode);
   const player = playing !== null && (
     <PlayerView
-      key={JSON.stringify([playing.episode.id, playing.revision])}
+      key={playerIdentity(playing.episode) + playing.revision}
       episode={playing.episode}
       minimized={!playerIsFullBleed}
       reviewActive={route.page === "review"}

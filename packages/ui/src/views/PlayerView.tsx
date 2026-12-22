@@ -180,6 +180,11 @@ export default function PlayerView({
     everPlayed: () => !minimized && (audioRef.current?.played.length ?? 0) > 0,
     ended: () => audioRef.current?.ended ?? false,
   });
+  // Sample even when Review lasts less than one tick.
+  useLayoutEffect(() => {
+    engagement.sample();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewActive, minimized]);
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
   // Play-time condensation toggle; read through a ref so the sample loop
@@ -350,7 +355,12 @@ export default function PlayerView({
   }, [sample]);
 
   // Cancel the rAF clock on unmount.
-  useEffect(() => () => stopClock(), [stopClock]);
+  useEffect(() => () => {
+    stopClock();
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.playbackState = "none";
+    }
+  }, [stopClock]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -539,6 +549,7 @@ export default function PlayerView({
     });
     updatePositionState();
     return () => {
+      navigator.mediaSession.metadata = null;
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);

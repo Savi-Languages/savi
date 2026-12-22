@@ -31,10 +31,15 @@ function emit(): void {
   for (const l of listeners) l();
 }
 
+// A local capture can reclaim a synced episode's display path.
+export function playerIdentity(episode: LibraryEpisode): string {
+  return JSON.stringify([episode.source, episode.id, episode.captureId]);
+}
+
 /** Load an episode into the persistent player (replacing whatever was there —
  *  the player remounts on episode id, which is what stops the old audio). */
 export function setNowPlaying(episode: LibraryEpisode, showKey?: string): void {
-  if (current?.episode.id === episode.id) {
+  if (current && playerIdentity(current.episode) === playerIdentity(episode)) {
     // Same episode re-opened: keep the object identity so the mounted player
     // is not needlessly remounted mid-playback.
     if (current.showKey !== showKey) current = { ...current, showKey };

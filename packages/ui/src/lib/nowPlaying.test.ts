@@ -69,3 +69,11 @@ it("reloads only the rebuilt episode in its original session", () => {
   refresh();
   expect(getNowPlaying()?.revision).toBe(0);
 });
+
+it("switches between captures sharing a display path", () => {
+  const a = { ...ep("show/a"), captureId: "first" };
+  const b = { ...a, captureId: "second" };
+  setNowPlaying(a);
+  setNowPlaying(b);
+  expect(getNowPlaying()?.episode).toBe(b);
+});

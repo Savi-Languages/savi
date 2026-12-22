@@ -67,6 +67,8 @@ it("blocks retained media callbacks during Review", () => {
   play();
   expect(audio.play).not.toHaveBeenCalled();
   view.unmount();
+  expect(navigator.mediaSession.metadata).toBeNull();
+  expect(navigator.mediaSession.playbackState).toBe("none");
   Reflect.deleteProperty(navigator, "mediaSession");
   vi.unstubAllGlobals();
 });

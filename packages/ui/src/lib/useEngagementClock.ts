@@ -103,7 +103,18 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
     const sample = (): void => {
       const o = optsRef.current;
       const enabled = typeof o.enabled === "function" ? o.enabled() : o.enabled;
-      if (enabled === false || !o.lang) return;
+      if (!o.lang) return;
+      // Close the previous interval at handoff. Skipping ticks alone
+      // credits short visits to the next surface as listening time.
+      if (enabled === false) {
+        clock.tick(performance.now(), Date.now(), {
+          playing: false,
+          visible: false,
+          focused: false,
+          lastInteractionAt,
+        });
+        return;
+      }
       clock.tick(performance.now(), Date.now(), {
         playing: o.playing?.() ?? false,
         visible: document.visibilityState === "visible",
