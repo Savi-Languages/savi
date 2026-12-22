@@ -530,7 +530,7 @@ export default function PlayerView({
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata(
+    const metadata = new MediaMetadata(
       nowPlayingMeta({
         episodeTitle: episode.title,
         sidecarTitle: sidecar?.title,
@@ -540,6 +540,7 @@ export default function PlayerView({
         backdropUrl: showArt?.backdropUrl,
       }),
     );
+    navigator.mediaSession.metadata = metadata;
     navigator.mediaSession.setActionHandler("play", () => {
       void audioRef.current?.play().catch(() => {});
     });
@@ -561,6 +562,9 @@ export default function PlayerView({
     });
     updatePositionState();
     return () => {
+      if (navigator.mediaSession.metadata === metadata) {
+        navigator.mediaSession.metadata = null;
+      }
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);

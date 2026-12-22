@@ -30,12 +30,15 @@ export interface Art {
  * have artwork from a cheaper source (a YouTube thumbnail needs no lookup).
  */
 export function usePoster(showKey: string, title: string, enabled = true): Art | null {
-  const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
+  const [result, setResult] = useState(() => ({
+    key: showKey,
+    art: memo.get(showKey) ?? null,
+  }));
 
   useEffect(() => {
     if (!enabled || !showKey || !title) return;
     if (memo.has(showKey)) {
-      setArt(memo.get(showKey) ?? null);
+      setResult({ key: showKey, art: memo.get(showKey) ?? null });
       return;
     }
 
@@ -60,7 +63,7 @@ export function usePoster(showKey: string, title: string, enabled = true): Art |
       inFlight.set(showKey, pending);
     }
     void pending.then((resolved) => {
-      if (alive) setArt(resolved);
+      if (alive) setResult({ key: showKey, art: resolved });
     });
 
     return () => {
@@ -68,7 +71,10 @@ export function usePoster(showKey: string, title: string, enabled = true): Art |
     };
   }, [showKey, title, enabled]);
 
-  return art;
+  // A new key can render before its lookup effect runs.
+  return enabled && showKey && title && result.key === showKey
+    ? result.art
+    : null;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */
