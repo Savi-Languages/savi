@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import test from "node:test";
 
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url),
@@ -13,10 +15,8 @@ test("web analytics uses the live channel condition for both variables", () => {
     assert.ok(yaml.includes(key + ": ${{ " + live + " && vars." +
       key + " || '' }}"));
   }
-  const entries = ["apps/web/src/posthog.ts", "apps/web/qa/analytics.tsx"];
-  for (const path of entries) {
-    assert.match(read(path), /capture_exceptions: false/);
-  }
+  assert.match(read("apps/web/src/posthog.ts"), /capture_exceptions: false/);
+  assert.match(read("apps/web/qa/analytics.tsx"), /startWebAnalytics\(/);
 });
 
 test("release notes preserve OS checks and qualify optional assets", () => {
@@ -30,4 +30,37 @@ test("release notes preserve OS checks and qualify optional assets", () => {
   assert.equal(bundle.macOS.signingIdentity, "-");
   assert.equal(bundle.macOS.hardenedRuntime, false);
   assert.deepEqual(bundle.externalBin, ["binaries/ffmpeg", "binaries/ffprobe"]);
+});
+
+test("required installers gate publication, Arm remains optional", () => {
+  const yaml = read(".github/workflows/release-desktop.yml");
+  const gate = yaml.slice(yaml.indexOf('prefix="Savi_'),
+    yaml.indexOf("# No checkout:")).replaceAll("\r", "");
+  assert.match(gate, /^prefix=/);
+  assert.doesNotMatch(gate, /\bgh\b/);
+  const bash = process.platform === "win32"
+    ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" })
+      .trim(), "../../../bin/bash.exe")
+    : "bash";
+  const required = ["aarch64.dmg", "x64-setup.exe", "x64_en-US.msi"];
+  function check(files, arm = "true") {
+    const assets = files.map(f => "Savi_1.2.3_" + f).join("\n");
+    const result = spawnSync(bash, ["-ec", gate], {
+      encoding: "utf8",
+      env: { ...process.env, assets, TAG: "v1.2.3", ARM: arm },
+    });
+    assert.ifError(result.error);
+    return result;
+  }
+  assert.equal(check(required, "false").status, 0);
+  const optional = check(required);
+  assert.equal(optional.status, 0);
+  assert.match(optional.stdout, /::warning/);
+  const full = check([...required, "arm64-setup.exe"]);
+  assert.equal(full.status, 0);
+  assert.doesNotMatch(full.stdout, /::warning/);
+  for (const missing of required) {
+    const files = required.filter(f => f !== missing);
+    assert.equal(check([...files, missing + ".sig"]).status, 1);
+  }
 });

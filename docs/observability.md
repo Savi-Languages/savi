@@ -147,7 +147,10 @@ capture off in code. Two layers of tests cover it:
   both hosts spread it into `posthog.init`.
 - [apps/web/qa/analytics.spec.ts](../apps/web/qa/analytics.spec.ts)
   (Playwright, `pnpm --filter @savi/web test:mobile analytics`) runs the real
-  SDK against the real `PlayerView`. It taps an annotated word and checks
+  SDK against the real `PlayerView`. The protected fixture uses web startup
+  with a synthetic account and local, unbatched, uncompressed transport.
+  It checks disabled startup, explicit events and identity reset. It also
+  taps an annotated word and checks
   mocked analytics URLs and bodies through network idle after the tap.
   Unexpected external requests fail the test. For local isolation,
   the spec answers PostHog itself. A control run without the config must

@@ -355,16 +355,7 @@ jobs:
     needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
-      # An `optional` matrix leg fails quietly by design — the proven platforms
-      # must be able to ship without it. The cost is that the release simply
-      # comes out short, and the first person to notice is whoever scrolls the
-      # assets list. v0.49.0 shipped with no Windows-on-Arm bundle and nothing
-      # said so.
-      #
-      # This does not gate the release (that would defeat `optional`); it names
-      # what is missing, in the run summary, where the answer to "what
-      # happened?" belongs.
-      - name: Say which bundles did not make it
+      - name: Verify required installers and report optional Arm status
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.gate.outputs.tag }}
@@ -373,19 +364,17 @@ jobs:
           assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           echo "Assets in $TAG:"
           echo "$assets" | sed 's/^/  /'
-          missing=""
-          # Substring, not exact: the version is in every filename. The Arm
-          # bundle is only expected when its leg was asked for.
-          expected_all="aarch64.dmg x64-setup.exe"
-          [ "$ARM" = "true" ] && expected_all="$expected_all arm64-setup.exe"
-          for expected in $expected_all; do
-            case "$assets" in
-              *"$expected"*) ;;
-              *) missing="$missing $expected" ;;
-            esac
+          # Match complete filenames for this version, never a signature
+          # file or an installer left over from a different version.
+          prefix="Savi_${TAG#v}_"
+          for suffix in aarch64.dmg x64-setup.exe x64_en-US.msi; do
+            if ! grep -Fxq "$prefix$suffix" <<< "$assets"; then
+              echo "::error::Missing required installer $prefix$suffix"
+              exit 1
+            fi
           done
-          if [ -n "$missing" ]; then
-            echo "::warning title=Incomplete release::$TAG is missing:$missing — the matrix leg that builds it failed. It is marked optional, so the release still went out."
+          if [ "$ARM" = "true" ] && ! grep -Fxq "${prefix}arm64-setup.exe" <<< "$assets"; then
+            echo "::warning::Optional Windows Arm installer is missing."
           fi
           if [ "$ARM" != "true" ]; then
             echo "::notice title=No Windows-on-Arm bundle::$TAG was built without the Arm leg (opt-in via Run workflow → include_arm, SV-51)."

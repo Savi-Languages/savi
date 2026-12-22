@@ -114,6 +114,34 @@ test.describe('analytics never carries study content', () => {
     expect(unexpected).toEqual(['https://example.invalid']);
   });
 
+  test('blank production key disables all analytics', async ({ page }) => {
+    const { sent, unexpected } = await collectPostHog(page);
+    const messages: string[] = [];
+    page.on('console', message => messages.push(message.text()));
+    await page.goto('/qa/analytics.html?privacy=disabled');
+    await page.locator('button.tok', { hasText: '秩序' }).click();
+    await expect(page.getByText('discipline')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(messages.join(' ')).toContain('off (no VITE_POSTHOG_KEY');
+    expect(sent).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+
+  test('identifies, forwards codes and clears the synthetic session', async ({ page }) => {
+    const { sent, unexpected } = await collectPostHog(page);
+    await page.goto('/qa/analytics.html?episode=sample-ep2');
+    const events = () => sent.flatMap(eventsOf);
+    await expect.poll(() => events().map(e => e.event)).toContain('qa_started');
+    expect(events().find(e => e.event === 'qa_started')?.properties)
+      .toMatchObject({ distinct_id: 'qa-account', count: 1 });
+    await page.evaluate(() => { window.dispatchEvent(new Event('qa-sign-out')); });
+    await expect(page.locator('body')).toHaveAttribute('data-identity-reset', 'true');
+    await page.waitForLoadState('networkidle');
+    expect(events().map(e => e.event)).not.toContain('qa_after_sign_out');
+    expect(sent.join(' ')).not.toContain('sample-ep2');
+    expect(unexpected).toEqual([]);
+  });
+
   test('control: without the privacy config, a study-word tap DOES leak its text and attributes', async ({ page }) => {
     // If this ever stops leaking, the protected test below proves nothing:
     // the harness has stopped exercising autocapture.

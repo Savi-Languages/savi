@@ -174,7 +174,8 @@ PRs from each minting a release, and what makes the whole thing idempotent if
 it ever runs twice.
 
 **Both platforms land together.** Each runner uploads into the same *draft*
-release; a final job publishes it once both have finished. Nobody sees a
+release; a final job checks for the versioned macOS DMG and Windows x64
+NSIS and MSI installers before publishing. Nobody sees a
 release with only half its downloads. If one platform fails, the draft stays a
 draft with whatever landed — fix and re-run the workflow (`Actions` →
 `Release desktop app` → `Run workflow`), which is also the escape hatch for a

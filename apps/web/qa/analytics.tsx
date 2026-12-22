@@ -11,28 +11,43 @@ import { createRoot } from 'react-dom/client';
 import posthog from 'posthog-js';
 import '../src/index.css';
 import PlayerView from '../../../packages/ui/src/views/PlayerView';
-import { POSTHOG_PRIVACY_CONFIG } from '../../../packages/ui/src/lib/analyticsPrivacy';
+import { startWebAnalytics } from '../src/posthog';
+import { trackAnalyticsEvent } from '../../../packages/ui/src/lib/analytics';
 import type { LibraryEpisode } from '../../../packages/ui/src/lib/driveLibrary';
 import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
 
 /** Study content the spec asserts never reaches an analytics payload. */
 export const STUDY = { show: 'Antihero', title: 'S01E02 Episode 2', surface: '秩序', reading: 'ちつじょ', line: '弁護士の信用と秩序を' } as const;
 
-const protectedRun = new URLSearchParams(location.search).get('privacy') !== 'off';
-posthog.init('phc_qa_analytics_privacy', {
-  ...(protectedRun ? POSTHOG_PRIVACY_CONFIG : {}),
-  api_host: `${location.origin}/qa-posthog`,
-  // Test-only knobs. They change how events are delivered, never what an event
-  // contains:
-  // - plain, unbatched requests, so the spec can read each event as it is sent;
-  capture_exceptions: false,
+const mode = new URLSearchParams(location.search).get('privacy');
+const host = location.origin + '/qa-posthog';
+const key = 'phc_qa_analytics_privacy';
+const transport = {
   disable_compression: true,
   request_batching: false,
-  // - headless Chromium is a "likely bot", and posthog-js silently drops a
-  //   bot's events. Without this the protected run would pass for the wrong
-  //   reason, because nothing would be sent at all.
   opt_out_useragent_filter: true,
-});
+};
+if (mode === 'off') {
+  // Positive control only. Never use the production key or destination.
+  posthog.init(key, { ...transport, api_host: host, capture_exceptions: false });
+} else {
+  const analytics = startWebAnalytics({
+    PROD: true,
+    VITE_POSTHOG_KEY: mode === 'disabled' ? '  ' : key,
+    VITE_POSTHOG_HOST: host,
+  }, transport);
+  analytics?.identify('qa-account');
+  const unsubscribe = analytics?.subscribe();
+  trackAnalyticsEvent({ event: 'qa_started', properties: { count: 1 } });
+  window.addEventListener('qa-sign-out', () => {
+    unsubscribe?.();
+    analytics?.reset();
+    trackAnalyticsEvent({ event: 'qa_after_sign_out' });
+    document.body.dataset.identityReset = String(
+      !analytics || posthog.get_distinct_id() !== 'qa-account',
+    );
+  });
+}
 const respond = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
 const tokens = ['弁護士', 'の', '信用', 'と', '秩序', 'を'].map((text) => ({
   text,

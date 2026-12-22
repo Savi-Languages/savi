@@ -3,10 +3,11 @@ import {
   AuthGate,
   App as SaviApp,
   createAuthClient,
-  subscribeToAnalyticsEvents,
   type Session,
 } from "@savi/ui";
-import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
+import { startWebAnalytics } from "./posthog";
+
+const analytics = startWebAnalytics(import.meta.env);
 
 // The web app is a CLOUD client, so it must sign in. Supabase config is public
 // (safe in the bundle, like a Firebase web config) — locally from apps/.env
@@ -55,23 +56,17 @@ function IdentifiedApp({ session, signOut }: { session: Session; signOut(): void
   // what you watch stays yours. Add it back as one argument if you ever want
   // PostHog to be a support tool, but make that the decision it is.
   useEffect(() => {
-    if (!analyticsOn) return;
+    if (!analytics) return;
     if (previousUserId.current === userId) return;
-    if (previousUserId.current) posthog.reset();
-    posthog.identify(userId);
-    markInternalPreRelease();
+    if (previousUserId.current) analytics.reset();
+    analytics.identify(userId);
     previousUserId.current = userId;
   }, [userId]);
 
-  useEffect(() => {
-    if (!analyticsOn) return;
-    return subscribeToAnalyticsEvents(({ event, properties }) =>
-      posthog.capture(event, properties),
-    );
-  }, []);
+  useEffect(() => analytics?.subscribe(), []);
 
   const handleSignOut = () => {
-    if (analyticsOn) posthog.reset();
+    analytics?.reset();
     signOut();
   };
 
