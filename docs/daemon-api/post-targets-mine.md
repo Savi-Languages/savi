@@ -13,6 +13,9 @@ If either decision field is missing or null, a new mine returns 409.
 An existing mine returns its committed result without exporting. If export
 was requested and no note is recorded, ankiPending stays true until the
 client retries with a complete decision. Upgrade clients before rollout.
+A complete negative decision or disabled export opt-in stops the current
+export retry (ankiPending=false). It leaves the artifact and any recorded
+note intact. A later export requires a new fully affirmative request.
 
 The daemon requires both an exact existing heard encounter and the analyzer's surface/lemma pair in the line. For a new mine, `eligible:false` returns `{ok:true, skipped:"known-or-suppressed"}` without creating an action. A retry of an already-created mine may finish a pending Anki export even if the current request carries the same cached eligibility decision. Extension callers additionally require 90% actual forward, audible primary-track playback; seeks, pauses and translation tracks do not count.
 

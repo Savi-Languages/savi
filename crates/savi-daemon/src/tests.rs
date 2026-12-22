@@ -4233,10 +4233,16 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
     let mut queued = body.clone();
     queued["exportToAnki"] = true.into();
     for field in ["autoMineToAnki", "eligible"] {
+        let mut missing = body.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        let mut null = body.clone();
+        null[field] = serde_json::Value::Null;
+        for incomplete in [missing, null] {
+            let (status, _) = send(&env,
+                post_json("/v2/targets/mine", incomplete)).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+        }
         queued.as_object_mut().unwrap().remove(field);
-        let (status, _) = send(&env,
-            post_json("/v2/targets/mine", queued.clone())).await;
-        assert_eq!(status, StatusCode::CONFLICT);
     }
     assert!(env.state.store.lock().unwrap()
         .pending_actions(100).unwrap().is_empty());
@@ -4272,6 +4278,20 @@ async fn target_mining_uses_client_eligibility_and_reconciles_lost_anki_reply() 
     assert_eq!(result["skipped"], "known-or-suppressed");
     assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
     body["eligible"] = serde_json::json!(true);
+    // Commit the artifact, but fail the first lookup before any note write.
+    let (offline, failed) = crate::test_http::json_exchanges(1, |_| {
+        Some(serde_json::json!({"result":null,"error":"offline"}).to_string())
+    });
+    Arc::get_mut(&mut env.state).unwrap().config.anki_url = offline;
+    let route = "/v2/targets/mine";
+    let (_, first) = send(&env, post_json(route, body.clone())).await;
+    failed.join().unwrap();
+    assert_eq!(first["ankiPending"], true);
+    let mut negative = body.clone();
+    negative["eligible"] = false.into();
+    let (_, stopped) = send(&env, post_json(route, negative)).await;
+    assert_eq!(stopped["created"], false);
+    assert_eq!(stopped["ankiPending"], false);
     let mut added = false;
     let (anki, server) = crate::test_http::json_exchanges(6, move |request| {
         let json: serde_json::Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
@@ -4292,7 +4312,19 @@ async fn target_mining_uses_client_eligibility_and_reconciles_lost_anki_reply() 
     });
     Arc::get_mut(&mut env.state).unwrap().config.anki_url=anki;
     // Concurrent replays exercise both the durable artifact and export serialization.
-    let (a,b)=tokio::join!(send(&env, post_json("/v2/targets/mine", body.clone())), send(&env, post_json("/v2/targets/mine", body)));
+    let mut queued = body.clone();
+    queued.as_object_mut().unwrap().remove("eligible");
+    let (a, b, (status, replay)) = tokio::join!(
+        send(&env, post_json(route, body.clone())),
+        send(&env, post_json(route, body)),
+        send(&env, post_json(route, queued.clone())),
+    );
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay["created"], false);
+    assert!(replay["noteId"] == 42 || replay["ankiPending"] == true);
+    let (_, completed) = send(&env, post_json(route, queued)).await;
+    assert_eq!(completed["noteId"], 42);
+    assert_eq!(completed["ankiPending"], false);
     for (status,result) in [a,b] {
         assert_eq!(status,StatusCode::OK,"{result}");
         assert_eq!(result["noteId"],42); assert_eq!(result["ankiPending"],false);

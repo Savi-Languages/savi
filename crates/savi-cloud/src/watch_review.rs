@@ -103,6 +103,30 @@ pub async fn save(
         .await
         .map_err(|_| ApiError::internal("Review assessment worker failed"))?
 }
+// Immutable legacy bookmarks keep their ID. Direct learning and picker
+// saves must choose the same fallback, including refresh retries.
+fn review_ids(
+    items: &[WatchItem],
+    lang: &str,
+    episode: &str,
+    at: i64,
+    focus: &str,
+    kind: &str,
+) -> (String, String) {
+    let key = serde_json::to_vec(&(lang, episode, at, focus)).unwrap();
+    let legacy = format!("{:x}", Sha256::digest(key));
+    let bookmark = items.iter().any(|v| v.id == legacy && v.kind == "bookmark");
+    if (kind == "bookmark") == bookmark {
+        return (legacy.clone(), legacy);
+    }
+    let namespace = match kind {
+        "bookmark" | "hover" => kind,
+        _ => "learn",
+    };
+    let key = serde_json::to_vec(&(lang, episode, at, namespace, focus)).unwrap();
+    (format!("{:x}", Sha256::digest(key)), legacy)
+}
+
 async fn save_inner(
     s: Arc<AppState>,
     user: String,
@@ -152,22 +176,10 @@ async fn save_inner(
     // Keep legacy learning and hover/cache identities. Bookmarks use a
     // separate namespace unless an old bookmark already owns its legacy ID.
     let focus = if b.kind == "hover" { "" } else { b.focus.trim() };
-    let legacy_key = serde_json::to_vec(&(
-        b.lang.as_str(), b.episode_id.as_str(), b.line_start_ms, focus,
-    )).unwrap();
-    let legacy_id = format!("{:x}", Sha256::digest(legacy_key));
-    let existing_items = if matches!(b.kind.as_str(), "hover" | "bookmark") {
-        s.store.watch_review_list(&user).await?
-    } else { Vec::new() };
-    let legacy_bookmark = existing_items.iter().any(|v| v.id == legacy_id && v.kind == "bookmark");
-    let separate = (b.kind == "bookmark" && !legacy_bookmark)
-        || (b.kind == "hover" && legacy_bookmark);
-    let id = if separate {
-        let key = serde_json::to_vec(&(
-            b.lang.as_str(), b.episode_id.as_str(), b.line_start_ms, b.kind.as_str(), focus,
-        )).unwrap();
-        format!("{:x}", Sha256::digest(key))
-    } else { legacy_id.clone() };
+    let existing_items = s.store.watch_review_list(&user).await?;
+    let (id, legacy_id) = review_ids(
+        &existing_items, &b.lang, &b.episode_id, b.line_start_ms, focus, &b.kind,
+    );
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -604,7 +616,8 @@ pub struct TargetSelection { targets: Vec<SelectedTarget> }
 #[derive(Deserialize)]
 struct SelectedTarget { quote: String, focus: String }
 pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>, Json(body): Json<TargetSelection>) -> ApiResult<Json<serde_json::Value>> {
-    let parent=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
+    let existing = s.store.watch_review_list(&user).await?;
+    let parent = existing.iter().find(|i| i.id == id).cloned()
         .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
     if body.targets.is_empty() || body.targets.len()>8 || body.targets.iter().any(|t|t.quote.trim().is_empty() || t.focus.trim().is_empty() || t.focus.len()>512 || !parent.line_text.contains(t.quote.trim())) {
         return Err(ApiError::bad_request("Select up to eight words or phrases from this subtitle"));
@@ -612,10 +625,12 @@ pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUse
     let mut items=Vec::new();
     for target in body.targets {
         let focus=target.focus.trim();
-        if focus==parent.focus.trim() { items.push(parent.clone()); continue; }
-        let key=serde_json::to_vec(&(&parent.lang,&parent.episode_id,parent.line_start_ms,focus)).unwrap();
+        if parent.kind != "bookmark" && focus==parent.focus.trim() { items.push(parent.clone()); continue; }
+
         let mut child=parent.clone();
-        child.id=format!("{:x}",Sha256::digest(key));child.focus=focus.into();
+        child.id = review_ids(&existing, &parent.lang, &parent.episode_id,
+            parent.line_start_ms, focus, "learn").0;
+        child.focus = focus.into();
         child.meaning=String::new();child.reason="You selected this as another unfamiliar word or expression in the sentence.".into();
         child.kind="learn".into();child.state="scheduled".into();child.feedback=None;child.schedule=None;
         child.dismissed=false;child.learning_kind=vocabulary();child.created_at_ms=savi_core::event::now_ms();

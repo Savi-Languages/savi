@@ -1210,3 +1210,42 @@ async fn hover_pending_decisions_keep_the_legacy_key_and_retry_deadline() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["decision"], "skipped");
 }
+
+#[tokio::test]
+async fn focused_legacy_bookmark_never_absorbs_learning_or_picker_retries() {
+    use savi_cloud::store::Store;
+    use sha2::{Digest, Sha256};
+    let store = Arc::new(InMemoryStore::default());
+    let a = app_with_store(None, store.clone());
+    let path = "/v2/watch-review";
+    let mut bookmark = item();
+    bookmark["kind"] = "bookmark".into();
+    let (_, value) = req(&app(), "Bearer dev:a", "POST", path, bookmark.clone()).await;
+    let mut old: savi_cloud::watch_review::WatchItem = serde_json::from_value(value).unwrap();
+    let key = serde_json::to_vec(&("ja", "netflix:1", 2000, "手間取る")).unwrap();
+    old.id = format!("{:x}", Sha256::digest(key));
+    old.dismissed = true;
+    store.watch_review_save("a", old.clone()).await.unwrap();
+    let picker = format!("{path}/{}/targets", old.id);
+    let (_, direct) = req(&a, "Bearer dev:a", "POST", path, item()).await;
+    assert_eq!(direct["state"], "scheduled");
+    assert_ne!(direct["id"], old.id);
+    for _ in 0..2 {
+        let body = serde_json::json!({
+            "targets":[{"quote":"手間取った","focus":" 手間取る "}]
+        });
+        let (status, selection) = req(&a, "Bearer dev:a", "POST", &picker, body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(selection["items"][0]["id"], direct["id"]);
+        let mut refresh = item();
+        refresh["kind"] = "refresh".into();
+        let (_, saved) = req(&a, "Bearer dev:a", "POST", path, refresh).await;
+        assert_eq!(saved["id"], direct["id"]);
+        assert_eq!(saved["dueAtMs"], direct["dueAtMs"]);
+        assert_eq!(saved["dismissed"], false);
+    }
+    let (_, saved) = req(&a, "Bearer dev:a", "POST", path, bookmark).await;
+    assert_eq!(saved["id"], old.id);
+    assert_eq!(saved["dismissed"], true);
+    assert_eq!(store.watch_review_list("a").await.unwrap().len(), 2);
+}

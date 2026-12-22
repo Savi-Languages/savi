@@ -14,3 +14,7 @@ With the account preference `saviRecordedHistoryComplete=true`, the selector rec
 Bookmarks and hover candidates remain distinct in either save order. Retries preserve existing legacy bookmark IDs and learning-card IDs, including their review schedules and dismissals. Direct learning saves and selected sentence targets share the same learning-card identity. No database migration is required.
 
 Existing non-bookmark learning evidence still suppresses repeated hover assessment on the same line. Legacy hover decision keys are retained, including pending retry deadlines and skipped-decision caching.
+
+When a legacy bookmark owns a focused learning ID, direct saves, refreshes
+and selected targets share a separate learning ID. The bookmark keeps its
+original dismissal and history.

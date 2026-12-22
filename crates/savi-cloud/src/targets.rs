@@ -417,8 +417,7 @@ pub async fn check_targets(
 ) -> ApiResult<Json<serde_json::Value>> {
     validate(body.tmdb, 1, 1, &body.lang)?;
     // Match daemon normalize_lang before both knowledge and feedback reads.
-    body.lang = body.lang.split(['-', '_']).next().unwrap_or_default()
-        .trim().to_lowercase();
+    body.lang = crate::routes::base_lang(&body.lang);
     if body.lang.is_empty() {
         return Err(ApiError::bad_request("missing target language"));
     }

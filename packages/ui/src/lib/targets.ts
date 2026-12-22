@@ -46,7 +46,7 @@ export function targetAction(
   return {
     id: crypto.randomUUID(),
     kind,
-    lang,
+    lang: lang.split(/[-_]/, 1)[0]!.trim().toLowerCase(),
     lemma,
     pos: null,
     intervalDays: null,

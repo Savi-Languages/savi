@@ -901,9 +901,11 @@ impl Store for InMemoryStore {
     }
     async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
         let prefix = format!("episode:{tmdb}:S");
+        let base = crate::routes::base_lang(lang);
         let mut actions: Vec<_> = self.inner.lock().unwrap().actions.iter()
-            .filter(|(u, _, a)| u == user && a.lang == lang && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
-                && a.kind == ActionKind::TargetDismissedNotThis)
+            .filter(|(u, _, a)| u == user && a.kind == ActionKind::TargetDismissedNotThis
+                && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
+                && crate::routes::base_lang(&a.lang) == base)
             .map(|(_, _, a)| a.clone()).collect();
         actions.sort_by(|a,b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
         Ok(actions)
@@ -2154,10 +2156,14 @@ mod pg {
             Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
         }
         async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
-            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
-                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
+            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND source LIKE $2 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
+                .bind(user).bind(format!("episode:{tmdb}:S%"))
                 .persistent(false).fetch_all(&self.pool).await?;
-            Ok(rows.iter().map(row_to_action).collect())
+            // Include old and offline actions carrying regional track tags.
+            let base = crate::routes::base_lang(lang);
+            Ok(rows.iter().map(row_to_action)
+                .filter(|a| crate::routes::base_lang(&a.lang) == base)
+                .collect())
         }
         async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
