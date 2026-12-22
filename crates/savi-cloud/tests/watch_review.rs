@@ -1086,3 +1086,59 @@ async fn untimed_hover_only_reuses_the_submitted_focus() {
     let (_, list) = req(&a, auth, "GET", api, serde_json::Value::Null).await;
     assert_eq!(list["aiDecisions"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn untimed_hover_retries_follow_the_selected_target() {
+    let completion = r#"{
+        "decision":"save","category":"refresh","focus":"鳥","quote":"鳥",
+        "meaning":"Bird","reason":"Recall the animal in the song",
+        "novelty":"Practice recognizing the subject before the verb",
+        "confidence":0.95,"targetLemmas":[]
+    }"#;
+    let fake = Arc::new(
+        savi_cloud::ai::FakeLlm::default()
+            .with_chat("watch-review-openrouter", Ok(completion)),
+    );
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new(
+            "openrouter",
+            false,
+            "openrouter/free",
+        )],
+        vec![],
+        fake.clone(),
+    )));
+    let auth = "Bearer dev:a";
+    let api = "/v2/watch-review";
+    let enabled = serde_json::json!({"value":true,"updatedAtMs":1});
+    req(&a, auth, "PUT", "/v2/settings/saviSavePausedHovers", enabled).await;
+    let mut hover = song_line();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1500.into();
+    let (status, pick) = req(&a, auth, "POST", api, hover.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{pick}");
+    assert_eq!(pick["focus"], "鳥");
+
+    let (_, star) = req(&a, auth, "POST", api, song_line()).await;
+    assert_eq!(star["focus"], "星");
+    assert_ne!(star["id"], pick["id"]);
+    let mut bird = song_line();
+    bird["focus"] = "鳥".into();
+    let (_, direct) = req(&a, auth, "POST", api, bird).await;
+    assert_eq!(direct["id"], pick["id"]);
+
+    let path = format!("{api}/{}/targets", star["id"].as_str().unwrap());
+    let blue = serde_json::json!({"targets":[{"quote":"青い","focus":"青い"}]});
+    let (_, sibling) = req(&a, auth, "POST", &path, blue).await;
+    let id = sibling["items"][0]["id"].as_str().unwrap();
+    let nested = format!("{api}/{id}/targets");
+    let target = serde_json::json!({"targets":[{"quote":"鳥","focus":"鳥"}]});
+    let (_, r) = req(&a, auth, "POST", &nested, target).await;
+    assert_eq!(r["items"][0]["id"], pick["id"]);
+    let (_, retry) = req(&a, auth, "POST", api, hover).await;
+    assert_eq!(retry["id"], pick["id"]);
+    assert_eq!(retry["dueAtMs"], pick["dueAtMs"]);
+    assert_eq!(fake.chat_calls().len(), 1);
+    let (_, list) = req(&a, auth, "GET", api, serde_json::Value::Null).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+}

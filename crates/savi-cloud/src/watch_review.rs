@@ -83,6 +83,19 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) context: Vec<String>,
 }
+impl SaveItem {
+    fn target_id(&self, focus: &str) -> String {
+        review_id(
+            &self.lang,
+            &self.episode_id,
+            self.line_start_ms,
+            &self.text_timing,
+            &self.line_text,
+            focus,
+        )
+    }
+}
+
 pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -159,14 +172,7 @@ async fn save_inner(
     } else {
         b.focus.trim()
     };
-    let id = review_id(
-        &b.lang,
-        &b.episode_id,
-        b.line_start_ms,
-        &b.text_timing,
-        &b.line_text,
-        focus,
-    );
+    let id = b.target_id(focus);
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -175,6 +181,23 @@ async fn save_inner(
             .target_locks
             .builder_lock(&format!("watch-interest:{user}:{id}"));
         _guard = lock.lock_owned().await;
+        // The lock and audit follow the submitted interest. A successful
+        // retry must return the selected card even if the submitted focus
+        // has since acquired its own schedule.
+        let audit_key = format!("decision:{id}");
+        let old = s
+            .store
+            .watch_context_get(&user, &audit_key)
+            .await?
+            .and_then(|raw| {
+                serde_json::from_str::<crate::watch_selection::Assessment>(&raw)
+                    .ok()
+            });
+        let selected = old
+            .as_ref()
+            .filter(|a| a.status == "saved" && b.text_timing == "untimed")
+            .and_then(|a| a.pick.as_ref())
+            .map(|p| b.target_id(&p.focus));
         if let Some(existing) = s
             .store
             .watch_review_list(&user)
@@ -183,7 +206,7 @@ async fn save_inner(
             .find(|v| {
                 // The selector can replace the original submitted focus.
                 if b.text_timing == "untimed" {
-                    return v.id == id;
+                    return &v.id == selected.as_ref().unwrap_or(&id);
                 }
                 v.lang == b.lang
                     && v.episode_id == b.episode_id
@@ -196,43 +219,49 @@ async fn save_inner(
             }
             return Ok(Json(serde_json::to_value(existing).unwrap()));
         }
-        let audit_key = format!("decision:{id}");
-        if let Some(raw) = s.store.watch_context_get(&user, &audit_key).await? {
-            if let Ok(old) = serde_json::from_str::<crate::watch_selection::Assessment>(&raw) {
-                let projections = crate::routes::projections(&s, &user, &b.lang).await?;
-                let snapshot_raw = s
-                    .store
-                    .watch_context_get(&user, &format!("anki:{}", b.lang))
-                    .await?;
-                let snapshot = snapshot_raw.as_ref().and_then(|value| {
-                    serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(value).ok()
-                });
-                let snapshot_valid = snapshot_raw.is_none() || snapshot.is_some();
-                let baseline = crate::watch_selection::knowledge_baseline(&s, &user).await?;
-                let saved = s.store.watch_review_list(&user).await?;
-                let version = crate::watch_selection::evidence_version(
-                    projections.folded_through_seq,
-                    projections.folded_rows,
-                    snapshot.as_ref(),
-                    baseline,
-                    &b.lang,
-                    &saved,
-                );
-                let evidence_unchanged = snapshot_valid && version == old.evidence_version;
-                if evidence_unchanged
-                    && old.status == "skipped"
-                    && now - old.checked_at_ms < 86400000
-                {
-                    return Ok(Json(
-                        serde_json::json!({"decision":"skipped","reason":old.reason}),
-                    ));
-                }
-                if evidence_unchanged && old.status == "pending" && old.retry_at_ms > now {
-                    return Err(ApiError::new(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "AI assessment pending; retry later",
-                    ));
-                }
+        if let Some(old) = old {
+            let projections =
+                crate::routes::projections(&s, &user, &b.lang).await?;
+            let snapshot_raw = s
+                .store
+                .watch_context_get(&user, &format!("anki:{}", b.lang))
+                .await?;
+            let snapshot = snapshot_raw.as_ref().and_then(|value| {
+                use crate::watch_selection::KnowledgeSnapshot;
+                serde_json::from_str::<KnowledgeSnapshot>(value).ok()
+            });
+            let snapshot_valid = snapshot_raw.is_none() || snapshot.is_some();
+            let baseline =
+                crate::watch_selection::knowledge_baseline(&s, &user).await?;
+            let saved = s.store.watch_review_list(&user).await?;
+            let version = crate::watch_selection::evidence_version(
+                projections.folded_through_seq,
+                projections.folded_rows,
+                snapshot.as_ref(),
+                baseline,
+                &b.lang,
+                &saved,
+            );
+            let evidence_unchanged =
+                snapshot_valid && version == old.evidence_version;
+            if evidence_unchanged
+                && old.status == "skipped"
+                && now - old.checked_at_ms < 86400000
+            {
+                return Ok(Json(
+                    serde_json::json!({
+                        "decision":"skipped","reason":old.reason
+                    }),
+                ));
+            }
+            if evidence_unchanged
+                && old.status == "pending"
+                && old.retry_at_ms > now
+            {
+                return Err(ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "AI assessment pending; retry later",
+                ));
             }
         }
         let checked = crate::watch_selection::assess(&s, &user, &id, &b).await?;
@@ -279,7 +308,11 @@ async fn save_inner(
         "scheduled"
     };
     let item = WatchItem {
-        id,
+        id: if assessment.is_some() && b.text_timing == "untimed" {
+            b.target_id(&b.focus)
+        } else {
+            id
+        },
         lang: b.lang,
         episode_id: b.episode_id,
         show: b.show,
