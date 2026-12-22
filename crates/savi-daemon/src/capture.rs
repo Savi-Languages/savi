@@ -962,6 +962,21 @@ impl CaptureManager {
         self.sessions.lock().unwrap().contains_key(capture_id)
     }
 
+    /// Keep session registration and FINISH claims out of a short mutation.
+    pub(crate) fn while_inactive<T>(
+        &self,
+        capture_id: &str,
+        operation: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let sessions = self.sessions.lock().unwrap();
+        if sessions.contains_key(capture_id) {
+            return None;
+        }
+        let result = operation();
+        drop(sessions);
+        Some(result)
+    }
+
     /// Every open session, as `(capture_id, episode_id)`.
     ///
     /// The daemon can END a capture on its own — the orphan sweeper reaps

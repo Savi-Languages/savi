@@ -650,6 +650,7 @@ export interface SyncManifest {
   /** Newest take's wall-clock time — the quiescence signal. */
   lastTakeAtMs: number | null;
   subtitlesFormat: string | null;
+  restoreRevision?: string;
   files: SyncFileEntry[];
 }
 

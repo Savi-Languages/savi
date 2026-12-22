@@ -376,7 +376,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
         setRestoreProgress({ done: 0, total: eps.length });
         for (let i = 0; i < eps.length; i += 1) {
           check();
-          await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
+          await restoreEpisodeFromDrive(drive, daemonApi, eps[i], check);
           if (!mounted.current) return;
           check();
           setRestoreProgress({ done: i + 1, total: eps.length });

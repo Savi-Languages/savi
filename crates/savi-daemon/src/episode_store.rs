@@ -613,6 +613,22 @@ impl EpisodeStore {
             .join(format!("subtitles.{}", self.record.subtitles_format))
     }
 
+    pub(crate) fn has_alternate_subtitles(&self) -> Result<bool, CaptureError> {
+        let current = self.subtitles_path();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("subtitles.")
+                && entry.path() != current
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Read one take's metadata. Errors if the take id is unknown.
     pub fn take(&self, take_id: &str) -> Result<TakeRecord, CaptureError> {
         let raw = std::fs::read_to_string(self.take_record_path(take_id))
@@ -1040,12 +1056,35 @@ pub fn delete_episode_artifacts(
     delete_episode_artifacts_unlocked(library_dir, library_id)
 }
 
+const RESTORED_SUBTITLES_SUFFIX: &str = "subtitles.txt";
+const RESTORE_REVISION_SUFFIX: &str = "restore-revision";
+
+pub(crate) fn restored_subtitles_path(
+    library_dir: &Path,
+    library_id: &str,
+) -> PathBuf {
+    library_dir.join(format!("{library_id}.{RESTORED_SUBTITLES_SUFFIX}"))
+}
+
+pub(crate) fn restore_revision_path(
+    library_dir: &Path,
+    library_id: &str,
+) -> PathBuf {
+    library_dir.join(format!("{library_id}.{RESTORE_REVISION_SUFFIX}"))
+}
+
 pub(crate) fn delete_episode_artifacts_unlocked(
     library_dir: &Path,
     library_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let mut deleted = Vec::new();
-    for suffix in ["m4a", "sidecar.json", "recap.m4a"] {
+    for suffix in [
+        "m4a",
+        "sidecar.json",
+        "recap.m4a",
+        RESTORED_SUBTITLES_SUFFIX,
+        RESTORE_REVISION_SUFFIX,
+    ] {
         let rel = format!("{library_id}.{suffix}");
         match std::fs::remove_file(library_dir.join(&rel)) {
             Ok(()) => deleted.push(rel),

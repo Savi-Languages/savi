@@ -171,6 +171,22 @@ function storedBool(key: string, fallback: boolean): boolean {
   }
 }
 
+// Drive's stamp can still describe a much shorter capture. The last cue
+// gives a duration floor for the sidecar the player has already loaded.
+function sidecarDurationFloor(lines: Sidecar["lines"]): number {
+  const lastEndMs = lines.at(-1)?.endMs ?? 0;
+  if (!Number.isSafeInteger(lastEndMs) || lastEndMs <= 0) return 0;
+  return lines.every(
+    (line) =>
+      line &&
+      Number.isSafeInteger(line.endMs) &&
+      line.endMs >= 0 &&
+      line.endMs <= lastEndMs,
+  )
+    ? lastEndMs
+    : 0;
+}
+
 interface Props {
   episode: LibraryEpisode;
   showKey?: string;
@@ -252,6 +268,11 @@ export default function PlayerView({
   } | null>(null);
   const sidecar =
     loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
+  const driveHint = useRef<{
+    key: string;
+    floorMs: number;
+    settled: boolean;
+  } | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
   // <audio> element can clear ITS failure without hiding a sidecar failure.
@@ -286,10 +307,14 @@ export default function PlayerView({
     episode.durationMs,
     transcriptDurationMs,
   );
-  const displayedDurationMs = playbackDisplayDurationMs(
+  const unboundedDurationMs = playbackDisplayDurationMs(
     knownDurationMs,
     currentMs,
   );
+  const [indexedDriveRange, setIndexedDriveRange] = useState<{
+    key: string;
+    durationMs: number;
+  } | null>(null);
   const showLabel = showOf(episode);
   const posterKey =
     episode.showId?.trim() || showKey || showKeyOf(episode) || showLabel || "";
@@ -499,13 +524,19 @@ export default function PlayerView({
   // wall-clock of the last throttled currentMs update
   const sampleAtRef = useRef(0);
   const persistBeforeClose = useRef<() => void>(() => {});
-  // a seek requested before metadata loaded
-  const pendingSeekRef = useRef<number | null>(null);
+  // A seek held until the selected media can reach it.
+  const pendingSeekRef = useRef<{ key: string; ms: number } | null>(null);
+  const holdSeek = useCallback(
+    (ms: number) => {
+      pendingSeekRef.current = { key: sidecarKey, ms };
+    },
+    [sidecarKey],
+  );
   // Whether `pendingSeekRef` holds an AUTOMATIC restore — the open's resume
   // point, or a followed cloud position — rather than the listener's own
   // seek or a recovery's spot. A newer cloud answer may replace an automatic
   // hold; it must never replace what the listener chose.
-  const heldRestoreRef = useRef(false);
+  const heldRestoreRef = useRef<"audio-length" | "drive-hint" | null>(null);
   // Whether the user wants sound: set by play, cleared by a real pause. An
   // erroring element fires no pause, so this survives into the recovery.
   const wantPlayRef = useRef(false);
@@ -557,6 +588,19 @@ export default function PlayerView({
   // The streaming player feeding the element, when there is one. It sets the
   // element's src itself (a MediaSource URL), so `audioSrc` stays null.
   const streamRef = useRef<StreamingAudio | null>(null);
+  const getDeclaredDriveDuration = useCallback(
+    () =>
+      episode.source === "drive" ? streamRef.current?.declaredDurationMs : null,
+    [episode.source],
+  );
+  const pendingSeekMs = useCallback(() => {
+    const seek = pendingSeekRef.current;
+    if (seek?.key !== sidecarKey) return null;
+    const limit = heldRestoreRef.current === null
+      ? getDeclaredDriveDuration()
+      : null;
+    return Math.min(seek.ms, limit ?? seek.ms);
+  }, [getDeclaredDriveDuration, sidecarKey]);
   // null outside a source swap. While waiting for metadata, retain the
   // latest intent instead of calling play() on a detached stream.
   const playAfterFallbackRef = useRef<boolean | null>(null);
@@ -602,9 +646,10 @@ export default function PlayerView({
       : null;
     stream.destroy();
     streamRef.current = null;
+    setIndexedDriveRange(null);
     if (at !== null && restoredRef.current) {
-      pendingSeekRef.current = at;
-      heldRestoreRef.current = false;
+      holdSeek(at);
+      heldRestoreRef.current = null;
       showSeekTarget(at);
     }
     playAfterFallbackRef.current = wantPlayRef.current;
@@ -660,12 +705,24 @@ export default function PlayerView({
     let revoke: (() => void) | undefined;
     let cancelled = false;
     const audio = audioRef.current;
+    setIndexedDriveRange(null);
+    if (pendingSeekRef.current && pendingSeekRef.current.key !== sidecarKey) {
+      pendingSeekRef.current = null;
+      heldRestoreRef.current = null;
+      seekShowRef.current = null;
+      setCurrentMs(0);
+    }
     void (async () => {
       // A native foreground service owns its own media pipeline: no MSE there.
       if (audio && !hasNativePlayback() && StreamingAudio.supported()) {
         const episode = latestEpisodeRef.current;
         const stream = new StreamingAudio(audio, episodeRangeFetcher(episode), {
-          knownDurationMs: episode.durationMs > 0 ? episode.durationMs : 0,
+          knownDurationMs: Math.max(
+            episode.durationMs > 0 ? episode.durationMs : 0,
+            driveHint.current?.key === sidecarKey
+              ? driveHint.current.floorMs
+              : 0,
+          ),
           onFatal: () => {
             if (!cancelled && streamRef.current === stream) fallBackToSrc();
           },
@@ -678,7 +735,17 @@ export default function PlayerView({
           ok = false; // the head/index fetch failed: let <audio src> try
         }
         if (cancelled) return;
-        if (ok) return;
+        if (ok) {
+          const declared = stream.declaredDurationMs;
+          if (
+            episode.source === "drive" &&
+            streamRef.current === stream &&
+            declared !== null
+          ) {
+            setIndexedDriveRange({ key: audioKey, durationMs: declared });
+          }
+          return;
+        }
         stream.destroy();
         if (streamRef.current === stream) streamRef.current = null;
       }
@@ -718,8 +785,15 @@ export default function PlayerView({
   useEffect(() => {
     let cancelled = false;
     setError(null);
+    const settleDriveHint = (hint: NonNullable<typeof driveHint.current>) => {
+      hint.settled = true;
+      const audio = audioRef.current;
+      if (!cancelled && audio && streamRef.current?.usesDurationHint()) {
+        applyHeldSeek(audio);
+      }
+    };
     resolveSidecar(episode)
-      .then((s) => {
+      .then(async (s) => {
         if (cancelled) return;
         linesRef.current = s.lines;
         void prepareEpisodeVocabulary(episode, s).catch(() => {
@@ -755,12 +829,24 @@ export default function PlayerView({
           void enqueued.then(drainSoon);
         });
         setSidecar({ key: sidecarKey, value: s });
+        if (episode.source === "drive") {
+          const floorMs = sidecarDurationFloor(s.lines);
+          const hint = { key: sidecarKey, floorMs, settled: false };
+          driveHint.current = hint;
+          await streamRef.current?.extendDurationHint(floorMs);
+          settleDriveHint(hint);
+        }
       })
       .catch((e: unknown) => {
-        if (!cancelled)
-          setError(
-            toSaviError(e, { component: "ui.playerView", code: "save_failed" }),
-          );
+        if (cancelled) return;
+        if (episode.source === "drive") {
+          const hint = { key: sidecarKey, floorMs: 0, settled: false };
+          driveHint.current = hint;
+          settleDriveHint(hint);
+        }
+        setError(
+          toSaviError(e, { component: "ui.playerView", code: "save_failed" }),
+        );
       });
     return () => {
       cancelled = true;
@@ -860,16 +946,18 @@ export default function PlayerView({
   const positionIsListeners = (audio: HTMLAudioElement): boolean =>
     restoredRef.current &&
     audio.readyState >= 1 /* HAVE_METADATA */ &&
-    pendingSeekRef.current === null &&
+    pendingSeekMs() === null &&
     !audio.error;
 
   // Where playback logically is, for the follow decisions: a held automatic
   // restore is where the open put the listener, even while the element —
   // which may know only the first fragments yet — still reads 0.
-  const logicalMs = (audio: HTMLAudioElement): number =>
-    heldRestoreRef.current && pendingSeekRef.current !== null
-      ? pendingSeekRef.current
+  const logicalMs = (audio: HTMLAudioElement): number => {
+    const pending = pendingSeekMs();
+    return heldRestoreRef.current && pending !== null
+      ? pending
       : audio.currentTime * 1000;
+  };
 
   // The episode's length as the library knows it. A fragmented MP4 without an
   // up-front index (everything before 0.76.6, until migrated) reveals its
@@ -877,12 +965,42 @@ export default function PlayerView({
   // the element clamps every seek to that. The library's figure is what the
   // seek bar and the resume rules go by; a position past what the element
   // knows yet is HELD (`pendingSeekRef`) and applied when it gets there.
+  const indexedDriveDurationMs =
+    indexedDriveRange?.key === audioKey
+      ? indexedDriveRange.durationMs
+      : null;
+  const displayedDurationMs = indexedDriveDurationMs ?? unboundedDurationMs;
+  const boundDriveScrub = (ms: number) =>
+    Math.min(ms, indexedDriveDurationMs ?? ms);
   const elementDurationMs = (audio: HTMLAudioElement): number =>
     Number.isFinite(audio.duration) && audio.duration > 0
       ? audio.duration * 1000
       : 0;
   const lengthMs = (audio: HTMLAudioElement): number =>
-    Math.max(elementDurationMs(audio), knownDurationMs);
+    Math.max(
+      elementDurationMs(audio),
+      knownDurationMs,
+      driveHint.current?.key === sidecarKey ? driveHint.current.floorMs : 0,
+    );
+  const resumeLengthMs = (audio: HTMLAudioElement): number =>
+    getDeclaredDriveDuration() ?? lengthMs(audio);
+  const awaitingDriveHint = () =>
+    episode.source === "drive" &&
+    streamRef.current?.usesDurationHint() === true &&
+    (driveHint.current?.key !== sidecarKey || !driveHint.current.settled);
+  const planResume = (
+    audio: HTMLAudioElement,
+    saved: StoredPosition | null,
+  ) => {
+    const position = saved?.positionMs ?? null;
+    const target = resumePositionMs(position, resumeLengthMs(audio));
+    if (target > 0 || !awaitingDriveHint()) {
+      return { target, waitForHint: false };
+    }
+    // Recheck the end guard when the legacy stream's sidecar arrives.
+    const tentative = resumePositionMs(position, 0);
+    return { target: tentative, waitForHint: tentative > 0 };
+  };
   const reachable = (audio: HTMLAudioElement, ms: number): boolean =>
     audio.readyState >= 1 && ms <= elementDurationMs(audio);
 
@@ -890,7 +1008,7 @@ export default function PlayerView({
   // whole file is read and it lies past the end (the library overstated the
   // length): start fresh, like `resumePositionMs` for a spot past the end.
   const applyHeldSeek = (audio: HTMLAudioElement): void => {
-    const held = pendingSeekRef.current;
+    const held = pendingSeekMs();
     // Not before the open's own restore: a seek made while the episode was
     // still opening IS that restore, and onLoadedMetadata applies it. Chrome
     // fires durationchange (with readiness already up) BEFORE loadedmetadata
@@ -904,24 +1022,27 @@ export default function PlayerView({
       recoveringRef.current
     )
       return;
-    // Where it seeks to — not read back from the element, which on some
-    // engines still reports the old position until the target's audio lands.
-    let at: number;
-    if (!reachable(audio, held)) {
+    const needsDriveHint = heldRestoreRef.current === "drive-hint";
+    if (needsDriveHint && awaitingDriveHint()) return;
+    const canReach = reachable(audio, held);
+    if (!canReach) {
       const b = audio.buffered;
       const fullyRead =
         b.length > 0 &&
         b.end(b.length - 1) * 1000 >= elementDurationMs(audio) - 50;
-      if (!fullyRead) return;
-      pendingSeekRef.current = null;
-      if (held < elementDurationMs(audio) - END_GUARD_MS) {
-        reanchoredSeek(audio, held);
-        at = held;
-      } else at = audio.currentTime * 1000;
-    } else {
-      pendingSeekRef.current = null;
+      if (!fullyRead || awaitingDriveHint()) return;
+    }
+    const shouldSeek = canReach
+      ? !needsDriveHint || resumePositionMs(held, resumeLengthMs(audio)) > 0
+      : held < elementDurationMs(audio) - END_GUARD_MS;
+    pendingSeekRef.current = null;
+    heldRestoreRef.current = null;
+    // The element may still report the old position until audio lands.
+    const at = shouldSeek ? held : audio.currentTime * 1000;
+    if (shouldSeek) {
       reanchoredSeek(audio, held);
-      at = held;
+    } else if (needsDriveHint && restoreAnchorRef.current === held) {
+      restoreAnchorRef.current = 0;
     }
     lastSampleMsRef.current = at;
     lastGoodRef.current = {
@@ -1290,23 +1411,21 @@ export default function PlayerView({
       if (
         !audio ||
         audio.readyState < 1 ||
-        (pendingSeekRef.current !== null && !heldRestoreRef.current)
+        (pendingSeekMs() !== null && !heldRestoreRef.current)
       )
         return false;
-      const target = resumePositionMs(
-        saved?.positionMs ?? null,
-        lengthMs(audio),
-      );
+      const { target, waitForHint } = planResume(audio, saved);
       if (Math.abs(target - logicalMs(audio)) < 1000) return false;
       // Following the other device is not listening here — re-anchor. Past
       // what the element knows yet: held, applied when it gets there.
       restoredTargetRef.current = null;
-      if (reachable(audio, target)) {
+      if (!waitForHint && reachable(audio, target)) {
         pendingSeekRef.current = null;
+        heldRestoreRef.current = null;
         reanchoredSeek(audio, target);
       } else {
-        pendingSeekRef.current = target;
-        heldRestoreRef.current = true;
+        holdSeek(target);
+        heldRestoreRef.current = waitForHint ? "drive-hint" : "audio-length";
         showSeekTarget(target);
       }
       restoreAnchorRef.current = target;
@@ -1330,7 +1449,7 @@ export default function PlayerView({
       updatePositionState();
       return true;
     },
-    [posKey, updatePositionState],
+    [holdSeek, pendingSeekMs, posKey, updatePositionState],
   );
 
   // The first cloud answer, applied once per mount — however late it is.
@@ -1449,6 +1568,7 @@ export default function PlayerView({
   // each of those seeks abandoned and restarted the stream's loading; the
   // playing position kept rewriting the knob mid-drag.
   const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const seekBarPositionMs = boundDriveScrub(scrubMs ?? currentMs);
   const scrubbingRef = useRef(false);
   const scrubMsRef = useRef<number | null>(null);
   // One stable function for the window listeners (added and removed across
@@ -1463,7 +1583,7 @@ export default function PlayerView({
     const ms = scrubMsRef.current;
     scrubMsRef.current = null;
     setScrubMs(null);
-    if (ms !== null) seekToMs(ms); // a touch that moved nothing seeks nothing
+    if (ms !== null) seekToMs(ms);
   };
   const startScrub = (): void => {
     scrubbingRef.current = true;
@@ -1491,8 +1611,12 @@ export default function PlayerView({
   );
 
   const seekToMs = useCallback(
-    (ms: number) => {
+    (requestedMs: number) => {
       const audio = audioRef.current;
+      const ms = Math.min(
+        requestedMs,
+        getDeclaredDriveDuration() ?? requestedMs,
+      );
       userSeekedRef.current = true;
       seekCountRef.current += 1;
       currentMsRef.current = ms;
@@ -1522,11 +1646,17 @@ export default function PlayerView({
       } else {
         // Before metadata, or past what the element knows of the length yet:
         // held, applied on metadata / as the length grows.
-        pendingSeekRef.current = ms;
-        heldRestoreRef.current = false;
+        holdSeek(ms);
+        heldRestoreRef.current = null;
       }
     },
-    [preview, scrollToLine, updatePositionState],
+    [
+      getDeclaredDriveDuration,
+      holdSeek,
+      preview,
+      scrollToLine,
+      updatePositionState,
+    ],
   );
 
   const goPrev = useCallback(() => {
@@ -1562,6 +1692,7 @@ export default function PlayerView({
     recoveringRef.current = true;
     wantPlayRef.current = andPlay;
     if (!andPlay) setPlaying(false);
+    const generation = sourceGenRef.current;
     let reloaded = false;
     try {
       // Where the listener was. The element reads 0 after an early failure;
@@ -1581,12 +1712,13 @@ export default function PlayerView({
       if (
         !mountedRef.current ||
         audioRef.current !== audio ||
+        sourceGenRef.current !== generation ||
         !audio.isConnected
       )
         return;
       if (at !== null) {
-        pendingSeekRef.current = at;
-        heldRestoreRef.current = false;
+        holdSeek(at);
+        heldRestoreRef.current = null;
         showSeekTarget(at); // the reload snaps the element to 0 meanwhile
       }
       // A MediaSource URL can't be reloaded: the stream starts a fresh one.
@@ -1613,7 +1745,7 @@ export default function PlayerView({
         );
       });
     }
-  }, []);
+  }, [holdSeek]);
 
   const pausePlayback = useCallback(() => {
     const audio = audioRef.current;
@@ -1735,9 +1867,12 @@ export default function PlayerView({
       return;
     }
 
-    const ms = currentMsRef.current;
-    pendingSeekRef.current = ms;
-    heldRestoreRef.current = false;
+    const ms = Math.min(
+      currentMsRef.current,
+      getDeclaredDriveDuration() ?? currentMsRef.current,
+    );
+    holdSeek(ms);
+    heldRestoreRef.current = null;
     handoff.playEpisode();
     if (native) {
       // The native bridge has one active episode. Only load it after the
@@ -1790,7 +1925,9 @@ export default function PlayerView({
     audioSrc,
     covered,
     episode,
+    getDeclaredDriveDuration,
     handoff,
+    holdSeek,
     native,
     onPlayRequest,
     reportPlayFailure,
@@ -2549,19 +2686,23 @@ export default function PlayerView({
         );
         setDurationMs(durMs);
         audio.playbackRate = speed;
-        if (pendingSeekRef.current !== null) {
+        const pending = pendingSeekMs();
+        if (pending !== null) {
           // A user seek that arrived before metadata was ready, or the
           // position a recovery reload is restoring — apply it now (or hold
           // it until the element can reach it). It IS the listener's
           // position, so it also counts as the restore.
-          const to = pendingSeekRef.current;
-          if (reachable(audio, to)) {
+          const to = pending;
+          const needsDriveHint = heldRestoreRef.current === "drive-hint";
+          if (!needsDriveHint && reachable(audio, to)) {
             pendingSeekRef.current = null;
+            heldRestoreRef.current = null;
             restoredTargetRef.current = to;
             reanchoredSeek(audio, to);
           }
           if (!restoredRef.current) restoreAnchorRef.current = to;
           restoredRef.current = true;
+          if (needsDriveHint) applyHeldSeek(audio);
         } else if (preview) {
           return;
         } else if (autoPlay && !competing.current && !autoStartedRef.current) {
@@ -2607,11 +2748,17 @@ export default function PlayerView({
           // Judged against the episode's known length: the element may know
           // only the first fragments of it yet, and a spot past THAT is not
           // "finished", it is "not loaded yet".
-          const target = resolveResumePositionMs(
-            nativeCheckpoint,
-            saved?.positionMs ?? null,
-            lengthMs(audio),
-          );
+          const { target, waitForHint } =
+            nativeCheckpoint === null
+              ? planResume(audio, saved)
+              : {
+                  target: resolveResumePositionMs(
+                    nativeCheckpoint,
+                    saved?.positionMs ?? null,
+                    lengthMs(audio),
+                  ),
+                  waitForHint: false,
+                };
           // Resuming a provisional row (left before its answer): keep its
           // anchor, so the decision this mount makes is the one it would have.
           restoreAnchorRef.current =
@@ -2636,12 +2783,14 @@ export default function PlayerView({
             }
           }
           if (target > 0) {
-            if (reachable(audio, target)) {
+            if (!waitForHint && reachable(audio, target)) {
               restoredTargetRef.current = target;
               reanchoredSeek(audio, target);
             } else {
-              pendingSeekRef.current = target;
-              heldRestoreRef.current = true;
+              holdSeek(target);
+              heldRestoreRef.current = waitForHint
+                ? "drive-hint"
+                : "audio-length";
             }
             setCurrentMs(target);
           } else {
@@ -3284,13 +3433,13 @@ export default function PlayerView({
             </p>
           )}
           <div className="seek-row">
-            <span>{formatDuration(scrubMs ?? currentMs)}</span>
+            <span>{formatDuration(seekBarPositionMs)}</span>
             <input
               type="range"
               min={0}
               max={Math.max(1, Math.round(displayedDurationMs))}
               value={Math.min(
-                Math.round(scrubMs ?? currentMs),
+                Math.round(seekBarPositionMs),
                 Math.round(displayedDurationMs),
               )}
               onPointerDown={startScrub}

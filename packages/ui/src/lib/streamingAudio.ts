@@ -158,6 +158,48 @@ export class StreamingAudio {
     return true;
   }
 
+  /** Duration declared by a valid up-front sidx, in milliseconds. */
+  get declaredDurationMs(): number | null {
+    const sidx = this.meta?.sidx;
+    if (this.layout && sidx && sidx.ticks > 0 && sidx.timescale > 0)
+      return this.layout.duration * 1000;
+    return null;
+  }
+
+  /** The stream has an index but no declared duration. */
+  usesDurationHint(): boolean {
+    return this.meta !== null && this.declaredDurationMs === null;
+  }
+
+  async extendDurationHint(durationMs: number): Promise<void> {
+    if (durationMs <= this.opts.knownDurationMs || !Number.isFinite(durationMs))
+      return;
+    this.opts.knownDurationMs = durationMs;
+    const { layout, ms, sb } = this;
+    if (
+      !this.usesDurationHint() ||
+      !layout ||
+      durationMs / 1000 <= layout.duration
+    )
+      return;
+    layout.duration = durationMs / 1000;
+
+    if (!ms || !sb) return; // sourceopen will use the updated layout
+    while (this.ms === ms && ms.readyState === "open" && sb.updating)
+      await this.idle(sb);
+    if (
+      this.ms === ms &&
+      ms.readyState === "open" &&
+      ms.duration < layout.duration
+    ) {
+      try {
+        ms.duration = layout.duration;
+      } catch (e) {
+        this.opts.onFatal(e);
+      }
+    }
+  }
+
   /** A fresh MediaSource on the same element — the recovery path, where
    *  `<audio src>` would call `load()`. The layout is not re-read. */
   restart(): void {
