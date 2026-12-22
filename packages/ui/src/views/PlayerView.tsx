@@ -1,5 +1,5 @@
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -166,7 +166,10 @@ export default function PlayerView({
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
+  // Each keyed takeover gets one request. Review cancels it before paint.
+  const pendingPlay = useRef(autoplay);
+  useLayoutEffect(() => {
+    if (reviewActive) pendingPlay.current = false;
     pauseForCompetingReview(audioRef.current, reviewActive);
   }, [reviewActive]);
   const appLang = useAppLang();
@@ -447,9 +450,12 @@ export default function PlayerView({
   // pagehide + visibilitychange listeners.
   useEffect(() => {
     if (preview) return; // nothing played, nothing to remember
+    // React detaches the ref before passive cleanup on owner replacement.
+    const audio = audioRef.current;
     const persist = () => {
-      const audio = audioRef.current;
-      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+      if (audio && audio.readyState >= 1 && !audio.ended) {
+        positions.save(episode.id, audio.currentTime * 1000);
+      }
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist();
@@ -470,9 +476,8 @@ export default function PlayerView({
       setCurrentMs(ms);
       setActiveIndex(findActiveLineIndex(linesRef.current, ms));
       const audio = audioRef.current;
-      // Preview owns no audio element, but its visible seek position still
-      // travels into the owner if the user presses play.
-      if (!audio) return;
+      // Preview seeks update only the visible position.
+      if (preview || !audio) return;
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
@@ -482,25 +487,33 @@ export default function PlayerView({
         pendingSeekRef.current = ms;
       }
     },
-    [updatePositionState]
+    [preview, updatePositionState]
+  );
+
+  const previewMs = preview ? currentMs : null;
+  const linePosition = useCallback(
+    () => previewMs ?? (audioRef.current?.currentTime ?? 0) * 1000,
+    [previewMs],
   );
 
   const goPrev = useCallback(() => {
-    const t = prevLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    const t = prevLineStart(linesRef.current, linePosition());
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [seekToMs, linePosition]);
 
   const goNext = useCallback(() => {
-    const t = nextLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    const t = nextLineStart(linesRef.current, linePosition());
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [seekToMs, linePosition]);
 
   const playAudio = useCallback((audio: HTMLAudioElement) => {
+    if (reviewActive) return;
+    pendingPlay.current = false;
     void audio.play().catch((e: unknown) => {
       const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
       setError(`Playback failed — ${detail}`);
     });
-  }, []);
+  }, [reviewActive]);
 
   const togglePlay = useCallback(() => {
     if (preview) {
@@ -513,17 +526,6 @@ export default function PlayerView({
       playAudio(audio);
     else audio.pause();
   }, [preview, onPlayRequest, currentMs, playAudio]);
-
-  // Autoplay (a takeover from preview): the element usually isn't loaded yet
-  // when the flag arrives, so onLoadedMetadata does the real start; this
-  // covers the flag flipping on an already-loaded element.
-  useEffect(() => {
-    if (!autoplay) return;
-    const audio = audioRef.current;
-    if (audio && audio.readyState >= 1 && audio.paused) {
-      playAudio(audio);
-    }
-  }, [autoplay, playAudio]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -767,7 +769,8 @@ export default function PlayerView({
             // A user seek that arrived before metadata was ready — apply it now.
             audio.currentTime = pendingSeekRef.current / 1000;
             pendingSeekRef.current = null;
-          } else if (startMs !== undefined) {
+            restoredRef.current = true;
+          } else if (!restoredRef.current && startMs !== undefined) {
             const target = Math.min(Math.max(0, startMs), durMs);
             audio.currentTime = target / 1000;
             setCurrentMs(target);
@@ -782,7 +785,7 @@ export default function PlayerView({
             }
           }
           updatePositionState();
-          if (autoplay && audio.paused) {
+          if (pendingPlay.current && audio.paused) {
             // The takeover's ▶ press is the user gesture; a failure here is
             // the platform's autoplay policy, and the ▶ button still works.
             playAudio(audio);
