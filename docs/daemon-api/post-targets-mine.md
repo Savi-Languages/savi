@@ -4,6 +4,16 @@ Collect a target from an acknowledged, actually played subtitle line. The route 
 
 Body: `{account, episodeId, tmdb, lineStartMs, occurredAtMs, lang, lineText, surface, lemma, reading?, gloss?, imageBase64?, exportToAnki?, eligible, autoMineToAnki}`. `episodeId` is the platform ID. `lineStartMs` is the actual cue start, not a provider timestamp. `occurredAtMs` must equal the recorded heard encounter. `eligible` is the authenticated cloud `/v2/targets/check` decision for this lemma; `autoMineToAnki` is the current cloud setting read by the client. Text, identity, lemma, reading, gloss and JPEG payload have explicit size limits. Language is normalized. Bad input returns 400; missing matching heard surface/source/time or analyzer mismatch returns 409. Invalid bearer authentication is rejected by the shared daemon auth middleware.
 
+For queued requests from older clients, preserve the original cue and heard
+time. Refresh /v2/targets/check for that account, show and language. Verify
+the returned account matches, set eligible from exact lemma membership in
+the returned list and copy autoMineToAnki. Both endpoints use the lowercase
+base language (for example, ES_mx becomes es), with a 16-byte input limit.
+If either decision field is missing or null, a new mine returns 409.
+An existing mine returns its committed result without exporting. If export
+was requested and no note is recorded, ankiPending stays true until the
+client retries with a complete decision. Upgrade clients before rollout.
+
 The daemon requires both an exact existing heard encounter and the analyzer's surface/lemma pair in the line. For a new mine, `eligible:false` returns `{ok:true, skipped:"known-or-suppressed"}` without creating an action. A retry of an already-created mine may finish a pending Anki export even if the current request carries the same cached eligibility decision. Extension callers additionally require 90% actual forward, audible primary-track playback; seeks, pauses and translation tracks do not count.
 
 Durable UUIDv5 identity is `[savi-target-v1, account, lang, episodeId, lineStartMs, lemma]`. Artifact and Mined action are committed atomically to SQLite. Concurrent/replayed requests reuse them; different actual cues may mine the same lemma, per issue #51. The action retains the original heard time so a later known action wins. Its ordinary outbox sync feeds Savi review; no synthetic review grade is added. Existing review context resolves the recorded watch source to its captured line/audio.

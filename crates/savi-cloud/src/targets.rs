@@ -413,9 +413,15 @@ pub struct CheckTargetsBody {
 pub async fn check_targets(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
-    Json(body): Json<CheckTargetsBody>,
+    Json(mut body): Json<CheckTargetsBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     validate(body.tmdb, 1, 1, &body.lang)?;
+    // Match daemon normalize_lang before both knowledge and feedback reads.
+    body.lang = body.lang.split(['-', '_']).next().unwrap_or_default()
+        .trim().to_lowercase();
+    if body.lang.is_empty() {
+        return Err(ApiError::bad_request("missing target language"));
+    }
     if body.lemmas.len() > 15 || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256) {
         return Err(ApiError::bad_request("expected at most 15 bounded lemmas"));
     }

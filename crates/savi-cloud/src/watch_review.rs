@@ -167,7 +167,7 @@ async fn save_inner(
             b.lang.as_str(), b.episode_id.as_str(), b.line_start_ms, b.kind.as_str(), focus,
         )).unwrap();
         format!("{:x}", Sha256::digest(key))
-    } else { legacy_id };
+    } else { legacy_id.clone() };
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -193,7 +193,8 @@ async fn save_inner(
             }
             return Ok(Json(serde_json::to_value(existing).unwrap()));
         }
-        let audit_key = format!("decision:{id}");
+        // Only the item identity changes when a bookmark owns the old ID.
+        let audit_key = format!("decision:{legacy_id}");
         if let Some(raw) = s.store.watch_context_get(&user, &audit_key).await? {
             if let Ok(old) = serde_json::from_str::<crate::watch_selection::Assessment>(&raw) {
                 let projections = crate::routes::projections(&s, &user, &b.lang).await?;
@@ -338,7 +339,7 @@ async fn save_inner(
         s.store
             .watch_context_put(
                 &user,
-                &format!("decision:{}", checked.id),
+                &format!("decision:{legacy_id}"),
                 &serde_json::to_string(&checked).unwrap(),
             )
             .await?;

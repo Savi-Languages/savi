@@ -27,8 +27,8 @@ pub struct MineTargetBody {
     image_base64: Option<String>,
     #[serde(default)]
     export_to_anki: bool,
-    eligible: bool,
-    auto_mine_to_anki: bool,
+    eligible: Option<bool>,
+    auto_mine_to_anki: Option<bool>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,7 +64,10 @@ pub async fn mine_target(
     State(state): State<Arc<AppState>>,
     Json(mut body): Json<MineTargetBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if body.account.is_empty()
+    if body.account.trim().is_empty()
+        || body.account != body.account.trim()
+        || body.lang.len() > 16
+        || crate::normalize_lang(&body.lang).is_empty()
         || body.account.len() > 128
         || body.episode_id.is_empty()
         || body.episode_id.len() > 256
@@ -129,7 +132,16 @@ fn mine_blocking(
         .unwrap()
         .target_mine_get(&id, &body.account)
         .map_err(error)?;
-    if prior.is_none() && !body.eligible {
+    let decision = body.eligible.zip(body.auto_mine_to_anki);
+    // Old queued requests may read a committed result. Missing decisions
+    // never authorize a new action or an Anki write.
+    if prior.is_none() && decision.is_none() {
+        return Err(ApiError {
+            status: axum::http::StatusCode::CONFLICT,
+            message: "Refresh eligibility via /v2/targets/check and retry".into(),
+        });
+    }
+    if prior.is_none() && body.eligible == Some(false) {
         return Ok(serde_json::json!({"ok":true,"skipped":"known-or-suppressed"}));
     }
     let (artifact, note_id, created) = if let Some((payload, note)) = prior {
@@ -158,8 +170,8 @@ fn mine_blocking(
         (artifact, None, true)
     };
     let mut note = note_id;
-    let mut pending = false;
-    if note.is_none() && body.export_to_anki && body.auto_mine_to_anki && body.eligible {
+    let mut pending = note.is_none() && body.export_to_anki && decision.is_none();
+    if note.is_none() && body.export_to_anki && decision == Some((true, true)) {
         match export(&state, &artifact, &id) {
             Ok(note_id) => {
                 state

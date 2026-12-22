@@ -4230,6 +4230,16 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
     assert_eq!(status, StatusCode::CONFLICT);
     let mut e=TokenEncounter::new("xx","casa",Some("watch:netflix:1:1000".into())); e.occurred_at_ms=at;
     env.state.store.lock().unwrap().insert_encounter(&e).unwrap();
+    let mut queued = body.clone();
+    queued["exportToAnki"] = true.into();
+    for field in ["autoMineToAnki", "eligible"] {
+        queued.as_object_mut().unwrap().remove(field);
+        let (status, _) = send(&env,
+            post_json("/v2/targets/mine", queued.clone())).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    assert!(env.state.store.lock().unwrap()
+        .pending_actions(100).unwrap().is_empty());
     for _ in 0..2 {
         let (status,result) = send(&env, post_json("/v2/targets/mine", body.clone())).await;
         assert_eq!(status, StatusCode::OK,"{result}");
@@ -4237,6 +4247,12 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         assert_eq!(result["noteId"],serde_json::Value::Null);
     }
     assert_eq!(env.state.store.lock().unwrap().pending_actions(100).unwrap().len(),1);
+    queued["lang"] = "XX_US".into();
+    let (status, prior) = send(&env,
+        post_json("/v2/targets/mine", queued)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prior["created"], false);
+    assert_eq!(prior["ankiPending"], true);
     let actions=env.state.store.lock().unwrap().pending_actions(100).unwrap();
     assert_eq!(actions[0].occurred_at_ms,at); // Later knowledge evidence must keep winning.
     let reopened=EventStore::open(&env.state.config.db_path).unwrap();
