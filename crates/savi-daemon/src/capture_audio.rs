@@ -463,27 +463,40 @@ impl AudioEngine {
     /// Apply a playback-state batch. `seq` must be strictly increasing per
     /// capture; stale batches are dropped whole (idempotent against HTTP
     /// reordering/retries).
+    #[cfg(test)]
     pub fn apply_ops(
         &self,
         capture_id: &str,
         seq: u64,
         ops: impl IntoIterator<Item = EngineOp>,
     ) -> OpsOutcome {
+        self.try_apply_ops(capture_id, seq, || Ok(ops)).unwrap()
+    }
+
+    /// Register files only after admission, under the same engine lock as
+    /// dispatch. A failed registration leaves the sequence retryable.
+    pub fn try_apply_ops<I: IntoIterator<Item = EngineOp>>(
+        &self,
+        capture_id: &str,
+        seq: u64,
+        prepare: impl FnOnce() -> Result<I, crate::capture::CaptureError>,
+    ) -> Result<OpsOutcome, crate::capture::CaptureError> {
         let mut inner = self.inner.lock().unwrap();
         let Some(active) = inner.as_mut().filter(|a| a.capture_id == capture_id) else {
-            return OpsOutcome {
+            return Ok(OpsOutcome {
                 last_seq: None,
                 applied: false,
                 recording: false,
-            };
+            });
         };
         if seq <= active.last_seq {
-            return OpsOutcome {
+            return Ok(OpsOutcome {
                 last_seq: Some(active.last_seq),
                 applied: false,
                 recording: active.shared.alive.load(Ordering::Relaxed),
-            };
+            });
         }
+        let ops = prepare()?;
         active.last_seq = seq;
         for op in ops {
             let cmd = match op {
@@ -494,11 +507,11 @@ impl AudioEngine {
             // sees recording=false and re-starts the engine.
             let _ = active.cmd_tx.send(cmd);
         }
-        OpsOutcome {
+        Ok(OpsOutcome {
             last_seq: Some(active.last_seq),
             applied: true,
             recording: active.shared.alive.load(Ordering::Relaxed),
-        }
+        })
     }
 
     /// Whether the tap is live for `capture_id`, and what it is tapping.
@@ -845,14 +858,14 @@ fn run_loop(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tap::AudioChunk;
 
     /// Emits a 100-sample chunk on every poll, forever — deterministic
     /// stand-in for the tap in slicing tests.
-    struct EndlessSource {
-        running: bool,
+    pub(crate) struct EndlessSource {
+        pub(crate) running: bool,
     }
 
     impl CaptureSource for EndlessSource {

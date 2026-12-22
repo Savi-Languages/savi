@@ -382,6 +382,12 @@ pub struct CaptureManager {
     root: PathBuf,
 }
 
+// The process has one capture manager. Client activity takes a read guard
+// before engine/session locks. Finish takes the write guard only through
+// stop and removal. Recorder close callbacks must remain free to stamp
+// activity while stop joins the recorder.
+static LIFECYCLE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 static MANAGER: OnceLock<CaptureManager> = OnceLock::new();
 
 impl CaptureManager {
@@ -408,9 +414,18 @@ impl CaptureManager {
     /// flow steadily during real watching even for audio-less captures — so
     /// the orphan sweeper only ever reaps sessions nobody is feeding.
     pub fn touch(&self, capture_id: &str) {
-        if self.sessions.lock().unwrap().contains_key(capture_id) {
-            self.stamp(capture_id);
-        }
+        drop(self.begin_playback(capture_id));
+    }
+
+    pub fn begin_playback(
+        &self,
+        capture_id: &str,
+    ) -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+        let guard = LIFECYCLE.read().unwrap();
+        let sessions = self.sessions.lock().unwrap();
+        sessions.get(capture_id)?;
+        self.stamp(capture_id);
+        Some(guard)
     }
 
     /// Stamp the activity clock without consulting the sessions map (safe to
@@ -510,6 +525,7 @@ impl CaptureManager {
         audio: Option<bool>,
         browser: Option<String>,
     ) -> Result<String, CaptureError> {
+        let _guard = LIFECYCLE.read().unwrap();
         let capture_id = safe(&episode_id);
         self.stamp(&capture_id);
         let dir = self.root.join(&capture_id);
@@ -614,6 +630,7 @@ impl CaptureManager {
         rate: f32,
         bytes: &[u8],
     ) -> Result<u64, CaptureError> {
+        let _guard = LIFECYCLE.read().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
 
@@ -734,6 +751,7 @@ impl CaptureManager {
         content: String,
         format: String,
     ) -> Result<(), CaptureError> {
+        let _guard = LIFECYCLE.read().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
         session.subtitles = Some((content, format));
@@ -765,15 +783,25 @@ impl CaptureManager {
     pub fn take_for_finish(
         &self,
         capture_id: &str,
-    ) -> Result<(CaptureSession, crate::episode_store::PendingFinish), CaptureError> {
-        self.activity.lock().unwrap().remove(capture_id);
+        idle_for: Option<std::time::Duration>,
+        stop: impl FnOnce(),
+    ) -> Option<(CaptureSession, crate::episode_store::PendingFinish)> {
+        let _guard = LIFECYCLE.write().unwrap();
+        if let Some(limit) = idle_for {
+            let sessions = self.sessions.lock().unwrap();
+            sessions.get(capture_id)?;
+            let activity = self.activity.lock().unwrap();
+            if activity.get(capture_id).is_some_and(|at| at.elapsed() < limit) {
+                return None;
+            }
+        }
+        // Release both inner locks before the segment-close callback.
+        stop();
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions
-            .remove(capture_id)
-            .ok_or(CaptureError::UnknownSession)?;
+        let session = sessions.remove(capture_id)?;
+        self.activity.lock().unwrap().remove(capture_id);
         let permit = crate::episode_store::store_lock(capture_id).register_finish();
-        drop(sessions);
-        Ok((session, permit))
+        Some((session, permit))
     }
 
     /// Whether a capture session is currently open for `capture_id`. Guards

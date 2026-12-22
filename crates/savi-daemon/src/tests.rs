@@ -2902,6 +2902,62 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
 }
 
 #[tokio::test]
+async fn playback_state_resume_survives_idle_claim_and_stale_start() {
+    use std::time::{Duration, Instant};
+    let env = capture_test_env_with_factory(Box::new(|_| {
+        Box::new(capture_audio::tests::EndlessSource { running: false })
+    }));
+    let start = serde_json::json!({ "episodeId": "cap-idle-recovery", "audio": true });
+    let (_, body) = send(&env, post_json("/v2/capture/start", start.clone())).await;
+    let id = body["captureId"].as_str().unwrap();
+    let route = "/v2/capture/playback-state";
+    let (_, initial) = send(&env, post_json(route, serde_json::json!({
+        "captureId": id, "seq": 50, "ops": []
+    }))).await;
+    assert_eq!(initial["ok"], true);
+
+    // Pause the sweep after enumeration, as if finishing another episode.
+    let manager = capture::CaptureManager::global(&env.state.config.library_dir);
+    let limit = Duration::from_secs(10);
+    manager.backdate_activity(id, limit * 2);
+    let candidate = manager.idle_ids(limit).into_iter().find(|s| s == id).unwrap();
+    let (_, resumed) = send(&env, post_json("/v2/capture/start", start)).await;
+    assert_eq!(resumed["captureId"], id);
+    let batch = |seq: u64, ms: i64, rate: f32| serde_json::json!({
+        "captureId": id, "seq": seq,
+        "ops": [{"op": "segment-start", "segment": {
+            "segmentId": "s0", "mediaTimeMs": ms, "rate": rate
+        }}]
+    });
+    let (_, stale) = send(&env, post_json(route, batch(1, 10000, 1.0))).await;
+    assert_eq!(stale["lastSeq"], 50);
+    assert_eq!(stale["staleSeq"], true);
+    assert!(claim_capture(&env.state, &candidate, Some(limit)).is_none());
+    assert!(manager.is_active(id));
+    assert!(env.state.audio_engine.status(id).0);
+
+    let path = manager.root().join(id).join("manifest.json");
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    };
+    assert!(manifest()["segments"].as_array().unwrap().is_empty());
+    let (_, accepted) = send(&env, post_json(route, batch(51, 60000, 1.5))).await;
+    assert_eq!(accepted["ok"], true);
+    let saved = manifest();
+    let segment = &saved["segments"][0];
+    assert_eq!(segment["mediaTimeMs"], 60000);
+    assert_eq!(segment["rate"], 1.5);
+    let wav = path.with_file_name(segment["file"].as_str().unwrap());
+    let until = Instant::now() + Duration::from_secs(15);
+    while std::fs::metadata(&wav).unwrap().len() <= 44 {
+        assert!(Instant::now() < until, "no recovered audio");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (session, _permit) = claim_capture(&env.state, id, None).unwrap();
+    assert_eq!(session.segments[0].bytes, std::fs::metadata(wav).unwrap().len());
+}
+
+#[tokio::test]
 async fn playback_state_registers_wav_segments_and_guards_seq() {
     let env = capture_test_env();
     let (_, body) = send(
