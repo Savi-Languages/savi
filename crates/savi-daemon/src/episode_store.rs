@@ -514,6 +514,19 @@ impl EpisodeStore {
     fn take_record_path(&self, take_id: &str) -> PathBuf {
         self.takes_dir().join(take_id).join("take.json")
     }
+    /// Drive stores only the selected track. Automatic reclamation must
+    /// not discard recovery copies, including a legacy previous-track file.
+    pub(crate) fn has_subtitle_history(&self) -> std::io::Result<bool> {
+        if self.dir.join("subtitles.previous.json").try_exists()? {
+            return Ok(true);
+        }
+        match std::fs::read_dir(self.dir.join("subtitle-history")) {
+            Ok(mut entries) => Ok(entries.next().transpose()?.is_some()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn subtitles_path(&self) -> PathBuf {
         self.dir.join(format!("subtitles.{}", self.record.subtitles_format))
     }
