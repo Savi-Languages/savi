@@ -264,6 +264,18 @@ pub fn reconstruct_media_true(
     Ok(merge_ranges(covered))
 }
 
+/// Shared by hover-only and transcript-only finish paths. Keep the lock out of
+/// capture reclamation so a concurrent subtitle request cannot deadlock it.
+pub(crate) fn write_episode_track(library: &Path, capture_id: &str, content: &str, format: &str) -> Result<bool, CaptureError> {
+    let lock = store_lock(capture_id);
+    let _serialized = lock.lock();
+    if let Some(mut store) = EpisodeStore::open(library, capture_id)? {
+        store.write_subtitles(content, format)
+    } else {
+        Ok(crate::subtitle_guard::write_track(&library.join(".episodes").join(capture_id), content, format)?.0)
+    }
+}
+
 // ── On-disk records ──────────────────────────────────────────────────────
 
 /// One persisted take's metadata (`takes/<id>/take.json`).
@@ -364,7 +376,6 @@ impl EpisodeStore {
             if lang.is_some() {
                 store.record.lang = lang;
             }
-            store.record.subtitles_format = subtitles_format.to_string();
             store.persist()?;
             return Ok(store);
         }
@@ -503,6 +514,19 @@ impl EpisodeStore {
     fn take_record_path(&self, take_id: &str) -> PathBuf {
         self.takes_dir().join(take_id).join("take.json")
     }
+    /// Drive stores only the selected track. Automatic reclamation must
+    /// not discard recovery copies, including a legacy previous-track file.
+    pub(crate) fn has_subtitle_history(&self) -> std::io::Result<bool> {
+        if self.dir.join("subtitles.previous.json").try_exists()? {
+            return Ok(true);
+        }
+        match std::fs::read_dir(self.dir.join("subtitle-history")) {
+            Ok(mut entries) => Ok(entries.next().transpose()?.is_some()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn subtitles_path(&self) -> PathBuf {
         self.dir.join(format!("subtitles.{}", self.record.subtitles_format))
     }
@@ -519,10 +543,15 @@ impl EpisodeStore {
         self.record.take_order.iter().map(|id| self.take(id)).collect()
     }
 
-    pub fn write_subtitles(&self, content: &str, format: &str) -> Result<(), CaptureError> {
-        std::fs::create_dir_all(&self.dir)?;
-        std::fs::write(self.dir.join(format!("subtitles.{format}")), content)?;
-        Ok(())
+    pub fn write_subtitles(&mut self, content: &str, format: &str) -> Result<bool, CaptureError> {
+        let lock = store_lock(self.capture_id());
+        let _serialized = lock.lock();
+        let (accepted, retained_format) = crate::subtitle_guard::write_track(&self.dir, content, format)?;
+        if self.record.subtitles_format != retained_format {
+            self.record.subtitles_format = retained_format;
+            self.persist()?;
+        }
+        Ok(accepted)
     }
 
     /// Append a new take: copy its media-time-true audio into the store, write
@@ -895,6 +924,19 @@ mod tests {
                 (s.delay_ms, s.delay_ms + (s.trim_end_ms - s.trim_start_ms), name)
             })
             .collect()
+    }
+
+    #[test]
+    fn subtitle_trailer_after_reopen_keeps_original_track_and_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let episode = "1\n00:00:10,000 --> 00:00:12,000\nEpisode dialogue one\n\n2\n00:15:00,000 --> 00:15:02,000\nEpisode dialogue two\n\n3\n00:40:00,000 --> 00:40:02,000\nEpisode dialogue three\n";
+        let mut store = EpisodeStore::open_or_create(tmp.path(), "ep", "ep", None, None, None, None, "srt").unwrap();
+        store.write_subtitles(episode, "srt").unwrap();
+        let mut reopened = EpisodeStore::open_or_create(tmp.path(), "ep", "ep", None, None, None, None, "vtt").unwrap();
+        reopened.write_subtitles("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nUnrelated trailer\n", "vtt").unwrap();
+        let persisted = EpisodeStore::open(tmp.path(), "ep").unwrap().unwrap();
+        assert_eq!(persisted.subtitles_format(), "srt");
+        assert_eq!(std::fs::read_to_string(persisted.subtitles_path()).unwrap(), episode);
     }
 
     #[test]

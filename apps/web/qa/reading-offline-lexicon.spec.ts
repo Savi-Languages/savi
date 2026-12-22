@@ -13,7 +13,7 @@ test("downloads a verified dictionary, resolves a new compound offline, and remo
   await page.route("**/jmdict-v1.bin", route => route.abort());
   await page.goto("/qa/reading.html?expression=1&studyOffline=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "屋根 (やね): look up", exact: true }).click();
+  await page.getByRole("button", { name: "屋根 (やね), known: look up", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "屋根裏", exact: true })).toBeVisible({ timeout: 30000 });
   await expect(page.getByText(/From your offline Japanese dictionary/)).toBeVisible();
   await expect(page.getByRole("dialog").getByText(/attic/)).toBeVisible();
@@ -51,7 +51,7 @@ test("a slow download does not block online lookup and can be cancelled and retr
   await expect(page.getByRole("button", { name: "Cancel dictionary download", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close Reader settings", exact: true }).click();
   try {
-    await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).first().click();
+    await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).first().click();
     await expect(page.getByRole("dialog", { name: "雨", exact: true })).toContainText("rain", { timeout: 5000 });
     await page.getByRole("button", { name: "Close 雨", exact: true }).click();
     await page.getByRole("button", { name: "Reader settings", exact: true }).click();
@@ -78,6 +78,6 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
   await page.addInitScript(() => { window.Worker = class { constructor() { throw Error("QA worker blocked"); } } as unknown as typeof Worker; });
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "雨", exact: true })).toContainText("rain");
 });

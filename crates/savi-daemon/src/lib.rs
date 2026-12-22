@@ -30,6 +30,7 @@ pub mod auth_jwt;
 pub mod capture;
 pub mod capture_audio;
 mod capture_diagnostics;
+mod subtitle_guard;
 pub mod card;
 mod library_sources;
 pub mod condense;
@@ -761,7 +762,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Raw sidecar bytes (byte-exact for upload; the parsed /v2/episodes/{id}
         // re-serializes and would not match the sync-manifest md5).
         .route("/v2/episodes/{id}/sidecar", get(get_sidecar_raw))
-        .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
+        .route(
+            "/v2/episodes/{id}/sync-manifest",
+            get(get_sync_manifest).delete(delete_synced_episode),
+        )
         // Restore a Drive-synced episode back onto local disk (on disconnect),
         // so the library survives. Audio rides as base64 in a JSON body.
         .route(
@@ -1455,24 +1459,10 @@ async fn get_sync_manifest(
         .map(|cid| capture::CaptureManager::global(&state.config.library_dir).is_active(cid))
         .unwrap_or(false);
 
-    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
-        ("audio", state.audio_path(&id)),
-        ("sidecar", state.sidecar_path(&id)),
-        ("recap", state.recap_audio_path(&id)),
-    ];
-    if let Some(path) = subtitles_path {
-        candidates.push(("subtitles", path));
-    }
-    let files = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<SyncFileEntry>> {
-        let mut files = Vec::new();
-        for (kind, path) in candidates {
-            match md5_file(&path) {
-                Ok((size, md5)) => files.push(SyncFileEntry { kind, size, md5 }),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(files)
+    let source = state.clone();
+    let episode = id.clone();
+    let files = tokio::task::spawn_blocking(move || {
+        sync_files(&source, &episode, subtitles_path)
     })
     .await
     .map_err(|e| ApiError::internal(format!("manifest task: {e}")))?
@@ -1490,6 +1480,30 @@ async fn get_sync_manifest(
     }))
 }
 
+fn sync_files(
+    state: &AppState,
+    id: &str,
+    subtitles_path: Option<PathBuf>,
+) -> std::io::Result<Vec<SyncFileEntry>> {
+    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
+        ("audio", state.audio_path(id)),
+        ("sidecar", state.sidecar_path(id)),
+        ("recap", state.recap_audio_path(id)),
+    ];
+    if let Some(path) = subtitles_path {
+        candidates.push(("subtitles", path));
+    }
+    let mut files = Vec::new();
+    for (kind, path) in candidates {
+        match md5_file(&path) {
+            Ok((size, md5)) => files.push(SyncFileEntry { kind, size, md5 }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(files)
+}
+
 /// Streaming MD5 + size of one file (blocking; call under `spawn_blocking`).
 fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
     use md5::Digest;
@@ -1500,15 +1514,9 @@ fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
     Ok((size, hex))
 }
 
-/// `DELETE /v2/episodes/{id}` — the audio-sync ack: the client verified every
-/// uploaded checksum against Drive, so local artifacts go (deliverable,
-/// sidecar, recap, and — see below — usually the take store). 409 while a
-/// capture session is open for this episode. Deliberately
-/// destructive-by-contract: after this, the user's Drive holds the only copy.
-///
-/// `?force=true` additionally discards a MULTI-TAKE store, which the sync loop
-/// must never do — see the guard below. An explicit user-initiated delete sets
-/// it, because the user asked for the episode to be gone.
+/// `DELETE /v2/episodes/{id}` removes local artifacts unless capture is active.
+/// Only explicit deletion may discard disabled takes or subtitle recovery
+/// history. Automatic cleanup uses the conditional sync-manifest route.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DeleteEpisodeQuery {
@@ -1521,7 +1529,32 @@ async fn delete_episode(
     Path(id): Path<String>,
     Query(q): Query<DeleteEpisodeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let force = q.force;
+    delete_checked(state, id, q.force, None).await
+}
+
+// A separate route makes older daemons fail closed on a sync ack.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncAck {
+    capture_id: Option<String>,
+    files: serde_json::Value,
+}
+
+async fn delete_synced_episode(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(ack): Json<SyncAck>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    delete_checked(state, id, false, Some(ack)).await
+}
+
+async fn delete_checked(
+    state: Arc<AppState>,
+    id: String,
+    force: bool,
+    ack: Option<SyncAck>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let source = state.clone();
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
@@ -1557,10 +1590,33 @@ async fn delete_episode(
         //
         // `?force=true` remains the deliberate override, used by the user's own
         // delete button.
+            if !force && s.has_subtitle_history()
+                .map_err(|e| ApiError::internal(format!("subtitle history: {e}")))?
+            {
+                return Err(ApiError::conflict("local subtitle history is not synced"));
+            }
             if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
                 return Err(ApiError::conflict(format!(
                     "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
                 )));
+            }
+        }
+        // Compare under the same store lock as deletion. A rebuild
+        // may have finished while Drive was accepting the upload.
+        if let Some(ack) = ack {
+            let current = store.as_ref().map(|s| s.capture_id().to_string());
+            let prior = discovered.as_ref().map(|s| s.capture_id().to_string());
+            if current != prior || current != ack.capture_id {
+                return Err(ApiError::conflict("episode identity changed"));
+            }
+            let subtitles = store.as_ref().map(|s| s.subtitles_path());
+            let files = sync_files(&source, &id, subtitles)
+                .map_err(|e| ApiError::internal(format!("sync hash: {e}")))?;
+            if !files.iter().any(|f| f.kind == "audio")
+                || !files.iter().any(|f| f.kind == "sidecar")
+                || serde_json::json!(files) != ack.files
+            {
+                return Err(ApiError::conflict("episode files changed"));
             }
         }
         if store.is_none()
@@ -3184,8 +3240,13 @@ async fn post_capture_subtitles(
         other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
     };
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    manager.set_subtitles(&body.capture_id, body.content, format)?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let accepted = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
+        if let subtitle_guard::Decision::Keep(reason) = subtitle_guard::decide(None, &body.content) {
+            return Err(ApiError::bad_request(reason));
+        }
+        manager.set_subtitles(&body.capture_id, body.content, format).map_err(ApiError::from)
+    }).await.map_err(|e| ApiError::internal(format!("subtitle task: {e}")))??;
+    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted })))
 }
 
 #[derive(Deserialize)]
@@ -3203,7 +3264,7 @@ struct EpisodeTranscriptBody {
 /// per episode; we write it where [`episode_transcript`] reads from
 /// (`.episodes/<captureId>/subtitles.<fmt>`). Idempotent: re-sending the same
 /// track overwrites with identical bytes (so the gist cache key is unchanged). A
-/// later real capture writes the same path — first/last writer is harmless.
+/// later capture uses the same guarded writer; unrelated tracks cannot erase it.
 async fn post_episode_transcript(
     State(state): State<Arc<AppState>>,
     Json(body): Json<EpisodeTranscriptBody>,
@@ -3221,19 +3282,15 @@ async fn post_episode_transcript(
         Some("ass") => "ass",
         _ => "srt",
     };
-    let dir = state
-        .config
-        .library_dir
-        .join(".episodes")
-        .join(capture::safe(&body.episode_id));
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(format!("subtitles.{ext}")), body.content.as_bytes())
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
-    .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let library = state.config.library_dir.clone();
+    let capture_id = capture::safe(&body.episode_id);
+    let accepted = tokio::task::spawn_blocking(move || -> Result<bool, ApiError> {
+        if let subtitle_guard::Decision::Keep(reason) = subtitle_guard::decide(None, &body.content) {
+            return Err(ApiError::bad_request(reason));
+        }
+        episode_store::write_episode_track(&library, &capture_id, &body.content, ext).map_err(ApiError::from)
+    }).await.map_err(|e| ApiError::internal(format!("transcript task: {e}")))??;
+    Ok(Json(serde_json::json!({ "ok": true, "accepted": accepted })))
 }
 
 #[derive(Deserialize)]
@@ -3431,12 +3488,12 @@ async fn finish_capture_session(
                     _ => "srt",
                 };
                 let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
-                let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+                let library = state.config.library_dir.clone();
+                let transcript_id = capture::safe(&episode_id);
                 let working_dir = session_dir.clone();
                 let finish_id = owned_id.clone();
-                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-                    std::fs::create_dir_all(&dir)?;
-                    std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                tokio::task::spawn_blocking(move || -> Result<(), capture::CaptureError> {
+                    episode_store::write_episode_track(&library, &transcript_id, &content, ext)?;
                     // File deletion is blocking too, so keep the complete
                     // transcript-only write/reclaim path off the async worker.
                     capture::reclaim_working_dir(&manager, &finish_id, &working_dir);
@@ -4276,9 +4333,7 @@ fn sanitize_filename(s: &str) -> String {
 /// when no capture exists for this episode.
 fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option<Vec<String>> {
     let dir = library_dir.join(".episodes").join(capture::safe(episode_id));
-    let content = ["srt", "vtt", "ass"]
-        .iter()
-        .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
+    let (content, _) = subtitle_guard::read_track(&dir).ok()??;
     let lines: Vec<String> = crate::condense::parse_subtitles(&content)
         .ok()?
         .into_iter()

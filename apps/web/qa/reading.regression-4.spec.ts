@@ -10,7 +10,7 @@ test("empty dictionary results explain the missing entry", async ({ page }) => {
 test("a failed dictionary lookup can retry without reopening the word", async ({ page }) => {
   await page.goto("/qa/reading.html?failDictionary=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await expect(page.getByText(/Dictionary unavailable/)).toBeVisible();
   await page.getByRole("button", { name: "Retry dictionary", exact: true }).click();
   await expect(page.getByText("noun rain", { exact: true })).toBeVisible();

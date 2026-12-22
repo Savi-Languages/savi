@@ -25,6 +25,121 @@ const sentences = [
 ];
 afterEach(() => vi.useRealTimers());
 describe("reading audio", () => {
+  it("never requests one byte past a local recording when rewinding from the end", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 12,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.seek(12000);
+    expect(audio.currentTime).toBeLessThan(12);
+    expect(audio.currentTime).toBeGreaterThanOrEqual(11.99);
+    audio.dispatchEvent(new Event("timeupdate"));
+    expect(p.snapshot().timeMs).toBe(12000);
+    p.seek(p.snapshot().timeMs - 10000);
+    await p.play();
+    expect(audio.currentTime).toBe(2);
+    expect(p.snapshot().playing).toBe(true);
+    p.dispose();
+  });
+
+  it("restarts normally when Play is pressed at the local file boundary", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 12,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.seek(12000);
+    await p.play();
+    expect(audio.currentTime).toBe(0);
+    expect(p.snapshot().timeMs).toBe(0);
+    expect(p.snapshot().playing).toBe(true);
+    p.dispose();
+  });
+
+  it("keeps a final sentence boundary without seeking past the blob", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      currentSrc: "blob:http://localhost/recording", duration: 7,
+    });
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    p.setIntensive(true);
+    await p.playFromSentence(1);
+    audio.currentTime = 7;
+    audio.dispatchEvent(new Event("timeupdate"));
+    expect(audio.paused).toBe(true);
+    expect(audio.currentTime).toBeLessThan(7);
+    expect(p.snapshot().timeMs).toBe(7000);
+    await p.play();
+    expect(audio.paused).toBe(true);
+    p.dispose();
+  });
+
+  it("waits for a backward seek from the end before resuming", async () => {
+    const audio = Object.assign(new AudioStub(), { seeking: true });
+    audio.currentTime = audio.duration;
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    const play = vi.spyOn(audio, "play");
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.seek(10000);
+    const pending = p.play();
+    expect(play).not.toHaveBeenCalled();
+    audio.dispatchEvent(new Event("seeked"));
+    expect(play).not.toHaveBeenCalled();
+    audio.seeking = false;
+    audio.dispatchEvent(new Event("seeked"));
+    await pending;
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(audio.currentTime).toBe(10);
+    expect(p.snapshot().playing).toBe(true);
+    p.dispose();
+  });
+
+  it("honors an expired sleep timer when seeked beats the next tick", async () => {
+    vi.useFakeTimers();
+    const audio = Object.assign(new AudioStub(), { seeking: true });
+    audio.currentTime = audio.duration;
+    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    const play = vi.spyOn(audio, "play");
+    audio.dispatchEvent(new Event("loadedmetadata"));
+    p.setSleep(1);
+    p.seek(10000);
+    const pending = p.play();
+    vi.setSystemTime(Date.now() + 61000);
+    audio.seeking = false;
+    audio.dispatchEvent(new Event("seeked"));
+    await pending;
+    expect(play).not.toHaveBeenCalled();
+    expect(p.snapshot().sleepUntil).toBeNull();
+    p.dispose();
+  });
+
+  it.each(["pause", "seek", "sleep", "error", "emptied", "abort", "dispose"])(
+    "does not restart a pending end-of-file seek after %s",
+    async (action) => {
+      vi.useFakeTimers();
+      const audio = Object.assign(new AudioStub(), { seeking: true });
+      audio.currentTime = audio.duration;
+      const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+      const play = vi.spyOn(audio, "play");
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      p.seek(10000);
+      const pending = p.play();
+      if (action === "pause") p.pause();
+      else if (action === "seek") p.seek(5000);
+      else if (action === "sleep") {
+        p.setSleep(1);
+        vi.setSystemTime(Date.now() + 61000);
+        p.tick();
+      } else if (action === "dispose") p.dispose();
+      else audio.dispatchEvent(new Event(action));
+      await pending;
+      audio.seeking = false;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(play).not.toHaveBeenCalled();
+      if (action !== "dispose") p.dispose();
+    },
+  );
+
   it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
     "keeps the known transcript duration when native duration is %s",
     (nativeDuration) => {

@@ -2,15 +2,15 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The audio-sync **ack**: the client verified every uploaded file's `md5Checksum` in the user's Drive against the [sync-manifest](./get-episodes-id-sync-manifest.md), so ALL local artifacts go — deliverable `.m4a`, sidecar, recap, and the whole `.episodes/<captureId>/` take store (plus the show folder if that emptied it). **After this, the user's Drive holds the only copy.** Destructive by contract — callers must verify first. A later re-capture of the same episode is safe: the sync loop [merges the cloud copy back in as a take](./post-episodes-id-takes-import.md) before uploading, so coverage only ever expands. One case is refused without `?force=true` — a store with a **disabled** take; see below.
+> Removes the local deliverable, sidecar, recap and take store. For automatic cleanup after a Drive upload, use the [conditional sync acknowledgement](./get-episodes-id-sync-manifest.md#conditional-cleanup).
 
-> **Also the user-facing delete.** SV-22 wires this to a per-episode control in the episode list — a dim icon that arms on first click and commits on a second, disarming after four seconds. A `409` (capture still open) surfaces to the user rather than being swallowed.
+> **User-facing delete.** SV-22 wires this to a per-episode control in the episode list — a dim icon that arms on first click and commits on a second, disarming after four seconds. A `409` (capture still open) surfaces to the user rather than being swallowed.
 >
 > This route is still **local-only** by contract. The UI deletes the Drive copy too, but that half is the CLIENT's: it moves the episode's Drive files to the user's trash via the Drive API, because the daemon holds no cloud credential and never makes outbound requests. Order is local-then-cloud on purpose — if the Drive half fails the row is still listed (from the cloud) and can be retried, whereas trashing the cloud copy first and failing locally would let the sync loop re-upload and silently undo the delete.
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
-- **Handler:** `crates/savi-daemon/src/lib.rs::delete_episode` → `episode_store::delete_episode_artifacts`
+- **Handler:** `crates/savi-daemon/src/lib.rs::delete_episode` → `delete_checked`
 
 ## Request
 
@@ -34,12 +34,12 @@ Path params: `id` — the library-relative episode id, percent-encoded. No body.
 
 ## Related
 
-- [`GET /v2/episodes/{id}/sync-manifest`](./get-episodes-id-sync-manifest.md) — the verification data that must precede this call
+- [`GET /v2/episodes/{id}/sync-manifest`](./get-episodes-id-sync-manifest.md) — verification data for automatic cleanup
 - [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — single-take deletion (dashboard), unrelated to sync
 
 ## `?force=true` — and what a store is protected FROM (0.32.1, revised 0.44.8)
 
-Without `force`, this refuses with **409** when any take is **disabled**.
+Without `force`, this refuses with **409** when any take is **disabled** or the store has local subtitle recovery history. Drive holds only the selected track. A deliberate forced delete discards previous and rejected alternatives. An active capture always blocks deletion.
 
 What syncs to Drive is the finished **deliverable**, rebuilt from the *enabled*
 takes. So for a fully-enabled store the deliverable already holds everything
@@ -51,7 +51,7 @@ can neither say what was excluded nor let the user put it back.
 
 | caller | force | why |
 | --- | --- | --- |
-| the audio-sync ack (`driveSync`) | **no** | reclaims a fully-enabled store; never discards an explicit exclusion |
+| the audio-sync ack (`driveSync`) | **no** | keeps disabled takes and local subtitle history |
 | the user's delete button | **yes** | they asked for the episode to be gone |
 
 **Why this changed.** 0.32.1 refused whenever the store had **more than one

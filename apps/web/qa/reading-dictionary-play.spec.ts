@@ -4,7 +4,7 @@ test("the dictionary sentence card plays its original sentence audio", async ({ 
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .getByRole("button", { name: "雨 (あめ), known: look up", exact: true })
     .click();
 
   const sentenceCard = page.locator(".reading-quote-card");

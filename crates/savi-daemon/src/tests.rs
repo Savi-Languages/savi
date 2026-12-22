@@ -569,8 +569,30 @@ async fn episode_transcript_is_stored_and_read_back() {
 }
 
 #[tokio::test]
+async fn episode_transcript_guard_protects_existing_store_and_selects_new_format() {
+    let env = test_env();
+    let original = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> 00:00:04,000\n元気ですか\n";
+    let mut store = episode_store::EpisodeStore::open_or_create(&env.state.config.library_dir, "guarded", "guarded", None, None, None, None, "srt").unwrap();
+    store.write_subtitles(original, "srt").unwrap();
+    let changed=original.replace(",000", ".000").replace(",500", ".500");
+    let (status, body)=tokio::time::timeout(std::time::Duration::from_secs(2), send(&env, post_json("/v2/episode/transcript",serde_json::json!({"episodeId":"guarded","content":changed,"format":"vtt"})))).await.unwrap();
+    assert_eq!(status, StatusCode::OK); assert_eq!(body["accepted"], true);
+    let (status, body)=send(&env, post_json("/v2/episode/transcript",serde_json::json!({"episodeId":"guarded","content":"1\n00:00:00,000 --> 00:00:01,000\nWrong trailer\n","format":"srt"}))).await;
+    assert_eq!(status, StatusCode::OK); assert_eq!(body["accepted"], false);
+    let reopened=episode_store::EpisodeStore::open(&env.state.config.library_dir,"guarded").unwrap().unwrap();
+    assert_eq!(reopened.subtitles_format(),"vtt");
+    assert_eq!(std::fs::read_to_string(reopened.subtitles_path()).unwrap(), changed);
+    assert_eq!(episode_transcript(&env.state.config.library_dir,"guarded").unwrap(),vec!["こんにちは","元気ですか"]);
+}
+
+#[tokio::test]
 async fn episode_transcript_rejects_empty_and_sanitizes_format() {
     let env = test_env();
+    // Malformed input is a client error; unrelated I/O corruption remains 500.
+    let (status, _) = send(&env, post_json("/v2/episode/transcript", serde_json::json!({"episodeId":"invalid-track","content":"not subtitles"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let error = ApiError::from(capture::CaptureError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, "corrupt episode record")));
+    assert_eq!(error.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
     // Blank content → 400.
     let (status, _) = send(
         &env,
@@ -3613,6 +3635,54 @@ fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: 
     std::fs::write(env.state.audio_path(&id), b"hello world").unwrap();
     std::fs::write(env.state.recap_audio_path(&id), b"recap-bytes").unwrap();
     id
+}
+
+#[tokio::test]
+async fn sync_ack_retains_subtitle_recovery_history_until_explicit_delete() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:history", "history", "Show", "Ep");
+    let library = &env.state.config.library_dir;
+    let mut store = episode_store::EpisodeStore::open(library, "history").unwrap().unwrap();
+    let extended = "1\n00:00:00,000 --> 00:00:01,000\nhi\n\n2\n00:00:02,000 --> 00:00:03,000\nbye\n";
+    assert!(store.write_subtitles(extended, "srt").unwrap());
+    let rejected = "1\n00:00:00,000 --> 00:00:01,000\nother trailer\n";
+    assert!(!store.write_subtitles(rejected, "srt").unwrap());
+    let dir = library.join(".episodes").join("history");
+    let history = dir.join("subtitle-history");
+    let uri = "/v2/episodes/Show%2FEp/sync-manifest";
+    let (status, manifest) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut ack = post_json(uri, manifest);
+    *ack.method_mut() = axum::http::Method::DELETE;
+    assert_eq!(send(&env, ack).await.0, StatusCode::CONFLICT);
+    assert_eq!(send(&env, delete_req("/v2/episodes/Show%2FEp")).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read_dir(history).unwrap().count(), 2);
+    assert!(dir.join("subtitles.previous.json").exists());
+    assert!(env.state.audio_path(&id).exists());
+    let explicit = delete_req("/v2/episodes/Show%2FEp?force=true");
+    assert_eq!(send(&env, explicit).await.0, StatusCode::OK);
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn sync_ack_rejects_a_rebuild_and_accepts_the_current_files() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:sync", "cap", "Show", "Ep");
+    let uri = "/v2/episodes/Show%2FEp/sync-manifest";
+    let ack = |body| {
+        let mut req = post_json(uri, body);
+        *req.method_mut() = axum::http::Method::DELETE;
+        req
+    };
+    let (status, old) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let audio = env.state.audio_path(&id);
+    std::fs::write(&audio, b"rebuilt").unwrap();
+    assert_eq!(send(&env, ack(old)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio).unwrap(), b"rebuilt");
+    let (_, current) = send(&env, get(uri)).await;
+    assert_eq!(send(&env, ack(current)).await.0, StatusCode::OK);
+    assert!(!audio.exists());
 }
 
 #[tokio::test]

@@ -24,19 +24,19 @@ JSON body (`CaptureSubtitlesBody`):
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ "ok": true }`. |
-| `400 Bad Request` | Unsupported `format` (`{ "error": "unsupported format '<other>'" }`). |
+| `200 OK` | Body `{ "ok": true, "accepted": true }`; `accepted: false` preserves a prior track. |
+| `400 Bad Request` | Invalid/unparseable track or unsupported `format` (`{ "error": "unsupported format '<other>'" }`). |
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
 | `500 Internal Server Error` | Manifest write failure. |
 
 ```json
-{ "ok": true }
+{ "ok": true, "accepted": true }
 ```
 
 ## Behaviour
 
-Validates the format, then `CaptureManager::set_subtitles` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v2/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. No event rows written.
+Validates the format, then processes subtitle parsing and store-lock waits off the async request thread with `spawn_blocking`. `CaptureManager::set_subtitles` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v2/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. Unrelated or severely shortened replacement tracks are retained best-effort in bounded local history instead of overwriting episode subtitles. Genuine full-track growth and consistent timing offsets are accepted. The guard compares parsed text/timing evidence; it cannot establish identity for the first track without a prior reference. Rejections return `accepted: false` and persist local capture diagnostics. No learning event rows are written.
 
 ## Related
 

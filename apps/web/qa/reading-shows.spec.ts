@@ -1,3 +1,4 @@
+import { wav } from "./reading-wav";
 import { test, expect } from "@playwright/test";
 const heading = /S01E01/;
 async function openFirst(page: import("@playwright/test").Page, query = "") {
@@ -125,33 +126,57 @@ test("resume previews include a show opened in another language", async ({
 });
 
 test("a slow audio load preserves the saved playback position on resume", async ({ page }) => {
+  test.setTimeout(60_000);
+  // Generate the same synthetic audio in the runner. Sending 384,044 numbers
+  // across the browser boundary per range request masked the resume behavior.
+  const bytes = Buffer.from(await wav().arrayBuffer());
   await page.addInitScript(() => {
-    const original = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = (blob) => {
-      if (blob instanceof Blob && blob.type.startsWith("audio/")) {
-        void blob.arrayBuffer().then(bytes => {
-          (window as any).__qaAudioBytes = Array.from(new Uint8Array(bytes));
-        });
-        return location.origin + "/qa/slow-reader.wav";
+    // WebKit can move from HAVE_ENOUGH_DATA back to HAVE_CURRENT_DATA
+    // between Playwright polls. Capture readiness on this audio element.
+    const observe = (event: Event) => {
+      const audio = event.target;
+      if (audio instanceof HTMLAudioElement &&
+          audio.readyState === audio.HAVE_ENOUGH_DATA) {
+        audio.dataset.qaCanPlayThrough = "true";
       }
-      return original(blob);
     };
+    for (const name of ["canplaythrough", "playing", "progress", "timeupdate"]) {
+      document.addEventListener(name, observe, true);
+    }
+    const original = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) =>
+      blob instanceof Blob && blob.type.startsWith("audio/")
+        ? location.origin + "/qa/slow-reader.wav"
+        : original(blob);
   });
   await page.route("**/qa/slow-reader.wav", async route => {
-    await page.waitForFunction(() => !!(window as any).__qaAudioBytes);
-    const bytes = await page.evaluate(() => (window as any).__qaAudioBytes);
     await new Promise(resolve => setTimeout(resolve, 1100));
     const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     await route.fulfill({status:range ? 206 : 200,contentType:"audio/wav",
       headers:{"Accept-Ranges":"bytes",...(range ? {"Content-Range":`bytes ${start}-${end}/${bytes.length}`} : {})},
-      body:Buffer.from(bytes.slice(start,end+1))});
+      body:bytes.subarray(start,end+1)});
   });
+  const playUntilReady = async (fromSeconds: number) => {
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    // Allow time to decode and seek, then check the position immediately.
+    // Some engines play fully buffered WAVs at HAVE_CURRENT_DATA.
+    await page.waitForFunction((from) => {
+      const a = document.querySelector("audio");
+      if (!a || a.paused || a.seeking || a.currentTime === 0 ||
+          a.currentTime === from) return false;
+      const buffered = a.buffered;
+      const allRemainingBuffered = Array.from({ length: buffered.length }, (_, i) =>
+        buffered.start(i) <= a.currentTime && buffered.end(i) >= a.duration,
+      ).some(Boolean);
+      return a.readyState === a.HAVE_ENOUGH_DATA ||
+        a.dataset.qaCanPlayThrough === "true" || allRemainingBuffered;
+    }, fromSeconds, { timeout: 15_000, polling: 30 });
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+  };
   await openFirst(page);
-  await page.getByRole("button",{name:"Play",exact:true}).click();
-  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.readyState)).toBeGreaterThanOrEqual(4);
-  await page.getByRole("button",{name:"Pause",exact:true}).click();
+  await playUntilReady(0);
   await page.locator("audio").evaluate((a:HTMLAudioElement) => { a.currentTime = 5; a.dispatchEvent(new Event("timeupdate")); });
   await expect(page.getByLabel("Audio position", {exact:true})).toHaveValue("5000");
   await page.getByRole("button",{name:"Back to reading library"}).click();
@@ -159,9 +184,7 @@ test("a slow audio load preserves the saved playback position on resume", async 
   await page.getByRole("button", {name:"← Reading",exact:true}).click();
   await page.reload();
   await page.getByRole("region",{name:"Continue reading"}).getByRole("button",{name:/S01E01/}).click();
-  await page.getByRole("button",{name:"Play",exact:true}).click();
-  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(4);
-  await page.getByRole("button",{name:"Pause",exact:true}).click();
+  await playUntilReady(5);
   const resumed = Number(await page.getByLabel("Audio position",{exact:true}).inputValue());
   expect(resumed).toBeGreaterThanOrEqual(4900);
   expect(resumed).toBeLessThan(6500);

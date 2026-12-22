@@ -12,7 +12,7 @@ test("saved definitions and translations survive reload and unavailable services
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
   await expect(page.getByText("Translation saved on this device", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
@@ -20,7 +20,7 @@ test("saved definitions and translations survive reload and unavailable services
   await expect(page.getByRole("region", { name: "Sentence translation" })).toBeHidden();
   await page.goto("/qa/reading.html?studyOffline=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
   await page.getByRole("button", { name: "Refresh definition", exact: true }).click();
@@ -34,7 +34,7 @@ test("saved definitions and translations survive reload and unavailable services
 test("word cards select precise original word audio and explain sentence fallback", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await page.getByText("Export to Anki", { exact: true }).click();
   await page.getByLabel("Card front", { exact: true }).selectOption("word");
   await expect(page.getByLabel("Original word audio on the back", { exact: true })).toBeChecked();
@@ -52,7 +52,7 @@ test("native export receives one-second word audio instead of the three-second s
   });
   await page.goto("/qa/reading.html?ankiFilePreview=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await page.getByRole("button", { name: "雨 (あめ), known: look up", exact: true }).click();
   await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
   await page.getByText("Export to Anki", { exact: true }).click();
   await page.getByLabel("Card front", { exact: true }).selectOption("word");
