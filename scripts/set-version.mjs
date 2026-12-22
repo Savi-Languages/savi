@@ -19,6 +19,7 @@
 // this is noise rather than breakage; adding `--locked` to the Cargo.run
 // image, which is ordinary build hardening, would turn it into breakage.
 
+import { iosVersions, iosMismatches } from "./ios-versions.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,13 +108,13 @@ if (arg === "--check") {
   seen.push([CARGO_TOML, cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8"))]);
   seen.push(...lockVersionsSeen(readFileSync(join(root, CARGO_LOCK), "utf8"), workspaceCrates()));
   const ios = readFileSync(join(root, IOS_PROJECT), "utf8");
-  seen.push([
-    IOS_PROJECT,
-    ios.match(/MARKETING_VERSION = ([^;]+);/)?.[1] ?? "absent",
-  ]);
+  const errors = iosMismatches(ios, want);
+  for (const error of errors) {
+    console.error(`version mismatch: ${IOS_PROJECT} ${error}`);
+  }
   const bad = seen.filter(([, v]) => v !== want);
   for (const [p, v] of bad) console.error(`version mismatch: ${p} has ${v}, want ${want}`);
-  if (bad.length > 0) process.exit(1);
+  if (bad.length || errors.length) process.exit(1);
   console.log(`all components at ${want}`);
   process.exit(0);
 }
@@ -153,12 +154,12 @@ const lockPath = join(root, CARGO_LOCK);
 writeFileSync(lockPath, lockVersions(readFileSync(lockPath, "utf8"), crates));
 console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
 
-const nativeVersion = arg.split("-")[0];
-const [major, minor, patch] = nativeVersion.split(".").map(Number);
-const buildNumber = major * 1_000_000 + minor * 1_000 + patch;
+const versions = iosVersions(arg);
 const iosPath = join(root, IOS_PROJECT);
-const ios = readFileSync(iosPath, "utf8")
-  .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${arg};`)
-  .replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`);
+let ios = readFileSync(iosPath, "utf8");
+for (const [key, value] of Object.entries(versions)) {
+  const pattern = new RegExp(`^([ \\t]*)${key} = [^;]+;`, "gm");
+  ios = ios.replace(pattern, `$1${key} = ${value};`);
+}
 writeFileSync(iosPath, ios);
-console.log(`${IOS_PROJECT} -> ${arg} (${buildNumber})`);
+console.log(`${IOS_PROJECT} -> ${versions.MARKETING_VERSION}`);
