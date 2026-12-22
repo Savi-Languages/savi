@@ -268,12 +268,15 @@ async fn save_inner(
             .await?
             .into_iter()
             .find(|v| {
+                if b.text_timing == "untimed" {
+                    // The stored ID follows the submitted focus, even when
+                    // the assessment chooses a different focus for the card.
+                    return v.id == id;
+                }
                 v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
                     && v.text_timing == b.text_timing
-                    && (b.text_timing != "untimed"
-                        || v.line_text.trim() == b.line_text.trim())
             })
         {
             if let Some(image) = &screenshot {

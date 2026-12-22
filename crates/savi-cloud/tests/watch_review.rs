@@ -2333,6 +2333,44 @@ fn hover_app(store: Arc<InMemoryStore>) -> axum::Router {
 }
 
 #[tokio::test]
+async fn untimed_hover_retry_returns_its_assessed_card() {
+    use serde_json::json;
+
+    let a = hover_app(Arc::new(InMemoryStore::default()));
+    let auth = "Bearer dev:a";
+    let path = "/v2/watch-review";
+    req(
+        &a,
+        auth,
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut direct = item();
+    direct["episodeId"] = "spotify:track:1234567890123456789012".into();
+    direct["textTiming"] = "untimed".into();
+    direct["lineStartMs"] = 0.into();
+    direct["lineEndMs"] = 0.into();
+    direct["focus"] = "準備".into();
+    let mut hover = direct.clone();
+    let (status, explicit) = req(&a, auth, "POST", path, direct).await;
+    assert_eq!(status, StatusCode::OK, "{explicit}");
+
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1500.into();
+    let (status, assessed) = req(&a, auth, "POST", path, hover.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{assessed}");
+    assert_ne!(assessed["id"], explicit["id"]);
+    assert_eq!(assessed["focus"], "～に手間取る");
+    assert_eq!(assessed["state"], "candidate");
+
+    let (status, retry) = req(&a, auth, "POST", path, hover).await;
+    assert_eq!(status, StatusCode::OK, "{retry}");
+    assert_eq!(retry, assessed);
+}
+
+#[tokio::test]
 async fn untimed_hover_cannot_capture_a_different_explicit_target() {
     use savi_cloud::store::Store;
     let store = Arc::new(InMemoryStore::default());
