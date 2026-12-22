@@ -312,6 +312,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   // ── Gates (all share the offline/opted-out early return) ──────────────────
   const cycleToken = deps.cloudToken();
   if (!cycleToken) return empty;
+  const currentAccount = () => deps.cloudToken() === cycleToken;
   const cfg = deps.settings();
   if (!cfg.enabled || !cfg.vaultFolderId) return empty;
 
@@ -327,6 +328,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   // The vault being trashed hides the whole library on other devices — surface
   // it instead of silently re-creating folders next to the trashed ones.
   try {
+    if (!currentAccount()) return empty;
     if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
       return { ...empty, note: "vault folder is in the Trash — restore it or choose a new folder" };
     }
@@ -348,6 +350,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
   let remote: DriveFile[];
   try {
+    if (!currentAccount()) return empty;
     remote = await deps.drive.listSaviFiles();
   } catch (e) {
     if (isRateLimit(e)) return { ...empty, rateLimited: true };
@@ -359,7 +362,14 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   const folderCache = new Map<string, Promise<string>>();
   const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
+  const accountChanged = (): DriveSyncResult => ({
+    ...result,
+    keptLocal: result.keptLocal + 1,
+    note: "Account changed during sync. Local files were kept.",
+  });
+
   for (let episode of episodes) {
+    if (!currentAccount()) return accountChanged();
     let manifest: SyncManifest;
     try {
       const res = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(episode.id)}/sync-manifest`, {
@@ -427,6 +437,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         // captured another take. The sidecar says what the cloud copy actually
         // COVERS — the question the merge-back is really asking — and reading
         // it costs kilobytes instead of downloading the whole episode.
+        if (!currentAccount()) return accountChanged();
         const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
         if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
         const sidecarJson = await sidecarRes.text();
@@ -456,10 +467,12 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         // import (it would only add a duplicate take) and let the richer local
         // deliverable be uploaded over it below.
         if (addedMs >= MERGE_MIN_NEW_MS) {
+          if (!currentAccount()) return accountChanged();
           const audioRes = await deps.drive.getMedia(cloudAudio!.id);
           if (!audioRes.ok) throw new Error(`cloud audio download failed (Drive ${audioRes.status})`);
           const audioBase64 = bytesToBase64(new Uint8Array(await audioRes.arrayBuffer()));
 
+          if (!currentAccount()) return accountChanged();
           const imp = await deps.fetchFn(
           `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/takes/import`,
             {
@@ -549,15 +562,14 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         );
         if (!check.ok) throw new Error("Manifest recheck failed");
         const current = await check.json() as SyncManifest;
-        if (current.capturing || current.episodeId !== manifest.episodeId ||
-            current.captureId !== manifest.captureId ||
-            JSON.stringify(current.files) !== JSON.stringify(manifest.files)) {
+        if (!sameRevision(manifest, current)) {
           result.waiting += 1;
           continue;
         }
         episode = merged;
       }
 
+      if (!currentAccount()) return accountChanged();
       if (!folderCache.has(folderKey)) {
         folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
       }
@@ -566,6 +578,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       let allVerified = true;
       const description = identityDescription(captureId, manifest.episodeId);
       for (const kind of UPLOAD_ORDER) {
+        if (!currentAccount()) return accountChanged();
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
         const existing = index.get(indexKey(captureKey, kind));
@@ -594,6 +607,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         }
 
         const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
+        if (!currentAccount()) return accountChanged();
         const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
 
@@ -613,6 +627,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           index.set(indexKey(captureKey, kind), stored);
         }
 
+        if (!currentAccount()) return accountChanged();
         if (stored.md5Checksum !== entry.md5 || (stored.size != null && stored.size !== entry.size)) {
           // Corrupt transfer: never delete local. Trash a freshly-created bad
           // file (an update-mismatch is retried in place next cycle).
@@ -638,11 +653,13 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           result.keptLocal += 1;
           continue;
         }
-        let prepared = deps.cloudToken() === cycleToken;
+        if (!currentAccount()) return accountChanged();
+        let prepared = true;
         try {
-          if (prepared && deps.beforeReclaim) prepared = await deps.beforeReclaim(episode, manifest, daemon);
+          if (deps.beforeReclaim) prepared = await deps.beforeReclaim(episode, manifest, daemon);
         } catch { prepared = false; }
-        if (!prepared || deps.cloudToken() !== cycleToken) {
+        if (!currentAccount()) return accountChanged();
+        if (!prepared) {
           result.keptLocal += 1;
           result.note = "Uploaded safely; keeping local files until vocabulary preparation syncs.";
           continue;
@@ -680,6 +697,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         result.failed += 1;
       }
     } catch (e) {
+      if (!currentAccount()) return accountChanged();
       // Keep diagnostics while distinguishing permanent failures from backoff.
       if (!result.firstError) result.firstError = String(e);
       if (isRateLimit(e)) {
@@ -753,6 +771,12 @@ async function fetchBytes(
   return new Uint8Array(await res.arrayBuffer());
 }
 
+function sameRevision(expected: SyncManifest, current: SyncManifest): boolean {
+  return !current.capturing && current.episodeId === expected.episodeId &&
+    current.captureId === expected.captureId &&
+    JSON.stringify(current.files) === JSON.stringify(expected.files);
+}
+
 function isRateLimit(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { rateLimited?: boolean }).rateLimited === true;
 }
@@ -765,7 +789,7 @@ interface ServerInfo {
   tls: boolean;
 }
 
-function tauriDeps(): DriveSyncDeps {
+export function tauriDeps(): DriveSyncDeps {
   return {
     getDaemon: async () => {
       const info = await invoke<ServerInfo>("get_server_info");
@@ -779,11 +803,26 @@ function tauriDeps(): DriveSyncDeps {
     openEpisodes: openEpisodeIds,
     beforeReclaim: async (episode, manifest, daemon) => {
       if (baseLang(episode.lang) !== "ja") return true;
-      const response = await tauriFetch(`${daemon.url.replace(/\/+$/, "")}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sidecar`, {
-        headers: {authorization: `Bearer ${daemon.token}`},
-      });
+      const token = api.token;
+      if (!token) return false;
+      const id = encodeURIComponent(manifest.episodeId);
+      const base = `${daemon.url.replace(/\/+$/, "")}/v2/episodes/${id}`;
+      const headers = { authorization: `Bearer ${daemon.token}` };
+      const response = await tauriFetch(`${base}/sidecar`, { headers });
       if (!response.ok) throw new Error("Transcript unavailable for preparation");
-      return prepareEpisodeVocabulary({...episode, title: episode.title ?? manifest.episodeId, captureId: manifest.captureId}, await response.json() as Sidecar);
+      const sidecar = await response.json() as Sidecar;
+      if (api.token !== token) return false;
+      // A rebuild during upload can replace the transcript at the same URL.
+      // Check before sending lines, not just when requesting local deletion.
+      const check = await tauriFetch(`${base}/sync-manifest`, { headers });
+      if (!check.ok) return false;
+      const snapshot = await check.json() as SyncManifest;
+      if (api.token !== token || !sameRevision(manifest, snapshot)) return false;
+      return prepareEpisodeVocabulary({
+        ...episode,
+        title: episode.title ?? manifest.episodeId,
+        captureId: manifest.captureId,
+      }, sidecar);
     },
   };
 }

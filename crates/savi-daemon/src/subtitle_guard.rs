@@ -39,13 +39,26 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
     // both boundaries so a damaged final cue cannot masquerade as an offset.
     let shift = next[0].start_ms - old[0].start_ms;
     if next.len() == old.len()
-        && old.iter().zip(&next).all(|(a, b)| {
-            key(&a.text) == key(&b.text)
-                && b.start_ms - a.start_ms == shift
-                && b.end_ms - a.end_ms == shift
-        })
+        && old
+            .iter()
+            .zip(&next)
+            .all(|(a, b)| b.start_ms - a.start_ms == shift && b.end_ms - a.end_ms == shift)
     {
-        return Decision::Accept;
+        let mut changes = 0;
+        let mut matching = std::collections::HashSet::new();
+        for (a, b) in old.iter().zip(&next) {
+            let text = key(&a.text);
+            if text == key(&b.text) {
+                matching.insert(text);
+            } else {
+                changes += 1;
+            }
+        }
+        // An edit of one cue can rely on exact timing and two different
+        // unchanged phrases, even for short Japanese dialogue.
+        if changes == 0 || (changes == 1 && matching.len() >= 2) {
+            return Decision::Accept;
+        }
     }
     // A tiny bootstrap/trailer must not permanently lock out a later full
     // episode. This exception only expands both duration and cue evidence.
@@ -61,14 +74,13 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
     // Do not let an otherwise matching prefix, suffix or sparse subset
     // erase known cues. The tolerant parser may skip a broken final block.
     if next.len() < old.len() {
-        let known: std::collections::HashSet<_> = old
-            .iter()
-            .map(|l| (l.start_ms, l.end_ms, key(&l.text)))
-            .collect();
-        if next
-            .iter()
-            .all(|l| known.contains(&(l.start_ms, l.end_ms, key(&l.text))))
-        {
+        // Match in playback order, independent of timestamp jitter.
+        // Consume each occurrence at most once, including repeated lines.
+        let mut prior = old.iter().map(|line| key(&line.text));
+        if next.iter().all(|line| {
+            let text = key(&line.text);
+            prior.any(|candidate| candidate == text)
+        }) {
             return Decision::Keep("incoming track is a partial fetch");
         }
     }
@@ -121,9 +133,11 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
         return Decision::Keep("incoming track has no matching episode anchors");
     };
     let mut thirds = [false; 3];
+    let mut aligned = vec![false; old.len()];
     let mut matched = 0;
     for (i, delta) in offsets {
         if delta.abs_diff(center) <= 2_000 {
+            aligned[i] = true;
             matched += 1;
             thirds[3 * i / old.len()] = true;
         }
@@ -136,6 +150,30 @@ pub(crate) fn decide(existing: Option<&str>, incoming: &str) -> Decision {
         || (old.len() >= 6 && !thirds.iter().all(|present| *present))
     {
         return Decision::Keep("incoming track lacks distributed episode anchors");
+    }
+    // A shared opening can extend into the middle third. Look for a
+    // continuous missing section by cue count AND by elapsed time.
+    // Repeated/short phrases may bridge a gap when they still line up,
+    // but they cannot authorize a replacement by themselves.
+    let mut gap = 0;
+    let mut last = old[0].start_ms;
+    for (i, line) in old.iter().enumerate() {
+        let same = aligned[i]
+            || next.get(i).is_some_and(|n| {
+                (n.start_ms - line.start_ms).abs_diff(center) <= 2_000
+                    && key(&n.text) == key(&line.text)
+            });
+        if !same {
+            gap += 1;
+        }
+        if same || i + 1 == old.len() {
+            let elapsed = i128::from(line.start_ms - last);
+            if gap >= 2 && (gap * 4 >= old.len() || elapsed * 2 >= span(&old)) {
+                return Decision::Keep("incoming track loses a section of dialogue");
+            }
+            gap = 0;
+            last = line.start_ms;
+        }
     }
     Decision::Accept
 }
@@ -235,9 +273,17 @@ pub(crate) fn preserve_rejected(dir: &Path, content: &str, format: &str) {
     }
 }
 
+fn history_stamp(path: &Path) -> Option<i64> {
+    let (stamp, _) = path.file_name()?.to_str()?.split_once('-')?;
+    stamp.parse().ok()
+}
+
 fn preserve_alternate(dir: &Path, content: &str, format: &str, kind: &str) -> io::Result<()> {
     let history = dir.join("subtitle-history");
     fs::create_dir_all(&history)?;
+    // A random UUID cannot order writes in the same millisecond. Advance
+    // the per-category stamp under the store lock, even on clock rollback.
+    let mut stamp = crate::episode_store::now_ms();
     // Duplicate retries must not evict a distinct recoverable alternate.
     for entry in fs::read_dir(&history)?.filter_map(Result::ok) {
         let path = entry.path();
@@ -246,6 +292,9 @@ fn preserve_alternate(dir: &Path, content: &str, format: &str, kind: &str) -> io
             .is_some_and(|n| n.to_string_lossy().ends_with(&format!("-{kind}.json")))
         {
             continue;
+        }
+        if let Some(previous) = history_stamp(&path) {
+            stamp = stamp.max(previous.saturating_add(1));
         }
         if let Ok(bytes) = fs::read(path) {
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
@@ -257,11 +306,7 @@ fn preserve_alternate(dir: &Path, content: &str, format: &str, kind: &str) -> io
             }
         }
     }
-    let file = history.join(format!(
-        "{}-{}-{kind}.json",
-        crate::episode_store::now_ms(),
-        uuid::Uuid::new_v4()
-    ));
+    let file = history.join(format!("{}-{}-{kind}.json", stamp, uuid::Uuid::new_v4()));
     atomic_write(
         &file,
         &serde_json::to_vec(&serde_json::json!({"content":content,"format":format,"kind":kind}))?,
@@ -276,7 +321,7 @@ fn preserve_alternate(dir: &Path, content: &str, format: &str, kind: &str) -> io
                 .is_some_and(|n| n.to_string_lossy().ends_with(&format!("-{kind}.json")))
         })
         .collect();
-    entries.sort();
+    entries.sort_by_key(|path| (history_stamp(path), path == &file));
     let excess = entries.len().saturating_sub(3);
     for path in entries.into_iter().take(excess) {
         fs::remove_file(path)?;
@@ -320,11 +365,72 @@ mod tests {
             .collect()
     }
     #[test]
+    fn shifted_partial_cues_still_lose_coverage() {
+        let words: Vec<_> = (0..12).map(|n| format!("dialogue {n}")).collect();
+        let old =
+            track(&words.iter().map(String::as_str).collect::<Vec<_>>()).replace(",000", ",500");
+        for missing in [0, 5, 11] {
+            let mut blocks: Vec<_> = old.trim_end().split("\n\n").collect();
+            blocks.remove(missing);
+            for millis in [",499", ",501"] {
+                let partial = blocks.join("\n\n").replace(",500", millis);
+                assert!(matches!(decide(Some(&old), &partial), Decision::Keep(_)));
+            }
+        }
+        let broken = old
+            .replace(",500", ",501")
+            .replace("00:11:00,501 -->", "bad ->");
+        assert!(matches!(decide(Some(&old), &broken), Decision::Keep(_)));
+    }
+
+    #[test]
+    fn sparse_middle_dialogue_needs_evidence_even_with_dense_credits() {
+        let timed = |other: bool| -> String {
+            let minutes = [0, 1, 2, 3, 4, 5, 25, 35, 49, 50, 51, 52, 53, 54];
+            minutes
+                .iter()
+                .map(|m| {
+                    let group = if other && (20..40).contains(m) {
+                        "different"
+                    } else {
+                        "original"
+                    };
+                    format!("00:{m:02}:00,000 --> 00:{m:02}:02,000\n{group} {m}\n\n")
+                })
+                .collect()
+        };
+        assert!(matches!(
+            decide(Some(&timed(false)), &timed(true)),
+            Decision::Keep(_)
+        ));
+    }
+
+    #[test]
+    fn short_dialogue_allows_a_single_aligned_correction() {
+        let cues = ["はい", "いいえ", "そう", "なに", "はい", "そう"];
+        for len in 4..=6 {
+            let old = track(&cues[..len]);
+            assert_eq!(
+                decide(Some(&old), &old.replace("いいえ", "違う")),
+                Decision::Accept
+            );
+            let other = track(&["あ", "い", "う", "え", "お", "ん"][..len]);
+            assert!(matches!(decide(Some(&old), &other), Decision::Keep(_)));
+        }
+        let repeated = track(&["はい", "はい", "はい", "はい"]);
+        let unrelated = track(&["はい", "いいえ", "はい", "はい"]);
+        assert!(matches!(
+            decide(Some(&repeated), &unrelated),
+            Decision::Keep(_)
+        ));
+    }
+
+    #[test]
     fn shared_credits_cannot_replace_the_episode() {
         let words: Vec<_> = (0..12).map(|n| format!("dialogue {n}")).collect();
         let original: Vec<_> = words.iter().map(String::as_str).collect();
         let old = track(&original);
-        for changed in [4..12, 0..8, 4..8] {
+        for changed in [4..12, 0..8, 4..8, 5..9, 3..7, 6..10] {
             let mut other = original.clone();
             other[changed].fill("unrelated dialogue");
             assert!(matches!(
@@ -484,6 +590,34 @@ mod tests {
         );
         assert_eq!(read_track(tmp.path()).unwrap().unwrap().0, old);
     }
+    #[test]
+    fn newest_recovery_copies_survive_clock_rollback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let history = tmp.path().join("subtitle-history");
+        fs::create_dir(&history).unwrap();
+        for kind in ["previous", "rejected"] {
+            for n in 0..3 {
+                let name = format!("9000000000000-{n}-{kind}.json");
+                fs::write(history.join(name), r#"{"content":"old","format":"srt"}"#).unwrap();
+            }
+            for text in ["one", "two", "three"] {
+                preserve_alternate(tmp.path(), text, "srt", kind).unwrap();
+            }
+            let mut saved: Vec<_> = fs::read_dir(&history)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.to_string_lossy().ends_with(&format!("-{kind}.json")))
+                .map(|p| {
+                    let v: serde_json::Value =
+                        serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+                    v["content"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            saved.sort();
+            assert_eq!(saved, ["one", "three", "two"]);
+        }
+    }
+
     #[test]
     fn repeated_rejections_preserve_distinct_alternates() {
         let tmp = tempfile::tempdir().unwrap();

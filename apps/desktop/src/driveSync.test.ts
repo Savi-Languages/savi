@@ -6,7 +6,7 @@
 // the fake to return "corrupt".
 
 import { describe, expect, it, vi } from "vitest";
-import { coverageAddedMs, driveSyncCycle, sidecarSpans, type DriveSyncDeps } from "./driveSync";
+import { tauriDeps, coverageAddedMs, driveSyncCycle, sidecarSpans, type DriveSyncDeps } from "./driveSync";
 import type { AudioSyncSettings, DriveFile, SaviAppProperties, SyncFileKind, SyncManifest } from "@savi/ui";
 import { DriveError } from "@savi/ui";
 
@@ -980,4 +980,53 @@ describe("review preparation before Drive reclamation", () => {
   const result=await driveSyncCycle(deps({cloudToken:()=>token,beforeReclaim:async()=>{token="second";return true;}}));
   expect(result.deleted).toBe(0);expect(result.keptLocal).toBe(1);
  });
+});
+
+const account = vi.hoisted(() => ({
+  token: "first",
+  prepare: vi.fn(),
+  fetch: vi.fn(),
+}));
+vi.mock("@tauri-apps/plugin-http", () => ({ fetch: account.fetch }));
+vi.mock("@savi/ui", async (original) => ({
+  ...await original<typeof import("@savi/ui")>(),
+  api: { get token() { return account.token; } },
+  prepareEpisodeVocabulary: account.prepare,
+}));
+
+describe("account-bound reclamation", () => {
+  it("stops before upload if the account changes during folder lookup", async () => {
+    const drive = new FakeDrive();
+    let token = "first";
+    vi.spyOn(drive, "ensureFolderPath").mockImplementation(async () => {
+      await Promise.resolve();
+      token = "second";
+      return "old-folder";
+    });
+    const beforeReclaim = vi.fn();
+    const result = await driveSyncCycle(deps({ drive, cloudToken: () => token, beforeReclaim }));
+    expect(drive.created).toHaveLength(0);
+    expect(beforeReclaim).not.toHaveBeenCalled();
+    expect(result.deleted).toBe(0);
+  });
+
+  it.each(["account", "manifest", "stable"])(
+    "checks the %s snapshot after reading the preparation sidecar",
+    async change => {
+      account.token = "first";
+      account.prepare.mockClear().mockResolvedValue(true);
+      account.fetch.mockReset().mockResolvedValueOnce({
+        ok: true,
+        json: async () => {
+          await Promise.resolve();
+          if (change === "account") account.token = "second";
+          return { lines: [{ text: "synthetic" }] };
+        },
+      }).mockResolvedValueOnce(res(manifest(change === "manifest" ? { files: [] } : {})));
+      const { beforeReclaim, cloudToken } = tauriDeps();
+      const result = await driveSyncCycle(deps({ beforeReclaim, cloudToken }));
+      expect(account.prepare).toHaveBeenCalledTimes(change === "stable" ? 1 : 0);
+      expect(result.deleted).toBe(change === "stable" ? 1 : 0);
+    },
+  );
 });
