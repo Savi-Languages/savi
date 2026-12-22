@@ -542,6 +542,7 @@ export default function PlayerView({
     );
     navigator.mediaSession.metadata = metadata;
     navigator.mediaSession.setActionHandler("play", () => {
+      if (reviewActive) return;
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
@@ -562,9 +563,8 @@ export default function PlayerView({
     });
     updatePositionState();
     return () => {
-      if (navigator.mediaSession.metadata === metadata) {
-        navigator.mediaSession.metadata = null;
-      }
+      if (navigator.mediaSession.metadata !== metadata) return;
+      navigator.mediaSession.metadata = null;
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);
@@ -574,6 +574,7 @@ export default function PlayerView({
       navigator.mediaSession.setActionHandler("seekto", null);
     };
   }, [
+    reviewActive,
     sidecar,
     episode.title,
     showLabel,
