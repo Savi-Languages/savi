@@ -6,11 +6,13 @@ type RestoreBody = {
   sidecarJson: string;
   audioBase64: string;
   recapBase64?: string;
+  subtitlesBase64?: string;
 };
 const restoreStub = () =>
   vi.fn(async (_id: string, _body: RestoreBody) => ({
     ok: true,
     episodeId: _id,
+    restoredSubtitles: _body.subtitlesBase64 !== undefined,
   }));
 
 function res(body: Uint8Array | string, ok = true, status = 200): Response {
@@ -77,6 +79,30 @@ describe("restoreEpisodeFromDrive", () => {
       expect(body.recapBase64).toBe(bytesToBase64(new Uint8Array([9, 9])));
     },
   );
+
+  it("requires the daemon to confirm full subtitle restoration", async () => {
+    const subtitles = "1\n00:00:00,000 --> 00:00:01,000\nUnseen dialogue\n";
+    const drive = {
+      getMedia: vi.fn(async (id: string) =>
+        res(id === "srt" ? subtitles : "{}"),
+      ),
+    };
+    const restoreEpisode = restoreStub();
+    const input = episode({ subtitlesFileId: "srt" });
+    await restoreEpisodeFromDrive(drive, { restoreEpisode }, input);
+    expect(atob(restoreEpisode.mock.calls[0][1].subtitlesBase64!)).toBe(
+      subtitles,
+    );
+
+    restoreEpisode.mockResolvedValueOnce({
+      ok: true,
+      episodeId: input.episodeId,
+      restoredSubtitles: false,
+    });
+    await expect(
+      restoreEpisodeFromDrive(drive, { restoreEpisode }, input),
+    ).rejects.toThrow(/subtitle restore/);
+  });
 
   it("omits recap when the episode has none", async () => {
     const drive = {

@@ -173,6 +173,27 @@ export class DriveClient {
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   }
 
+  /** Keep a sync's credentials and requests tied to its session. */
+  forSession(assertCurrent: () => void): DriveClient {
+    const guard =
+      (fetchFn: typeof fetch): typeof fetch =>
+      (input, init) => {
+        assertCurrent();
+        return fetchFn(input, init);
+      };
+    const scoped = new DriveClient({
+      mintToken: async () => {
+        assertCurrent();
+        const minted = await this.mintToken();
+        assertCurrent();
+        return minted;
+      },
+      fetchFn: guard(this.fetchFn),
+    });
+    if (this.uploadFetchFn) scoped.setUploadFetchFn(guard(this.uploadFetchFn));
+    return scoped;
+  }
+
   setFetchFn(fn: typeof fetch): void {
     this.fetchFn = fn;
   }
@@ -573,7 +594,10 @@ export class DriveClient {
    *  properties existed, and to refresh them after a show rename. */
   async updateMetadata(
     fileId: string,
-    metadata: { appProperties?: SaviAppProperties; description?: string },
+    metadata: {
+      appProperties?: Partial<SaviAppProperties>;
+      description?: string;
+    },
   ): Promise<void> {
     const res = await this.driveFetch(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,

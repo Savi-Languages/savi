@@ -943,7 +943,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // /v2/episodes/{id} re-serializes and would not match the sync-manifest
         // md5).
         .route("/v2/episodes/{id}/sidecar", get(get_sidecar_raw))
-        .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
+        .route(
+            "/v2/episodes/{id}/sync-manifest",
+            get(get_sync_manifest).delete(delete_synced_episode),
+        )
         // Restore a Drive-synced episode back onto local disk (on disconnect),
         // so the library survives. Audio rides as base64 in a JSON body.
         .route(
@@ -1769,8 +1772,7 @@ async fn get_audio(
 // token (CLAUDE.md: the daemon holds no cloud credential).
 
 /// `GET /v2/episodes/{id}/subtitles` — the raw subtitle track exactly as
-/// captured (`.episodes/<captureId>/subtitles.<fmt>`). 404 for episodes with
-/// no take store (legacy flat ingests have no preserved subtitle file).
+/// captured, including a full track restored from Drive.
 async fn get_subtitles(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -1784,13 +1786,11 @@ async fn get_subtitles(
             ApiError::not_found(
                 "Full subtitles are unavailable for this recording",
             )
-        })?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "Full subtitles are unavailable for this recording",
-            )
         })?;
-    let bytes = std::fs::read(store.subtitles_path()).map_err(|_| {
+    let path = store
+        .map(|store| store.subtitles_path())
+        .unwrap_or_else(|| episode_store::restored_subtitles_path(&root, &id));
+    let bytes = std::fs::read(path).map_err(|_| {
         ApiError::not_found(format!("subtitles for '{id}' not found"))
     })?;
     Ok((
@@ -1853,6 +1853,8 @@ struct SyncManifest {
     /// Newest take's wall-clock time — the client's quiescence signal.
     last_take_at_ms: Option<i64>,
     subtitles_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restore_revision: Option<String>,
     files: Vec<SyncFileEntry>,
 }
 
@@ -1909,39 +1911,30 @@ fn build_sync_manifest(
                 s.last_take_at_ms()?,
                 Some(s.subtitles_path()),
             ),
-            None => (None, None, None, None),
+            None => {
+                let path = episode_store::restored_subtitles_path(
+                    &state.config.library_dir,
+                    &id,
+                );
+                let format = path.is_file().then(|| "txt".to_string());
+                (None, format, None, Some(path))
+            }
         };
     let capturing = capture_id
         .as_deref()
         .map(|cid| {
             capture::CaptureManager::global(&state.config.library_dir)
                 .is_active(cid)
+                || episode_store::store_lock(cid).pending_finishes() != 0
         })
         .unwrap_or(false);
 
-    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
-        ("audio", state.audio_path(&id)),
-        ("sidecar", state.sidecar_path(&id)),
-        ("recap", state.recap_audio_path(&id)),
-    ];
-    if let Some(path) = subtitles_path {
-        candidates.push(("subtitles", path));
-    }
-    let mut files = Vec::new();
-    for (kind, path) in candidates {
-        match sync_file_checksums(&path) {
-            Ok((size, md5, sha256)) => files.push(SyncFileEntry {
-                kind,
-                size,
-                md5,
-                sha256,
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(ApiError::internal(format!("manifest hash: {e}")))
-            }
-        }
-    }
+    let restore_revision =
+        read_restore_revision(&state.config.library_dir, &id).map_err(|e| {
+            ApiError::internal(format!("restore revision: {e}"))
+        })?;
+    let files = sync_files(state, &id, subtitles_path)
+        .map_err(|e| ApiError::internal(format!("manifest hash: {e}")))?;
     use sha2::Digest;
     let sync_version = owner
         .zip(store)
@@ -1952,6 +1945,7 @@ fn build_sync_manifest(
                 id,
                 store.capture_id(),
                 store.sync_revision(),
+                restore_revision,
                 files
             ]);
             format!("{:x}", sha2::Sha256::digest(snapshot.to_string()))
@@ -1969,8 +1963,38 @@ fn build_sync_manifest(
         capturing,
         last_take_at_ms,
         subtitles_format,
+        restore_revision,
         files,
     })
+}
+
+fn sync_files(
+    state: &AppState,
+    id: &str,
+    subtitles_path: Option<PathBuf>,
+) -> std::io::Result<Vec<SyncFileEntry>> {
+    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
+        ("audio", state.audio_path(id)),
+        ("sidecar", state.sidecar_path(id)),
+        ("recap", state.recap_audio_path(id)),
+    ];
+    if let Some(path) = subtitles_path {
+        candidates.push(("subtitles", path));
+    }
+    let mut files = Vec::new();
+    for (kind, path) in candidates {
+        match sync_file_checksums(&path) {
+            Ok((size, md5, sha256)) => files.push(SyncFileEntry {
+                kind,
+                size,
+                md5,
+                sha256,
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(files)
 }
 
 fn sync_file_checksums(
@@ -2022,7 +2046,46 @@ async fn delete_episode(
     Path(id): Path<String>,
     Query(q): Query<DeleteEpisodeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let force = q.force;
+    delete_checked(state, id, q.force, owner, q.sync_version, None, || {}).await
+}
+
+// A separate route makes older daemons fail closed on a sync ack.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncAck {
+    sync_version: Option<String>,
+    capture_id: Option<String>,
+    restore_revision: Option<String>,
+    files: serde_json::Value,
+}
+
+async fn delete_synced_episode(
+    State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
+    Path(id): Path<String>,
+    Json(ack): Json<SyncAck>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    delete_checked(
+        state,
+        id,
+        false,
+        owner,
+        ack.sync_version.clone(),
+        Some(ack),
+        || {},
+    )
+    .await
+}
+
+async fn delete_checked(
+    state: Arc<AppState>,
+    id: String,
+    force: bool,
+    owner: Option<String>,
+    sync_version: Option<String>,
+    ack: Option<SyncAck>,
+    before_mutation: impl FnOnce() + Send + 'static,
+) -> Result<Json<serde_json::Value>, ApiError> {
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
@@ -2048,33 +2111,19 @@ async fn delete_episode(
                     "Recording changed during sync",
                 ));
             }
-            if !force && (q.sync_version.is_some() || state.outbox.embedded()) {
-                let expected = q.sync_version.as_deref().ok_or_else(|| {
-                    ApiError::conflict("Verified recording version required")
-                })?;
-                let current = build_sync_manifest(
-                    &state,
-                    id.clone(),
-                    store.as_ref(),
-                    owner.as_deref(),
-                )?;
-                if current.sync_version.as_deref() != Some(expected)
-                    || lock.pending_finishes() > 0
-                {
-                    return Err(ApiError::conflict(
-                        "Recording changed during sync",
-                    ));
-                }
+            let manager = capture::CaptureManager::global(&library);
+            let busy = || {
+                ApiError::conflict(format!("capture in progress for '{id}'"))
+            };
+            let capture_key =
+                store.as_ref().map(|s| s.capture_id()).unwrap_or(&id);
+            let capture_lock = episode_store::store_lock(capture_key);
+            if manager.is_active(capture_key)
+                || capture_lock.pending_finishes() != 0
+            {
+                return Err(busy());
             }
             if let Some(s) = &store {
-                if capture::CaptureManager::global(&library)
-                    .is_active(s.capture_id())
-                {
-                    return Err(ApiError::conflict(format!(
-                        "capture in progress for \
-                     '{id}'"
-                    )));
-                }
                 // A store holding a DISABLED take is not recoverable from the
                 // cloud.
                 //
@@ -2096,15 +2145,15 @@ async fn delete_episode(
                 //
                 // `?force=true` remains the deliberate override, used by the
                 // user's own delete button.
-                if !force
-                    && s.takes()
-                        .map(|t| t.iter().any(|k| !k.enabled))
-                        .unwrap_or(false)
-                {
-                    return Err(ApiError::conflict(format!(
-                        "'{id}' has a disabled take: deleting would discard a \
-                         choice the cloud copy cannot express"
-                    )));
+                if !force {
+                    let takes = s.takes().map_err(|_| {
+                        ApiError::conflict("episode take record is unreadable")
+                    })?;
+                    if takes.iter().any(|take| !take.enabled) {
+                        return Err(ApiError::conflict(format!(
+                            "'{id}' has a disabled take missing from Drive"
+                        )));
+                    }
                 }
             }
             if store.is_none()
@@ -2115,8 +2164,81 @@ async fn delete_episode(
                     "episode '{id}' not found"
                 )));
             }
-            episode_store::delete_episode_artifacts_unlocked(&library, &id)
-                .map_err(ApiError::from)
+            let restored =
+                episode_store::restored_subtitles_path(&library, &id);
+            let verified =
+                !force && (sync_version.is_some() || state.outbox.embedded());
+            let manifest = if verified || ack.is_some() {
+                let manifest = build_sync_manifest(
+                    &state,
+                    id.clone(),
+                    store.as_ref(),
+                    owner.as_deref(),
+                )?;
+                if (verified
+                    && (sync_version.is_none()
+                        || manifest.sync_version != sync_version))
+                    || manifest.capturing
+                    || !manifest.files.iter().any(|f| f.kind == "audio")
+                    || !manifest.files.iter().any(|f| f.kind == "sidecar")
+                {
+                    return Err(ApiError::conflict(
+                        "Recording changed during sync",
+                    ));
+                }
+                Some(manifest)
+            } else {
+                None
+            };
+            if !force {
+                if manifest.is_none()
+                    && read_restore_revision(&library, &id)
+                        .map_err(|e| {
+                            ApiError::internal(format!("restore revision: {e}"))
+                        })?
+                        .is_some()
+                {
+                    return Err(ApiError::conflict("episode restore changed"));
+                }
+                let alternate = match &store {
+                    Some(s) => {
+                        s.has_alternate_subtitles()? || restored.exists()
+                    }
+                    None => {
+                        ack.is_none()
+                            && sync_version.is_none()
+                            && restored.exists()
+                    }
+                };
+                if alternate {
+                    return Err(ApiError::conflict(
+                        "episode has unacknowledged subtitles",
+                    ));
+                }
+            }
+            // Compare under the same store lock as deletion. A rebuild
+            // may have finished while Drive was accepting the upload.
+            if let (Some(ack), Some(manifest)) = (ack, manifest) {
+                if manifest.capture_id != ack.capture_id
+                    || manifest.restore_revision != ack.restore_revision
+                    || serde_json::json!(manifest.files) != ack.files
+                {
+                    return Err(ApiError::conflict("episode files changed"));
+                }
+            }
+            before_mutation();
+            // Hashing may have taken long enough for a new capture to start.
+            manager
+                .while_inactive(capture_key, || {
+                    if capture_lock.pending_finishes() != 0 {
+                        return Err(busy());
+                    }
+                    episode_store::delete_episode_artifacts_unlocked(
+                        &library, &id,
+                    )
+                    .map_err(ApiError::from)
+                })
+                .ok_or_else(busy)?
         },
     )
     .await
@@ -2176,6 +2298,7 @@ struct RestoreBody {
     audio_base64: String,
     /// Optional recap reel, base64.
     recap_base64: Option<String>,
+    subtitles_base64: Option<String>,
 }
 
 /// `POST /v2/episodes/{id}/restore` — write a Drive-synced episode back onto
@@ -2209,76 +2332,136 @@ async fn post_restore(
             None => None,
         };
 
-    let episode_id = id.clone();
+    let subtitles = body
+        .subtitles_base64
+        .as_deref()
+        .map(|raw| {
+            b64.decode(raw.as_bytes()).map_err(|_| {
+                ApiError::bad_request("subtitles are not valid base64")
+            })
+        })
+        .transpose()?;
+    let restored_subtitles = subtitles.is_some();
+    let audio_path = state.audio_path(&id);
+    let sidecar_path = state.sidecar_path(&id);
+    let recap_path = state.recap_audio_path(&id);
+    let subtitles_path =
+        episode_store::restored_subtitles_path(&state.config.library_dir, &id);
+    let library = state.config.library_dir.clone();
+    let state_id = id.clone();
     tokio::task::spawn_blocking(move || {
-        with_recording_writer(
-            &state.config.library_dir,
-            &id,
-            owner.as_deref(),
-            |store| {
-                let audio_path = state.audio_path(&id);
-                let mut files = vec![(audio_path.clone(), audio.as_slice())];
-                if let Some(recap) = recap.as_deref() {
-                    files.push((state.recap_audio_path(&id), recap));
-                }
-                files.push((
-                    state.sidecar_path(&id),
-                    body.sidecar_json.as_bytes(),
+        with_recording_writer(&library, &state_id, owner.as_deref(), |store| {
+            if store.is_some() {
+                return Err(ApiError::conflict(
+                    "restore would replace a local take store",
                 ));
-                if state.outbox.embedded()
-                    && store
-                        .and_then(episode_store::EpisodeStore::sync_owner)
-                        .is_none()
-                {
-                    use sha2::Digest;
-                    for (path, bytes) in &files {
-                        match sync_file_checksums(path) {
-                            Ok((size, _, hash))
-                                if size == bytes.len() as u64
-                                    && hash
-                                        == format!(
-                                            "{:x}",
-                                            sha2::Sha256::digest(bytes)
-                                        ) => {}
-                            Ok(_) => {
-                                return Err(ApiError::conflict(concat!(
-                                    "A different recording already uses ",
-                                    "this local episode ID"
-                                )))
-                            }
-                            Err(error)
-                                if error.kind()
-                                    == std::io::ErrorKind::NotFound => {}
-                            Err(error) => {
-                                return Err(ApiError::internal(format!(
-                                    "restore comparison: {error}"
-                                )))
-                            }
-                        }
-                    }
-                }
-                if let Some(parent) = audio_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| {
-                        ApiError::internal(format!("restore directory: {e}"))
-                    })?;
-                }
-                // Write the sidecar last so a failed restore of a new episode
-                // stays hidden.
-                for (path, bytes) in files {
-                    std::fs::write(path, bytes).map_err(|e| {
-                        ApiError::internal(format!("restore write: {e}"))
-                    })?;
-                }
-                Ok(())
-            },
-        )
+            }
+            let directory = audio_path.parent().ok_or_else(|| {
+                ApiError::internal("restore path has no parent")
+            })?;
+            let revision =
+                episode_store::restore_revision_path(&library, &state_id);
+            restore_flat_files(
+                directory,
+                &revision,
+                [
+                    (audio_path.as_path(), Some(audio.as_slice())),
+                    (recap_path.as_path(), recap.as_deref()),
+                    (subtitles_path.as_path(), subtitles.as_deref()),
+                    (
+                        sidecar_path.as_path(),
+                        Some(body.sidecar_json.as_bytes()),
+                    ),
+                ],
+            )
+        })
     })
     .await
     .map_err(|e| ApiError::internal(format!("restore task: {e}")))??;
 
-    Ok(Json(
-        serde_json::json!({ "ok": true, "episodeId": episode_id }),
-    ))
+    Ok(Json(serde_json::json!({
+        "ok": true, "episodeId": id, "restoredSubtitles": restored_subtitles,
+    })))
+}
+
+fn read_restore_revision(
+    library: &std::path::Path,
+    id: &str,
+) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(episode_store::restore_revision_path(
+        library, id,
+    )) {
+        Ok(revision) => Ok(Some(revision)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn restore_flat_files(
+    directory: &std::path::Path,
+    revision: &std::path::Path,
+    artifacts: [(&std::path::Path, Option<&[u8]>); 4],
+) -> Result<(), ApiError> {
+    use std::io::{ErrorKind, Write};
+    let failure =
+        |e: std::io::Error| ApiError::internal(format!("restore write: {e}"));
+    let conflict =
+        || ApiError::conflict("restore would replace local episode files");
+    std::fs::create_dir_all(directory).map_err(failure)?;
+
+    let mut staged = Vec::new();
+    for (path, content) in artifacts {
+        let Some(content) = content else { continue };
+        match std::fs::File::open(path) {
+            Ok(file) => {
+                if !restore_file_matches(file, content).map_err(failure)? {
+                    return Err(conflict());
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let mut file = tempfile::NamedTempFile::new_in(directory)
+                    .map_err(failure)?;
+                file.write_all(content).map_err(failure)?;
+                staged.push((path, file));
+            }
+            Err(e) => return Err(failure(e)),
+        }
+    }
+
+    // Publish the sidecar last so a partial restore is not listed.
+    for (path, file) in staged {
+        file.persist_noclobber(path)
+            .map_err(|e| match e.error.kind() {
+                ErrorKind::AlreadyExists => conflict(),
+                _ => failure(e.error),
+            })?;
+    }
+    // Refresh even on an identical retry: an older sync ACK can hold all
+    // the same file hashes while waiting behind this restore's store lock.
+    let mut file =
+        tempfile::NamedTempFile::new_in(directory).map_err(failure)?;
+    write!(file, "{}", uuid::Uuid::new_v4()).map_err(failure)?;
+    file.persist(revision).map_err(|e| failure(e.error))?;
+    Ok(())
+}
+
+fn restore_file_matches(
+    mut file: std::fs::File,
+    content: &[u8],
+) -> std::io::Result<bool> {
+    use std::io::Read;
+    if file.metadata()?.len() != content.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = [0; 64 * 1024];
+    for chunk in content.chunks(buffer.len()) {
+        let bytes = &mut buffer[..chunk.len()];
+        file.read_exact(bytes)?;
+        if bytes != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Deserialize)]

@@ -23,7 +23,7 @@ import {
   bytesToBase64,
   drive as driveSingleton,
   DriveError,
-  getAudioSync,
+  getAudioSyncForSession,
   isAudioSyncLoaded,
   isAudioSyncLoadFailed,
   openEpisodeIds,
@@ -118,6 +118,7 @@ export function sidecarSpans(json: string): SourceSpan[] | null {
 
 interface EpisodeSummary {
   id: string;
+  captureId?: string | null;
   title: string | null;
   lang: string | null;
   lineCount: number;
@@ -166,6 +167,7 @@ export interface DriveSyncDeps {
     | "trashFile"
     | "folderExists"
   >;
+  scopeDrive?: (assertCurrent: () => void) => DriveSyncDeps["drive"];
   /** The roaming audioSync setting. */
   settings: () => AudioSyncSettings;
   /** Supabase access token, or null when signed out. */
@@ -358,6 +360,10 @@ export async function driveSyncCycle(
       next.vaultFolderId === cfg.vaultFolderId
     );
   };
+  const assertCurrent = () => {
+    if (!current()) throw new Error("Drive sync session changed");
+  };
+  const drive = deps.scopeDrive?.(assertCurrent) ?? deps.drive;
 
   let daemon: { url: string; token: string };
   try {
@@ -373,7 +379,7 @@ export async function driveSyncCycle(
   // it instead of silently re-creating folders next to the trashed ones.
   try {
     if (!current()) return empty;
-    if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
+    if (!(await drive.folderExists(cfg.vaultFolderId))) {
       return {
         ...empty,
         note:
@@ -403,7 +409,7 @@ export async function driveSyncCycle(
   let remote: DriveFile[];
   try {
     if (!current()) return empty;
-    remote = await deps.drive.listSaviFiles();
+    remote = await drive.listSaviFiles();
   } catch (e) {
     if (isRateLimit(e)) return { ...empty, rateLimited: true };
     return { ...empty, note: "couldn't list Google Drive" };
@@ -421,8 +427,8 @@ export async function driveSyncCycle(
     rateLimited: false,
   };
 
-  if (!current()) return result;
-  for (const episode of episodes) {
+  for (let episode of episodes) {
+    if (!current()) break;
     let manifest: SyncManifest;
     const id = encodeURIComponent(episode.id);
     try {
@@ -460,6 +466,11 @@ export async function driveSyncCycle(
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
     const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    const listedId = episode.captureId ?? `ingest:${episode.id}`;
+    if (manifest.episodeId !== episode.id || captureId !== listedId) {
+      result.waiting += 1;
+      continue;
+    }
     const epId = encodeURIComponent(manifest.episodeId);
     // The FITTED id — what actually gets stamped remotely, so it is also what
     // every remote-index lookup must use.
@@ -482,11 +493,20 @@ export async function driveSyncCycle(
       const cloudAudio = index.get(indexKey(captureKey, "audio"));
       const cloudSidecar = index.get(indexKey(captureKey, "sidecar"));
       const checksumsDiffer =
-        manifest.captureId !== undefined &&
         localAudio !== undefined &&
         cloudAudio?.md5Checksum !== undefined &&
         cloudAudio.md5Checksum !== localAudio.md5 &&
         cloudSidecar !== undefined;
+      // Flat ingests cannot import a competing version as a take.
+      // Keep both copies. Empty or malformed spans can look redundant.
+      if (
+        manifest.captureId == null &&
+        cloudAudio &&
+        cloudAudio.md5Checksum !== localAudio?.md5
+      ) {
+        result.keptLocal += 1;
+        continue;
+      }
       if (checksumsDiffer) {
         // Sidecar FIRST. A differing checksum only says cloud ≠ local, and the
         // usual reason is our own last upload going stale the moment we
@@ -494,7 +514,7 @@ export async function driveSyncCycle(
         // COVERS — the question the merge-back is really asking — and reading
         // it costs kilobytes instead of downloading the whole episode.
         if (!current()) return result;
-        const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
+        const sidecarRes = await drive.getMedia(cloudSidecar!.id);
         if (!sidecarRes.ok)
           throw new Error(
             `cloud sidecar download failed (Drive ${sidecarRes.status})`,
@@ -530,7 +550,7 @@ export async function driveSyncCycle(
         // deliverable be uploaded over it below.
         if (addedMs >= MERGE_MIN_NEW_MS) {
           if (!current()) return result;
-          const audioRes = await deps.drive.getMedia(cloudAudio!.id);
+          const audioRes = await drive.getMedia(cloudAudio!.id);
           if (!audioRes.ok)
             throw new Error(
               `cloud audio download failed (Drive ${audioRes.status})`,
@@ -572,18 +592,84 @@ export async function driveSyncCycle(
             continue;
           }
           manifest = (await again.json()) as SyncManifest;
+          if (manifest.capturing) {
+            result.waiting += 1;
+            continue;
+          }
+          if (
+            manifest.episodeId !== episode.id ||
+            (manifest.captureId ?? `ingest:${episode.id}`) !== captureId
+          ) {
+            throw new Error("Episode identity changed during merge");
+          }
+
           if (manifest.driveSyncEligible !== true || !manifest.syncVersion) {
             result.keptLocal += 1;
+            continue;
+          }
+          const available = new Set(manifest.files.map((f) => f.kind));
+          if (!available.has("audio") || !available.has("sidecar")) {
+            result.waiting += 1;
             continue;
           }
         }
       }
 
       if (!current()) return result;
+      // The initial listing and Drive can agree on stale counts, even when
+      // both remote checksums are current. Bracket the fresh summary with
+      // manifests before writing metadata or acknowledging the files.
+      const refreshed = await deps.fetchFn(`${daemonBase}/v2/episodes`, {
+        headers: manifestAuth,
+      });
+      if (!refreshed.ok) {
+        throw new Error(`episode summary ${refreshed.status}`);
+      }
+      const { episodes: summaries } = (await refreshed.json()) as {
+        episodes: EpisodeSummary[];
+      };
+      const merged = summaries.find(
+        (e) =>
+          e.id === manifest.episodeId &&
+          (e.captureId ?? `ingest:${e.id}`) === captureId,
+      );
+      if (
+        !merged ||
+        !Number.isFinite(merged.durationMs) ||
+        merged.durationMs < 0 ||
+        !Number.isInteger(merged.lineCount) ||
+        merged.lineCount < 0
+      ) {
+        throw new Error("Episode summary missing or invalid");
+      }
+      // The listing and manifest are separate reads. A rebuild can
+      // finish between them even when the capture ID is unchanged.
+      assertCurrent();
+      const check = await deps.fetchFn(
+        `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
+        { headers: manifestAuth },
+      );
+      if (!check.ok) throw new Error("Manifest recheck failed");
+      const checked = (await check.json()) as SyncManifest;
+      if (
+        checked.capturing ||
+        checked.episodeId !== manifest.episodeId ||
+        checked.captureId !== manifest.captureId ||
+        checked.restoreRevision !== manifest.restoreRevision ||
+        checked.driveSyncEligible !== true ||
+        checked.syncVersion !== manifest.syncVersion ||
+        JSON.stringify(checked.files) !== JSON.stringify(manifest.files)
+      ) {
+        result.waiting += 1;
+        continue;
+      }
+      episode = merged;
+
+      assertCurrent();
       if (!folderCache.has(folderKey)) {
         folderCache.set(
           folderKey,
-          deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!),
+          drive.ensureFolderPath(folderPath, cfg.vaultFolderId),
         );
       }
       const parentId = await folderCache.get(folderKey)!;
@@ -592,24 +678,33 @@ export async function driveSyncCycle(
       const description = identityDescription(captureId, manifest.episodeId);
       if (!current()) return result;
       for (const kind of UPLOAD_ORDER) {
+        assertCurrent();
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
         const existing = index.get(indexKey(captureKey, kind));
         if (existing && existing.md5Checksum === entry.md5) {
-          // Content already synced. Backfill/refresh the show identity in
-          // appProperties (added after older uploads; drifts on a show
-          // rename) so Drive-sourced rows group and label correctly.
+          // Matching bytes can still have stale summary metadata from an
+          // older sync. Repair it without uploading the media again.
           const desired = appProps(kind, captureKey, manifest, episode, lang);
           const have = existing.appProperties;
-          if (
-            existing.description !== description ||
-            (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
-            (desired.saviShow && have?.saviShow !== desired.saviShow)
-          ) {
+          const patch: Partial<SaviAppProperties> = {};
+          const keys = [
+            "saviShowId",
+            "saviShow",
+            "saviDurationMs",
+            "saviLineCount",
+          ] as const;
+          for (const key of keys) {
+            if (desired[key] && desired[key] !== have?.[key]) {
+              patch[key] = desired[key];
+            }
+          }
+          const rename = existing.description !== description;
+          if (rename || Object.keys(patch).length) {
             if (!current()) return result;
-            await deps.drive.updateMetadata(existing.id, {
-              appProperties: desired,
-              description,
+            await drive.updateMetadata(existing.id, {
+              ...(rename ? { description } : {}),
+              ...(Object.keys(patch).length ? { appProperties: patch } : {}),
             });
           }
           continue;
@@ -625,13 +720,14 @@ export async function driveSyncCycle(
           entry.size,
           entry.sha256,
         );
+        assertCurrent();
         const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
 
         let stored: DriveFile;
         if (existing) {
           if (!current()) return result;
-          stored = await deps.drive.resumableUpdate(
+          stored = await drive.resumableUpdate(
             existing.id,
             bytes,
             MIME[kind],
@@ -642,7 +738,7 @@ export async function driveSyncCycle(
           );
         } else {
           if (!current()) return result;
-          stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
+          stored = await drive.resumableCreate(bytes, MIME[kind], {
             name,
             parents: [parentId],
             appProperties: props,
@@ -661,7 +757,7 @@ export async function driveSyncCycle(
           if (!existing) {
             try {
               if (!current()) return result;
-              await deps.drive.trashFile(stored.id);
+              await drive.trashFile(stored.id);
             } catch {
               /* best-effort */
             }
@@ -709,14 +805,18 @@ export async function driveSyncCycle(
           result.keptLocal += 1;
           continue;
         }
-        // Every artifact is verified and preparation acknowledged → reclaim.
-        const episodeId = encodeURIComponent(manifest.episodeId);
-        const syncVersion = encodeURIComponent(manifest.syncVersion);
+        // Acknowledgment covers both the account-bound version and its files.
         const del = await deps.fetchFn(
-          `${daemonBase}/v2/episodes/${episodeId}?syncVersion=${syncVersion}`,
+          `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
           {
             method: "DELETE",
-            headers: manifestAuth,
+            headers: { ...manifestAuth, "content-type": "application/json" },
+            body: JSON.stringify({
+              syncVersion: manifest.syncVersion,
+              captureId: manifest.captureId ?? null,
+              restoreRevision: manifest.restoreRevision,
+              files: manifest.files,
+            }),
           },
         );
         if (del.ok) {
@@ -739,6 +839,7 @@ export async function driveSyncCycle(
           "were kept.";
       }
     } catch (e) {
+      if (!current()) break;
       // Keep diagnostics while distinguishing permanent failures from backoff.
       if (!result.firstError) result.firstError = String(e);
       if (isRateLimit(e)) {
@@ -853,7 +954,8 @@ function tauriDeps(): DriveSyncDeps {
       return { url: info.url, token: info.token };
     },
     drive: driveSingleton,
-    settings: () => getAudioSync(),
+    scopeDrive: (assertCurrent) => driveSingleton.forSession(assertCurrent),
+    settings: () => getAudioSyncForSession(api.token),
     cloudToken: () => api.token,
     fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
     now: () => Date.now(),
