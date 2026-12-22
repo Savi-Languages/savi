@@ -280,8 +280,7 @@ async fn context_edits_invalidate_analysis_and_hovers_reuse_committed_cues() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_context_edits_contract() {
-    let Ok(url)=isolated_database_url().await else{return};
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     context_revision_contract(&s,&format!("context-contract-{}",uuid::Uuid::new_v4())).await;
@@ -289,13 +288,7 @@ async fn postgres_context_edits_contract() {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_publication_and_restart_contract() {
-    let Ok(url) = isolated_database_url().await else {
-        return;
-    };
-    assert!(
-        (url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")),
-        "Use the isolated local review database only"
-    );
+    let Some(url) = isolated_database_url().await else { return };
     let s = savi_cloud::store::PgStore::connect_for_tests(&url)
         .await
         .unwrap();
@@ -649,10 +642,7 @@ async fn provider_receipt_survives_polling_and_fences_stale_workers() {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_provider_receipt_contract() {
-    let Ok(url) = isolated_database_url().await else {
-        return;
-    };
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s = savi_cloud::store::PgStore::connect_for_tests(&url)
         .await
         .unwrap();
@@ -817,8 +807,7 @@ async fn generic_word_corrections_reach_review_and_reject_old_offline_actions() 
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_shared_word_corrections_contract() {
-    let Ok(url) = isolated_database_url().await else { return; };
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s = savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     let user = format!("word-contract-{}", uuid::Uuid::new_v4());
@@ -888,8 +877,7 @@ async fn content_snapshots_fence_old_workers_and_preserve_review_history() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_content_revision_contract() {
-    let Ok(url)=isolated_database_url().await else{return};
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();
     s.migrate().await.unwrap();
     content_revision_contract(&s,&format!("source-contract-{}",uuid::Uuid::new_v4())).await;
@@ -965,8 +953,7 @@ async fn daily_analysis_budget_is_durable_and_distinct_from_admissions() {
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_daily_analysis_budget_contract() {
-    let Ok(url)=isolated_database_url().await else{return};
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     // Only this isolated test ledger is reset; no application or learner rows.
     let pool=sqlx::PgPool::connect(&url).await.unwrap();sqlx::query("DELETE FROM review_analysis_starts").execute(&pool).await.unwrap();
@@ -1000,8 +987,7 @@ async fn source_registration_preserves_early_interest_without_leaving_stale_vari
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_early_interest_contract() {
-    let Ok(url)=isolated_database_url().await else{return};
-    assert!((url.starts_with("postgres://127.0.0.1:55439/") || url.starts_with("postgres://127.0.0.1:55441/")));
+    let Some(url) = isolated_database_url().await else { return };
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     early_interest_contract(&s,&format!("early-interest-{}",uuid::Uuid::new_v4())).await;
 }
@@ -1024,16 +1010,64 @@ async fn status_and_learner_profile_are_bounded_without_transcript_or_full_basel
     assert_eq!(poll_delay_ms(50,true),5_000);
 }
 
-#[cfg(feature="postgres")]
-async fn isolated_database_url()->Result<String,Box<dyn std::error::Error>> {
-    let base=std::env::var("SAVI_REVIEW_TEST_DATABASE_URL")?;
-    let mut parsed=url::Url::parse(&base)?;
-    assert_eq!(parsed.host_str(),Some("127.0.0.1"),"Never run contract fixtures against a remote database");
-    assert!(matches!(parsed.port(),Some(55439|55441)));
-    let pool=sqlx::PgPool::connect(&base).await?;
-    let name=format!("savi79_contract_{}",uuid::Uuid::new_v4().simple());
-    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'")).execute(&pool).await?;
-    pool.close().await;parsed.set_path(&format!("/{name}"));Ok(parsed.to_string())
+// Validate the endpoint before opening a connection. CI supplies the
+// service role in the URL, while the local fixture uses the default role.
+#[cfg(feature = "postgres")]
+fn review_fixture_url(raw: &str) -> Option<url::Url> {
+    let url = url::Url::parse(raw).ok()?;
+    let allowed = url.scheme() == "postgres"
+        && url.host_str() == Some("127.0.0.1")
+        && matches!(url.port(), Some(55439 | 55441))
+        && matches!(url.username(), "" | "savi_egress")
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    allowed.then_some(url)
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn review_fixture_accepts_local_and_ci_urls_only() {
+    for raw in [
+        "postgres://127.0.0.1:55439/review",
+        "postgres://127.0.0.1:55441/postgres",
+        "postgres://savi_egress@127.0.0.1:55441/postgres",
+    ] {
+        assert!(review_fixture_url(raw).is_some());
+    }
+    for raw in [
+        "postgres://127.0.0.1:5432/postgres",
+        "postgres://savi_egress@example.invalid:55441/postgres",
+        "postgres://127.0.0.1:55441/postgres?host=example.invalid",
+        "postgres://other@127.0.0.1:55439/postgres",
+        "https://127.0.0.1:55441/postgres",
+    ] {
+        assert!(review_fixture_url(raw).is_none());
+    }
+}
+
+#[cfg(feature = "postgres")]
+async fn isolated_database_url() -> Option<String> {
+    let raw = match std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") {
+        Ok(raw) => raw,
+        Err(std::env::VarError::NotPresent) => return None,
+        Err(_) => panic!("Invalid review fixture environment variable"),
+    };
+    let mut url = review_fixture_url(&raw)
+        .expect("Use the isolated local review database only");
+    let pool = sqlx::PgPool::connect(url.as_str())
+        .await
+        .expect("Connect to the configured review fixture");
+    let name = format!("savi79_contract_{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(&format!(
+        "CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'"
+    ))
+    .execute(&pool)
+    .await
+    .expect("Create an isolated review database");
+    pool.close().await;
+    url.set_path(&format!("/{name}"));
+    Some(url.to_string())
 }
 
 async fn reading_arrival_contract(s:&dyn Store,user:&str) {
@@ -1058,7 +1092,7 @@ async fn reading_arrival_prepares_in_bounded_batches_without_opening_review(){re
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_reading_arrival_and_bounded_projection_contract(){
-    let Ok(url)=isolated_database_url().await else{return};
+    let Some(url) = isolated_database_url().await else { return };
     let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();
     reading_arrival_contract(&s,"qa").await;
     let rows=(0..1438).map(|n|Knowledge{id:format!("seed:{n}"),forms:vec![format!("単語{n}")],meaning:"説明".repeat(900),source:"confirmed".into(),points:vec![]}).collect();
@@ -1081,7 +1115,7 @@ fn model_selects_short_ids_and_cannot_rewrite_dictionary_identity_or_quote(){
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_abandoned_staging_expires_without_deleting_hover_evidence() {
-    let Ok(url)=isolated_database_url().await else{return};
+    let Some(url) = isolated_database_url().await else { return };
     let store=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();store.migrate().await.unwrap();
     let pool=sqlx::PgPool::connect(&url).await.unwrap();
     let mut abandoned=Job::new("expiry",line("食べる"),false);abandoned.status="staged".into();
@@ -1111,7 +1145,12 @@ async fn independent_hover_evidence_survives_a_different_captured_track(){unmatc
 #[cfg(feature="postgres")]
 #[tokio::test]
 async fn postgres_independent_hover_evidence_contract(){
- let Ok(url)=isolated_database_url().await else{return};let s=savi_cloud::store::PgStore::connect_for_tests(&url).await.unwrap();s.migrate().await.unwrap();unmatched_hover_contract(&s,"mismatch").await;
+    let Some(url) = isolated_database_url().await else { return };
+    let s = savi_cloud::store::PgStore::connect_for_tests(&url)
+        .await
+        .unwrap();
+    s.migrate().await.unwrap();
+    unmatched_hover_contract(&s, "mismatch").await;
 }
 
 #[test]
