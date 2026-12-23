@@ -50,6 +50,15 @@ test('a new untimed song target keeps its source and can be rated',
     await press('I already know this');
     const done = page.getByRole('heading', { name: 'Episode complete' });
     await expect(done).toBeVisible();
+    const result = '1 reviewed · 1 already known · 0 skipped';
+    await expect(page.getByText(result, { exact: false })).toBeVisible();
+    await press('Choose another episode');
+    await expect(page.getByText('2 episodes · 1 item ready')).toBeVisible();
+    await press(/Review Synthetic podcast, Synthetic episode, 1 item ready/);
+    await press('Skip for now');
+    await expect(done).toBeVisible();
+    const skipped = '0 reviewed · 1 skipped';
+    await expect(page.getByText(skipped, { exact: true })).toBeVisible();
   },
 );
 
@@ -183,7 +192,8 @@ test('remembered cards stay out of episode review until their due time',async({p
   await activate(page.getByRole('button',{name:/I remembered it/}),info);
   await expect(page.getByRole('heading',{name:'秩序',exact:true})).toBeVisible();
   await activate(page.getByRole('button',{name:'Back to episodes'}),info);
-  await expect(page.getByRole('button',{name:/Review Antihero/})).toHaveAccessibleName(/1 items ready/);
+  const antihero = page.getByRole('button', { name: /Review Antihero/ });
+  await expect(antihero).toHaveAccessibleName(/1 item ready$/);
   await activate(page.getByRole('button',{name:'Sync now'}),info);
   await activate(page.getByRole('button',{name:/Review Antihero/}),info);
   await expect(page.getByRole('heading',{name:'秩序',exact:true})).toBeVisible();

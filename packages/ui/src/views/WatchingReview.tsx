@@ -20,6 +20,10 @@ import {
   type WatchReviewItem,
 } from "../lib/watchReview";
 
+function readyLabel(count: number) {
+  return `${count} ${count === 1 ? "item" : "items"} ready`;
+}
+
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
@@ -54,6 +58,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
+  const [sessionKnown, setSessionKnown] = useState(0);
   const [recordedEpisodes, setRecordedEpisodes] = useState<LibraryEpisode[]>([]);
   const [libraryWarning, setLibraryWarning] = useState("");
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">("idle");
@@ -174,6 +179,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setSessionReviewed(0);
     setSessionAgain(0);
     setSessionSkipped(0);
+    setSessionKnown(0);
     setError("");
     setSession({ show, title, lang, ids: episodeItems.map(i => i.id) });
   }
@@ -313,6 +319,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         finishItem(item.id);
         setSessionReviewed(count => count + 1);
         if (rating === "again" || rating === "episode_again") setSessionAgain(count => count + 1);
+      } else if (rating === "already_known") {
+        finishItem(item.id);
+        setSessionKnown(count => count + 1);
       } else if (!["admit", "listening", "restore"].includes(rating)) {
         finishItem(item.id);
         setSessionSkipped(count => count + 1);
@@ -407,6 +416,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         }),
       );
   }, [items, lang, recordedEpisodes, now]);
+  const episodeCount = groupedItems.reduce(
+    (count, show) => count + show.episodes.length, 0,
+  );
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm font-medium text-text transition-colors hover:border-accent disabled:opacity-50";
   const primaryButton =
@@ -451,7 +463,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         {lang === "ja" && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
         <section aria-label="Episodes" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
+            <p className="text-sm text-muted">
+              {episodeCount} {episodeCount === 1 ? "episode" : "episodes"}
+              {" · "}{readyLabel(filteredItems.length)}
+            </p>
             <button className={secondaryButton} disabled={busy || loading} onClick={() => { void load(); refreshLibrary(); }}>Sync now</button>
           </div>
           {libraryWarning && <p className="text-sm text-muted">{libraryWarning}</p>}
@@ -468,13 +483,20 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
               <div className="divide-y divide-border">
                 {show.episodes.map(episode => (
-                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
+                  <button key={episode.id}
+                    aria-label={`Review ${show.show}, ${episode.title}, ` +
+                      readyLabel(episode.ready.length)}
                     className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
                     disabled={busy || episode.ready.length === 0}
                     onClick={() => startEpisode(show.show, episode.title, episode.items.filter(ready))}>
                     <span className="min-w-0">
                       <span className="block font-medium">{episode.title}</span>
-                      <span className="mt-1 block text-sm text-muted">{episode.ready.length} {episode.ready.length === 1 ? "item" : "items"} ready{episode.items.length === 0 ? " · No saved review items yet" : ` · ${episode.items.length} saved`}</span>
+                      <span className="mt-1 block text-sm text-muted">
+                        {readyLabel(episode.ready.length)}
+                        {episode.items.length === 0
+                          ? " · No saved review items yet"
+                          : ` · ${episode.items.length} saved`}
+                      </span>
                       {Number.isFinite(episode.nextDue) && <span className="mt-1 block text-xs text-muted">Next review {new Date(episode.nextDue).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
                     </span>
                     {episode.ready.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
@@ -646,7 +668,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               Episode complete
             </h2>
             <p className="max-w-md text-muted">
-              {sessionReviewed} reviewed · {sessionSkipped} skipped{sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
+              {sessionReviewed} reviewed
+              {sessionKnown ? ` · ${sessionKnown} already known` : ""}
+              {" · "}{sessionSkipped} skipped
+              {sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
             </p>
             <p className="max-w-md text-sm text-muted">You’ve reached the end of this episode’s saved items. Any ratings you gave are saved; skipped items remain available.</p>
             <button className={primaryButton} onClick={() => setSession(null)}>Choose another episode</button>

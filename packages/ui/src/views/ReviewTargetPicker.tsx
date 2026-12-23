@@ -22,7 +22,11 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
         if(!current)return;
         const seen=new Set<string>();
         setChoices((r.tokens??[]).filter((t:any)=>typeof t.text==='string'&&typeof t.lemma==='string'&&t.text.trim()&&item.lineText.includes(t.text)&&t.lemma!==item.focus&&t.text!==item.focus&&!seen.has(t.lemma)&&seen.add(t.lemma)).map((t:any)=>({quote:t.text,focus:t.lemma})));
-      }).catch(()=>{if(current)setMessage('Word suggestions are unavailable. You can still enter an expression from the subtitle.');});
+      }).catch(() => {
+        if (current) setMessage(
+          'Word suggestions are unavailable. Enter a phrase from this line.',
+        );
+      });
     return()=>{current=false;};
   },[open,item.id,item.lang,item.lineText,item.focus]);
   function toggle(target:Target) {
@@ -66,7 +70,19 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
         Choose up to eight words or phrases. Each gets its own review card.
       </p>
       <div className="flex flex-wrap gap-2">{choices.map(target=><button key={target.focus} type="button" role="checkbox" aria-checked={selected.some(t=>t.focus===target.focus)} disabled={busy} onClick={()=>toggle(target)} className={`rounded-lg border px-3 py-2 ${selected.some(t=>t.focus===target.focus)?'border-accent bg-accent/15 text-accent':'border-border bg-surface-2'}`}>{target.quote}</button>)}</div>
-      <label className="block text-sm">Another word or expression<input className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2 text-base" value={phrase} disabled={busy} onChange={e=>setPhrase(e.target.value)} placeholder="Copy an exact phrase from the subtitle"/></label>
+      <label className="block text-sm">
+        Another word or expression
+        <input
+          className={
+            'mt-1 w-full rounded-lg border border-border ' +
+            'bg-surface-2 p-2 text-base'
+          }
+          value={phrase}
+          disabled={busy}
+          onChange={e => setPhrase(e.target.value)}
+          placeholder="Copy a phrase from this line"
+        />
+      </label>
       <button type="button" className="text-sm text-accent" disabled={busy||!phrase.trim()} onClick={selectPhrase}>Select expression</button>
       {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
       {message&&<p role="status" className="text-sm text-muted">{message}</p>}

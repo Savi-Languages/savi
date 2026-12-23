@@ -31,6 +31,10 @@ it('lets the learner mark an item already known before revealing or opening more
  const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT');
  expect(writes).toHaveLength(1); expect(writes[0][0]).toBe('/first');
  expect(writes[0][2].rating).toBe('already_known');
+ grade();
+ await screen.findByRole('heading', { name: 'Episode complete' });
+ const result = '1 reviewed · 1 already known · 0 skipped';
+ expect(screen.getByText(result)).toBeTruthy();
 });
 it('starts with naturally sorted episodes and counts instead of a global practice card', async () => {
  setup(); const rows = await screen.findAllByRole('button', { name: /Review Trillion Game/ });
