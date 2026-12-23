@@ -7,6 +7,7 @@ import AppShell from '../../../packages/ui/src/views/AppShell';
 import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
 import ReviewPage from '../../../packages/ui/src/views/ReviewPage';
 import PlayerView from '../../../packages/ui/src/views/PlayerView';
+import TakesView from '../../../packages/ui/src/views/TakesView';
 import type { LibraryEpisode } from '../../../packages/ui/src/lib/driveLibrary';
 import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
 import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
@@ -39,6 +40,16 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
   if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
+  if (path === '/v2/episodes/sample-ep2/takes') {
+    return respond({
+      libraryId: 'sample-ep2',
+      episodeMaxMs: 5000,
+      takes: [1, 2].map(n => ({
+        takeId: 'take-' + n, createdAtMs: n, enabled: true,
+        durationMs: 5000, coveredRanges: [[0, 5000]],
+      })),
+    });
+  }
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
   if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
@@ -81,4 +92,49 @@ function ImportPreviewSample(){
 }
 const surface=new URLSearchParams(location.search).get('surface');
 const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
-createRoot(document.getElementById('root')!).render(surface==='player'?<PlayerView episode={playerEpisode} onBack={()=>location.reload()} onSynthesis={()=>{}} onTakes={()=>{}}/>:<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);
+function PlayerSample() {
+  const [takes, setTakes] = useState(false);
+  return (
+    <div className="app">
+      <PlayerView
+        episode={playerEpisode}
+        minimized={takes}
+        onBack={() => location.reload()}
+        onSynthesis={() => {}}
+        onTakes={() => setTakes(true)}
+        onExpand={() => setTakes(false)}
+      />
+      {takes && (
+        <TakesView
+          episode={playerEpisode}
+          onBack={() => setTakes(false)}
+          playerMinimized
+        />
+      )}
+    </div>
+  );
+}
+
+function Sample() {
+  if (surface === 'player') return <PlayerSample/>;
+  return (
+    <AppShell route={{page:surface === 'import' ? 'settings' : 'review'}}>
+      {surface === 'menu' ? <ReviewPage/> : surface === 'import' ? (
+        <div className="mx-auto flex max-w-4xl flex-col gap-4 p-3">
+          <NetflixImportSection/>
+          <ImportPreviewSample/>
+        </div>
+      ) : surface === 'targets' ? (
+        <div className="mx-auto max-w-4xl p-3">
+          <TargetWordsPanel
+            source="sample-targets"
+            title="Antihero: Season 1: Episode 2"
+            lang="ja"
+          />
+        </div>
+      ) : <WatchingReview onBack={() => location.reload()}/>}
+    </AppShell>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<Sample/>);

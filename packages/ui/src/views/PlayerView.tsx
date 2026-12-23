@@ -1,5 +1,11 @@
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -87,6 +93,8 @@ interface Props {
    *  mounted either way — that persistence is the whole feature: leaving the
    *  player no longer stops the audio, it shrinks it. */
   minimized?: boolean;
+  /** Only the main shell has a tab bar on phones and sidebar on desktop. */
+  withSidebar?: boolean;
   /** Review owns foreground audio and engagement while its page is visible. */
   reviewActive?: boolean;
   /** The show-grid key this episode was opened under (`nowPlaying.showKey`) —
@@ -104,6 +112,7 @@ interface Props {
 export default function PlayerView({
   episode,
   minimized = false,
+  withSidebar = false,
   reviewActive = false,
   showKey,
   onBack,
@@ -135,7 +144,9 @@ export default function PlayerView({
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
+  const reviewing = useRef(reviewActive);
+  useLayoutEffect(() => {
+    reviewing.current = reviewActive;
     pauseForCompetingReview(audioRef.current, reviewActive);
   }, [reviewActive]);
   const appLang = useAppLang();
@@ -540,41 +551,48 @@ export default function PlayerView({
         backdropUrl: showArt?.backdropUrl,
       }),
     );
-    navigator.mediaSession.metadata = metadata;
-    navigator.mediaSession.setActionHandler("play", () => {
-      if (reviewActive) return;
+    const session = navigator.mediaSession;
+    session.metadata = metadata;
+    // The OS can deliver a queued action after another player takes over.
+    const actions: MediaSessionAction[] = [];
+    const bind = (
+      action: MediaSessionAction,
+      handle: MediaSessionActionHandler,
+    ) => {
+      session.setActionHandler(action, (details) => {
+        if (session.metadata === metadata) handle(details);
+      });
+      actions.push(action);
+    };
+    bind("play", () => {
+      if (reviewing.current) return;
       void audioRef.current?.play().catch(() => {});
     });
-    navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+    bind("pause", () => audioRef.current?.pause());
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
-    navigator.mediaSession.setActionHandler("previoustrack", goPrev);
-    navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    bind("previoustrack", goPrev);
+    bind("nexttrack", goNext);
     // Lock-screen scrubber: a position the OS can render, and seek gestures.
-    navigator.mediaSession.setActionHandler("seekbackward", (d) => {
+    bind("seekbackward", (d) => {
       const audio = audioRef.current;
       if (audio) seekToMs(Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000));
     });
-    navigator.mediaSession.setActionHandler("seekforward", (d) => {
+    bind("seekforward", (d) => {
       const audio = audioRef.current;
       if (audio) seekToMs((audio.currentTime + (d.seekOffset ?? 10)) * 1000);
     });
-    navigator.mediaSession.setActionHandler("seekto", (d) => {
+    bind("seekto", (d) => {
       if (typeof d.seekTime === "number") seekToMs(d.seekTime * 1000);
     });
     updatePositionState();
     return () => {
-      if (navigator.mediaSession.metadata !== metadata) return;
-      navigator.mediaSession.metadata = null;
-      navigator.mediaSession.setActionHandler("play", null);
-      navigator.mediaSession.setActionHandler("pause", null);
-      navigator.mediaSession.setActionHandler("previoustrack", null);
-      navigator.mediaSession.setActionHandler("nexttrack", null);
-      navigator.mediaSession.setActionHandler("seekbackward", null);
-      navigator.mediaSession.setActionHandler("seekforward", null);
-      navigator.mediaSession.setActionHandler("seekto", null);
+      if (session.metadata !== metadata) return;
+      // On unmount React detaches the ref first. A poster update keeps it.
+      if (!audioRef.current) session.playbackState = "none";
+      session.metadata = null;
+      for (const action of actions) session.setActionHandler(action, null);
     };
   }, [
-    reviewActive,
     sidecar,
     episode.title,
     showLabel,
@@ -684,7 +702,11 @@ export default function PlayerView({
           );
         }}
         onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
+        onPlay={(e) => {
+          if (pauseForCompetingReview(e.currentTarget, reviewing.current)) {
+            return;
+          }
+          if (e.currentTarget.paused) return;
           setPlaying(true);
           startClock();
           holdAudible();
@@ -743,7 +765,14 @@ export default function PlayerView({
     return (
       <>
         {audioEl}
-        <div className="fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-[15rem] md:right-3">
+        <div
+          className={
+            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
+            (withSidebar
+              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-60"
+              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
+          }
+        >
         <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
           <button
             type="button"

@@ -209,6 +209,49 @@ test('the review menu renders every option in one card style',async({page},info)
   expect(errors).toEqual([]);
 });
 
+test('the app shell responds to changes in the top safe area',
+  async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Inset override requires CDP');
+    await page.goto('/qa/');
+    const main = page.getByRole('main');
+    await expect(main).toBeVisible();
+    const top = async () => (await main.boundingBox())?.y;
+    expect(await top()).toBe(0);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      for (const inset of [36, 0]) {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+          insets: { top: inset },
+        });
+        await expect.poll(top).toBe(inset);
+      }
+    } finally {
+      await cdp.detach();
+    }
+  },
+);
+
+test('the mini player leaves the Takes rebuild button clear',
+  async ({ page }, info) => {
+    await page.goto('/qa/?surface=player');
+    const button = (name: string | RegExp) =>
+      page.getByRole('button', { name });
+    await activate(button(/Takes —/), info);
+    await activate(page.getByRole('checkbox').first(), info);
+    const rebuild = button('Rebuild episode');
+    const reopen = button(/Open the player/);
+    await expect(rebuild).toBeEnabled();
+    await expect(reopen).toBeInViewport();
+    const action = await rebuild.boundingBox();
+    const player = await reopen.boundingBox();
+    if (!action || !player) throw Error('Missing Takes controls');
+    expect(action.y + action.height).toBeLessThanOrEqual(player.y);
+    await rebuild.click({ trial: true });
+    await activate(reopen, info);
+    await expect(button(/Takes —/)).toBeVisible();
+  },
+);
+
 test('the player draws its controls as icons, not glyphs',async({page},info)=>{
   await page.goto('/qa/?surface=player');
   await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
