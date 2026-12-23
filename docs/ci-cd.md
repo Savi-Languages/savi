@@ -1,14 +1,13 @@
 # CI/CD
 
-Five GitHub Actions workflows. One runs the tests — **on merge only; nothing
-tests a PR**; two deploy the always-on services and handle both production
-(merge to `main`) and PR previews; one ships the desktop app, which is
-downloaded rather than deployed and so only runs on a merge; and
-`request-review.yml` asks Leon to review Khalifa's PRs once they are ready.
+The [workflows](../.github/workflows/) separate PR checks, full testing,
+previews and releases.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [No tests on PRs](#no-tests-on-prs) |
+| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none |
+| [Preflight](../.github/workflows/preflight.yml) | none | [PR checks](#pr-checks) |
+| [Verification](../.github/workflows/pr-verification.yml) | none | PR evidence and approval |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -101,15 +100,38 @@ with no new commit — without it, that transition fires no `pull_request`
 event at all, and a draft-opened PR would sit without a preview until its next
 push.
 
-### No tests on PRs
+### PR checks
 
-PRs run no tests at all — not `test.yml`, and not `deploy-cloud.yml`'s
-`cargo check` either. A PR gets only its preview deploys (the web preview
-always, the backend preview behind its label). The whole suite runs once the
-change lands on `main`, so a breakage is found **after** the merge, as a red
-run on `main`. Before merging anything risky, run the checks locally, or use
-*Run workflow* on the branch — that runs every tier, both shipping hosts
-included.
+**Soak preflight** checks the proposed merge on ready PRs and new pushes.
+It checks version alignment, line endings, Rust formatting and Prettier
+on changed source, direct workspace dependencies, the script suite and
+TypeScript. The script suite covers line width, commented-out statements
+and Coast styling. Shared contracts compile without ambient DOM or Node
+types. Frontend changes run the small-phone and desktop Chromium projects.
+When the Coast kit lands, include its component tests and approved visual
+spec in that same PR. The browser projects discover the spec automatically.
+
+**Soak evidence and approval** checks the current head and refreshes on
+description changes and review events. Use the [template](../.github/pull_request_template.md).
+Put each field on one line. Use synthetic data in a reviewed GitHub video.
+Include the complete tested commit SHA, demonstrated scope, checks and
+compatibility case. For tooling changes show the closest affected flow
+and explain which technical behavior the video cannot prove. Revalidate
+after every push. A current independent approval is required and outstanding
+change requests must be resolved. Reviewers must watch the clip and check
+the claims. A link alone cannot establish content or privacy.
+
+The full Tests workflow still runs on main and manual dispatch. Before
+merging, run it on the candidate branch and verify its head. To include
+the Tauri library tests, enable the optional desktop shell input or use
+`pnpm test:desktop-shell` locally. This can fetch FFmpeg and build Whisper.
+The normal `pnpm test` command includes the four non-shell Cargo suites.
+
+Require both named checks in the main ruleset after the workflows are
+available on main. Require conversation resolution and approval of the
+latest push, and dismiss stale approvals. Refresh older PRs against main
+so that they produce the checks. A green preview alone does not verify
+the change.
 
 ## Backend previews
 

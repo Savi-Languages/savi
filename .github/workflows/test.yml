@@ -1,11 +1,6 @@
 name: Tests
 
-# Merges into main, and manual runs. NOT pull requests: PR-time testing was
-# removed on purpose — PRs get only their preview deploys (deploy-web.yml,
-# and deploy-cloud.yml behind the `backend preview` label), and the suite
-# below runs once the change lands. A failure here therefore shows up on main,
-# after the merge; run the checks locally (or *Run workflow* on the branch)
-# before merging anything where that matters.
+# Full suite on main or manual dispatch. See preflight.yml for PRs.
 #
 # Two tiers (SV-51). A private repo is billed 10× for macOS minutes and 2× for
 # Windows. Now:
@@ -28,7 +23,12 @@ name: Tests
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      desktop_shell:
+        description: Test the Tauri shell on both hosts (builds Whisper)
+        type: boolean
+        default: false
 
 # A force-push should not leave two runs racing over the same branch.
 # Superseding an in-flight run is safe here — unlike the release workflow,
@@ -274,6 +274,10 @@ jobs:
       - name: savi-daemon
         run: cargo test -p savi-daemon
 
+      - name: Desktop shell library
+        if: github.event_name == 'workflow_dispatch' && inputs.desktop_shell
+        run: pnpm test:desktop-shell
+
   typescript:
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
@@ -301,6 +305,8 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint:architecture
 
       - name: Tests (vitest)
         run: pnpm test:ts

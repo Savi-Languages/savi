@@ -29,9 +29,14 @@
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh",
     "pr-review": "node scripts/pr-review.mjs setup",
     "pr-review:setup": "node scripts/pr-review.mjs setup",
-    "pr-review:clean": "node scripts/pr-review.mjs clean"
+    "pr-review:clean": "node scripts/pr-review.mjs clean",
+    "test:desktop-shell": "node scripts/ensure-ffmpeg.mjs && cargo test --locked -p savi --lib",
+    "lint:architecture": "node scripts/lint-architecture.mjs",
+    "lint:ui": "node scripts/lint-ui.mjs",
+    "lint:comments": "node scripts/lint-comments.mjs"
   },
   "devDependencies": {
+    "@types/node": "26.5.1",
     "prettier": "^3.9.9"
   }
 }
