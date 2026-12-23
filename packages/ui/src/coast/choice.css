@@ -8,7 +8,7 @@
   padding: var(--coast-space-1);
   gap: 2px;
   background: var(--coast-soft);
-  border-radius: var(--coast-control-radius);
+  border-radius: var(--coast-choice-radius);
 }
 
 .coast-choice[role="group"] {
@@ -21,10 +21,10 @@
   min-height: var(--coast-control);
   overflow-wrap: anywhere;
   padding: var(--coast-space-2);
-  border-radius: var(--coast-item-radius);
+  border-radius: var(--coast-choice-radius);
   font: inherit;
   font-size: var(--coast-label);
-  font-weight: 600;
+  font-weight: 640;
   line-height: 1.32;
   color: var(--coast-muted);
   background: transparent;
@@ -33,11 +33,15 @@
     background-color var(--coast-quick);
 }
 
+.coast-choice[role="group"] > button {
+  font-size: var(--coast-shelf-label);
+  font-weight: 610;
+}
+
 .coast-choice > button:is([aria-current="true"], [aria-pressed="true"]) {
   background: var(--coast-surface);
-  color: var(--coast-ink);
+  color: var(--coast-focus);
   box-shadow: var(--coast-selected-shadow);
-  font-weight: 700;
 }
 
 .coast-choice > button:focus-visible {
@@ -46,7 +50,7 @@
 }
 
 @media (hover: hover) {
-  .coast-choice > button:hover {
+  .coast-choice > button:where(:hover) {
     color: var(--coast-ink);
   }
 }

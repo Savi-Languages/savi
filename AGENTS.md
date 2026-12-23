@@ -38,7 +38,9 @@ users share the same local registry. Read-only research needs no reservation.
   app and package source, including new files. Run the owning tests and
   [mobile checks](docs/mobile-review-qa.md). Inspect phone and desktop in
   both themes, long labels, keyboard navigation and reduced motion.
-  The linter cannot judge the rendered result.
+  Run `pnpm test:visual` for the migrated Library and Stats choices.
+  Add a reference for each newly migrated surface from the reviewed
+  design. Never accept a failing app capture as the new reference.
 
 ## Documentation and comments
 
@@ -48,6 +50,8 @@ users share the same local registry. Read-only research needs no reservation.
 - Explain a constraint, a tradeoff or a surprising failure in a comment.
   Remove commented-out implementations when editing that logic. Prefer
   clear names over narrating the code. Keep routine fix notes in the PR.
+  `pnpm lint:comments` flags standalone commented calls, assignments and
+  literal boolean setter narration. Give worked examples a visible label.
 
 ## Behavior changes and repairs
 

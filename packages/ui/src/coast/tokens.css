@@ -10,7 +10,7 @@
   --coast-focus: #8ec0ff;
   --coast-accent: #2462de;
   --coast-on-accent: #ffffff;
-  --coast-selected-shadow: 0 1px 4px #0003;
+  --coast-selected-shadow: 0 1px 5px #132e4c12, 0 1px 2px #132e4c14;
 }
 
 [data-coast="light"] {
@@ -29,8 +29,8 @@
   --coast-control: 48px;
   --coast-space-1: 4px;
   --coast-space-2: 8px;
-  --coast-control-radius: 13px;
-  --coast-item-radius: 10px;
+  --coast-choice-radius: 30px;
+  --coast-shelf-label: 0.9375rem;
   --coast-label: 0.875rem;
   --coast-quick: 150ms cubic-bezier(0.22, 0.75, 0.22, 1);
 }

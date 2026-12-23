@@ -135,6 +135,29 @@ focus and live navigation. Run them while implementing. The standard UI test
 command discovers the contract automatically. Repository CI timing is
 separate from this local feedback.
 
+## Visual regression
+
+Run `pnpm test:visual` with the Playwright Chromium and WebKit builds installed.
+The same spec runs under `pnpm test:mobile`. Use a unique `SAVI_QA_PORT`.
+For local inspection set `SOAK_VISUAL_EVIDENCE=1` to retain passing captures.
+Failures save actual, expected and highlighted differences under the private
+`.test-runtime/mobile-review/results/` folder.
+
+The [reference](../apps/web/qa/coast-reference.ts) freezes the appearance of
+the switches from Soak Coast Studio, December 2026. In Studio open
+`?review#android/shows`, then `books`, `stats` and `vocabulary` in both
+themes. The pill radius, 4 px inset, 2 px gap, label sizes, colors and shadow
+come from those rendered controls. The app keeps its 48 px touch targets,
+host fonts and existing two Stats actions. Studio also has Saved. The test
+exercises each theme on the switch itself and compares only that region.
+
+The [browser test](../apps/web/qa/coast.visual.spec.ts) drives the real views
+with synthetic data. It renders the independent reference at the same location
+in the same browser to keep system font rasterization comparable. Compare
+a change with Studio before editing the reference. Include the affected state,
+reason and safe evidence in review. A new screen needs its own design state
+and a reproducible fixture. Keep interaction checks for focus and routing.
+
 ## Rollback
 
 This first slice writes no account data, flags, routes or schema. Revert the

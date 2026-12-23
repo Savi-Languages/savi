@@ -709,10 +709,8 @@ pub fn run() {
                 sync_status_i,
             );
 
-            // Menu-bar-app posture: removes the dock icon and Cmd-Tab presence.
-            // Deliberately off during development — enable for release builds.
-            // #[cfg(target_os = "macos")]
-            // app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            // Keep the macOS Dock icon and Cmd-Tab entry during development.
+            // Accessory mode would hide both for a menu-bar-only release.
 
             Ok(())
         })
