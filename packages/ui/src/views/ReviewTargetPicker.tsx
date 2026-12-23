@@ -66,8 +66,7 @@ export default function ReviewTargetPicker({
       .catch(() => {
         if (current)
           setMessage(
-            "Word suggestions are unavailable. You can still enter an " +
-              "expression from the subtitle.",
+            "Word suggestions are unavailable. Enter a phrase from this line.",
           );
       });
     return () => {
@@ -88,7 +87,7 @@ export default function ReviewTargetPicker({
   function selectPhrase() {
     const quote = phrase.trim();
     if (!quote || !item.lineText.includes(quote)) {
-      setError("Use the exact word or expression shown in the subtitle.");
+      setError("Use the exact word or phrase from this line.");
       return;
     }
     if (quote === item.focus) {
@@ -215,7 +214,7 @@ export default function ReviewTargetPicker({
               value={phrase}
               disabled={busy}
               onChange={(e) => setPhrase(e.target.value)}
-              placeholder="Copy an exact phrase from the subtitle"
+              placeholder="Copy a phrase from this line"
             />
           </label>
           <button
