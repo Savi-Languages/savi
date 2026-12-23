@@ -27,6 +27,32 @@ async function checkLayout(page:Page, info:TestInfo, name:string) {
   }
 }
 
+test('a new untimed song target keeps its source and can be rated',
+  async ({ page }, info) => {
+    const button = (name: string | RegExp) =>
+      page.getByRole('button', { name });
+    const press = (name: string | RegExp) => activate(button(name), info);
+    const track = page.getByRole('link', { name: 'Open song in Spotify' });
+    await page.goto('/qa/?surface=spotify');
+    await press(/Review Synthetic artist, Synthetic song/);
+    await press('Show answer');
+    await press('Other words I don’t know');
+    await activate(page.getByRole('checkbox', { name: '鳥' }), info);
+    await press('Add 1 to this session');
+    await expect(page.getByText('Item 1 of 2', { exact: true })).toBeVisible();
+    await press(/Review again soon/);
+    await expect(page.getByRole('heading', { name: '鳥' })).toBeVisible();
+    await expect(page.getByText(/Untimed text/)).toBeVisible();
+    await expect(button(/Play episode audio/)).toHaveCount(0);
+    await expect(track).toHaveAttribute(
+      'href', 'https://open.spotify.com/track/1234567890123456789012',
+    );
+    await press('I already know this');
+    const done = page.getByRole('heading', { name: 'Episode complete' });
+    await expect(done).toBeVisible();
+  },
+);
+
 test('episode review works with touch, expanded details and saved preferences',async({page},info)=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/qa/');

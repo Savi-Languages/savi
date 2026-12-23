@@ -31,7 +31,10 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
   }
   function selectPhrase() {
     const quote=phrase.trim();
-    if(!quote||!item.lineText.includes(quote)){setError('Use the exact word or expression shown in the subtitle.');return;}
+    if (!quote || !item.lineText.includes(quote)) {
+      setError('Use the exact word or phrase from this line.');
+      return;
+    }
     if(quote===item.focus){setError('That is already the current learning target.');return;}
     if(selected.length>=8&&!selected.some(t=>t.focus===quote)){setError('Select up to eight targets at a time.');return;}
     const target={quote,focus:quote};
@@ -41,7 +44,11 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
   async function save() {
     if(busy||!selected.length)return;setBusy(true);setError('');
     try {
-      const result=await watchReviewRequest<{items:WatchReviewItem[]}>(`/${item.id}/targets`,'POST',{targets:selected});
+      const result = await watchReviewRequest<{ items: WatchReviewItem[] }>(
+        `/${encodeURIComponent(item.id)}/targets`,
+        'POST',
+        { targets: selected },
+      );
       if(alive.current){onAdded(result.items);setSelected([]);setMessage('Saved to this episode. Each target has its own review schedule.');}
     } catch {if(alive.current)setError('Could not save those targets. Your selection is kept; try again.');}
     finally {if(alive.current)setBusy(false);}
@@ -55,7 +62,9 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
       </span>
     </button>
     {open&&<div id={panelId} className="space-y-3 rounded-xl border border-border p-4">
-      <p className="text-sm text-muted">Select every unfamiliar part. Each gets a separate review with this sentence and audio. Up to eight at a time.</p>
+      <p className="text-sm text-muted">
+        Choose up to eight words or phrases. Each gets its own review card.
+      </p>
       <div className="flex flex-wrap gap-2">{choices.map(target=><button key={target.focus} type="button" role="checkbox" aria-checked={selected.some(t=>t.focus===target.focus)} disabled={busy} onClick={()=>toggle(target)} className={`rounded-lg border px-3 py-2 ${selected.some(t=>t.focus===target.focus)?'border-accent bg-accent/15 text-accent':'border-border bg-surface-2'}`}>{target.quote}</button>)}</div>
       <label className="block text-sm">Another word or expression<input className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2 text-base" value={phrase} disabled={busy} onChange={e=>setPhrase(e.target.value)} placeholder="Copy an exact phrase from the subtitle"/></label>
       <button type="button" className="text-sm text-accent" disabled={busy||!phrase.trim()} onClick={selectPhrase}>Select expression</button>

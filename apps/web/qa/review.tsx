@@ -112,7 +112,10 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
   if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){
-    const source = items.find(i => path.endsWith('/'+i.id+'/targets'));
+    const source = items.find(i =>
+      path === `/v2/watch-review/${encodeURIComponent(i.id)}/targets`
+    );
+    if (spotifyQa && !source) throw new Error('Unexpected target source');
     const added = body.targets.map(({focus}: {focus:string}, i:number) => {
       if (!spotifyQa || !source) return {...base,id:`added-${i}`,focus};
       const existing = items.find(item =>
@@ -126,7 +129,9 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({items:added});
   }
   if(path.startsWith('/v2/watch-review/')&&init?.method==='PUT'){
-    const old=items.find(i=>path.endsWith('/'+i.id));
+    const old = items.find(i =>
+      path === `/v2/watch-review/${encodeURIComponent(i.id)}`
+    );
     if(old){const updated={...old,feedback:body.rating==='already_known'?'already_known':old.feedback,dueAtMs:Date.now()+600000};items=items.map(i=>i.id===old.id?updated as WatchReviewItem:i);return respond(updated);}
   }
   throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
