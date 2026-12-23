@@ -47,6 +47,7 @@ users share the same local registry. Read-only research needs no reservation.
 - Start at the [docs guide](docs/README.md#which-docs-to-use). Read only
   relevant references. Old plans and QA reports are historical evidence.
   Verify claims against current code. Follow current workspace instructions.
+- If you're unsure whether a new comment adds value, leave it out.
 - Explain a constraint, a tradeoff or a surprising failure in a comment.
   Remove commented-out implementations when editing that logic. Prefer
   clear names over narrating the code. Keep routine fix notes in the PR.
