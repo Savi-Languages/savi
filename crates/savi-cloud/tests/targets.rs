@@ -63,6 +63,31 @@ async fn get(app: &axum::Router, auth: &str, path: &str) -> (StatusCode, serde_j
 const PATH: &str = "/v2/episodes/1/1/1/targets?lang=es";
 
 #[tokio::test]
+async fn regional_queries_reuse_the_base_profile_and_keep_limits() {
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let app = build_router(state(store));
+    let auth = "Bearer dev:leon";
+    let season = "/v2/shows/1/season/1/targets?lang=es";
+    for (path, field) in [(PATH, "targets"), (season, "topWords")] {
+        let (status, base) = get(&app, auth, path).await;
+        assert_eq!(status, StatusCode::OK, "{base}");
+        assert!(!base[field].as_array().unwrap().is_empty());
+        for tag in ["es-ES", "ES_mx"] {
+            let url = path.replace("lang=es", &format!("lang={tag}"));
+            let (status, body) = get(&app, auth, &url).await;
+            assert_eq!(status, StatusCode::OK, "{url}: {body}");
+            assert_eq!(body[field], base[field], "{url}");
+        }
+        for raw in ["es-12345678901234", "-ES"] {
+            let invalid = path.replace("lang=es", &format!("lang={raw}"));
+            let (status, _) = get(&app, auth, &invalid).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+    }
+}
+
+#[tokio::test]
 async fn targets_require_auth_and_only_use_public_cached_profiles() {
     let store = Arc::new(InMemoryStore::default());
     seed(&store).await;

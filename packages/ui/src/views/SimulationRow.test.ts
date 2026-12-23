@@ -8,13 +8,15 @@
 
 import { createElement } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/instances";
 import type { ShowSimulationSummary } from "../lib/types";
 import type { WpmThreshold } from "../lib/showSim";
 import SimulationRow, { knownPctClass, seasonLabel } from "./SimulationRow";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const WPM: WpmThreshold = { thresholdWpm: 120, isDefault: true, basis: "default" };
@@ -60,6 +62,23 @@ describe("seasonLabel", () => {
   it("labels a film (no season) rather than rendering null", () => {
     expect(seasonLabel(null)).toBe("Film");
   });
+});
+
+it("skips targets for films but requests specials in the base language", () => {
+  const read = vi.spyOn(api, "getJson").mockRejectedValue(new Error("offline"));
+  const row = (sim: ShowSimulationSummary) =>
+    createElement(SimulationRow, {
+      sim,
+      wpm: WPM,
+      onDeleted: () => {},
+      onRerun: () => {},
+    });
+  const view = render(row(baseSim({})));
+  expect(read).not.toHaveBeenCalled();
+  const special = baseSim({ mediaType: "tv", seasonNumber: 0, lang: "ES_mx" });
+  view.rerender(row(special));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith("/v2/shows/1417/season/0/targets?lang=es");
 });
 
 describe("knownPctClass", () => {

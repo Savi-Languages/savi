@@ -113,6 +113,7 @@ test('target-word preparation and refresh fit a phone',async({page},info)=>{
   await page.goto('/qa/?surface=targets');
   await expect(page.getByRole('button',{name:'Refresh words',exact:true})).toBeVisible();
   await expect(page.getByText('いちじるしい',{exact:true})).toBeVisible();
+  await expect(page.getByText(/^1 word ·/)).toBeVisible();
   await checkLayout(page,info,'target-words');
   await activate(page.getByRole('button',{name:'Refresh words',exact:true}),info);
   await expect(page.getByText('いちじるしい',{exact:true})).toBeVisible();

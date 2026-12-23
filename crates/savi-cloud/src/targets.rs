@@ -64,6 +64,22 @@ fn validate(tmdb: i64, season: i32, episode: i32, lang: &str) -> ApiResult<()> {
     Ok(())
 }
 
+// Validate the raw input before dropping regional suffixes. Profile keys,
+// account knowledge and feedback must all match daemon normalize_lang.
+fn target_language(
+    tmdb: i64,
+    season: i32,
+    episode: i32,
+    raw: &str,
+) -> ApiResult<String> {
+    validate(tmdb, season, episode, raw)?;
+    let lang = crate::routes::base_lang(raw);
+    if lang.is_empty() {
+        return Err(ApiError::bad_request("missing target language"));
+    }
+    Ok(lang)
+}
+
 /// This path deliberately never reads subtitle_uploads. Do not reuse the simulation
 /// endpoint: it prioritizes private uploaded subtitles over provider content.
 pub async fn public_profile(
@@ -170,7 +186,7 @@ pub async fn get_episode_targets(
     Path((tmdb, season, episode)): Path<(i64, i32, i32)>,
     Query(query): Query<TargetQuery>,
 ) -> ApiResult<Json<TargetResponse>> {
-    let lang = &query.lang;
+    let lang = &target_language(tmdb, season, episode, &query.lang)?;
     let profile = public_profile(&state, &user, lang, tmdb, season, episode).await?;
     let key = format!("{lang}:{tmdb}:{season}:{episode}");
     let lock = state
@@ -322,8 +338,7 @@ pub async fn get_season_targets(
     Path((tmdb, season)): Path<(i64, i32)>,
     Query(query): Query<TargetQuery>,
 ) -> ApiResult<Json<SeasonTargets>> {
-    let lang = &query.lang;
-    validate(tmdb, season, 1, lang)?;
+    let lang = &target_language(tmdb, season, 1, &query.lang)?;
     let analyzer = state
         .analyzers
         .get(lang)
@@ -415,12 +430,7 @@ pub async fn check_targets(
     AuthUser(user): AuthUser,
     Json(mut body): Json<CheckTargetsBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    validate(body.tmdb, 1, 1, &body.lang)?;
-    // Match daemon normalize_lang before both knowledge and feedback reads.
-    body.lang = crate::routes::base_lang(&body.lang);
-    if body.lang.is_empty() {
-        return Err(ApiError::bad_request("missing target language"));
-    }
+    body.lang = target_language(body.tmdb, 1, 1, &body.lang)?;
     if body.lemmas.len() > 15 || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256) {
         return Err(ApiError::bad_request("expected at most 15 bounded lemmas"));
     }

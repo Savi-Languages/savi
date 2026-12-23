@@ -10,7 +10,7 @@ import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
-import type { SeasonTargets } from "../lib/targets";
+import { seasonTargetsPath, type SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
 import Icon from "./Icon";
 
@@ -52,9 +52,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     const token = api.token;
     setTargets(null);
     setTargetEpisode(null);
+    if (sim.seasonNumber === null) return;
     api
       .getJson<SeasonTargets>(
-        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets?lang=${encodeURIComponent(sim.lang)}`,
+        seasonTargetsPath(sim.tmdbId, sim.seasonNumber, sim.lang),
       )
       .then((result) => {
         if (alive && api.token === token) setTargets(result);

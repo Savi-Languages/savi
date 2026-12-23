@@ -268,7 +268,8 @@ export default function TargetWordsPanel({
       {result && (
         <>
           <p className="mt-2 text-xs text-muted">
-            {result.targets.length} words ·{" "}
+            {result.targets.length}{" "}
+            {result.targets.length === 1 ? "word" : "words"} ·{" "}
             {result.source === "ai"
               ? "Context checked"
               : "Ranked by expected comprehension"}

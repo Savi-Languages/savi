@@ -29,7 +29,23 @@ export function episodeTargetsPath(
 ): string {
   if (identity.mediaType !== "tv")
     throw new Error("Target words currently support TV episodes.");
-  return `/v2/episodes/${identity.tmdbId}/${identity.season}/${identity.episode}/targets?lang=${encodeURIComponent(lang)}`;
+  const { tmdbId, season, episode } = identity;
+  const tag = encodeURIComponent(targetLanguage(lang));
+  return `/v2/episodes/${tmdbId}/${season}/${episode}/targets?lang=${tag}`;
+}
+
+export function seasonTargetsPath(
+  tmdbId: number,
+  season: number,
+  lang: string,
+): string {
+  const tag = encodeURIComponent(targetLanguage(lang));
+  return `/v2/shows/${tmdbId}/season/${season}/targets?lang=${tag}`;
+}
+
+// Keep queued feedback and new events in sync with the cloud's base_lang.
+export function targetLanguage(lang: string): string {
+  return lang.split(/[-_]/, 1)[0]!.trim().toLowerCase();
 }
 
 export type TargetDecision =
@@ -46,7 +62,7 @@ export function targetAction(
   return {
     id: crypto.randomUUID(),
     kind,
-    lang: lang.split(/[-_]/, 1)[0]!.trim().toLowerCase(),
+    lang: targetLanguage(lang),
     lemma,
     pos: null,
     intervalDays: null,

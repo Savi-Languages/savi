@@ -12,6 +12,7 @@ import { accountSubject } from "./accountSubject";
 //   session-lifetime but the code path stays identical.
 
 import { importAccount } from "./netflixImport";
+import { targetLanguage } from "./targets";
 
 import type {
   FlagPayload,
@@ -226,13 +227,20 @@ export class OfflineQueue {
     tmdb: number,
   ): Promise<Set<string>> {
     const hidden = new Set<string>();
+    const language = targetLanguage(lang);
+    if (!language) return hidden;
     for (const event of await this.store.getAll()) {
       if (event.kind !== "targetFeedback" || event.payload.account !== account)
         continue;
       for (const raw of event.payload.actions) {
         if (!raw || typeof raw !== "object") continue;
         const action = raw as Record<string, unknown>;
-        if (action.lang !== lang || typeof action.lemma !== "string") continue;
+        if (
+          typeof action.lang !== "string" ||
+          targetLanguage(action.lang) !== language ||
+          typeof action.lemma !== "string"
+        )
+          continue;
         if (
           action.kind === "target_dismissed_known" ||
           (action.kind === "target_dismissed_not_this" &&
