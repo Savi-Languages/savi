@@ -99,12 +99,12 @@ test("mobile runs by default, and only --no-mobile drops it", () => {
   assert.ok(names({}).includes("mobile"));
   assert.ok(names({ quick: true }).includes("mobile"));
   assert.ok(!names({ mobile: false }).includes("mobile"));
-  // --quick drops the three cargo suites and nothing else.
+  // --quick drops the cargo suites and nothing else.
   const full = names({});
   const quick = names({ quick: true });
   assert.deepEqual(
     full.filter((n) => !quick.includes(n)),
-    ["savi-core", "savi-cloud", "savi-daemon"],
+    ["savi-core", "savi-study", "savi-cloud", "savi-daemon"],
   );
 });
 
