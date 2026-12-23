@@ -34,6 +34,12 @@ jobs:
                 pullRequest(number:$number) {
                   author { login }
                   body headRefOid lastEditedAt reviewDecision
+                  writers: latestOpinionatedReviews(
+                    first: 100, writersOnly: true
+                  ) {
+                    nodes { fullDatabaseId state }
+                    pageInfo { hasNextPage }
+                  }
                 }
               }
             } ' \
@@ -64,7 +70,7 @@ jobs:
             echo "::error::Independent review required to install the policy."
             exit 1
           fi
-          blob=b348c55f8086dad06d83d49ccd8c312bda2af2b3
+          blob=2f02090ca8ebae95f628c466240665ddf5666544
           gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content |
             base64 --decode > "$policy"
           test "$(git hash-object "$policy")" = "$blob"

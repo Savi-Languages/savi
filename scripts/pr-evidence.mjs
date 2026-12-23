@@ -32,6 +32,14 @@ export function reviewed(pr, reviews) {
   // A comment or label changes updatedAt without replacing the recording.
   const edited = pr.lastEditedAt === null ? 0 : Date.parse(pr.lastEditedAt);
   if (!Number.isFinite(edited)) return false;
+  const writers = pr.writers;
+  if (!Array.isArray(writers?.nodes) || writers.pageInfo?.hasNextPage !== false)
+    return false;
+  const approvals = new Set(
+    writers.nodes
+      .filter((r) => r?.state === "APPROVED" && r.fullDatabaseId)
+      .map((r) => String(r.fullDatabaseId)),
+  );
   const latest = new Map();
   for (const r of reviews) {
     if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state))
@@ -48,6 +56,7 @@ export function reviewed(pr, reviews) {
     votes.some(
       (r) =>
         r.state === "APPROVED" &&
+        approvals.has(String(r.id)) &&
         r.commit_id === pr.headRefOid &&
         Date.parse(r.submitted_at) > edited,
     )

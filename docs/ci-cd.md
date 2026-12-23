@@ -119,11 +119,13 @@ Put each field on one line. Use synthetic data in a reviewed GitHub video.
 Include the complete tested commit SHA, demonstrated scope, checks and
 compatibility case. For tooling changes show the closest affected flow
 and explain which technical behavior the video cannot prove. Revalidate
-after every push. The approval must cover the current commit and come
+after every push. A reviewer with write access must approve the current commit
 after the last edit to the description. Finish editing before requesting
 review. Ordinary discussion leaves an approval intact. Resolve outstanding
 change requests. Reviewers must watch the clip and check the claims.
-A link alone cannot establish content or privacy.
+A link alone cannot establish content or privacy. The check matches approval
+IDs against GitHub's writer reviews. It fails closed if the writer list is
+missing or exceeds the 100-review snapshot.
 
 The evidence job runs the validator and its imports from protected main,
 including for stacked PRs. Changes to the validator take effect only once
