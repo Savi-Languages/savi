@@ -1,5 +1,7 @@
 # Rich episode review and local library reconciliation
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 Episode review now shows rating controls directly for candidates and bookmarks.
 The explicit `episode_again`/`episode_good` action admits and grades atomically;
 reusing an action ID does not double-grade. Automatic selection keeps its budget.

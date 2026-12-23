@@ -31,6 +31,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
+    "lint:ui": "node scripts/lint-ui.mjs",
     "lint:width": "node scripts/line-width.mjs",
     "lint:eol": "node scripts/eol-check.mjs",
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh",

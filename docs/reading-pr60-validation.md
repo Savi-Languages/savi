@@ -1,6 +1,6 @@
-> Historical verification record. For current release order and final checks, see `docs/egress-final-readiness-2026-10-11.md`.
-
 # PR #60 refresh: show-reading sync
+
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
 
 ## Scope
 

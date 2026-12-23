@@ -1,5 +1,7 @@
 # Egress release verification, October 11, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 This is a release-stack record, superseding the historical draft-blocker lists.
 Nothing here means merged or deployed. The user controls merging; production
 releases must use the repository workflow after merging to main.

@@ -1,5 +1,7 @@
 # Regional database latency — October 11, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 ## Environment and scope
 
 Disposable Cloud Run **job**, `asia-northeast2`, contacting the same Supabase **session pooler (5432)** as savi-cloud. It exposed no HTTP service, received no application traffic, ran no app startup/migrations, and executed no data writes. The account was selected from the connected normal Savi app, not by guessing another learner. Production stayed on `savi-cloud-mobile-d5a601c0`, 100% traffic.

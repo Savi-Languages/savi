@@ -1,5 +1,7 @@
 # Gloss cold-fold cancellation — design
 
+> **Design decision at the time.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../../README.md#which-docs-to-use)
+
 **Date:** 2026-08-05
 **Branch:** `fix/gloss-cold-fold-cancellation` (both `savi` and the `asbplayer` fork)
 **Status:** approved, pending implementation plan

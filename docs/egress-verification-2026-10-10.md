@@ -1,5 +1,7 @@
 # Egress fix verification — October 10, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 **Superseded where noted by [October 11 physical testing and review follow-up](egress-verification-2026-10-11.md).** The final phone check below was pending on October 10 and is now completed; new review gates remain.
 
 ## Result and scope

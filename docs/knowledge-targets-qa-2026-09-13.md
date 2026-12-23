@@ -1,5 +1,7 @@
 # Explicit knowledge, multiple targets, and moment screenshots
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 ## Learner behavior
 
 `I already know this` now writes an exact-focus `marked_known` learning action,

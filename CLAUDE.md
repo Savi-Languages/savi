@@ -1,4 +1,7 @@
-# Savi (working codename — final product name is undecided; don't hardcode branding deeply)
+# Soak
+
+Use Soak for new product copy. Keep existing Savi identifiers stable.
+See the [docs guide](docs/README.md#which-docs-to-use) for reference material and historical records.
 
 Language-learning app for self-directed adult learners. Thesis: effectiveness = enjoyment × efficiency, and every design decision must be grounded in learning-science evidence (a research report exists as a separate artifact). The core differentiator: passively intercept system audio, transcribe it ON DEVICE, and turn what the user actually listens to into learning data — vocabulary tracking, spaced retrieval, and AI-generated personalized content.
 

@@ -1,5 +1,7 @@
 # Netflix and target words integration test
 
+> **Feature history.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../README.md#which-docs-to-use)
+
 Branch `codex/netflix-targets-test` combines the CSV importer (including the movie metadata work from PR #45) and target-word milestones #50–52 for desktop and Edge testing. The feature branches remain separate; this branch is not a production release.
 
 Integration changes preserve both offline queue operations, share the media identity picker, adapt targets to `MediaMetaState` and `SubtitleQuery::Episode`, and assign the target tables migration 0021 after media simulations migration 0020.

@@ -21,6 +21,34 @@ users share the same local registry. Read-only research needs no reservation.
    If the app already allocated an isolated checkout, stay there, report
    it as unmanaged and never claim the primary folder for the same task.
 
+## Soak UI
+
+- Use Soak for new product copy. Keep Savi package and storage identifiers.
+- Build shared controls in `packages/ui/src/coast/`. Reuse them from screens.
+  Screens own routing, data and side effects. Check the target branch
+  for the foundation and `docs/coast-migration.md` before starting.
+  If missing, locate the existing work before creating a new component.
+- Use `.coast-*` classes and `--coast-*` variables from `coast/tokens.css`.
+  Scope light and dark with `data-coast`. Keep the palette in one place.
+  Use the shared choice control for mutually exclusive options.
+- Preserve visible focus, native controls and the user's motion preference.
+  Gate movement with `@media (prefers-reduced-motion: no-preference)`.
+  Keep dynamic measurements in markup and visual styles in shared CSS.
+- Run `pnpm lint:ui` while editing. It checks Coast CSS and JSX/TSX in
+  app and package source, including new files. Run the owning tests and
+  [mobile checks](docs/mobile-review-qa.md). Inspect phone and desktop in
+  both themes, long labels, keyboard navigation and reduced motion.
+  The linter cannot judge the rendered result.
+
+## Documentation and comments
+
+- Start at the [docs guide](docs/README.md#which-docs-to-use). Read only
+  relevant references. Old plans and QA reports are historical evidence.
+  Verify claims against current code. Follow current workspace instructions.
+- Explain a constraint, a tradeoff or a surprising failure in a comment.
+  Remove commented-out implementations when editing that logic. Prefer
+  clear names over narrating the code. Keep routine fix notes in the PR.
+
 ## Behavior changes and repairs
 
 - Before changing behavior, name the failing action, the owner of the rule

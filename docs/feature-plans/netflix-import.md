@@ -1,5 +1,7 @@
 # Netflix CSV import (#44)
 
+> **Feature history.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../README.md#which-docs-to-use)
+
 Based on PR #45 (commit 7d816ef) for TV/movie metadata; no duplicate movie API implementation. It must land before this branch. Shared media identity helper is identical to the target-word prerequisite.
 
 1. Evidence: Netflix supplies profile viewing activity, not measured attention, audio language, or timestamps. Existing sessions cap at five minutes; current chart buckets discard provenance. Existing cloud history is account-scoped. Events have globally unique UUIDs.

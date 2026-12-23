@@ -1,9 +1,8 @@
 # Manual verification runbook
 
-The automated suites cover everything that can run headless (280 tests across
-savi-core, savi-daemon, the player, and the extension fork). Three things can
-only be proven on real hardware with real accounts. This is the step-by-step
-for each. See [immersion-loop-design.md](immersion-loop-design.md) for the why.
+These three scenarios exercise hardware and account behavior beyond the
+automated suites. See [capture decisions](immersion-loop-design.md) for their
+purpose and [the test runner](../scripts/test-all.mjs) for automated coverage.
 
 Prerequisites once: `cargo` (rustup stable), `pnpm`, `ffmpeg` on PATH.
 

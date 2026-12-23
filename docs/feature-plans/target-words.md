@@ -1,5 +1,7 @@
 # Target words implementation contract (#50–#52)
 
+> **Feature history.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../README.md#which-docs-to-use)
+
 Implements the design in PR #53 with the corrections researched on 2026-09-04.
 
 1. Current behavior: current main has per-language analyzers, FSRS projections, explicit-known vocabulary aggregates, OpenSubtitles fetches, and Anki-only mining. The extension is a separate repository. There is no complete platform-to-TMDB episode mapping.

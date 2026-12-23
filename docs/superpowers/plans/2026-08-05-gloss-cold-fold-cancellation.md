@@ -1,6 +1,6 @@
 # Gloss Cold-Fold Cancellation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Historical implementation plan.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../../README.md#which-docs-to-use)
 
 **Goal:** Stop `POST /v2/gloss` from failing forever after a cloud restart, by making the Level-2 fold survive a client that gives up, and by warming it before the first subtitle line needs it.
 

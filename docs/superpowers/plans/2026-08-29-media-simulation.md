@@ -1,6 +1,6 @@
 # Media Simulation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Historical implementation plan.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../../README.md#which-docs-to-use)
 
 **Goal:** Extend the simulator from seasons of television to films, so the watchlist can compare "13 episodes at 31 minutes" against "one film at 118 minutes".
 

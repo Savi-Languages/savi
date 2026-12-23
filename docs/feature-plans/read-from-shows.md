@@ -1,5 +1,7 @@
 # Read from your shows — implementation and verification
 
+> **Feature history.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../README.md#which-docs-to-use)
+
 ## Delivered behavior
 
 Reading has a “Read from your shows” entry. It opens the existing daemon/Drive show catalog across languages, then naturally ordered episodes. Opening an episode derives a readable transcript from the original SRT, WebVTT or TTML track; absent or unsupported raw tracks use the available captured lines with an explicit label. This preserves original dialogue rather than generating prose.

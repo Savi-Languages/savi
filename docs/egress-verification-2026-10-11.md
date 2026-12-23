@@ -1,5 +1,7 @@
 # Final Pixel egress verification — October 11, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 ## Installed client and result
 
 Normal `com.savilanguages.mobile` Savi **0.79.1**, installed with `adb install -r` on the physical Pixel 8 / Android 17. User data was not wiped. Initial tested runtime was 3f723e01; the final tested runtime is **bcb1cda8** (the same native Retry change is **69ef9d78** on PR #72). Final APK SHA256: `4821fc9c97d59ffb8a4b28db9f6969f790798a4646c96bc3f7e0bb5d76c0b2ca`.

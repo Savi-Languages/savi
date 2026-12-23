@@ -1,21 +1,31 @@
-# Savi docs
+# Soak developer guide
 
-Savi is a language-learning tool that turns what you listen to, watch, and read
+## Which docs to use
+
+| If you need to… | Start here |
+| --- | --- |
+| Work in this checkout | [Instructions](../AGENTS.md), [workspaces](workspaces.md), [repairs](repair.md) |
+| Change the UI | [Soak UI rules](../AGENTS.md#soak-ui), [mobile checks](mobile-review-qa.md), shared components in [packages/ui](../packages/ui/src/) |
+| Change an endpoint or table | [Cloud API](cloud-api/), [daemon API](daemon-api/), [database](database/). Update the matching reference with the change. |
+| Understand product constraints | [Architecture and privacy](../CLAUDE.md), [capture and re-listen decisions](immersion-loop-design.md), [data licenses](third-party-data.md) |
+| Verify a release | [CI guide](ci-cd.md), [workflow definitions](../.github/workflows/) and results for the revision you intend to ship |
+
+**Reading history.** [Feature plans](feature-plans/), [earlier designs and task lists](superpowers/), dated QA reports and PR records explain past decisions. Use them to recover intent or find a regression case. Check current behavior against the actual callers and tests. An old checklist, approval or release order applies to its original revision. Report conflicts with current requirements before acting on them.
+
+**Writing docs.** Update the relevant reference in place. Keep routine fix notes in the PR. Store visual evidence privately and link only safe examples. Keep a regression in the owning suite. When a decision needs a permanent record, include its scope and date and link the superseding decision when it changes.
+
+For Soak UI work, run `pnpm lint:ui` before staging. The regular script suite also runs it. It checks the shared Coast folder plus app and package CSS, JSX and TSX that reference Coast. A count of zero means this checkout has no matching files. Review any new UI that bypasses those conventions. On branches with the foundation, see `docs/coast-migration.md` for component examples.
+
+## Overview
+
+Soak is a language-learning tool that turns what you listen to, watch, and read
 into learning data — vocabulary tracking, spaced review, and AI-generated
 practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
-(Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
-and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
-scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
-the show-selector's learning simulation in
-[`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
-and the attribution they oblige us to show before shipping are in
-[`third-party-data.md`](third-party-data.md); how the cloud logs and what the
-clients report is in [`observability.md`](observability.md); what the Windows
-desktop build needs and does differently is in [`windows.md`](windows.md).
-This page is the orientation;
-the per-endpoint and per-table pages are the detail.)
+For specific topics, see [review scheduling](review-algorithm.md),
+[show simulation](show-simulation.md), [observability](observability.md)
+and [Windows builds](windows.md).
 
 ## Project structure
 

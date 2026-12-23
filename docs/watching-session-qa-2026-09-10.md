@@ -1,5 +1,7 @@
 # Watching review session walkthrough
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 Tested the installed Savi Feature Test desktop app with native accessibility actions and screenshots. Two real three-minute timers were allowed to expire. Six disposable copies of Trillion Game Episode 10 moments were used per run; only these copies received grades.
 
 ## Findings and fixes

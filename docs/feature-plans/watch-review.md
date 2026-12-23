@@ -1,5 +1,7 @@
 # Review from watching
 
+> **Feature history.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../README.md#which-docs-to-use)
+
 Review → From your watching holds curated learn/refresh expressions and whole-line interests. This is a separate sentence collection, not a vocabulary-knowledge projection. A hovered sentence does not mark any word unknown. No Anki export occurs.
 
 ## Behavior

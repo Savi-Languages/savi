@@ -1,5 +1,7 @@
 # PR #87 review record
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 Review date: 2026-10-10 UTC. This records review preparation, not approval to
 merge or deploy. The user controls merging; the dependency order is #86 → #85
 → #87, followed by reconciliation of the client work in #72.

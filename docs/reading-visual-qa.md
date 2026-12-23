@@ -1,5 +1,7 @@
 # Reading visual QA — September 14, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 The shared reader was exercised in the local QA app, with the public Ondoku reader used as a live visual reference. This report covers the reading feature set, not a production deployment or a native-device acceptance sign-off.
 
 ## Fixes from the visual audit

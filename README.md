@@ -1,4 +1,6 @@
-# Savi (working codename)
+# Soak
+
+The product is called Soak. The repository, package names and existing installations still use Savi. Start with the [docs guide](docs/README.md#which-docs-to-use) or the [contributor instructions](AGENTS.md).
 
 Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. It also closes the loop the other way: subtitle-fidelity capture of what you watch (browser extension), condensed into dialogue-only audio you re-listen to on your phone — with passive listening counted back into your vocabulary model. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths, and [docs/immersion-loop-design.md](docs/immersion-loop-design.md) for the approved capture + re-listen design (2026-06-10).
 

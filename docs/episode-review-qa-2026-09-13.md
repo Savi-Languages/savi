@@ -1,5 +1,7 @@
 # Episode review flow
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 The watching-review page now starts with one episode picker, grouped by show
 and naturally ordered by episode. Each row shows its saved-item count. The
 recording library contributes zero-item rows; saved review items remain
