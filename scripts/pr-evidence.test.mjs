@@ -13,6 +13,10 @@ const pr = {
   author: { login: "Author" },
   headRefOid: head,
   lastEditedAt: null,
+  writers: {
+    nodes: [{ fullDatabaseId: "5000000001", state: "APPROVED" }],
+    pageInfo: { hasNextPage: false },
+  },
 };
 const url = "https://github.com/user-attachments/assets/";
 const body = [
@@ -39,6 +43,7 @@ test("evidence belongs to this revision and has a scope", () => {
 });
 
 const approval = {
+  id: 5000000001,
   user: { id: 2, type: "User", login: "Reviewer" },
   submitted_at: "2026-01-01T00:00:00Z",
   commit_id: head,
@@ -86,6 +91,26 @@ test("editing evidence invalidates approval, discussion does not", () => {
   }
 });
 
+test("a read-only review cannot refresh an old writer approval", () => {
+  const edited = { ...pr, lastEditedAt: "2026-01-02T00:00:00Z" };
+  const reader = {
+    ...approval,
+    id: 101,
+    user: { id: 3, type: "User", login: "Reader" },
+    submitted_at: "2026-01-03T00:00:00Z",
+  };
+  assert.ok(!reviewed(edited, [approval, reader]));
+  const fresh = { ...approval, submitted_at: reader.submitted_at };
+  assert.ok(reviewed(edited, [fresh, reader]));
+  for (const writers of [
+    null,
+    { ...pr.writers, pageInfo: { hasNextPage: true } },
+    { ...pr.writers, nodes: [] },
+  ]) {
+    assert.ok(!reviewed({ ...edited, writers }, [fresh]));
+  }
+});
+
 function workflow(name) {
   const path = "../.github/workflows/" + name + ".yml";
   return readFileSync(new URL(path, import.meta.url), "utf8");
@@ -101,6 +126,7 @@ test("verification reads the policy from protected main", () => {
   const verify = workflow("pr-verification");
   assert.match(verify, /ref: refs\/heads\/main/);
   assert.match(verify, /lastEditedAt/);
+  assert.match(verify, /latestOpinionatedReviews\([^)]*writersOnly: true/);
   assert.doesNotMatch(verify, /ref: .*pull_request\.(head|base)/);
 });
 
