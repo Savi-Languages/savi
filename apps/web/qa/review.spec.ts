@@ -73,6 +73,51 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
   }
 }
 
+test("a new untimed Spotify target keeps its source and can be rated", async ({
+  page,
+}, info) => {
+  const button = (name: string | RegExp) =>
+    page.getByRole("button", { name });
+  const press = (name: string | RegExp) => activate(button(name), info);
+  await page.goto("/qa/?surface=spotify");
+  await press(/Review Synthetic artist, Synthetic song/);
+  await press("Show answer");
+  await press("Other words I don’t know");
+  await activate(page.getByRole("checkbox", { name: "秩序" }), info);
+  await press("Save 1 target");
+  await expect(page.getByText("Item 1 of 2", { exact: true })).toBeVisible();
+  await press(/Review again soon/);
+  await expect(
+    page.getByRole("heading", { name: "秩序", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/no timestamps for line replay/)).toBeVisible();
+  await expect(button(/Play episode audio/)).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Open song in Spotify" }),
+  ).toHaveAttribute(
+    "href",
+    "https://open.spotify.com/track/1234567890123456789012",
+  );
+  await press("I already know this");
+  const done = page.getByRole("heading", { name: "Episode complete" });
+  await expect(done).toBeVisible();
+  await expect(
+    page.getByText("1 reviewed · 1 already known · 0 skipped"),
+  ).toBeVisible();
+  await press("Choose another episode");
+  await expect(page.getByText("2 episodes · 1 item ready")).toBeVisible();
+  await press(/Review Synthetic podcast, Synthetic episode, 1 item ready/);
+  await expect(
+    page.getByRole("link", { name: "Open episode in Spotify" }),
+  ).toHaveAttribute(
+    "href",
+    "https://open.spotify.com/episode/abcdefghijklmnopqrstuv?t=852",
+  );
+  await press("Skip for now");
+  await expect(done).toBeVisible();
+  await expect(page.getByText("0 reviewed · 1 skipped")).toBeVisible();
+});
+
 test(
   "episode review works with touch, expanded details and saved " +
     "preferences",

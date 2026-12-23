@@ -366,16 +366,26 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ],
     });
   if (path.endsWith("/targets")) {
+    const parent = spotifyQa
+      ? items.find(
+          ({ id }) =>
+            path === `/v2/watch-review/${encodeURIComponent(id)}/targets`,
+        )
+      : base;
+    if (!parent) return respond({ error: "Unknown review card" }, 404);
     const added = body.targets.map((t: { focus: string }, i: number) => ({
-      ...base,
-      id: `added-${i}`,
+      ...parent,
+      id: spotifyQa ? `${parent.id}/target:${i}` : `added-${i}`,
       focus: t.focus,
+      ...(spotifyQa ? { kind: "learn", meaning: "" } : {}),
     }));
     items.push(...added);
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => path.endsWith("/" + i.id));
+    const old = items.find(
+      ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}`,
+    );
     if (old) {
       const updated = {
         ...old,
