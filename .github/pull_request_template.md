@@ -13,7 +13,10 @@ Merge order: Standalone
 
 ## Validation
 
--
+<!-- For behavior changes, use synthetic examples. Omit inapplicable lines. -->
+- Reproduction and command, before → after
+- Working example preserved, including any platform difference
+- Remaining gaps or unverified platforms
 
 ## Reviewer notes
 

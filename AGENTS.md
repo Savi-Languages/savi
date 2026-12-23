@@ -21,6 +21,25 @@ users share the same local registry. Read-only research needs no reservation.
    If the app already allocated an isolated checkout, stay there, report
    it as unmanaged and never claim the primary folder for the same task.
 
+## Behavior changes and repairs
+
+- Before changing behavior, name the failing action, the owner of the rule
+  and one working example to preserve. Trace a second caller when shared
+  code is involved. Say which platform differences must remain. Treat a
+  sibling implementation as evidence to check against the target's callers.
+- For a bug, run a focused reproduction before editing the implementation.
+  Verify it fails for the reported reason and the compatibility example
+  passes. Run the same pair on the final edit and keep both as regressions.
+  For a new feature, check the existing behavior first and add coverage
+  for the requested behavior. Use synthetic data and local services.
+- Report the commands, before/after observations and verification limits.
+  If the original failure cannot be reproduced safely, record the gap and
+  exercise the closest safe behavior. For visible changes, inspect the
+  running feature and keep any screenshots or recordings private.
+- See [the repair workflow](docs/repair.md) for scoped source lookup and
+  a paired Vitest runner. Native and other suites use their normal tools.
+  The repo skills `$savi-design` and `$savi-build` are optional.
+
 ## Finish and cleanup
 
 - Check status and test the feature. Commit only your changes on your assigned
