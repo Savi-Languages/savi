@@ -90,6 +90,8 @@ interface Props {
    *  mounted either way — that persistence is the whole feature: leaving the
    *  player no longer stops the audio, it shrinks it. */
   minimized?: boolean;
+  /** Only the main shell has a tab bar on phones and sidebar on desktop. */
+  withSidebar?: boolean;
   /** Review owns foreground audio and engagement while its page is visible. */
   reviewActive?: boolean;
   onBack(): void;
@@ -104,6 +106,7 @@ interface Props {
 export default function PlayerView({
   episode,
   minimized = false,
+  withSidebar = false,
   reviewActive = false,
   onBack,
   onExpand,
@@ -738,7 +741,14 @@ export default function PlayerView({
     return (
       <>
         {audioEl}
-        <div className="fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-[15rem] md:right-3">
+        <div
+          className={
+            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
+            (withSidebar
+              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-60"
+              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
+          }
+        >
         <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
           <button
             type="button"

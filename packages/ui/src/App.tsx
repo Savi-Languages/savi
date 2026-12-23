@@ -100,6 +100,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       key={playerIdentity(playing.episode) + playing.revision}
       episode={playing.episode}
       minimized={!playerIsFullBleed}
+      withSidebar={routeEpisode === null}
       reviewActive={route.page === "review"}
       onBack={goBack}
       onExpand={() =>
