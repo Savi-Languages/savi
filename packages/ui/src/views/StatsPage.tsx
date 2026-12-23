@@ -1,3 +1,4 @@
+import ChoiceGroup from "../coast/ChoiceGroup";
 import CoverageBands from "./CoverageBands";
 import EngagementStats from "./EngagementStats";
 import PageHeader from "./PageHeader";
@@ -26,30 +27,18 @@ export default function StatsPage({ tab, browse }: Props) {
         backLabel="Back to word stats"
       />
       {!showList && (
-        <nav
-          className="flex gap-1 border-b border-border"
-          aria-label="Stats sections"
-        >
-          {(["time", "words"] as const).map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() =>
-                navigate({ page: "stats", tab: id }, { replace: true })
-              }
-              aria-current={tab === id ? "true" : undefined}
-              className={
-                "-mb-px min-h-11 border-b-2 px-4 text-[15px] capitalize " +
-                "transition-colors " +
-                (tab === id
-                  ? "border-accent text-accent"
-                  : "border-transparent text-muted hover:text-text")
-              }
-            >
-              {id === "time" ? "Learning time" : "Words"}
-            </button>
-          ))}
-        </nav>
+        <ChoiceGroup
+          kind="navigation"
+          label="Stats sections"
+          value={tab}
+          options={[
+            { value: "time", label: "Learning time" },
+            { value: "words", label: "Words" },
+          ]}
+          onChange={(id) =>
+            navigate({ page: "stats", tab: id }, { replace: true })
+          }
+        />
       )}
 
       {!showList && tab === "time" && <EngagementStats />}

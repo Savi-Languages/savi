@@ -1,0 +1,42 @@
+/* Coast surface roles. Existing hosts use dark chrome. A migrated region
+ * can switch palettes with data-coast without restyling the rest of the app. */
+:root,
+[data-coast="dark"] {
+  --coast-canvas: #091524;
+  --coast-surface: #102139;
+  --coast-soft: #192b42;
+  --coast-ink: #f4f8ff;
+  --coast-muted: #aec3dc;
+  --coast-focus: #8ec0ff;
+  --coast-accent: #2462de;
+  --coast-on-accent: #ffffff;
+  --coast-selected-shadow: 0 1px 4px #0003;
+}
+
+[data-coast="light"] {
+  --coast-canvas: #ffffff;
+  --coast-surface: #ffffff;
+  --coast-soft: #f1f5f9;
+  --coast-ink: #101e33;
+  --coast-muted: #4b617e;
+  --coast-focus: #1658df;
+  --coast-accent: #1355e5;
+  --coast-on-accent: #ffffff;
+  --coast-selected-shadow: 0 1px 5px #132e4c12, 0 1px 2px #132e4c14;
+}
+
+:root {
+  --coast-control: 48px;
+  --coast-space-1: 4px;
+  --coast-space-2: 8px;
+  --coast-control-radius: 13px;
+  --coast-item-radius: 10px;
+  --coast-label: 0.875rem;
+  --coast-quick: 150ms cubic-bezier(0.22, 0.75, 0.22, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --coast-quick: 0ms;
+  }
+}

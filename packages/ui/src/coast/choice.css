@@ -1,0 +1,58 @@
+@import "./tokens.css";
+
+.coast-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  max-width: 100%;
+  padding: var(--coast-space-1);
+  gap: 2px;
+  background: var(--coast-soft);
+  border-radius: var(--coast-control-radius);
+}
+
+.coast-choice[role="group"] {
+  max-width: 35rem;
+}
+
+.coast-choice > button {
+  flex: 1 1 6rem;
+  min-width: 0;
+  min-height: var(--coast-control);
+  overflow-wrap: anywhere;
+  padding: var(--coast-space-2);
+  border-radius: var(--coast-item-radius);
+  font: inherit;
+  font-size: var(--coast-label);
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--coast-muted);
+  background: transparent;
+  transition:
+    color var(--coast-quick),
+    background-color var(--coast-quick);
+}
+
+.coast-choice > button:is([aria-current="true"], [aria-pressed="true"]) {
+  background: var(--coast-surface);
+  color: var(--coast-ink);
+  box-shadow: var(--coast-selected-shadow);
+  font-weight: 700;
+}
+
+.coast-choice > button:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .coast-choice > button:hover {
+    color: var(--coast-ink);
+  }
+}
+
+@media (forced-colors: active) {
+  .coast-choice > button:is([aria-current="true"], [aria-pressed="true"]) {
+    border: 2px solid Highlight;
+  }
+}
