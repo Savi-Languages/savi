@@ -24,3 +24,26 @@ test("comment checks in maintained source", () => {
   const errors = scanComments();
   assert.deepEqual(errors, [], errors.join("\n"));
 });
+
+test("include native and QA code but leave generated builds alone", () => {
+  const seen = [];
+  const files = [
+    "apps/mobile/ios/App/App/Bridge.swift",
+    "apps/mobile/android/app/src/main/java/Player.java",
+    "apps/mobile/android/app/src/test/Reader.kt",
+    "apps/web/qa/choice.spec.ts",
+    "crates/savi-study/tests/reader.rs",
+    "apps/desktop/src-tauri/build.rs",
+    "apps/mobile/native/vendor/source.ts",
+    "apps/mobile/ios/App/Pods/Generated.swift",
+    "apps/mobile/android/app/build/generated/Host.java",
+    "apps/mobile/android/app/src/main/assets/public/main.js",
+    "apps/web/dist/app.js",
+  ];
+  const errors = scanComments(files, (file) => {
+    seen.push(file);
+    return "// load();";
+  });
+  assert.deepEqual(seen, files.slice(0, 6));
+  assert.equal(errors.length, 6);
+});

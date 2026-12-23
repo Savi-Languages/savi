@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/mobile/**"
       - "packages/ui/**"
+      - "packages/shared/**"
       - "pnpm-lock.yaml"
       - "package.json"
       - "pnpm-workspace.yaml"
@@ -58,4 +59,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: swift test --package-path apps/mobile/ios/SaviCaptureKit
+      - run: swift test --package-path apps/mobile/ios/SaviTranscription
       - run: node apps/mobile/scripts/build.mjs ios --qa

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // `pnpm test` — everything at once, with one summary at the end.
 //
-// Before this, verifying a change meant remembering six commands
-// (`test:ts`, `test:scripts`, three `cargo test`s, `typecheck`) plus the two
+// Before this, verifying a change meant remembering several commands
+// (`test:ts`, `test:scripts`, four `cargo test`s, `typecheck`) plus the two
 // checks nobody ran by hand (`version:check`, `lint:width`) and the two that
 // only became meaningful once the repo was formatted (`cargo fmt --check`,
 // `prettier --check`). Missing one is how a broken `.mjs` reached a commit
@@ -21,7 +21,7 @@
 //
 // `cargo test -p savi-daemon` is included even though it is the slowest
 // thing here, because it is the crate with the most surface. `--quick` skips
-// the three cargo suites for a fast loop on a TypeScript-only change.
+// the four cargo suites for a fast loop on a TypeScript-only change.
 //
 // ## How it reports
 //
@@ -147,6 +147,7 @@ export const COUNTERS = {
 /** `count: null` means "report as one check", not "has no tests". */
 const STEPS = [
   { name: "version:check", cmd: ["pnpm", "version:check"] },
+  { name: "architecture", cmd: ["pnpm", "lint:architecture"] },
   { name: "lint:width", cmd: ["pnpm", "lint:width"] },
   { name: "lint:eol", cmd: ["pnpm", "lint:eol"] },
   {
@@ -183,6 +184,12 @@ const STEPS = [
   {
     name: "savi-core",
     cmd: ["cargo", "test", "-p", "savi-core"],
+    count: "cargo",
+    cargo: true,
+  },
+  {
+    name: "savi-study",
+    cmd: ["cargo", "test", "-p", "savi-study"],
     count: "cargo",
     cargo: true,
   },

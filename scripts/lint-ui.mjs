@@ -198,6 +198,9 @@ export async function scan(
     }
     collect(ast);
   }
+  if (![...tokens].some((name) => name.startsWith("--coast-"))) {
+    issues.push(palette + ": Missing shared Coast palette");
+  }
   for (const file of files) {
     if (
       !/^(apps|packages)\/[^/]+\/src\/.*\.(css|[jt]sx)$/.test(file) ||

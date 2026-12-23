@@ -1,0 +1,67 @@
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Soak preflight
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm version:check
+      - run: pnpm lint:eol
+      - run: cargo fmt --all --check
+      - name: Check formatting of changed source and workflows
+        shell: bash
+        run: |
+          git diff --name-only --diff-filter=ACMRT -z HEAD^1 HEAD -- \
+            '*.ts' '*.tsx' '*.mjs' '*.js' '*.css' '*.yml' '*.yaml' |
+            xargs -0 -r pnpm exec prettier --check --
+      - run: pnpm lint:architecture
+      - run: pnpm test:scripts
+      - run: pnpm typecheck
+      - name: Python tooling
+        run: |
+          python3 -m unittest discover -s scripts
+          python3 -m unittest discover -s scripts/reading
+      - name: Check affected frontend paths against the merge base parent
+        id: frontend
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- apps packages \
+            package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            scripts/lint-ui.mjs .github/workflows/preflight.yml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Coast contracts and visual comparison
+        if: steps.frontend.outputs.changed == 'true'
+        run: |
+          pnpm --filter @savi/ui exec vitest run src/coast
+          pnpm --filter @savi/web exec playwright install --with-deps chromium
+          pnpm test:visual --project=small-phone --project=desktop
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.frontend.outputs.changed == 'true'
+        with:
+          name: coast-comparison
+          path: .test-runtime/mobile-review/results
+          include-hidden-files: true
+          retention-days: 7

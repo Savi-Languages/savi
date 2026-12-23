@@ -13,10 +13,14 @@ Merge order: Standalone
 
 ## Validation
 
-<!-- For behavior changes, use synthetic examples. Omit inapplicable lines. -->
-- Reproduction and command, before → after
-- Working example preserved, including any platform difference
-- Remaining gaps or unverified platforms
+<!-- Replace each value. Use only synthetic content and a reviewed clip.
+Record the closest affected flow even for tooling changes. After any push,
+recheck the new head, update the video and ask for a fresh approval. -->
+Tested commit: <full head SHA>
+Feature video: <GitHub user-attachments video URL>
+Scope: <journey, platform, simulated services and verification gaps>
+Checks: <commands and results, including before and after for repairs>
+Compatibility: <working case preserved or why it does not apply>
 
 ## Reviewer notes
 

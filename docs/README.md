@@ -14,7 +14,7 @@
 
 **Writing docs.** Update the relevant reference in place. Keep routine fix notes in the PR. Store visual evidence privately and link only safe examples. Keep a regression in the owning suite. When a decision needs a permanent record, include its scope and date and link the superseding decision when it changes.
 
-For Soak UI work, run `pnpm lint:ui` before staging. The regular script suite also runs it. It checks the shared Coast folder plus app and package CSS, JSX and TSX that reference Coast. A count of zero means this checkout has no matching files. Review any new UI that bypasses those conventions. On branches with the foundation, see `docs/coast-migration.md` for component examples.
+For Soak UI work, run `pnpm lint:ui` before staging. The regular script suite also runs it. It checks the shared Coast folder plus app and package CSS, JSX and TSX that reference Coast. The script suite expects a shared token palette and matching Coast source. Review any new UI that bypasses those conventions. On branches with the foundation, see `docs/coast-migration.md` for component examples.
 
 ## Overview
 

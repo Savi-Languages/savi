@@ -69,6 +69,7 @@ test("keep icon colors in the theme and allow computed layout", async () => {
 test("check new files before staging and skip test fixtures", async () => {
   const css = ".coast-row { color:#000 }";
   const files = new Map([
+    [base + "tokens.css", ":root { --coast-ink: #101e33 }"],
     [view, css],
     [base + "item.css", ".item {color:red}"],
     [base + "action.tsx", "<span onClick={f}/>"],
@@ -78,7 +79,7 @@ test("check new files before staging and skip test fixtures", async () => {
   const { issues, checked } = await scan([...files.keys()], (p) =>
     files.get(p),
   );
-  assert.equal(checked, 3);
+  assert.equal(checked, 4);
   assert.equal(issues.length, 3);
 });
 
@@ -94,6 +95,12 @@ test("a host only uses tokens defined in the shared palette", async () => {
 });
 
 test("Soak UI rules across apps and packages", async () => {
-  const { issues } = await scan();
+  const { issues, checked } = await scan();
+  assert.ok(checked > 0, "No Coast source found");
   assert.deepEqual(issues, [], issues.join("\n"));
+});
+
+test("Coast cannot silently lose its token palette", async () => {
+  const { issues } = await scan([view], () => ".coast-item {}");
+  assert.match(issues.join(" "), /tokens\.css/);
 });

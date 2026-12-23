@@ -1,0 +1,148 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const ts = createRequire(
+  new URL("../packages/ui/package.json", import.meta.url),
+)("typescript");
+const read = (file) => readFileSync(posix.join(root, file), "utf8");
+
+export function forbidden(file, spec) {
+  const [area, owner] = file.split("/");
+  const target = spec.startsWith(".")
+    ? posix.join(posix.dirname(file), spec)
+    : spec.replace(/^\/+/, "");
+  if (
+    file === "apps/mobile/src/qaReading.ts" &&
+    target === "apps/web/qa/reading"
+  )
+    return false;
+  if (target.startsWith("apps/")) {
+    return area !== "apps" || target.split("/")[1] !== owner;
+  }
+  if (/^@savi\/(mobile|desktop|web)(\/|$)/.test(target))
+    return area !== "apps" || target.split("/")[1] !== owner;
+  if (/^@tauri-apps\//.test(target))
+    return area !== "apps" || owner !== "desktop";
+  if (/^@capacitor\//.test(target))
+    return area !== "apps" || owner !== "mobile";
+  return (
+    area === "packages" &&
+    owner === "shared" &&
+    /^(packages\/ui|@savi\/ui|@ui|react|react-dom)(\/|$)/.test(target)
+  );
+}
+
+export function imports(file, text) {
+  const issues = [];
+  const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  function visit(node) {
+    let arg;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      arg = node.moduleSpecifier;
+    if (ts.isExternalModuleReference(node)) arg = node.expression;
+    if (ts.isImportTypeNode(node)) arg = node.argument.literal;
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === "require"))
+    )
+      arg = node.arguments[0];
+    if (arg && ts.isStringLiteralLike(arg) && forbidden(file, arg.text)) {
+      const { line } = src.getLineAndCharacterOfPosition(arg.getStart(src));
+      issues.push(file + ":" + (line + 1) + ": forbidden import " + arg.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(src);
+  return issues;
+}
+
+export function crateIssues(packages) {
+  const issues = [];
+  for (const { name, dependencies } of packages) {
+    if (!/^savi-(core|study|daemon|cloud)$/.test(name)) continue;
+    for (const { name: dep } of dependencies) {
+      if (
+        /^(tauri($|-)|savi$|savi-(cloud|daemon)$)/.test(dep) ||
+        (name === "savi-core" && dep === "savi-study")
+      )
+        issues.push(name + " must not depend on " + dep);
+    }
+  }
+  return issues;
+}
+
+export function scan() {
+  const opts = { cwd: root, windowsHide: true, encoding: "utf8" };
+  const { packages } = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["metadata", "--no-deps", "--format-version=1", "--locked", "--offline"],
+      opts,
+    ),
+  );
+  const issues = crateIssues(packages);
+  const files = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      "packages/*/src/*",
+      "apps/*/src/*",
+      ":(glob)packages/*/package.json",
+      ":(glob)apps/*/package.json",
+    ],
+    opts,
+  ).split("\0");
+  let checked = 0;
+  for (const file of files) {
+    if (
+      !/^(apps|packages)\/[^/]+\/(src\/.*\.[cm]?[jt]sx?|package\.json)$/.test(
+        file,
+      )
+    )
+      continue;
+    let text;
+    try {
+      text = read(file);
+    } catch (e) {
+      if (e.code === "ENOENT") continue;
+      throw e;
+    }
+    if (file.endsWith(".json")) {
+      const pkg = JSON.parse(text);
+      for (const spec of Object.keys({
+        ...pkg.dependencies,
+        ...pkg.optionalDependencies,
+        ...pkg.peerDependencies,
+      })) {
+        if (forbidden(file, spec))
+          issues.push(file + ": forbidden dependency " + spec);
+      }
+    } else {
+      checked++;
+      issues.push(...imports(file, text));
+    }
+  }
+  if (!checked) throw Error("No workspace source files found");
+  console.log("Checked", checked, "JS/TS files and", packages.length, "crates");
+  return issues;
+}
+
+if (isMain(import.meta.url)) {
+  const issues = scan();
+  if (issues.length) {
+    console.error(issues.join("\n"));
+    process.exitCode = 1;
+  }
+}

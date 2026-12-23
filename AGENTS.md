@@ -73,6 +73,15 @@ users share the same local registry. Read-only research needs no reservation.
   a paired Vitest runner. Native and other suites use their normal tools.
   The repo skills `$savi-design` and `$savi-build` are optional.
 
+## Before requesting review
+
+- Run `pnpm lint:architecture` for dependency changes and `pnpm typecheck`
+  for TypeScript changes. Follow the [PR checks](docs/ci-cd.md#pr-checks).
+- For a PR, fill in the template with a reviewed synthetic video, the
+  tested head SHA, scope, commands and compatibility evidence. Recheck
+  after new commits and obtain independent approval on the latest head.
+  Keep private recordings local. Never push or upload without permission.
+
 ## Finish and cleanup
 
 - Check status and test the feature. Commit only your changes on your assigned

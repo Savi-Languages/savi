@@ -32,8 +32,8 @@ export function check(text) {
   return issues;
 }
 
-export function scanComments() {
-  const paths = execFileSync(
+function sources() {
+  return execFileSync(
     "git",
     [
       "ls-files",
@@ -42,20 +42,32 @@ export function scanComments() {
       "--others",
       "--exclude-standard",
       "--",
-      "apps/*/src/*",
-      "packages/*/src/*",
-      "crates/*/src/*",
-      "scripts/*",
-      ":(exclude)apps/mobile/native/vendor/*",
+      "apps",
+      "packages",
+      "crates",
+      "scripts",
     ],
     { cwd: root, encoding: "utf8", windowsHide: true },
-  );
+  ).split("\0");
+}
+
+const generated = [
+  /(^|\/)(node_modules|build|dist|dist-probe|target|vendor|Pods|\.build)\//,
+  /^apps\/mobile\/android\/(app\/src\/main\/assets\/public|capacitor-[^/]+)\//,
+  /^apps\/mobile\/ios\/App\/App\/public\//,
+];
+
+export function scanComments(
+  paths = sources(),
+  read = (path) => readFileSync(join(root, path), "utf8"),
+) {
   const problems = [];
-  for (const path of paths.split("\0")) {
-    if (!/\.(?:[jt]sx?|mjs|rs|kt|swift|java)$/.test(path)) continue;
+  for (const path of paths) {
+    if (generated.some((re) => re.test(path))) continue;
+    if (!/\.(?:[cm]?[jt]sx?|rs|kts?|swift|java)$/.test(path)) continue;
     let text;
     try {
-      text = readFileSync(join(root, path), "utf8");
+      text = read(path);
     } catch (e) {
       if (e.code === "ENOENT") continue;
       throw e;
