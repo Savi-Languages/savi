@@ -12,11 +12,29 @@ authoritative record of provenance and of what was changed. This page is the
 
 ## Status
 
-> ⚠️ **Not yet surfaced in-product.** Attribution exists only in the repo. Before
+> **Partial coverage.** Desktop pack settings link to Lemmatization Lists
+> and ODbL. Other datasets still need in-product attribution. Before
 > any distributed build — a signed desktop bundle, a public web deploy, a
 > published extension — the notices below must appear somewhere a user can
 > reach (an About screen, a Settings → Licences page, or a bundled
 > `THIRD-PARTY-NOTICES` file that the installer includes).
+
+## Desktop word forms
+
+Desktop Settings offers Spanish, French and German individually. Choosing
+Download contacts GitHub for the selected [Lemmatization Lists revision](https://github.com/michmech/lemmatization-lists/tree/943c9d5f04ed714d9a76970fdb00437e94bb9afb).
+GitHub sees the requested language and network address. No account or
+learning data is sent. The desktop host verifies the size limit and SHA-256
+after normalizing line endings, then caches the table under
+`language-packs/` in app data, shared across sign-ins on this computer.
+Existing users need a first download too. Until then, local word analysis
+and ambient vocabulary for that language are unavailable. Cloud and
+standalone daemon builds keep bundled tables. Japanese is unchanged.
+
+When updating the data, update the pinned revision, sizes and digests in
+`crates/savi-core/src/language_packs.rs` together with the vendored files.
+Run the Desktop language packs CI commands to check both the installed
+data and the desktop dependency graph.
 
 ## Reading dictionary addition
 

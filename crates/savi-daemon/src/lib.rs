@@ -69,6 +69,7 @@ use crate::store::EventStore;
 use crate::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
 use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
 use savi_core::encounter::{LearningAction, TokenEncounter};
+pub use savi_core::language_packs;
 use savi_core::vocab::{Bucket, BucketReport};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
@@ -655,6 +656,11 @@ impl AppState {
 
     fn analyzer(&self, lang: &str) -> Result<Arc<dyn Analyzer>, ApiError> {
         self.analyzers.get(lang).ok_or_else(|| {
+            if language_packs::required(lang).is_some() {
+                return ApiError::bad_request(format!(
+                    "Download the {lang} word forms pack in desktop Settings"
+                ));
+            }
             ApiError::bad_request(format!(
                 "no analyzer registered for language '{lang}'"
             ))

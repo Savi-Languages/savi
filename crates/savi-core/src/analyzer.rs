@@ -99,6 +99,9 @@ impl AnalyzerRegistry {
         if let Some(found) = cache.get(lang) {
             return found.clone();
         }
+        if crate::language_packs::required(lang).is_some_and(|p| !p.ready()) {
+            return None;
+        }
         let built = build_analyzer(lang);
         cache.insert(lang.to_string(), built.clone());
         built
@@ -113,14 +116,7 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
         "ja" => JaAnalyzer::new()
             .ok()
             .map(|a| Arc::new(a) as Arc<dyn Analyzer>),
-        // Spanish is a first dogfood language (Leon). No feature gate, for
-        // historical reasons: it predates the per-language data features and
-        // every consumer enables it anyway.
         "es" => Some(Arc::new(es::EsAnalyzer) as Arc<dyn Analyzer>),
-        // French and German (SV-33). Feature-gated like `ja` because their
-        // vendored tables are ~13 MB of `include_str!` between them, and the
-        // point of the gates is to keep the default `cargo test -p savi-core`
-        // loop light. Both are enabled in savi-daemon and savi-cloud.
         #[cfg(feature = "fr")]
         "fr" => Some(Arc::new(fr::FrAnalyzer) as Arc<dyn Analyzer>),
         #[cfg(feature = "de")]
@@ -135,10 +131,13 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
 mod dict_backed;
 
 #[cfg(feature = "de")]
+#[cfg(any(test, feature = "bundled-lemmas"))]
 pub use de::DeAnalyzer;
 pub use en::EnAnalyzer;
+#[cfg(any(test, feature = "bundled-lemmas"))]
 pub use es::EsAnalyzer;
 #[cfg(feature = "fr")]
+#[cfg(any(test, feature = "bundled-lemmas"))]
 pub use fr::FrAnalyzer;
 
 mod es {
@@ -177,7 +176,6 @@ mod es {
     fn spec() -> &'static Spec {
         &Spec {
             lang: "es",
-            data: include_str!("../data/lemmatization-es.txt"),
             // 5 of 497,560 lines carry an uppercase character. Folding would
             // change nothing except which lemmas collide, so it stays off.
             fold_case: false,
@@ -430,7 +428,6 @@ mod fr {
     fn spec() -> &'static Spec {
         &Spec {
             lang: "fr",
-            data: include_str!("../data/lemmatization-fr.txt"),
             // 49 of 224,002 lines carry an uppercase character (proper nouns).
             fold_case: false,
             stopwords,
@@ -550,7 +547,6 @@ mod de {
     fn spec() -> &'static Spec {
         &Spec {
             lang: "de",
-            data: include_str!("../data/lemmatization-de.txt"),
             fold_case: true,
             stopwords,
             fallback: None,

@@ -11,7 +11,7 @@ import {
   subscribeToAnalyticsEvents,
   subscribeToAppLang,
 } from "@savi/ui";
-import type { Session } from "@savi/ui";
+import type { LanguagePackClient, Session } from "@savi/ui";
 import { pushAmbientScope } from "./ambientScope";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
@@ -23,12 +23,24 @@ import {
   watchForStaleToken,
 } from "./shellSync";
 
-// Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
-// webviews); the opener plugin is scoped to accounts.google.com in the
-// capability manifest.
 function openExternal(url: string): void {
   void openUrl(url);
 }
+
+const installing = new Map<string, ReturnType<LanguagePackClient>>();
+
+const languagePacks: LanguagePackClient = (lang, download) => {
+  const pending = installing.get(lang);
+  if (pending) return pending;
+  const result = invoke<Awaited<ReturnType<LanguagePackClient>>>(
+    "language_pack",
+    { lang, download },
+  );
+  if (!download) return result;
+  const task = result.finally(() => installing.delete(lang));
+  installing.set(lang, task);
+  return task;
+};
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
 // its local daemon's outbox to the cloud. Supabase config is public — shared
@@ -179,7 +191,13 @@ function SignedIn({
     };
   }, []);
 
-  return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
+  return (
+    <SaviApp
+      onSignOut={onSignOut}
+      openExternal={openExternal}
+      languagePacks={languagePacks}
+    />
+  );
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the

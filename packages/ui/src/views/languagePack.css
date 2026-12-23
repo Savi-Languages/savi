@@ -1,0 +1,56 @@
+@import "../coast/tokens.css";
+
+.coast-pack {
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border-radius: 16px;
+  margin-block: 12px;
+  padding: 16px;
+  font-size: var(--coast-label);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.coast-pack[data-notice="true"] {
+  position: fixed;
+  z-index: 50;
+  inset: auto 16px 16px auto;
+  max-width: min(23rem, calc(100vw - 32px));
+  box-shadow: var(--coast-selected-shadow);
+}
+
+.coast-pack [role="status"] {
+  color: var(--coast-muted);
+}
+
+.coast-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--coast-space-2);
+  margin-top: 12px;
+}
+
+.coast-pack-actions button {
+  border-radius: var(--coast-choice-radius);
+  min-height: var(--coast-control);
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+  background: var(--coast-surface);
+  color: var(--coast-ink);
+}
+
+.coast-pack-actions button:first-child {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+
+.coast-pack small button {
+  color: var(--coast-focus);
+  text-decoration: underline;
+}
+
+.coast-pack button:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 2px;
+}

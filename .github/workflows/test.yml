@@ -293,6 +293,19 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
+      - name: Desktop language packs
+        shell: bash
+        run: |
+          cargo test --locked -p savi-core --no-default-features \
+            --features fr,de --test language_packs
+          graph=$(cargo tree --locked -p savi -e normal,build \
+            --prefix none --format '{p} {f}')
+          core=$(grep '^savi-core ' <<< "$graph")
+          if grep -q bundled-lemmas <<< "$core"; then
+            echo "Desktop must load word-form packs on demand"
+            exit 1
+          fi
+
       # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
       # with a printed reason rather than failing, by design.
       - name: savi-daemon

@@ -7,6 +7,8 @@ projection (shared by cloud + daemon)"""
 edition.workspace = true
 
 [dependencies]
+sha2 = "0.10"
+tempfile = "3"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"
@@ -16,14 +18,8 @@ uuid = { version = "1", features = ["v4"] }
 lindera = { version = "3.0.7", features = ["embed-ipadic"], optional = true }
 
 [features]
+default = ["bundled-lemmas"]
+bundled-lemmas = []
 ja = ["dep:lindera"]
-# French and German are pure DATA, not dependencies: ~4.7 MB and ~8.8 MB of
-# `include_str!` lemma table each. Gated for the same reason as `ja` — the
-# default `cargo test -p savi-core` loop stays light. Enabled by savi-daemon
-# and savi-cloud, which need every language savi supports.
-#
-# (Spanish is deliberately NOT gated: it predates these features and is bigger
-# than either. Gating it now would be churn for no gain — every consumer would
-# turn it on.)
 fr = []
 de = []

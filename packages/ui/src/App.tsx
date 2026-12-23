@@ -27,11 +27,13 @@ import ReadingShowsPage from "./views/ReadingShowsPage";
 import ReadingPage, { useReadingLibraryState } from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
+import LanguagePack, { type LanguagePackClient } from "./views/LanguagePack";
 import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
 
 interface Props {
+  languagePacks?: LanguagePackClient;
   mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
   /** Optional sign-out action, surfaced on the settings page (hosts pass it;
@@ -47,6 +49,7 @@ export default function App({
   openExternal,
   mobile,
   mobileCapture,
+  languagePacks,
 }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
@@ -170,7 +173,15 @@ export default function App({
       />
     );
 
-  return (
+  const pack = languagePacks && (
+    <LanguagePack
+      client={languagePacks}
+      openExternal={openExternal}
+      lang={lang}
+      settings={route.page === "settings"}
+    />
+  );
+  const shell = (
     // Remount the shell when its top-level destination changes. WKWebView can
     // otherwise retain the previous button's painted selected state while the
     // destination content has already changed.
@@ -202,6 +213,7 @@ export default function App({
       )}
       {route.page === "settings" && (
         <SettingsPage
+          languagePack={pack}
           mobileCapture={mobileCapture}
           mobile={mobile}
           onSignOut={onSignOut}
@@ -209,5 +221,11 @@ export default function App({
         />
       )}
     </AppShell>
+  );
+  return (
+    <>
+      {shell}
+      {route.page !== "settings" && pack}
+    </>
   );
 }

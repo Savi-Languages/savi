@@ -28,6 +28,7 @@ import {
 } from "../lib/transcriptSyncSettings";
 
 interface Props {
+  languagePack?: import("react").ReactNode;
   mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
   /**
@@ -57,6 +58,7 @@ export default function SettingsPage({
   openExternal,
   mobile,
   mobileCapture,
+  languagePack,
 }: Props) {
   const [retained, setRetained] = useState(0);
   const [recoverable, setRecoverable] = useState(0);
@@ -163,6 +165,7 @@ export default function SettingsPage({
           </p>
         )}
       </section>
+      {languagePack}
       <SettingsGroup title="Playback and subtitles" icon="headphones">
         <section className="settings-item">
           <label className="settings-toggle">

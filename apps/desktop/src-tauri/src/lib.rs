@@ -8,6 +8,46 @@ use tauri::{
     Manager, WindowEvent,
 };
 
+#[derive(serde::Serialize)]
+struct PackStatus {
+    bytes: u64,
+    ready: bool,
+}
+
+#[tauri::command]
+async fn language_pack(
+    lang: String,
+    download: bool,
+) -> Result<Option<PackStatus>, String> {
+    let Some(pack) = savi_daemon::language_packs::required(&lang) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if download {
+            pack.install(|url| {
+                let response = ureq::AgentBuilder::new()
+                    .redirects(0)
+                    .timeout(std::time::Duration::from_secs(90))
+                    .build()
+                    .get(url)
+                    .call()
+                    .map_err(std::io::Error::other)?;
+                if response.status() != 200 {
+                    return Err(std::io::Error::other("unexpected status"));
+                }
+                Ok(response.into_reader())
+            })
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(Some(PackStatus {
+            bytes: pack.bytes(),
+            ready: pack.ready(),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn get_today_stats() -> savi_daemon::stats::TodayStats {
     savi_daemon::stats::fake_today_stats()
@@ -528,6 +568,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
+            language_pack,
             record_system_audio,
             get_server_info,
             take_previous_unclean_exit,
@@ -562,6 +603,10 @@ pub fn run() {
             // ── Daemon: the always-on server the whole design hangs off ──
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;
+            savi_daemon::language_packs::configure(
+                data_dir.join("language-packs"),
+            )
+            .map_err(|_| "language pack directory already configured")?;
             // Dogfood builds of the retired shared-sign-in branch published the
             // account's access token to session.json here. That design is gone
             // (the extension owns its sign-in now), but the file it left behind
