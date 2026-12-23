@@ -1,3 +1,4 @@
+import ChoiceGroup from "../coast/ChoiceGroup";
 import type { ReactNode } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { navigate } from "../lib/navigation";
@@ -46,26 +47,22 @@ export default function LibraryHeader({
         }
       />
 
-      <div className="library-shelves" role="group" aria-label="Library">
-        <button
-          type="button"
-          aria-pressed={!books}
-          onClick={() =>
-            books && navigate({ page: "relisten" }, { replace: true })
-          }
-        >
-          <Icon name="headphones" size={18} /> Shows
-        </button>
-        <button
-          type="button"
-          aria-pressed={books}
-          onClick={() =>
-            !books && navigate({ page: "reading" }, { replace: true })
-          }
-        >
-          <Icon name="book" size={18} /> Books
-        </button>
-      </div>
+      <ChoiceGroup
+        className="library-shelves"
+        kind="filter"
+        label="Library"
+        value={books ? "books" : "shows"}
+        options={[
+          { value: "shows", label: "Shows" },
+          { value: "books", label: "Books" },
+        ]}
+        onChange={(value) =>
+          navigate(
+            value === "books" ? { page: "reading" } : { page: "relisten" },
+            { replace: true },
+          )
+        }
+      />
     </>
   );
 }

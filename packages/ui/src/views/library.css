@@ -18,35 +18,7 @@
   letter-spacing: -0.035em;
 }
 .library-shelves {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
   margin-bottom: 18px;
-  border-bottom: 1px solid var(--border);
-}
-.library-shelves button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 48px;
-  padding-inline: 5px;
-  border-radius: 0;
-  color: var(--muted);
-  font-size: 1rem;
-  font-weight: 600;
-}
-.library-shelves button[aria-pressed="true"] {
-  color: var(--accent);
-}
-.library-shelves button[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 3px;
-  border-radius: 3px;
-  background: currentColor;
 }
 .library-shows > header > div:first-child,
 .reading-home > header > div:first-child {
@@ -325,9 +297,6 @@
   grid-column: 1 / -1;
 }
 @media (hover: hover) {
-  .library-shelves button[aria-pressed="false"]:hover {
-    color: var(--text);
-  }
   .library-episodes .episode-open:hover,
   .episode-read:hover,
   .reading-home .reading-book-open:hover,
@@ -391,10 +360,6 @@
   }
 }
 @media (forced-colors: active) {
-  .library-shelves [aria-pressed="true"] {
-    outline: 2px solid Highlight;
-    outline-offset: -4px;
-  }
   .library-episodes .episode-open,
   .episode-read {
     border: 1px solid ButtonText;
