@@ -1,6 +1,12 @@
 import { playExclusively } from "../lib/nowPlaying";
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -329,7 +335,11 @@ export default function PlayerView({
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (restoredRef.current && !audio.ended && now - lastSaveRef.current > 5000) {
+      if (
+        restoredRef.current &&
+        !audio.ended &&
+        now - lastSaveRef.current > 5000
+      ) {
         lastSaveRef.current = now;
         positions.save(episode.id, tMs);
       }
@@ -422,7 +432,9 @@ export default function PlayerView({
     // React clears the ref before passive cleanup. Keep the actual node.
     const audio = audioRef.current;
     const persist = () => {
-      if (restoredRef.current && audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+      if (restoredRef.current && audio && !audio.ended) {
+        positions.save(episode.id, audio.currentTime * 1000);
+      }
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist();
@@ -660,7 +672,9 @@ export default function PlayerView({
         }}
         onTimeUpdate={handleTimeUpdate}
         onPlay={(e) => {
-          if (pauseForCompetingReview(e.currentTarget, reviewing.current)) return;
+          if (pauseForCompetingReview(e.currentTarget, reviewing.current)) {
+            return;
+          }
           if (e.currentTarget.paused) return;
           playExclusively(e.currentTarget);
           setPlaying(true);
@@ -675,7 +689,9 @@ export default function PlayerView({
           sample(); // capture the exact stop position
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
-          if (restoredRef.current && audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+          if (restoredRef.current && audio && !audio.ended) {
+            positions.save(episode.id, audio.currentTime * 1000);
+          }
         }}
         onEnded={() => {
           setPlaying(false);

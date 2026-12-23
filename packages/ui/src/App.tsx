@@ -7,7 +7,13 @@ import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
-import { playerIdentity, resetPlayerSession, clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
+import {
+  playerIdentity,
+  resetPlayerSession,
+  clearNowPlaying,
+  setNowPlaying,
+  useNowPlaying,
+} from "./lib/nowPlaying";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
