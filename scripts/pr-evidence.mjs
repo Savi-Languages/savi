@@ -27,18 +27,30 @@ export function evidence(body, head) {
 }
 
 export function reviewed(pr, reviews) {
+  const author = pr.author?.login?.toLowerCase();
+  if (!author) return false;
+  // A comment or label changes updatedAt without replacing the recording.
+  const edited = pr.lastEditedAt === null ? 0 : Date.parse(pr.lastEditedAt);
+  if (!Number.isFinite(edited)) return false;
   const latest = new Map();
   for (const r of reviews) {
     if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state))
       continue;
-    if (!r.user || r.user.type !== "User" || r.user.id === pr.user.id) continue;
+    if (r.user?.type !== "User" || !r.user.id || !r.user.login) continue;
+    if (r.user.login.toLowerCase() === author) continue;
+    if (!Number.isFinite(Date.parse(r.submitted_at))) return false;
     const prev = latest.get(r.user.id);
     if (!prev || r.submitted_at >= prev.submitted_at) latest.set(r.user.id, r);
   }
   const votes = [...latest.values()];
   return (
     !votes.some((r) => r.state === "CHANGES_REQUESTED") &&
-    votes.some((r) => r.state === "APPROVED" && r.commit_id === pr.head.sha)
+    votes.some(
+      (r) =>
+        r.state === "APPROVED" &&
+        r.commit_id === pr.headRefOid &&
+        Date.parse(r.submitted_at) > edited,
+    )
   );
 }
 
@@ -46,11 +58,13 @@ if (isMain(import.meta.url)) {
   const read = (path) => JSON.parse(readFileSync(path, "utf8"));
   const pr = read(process.argv[2]);
   const reviews = read(process.argv[3]).flat();
-  const issues = evidence(pr.body, pr.head.sha);
-  if (pr.head.sha !== process.argv[4])
+  const issues = evidence(pr.body, pr.headRefOid);
+  if (pr.headRefOid !== process.argv[4])
     issues.push("PR head changed. Validate the latest push.");
   if (!reviewed(pr, reviews))
-    issues.push("Resolve change requests and get approval on the latest push.");
+    issues.push(
+      "Resolve change requests and get approval after the last push or edit.",
+    );
   for (const issue of issues) console.error(issue);
   if (issues.length) process.exitCode = 1;
 }
