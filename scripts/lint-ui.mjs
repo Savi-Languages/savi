@@ -123,11 +123,17 @@ async function jsx(file, text, report) {
           warn("Use a native button or link for a clickable " + name);
         }
         for (const attr of ["fill", "stroke", "color"]) {
-          const val = attrs.get(attr)?.value;
+          const value = attrs.get(attr)?.value;
+          const expr =
+            value?.type === "JSXExpressionContainer" ? value.expression : value;
+          const color =
+            expr?.type === "TemplateLiteral" && !expr.expressions.length
+              ? expr.quasis[0].value.cooked
+              : expr?.value;
           if (
-            val?.type === "Literal" &&
-            !neutral.test(val.value) &&
-            !val.value.startsWith("var(--coast-")
+            typeof color === "string" &&
+            !neutral.test(color) &&
+            !color.startsWith("var(--coast-")
           ) {
             warn("Use currentColor or a Coast token for " + attr);
           }

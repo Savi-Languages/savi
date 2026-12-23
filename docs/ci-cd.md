@@ -102,7 +102,9 @@ push.
 
 ### PR checks
 
-**Soak preflight** checks the proposed merge on ready PRs and new pushes.
+**Soak preflight** checks the proposed merge on ready PRs, new pushes and
+edits, including a change of target branch. An edit reruns the full check
+so a skipped job cannot replace an in-progress result for the same head.
 It checks version alignment, line endings, Rust formatting and Prettier
 on changed source, direct workspace dependencies, the script suite and
 TypeScript. The script suite covers line width, commented-out statements
@@ -117,9 +119,20 @@ Put each field on one line. Use synthetic data in a reviewed GitHub video.
 Include the complete tested commit SHA, demonstrated scope, checks and
 compatibility case. For tooling changes show the closest affected flow
 and explain which technical behavior the video cannot prove. Revalidate
-after every push. A current independent approval is required and outstanding
-change requests must be resolved. Reviewers must watch the clip and check
-the claims. A link alone cannot establish content or privacy.
+after every push. The approval must cover the current commit and come
+after the last edit to the description. Finish editing before requesting
+review. Ordinary discussion leaves an approval intact. Resolve outstanding
+change requests. Reviewers must watch the clip and check the claims.
+A link alone cannot establish content or privacy.
+
+The evidence job runs the validator and its imports from protected main,
+including for stacked PRs. Changes to the validator take effect only once
+merged. The first installation (#103) requires GitHub's independent approval
+before fetching the pinned validator blob, with its helper already on main.
+This path is restricted to the original main revision and the installation
+PR. Remove the bootstrap step after rollout. A missing policy otherwise fails.
+Keep native review protections active. Review workflow changes independently
+because the PR can also change the workflow that invokes the validator.
 
 The full Tests workflow still runs on main and manual dispatch. Before
 merging, run it on the candidate branch and verify its head. To include

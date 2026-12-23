@@ -21,18 +21,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Read review decisions
+      - name: Read the description, edit time and head in one snapshot
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" \
+            -f repo="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
+            -f query='
+            query($owner:String!, $repo:String!, $number:Int!) {
+              repository(owner:$owner, name:$repo) {
+                pullRequest(number:$number) {
+                  author { login }
+                  body headRefOid lastEditedAt reviewDecision
+                }
+              }
+            } ' \
+            --jq '.data.repository.pullRequest' > "$RUNNER_TEMP/pr.json"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" \
             > "$RUNNER_TEMP/reviews.json"
-      - uses: actions/checkout@v4
+      - name: Use only the policy and imports from protected main
+        uses: actions/checkout@v4
         with:
+          ref: refs/heads/main
           persist-credentials: false
+      - name: Require independent review for the initial policy installation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          policy=scripts/pr-evidence.mjs
+          if test -f "$policy"; then exit 0; fi
+          # Only the installation PR can use this pinned policy blob.
+          test "$GITHUB_REPOSITORY" = Savi-Languages/savi
+          test "$PR" = 103
+          test "$(git rev-parse HEAD)" = \
+            1455ab71d29a2aec7e9cebdf720a18cb6f890d78
+          if ! jq -e '.reviewDecision == "APPROVED"' "$RUNNER_TEMP/pr.json"
+          then
+            echo "::error::Independent review required to install the policy."
+            exit 1
+          fi
+          blob=b348c55f8086dad06d83d49ccd8c312bda2af2b3
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content |
+            base64 --decode > "$policy"
+          test "$(git hash-object "$policy")" = "$blob"
       - name: Verify the recording reference and review revision
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

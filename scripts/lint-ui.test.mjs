@@ -66,6 +66,18 @@ test("keep icon colors in the theme and allow computed layout", async () => {
   assert.match((await lint(base + "Action.tsx", moving)).join(" "), /style/);
 });
 
+test("check expression-wrapped colors like quoted colors", async () => {
+  for (const attr of ["fill", "stroke", "color"]) {
+    const icon = (value) => `<svg className="coast-icon" ${attr}=${value}/>`;
+    for (const value of ['"#fff"', '{"#fff"}', "{'red'}", "{`red`}"]) {
+      assert.match((await lint(host, icon(value))).join(" "), /currentColor/);
+    }
+    for (const value of ['{"currentColor"}', '{"var(--coast-ink)"}', "{x}"]) {
+      assert.deepEqual(await lint(host, icon(value)), []);
+    }
+  }
+});
+
 test("check new files before staging and skip test fixtures", async () => {
   const css = ".coast-row { color:#000 }";
   const files = new Map([
