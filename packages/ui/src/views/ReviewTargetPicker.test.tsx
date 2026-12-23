@@ -63,21 +63,35 @@ it(
     expect(added).toHaveBeenCalledWith([{ id: "a" }, { id: "b" }]);
   },
 );
-it(
-  "accepts a whole expression even when tokenization fails, and preserves " +
-    "selection on save failure",
-  async () => {
+it.each(["timed", "untimed"])(
+  "accepts an exact phrase from a %s line when suggestions are unavailable",
+  async (textTiming) => {
     mocks.fetch.mockRejectedValue(Error("offline"));
     mocks.save.mockRejectedValue(Error("retry"));
-    render(<ReviewTargetPicker item={item} onAdded={() => {}} />);
+    render(
+      <ReviewTargetPicker item={{ ...item, textTiming }} onAdded={() => {}} />,
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Other words I don’t know" }),
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Another word or expression" }),
-      { target: { value: "ありもしない制約" } },
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe(
+      "Word suggestions are unavailable. Enter a phrase from this line.",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Select expression" }));
+    const input = screen.getByRole("textbox", {
+      name: "Another word or expression",
+    });
+    const select = screen.getByRole("button", { name: "Select expression" });
+    expect(input.getAttribute("placeholder")).toBe(
+      "Copy a phrase from this line",
+    );
+    fireEvent.change(input, { target: { value: "別の言葉" } });
+    fireEvent.click(select);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Use the exact word or phrase from this line.",
+    );
+    fireEvent.change(input, { target: { value: "ありもしない制約" } });
+    fireEvent.click(select);
     fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
     await screen.findByRole("alert");
     expect(
