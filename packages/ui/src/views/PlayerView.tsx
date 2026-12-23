@@ -1,5 +1,11 @@
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -173,7 +179,9 @@ export default function PlayerView({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Each keyed takeover gets one request. Review cancels it before paint.
   const pendingPlay = useRef(autoplay);
+  const reviewing = useRef(reviewActive);
   useLayoutEffect(() => {
+    reviewing.current = reviewActive;
     if (reviewActive) pendingPlay.current = false;
     pauseForCompetingReview(audioRef.current, reviewActive);
   }, [reviewActive]);
@@ -512,13 +520,13 @@ export default function PlayerView({
   }, [seekToMs, linePosition]);
 
   const playAudio = useCallback((audio: HTMLAudioElement) => {
-    if (reviewActive) return;
+    if (reviewing.current) return;
     pendingPlay.current = false;
     void audio.play().catch((e: unknown) => {
       const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
       setError(`Playback failed — ${detail}`);
     });
-  }, [reviewActive]);
+  }, []);
 
   const togglePlay = useCallback(() => {
     if (preview) {
@@ -595,7 +603,7 @@ export default function PlayerView({
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (preview || !("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata(
+    const metadata = new MediaMetadata(
       nowPlayingMeta({
         episodeTitle: episode.title,
         sidecarTitle: sidecar?.title,
@@ -605,40 +613,52 @@ export default function PlayerView({
         backdropUrl: showArt?.backdropUrl,
       }),
     );
-    navigator.mediaSession.setActionHandler("play", () => {
+    const session = navigator.mediaSession;
+    session.metadata = metadata;
+    // The OS can deliver a queued action after another player takes over.
+    const actions: MediaSessionAction[] = [];
+    const bind = (
+      action: MediaSessionAction,
+      handle: MediaSessionActionHandler,
+    ) => {
+      session.setActionHandler(action, (details) => {
+        if (session.metadata === metadata) handle(details);
+      });
+      actions.push(action);
+    };
+    bind("play", () => {
       const audio = audioRef.current;
       if (audio) playAudio(audio);
     });
-    navigator.mediaSession.setActionHandler("pause", () => {
+    bind("pause", () => {
       pendingPlay.current = false;
       audioRef.current?.pause();
     });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
-    navigator.mediaSession.setActionHandler("previoustrack", goPrev);
-    navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    bind("previoustrack", goPrev);
+    bind("nexttrack", goNext);
     // Lock-screen scrubber: a position the OS can render, and seek gestures.
-    navigator.mediaSession.setActionHandler("seekbackward", (d) => {
+    bind("seekbackward", (d) => {
       const audio = audioRef.current;
       if (audio) seekToMs(Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000));
     });
-    navigator.mediaSession.setActionHandler("seekforward", (d) => {
+    bind("seekforward", (d) => {
       const audio = audioRef.current;
       if (audio) seekToMs((audio.currentTime + (d.seekOffset ?? 10)) * 1000);
     });
-    navigator.mediaSession.setActionHandler("seekto", (d) => {
+    bind("seekto", (d) => {
       if (typeof d.seekTime === "number") seekToMs(d.seekTime * 1000);
     });
     updatePositionState();
     return () => {
-      navigator.mediaSession.setActionHandler("play", null);
-      navigator.mediaSession.setActionHandler("pause", null);
-      navigator.mediaSession.setActionHandler("previoustrack", null);
-      navigator.mediaSession.setActionHandler("nexttrack", null);
-      navigator.mediaSession.setActionHandler("seekbackward", null);
-      navigator.mediaSession.setActionHandler("seekforward", null);
-      navigator.mediaSession.setActionHandler("seekto", null);
+      if (session.metadata !== metadata) return;
+      // On unmount React detaches the ref first. A poster update keeps it.
+      if (!audioRef.current) session.playbackState = "none";
+      session.metadata = null;
+      for (const action of actions) session.setActionHandler(action, null);
     };
   }, [
+    preview,
     sidecar,
     episode.title,
     showLabel,
@@ -749,7 +769,11 @@ export default function PlayerView({
           );
         }}
         onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
+        onPlay={(e) => {
+          if (pauseForCompetingReview(e.currentTarget, reviewing.current)) {
+            return;
+          }
+          if (e.currentTarget.paused) return;
           setPlaying(true);
           startClock();
           holdAudible();

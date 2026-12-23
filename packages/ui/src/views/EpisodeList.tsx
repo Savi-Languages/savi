@@ -329,7 +329,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
       )}
 
       {error === null && visibleEpisodes.length > 0 && (
-        <main className="episode-list">
+        <section className="episode-list" aria-label="Episodes">
           {offline && (
             <p className="offline-hint">
               Offline — showing downloaded episodes.{" "}
@@ -398,7 +398,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                 />
             </div>
           ))}
-        </main>
+        </section>
       )}
     </div>
   );
