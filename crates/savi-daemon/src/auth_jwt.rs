@@ -236,6 +236,18 @@ impl TrustState {
     /// unexpired, and `sub` equal to the owner. Fails closed when nothing has
     /// been provisioned yet.
     pub fn verify_owner(&self, bearer: &str) -> Result<(), VerifyError> {
+        self.verified_subject(bearer).map(drop)
+    }
+
+    pub fn matches_account(&self, bearer: &str, account: &str) -> bool {
+        self.verified_subject(bearer)
+            .is_ok_and(|sub| sub == account)
+    }
+
+    pub(crate) fn verified_subject(
+        &self,
+        bearer: &str,
+    ) -> Result<String, VerifyError> {
         let other = VerifyError::Other;
         let guard = self.inner.read().unwrap();
         let trust = guard
@@ -257,7 +269,7 @@ impl TrustState {
         if data.claims.sub != trust.owner_sub {
             return Err(VerifyError::WrongAccount);
         }
-        Ok(())
+        Ok(data.claims.sub)
     }
 
     /// Log an `X-Savi-Account` rejection, deduplicated against the last one so
@@ -389,6 +401,15 @@ mod tests {
         let t = TrustState::default();
         assert_eq!(t.install(&jwks(), owner).unwrap(), 1);
         t
+    }
+
+    #[test]
+    fn outbox_never_binds_a_session_to_a_different_credential() {
+        let trust = provisioned("alice");
+        assert!(trust.matches_account(&token("alice"), "alice"));
+        assert!(!trust.matches_account(&token("bob"), "alice"));
+        assert!(!trust.matches_account(&token("alice"), "bob"));
+        assert!(!trust.matches_account("expired", "alice"));
     }
 
     #[test]

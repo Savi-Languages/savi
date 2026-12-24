@@ -102,6 +102,7 @@ mod tests {
     fn known_lemmas_are_excluded_but_counted_for_comprehension() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::marked_known("xx", "wakaru"))
             .unwrap();
 
@@ -124,6 +125,7 @@ mod tests {
     fn word_box_lemmas_partition_separately_with_prior_bucket() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("xx", "muzukashii", None))
             .unwrap();
 
@@ -188,6 +190,7 @@ mod ja_tests {
         let store = EventStore::open_in_memory().unwrap();
         // 続ける is mature in Anki; 黙秘 was flagged once before.
         store
+            .outbox(None)
             .insert_action(&LearningAction::anki_seed(
                 "ja",
                 "続ける",
@@ -196,6 +199,7 @@ mod ja_tests {
             ))
             .unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("ja", "黙秘", None))
             .unwrap();
 

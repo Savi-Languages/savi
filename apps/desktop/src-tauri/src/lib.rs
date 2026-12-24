@@ -351,15 +351,19 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
 #[tauri::command]
 fn sync_set_session(
     state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
+    daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
     access_token: String,
     expires_at: Option<i64>,
     cloud_base: String,
-) {
-    state.set(cloud_sync::CloudSession {
-        access_token,
-        expires_at_epoch_s: expires_at,
-        cloud_base,
-    });
+    user_id: String,
+) -> bool {
+    if !daemon.trust.matches_account(&access_token, &user_id) {
+        state.clear();
+        daemon.outbox.provisioning(user_id);
+        return false;
+    }
+    state.set(access_token, expires_at, cloud_base, &user_id);
+    true
 }
 
 #[tauri::command]
@@ -638,6 +642,11 @@ pub fn run() {
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
+            state.outbox.clear();
+            app.manage(state.clone());
+            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::new(
+                state.outbox.clone(),
+            ));
             install_capture_fault_alerts(app.handle().clone(), &state);
             install_capture_warning_relay(app.handle().clone(), &state);
             // AFTER the fault sink: the fault relay captures the event sink to
@@ -698,8 +707,6 @@ pub fn run() {
             // Runs for the life of the process; drains once the webview hands
             // a session over (`sync_set_session`), and keeps draining with the
             // window hidden — which is when a tray app actually lives.
-            let sync_state =
-                std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
             cloud_sync::spawn_loop(
                 app.handle().clone(),

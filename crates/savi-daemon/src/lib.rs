@@ -35,6 +35,7 @@ mod fmp4_index;
 mod index_migration;
 pub use savi_study::kanji;
 mod library_sources;
+pub mod outbox;
 pub mod proc;
 pub mod recap;
 mod review_prompt;
@@ -63,6 +64,7 @@ use tower_http::services::ServeFile;
 
 use crate::annotate::{annotate_line, AnnotatedToken};
 use crate::condense::Sidecar;
+use crate::outbox::EventOwner;
 use crate::store::EventStore;
 use crate::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
 use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
@@ -148,6 +150,7 @@ pub type TapFactory =
 
 pub struct AppState {
     pub store: Mutex<EventStore>,
+    pub outbox: outbox::OutboxSession,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
@@ -625,6 +628,7 @@ impl AppState {
         let factory_hub = tap_hub.clone();
         Ok(Arc::new(Self {
             store: Mutex::new(store),
+            outbox: Default::default(),
             analyzers: AnalyzerRegistry::new(),
             // Seeded permissively from config; the webview narrows it to the
             // studied language once it can (`POST /v2/config/ambient-langs`).
@@ -1298,8 +1302,8 @@ async fn auth(
     // access and IS the identity (the desktop webview path).
     let bearer_owner = bearer
         .as_deref()
-        .filter(|b| state.trust.verify_owner(b).is_ok())
-        .map(str::to_string);
+        .and_then(|b| state.trust.verified_subject(b).ok())
+        .zip(bearer);
 
     if !lan_ok && bearer_owner.is_none() {
         return ApiError {
@@ -1311,11 +1315,14 @@ async fn auth(
         .into_response();
     }
 
-    let (owner_jwt, account) = if let Some(jwt) = bearer_owner {
+    let mut owner = EventOwner::default();
+    let (owner_jwt, account) = if let Some((sub, jwt)) = bearer_owner {
+        owner = state.outbox.producer(&sub);
         (jwt, AccountStatus::Verified)
     } else if let Some(header_jwt) = account_header {
-        match state.trust.verify_owner(&header_jwt) {
-            Ok(()) => {
+        match state.trust.verified_subject(&header_jwt) {
+            Ok(sub) => {
+                owner = state.outbox.producer(&sub);
                 state.trust.log_recovered();
                 (header_jwt, AccountStatus::Verified)
             }
@@ -1336,8 +1343,19 @@ async fn auth(
         (String::new(), AccountStatus::Absent)
     };
 
+    // Keep the webview queue intact until a signed-in playback write
+    // can be assigned. LAN-only clients retain local playback support.
+    if !lan_ok
+        && owner.0.is_none()
+        && state.outbox.embedded()
+        && matches!(req.uri().path(), "/v2/events/heard" | "/v2/events/flag")
+    {
+        return ApiError::conflict("Waiting for daemon sign-in")
+            .into_response();
+    }
     req.extensions_mut().insert(OwnerJwt(owner_jwt));
     req.extensions_mut().insert(account);
+    req.extensions_mut().insert(owner);
     next.run(req).await
 }
 
@@ -1362,10 +1380,12 @@ async fn post_auth_trust(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TrustBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let keys = state
-        .trust
-        .install(&body.jwks, &body.owner_sub)
-        .map_err(ApiError::bad_request)?;
+    let keys = state.outbox.provision(&body.owner_sub, || {
+        state
+            .trust
+            .install(&body.jwks, &body.owner_sub)
+            .map_err(ApiError::bad_request)
+    })?;
     Ok(Json(serde_json::json!({ "ok": true, "keys": keys })))
 }
 
@@ -2150,6 +2170,7 @@ struct HeardBody {
 /// Known, per the design.)
 async fn post_heard(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<HeardBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let sidecar = state.load_sidecar(&body.episode_id)?;
@@ -2166,6 +2187,7 @@ async fn post_heard(
     let source =
         Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.as_deref());
     let mut n = 0u64;
     for token in analyzer.reportable_lemmas(&line.text) {
         let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
@@ -2267,6 +2289,7 @@ struct WatchedBody {
 /// filtered, lemmatization deferred to Level 2.
 async fn post_watched(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<WatchedBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if body.text.trim().is_empty() {
@@ -2316,6 +2339,7 @@ async fn post_watched(
         .collect();
 
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.as_deref());
     let mut n = 0u64;
     let mut glossed_n = 0u64;
     let mut hover_n = 0u64;
@@ -2394,6 +2418,7 @@ struct SessionBody {
 /// validates and stores.
 async fn post_events_session(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<SessionBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if body.id.trim().is_empty() {
@@ -2446,6 +2471,7 @@ async fn post_events_session(
 
     let engaged_ms = session.engaged_ms;
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.as_deref());
     store.insert_session(&session)?;
     Ok(Json(serde_json::json!({ "ok": true,
              "stored": true,
@@ -2471,6 +2497,7 @@ struct FlaggedLemma {
 /// (design: flagging a line must not demote words the user already knows).
 async fn post_flag(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<FlagBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let sidecar = state.load_sidecar(&body.episode_id)?;
@@ -2496,6 +2523,7 @@ async fn post_flag(
             .next()
             .map(|t| t.lemma)
     })?;
+    let store = store.outbox(owner.as_deref());
     let mut flagged = Vec::new();
     for token in analyzer.reportable_lemmas(&line.text) {
         let bucket = prior.get(&token.lemma).copied();
@@ -2525,9 +2553,11 @@ struct MarkKnownBody {
 
 async fn post_mark_known(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<MarkKnownBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.as_deref());
     store.insert_action(&LearningAction::marked_known(
         &body.lang,
         &body.lemma,
@@ -2557,31 +2587,38 @@ struct OutboxAck {
 /// holds no credential — the cloud is the sole source of truth + Level-2
 /// engine, so the word report is read from the cloud, not here.
 async fn get_outbox(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<AppState>>,
     Query(q): Query<OutboxQuery>,
-) -> Result<Json<savi_core::sync::EventBatch>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let limit = q.limit.unwrap_or(500);
+    let owner = state.outbox.drain(&headers)?;
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.0.as_deref());
     let encounters = store.pending_encounters(limit)?;
     let actions = store.pending_actions(limit)?;
     let sessions = store.pending_sessions(limit)?;
     // No review stream here — reviews originate in the UI and go straight to
     // the cloud (see docs/review-algorithm.md), unlike engaged time, which the
     // extension writes through the daemon.
-    Ok(Json(savi_core::sync::EventBatch {
+    let batch = savi_core::sync::EventBatch {
         encounters,
         actions,
         sessions,
         ..Default::default()
-    }))
+    };
+    Ok(([("x-savi-outbox", "scoped-v1")], Json(batch)))
 }
 
 /// Mark outbox rows the cloud has accepted as synced. Idempotent.
 async fn post_outbox_ack(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<AppState>>,
     Json(body): Json<OutboxAck>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let owner = state.outbox.drain(&headers)?;
     let store = state.store.lock().unwrap();
+    let store = store.outbox(owner.0.as_deref());
     store.mark_encounters_synced(&body.encounter_ids)?;
     store.mark_actions_synced(&body.action_ids)?;
     store.mark_sessions_synced(&body.session_ids)?;

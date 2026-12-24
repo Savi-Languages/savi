@@ -12,7 +12,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { daemonApi } from "@savi/ui";
+import { daemonApi, drainSoon } from "@savi/ui";
+import { pushSessionToShell } from "./shellSync";
 import type { Session } from "@savi/ui";
 
 interface ServerInfo {
@@ -23,7 +24,16 @@ interface ServerInfo {
 
 const supabaseUrl: string | undefined = import.meta.env.VITE_SUPABASE_URL;
 
-export async function provisionDaemonTrust(session: Session): Promise<void> {
+export async function provisionDaemonTrust(
+  session: Session,
+  signal: AbortSignal,
+  restored: boolean,
+): Promise<void> {
+  if (signal.aborted) return;
+  if (restored) {
+    daemonApi.setToken(session.access_token);
+    drainSoon();
+  }
   if (!supabaseUrl) return;
   let info: ServerInfo;
   try {
@@ -32,16 +42,19 @@ export async function provisionDaemonTrust(session: Session): Promise<void> {
     return; // embedded daemon not up — nothing to provision
   }
   try {
+    if (signal.aborted) return;
     const jwksRes = await tauriFetch(
       `${supabaseUrl}/auth/v1/.well-known/jwks.json`,
     );
     if (!jwksRes.ok) throw new Error(`JWKS fetch: HTTP ${jwksRes.status}`);
     const jwks = await jwksRes.json();
+    if (signal.aborted) return;
 
     const trustRes = await tauriFetch(
       `${info.url.replace(/\/+$/, "")}/v2/auth/trust`,
       {
         method: "POST",
+        signal,
         headers: {
           authorization: `Bearer ${info.token}`,
           "content-type": "application/json",
@@ -55,8 +68,13 @@ export async function provisionDaemonTrust(session: Session): Promise<void> {
     // Only now is the JWT a working credential — switch the bearer over. The
     // LAN token stays on mediaToken for <audio> ?token= URLs (the daemon
     // rejects JWTs in a query string, where they'd leak into logs).
+    if (signal.aborted) return;
+    const verified = await pushSessionToShell(session);
+    if (signal.aborted || !verified) return;
     daemonApi.setToken(session.access_token);
+    drainSoon();
   } catch (e) {
+    if (signal.aborted || restored) return;
     console.warn(
       "[savi] daemon trust provisioning failed; keeping LAN token",
       e,

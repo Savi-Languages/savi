@@ -432,8 +432,9 @@ pub fn start_ambient_engine(
     events: Receiver<AmbientEvent>,
 ) -> AmbientHandle {
     let stop = Arc::new(AtomicBool::new(false));
-    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, GateOutput)>>> =
-        Arc::default();
+    use crate::EventOwner;
+    type Window = (String, ProcessOwner, GateOutput, EventOwner);
+    let queue: Arc<Mutex<VecDeque<Window>>> = Arc::default();
 
     // Gate thread: chunks → per-process SpeechGates → window queue.
     {
@@ -444,6 +445,7 @@ pub fn start_ambient_engine(
             .name("savi-ambient-gate".into())
             .spawn(move || {
                 let mut gates: HashMap<String, SpeechGate> = HashMap::new();
+                let mut capture = EventOwner::default();
                 // Drops are reported as a COUNT on an interval, not one line
                 // each. A backlog drops windows as fast as the gate produces
                 // them, so per-drop logging buried the terminal in identical
@@ -481,6 +483,17 @@ pub fn start_ambient_engine(
                             ) {
                                 continue;
                             }
+                            let chunk = &tagged.chunk;
+                            let samples = chunk.samples.len() as i64;
+                            let ms = samples * 1000
+                                / i64::from(chunk.sample_rate_hz.max(1));
+                            let owner = state.outbox.ambient(
+                                chunk.captured_at_ms.saturating_sub(ms),
+                            );
+                            if capture != owner {
+                                gates.clear();
+                                capture = owner;
+                            }
                             let rate = tagged.chunk.sample_rate_hz;
                             let gate = gates
                                 .entry(tagged.bundle_id.clone())
@@ -507,6 +520,7 @@ pub fn start_ambient_engine(
                                     tagged.bundle_id,
                                     tagged.owner,
                                     output,
+                                    capture.clone(),
                                 ));
                             }
                         }
@@ -531,12 +545,17 @@ pub fn start_ambient_engine(
             .spawn(move || {
                 let tz = host_tz_offset_min();
                 let mut sessions = AmbientSessionizer::new(tz);
+                let mut run = EventOwner::default();
                 let store_session =
-                    |state: &crate::AppState, s: EngagementSession| {
+                    |owner: &EventOwner, s: EngagementSession| {
                         let mut s = s;
                         if s.sanitize(savi_core::event::now_ms()) {
-                            let stored =
-                                state.store.lock().unwrap().insert_session(&s);
+                            let stored = state
+                                .store
+                                .lock()
+                                .unwrap()
+                                .outbox(owner.0.as_deref())
+                                .insert_session(&s);
                             if let Err(err) = stored {
                                 eprintln!(
                                     "savi: ambient session insert failed: \
@@ -549,16 +568,16 @@ pub fn start_ambient_engine(
                     if stop.load(Ordering::Relaxed) {
                         // Shutdown: the open run is real listening — keep it.
                         if let Some(s) = sessions.flush() {
-                            store_session(&state, s);
+                            store_session(&run, s);
                         }
                         return;
                     }
                     let next = queue.lock().unwrap().pop_front();
-                    let Some((bundle_id, owner, output)) = next else {
+                    let Some((bundle_id, owner, output, account)) = next else {
                         // Quiet: land any finished run now rather than at exit.
                         let idle = sessions.flush_if_idle(now_ms());
                         if let Some(s) = idle {
-                            store_session(&state, s);
+                            store_session(&run, s);
                         }
                         std::thread::sleep(Duration::from_millis(100));
                         continue;
@@ -570,6 +589,14 @@ pub fn start_ambient_engine(
                     // call to find out.
                     if state.ambient_should_skip(&bundle_id, owner) {
                         continue;
+                    }
+                    // A buffered window belongs to its original account,
+                    // even if transcription completes after a sign-out.
+                    if run != account {
+                        if let Some(s) = sessions.flush() {
+                            store_session(&run, s);
+                        }
+                        run = account;
                     }
                     let window = match output {
                         GateOutput::Window(w) => w,
@@ -634,9 +661,10 @@ pub fn start_ambient_engine(
                         window.started_at_ms + window_ms,
                         transcription.text.split_whitespace().count() as i64,
                     ) {
-                        store_session(&state, s);
+                        store_session(&run, s);
                     }
                     let store = state.store.lock().unwrap();
+                    let store = store.outbox(run.0.as_deref());
                     let lemmas =
                         analyzer.reportable_lemmas(&transcription.text);
                     for token in lemmas {
@@ -1186,6 +1214,7 @@ mod tests {
         };
         let store = crate::store::EventStore::open(&config.db_path).unwrap();
         Arc::new(crate::AppState {
+            outbox: Default::default(),
             store: Mutex::new(store),
             analyzers: savi_core::analyzer::AnalyzerRegistry::new(),
             ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
@@ -1268,6 +1297,83 @@ mod tests {
     }
 
     #[test]
+    fn ambient_outbox_keeps_older_buffered_chunks_local() {
+        let (state, _, tx, handle, _dir) =
+            engine_fixture(vec![("es", "hola gato bonito")]);
+        state.outbox.bind_since("test", "bob", 7_000);
+        tx.send(chunk_event("player", tone(3.0, 16_000), 5_000))
+            .unwrap();
+        tx.send(chunk_event("player", silence(1.5, 16_000), 8_000))
+            .unwrap();
+        wait_until("local encounters", || {
+            let store = state.store.lock().unwrap();
+            store.outbox(None).pending_encounters(10).unwrap().len() == 3
+        });
+        handle.stop();
+        let bob = state.outbox.ambient(9_000);
+        let store = state.store.lock().unwrap();
+        let outbox = store.outbox(bob.0.as_deref());
+        assert!(outbox.pending_encounters(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ambient_outbox_retains_the_owner_while_transcribing() {
+        use crate::transcribe::{TranscribeError, Transcription};
+
+        struct Switch(Arc<crate::AppState>);
+        impl Transcriber for Switch {
+            fn transcribe(
+                &self,
+                _: &[f32],
+            ) -> Result<Transcription, TranscribeError> {
+                self.0.outbox.bind("test", "bob");
+                Ok(Transcription {
+                    lang: "es".into(),
+                    text: "hola gato bonito".into(),
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        state.outbox.bind_since("test", "alice", now_ms() - 30_000);
+        let alice = state.outbox.ambient(i64::MAX);
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let handle = start_ambient_engine(
+            state.clone(),
+            Arc::new(Switch(state.clone())),
+            rx,
+        );
+        let start = now_ms() - 10_000;
+        tx.send(chunk_event("player", tone(5.0, 16_000), start))
+            .unwrap();
+        tx.send(chunk_event("player", silence(1.5, 16_000), start + 5_000))
+            .unwrap();
+        wait_until("transcription", || {
+            state.store.lock().unwrap().encounters("es").unwrap().len() == 3
+        });
+        handle.stop();
+        wait_until("flush", || {
+            state
+                .store
+                .lock()
+                .unwrap()
+                .outbox(alice.0.as_deref())
+                .pending_sessions(10)
+                .unwrap()
+                .len()
+                == 1
+        });
+        let bob = state.outbox.ambient(i64::MAX);
+        let store = state.store.lock().unwrap();
+        let a = store.outbox(alice.0.as_deref());
+        let b = store.outbox(bob.0.as_deref());
+        assert_eq!(a.pending_encounters(10).unwrap().len(), 3);
+        assert!(b.pending_encounters(10).unwrap().is_empty());
+        assert!(b.pending_sessions(10).unwrap().is_empty());
+    }
+
+    #[test]
     fn ambient_engine_writes_exposure_from_transcribed_speech() {
         let (state, _t, tx, handle, _dir) =
             engine_fixture(vec![("es", "hola gato bonito")]);
@@ -1331,13 +1437,19 @@ mod tests {
                 .store
                 .lock()
                 .unwrap()
+                .outbox(None)
                 .pending_sessions(10)
                 .unwrap()
                 .is_empty()
         });
 
-        let sessions =
-            state.store.lock().unwrap().pending_sessions(10).unwrap();
+        let sessions = state
+            .store
+            .lock()
+            .unwrap()
+            .outbox(None)
+            .pending_sessions(10)
+            .unwrap();
         assert_eq!(sessions.len(), 1);
         let s = &sessions[0];
         assert_eq!(s.kind, savi_core::engagement::ActivityKind::Ambient);
@@ -1410,6 +1522,7 @@ mod tests {
                 .store
                 .lock()
                 .unwrap()
+                .outbox(None)
                 .pending_sessions(10)
                 .unwrap()
                 .is_empty()
@@ -1433,8 +1546,13 @@ mod tests {
             "our own audio never reaches whisper"
         );
 
-        let sessions =
-            state.store.lock().unwrap().pending_sessions(10).unwrap();
+        let sessions = state
+            .store
+            .lock()
+            .unwrap()
+            .outbox(None)
+            .pending_sessions(10)
+            .unwrap();
         assert_eq!(sessions.len(), 1, "one session, the other app's");
         assert_eq!(sessions[0].started_at_ms, 20_000);
     }
