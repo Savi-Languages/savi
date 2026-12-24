@@ -205,11 +205,24 @@ pub enum EngineOp {
 }
 
 pub struct OpsOutcome {
-    /// False when the batch was dropped as stale (out-of-order HTTP arrival).
+    /// Accepted cursor, read under the same lock as the sequence decision.
+    /// None when this capture has no live engine to admit the batch.
+    pub last_seq: Option<u64>,
+    /// False for a stale batch or when the engine has no matching capture.
     pub applied: bool,
     /// The tap is live and consuming (false after the watchdog fired or the
     /// engine was never started for this capture).
     pub recording: bool,
+}
+
+impl OpsOutcome {
+    fn off() -> Self {
+        Self {
+            last_seq: None,
+            applied: false,
+            recording: false,
+        }
+    }
 }
 
 enum Cmd {
@@ -220,6 +233,8 @@ enum Cmd {
 
 struct Shared {
     alive: AtomicBool,
+    // Batch admission and the watchdog's final queue check must agree.
+    admission: Mutex<()>,
     /// When the CLIENT last said anything about segments — published off the
     /// engine thread so `start_with_timeouts` can tell a live recording from
     /// an abandoned one without waiting for a timeout to notice.
@@ -261,6 +276,17 @@ struct Active {
     /// already-closed segment would re-open — and truncate — a wav that
     /// already holds audio, which is the failure the set exists to prevent.
     retired: Retired,
+}
+
+impl Active {
+    // Keep the engine reserved until the WAV header and close callback
+    // have completed. The caller must not hold the session mutex here.
+    fn stop_and_join(self) {
+        let _ = self.cmd_tx.send(Cmd::Stop);
+        if let Some(handle) = self.thread {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// One engine per daemon (held on `AppState`); one live recording at a time.
@@ -402,10 +428,7 @@ impl AudioEngine {
                 let active = inner.take().expect("checked above");
                 // Stop closes the open segment, so the audio recorded before
                 // the client vanished is banked rather than discarded.
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                if let Some(handle) = active.thread {
-                    let _ = handle.join();
-                }
+                active.stop_and_join();
             }
         }
         // Both survive a re-arm for the same capture: the seq counter so
@@ -422,6 +445,7 @@ impl AudioEngine {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             alive: AtomicBool::new(true),
+            admission: Mutex::new(()),
             last_client_op: Mutex::new(Instant::now()),
             source_app: Mutex::new(None),
             open_segment: Mutex::new(None),
@@ -480,28 +504,42 @@ impl AudioEngine {
     /// Apply a playback-state batch. `seq` must be strictly increasing per
     /// capture; stale batches are dropped whole (idempotent against HTTP
     /// reordering/retries).
+    #[cfg(test)]
     pub fn apply_ops(
         &self,
         capture_id: &str,
         seq: u64,
         ops: impl IntoIterator<Item = EngineOp>,
     ) -> OpsOutcome {
+        self.try_apply_ops(capture_id, seq, || Ok(ops)).unwrap()
+    }
+
+    /// Register files only after admission, under the same engine lock as
+    /// dispatch. A failed registration leaves the sequence retryable.
+    pub fn try_apply_ops<I: IntoIterator<Item = EngineOp>>(
+        &self,
+        capture_id: &str,
+        seq: u64,
+        prepare: impl FnOnce() -> Result<I, crate::capture::CaptureError>,
+    ) -> Result<OpsOutcome, crate::capture::CaptureError> {
         let mut inner = self.inner.lock().unwrap();
         let Some(active) =
             inner.as_mut().filter(|a| a.capture_id == capture_id)
         else {
-            return OpsOutcome {
-                applied: false,
-                recording: false,
-            };
+            return Ok(OpsOutcome::off());
         };
+        let _admission = active.shared.admission.lock().unwrap();
+        if !active.shared.alive.load(Ordering::Relaxed) {
+            return Ok(OpsOutcome::off());
+        }
         if seq <= active.last_seq {
-            return OpsOutcome {
+            return Ok(OpsOutcome {
+                last_seq: Some(active.last_seq),
                 applied: false,
                 recording: active.shared.alive.load(Ordering::Relaxed),
-            };
+            });
         }
-        active.last_seq = seq;
+        let ops = prepare()?;
         for op in ops {
             let cmd = match op {
                 EngineOp::Begin { segment_id, path } => {
@@ -509,14 +547,17 @@ impl AudioEngine {
                 }
                 EngineOp::End => Cmd::End,
             };
-            // A dead thread (watchdog) leaves a closed channel; the caller
-            // sees recording=false and re-starts the engine.
-            let _ = active.cmd_tx.send(cmd);
+            if active.cmd_tx.send(cmd).is_err() {
+                active.shared.alive.store(false, Ordering::Relaxed);
+                return Ok(OpsOutcome::off());
+            }
         }
-        OpsOutcome {
+        active.last_seq = seq;
+        Ok(OpsOutcome {
+            last_seq: Some(active.last_seq),
             applied: true,
             recording: active.shared.alive.load(Ordering::Relaxed),
-        }
+        })
     }
 
     /// Whether the tap is live for `capture_id`, and what it is tapping.
@@ -535,11 +576,8 @@ impl AudioEngine {
     /// open segment is closed (and reported) on the way out.
     pub fn stop(&self, capture_id: &str) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(active) = inner.as_ref() {
-            if active.capture_id == capture_id {
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                *inner = None;
-            }
+        if inner.as_ref().is_some_and(|a| a.capture_id == capture_id) {
+            inner.take().expect("checked above").stop_and_join();
         }
     }
 }
@@ -646,10 +684,11 @@ fn run_loop(
     // Set once a client repeats its open segment, proving it speaks the
     // keepalive protocol. Only then can silence be read as absence.
     let mut keepalive_protocol = false;
+    let mut pending = None;
 
     loop {
         loop {
-            match cmd_rx.try_recv() {
+            match pending.take().map_or_else(|| cmd_rx.try_recv(), Ok) {
                 Ok(Cmd::Begin { segment_id, path }) => {
                     // Re-asserting the segment already open is a NO-OP.
                     //
@@ -877,7 +916,15 @@ fn run_loop(
         }
 
         if open.is_none() && last_activity.elapsed() >= watchdog {
+            // No producer can queue a command between the last check
+            // and shutdown. Handle any admitted batch in FIFO order.
+            let guard = shared.admission.lock().unwrap();
+            if let Ok(cmd) = cmd_rx.try_recv() {
+                pending = Some(cmd);
+                continue;
+            }
             shared.alive.store(false, Ordering::Relaxed);
+            drop(guard);
             source.stop();
             return;
         }
@@ -888,14 +935,14 @@ fn run_loop(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tap::AudioChunk;
 
     /// Emits a 100-sample chunk on every poll, forever — deterministic
     /// stand-in for the tap in slicing tests.
-    struct EndlessSource {
-        running: bool,
+    pub(crate) struct EndlessSource {
+        pub(crate) running: bool,
     }
 
     impl CaptureSource for EndlessSource {
@@ -1093,6 +1140,52 @@ mod tests {
     }
 
     #[test]
+    fn stop_waits_for_the_segment_close_callback() {
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(AudioEngine::new());
+        let (entered, closing) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        engine
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(move |_, _| {
+                    entered.send(()).unwrap();
+                    wait.lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                }),
+            )
+            .unwrap();
+        let path = dir.path().join("s0.wav");
+        engine.apply_ops(
+            "cap1",
+            1,
+            [EngineOp::Begin {
+                segment_id: "s0".into(),
+                path: path.clone(),
+            }],
+        );
+        wait_for("audio", || {
+            std::fs::metadata(&path).is_ok_and(|m| m.len() > 44)
+        });
+        let (done, stopped) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            engine.stop("cap1");
+            done.send(()).unwrap();
+        });
+        closing.recv_timeout(Duration::from_secs(10)).unwrap();
+        let early = stopped.recv_timeout(Duration::from_millis(200));
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+    }
+
+    #[test]
     fn stale_seq_batches_are_dropped_whole() {
         let dir = tempfile::tempdir().unwrap();
         let engine = AudioEngine::new();
@@ -1114,11 +1207,14 @@ mod tests {
             }],
         );
         assert!(!replay.applied, "same seq must be dropped");
+        assert_eq!(replay.last_seq, Some(5));
         assert!(!engine.apply_ops("cap1", 4, [EngineOp::End]).applied);
         assert!(engine.apply_ops("cap1", 6, [EngineOp::End]).applied);
 
         // Unknown capture id is not applied.
-        assert!(!engine.apply_ops("other", 1, [EngineOp::End]).applied);
+        let unknown = engine.apply_ops("other", 1, [EngineOp::End]);
+        assert!(!unknown.applied);
+        assert_eq!(unknown.last_seq, None);
         engine.stop("cap1");
     }
 
@@ -1663,10 +1759,24 @@ mod tests {
         // sampled while it was still writing.
         wait_for("s0 to close", || !closed.lock().unwrap().is_empty());
         let banked = closed.lock().unwrap()[0].1;
+        let original_bytes = std::fs::read(&path).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), banked);
 
         // The watchdog stops the tap; the next op re-arms with a new thread.
         wait_for("watchdog to fire", || !engine.status("cap1").0);
+        // A batch delayed after its status check cannot reserve files
+        // or consume the sequence while the recorder is shut down.
+        let mut prepared = false;
+        let late = engine
+            .try_apply_ops("cap1", 3, || {
+                prepared = true;
+                Ok([EngineOp::End])
+            })
+            .unwrap();
+        assert!(!prepared);
+        assert!(!late.applied);
+        assert!(!late.recording);
+        assert_eq!(late.last_seq, None);
         engine
             .start(
                 "cap1",
@@ -1674,6 +1784,12 @@ mod tests {
                 Arc::new(|_, _| {}),
             )
             .unwrap();
+
+        // A new profile starts at 1, learns the retained floor, and can
+        // advance without resetting the engine or losing retired segments.
+        let stale = engine.apply_ops("cap1", 1, []);
+        assert!(!stale.applied);
+        assert_eq!(stale.last_seq, Some(2));
 
         // A stale client re-asserts the segment the OLD thread closed.
         assert!(
@@ -1699,7 +1815,28 @@ mod tests {
             None,
             "the refused segment is not open"
         );
+        let fresh_path = dir.path().join("fresh.wav");
+        let recovered = engine.apply_ops(
+            "cap1",
+            4,
+            [EngineOp::Begin {
+                segment_id: "fresh".into(),
+                path: fresh_path.clone(),
+            }],
+        );
+        assert!(recovered.applied);
+        assert_eq!(recovered.last_seq, Some(4));
+        wait_for("new profile to record fresh audio", || {
+            std::fs::metadata(&fresh_path)
+                .map(|m| m.len() > WAV_HEADER_BYTES)
+                .unwrap_or(false)
+        });
         engine.stop("cap1");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original_bytes,
+            "banked audio must be byte-identical"
+        );
     }
 
     /// The engine publishes what it is actually recording.

@@ -3474,6 +3474,7 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let _starting = capture::start_guard();
     let capture_id = manager.start(
         body.episode_id,
         body.show,
@@ -3648,7 +3649,7 @@ async fn post_capture_playback_state(
     Json(body): Json<PlaybackStateBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    if !manager.is_active(&body.capture_id) {
+    let Some(_playback) = manager.begin_playback(&body.capture_id) else {
         // Not an error: the session was finished behind the extension's back
         // (orphan sweep after a long idle, daemon restart). Saying so lets
         // the extension drop its stale bookkeeping and restart the capture —
@@ -3656,8 +3657,7 @@ async fn post_capture_playback_state(
         return Ok(Json(
             serde_json::json!({ "ok": false, "sessionGone": true }),
         ));
-    }
-    manager.touch(&body.capture_id);
+    };
 
     // Re-arm whenever the tap SHOULD be live and isn't. Two ways that happens:
     // the inactivity watchdog stopped it during a long pause, or the daemon
@@ -3710,72 +3710,55 @@ async fn post_capture_playback_state(
     // client can act on it, and once through the warning channel, so it reaches
     // stderr and analytics without one dead tap flooding either.
     if !state.audio_engine.status(&body.capture_id).0 {
-        let requested = manager.audio_hint(&body.capture_id).is_some();
-        if requested && state.note_audio_off_once(&body.capture_id) {
-            state.report_warning(CaptureWarning {
-                code: "audio_requested_but_off".into(),
-                message: format!(
-                    "\"{}\": audio recording was requested but no tap is live \
-                     — segment ops are being \
-                     discarded and this session will finish with subtitles \
-                      only.",
-                    body.capture_id
-                ),
-                properties: serde_json::json!({ "captureId": body.capture_id }),
-            });
-        }
-        return Ok(Json(serde_json::json!({
-            "ok": true,
-            "staleSeq": false,
-            "audio": "off",
-            "audioRequested": requested,
-        })));
+        return Ok(playback_audio_off(&state, manager, &body));
     }
 
-    // Register segment files up front (idempotent on segmentId), so even ops
-    // the engine drops as stale never invent unregistered paths.
-    //
-    // Ids are namespaced by the session's resume generation: the client
-    // renumbers from `s0` on every `capture/start`, but the captureId is
-    // deterministic, so without this a re-entered episode's `s0` collides with
-    // the previous run's — same wav (truncated away) and the previous run's
-    // media time, which files the new audio under minutes already covered.
-    let mut engine_ops = Vec::with_capacity(body.ops.len());
-    for op in &body.ops {
-        match op {
-            capture_audio::WireSegmentOp::Start { segment } => {
-                let (key, path) = manager.begin_local_segment(
-                    &body.capture_id,
-                    &segment.segment_id,
-                    segment.media_time_ms,
-                    segment.rate,
-                )?;
-                // One line per segment opened — a few dozen an episode. Behind
-                // SAVI_VERBOSE: indispensable while proving the tap records at
-                // all, noise once it demonstrably does. The once-per-capture
-                // "recording audio from …" and "stored as …" lines stay on, so
-                // the default log still answers whether a capture worked.
-                if verbose_logging() {
-                    eprintln!(
-                        "savi: capture {} opening segment {key} at {}ms",
-                        body.capture_id, segment.media_time_ms
-                    );
-                }
-                engine_ops.push(capture_audio::EngineOp::Begin {
-                    segment_id: key,
-                    path,
-                });
-            }
-            capture_audio::WireSegmentOp::End => {
-                engine_ops.push(capture_audio::EngineOp::End)
-            }
-        }
-    }
+    dispatch_playback(&state, manager, &body)
+}
 
+fn playback_audio_off(
+    state: &AppState,
+    manager: &capture::CaptureManager,
+    body: &PlaybackStateBody,
+) -> Json<serde_json::Value> {
+    let requested = manager.audio_hint(&body.capture_id).is_some();
+    if requested && state.note_audio_off_once(&body.capture_id) {
+        state.report_warning(CaptureWarning {
+            code: "audio_requested_but_off".into(),
+            message: format!(
+                "\"{}\": audio recording was requested but no tap is live \
+                 — segment ops are being \
+                 discarded and this session will finish with subtitles \
+                  only.",
+                body.capture_id
+            ),
+            properties: serde_json::json!({ "captureId": body.capture_id }),
+        });
+    }
+    Json(serde_json::json!({
+        "ok": true,
+        "staleSeq": false,
+        "audio": "off",
+        "audioRequested": requested,
+    }))
+}
+
+fn dispatch_playback(
+    state: &AppState,
+    manager: &capture::CaptureManager,
+    body: &PlaybackStateBody,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let outcome =
         state
             .audio_engine
-            .apply_ops(&body.capture_id, body.seq, engine_ops);
+            .try_apply_ops(&body.capture_id, body.seq, || {
+                manager.prepare_playback(&body.capture_id, &body.ops)
+            })?;
+    // A takeover or the watchdog may disarm the tap after our status
+    // check. No cursor means there was no stale sequence to recover.
+    if outcome.last_seq.is_none() {
+        return Ok(playback_audio_off(state, manager, body));
+    }
     // What is ACTUALLY being recorded, so the client can notice that a segment
     // it believes open was closed underneath it (liveness timeout, refused
     // re-open) and cut a fresh one at the live playhead. Read after applying,
@@ -3794,6 +3777,7 @@ async fn post_capture_playback_state(
     Ok(Json(serde_json::json!({
         "ok": outcome.applied,
         "staleSeq": !outcome.applied,
+        "lastSeq": outcome.last_seq,
         "audio": if outcome.recording { "recording" } else { "idle" },
         "openSegment": open,
     })))
@@ -3885,9 +3869,22 @@ async fn post_capture_finish(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    finish_capture_session(&state, &body.capture_id)
+    let claimed = claim_capture(&state, &body.capture_id, None)
+        .ok_or(capture::CaptureError::UnknownSession)?;
+    finish_capture_session(&state, &body.capture_id, claimed)
         .await
         .map(Json)
+}
+
+fn claim_capture(
+    state: &AppState,
+    capture_id: &str,
+    idle_for: Option<std::time::Duration>,
+) -> Option<(capture::CaptureSession, episode_store::PendingFinish)> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    manager.take_for_finish(capture_id, idle_for, || {
+        state.audio_engine.stop(capture_id)
+    })
 }
 
 /// Finish one capture session — the shared body of `POST /v2/capture/finish`
@@ -3895,13 +3892,11 @@ async fn post_capture_finish(
 async fn finish_capture_session(
     state: &Arc<AppState>,
     capture_id: &str,
+    (session, finish_permit): (
+        capture::CaptureSession,
+        episode_store::PendingFinish,
+    ),
 ) -> Result<serde_json::Value, ApiError> {
-    let manager = capture::CaptureManager::global(&state.config.library_dir);
-    // Close any open wav segment (reporting its size) before the stitcher
-    // measures the files.
-    state.audio_engine.stop(capture_id);
-    let (session, finish_permit) = manager.take_for_finish(capture_id)?;
-
     // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
     // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
     // the episode-gist reads it, encounters/synthesis still work, and no
@@ -4207,7 +4202,11 @@ async fn sweep_orphan_captures(
 ) {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     for capture_id in manager.idle_ids(idle_for) {
-        match finish_capture_session(state, &capture_id).await {
+        let Some(claimed) = claim_capture(state, &capture_id, Some(idle_for))
+        else {
+            continue;
+        };
+        match finish_capture_session(state, &capture_id, claimed).await {
             Ok(result) => {
                 eprintln!(
                     "savi: auto-finished idle capture '{capture_id}': {result}"

@@ -3604,6 +3604,10 @@ async fn capture_start_reports_audio_states() {
     .await;
     assert_eq!(body["audio"]["state"], "recording", "body: {body}");
 
+    // Pause an in-flight request immediately after its status check.
+    let first = body["captureId"].as_str().unwrap().to_owned();
+    assert!(env.state.audio_engine.status(&first).0);
+
     // A second EXPLICIT start TAKES the tap. There is one tap, so something has
     // to lose, and `capture/start` is a person opening something to watch —
     // the strongest statement of intent the daemon gets.
@@ -3630,6 +3634,23 @@ async fn capture_start_reports_audio_states() {
         Some(second.as_str()),
         "the newest explicit start is the one holding the tap",
     );
+
+    // Resume after takeover. There is no sequence cursor for the old
+    // capture. A stale response would send clients into counter recovery.
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let batch = PlaybackStateBody {
+        capture_id: first,
+        seq: 1,
+        ops: Vec::new(),
+    };
+    let reply = dispatch_playback(&env.state, manager, &batch).unwrap().0;
+    assert_eq!(reply["staleSeq"], false, "{reply}");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["audio"], "off");
+    assert_eq!(reply["audioRequested"], true);
+    assert!(reply.get("lastSeq").is_none());
+    assert!(env.state.audio_engine.status(&second).0);
 }
 
 #[tokio::test]
@@ -3669,6 +3690,177 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
         .as_str()
         .unwrap()
         .contains("this OS is too old"));
+
+    let id = body["captureId"].as_str().unwrap();
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    assert!(manager.is_active(id));
+    assert!(env.state.audio_engine.live_capture_id().is_none());
+    let (status, reply) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": id, "seq": 1,
+                "ops": [{"op": "segment-start",
+                    "segment": {"segmentId": "s0", "mediaTimeMs": 0,
+                        "rate": 1.0}}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["audioRequested"], true);
+    assert_eq!(reply["audio"], "off");
+    assert_eq!(reply["staleSeq"], false);
+    assert!(reply.get("lastSeq").is_none());
+    let manifest = manager.root().join(id).join("manifest.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    assert!(saved["segments"].as_array().unwrap().is_empty());
+
+    // A failed re-arm must still allow a subtitles-only finish.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": id, "format": "srt",
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola\n"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, finished) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({"captureId": id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+    assert_eq!(finished["transcriptOnly"], true);
+    assert_eq!(finished["totalLines"], 1);
+    assert!(!manager.is_active(id));
+}
+
+#[tokio::test]
+async fn capture_finish_waits_for_tap_startup() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // Pause the route between session registration and tap activation.
+    let (entered, ready) = mpsc::channel();
+    let (attempt, attempting) = mpsc::channel();
+    let attempting = Mutex::new(attempting);
+    let env = capture_test_env_with_factory(Box::new(move |_| {
+        entered.send(()).unwrap();
+        attempting
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        // Probe the actual lock. A delayed finisher cannot fake success.
+        assert!(capture::finish_is_blocked());
+        Box::new(crate::tap::FakeCaptureSource::new(3))
+    }));
+    let state = env.state.clone();
+    let id = "cap-start-finish-race";
+    let finisher = std::thread::spawn(move || {
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        attempt.send(()).unwrap();
+        claim_capture(&state, id, None).is_some()
+    });
+    let (_, reply) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": id, "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(reply["audio"]["state"], "recording");
+    assert!(finisher.join().unwrap());
+    assert!(
+        !capture::CaptureManager::global(&env.state.config.library_dir)
+            .is_active(id)
+    );
+    assert!(!env.state.audio_engine.status(id).0);
+}
+
+#[tokio::test]
+async fn playback_state_resume_survives_idle_claim_and_stale_start() {
+    use std::time::{Duration, Instant};
+    let env = capture_test_env_with_factory(Box::new(|_| {
+        Box::new(capture_audio::tests::EndlessSource { running: false })
+    }));
+    let start =
+        serde_json::json!({ "episodeId": "cap-idle-recovery", "audio": true });
+    let (_, body) =
+        send(&env, post_json("/v2/capture/start", start.clone())).await;
+    let id = body["captureId"].as_str().unwrap();
+    let route = "/v2/capture/playback-state";
+    let (_, initial) = send(
+        &env,
+        post_json(
+            route,
+            serde_json::json!({
+                "captureId": id, "seq": 50, "ops": []
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(initial["ok"], true);
+
+    // Pause the sweep after enumeration, as if finishing another episode.
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let limit = Duration::from_secs(10);
+    manager.backdate_activity(id, limit * 2);
+    let candidate = manager
+        .idle_ids(limit)
+        .into_iter()
+        .find(|s| s == id)
+        .unwrap();
+    let (_, resumed) = send(&env, post_json("/v2/capture/start", start)).await;
+    assert_eq!(resumed["captureId"], id);
+    let batch = |seq: u64, ms: i64, rate: f32| {
+        serde_json::json!({
+            "captureId": id, "seq": seq,
+            "ops": [{"op": "segment-start", "segment": {
+                "segmentId": "s0", "mediaTimeMs": ms, "rate": rate
+            }}]
+        })
+    };
+    let (_, stale) = send(&env, post_json(route, batch(1, 10000, 1.0))).await;
+    assert_eq!(stale["lastSeq"], 50);
+    assert_eq!(stale["staleSeq"], true);
+    assert!(claim_capture(&env.state, &candidate, Some(limit)).is_none());
+    assert!(manager.is_active(id));
+    assert!(env.state.audio_engine.status(id).0);
+
+    let path = manager.root().join(id).join("manifest.json");
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    };
+    assert!(manifest()["segments"].as_array().unwrap().is_empty());
+    let (_, accepted) =
+        send(&env, post_json(route, batch(51, 60000, 1.5))).await;
+    assert_eq!(accepted["ok"], true);
+    let saved = manifest();
+    let segment = &saved["segments"][0];
+    assert_eq!(segment["mediaTimeMs"], 60000);
+    assert_eq!(segment["rate"], 1.5);
+    let wav = path.with_file_name(segment["file"].as_str().unwrap());
+    let until = Instant::now() + Duration::from_secs(15);
+    while std::fs::metadata(&wav).unwrap().len() <= 44 {
+        assert!(Instant::now() < until, "no recovered audio");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (session, _permit) = claim_capture(&env.state, id, None).unwrap();
+    let data = std::fs::read(wav).unwrap();
+    assert_eq!(session.segments[0].bytes, data.len() as u64);
+    let payload = u32::from_le_bytes(data[40..44].try_into().unwrap());
+    assert_eq!(payload as usize, data.len() - 44, "WAV must be finalized");
 }
 
 #[tokio::test]
@@ -3732,8 +3924,45 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
         send(&env, post_json("/v2/capture/playback-state", ops)).await;
     assert_eq!(body["ok"], false);
     assert_eq!(body["staleSeq"], true);
+    assert_eq!(
+        body["lastSeq"], 1,
+        "stale replies expose the accepted cursor"
+    );
     // Even a dropped batch reports reality: the ops above ended the segment.
     assert!(body["openSegment"].is_null(), "body: {body}");
+
+    let (_, resumed) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-playback", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resumed["captureId"], capture_id);
+    let (_, stale) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({ "captureId": capture_id, "seq": 1, "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(stale["staleSeq"], true);
+    assert_eq!(stale["lastSeq"], 1);
+    let next = stale["lastSeq"].as_u64().unwrap() + 1;
+    let (_, recovered) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id, "seq": next, "ops": []
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(recovered["ok"], true);
+    assert_eq!(recovered["lastSeq"], next);
 
     // Unknown capture → 200 with sessionGone: the extension's cue to drop
     // stale bookkeeping and restart (the session may have been auto-finished

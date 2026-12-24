@@ -393,6 +393,9 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
 /// concurrent captures); sessions die with the process — the extension
 /// restarts a capture if the daemon restarted mid-episode.
 pub struct CaptureManager {
+    // Lock order: sessions before activity whenever both guards are held.
+    // Segment-close callbacks and persistence stamp activity under sessions;
+    // taking activity first would deadlock the recorder against the idle sweep.
     sessions: Mutex<HashMap<String, CaptureSession>>,
     /// Last time anything touched each session (ops, chunks, subtitles,
     /// watched lines). In-memory only — the orphan sweeper reaps sessions
@@ -400,6 +403,26 @@ pub struct CaptureManager {
     /// an episode can't stay "capturing" (and unsyncable) forever.
     activity: Mutex<HashMap<String, std::time::Instant>>,
     root: PathBuf,
+}
+
+// The process has one capture manager. Client activity takes a read guard
+// before engine/session locks. Finish takes the write guard only through
+// stop and removal. Recorder close callbacks must remain free to stamp
+// activity while stop joins the recorder.
+static LIFECYCLE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Keep finish out until the start handler has armed the tap. Acquire
+/// only once: a queued writer can block a recursive read on this lock.
+pub(crate) fn start_guard() -> std::sync::RwLockReadGuard<'static, ()> {
+    LIFECYCLE.read().unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn finish_is_blocked() -> bool {
+    matches!(
+        LIFECYCLE.try_write(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
 }
 
 static MANAGER: OnceLock<CaptureManager> = OnceLock::new();
@@ -428,9 +451,18 @@ impl CaptureManager {
     /// flow steadily during real watching even for audio-less captures — so
     /// the orphan sweeper only ever reaps sessions nobody is feeding.
     pub fn touch(&self, capture_id: &str) {
-        if self.sessions.lock().unwrap().contains_key(capture_id) {
-            self.stamp(capture_id);
-        }
+        drop(self.begin_playback(capture_id));
+    }
+
+    pub fn begin_playback(
+        &self,
+        capture_id: &str,
+    ) -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+        let guard = LIFECYCLE.read().unwrap();
+        let sessions = self.sessions.lock().unwrap();
+        sessions.get(capture_id)?;
+        self.stamp(capture_id);
+        Some(guard)
     }
 
     /// Stamp the activity clock without consulting the sessions map (safe to
@@ -465,10 +497,11 @@ impl CaptureManager {
     /// sweep. A session with no recorded activity (shouldn't happen — start
     /// and reload both stamp) counts as idle.
     pub fn idle_ids(&self, idle_for: std::time::Duration) -> Vec<String> {
+        // Session writers stamp activity while holding sessions. Use the same
+        // order so a sweep cannot deadlock a segment close or subtitle save.
+        let sessions = self.sessions.lock().unwrap();
         let activity = self.activity.lock().unwrap();
-        self.sessions
-            .lock()
-            .unwrap()
+        sessions
             .keys()
             .filter(|id| {
                 activity
@@ -655,6 +688,7 @@ impl CaptureManager {
         rate: f32,
         bytes: &[u8],
     ) -> Result<u64, CaptureError> {
+        let _guard = LIFECYCLE.read().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
@@ -692,6 +726,85 @@ impl CaptureManager {
         Ok(bytes.len() as u64)
     }
 
+    /// The engine admits the sequence before calling this. Stage every
+    /// new entry under one session lock, then publish a single manifest.
+    /// On failure discard the staged suffix. Empty placeholders are safe
+    /// to reuse; never unlink a file that might contain banked audio.
+    pub fn prepare_playback(
+        &self,
+        capture_id: &str,
+        ops: &[crate::capture_audio::WireSegmentOp],
+    ) -> Result<Vec<crate::capture_audio::EngineOp>, CaptureError> {
+        use crate::capture_audio::{EngineOp, WireSegmentOp};
+
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
+        let original = session.segments.len();
+        let result = (|| {
+            let mut commands = Vec::with_capacity(ops.len());
+            for op in ops {
+                match op {
+                    WireSegmentOp::Start { segment } => {
+                        let (key, path) = Self::register_segment(
+                            session,
+                            &segment.segment_id,
+                            segment.media_time_ms,
+                            segment.rate,
+                        )?;
+                        if crate::verbose_logging() {
+                            eprintln!(
+                                "savi: capture {capture_id} opening segment \
+                                 {key} at {}ms",
+                                segment.media_time_ms
+                            );
+                        }
+                        commands.push(EngineOp::Begin {
+                            segment_id: key,
+                            path,
+                        });
+                    }
+                    WireSegmentOp::End => commands.push(EngineOp::End),
+                }
+            }
+            if session.segments.len() != original {
+                write_manifest(session)?;
+            }
+            Ok(commands)
+        })();
+        if result.is_err() {
+            session.segments.truncate(original);
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn begin_local_segment(
+        &self,
+        capture_id: &str,
+        segment_id: &str,
+        media_time_ms: i64,
+        rate: f32,
+    ) -> Result<(String, PathBuf), CaptureError> {
+        use crate::capture_audio::{EngineOp, WireSegmentMeta, WireSegmentOp};
+        let segment = WireSegmentMeta {
+            segment_id: segment_id.into(),
+            media_time_ms,
+            rate,
+        };
+        let mut ops = self.prepare_playback(
+            capture_id,
+            &[WireSegmentOp::Start { segment }],
+        )?;
+        match ops.pop() {
+            Some(EngineOp::Begin { segment_id, path }) => {
+                Ok((segment_id, path))
+            }
+            _ => unreachable!("one start yields one begin"),
+        }
+    }
+
     /// Register a daemon-recorded segment (SV-18): the counterpart of
     /// `append_chunk`'s first-chunk branch for segments whose audio the
     /// daemon's own tap writes (wav, via the capture-audio engine) instead of
@@ -703,18 +816,12 @@ impl CaptureManager {
     /// and the engine use. Namespacing happens HERE rather than at the call
     /// site, so a caller cannot forget it and silently reopen the previous
     /// run's segment.
-    pub fn begin_local_segment(
-        &self,
-        capture_id: &str,
+    fn register_segment(
+        session: &mut CaptureSession,
         segment_id: &str,
         media_time_ms: i64,
         rate: f32,
     ) -> Result<(String, PathBuf), CaptureError> {
-        let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions
-            .get_mut(capture_id)
-            .ok_or(CaptureError::UnknownSession)?;
-        self.stamp(capture_id);
         let key = segment_key(session.segment_generation, segment_id);
         if let Some(meta) =
             session.segments.iter().find(|s| s.segment_id == key)
@@ -742,7 +849,9 @@ impl CaptureManager {
             .open(&path)
         {
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && path.is_file() => {}
             Err(e) => return Err(CaptureError::Io(e)),
         }
         session.segments.push(SegmentMeta {
@@ -752,7 +861,6 @@ impl CaptureManager {
             path: path.clone(),
             bytes: 0,
         });
-        write_manifest(session)?;
         Ok((key, path))
     }
 
@@ -793,6 +901,7 @@ impl CaptureManager {
         content: String,
         format: String,
     ) -> Result<(), CaptureError> {
+        let _guard = LIFECYCLE.read().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
@@ -829,19 +938,29 @@ impl CaptureManager {
     pub fn take_for_finish(
         &self,
         capture_id: &str,
-    ) -> Result<
-        (CaptureSession, crate::episode_store::PendingFinish),
-        CaptureError,
-    > {
-        self.activity.lock().unwrap().remove(capture_id);
+        idle_for: Option<std::time::Duration>,
+        stop: impl FnOnce(),
+    ) -> Option<(CaptureSession, crate::episode_store::PendingFinish)> {
+        let _guard = LIFECYCLE.write().unwrap();
+        if let Some(limit) = idle_for {
+            let sessions = self.sessions.lock().unwrap();
+            sessions.get(capture_id)?;
+            let activity = self.activity.lock().unwrap();
+            if activity
+                .get(capture_id)
+                .is_some_and(|at| at.elapsed() < limit)
+            {
+                return None;
+            }
+        }
+        // Release both inner locks before the segment-close callback.
+        stop();
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions
-            .remove(capture_id)
-            .ok_or(CaptureError::UnknownSession)?;
+        let session = sessions.remove(capture_id)?;
+        self.activity.lock().unwrap().remove(capture_id);
         let permit =
             crate::episode_store::store_lock(capture_id).register_finish();
-        drop(sessions);
-        Ok((session, permit))
+        Some((session, permit))
     }
 
     /// Whether a capture session is currently open for `capture_id`. Guards
@@ -913,6 +1032,9 @@ pub fn reclaim_working_dir(
     capture_id: &str,
     dir: &Path,
 ) {
+    // A same-ID start recreates the directory before it registers in
+    // sessions. Keep its read guard out of the check/delete window.
+    let _guard = LIFECYCLE.write().unwrap();
     let lock = crate::episode_store::store_lock(capture_id);
     // `pending_finishes` includes the caller's permit. More than one means a
     // queued finish still needs these source files. Ordinary edit/delete/import
@@ -1573,6 +1695,47 @@ pub fn finish_session(
 mod tests {
     use super::*;
 
+    #[test]
+    fn idle_sweep_does_not_block_activity_while_a_segment_is_closing() {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: dir.path().join(".capture"),
+        });
+        // Hold the SECOND lock. A correctly ordered sweep must visibly own
+        // sessions while waiting here. We require that positive observation,
+        // rather than passing because a starved worker did nothing for 200 ms.
+        let activity = manager.activity.lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let sweep_manager = Arc::clone(&manager);
+        let sweep = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            sweep_manager.idle_ids(Duration::from_secs(90 * 60))
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut sessions_owned = false;
+        while Instant::now() < until {
+            if manager.sessions.try_lock().is_err() {
+                sessions_owned = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+        // Clean up even on a regression, so a reversed order fails instead
+        // of hanging the suite. Scheduler starvation can fail, never pass.
+        drop(activity);
+        assert!(sweep.join().unwrap().is_empty());
+        assert!(
+            sessions_owned,
+            "idle sweep must acquire sessions before waiting for activity"
+        );
+    }
+
     fn meta(id: &str, at_ms: i64, rate: f32) -> SegmentMeta {
         SegmentMeta {
             segment_id: id.into(),
@@ -2180,6 +2343,10 @@ mod tests {
             dir.exists(),
             "a reclaimed working dir must survive the older finish"
         );
+
+        assert!(dir.join(Manifest::FILE).exists());
+        let (_, path) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        assert!(path.exists(), "the restart can open its first WAV");
 
         // Once the restarted session is itself finished, cleanup proceeds.
         let session = mgr.take(&id).unwrap();
@@ -2844,6 +3011,67 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             root: root.join(".capture"),
+        }
+    }
+
+    #[test]
+    fn failed_playback_registration_retries_cleanly_after_reload() {
+        use crate::capture_audio::{
+            AudioEngine, WireSegmentMeta, WireSegmentOp,
+        };
+
+        let start = |id: &str, media_time_ms, rate| WireSegmentOp::Start {
+            segment: WireSegmentMeta {
+                segment_id: id.into(),
+                media_time_ms,
+                rate,
+            },
+        };
+        for fail_manifest in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let manager = manager_at(tmp.path());
+            let id = manager
+                .start("batch".into(), None, None, None, None, None, None)
+                .unwrap();
+            let dir = manager.root.join(&id);
+            let engine = AudioEngine::new();
+            engine
+                .start(
+                    &id,
+                    Box::new(crate::tap::FakeCaptureSource::new(3)),
+                    std::sync::Arc::new(|_, _| {}),
+                )
+                .unwrap();
+            let submit = |ops: &[WireSegmentOp]| {
+                engine.try_apply_ops(&id, 51, || {
+                    manager.prepare_playback(&id, ops)
+                })
+            };
+            let mut batch = vec![start("s0", 10_000, 1.0)];
+            let blocker = if fail_manifest {
+                dir.join("manifest.json.tmp")
+            } else {
+                batch.push(start("s1", 20_000, 1.0));
+                dir.join("s1.wav")
+            };
+            let path = dir.join(Manifest::FILE);
+            let before = std::fs::read(&path).unwrap();
+            std::fs::create_dir(&blocker).unwrap();
+            assert!(submit(&batch).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(manager.sessions.lock().unwrap()[&id].segments.is_empty());
+            std::fs::remove_dir(blocker).unwrap();
+
+            let retry = submit(&[start("s0", 60_000, 1.5)]).unwrap();
+            assert!(retry.applied);
+            assert_eq!(retry.last_seq, Some(51));
+            engine.stop(&id);
+            let restarted = manager_at(tmp.path());
+            restarted.reload().unwrap();
+            let saved = restarted.take(&id).unwrap();
+            assert_eq!(saved.segments.len(), 1);
+            let seg = &saved.segments[0];
+            assert_eq!((seg.media_time_ms, seg.rate), (60_000, 1.5));
         }
     }
 

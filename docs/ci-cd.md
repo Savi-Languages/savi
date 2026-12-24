@@ -1,14 +1,15 @@
 # CI/CD
 
-Five GitHub Actions workflows. One runs the tests — **on merge only; nothing
-tests a PR**; two deploy the always-on services and handle both production
-(merge to `main`) and PR previews; one ships the desktop app, which is
-downloaded rather than deployed and so only runs on a merge; and
-`request-review.yml` asks Leon to review Khalifa's PRs once they are ready.
+Six GitHub Actions workflows cover tests, previews, releases and reviews.
+The general suite runs on merge; a targeted capture suite also tests daemon/core
+changes on PRs. Two workflows deploy the web/cloud services on merge and create
+PR previews. Another ships desktop downloads after merge. `request-review.yml`
+asks Leon to review Khalifa's PRs once they are ready.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [No tests on PRs](#no-tests-on-prs) |
+| [`capture-tests.yml`](../.github/workflows/capture-tests.yml) | none | capture regressions on macOS for daemon/core/Cargo changes; read-only permissions, no deployment |
+| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [Tests on PRs](#tests-on-prs) |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -101,11 +102,16 @@ with no new commit — without it, that transition fires no `pull_request`
 event at all, and a draft-opened PR would sit without a preview until its next
 push.
 
-### No tests on PRs
+### Tests on PRs
 
-PRs run no tests at all — not `test.yml`, and not `deploy-cloud.yml`'s
-`cargo check` either. A PR gets only its preview deploys (the web preview
-always, the backend preview behind its label). The whole suite runs once the
+`capture-tests.yml` runs `cargo test --locked -p savi-daemon -- capture playback_state` on macOS
+when a PR changes daemon/core code, Cargo manifests or the capture workflow.
+It covers the idle-sweep lock regression and the capture audio/route tests,
+without credentials, database writes or deployments. The 30-minute timeout
+and superseded-run cancellation bound cost. It can also be run manually.
+
+The general `test.yml` suite and `deploy-cloud.yml`'s `cargo check` still do
+not run on PRs. PR previews are separate from test evidence. The whole suite runs once the
 change lands on `main`, so a breakage is found **after** the merge, as a red
 run on `main`. Before merging anything risky, run the checks locally, or use
 *Run workflow* on the branch — that runs every tier, both shipping hosts
