@@ -1,4 +1,5 @@
 mod cloud_sync;
+mod review_preparation;
 
 use std::path::PathBuf;
 
@@ -737,6 +738,13 @@ pub fn run() {
             // a session over (`sync_set_session`), and keeps draining with the
             // window hidden — which is when a tray app actually lives.
             app.manage(sync_state.clone());
+            review_preparation::spawn(
+                app.handle().clone(),
+                daemon_base.clone(),
+                daemon_token.clone(),
+                sync_state.clone(),
+                data_dir.join("review-content-revisions.json"),
+            );
             cloud_sync::spawn_loop(
                 app.handle().clone(),
                 daemon_base,

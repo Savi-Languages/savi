@@ -359,13 +359,18 @@ export class ApiClient {
     method: string,
     path: string,
     body?: unknown,
-    opts: { keepalive?: boolean; accountBearer?: string } = {},
+    opts: {
+      keepalive?: boolean;
+      accountBearer?: string;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
+        signal: opts.signal,
         headers: this.headers(body !== undefined, opts.accountBearer),
         body: body === undefined ? undefined : JSON.stringify(body),
         // Only set when asked: lets a write made from pagehide/freeze outlive
@@ -446,8 +451,8 @@ export class ApiClient {
     return value;
   }
 
-  async getJson<T>(path: string): Promise<T> {
-    return this.request<T>("GET", path);
+  async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, { signal });
   }
 
   async postJson<T>(path: string, body: unknown): Promise<T> {

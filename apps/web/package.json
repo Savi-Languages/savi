@@ -1,7 +1,7 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.86.8",
+  "version": "0.86.9",
   "type": "module",
   "scripts": {
     "test": "node --test e2e/native-playback-wait.test.mjs",

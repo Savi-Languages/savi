@@ -44,8 +44,36 @@ use savi_cloud::store::Store;
 use savi_cloud::{build_router, AppState};
 use savi_cloud::{savi_notice, savi_warn};
 
+// The scheduler runs the image as a finite task, never an HTTP revision.
+// Check the dedicated role before reading credentials or opening a database.
+fn drain_mode(
+    args: &[std::ffi::OsString],
+    role: Option<&str>,
+    service: bool,
+    postgres: bool,
+) -> anyhow::Result<bool> {
+    if args.is_empty() {
+        return Ok(false);
+    }
+    anyhow::ensure!(
+        args.len() == 1 && args[0] == "review-drain",
+        "expected no arguments or review-drain"
+    );
+    anyhow::ensure!(
+        role == Some("savi-review-worker") && !service && postgres,
+        "review-drain requires a dedicated PostgreSQL job"
+    );
+    Ok(true)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let drain = drain_mode(
+        &std::env::args_os().skip(1).collect::<Vec<_>>(),
+        std::env::var("SAVI_DB_APPLICATION_NAME").ok().as_deref(),
+        std::env::var_os("K_SERVICE").is_some(),
+        cfg!(feature = "postgres"),
+    )?;
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -103,7 +131,11 @@ async fn main() -> anyhow::Result<()> {
         )
     };
 
-    let store = build_store().await?;
+    anyhow::ensure!(
+        !drain || !matches!(auth, Auth::Dev),
+        "review-drain requires production authentication settings"
+    );
+    let store = build_store(drain).await?;
     let drive = build_drive()?;
     // The AI proxy holds every LLM/DeepL key (SV-16). `None` when no provider
     // key is set → /v2/ai routes answer 501; the rest of the API is unaffected.
@@ -118,6 +150,16 @@ async fn main() -> anyhow::Result<()> {
     // SV-10: sealing secret for the user's OWN LLM provider keys. Absent is a
     // supported deployment — storing one 501s and everybody uses savi's chain.
     let seal_key = savi_cloud::keys::seal_key_from_env();
+    // A dedicated job can run entirely on the owners' sealed credentials.
+    let ai = ai.or_else(|| {
+        (drain && seal_key.is_some()).then(|| {
+            savi_cloud::ai::AiState::from_parts(
+                vec![],
+                vec![],
+                Arc::new(savi_cloud::ai::UreqLlm),
+            )
+        })
+    });
     // SV-10: push-to-talk speech for scene practice. Absent is supported —
     // the route 501s and the UI falls back to typing.
     let stt = savi_cloud::stt::SttState::from_env();
@@ -146,6 +188,12 @@ async fn main() -> anyhow::Result<()> {
         stt,
         seal_key,
     });
+
+    if drain {
+        let count = savi_cloud::review_pipeline::drain(state).await?;
+        savi_notice!("review batch finished: {count} claims");
+        return Ok(());
+    }
 
     let warm_state = state.clone();
     let warm_started = std::time::Instant::now();
@@ -218,7 +266,7 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
 }
 
 #[cfg(feature = "postgres")]
-async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
+async fn build_store(drain: bool) -> anyhow::Result<Arc<dyn Store>> {
     let url = std::env::var("DATABASE_URL").map_err(|_| {
         anyhow::anyhow!(
             "DATABASE_URL is required (built with --features postgres)"
@@ -237,15 +285,38 @@ async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
         );
     }
     let store = savi_cloud::store::PgStore::connect(&url).await?;
-    store.migrate().await?;
-    store.start_review_shelf_backfill();
+    // The web release owns migrations and shelf backfill. A scheduled
+    // batch must not migrate the schema or start detached work on exit.
+    if !drain {
+        store.migrate().await?;
+        store.start_review_shelf_backfill();
+    }
     Ok(Arc::new(store))
 }
 
 #[cfg(not(feature = "postgres"))]
-async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
+async fn build_store(_drain: bool) -> anyhow::Result<Arc<dyn Store>> {
     savi_warn!(
         "built without `postgres` — in-memory store, data is NOT persisted"
     );
     Ok(Arc::new(savi_cloud::store::InMemoryStore::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drain_mode;
+
+    #[test]
+    fn only_a_dedicated_durable_job_may_drain() {
+        let arg = ["review-drain".into()];
+        let role = Some("savi-review-worker");
+        assert!(!drain_mode(&[], role, true, true).unwrap());
+        assert!(drain_mode(&arg, role, false, true).unwrap());
+        for other in [None, Some("savi-production"), Some("savi-preview-9")] {
+            assert!(drain_mode(&arg, other, false, true).is_err());
+        }
+        assert!(drain_mode(&arg, role, true, true).is_err());
+        assert!(drain_mode(&arg, role, false, false).is_err());
+        assert!(drain_mode(&["unknown".into()], role, false, true).is_err());
+    }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.86.9 — Background Japanese review preparation
+
+- Prepare Japanese reviews from synced material with explicit opt-in.
+- Keep unsynced transcripts local and preserve local recordings until preparation is acknowledged.
+- Run bounded review jobs during requests and use the owner's AI provider preferences.
+
 ## 0.86.8 — Persistent playback and bounded study refresh
 
 - Keep playback alive across navigation, account-settings recovery, and library metadata refreshes. Retry reloads a failed engine even when its URL is unchanged.

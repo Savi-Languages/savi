@@ -56,7 +56,7 @@ pub struct CloudSession {
 }
 
 impl CloudSession {
-    fn is_stale(&self, now_epoch_s: i64) -> bool {
+    pub(crate) fn is_stale(&self, now_epoch_s: i64) -> bool {
         match self.expires_at_epoch_s {
             Some(at) => at - now_epoch_s < STALE_MARGIN_S,
             None => false,
@@ -116,7 +116,13 @@ impl SyncState {
         }
     }
 
-    fn snapshot(&self) -> Option<CloudSession> {
+    pub(crate) fn matches(&self, session: &CloudSession) -> bool {
+        self.session.lock().unwrap().as_ref().is_some_and(|s| {
+            s.handle == session.handle && s.access_token == session.access_token
+        })
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<CloudSession> {
         self.session.lock().unwrap().clone()
     }
 }
@@ -301,7 +307,7 @@ pub(crate) async fn drain_cycle(
 
 // ── The loop ────────────────────────────────────────────────────────────────
 
-fn now_epoch_s() -> i64 {
+pub(crate) fn now_epoch_s() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -803,8 +809,8 @@ mod drain_tests {
             .unwrap_err();
 
         assert!(
-            matches!(err, DrainError::Other(ref m) if m.contains("ack failed: \
-                 HTTP 500")),
+            matches!(err,
+            DrainError::Other(ref m) if m.contains("ack failed: HTTP 500")),
             "{err:?}"
         );
         // The push DID happen before the ack was refused.

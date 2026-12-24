@@ -64,6 +64,7 @@ test("sentence pausing lives with the replay controls", async ({ page }) => {
 test("word-analysis outages use reader-facing language", async ({ page }) => {
   await page.goto("/qa/reading.html?evidenceOffline=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await expect(page).toHaveURL(/\/qa\/reading\.html\?evidenceOffline=1$/);
 
   await expect(
     page.getByText("Word details are temporarily unavailable."),

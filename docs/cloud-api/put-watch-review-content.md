@@ -1,0 +1,3 @@
+# PUT /v2/watch-review/content
+
+Account JWT. Body `{sourceId,episodeId,expectedRevision,analysisIds,deleted?}`. A nondeleted source requires consent and1–10,000 complete analysis IDs from the same episode. A deletion has no IDs and is allowed while processing is disabled. Atomically commits membership and a revision; identical retries return the prior receipt, stale divergent changes return409. An old source cannot silently replace a new one. Replacement retires previous members, not independent hovers from another subtitle track. Deletion retires all unreferenced cues for that episode; it preserves study history.

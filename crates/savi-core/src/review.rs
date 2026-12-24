@@ -2518,6 +2518,18 @@ pub fn bucket_standings(
         HashMap::with_capacity(aggs.len());
     for (lemma, agg) in aggs {
         let Some(bucket) = agg.bucket() else { continue };
+        if agg.knowledge_bucket.is_some() {
+            // Imported coverage has no inferred date; genuine action dates
+            // survive. Explicit Learn also beats an old mature card.
+            out.insert(
+                lemma.clone(),
+                BucketStanding {
+                    bucket,
+                    entered_at_ms: agg.bucket_since_ms,
+                },
+            );
+            continue;
+        }
         out.insert(
             lemma.clone(),
             standing(
@@ -2876,8 +2888,10 @@ mod tests {
         let scoring = SessionScoring::new(&values, 1_000.0);
         let now = 1_700_000_000_000i64;
         let scorer = GainScorer::new(now, &scoring);
+        // Keep both powf calls at runtime. On Windows GNU, folding the
+        // reference value at compile time changes the last bit at k = 0.
         let state = PairState {
-            stability: 5.0,
+            stability: std::hint::black_box(5.0),
             difficulty: 5.0,
             anchor_ms: now - 3 * DAY_MS,
             reviews: 2,
