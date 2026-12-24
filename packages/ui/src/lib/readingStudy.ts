@@ -1,7 +1,9 @@
 import { api } from "./instances";
+import { ApiError } from "./api";
 import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingWord } from "./reading";
+import type { AnnotatedResponse, Bucket } from "./types";
 export interface ReadingToken extends ReadingWord {
   /**
    * UTF-16 offset in the unchanged passage; identifies repeated occurrences.
@@ -29,6 +31,108 @@ export function readingEvidence(
   return api.getJson(
     `/v2/reading/${id}/evidence?offset=${offset}&count=${count}`,
   );
+}
+type ReadingEvidenceLoader = (
+  id: string,
+  offset: number,
+  count: number,
+) => Promise<ReadingEvidence>;
+type EpisodeAnalyzer = (
+  episodeId: string,
+  lang: string,
+  lines: { index: number; text: string }[],
+) => Promise<AnnotatedResponse>;
+interface ReadingEvidenceOptions {
+  load?: ReadingEvidenceLoader;
+  analyze?: EpisodeAnalyzer;
+  /** The user enabled a display aid that requires lexical analysis. */
+  enhanceLocalEpisode?: boolean;
+}
+const statusForBucket = (bucket?: Bucket): ReadingToken["status"] =>
+  bucket === "known"
+    ? "known"
+    : bucket === "word_box"
+      ? "studied"
+      : bucket === "new"
+        ? "new_to_baseline"
+        : "no_evidence";
+async function analyzeEpisode(
+  episodeId: string,
+  lang: string,
+  lines: { index: number; text: string }[],
+): Promise<AnnotatedResponse> {
+  const result = await api.postJson<{ annotated: AnnotatedResponse }>(
+    "/v2/study/episode",
+    { episodeId, lang, lines },
+  );
+  return result.annotated;
+}
+export async function readingEvidenceForDocument(
+  document: ReadingDocument,
+  offset: number,
+  count: number,
+  loadOrOptions:
+    ReadingEvidenceLoader | ReadingEvidenceOptions = readingEvidence,
+): Promise<ReadingEvidence> {
+  const options =
+    typeof loadOrOptions === "function"
+      ? { load: loadOrOptions }
+      : loadOrOptions;
+  const load = options.load ?? readingEvidence;
+  try {
+    return await load(document.id, offset, count);
+  } catch (error) {
+    // Captured transcripts intentionally remain local while transcript sync is
+    // disabled. A missing cloud record must not disable lookup. Only an enabled
+    // display aid may request transient, read-only analysis; the Reading record
+    // itself is never uploaded here.
+    if (!(document.source && error instanceof ApiError && error.status === 404))
+      throw error;
+    const sentences = document.sentences.slice(offset, offset + count);
+    if (options.enhanceLocalEpisode && document.lang === "ja") {
+      const annotated = await (options.analyze ?? analyzeEpisode)(
+        document.source.episodeId,
+        document.lang,
+        sentences.map((sentence, index) => ({
+          index: offset + index,
+          text: sentence.text,
+        })),
+      );
+      return {
+        sentences: annotated.lines.map((line) => ({
+          index: line.index,
+          tokens: line.tokens.map((token) => {
+            // A dictionary lookup may merge function words (まし + た) and invent
+            // a lookup lemma. Only analyzer content is vocabulary evidence.
+            const reportable =
+              token.reportable ??
+              (token.parts?.length
+                ? token.parts.some((part) => !!part.lemma)
+                : !!token.lemma);
+            return {
+              text: token.text,
+              reading: token.reading,
+              lemma: token.lemma,
+              status: reportable
+                ? (token.status ?? statusForBucket(token.bucket))
+                : undefined,
+              reportable,
+            };
+          }),
+        })),
+        baseline: "account_history",
+        ankiObservedAtMs: null,
+      };
+    }
+    return {
+      sentences: sentences.map((sentence, index) => ({
+        index: offset + index,
+        tokens: readingTokens(sentence.text, sentence.words, undefined),
+      })),
+      baseline: "local_transcript",
+      ankiObservedAtMs: null,
+    };
+  }
 }
 /**
  * Imported word timings may cover part of a sentence. Never invent timings for
@@ -64,6 +168,7 @@ export function readingTokens(
       return [
         {
           ...token,
+          status: token.reportable === false ? undefined : token.status,
           ...(complete
             ? {
                 reading:

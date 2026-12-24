@@ -1,5 +1,14 @@
 import { test, expect } from "@playwright/test";
+import { rainLookup, roofLookup } from "./readingLookups";
 import { readFileSync } from "node:fs";
+
+// Vite serves a JS module at .bin?import&url before the worker fetches
+// the actual pack. Blocking the module prevents the reader from booting.
+const packUrl = (url: URL) =>
+  /\/jmdict-v1(?:-[\w-]+)?\.bin$/.test(url.pathname) &&
+  !url.searchParams.has("import") &&
+  !url.searchParams.has("url");
+
 const manifest = JSON.parse(
   readFileSync(
     new URL(
@@ -31,12 +40,10 @@ test(
     ).toBeVisible({ timeout: 60000 });
     // A new page/worker must read the installed pack; both dictionary service
     // and asset downloads are unavailable.
-    await page.route("**/jmdict-v1.bin", (route) => route.abort());
+    await page.route(packUrl, (route) => route.abort());
     await page.goto("/qa/reading.html?expression=1&studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
-      .click();
+    await page.getByRole("button", roofLookup).click();
     await expect(
       page.getByRole("dialog", { name: "屋根裏", exact: true }),
     ).toBeVisible({ timeout: 30000 });
@@ -78,7 +85,7 @@ test(
 test("a broken dictionary download gives a recoverable error", async ({
   page,
 }) => {
-  await page.route("**/jmdict-v1.bin", (route) =>
+  await page.route(packUrl, (route) =>
     route.fulfill({ status: 200, body: "invalid" }),
   );
   await page.goto("/qa/reading.html");
@@ -109,7 +116,7 @@ test(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/jmdict-v1.bin", async (route) => {
+    await page.route(packUrl, async (route) => {
       await gate;
       await route.abort().catch(() => {});
     });
@@ -134,10 +141,7 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     try {
-      await page
-        .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-        .first()
-        .click();
+      await page.getByRole("button", rainLookup).first().click();
       await expect(
         page.getByRole("dialog", { name: "雨", exact: true }),
       ).toContainText("rain", { timeout: 5000 });
@@ -157,7 +161,7 @@ test(
     } finally {
       release();
     }
-    await page.unroute("**/jmdict-v1.bin");
+    await page.unroute(packUrl);
     await page
       .getByRole("button", { name: "Retry dictionary download", exact: true })
       .click();
@@ -170,7 +174,7 @@ test(
 test("a same-size corrupted pack is rejected before installation", async ({
   page,
 }) => {
-  await page.route("**/jmdict-v1.bin", (route) =>
+  await page.route(packUrl, (route) =>
     route.fulfill({ status: 200, body: Buffer.alloc(manifest.bytes) }),
   );
   await page.goto("/qa/reading.html");
@@ -197,9 +201,7 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
   });
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toContainText("rain");

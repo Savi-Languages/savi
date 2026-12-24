@@ -1,25 +1,11 @@
 import { createServer } from "node:http";
 import { expect, test, type Locator } from "@playwright/test";
 
-// A local PCM fixture exercises the real HTMLAudioElement and PlayerView's
-// pause handler, including position persistence. No account or provider I/O.
-function silentAudio() {
-  const dataSize = 8_000 * 2 * 30;
-  const wav = Buffer.alloc(44 + dataSize);
-  wav.write("RIFF", 0);
-  wav.writeUInt32LE(36 + dataSize, 4);
-  wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8_000, 24);
-  wav.writeUInt32LE(16_000, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write("data", 36);
-  wav.writeUInt32LE(dataSize, 40);
-  return wav;
-}
+import {
+  servePlayerAudio,
+  silentAudio,
+  usesPlayerAudio,
+} from "./playerAudio";
 
 // Windows WebKit delegates WAV requests to the native media stack.
 // It bypasses page.route and cannot play a WAV blob. Serve the same
@@ -68,6 +54,7 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.hostname !== "127.0.0.1") return route.abort();
+    if (usesPlayerAudio(url)) return servePlayerAudio(route);
     if (url.pathname.startsWith("/v2/")) return route.fulfill({ json: {} });
     return route.continue();
   });
@@ -158,7 +145,9 @@ test("expiry pauses real playback and permits deliberate resuming", async ({
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const raw = localStorage.getItem("savi.pos:ingest:sample-ep2");
+        const raw = localStorage.getItem(
+          "savi.pos.u:qa-account:ingest:sample-ep2",
+        );
         return raw === null ? null : JSON.parse(raw).positionMs;
       }),
     )

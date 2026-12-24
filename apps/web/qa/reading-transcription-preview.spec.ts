@@ -5,7 +5,11 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     const moduleUrl =
-      "/@fs" + path.resolve("../../packages/ui/src/lib/readingImportMedia.ts");
+      "/@fs/" +
+      path
+        .resolve("../../packages/ui/src/lib/readingImportMedia.ts")
+        .replaceAll("\\", "/")
+        .replace(/^\/+/, "");
     await page.evaluate(async (url) => {
       const module = await import(/* @vite-ignore */ url);
       module.configureReadingTranscription({

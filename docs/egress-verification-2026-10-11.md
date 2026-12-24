@@ -1,3 +1,5 @@
+> Historical report. Current release status: [October 11 final readiness](egress-final-readiness-2026-10-11.md).
+
 # Final Pixel egress verification — October 11, 2026
 
 ## Installed client and result

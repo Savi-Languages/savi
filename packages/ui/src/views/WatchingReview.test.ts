@@ -191,7 +191,10 @@ it(
     await screen.findByRole("heading", { name: "Second moment" });
     const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
     expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
-    expect(document.activeElement).toBe(screen.getByRole("article"));
+    // The heading can render before the passive effect moves keyboard focus.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("article")),
+    );
   },
 );
 it("rates a candidate directly without an admission step", async () => {

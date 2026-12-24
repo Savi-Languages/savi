@@ -1,7 +1,7 @@
 import type { Route } from "@playwright/test";
 
 // Exercise the real audio element without contacting a provider.
-function silentAudio() {
+export function silentAudio() {
   const dataSize = 8_000 * 2 * 30;
   const wav = Buffer.alloc(44 + dataSize);
   wav.write("RIFF", 0);
@@ -49,4 +49,17 @@ export function wavResponse(requestRange: string | undefined, wav: Buffer) {
     },
     body: wav.subarray(start, end + 1),
   };
+}
+
+export function usesPlayerAudio(url: URL) {
+  if (url.hostname !== "127.0.0.1") return false;
+  // Vite fingerprints the bundled sample, but serves its name as-is in dev.
+  const sample =
+    url.pathname.endsWith("/qa-audio.m4a") ||
+    /^\/assets\/qa-audio-[\w-]+\.m4a$/.test(url.pathname);
+  return (
+    (sample && url.searchParams.has("episode")) ||
+    (url.pathname.startsWith("/v2/episodes/") &&
+      url.pathname.endsWith("/audio"))
+  );
 }

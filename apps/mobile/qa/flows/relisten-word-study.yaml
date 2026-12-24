@@ -1,0 +1,32 @@
+# Synthetic QA account only; does not mutate the signed-in learner's library.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "player"
+    timeout: 30000
+- tapOn: "player"
+- extendedWaitUntil:
+    visible: "秩序"
+    timeout: 15000
+- tapOn: "(?s).*秩序.*"
+- extendedWaitUntil:
+    visible: "Save word"
+    timeout: 15000
+- assertVisible: "Learn this word"
+- assertVisible: "Already know this word"
+- takeScreenshot: relisten-shared-word-study
+- tapOn: "Save word"
+- assertVisible: "Saved to your Savi bookmarks."
+- tapOn: "Learn this word"
+- assertVisible: "Added to Savi review."
+- tapOn: "Play sentence"
+- tapOn: "Close 秩序"
+- tapOn: "Play"
+- assertVisible: "Pause"
+- tapOn: "Pause"
+- tapOn: "(?s).*秩序.*"
+- tapOn: "Already know this word"
+- assertVisible: "Marked known in your Savi vocabulary."
+- takeScreenshot: relisten-word-marked-known

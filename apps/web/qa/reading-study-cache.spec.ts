@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { rainLookup } from "./readingLookups";
 
 test(
   "saved definitions and translations survive reload and unavailable " +
@@ -7,8 +8,17 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page
+      .getByLabel("Sentence translation in word dialogs", {
+        exact: true,
+      })
+      .uncheck();
+    await page
+      .getByRole("button", { name: "Close Reader settings", exact: true })
+      .click();
+    await page.getByRole("button", rainLookup).click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
@@ -42,8 +52,13 @@ test(
     ).toBeHidden();
     await page.goto("/qa/reading.html?studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", rainLookup).click();
+    // The dialog translation preference is off. A cached sentence
+    // stays hidden until requested, even after translating a selection.
+    await expect(phrase).toBeHidden();
+    await expect(full).toBeHidden();
     await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", { name: "Show translation", exact: true })
       .click();
     // The per-book English subtitle preference is off. A cached sentence
     // stays hidden until requested, even after translating a selection.
@@ -90,9 +105,7 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await page.getByText("Export to Anki", { exact: true }).click();
     await page.getByLabel("Card front", { exact: true }).selectOption("word");
     await expect(
@@ -124,9 +137,7 @@ test(
     });
     await page.goto("/qa/reading.html?ankiFilePreview=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
