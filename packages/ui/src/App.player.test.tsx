@@ -25,6 +25,7 @@ vi.mock("./lib/showLibrary", () => ({
   useShowLibrary: () => ({ episodes: [] }),
 }));
 vi.mock("./lib/instances", () => ({
+  api: { token: null },
   drainSoon: vi.fn(),
   drive: { clearToken: vi.fn() },
 }));

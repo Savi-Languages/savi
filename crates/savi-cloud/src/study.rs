@@ -52,20 +52,21 @@ pub async fn episode(
         .analyzers
         .get(&b.lang)
         .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
+    // A cutover invalidates older imports before selecting the projection.
+    let evidence = ReadingKnowledge::evidence(&s, &user, &b.lang).await;
     let projection = crate::routes::projections(&s, &user, &b.lang).await?;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
-    let knowledge = ReadingKnowledge::with_projection(
-        &s,
-        &user,
-        &b.lang,
-        projection.clone(),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        // Annotation and synthesis still work from the user's own projection.
-        crate::savi_warn!("study_episode optional_evidence_unavailable");
-        ReadingKnowledge::without_imports(projection)
-    });
+    let knowledge = match evidence {
+        Ok(imports) => {
+            let now = savi_core::event::now_ms();
+            let current = imports.current_at(&b.lang, now);
+            ReadingKnowledge::from_evidence(projection, &imports, current)
+        }
+        Err(_) => {
+            crate::savi_warn!("study_episode optional_evidence_unavailable");
+            ReadingKnowledge::without_imports(projection)
+        }
+    };
     let result = tokio::task::spawn_blocking(move || {
         let lines = b
             .lines

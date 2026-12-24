@@ -71,6 +71,28 @@ function SignedIn({
   onSignOut: () => void;
   stopShell: (retry?: boolean) => void;
 }) {
+  const [preparationPending, setPreparationPending] = useState(false);
+  const [preparationConflict, setPreparationConflict] = useState(false);
+  useEffect(() => {
+    setPreparationPending(false);
+    setPreparationConflict(false);
+    let disposed = false;
+    const listener = listen<{ status: string }>(
+      "savi://review-preparation",
+      ({ payload }) => {
+        if (!disposed) {
+          setPreparationPending(
+            ["waiting_to_sync", "source_conflict"].includes(payload.status),
+          );
+          setPreparationConflict(payload.status === "source_conflict");
+        }
+      },
+    );
+    return () => {
+      disposed = true;
+      void listener.then((unlisten) => unlisten());
+    };
+  }, [session.user.id]);
   // Hand every fresh token to the shell's sync loop ([session] changes on the
   // ~hourly refresh too), answer its stale-token event by refreshing (the one
   // job that must stay with the webview — it owns the Supabase session), and
@@ -197,11 +219,27 @@ function SignedIn({
   }, []);
 
   return (
-    <SaviApp
-      accountId={userId}
-      onSignOut={onSignOut}
-      openExternal={openExternal}
-    />
+    <>
+      {preparationPending && (
+        <div
+          role="status"
+          className="px-4 py-2 text-sm bg-surface-2 text-muted"
+        >
+          {preparationConflict
+            ? "Vocabulary preparation found conflicting transcript " +
+              "versions. Automatic uploads for the unchanged source are " +
+              "paused; your recordings and saved reviews are retained."
+            : "Vocabulary preparation is waiting to sync. Savi will retry " +
+              "automatically; your local recordings are retained."}
+        </div>
+      )}
+      <SaviApp
+        key={userId}
+        accountId={userId}
+        onSignOut={onSignOut}
+        openExternal={openExternal}
+      />
+    </>
   );
 }
 
