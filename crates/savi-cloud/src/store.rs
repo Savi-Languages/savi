@@ -1226,6 +1226,10 @@ struct Inner {
 #[derive(Default)]
 pub struct InMemoryStore {
     inner: Mutex<Inner>,
+    #[cfg(test)]
+    pub(crate) fail_next_anki_read: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) fail_next_settings_read: std::sync::atomic::AtomicBool,
     /// Calls to [`Store::streams_since`], for tests.
     ///
     /// The warm read path's whole point is to answer "has anything changed?"
@@ -1401,6 +1405,14 @@ impl Store for InMemoryStore {
         user: &str,
         key: &str,
     ) -> anyhow::Result<Option<String>> {
+        #[cfg(test)]
+        if key.starts_with("anki:")
+            && self
+                .fail_next_anki_read
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            anyhow::bail!("Anki unavailable");
+        }
         Ok(self
             .inner
             .lock()
@@ -1973,6 +1985,13 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
     ) -> anyhow::Result<BTreeMap<String, SettingRow>> {
+        #[cfg(test)]
+        if self
+            .fail_next_settings_read
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            anyhow::bail!("Settings unavailable");
+        }
         let inner = self.inner.lock().unwrap();
         // Group this user's leaves by top-level key, reassemble each.
         let mut groups: BTreeMap<String, Vec<Leaf>> = BTreeMap::new();

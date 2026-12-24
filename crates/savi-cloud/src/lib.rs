@@ -27,6 +27,8 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+pub mod reading_evidence_cache;
+mod reading_knowledge;
 mod review_card;
 mod review_lookup;
 pub mod routes;
@@ -37,6 +39,7 @@ pub mod store;
 pub mod stt;
 pub mod stt_route;
 mod study;
+mod study_coverage;
 pub mod supersense;
 mod target_dictionary;
 pub mod targets;
@@ -65,6 +68,8 @@ pub struct AppState {
     /// Belongs to the instance, not the process: it is only valid for the
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
+    pub reading_evidence_cache: reading_evidence_cache::ReadingEvidenceCache,
+    pub coverage_cache: study_coverage::CoverageCache,
     /// The built `GET /v2/words/{lang}/distribution` response, memoised
     /// against the fold it was built from (SV-26). Separate from `deck_cache`
     /// because the expensive half of that endpoint is NOT the fold — it is the
@@ -129,6 +134,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // reached through the same-origin Firebase `/v2/**` proxy (and matches
         // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route(
+            "/v2/study/coverage",
+            post(study_coverage::coverage)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route(
             "/v2/reading",
             get(reading::list)
