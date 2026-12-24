@@ -205,6 +205,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
           sourceStartMs: 852000,
           text: line,
         },
+        ...(timerFixture
+          ? [
+              {
+                index: 1,
+                startMs: 8000,
+                endMs: 13000,
+                sourceStartMs: 860000,
+                text: "次の行です。",
+              },
+            ]
+          : []),
       ],
     });
   if (path === "/v2/episodes/sample-ep2/subtitles")
@@ -413,7 +424,14 @@ function ImportPreviewSample() {
     />
   );
 }
-const surface = new URLSearchParams(location.search).get("surface");
+const params = new URLSearchParams(location.search);
+const surface = params.get("surface");
+const port = Number(params.get("timer-fixture"));
+const timerFixture = surface === "player" && port > 0 && port < 65536;
+if (timerFixture) {
+  // The timer spec serves PCM directly for native WebKit media requests.
+  daemonApi.audioUrl = () => `http://127.0.0.1:${port}/timer.wav`;
+}
 
 /** The scene from the bug report: ended, words met, nothing produced. */
 const debriefScene = {
@@ -441,8 +459,8 @@ const playerEpisode: LibraryEpisode = {
   id: "sample-ep2",
   title: "S01E02 Episode 2",
   lang: "ja",
-  lineCount: 1,
-  durationMs: 5000,
+  lineCount: timerFixture ? 2 : 1,
+  durationMs: timerFixture ? 30000 : 5000,
   takeCount: 2,
   show: "Antihero",
   createdAtMs: 1,
