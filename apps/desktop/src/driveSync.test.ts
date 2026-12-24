@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   coverageAddedMs,
   driveSyncCycle,
+  startDriveSyncLoop,
   sidecarSpans,
   type DriveSyncDeps,
 } from "./driveSync";
@@ -19,6 +20,8 @@ import type {
   SyncFileKind,
   SyncManifest,
 } from "@savi/ui";
+import * as ui from "@savi/ui";
+import { DriveError } from "@savi/ui";
 
 const KINDS: SyncFileKind[] = ["audio", "sidecar", "subtitles", "recap"];
 
@@ -234,6 +237,70 @@ const ENABLED: AudioSyncSettings = {
   vaultFolderId: "vault-1",
 };
 
+it(
+  "fits Japanese metadata into " + "Drive's UTF-8 key-plus-value limit",
+  async () => {
+    const title = "長い日本語の番組タイトル🎧".repeat(10);
+    const id = `番組/${title}`;
+    const drive = new FakeDrive();
+    const { fetchFn } = daemonFetch({
+      episodes: [
+        { id, title, show: title, lang: "ja", lineCount: 5, durationMs: 60000 },
+      ],
+      manifests: { [id]: manifest({ episodeId: id, title }) },
+    });
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(result.uploaded).toBe(4);
+    for (const file of drive.created)
+      for (const [key, value] of Object.entries(file.props)) {
+        expect(
+          new TextEncoder().encode(key + value).length,
+          key,
+        ).toBeLessThanOrEqual(124);
+        expect(value).not.toContain("\uFFFD");
+      }
+  },
+);
+
+it.each(["permissions", "verification"])(
+  "keeps failed recordings but continues after %s errors",
+  async (failure) => {
+    const drive = new FakeDrive();
+    const create = drive.resumableCreate.bind(drive);
+    const spy = vi.spyOn(drive, "resumableCreate");
+    if (failure === "permissions") {
+      spy.mockRejectedValueOnce(
+        new DriveError(403, "Drive upload 403", "insufficientFilePermissions"),
+      );
+    } else {
+      spy.mockImplementationOnce(async (...args) => ({
+        ...(await create(...args)),
+        md5Checksum: "corrupt",
+      }));
+    }
+    const episodes = ["Bad/Ep1", "Good/Ep1"].map((id) => ({
+      id,
+      title: "Ep1",
+      lang: "ja",
+      lineCount: 5,
+      durationMs: 60000,
+    }));
+    const { fetchFn, calls } = daemonFetch({ episodes });
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(result.rateLimited).toBe(false);
+    expect(result.failed).toBe(1);
+    expect(result.uploaded).toBe(4);
+    expect(result.note).toContain(
+      failure === "permissions"
+        ? "insufficientFilePermissions"
+        : "Drive verification failed",
+    );
+    expect(
+      calls.filter((c) => c.method === "DELETE").map((c) => c.url),
+    ).toEqual(["http://localhost:4670/v2/episodes/Good%2FEp1"]);
+  },
+);
+
 function deps(over: Partial<DriveSyncDeps>): DriveSyncDeps {
   return {
     getDaemon: async () => ({ url: "http://localhost:4670", token: "lan-tok" }),
@@ -329,6 +396,7 @@ describe("driveSyncCycle upload", () => {
 
       expect(r.deleted).toBe(0);
       expect(r.failed).toBe(1);
+      expect(r.note).toContain("Drive verification failed");
       // the corrupt upload was trashed
       expect(drive.trashed.length).toBeGreaterThan(0);
       expect(calls.some((c) => c.method === "DELETE")).toBe(false);
@@ -873,3 +941,116 @@ describe("appProperties byte fitting", () => {
     expect(bytes(fitted)).toBeLessThanOrEqual(124 - bytes("saviTitle"));
   });
 });
+
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(async () => {}),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async () => () => {},
+}));
+
+describe("Drive loop diagnostics", () => {
+  function setup() {
+    vi.stubGlobal("window", {
+      setInterval: vi.fn(),
+      clearInterval: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal("document", new EventTarget());
+    return vi.spyOn(ui, "setDriveSyncStatus");
+  }
+
+  it("drops a stopped account's late upload failure", async () => {
+    const status = setup();
+    const drive = new FakeDrive();
+    let reject!: (reason: Error) => void;
+    vi.spyOn(drive, "resumableCreate").mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    const stop = startDriveSyncLoop(deps({ drive }));
+    let stopNext: (() => void) | undefined;
+    try {
+      await vi.waitFor(() => expect(reject).toBeDefined());
+      stop();
+      stopNext = startDriveSyncLoop(deps({}));
+      await vi.waitFor(() =>
+        expect(status).toHaveBeenLastCalledWith(
+          expect.objectContaining({ active: false, note: null }),
+        ),
+      );
+      const count = status.mock.calls.length;
+      reject(new DriveError(403, "denied", "insufficientFilePermissions"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(status).toHaveBeenCalledTimes(count);
+    } finally {
+      if (stopNext) stopNext();
+      else stop();
+      status.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows throttling alongside the first recording failure", async () => {
+    const status = setup();
+    const drive = new FakeDrive();
+    const episodes = ["A/Ep1", "B/Ep1"].map((id) => ({
+      id,
+      title: "Ep1",
+      lang: "ja",
+      lineCount: 5,
+      durationMs: 60000,
+    }));
+    const { fetchFn } = daemonFetch({ episodes });
+    const fail = () =>
+      vi
+        .spyOn(drive, "resumableCreate")
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockRejectedValueOnce(new DriveError(429, "slow down", null));
+    fail();
+    const options = deps({ drive, fetchFn });
+    expect(await driveSyncCycle(options)).toMatchObject({
+      failed: 1,
+      rateLimited: true,
+    });
+    fail();
+    const stop = startDriveSyncLoop(options);
+    try {
+      await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+      const note = status.mock.calls[1]?.[0].note;
+      expect(note).toContain("local files were kept");
+      expect(note).toContain("rate limit");
+      expect(note).not.toContain("will still be tried");
+    } finally {
+      stop();
+      expect(status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ note: null, lastUploadedAtMs: null }),
+      );
+      status.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+it.each([1, 4])(
+  "keeps the local episode when stopped during upload %i",
+  async (at) => {
+    const drive = new FakeDrive();
+    const { fetchFn, calls } = daemonFetch({});
+    const create = drive.resumableCreate.bind(drive);
+    let stopped = false;
+    vi.spyOn(drive, "resumableCreate").mockImplementation(async (...args) => {
+      const uploaded = await create(...args);
+      if (drive.created.length === at) stopped = true;
+      return uploaded;
+    });
+    const r = await driveSyncCycle(deps({ drive, fetchFn }), () => stopped);
+    expect(drive.created).toHaveLength(at);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+    expect(r.deleted).toBe(0);
+  },
+);
