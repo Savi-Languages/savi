@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -59,9 +59,11 @@ const supabase =
 function SignedIn({
   session,
   onSignOut,
+  onShellClear,
 }: {
   session: Session;
   onSignOut: () => void;
+  onShellClear: (cleared: boolean) => void;
 }) {
   // Hand every fresh token to the shell's sync loop ([session] changes on the
   // ~hourly refresh too), answer its stale-token event by refreshing (the one
@@ -77,7 +79,10 @@ function SignedIn({
     return () => controller.abort();
   }, [session]);
   useEffect(() => (supabase ? watchForStaleToken(supabase) : undefined), []);
-  useEffect(() => () => void clearShellSession(), []);
+  useEffect(
+    () => () => void clearShellSession().then(onShellClear),
+    [onShellClear],
+  );
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);
@@ -188,6 +193,7 @@ function SignedIn({
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the
 // background push loop.
 export default function App() {
+  const [shellCleared, setShellCleared] = useState(true);
   if (!supabase) {
     return (
       <div className="auth">
@@ -200,11 +206,24 @@ export default function App() {
     );
   }
   return (
-    <AuthGate
-      client={supabase}
-      signedIn={(session, signOut) => (
-        <SignedIn session={session} onSignOut={signOut} />
+    <>
+      {!shellCleared && (
+        <p role="alert">
+          SAVI could not stop desktop sync. Quit SAVI completely and reopen it
+          before switching accounts.
+        </p>
       )}
-    />
+      <AuthGate
+        client={supabase}
+        signedIn={(session, signOut) => (
+          <SignedIn
+            key={session.user.id}
+            session={session}
+            onSignOut={signOut}
+            onShellClear={setShellCleared}
+          />
+        )}
+      />
+    </>
   );
 }

@@ -29,32 +29,43 @@ export interface SessionRefresher {
 let generation = 0;
 let pending = Promise.resolve(false);
 
-function handoff(command: string, data?: Record<string, unknown>) {
+export function pushSessionToShell(session: Session): Promise<boolean> {
   const version = ++generation;
+  const data = {
+    userId: session.user.id,
+    accessToken: session.access_token,
+    expiresAt: session.expires_at ?? null,
+    cloudBase: api.baseUrl,
+  };
   pending = pending.then(async () => {
     if (version !== generation) return false;
     try {
-      const verified = await invoke<boolean>(command, data);
+      const verified = await invoke<boolean>("sync_set_session", data);
       return version === generation && verified === true;
     } catch {
-      // A development shell may predate session handoff.
       return false;
     }
   });
   return pending;
 }
 
-export function pushSessionToShell(session: Session): Promise<boolean> {
-  return handoff("sync_set_session", {
-    userId: session.user.id,
-    accessToken: session.access_token,
-    expiresAt: session.expires_at ?? null,
-    cloudBase: api.baseUrl,
+export function clearShellSession(): Promise<boolean> {
+  ++generation;
+  // A newer set may fail. Never skip the clear that stops the old user.
+  // Both attempts share one queue slot so a retry cannot clear a new login.
+  pending = pending.then(async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // The native clear returns unit. Resolution confirms it.
+        await invoke<void>("sync_clear_session");
+        return true;
+      } catch {
+        // Retry once, then tell the host that the old token may remain.
+      }
+    }
+    return false;
   });
-}
-
-export async function clearShellSession(): Promise<void> {
-  await handoff("sync_clear_session");
+  return pending;
 }
 
 /**
@@ -68,9 +79,14 @@ export async function refreshStaleSession(
   push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
 ): Promise<boolean> {
   const started = generation;
-  const { data, error } = await client.auth.refreshSession();
-  if (started !== generation || error || !data.session) return false;
-  return (await push(data.session)) !== false;
+  try {
+    const { data, error } = await client.auth.refreshSession();
+    if (started !== generation || error || !data.session) return false;
+    return (await push(data.session)) !== false;
+  } catch {
+    // A disconnected client can reject instead of returning an error.
+    return false;
+  }
 }
 
 /**
@@ -79,14 +95,21 @@ export async function refreshStaleSession(
 export function staleTokenHandler(
   client: SessionRefresher,
   push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
-): () => void {
+) {
+  let active = true;
   let inFlight: Promise<boolean> | null = null;
-  return () => {
-    if (inFlight) return;
-    inFlight = refreshStaleSession(client, push).finally(() => {
+  const handle = () => {
+    if (!active || inFlight) return;
+    inFlight = refreshStaleSession(client, async (session) =>
+      active ? push(session) : false,
+    ).finally(() => {
       inFlight = null;
     });
   };
+  handle.dispose = () => {
+    active = false;
+  };
+  return handle;
 }
 
 /**
@@ -97,13 +120,12 @@ export function staleTokenHandler(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  let active = true;
   const refresh = staleTokenHandler(client);
-  const unlisten = listen("savi://cloud-token-stale", () => {
-    if (active) refresh();
-  }).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
+  const unlisten = listen("savi://cloud-token-stale", refresh).catch(
+    () => undefined,
+  );
   return () => {
-    active = false;
-    void unlisten.then((un) => un());
+    refresh.dispose();
+    void unlisten.then((un) => un?.()).catch(() => {});
   };
 }
