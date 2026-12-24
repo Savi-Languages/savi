@@ -2662,10 +2662,8 @@ impl Store for InMemoryStore {
         .map_err(anyhow::Error::msg)?;
         crate::watch_review::apply_action(&mut rows[index], &action)
             .map_err(anyhow::Error::msg)?;
-        let mark_known = matches!(
-            action.action.as_str(),
-            "already_known" | "learn" | "undo_known"
-        ) && rows[index].learning_kind == "vocabulary";
+        let record =
+            crate::watch_review::records_knowledge(&rows[index], &action);
         let learning = action.action == "learn";
         let undo = action.action == "undo_known";
         let word_action =
@@ -2678,7 +2676,7 @@ impl Store for InMemoryStore {
                 inner.actions.push((user.into(), seq, event));
             }
         }
-        if mark_known {
+        if record {
             let mut k = crate::review_pipeline::confirmed_item(&rows[index]);
             if learning {
                 k.source = "learning".into();
@@ -3916,6 +3914,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0040_watch_review_actions_item_seq.sql",
         include_str!("../migrations/0040_watch_review_actions_item_seq.sql"),
     ),
+    (
+        "0041_review_index_json.sql",
+        include_str!("../migrations/0041_review_index_json.sql"),
+    ),
+    (
+        "0042_review_point.sql",
+        include_str!("../migrations/0042_review_point.sql"),
+    ),
+    (
+        "0043_review_source_text.sql",
+        include_str!("../migrations/0043_review_source_text.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3952,20 +3962,23 @@ mod pg {
         user: &str,
     ) -> anyhow::Result<HashSet<String>> {
         let match_cue = "replace(j.payload::jsonb->'line'->>'episodeId',':',\
-            '_')=replace(w.payload::jsonb->>'episodeId',':','_') AND \
-            j.payload::jsonb->'line'->>'lang'=w.payload::jsonb->>'lang' AND \
-            j.payload::jsonb->'line'->>'lineStartMs'=w.payload::jsonb->>'lineSt\
-            artMs' AND \
-            j.payload::jsonb->'line'->>'lineEndMs'=w.payload::jsonb->>'lineEndM\
-            s' AND \
-            md5(j.payload::jsonb->'line'->>'lineText')=md5(w.payload::jsonb->>'\
-            lineText') AND \
-            j.payload::jsonb->'line'->>'lineText'=w.payload::jsonb->>'lineText\
-            ' AND COALESCE(j.payload::jsonb->'line'->'context',\
-            '[]'::jsonb)=COALESCE(w.payload::jsonb->'context','[]'::jsonb)";
+            '_')=replace(public.review_job_label(w.cue->>'episodeId'),':','_') \
+            AND j.payload::jsonb->'line'->>'lang'=\
+                public.review_job_label(w.cue->>'lang') \
+            AND j.payload::jsonb->'line'->>'lineStartMs'=w.cue->>'lineStartMs' \
+            AND j.payload::jsonb->'line'->>'lineEndMs'=w.cue->>'lineEndMs' \
+            AND md5(j.payload::jsonb->'line'->>'lineText')=\
+                md5(public.review_job_label(w.cue->>'lineText')) \
+            AND j.payload::jsonb->'line'->>'lineText'=\
+                public.review_job_label(w.cue->>'lineText') \
+            AND COALESCE(public.review_index_json(j.payload)->'line'\
+                ->'context','[]'::jsonb)=\
+                COALESCE(w.cue->'context','[]'::jsonb)";
         let query = format!(
-            "SELECT w.id FROM watch_review w WHERE w.user_id=$1 \
-             AND EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
+            "SELECT w.id FROM (SELECT id,user_id, \
+             public.review_index_json(payload) AS cue FROM watch_review \
+             WHERE user_id=$1) w WHERE \
+             EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
              j.user_id=w.user_id AND j.status='superseded' AND {match_cue}) \
              AND NOT EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
              j.user_id=w.user_id AND j.status NOT IN ('staged','superseded') \
@@ -3983,6 +3996,14 @@ mod pg {
         user: &str,
         item: &crate::watch_review::WatchItem,
     ) -> anyhow::Result<bool> {
+        // A job stored as jsonb cannot contain a NUL in its cue.
+        if item.lang.contains('\0')
+            || item.episode_id.contains('\0')
+            || item.line_text.contains('\0')
+            || item.context.iter().any(|s| s.contains('\0'))
+        {
+            return Ok(false);
+        }
         let cue = serde_json::json!({
             "lang":item.lang,
             "episodeId":item.episode_id.replace(':',"_"),
@@ -4831,11 +4852,11 @@ mod pg {
         let raw: Vec<String> = sqlx::query_scalar(
             "SELECT payload FROM \
              watch_review WHERE user_id=$1 AND \
-             md5(payload::jsonb->>'lineText')=md5($2) AND \
-             payload::jsonb->>'lineText'=$2",
+             md5(public.review_index_json(payload)->>'lineText')=md5($2) AND \
+             public.review_index_json(payload)->>'lineText'=$2",
         )
         .bind(&job.user)
-        .bind(&job.line.line_text)
+        .bind(crate::watch_shelf::db_label(&job.line.line_text))
         .fetch_all(&mut **tx)
         .await?;
         ids.clear();
@@ -5459,18 +5480,27 @@ mod pg {
             let rows: Vec<String> = sqlx::query_scalar(
                 "SELECT \
                 json_build_object('id',id,'forms',forms[1:3],'source',\
-                payload::jsonb->>'source','meaning',\
-                left(payload::jsonb->>'meaning',128))::text FROM \
+                public.review_index_json(payload)->>'source','meaning',\
+                left(public.review_index_json(payload)->>'meaning',256))::text \
+                FROM \
                 review_vocabulary WHERE user_id=$1 ORDER BY \
-                (payload::jsonb->>'source' <> 'confirmed'),id LIMIT 64",
+                (public.review_index_json(payload)->>'source' <> 'confirmed'),\
+                id LIMIT 64",
             )
             .bind(user)
             .fetch_all(&self.pool)
             .await?;
-            let sample = rows
-                .iter()
-                .map(|r| serde_json::from_str::<serde_json::Value>(r))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut sample = Vec::with_capacity(rows.len());
+            for raw in rows {
+                let mut row: serde_json::Value = serde_json::from_str(&raw)?;
+                // Each character can use two code points in the projection.
+                if let Some(text) = row["meaning"].as_str() {
+                    let decoded = crate::watch_shelf::display_label(text);
+                    row["meaning"] =
+                        decoded.chars().take(128).collect::<String>().into();
+                }
+                sample.push(row);
+            }
             Ok(serde_json::json!({"recordCount":total,"sample":sample}))
         }
         async fn review_view_revision(
@@ -6204,16 +6234,24 @@ mod pg {
                 .and_then(|r| r.get::<&str, _>("value").parse::<usize>().ok())
                 .unwrap_or(3)
                 .min(20);
-            let point_ids: Vec<_> =
-                a.targets.iter().map(|t| t.point.id.clone()).collect();
-            let focuses: Vec<_> =
-                a.targets.iter().map(|t| t.point.term.clone()).collect();
+            let point_ids: Vec<_> = a
+                .targets
+                .iter()
+                .map(|t| crate::watch_shelf::db_label(&t.point.id))
+                .collect();
+            let focuses: Vec<_> = a
+                .targets
+                .iter()
+                .map(|t| crate::watch_shelf::db_label(&t.point.term))
+                .collect();
             let day = now.div_euclid(86400000) * 86400000;
             let raw: Vec<String> = sqlx::query_scalar(
                 "SELECT payload FROM watch_review WHERE \
                      user_id=$1 AND \
-                     (payload::jsonb->'learningPoint'->>'id'=ANY($2) OR \
-                     payload::jsonb->>'focus'=ANY($3) OR id IN (SELECT item_id \
+                     (public.review_index_json(payload)->'learningPoint'\
+                     ->>'id'=ANY($2) OR \
+                     public.review_index_json(payload)->>'focus'=ANY($3) \
+                     OR id IN (SELECT item_id \
                      FROM watch_review_actions WHERE user_id=$1 AND \
                      payload::jsonb->>'action'='admit' AND \
                      (payload::jsonb->>'atMs')::bigint >=$4 AND \
@@ -6273,18 +6311,37 @@ mod pg {
                     crate::review_pipeline::content::refresh_source(
                         &mut item, &j,
                     );
-                    sqlx::query(
-                        "UPDATE watch_review SET \
-                         payload=(payload::jsonb || $3::jsonb)::text WHERE \
-                         user_id=$1 AND id=$2",
+                    // Merge into the stored text, preserving unknown fields,
+                    // escaped NULs and the original pre-grading schedule.
+                    let raw: Option<String> = sqlx::query_scalar(
+                        "SELECT payload FROM watch_review WHERE \
+                         user_id=$1 AND id=$2 FOR UPDATE",
                     )
                     .bind(user)
                     .bind(&item.id)
-                    .bind(serde_json::to_string(
-                        &crate::review_pipeline::content::source_patch(&j),
-                    )?)
-                    .execute(&mut *tx)
+                    .fetch_optional(&mut *tx)
                     .await?;
+                    if let Some(raw) = raw {
+                        use crate::review_pipeline::content::source_patch;
+                        let mut stored: serde_json::Value =
+                            serde_json::from_str(&raw)?;
+                        let patch = source_patch(&j);
+                        let fields = stored.as_object_mut().ok_or_else(|| {
+                            anyhow::anyhow!("invalid stored review item")
+                        })?;
+                        for (key, value) in patch.as_object().unwrap() {
+                            fields.insert(key.clone(), value.clone());
+                        }
+                        sqlx::query(
+                            "UPDATE watch_review SET payload=$3,shelf=NULL \
+                             WHERE user_id=$1 AND id=$2",
+                        )
+                        .bind(user)
+                        .bind(&item.id)
+                        .bind(stored.to_string())
+                        .execute(&mut *tx)
+                        .await?;
+                    }
                 }
                 sqlx::query(
                     "INSERT INTO \
@@ -6581,9 +6638,11 @@ mod pg {
             let rows = sqlx::query(
                 "SELECT payload,due_at_ms,dismissed FROM watch_review w WHERE \
                     user_id=$1 AND (id=$2 OR ($3 AND \
-                    (lower(regexp_replace(payload::jsonb->>'focus',\
+                    (lower(regexp_replace(\
+                    public.review_index_json(payload)->>'focus',\
                     '[[:space:]]','','g'))=(SELECT \
-                    lower(regexp_replace(payload::jsonb->>'focus',\
+                    lower(regexp_replace(\
+                    public.review_index_json(payload)->>'focus',\
                     '[[:space:]]','','g')) FROM watch_review WHERE user_id=$1 \
                     AND id=$2) OR id IN (SELECT item_id FROM \
                     watch_review_actions WHERE user_id=$1 AND \
@@ -6693,11 +6752,7 @@ mod pg {
                 .execute(&mut *tx)
                 .await?;
             }
-            if matches!(
-                action.action.as_str(),
-                "already_known" | "learn" | "undo_known"
-            ) && items[index].learning_kind == "vocabulary"
-            {
+            if crate::watch_review::records_knowledge(&items[index], &action) {
                 {
                     let mut k =
                         crate::review_pipeline::confirmed_item(&items[index]);

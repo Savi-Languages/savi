@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("pipeline review looks up the sentence through the QA backend", async ({
+test("pipeline review looks up a sentence with a mocked API", async ({
   page,
 }) => {
   const item = {

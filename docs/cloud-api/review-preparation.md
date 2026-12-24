@@ -106,7 +106,8 @@ For reproducible synthetic UI QA, run `cargo run -p savi-cloud --example
 review_pipeline_qa`, then `SAVI_CLOUD_PROXY=http://127.0.0.1:54585 pnpm --filter
 @savi/web dev --host 127.0.0.1 --port 54586` and open
 `http://127.0.0.1:54586/qa/review-pipeline.html`. The server starts the
-background worker after seeding two ready targets and one optional target.
+QA session with two ready targets and one optional target. It runs one idle
+worker batch to record a health heartbeat before serving the UI.
 Open the episode, reveal the answer and select a Japanese word to check
 tokenization and dictionary lookup. Mark a target known, return it to
 learning and reload to verify that both targets are ready again.
