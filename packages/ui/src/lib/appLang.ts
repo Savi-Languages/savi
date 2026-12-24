@@ -51,6 +51,7 @@ function readStored(): string {
   }
 }
 
+let revision = 0;
 let current = readStored();
 const listeners = new Set<() => void>();
 
@@ -74,6 +75,7 @@ function setLocal(lang: string): void {
 /** Set the target language. Pass `api` (the signed-in hosts do) to write it
  *  through to the account (LWW) so it roams to every device + the extension. */
 export function setAppLang(lang: string, api?: ApiClient): void {
+  revision++;
   setLocal(lang);
   if (api) {
     void api.putSetting(CLOUD_KEY, lang, Date.now()).catch(() => {
@@ -86,9 +88,14 @@ export function setAppLang(lang: string, api?: ApiClient): void {
 /** Load the roaming target language from the cloud (call on sign-in). A missing
  *  row or unreachable cloud leaves the local value in place — same path as
  *  offline. Does not write back, so it can't loop with the write-through. */
-export async function loadAppLang(api: ApiClient): Promise<void> {
+export async function loadAppLang(
+  api: ApiClient,
+  settings = api.getSettings("appLang"),
+): Promise<void> {
   try {
-    const res = await api.getSettings();
+    const load = ++revision;
+    const res = await settings;
+    if (load !== revision) return;
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {
       setLocal(value.trim());

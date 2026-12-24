@@ -68,10 +68,13 @@ function normalize(value: unknown): AudioSyncSettings {
 
 /** Load the setting from the cloud (call on sign-in). Failures leave the
  *  default in place — same code path as offline / opted-out. */
-export async function loadAudioSync(api: ApiClient): Promise<void> {
+export async function loadAudioSync(
+  api: ApiClient,
+  settings = api.getSettings("audioSyncSettings"),
+): Promise<void> {
   const seq = ++loadSeq;
   try {
-    const res = await api.getSettings();
+    const res = await settings;
     if (seq !== loadSeq) return; // superseded (a newer load, or sign-out)
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
@@ -102,6 +105,9 @@ export async function updateAudioSync(
 ): Promise<AudioSyncSettings> {
   const next = normalize({ ...current, ...patch });
   const winner = await api.putSetting(SETTING_KEY, next, Date.now());
+  loadSeq++;
+  loaded = true;
+  loadFailed = false;
   current = normalize(winner.value);
   emit();
   return current;

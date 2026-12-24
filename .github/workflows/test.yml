@@ -89,6 +89,18 @@ jobs:
       # Each cloud integration suite links a binary on this disk-limited host.
       CARGO_PROFILE_TEST_DEBUG: "0"
     services:
+      postgres-egress:
+        image: postgres:17
+        env:
+          POSTGRES_USER: savi_egress
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55441:5432
+        options: >-
+          --health-cmd "pg_isready -U savi_egress -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
       postgres:
         image: postgres:17
         env:
@@ -172,14 +184,31 @@ jobs:
           cargo test -p savi-cloud --features postgres --test watch_review \
             postgres_untimed_duplicate_keeps_legacy_schedule -- --ignored
 
-      - name: Reading prepared-statement collisions on PostgreSQL
+      - name: PostgreSQL egress consistency regressions (isolated service)
+        env:
+          SAVI_EGRESS_TEST_DATABASE_URL: >-
+            postgres://savi_egress@127.0.0.1:55441/postgres
+        run: |
+          cargo test -p savi-cloud --features postgres \
+            --test egress_consistency -- --ignored --test-threads=1 \
+            --skip bounded_pool_workload
+
+      - name: PostgreSQL snapshot and Reading pooler regressions
+        env:
+          SAVI_EGRESS_TEST_DATABASE_URL: >-
+            postgres://savi_egress@127.0.0.1:55441/postgres
+        run: |
+          cargo test -p savi-cloud --features postgres --lib \
+            existing_pooler_statement_names -- --ignored --test-threads=1
+
+      - name: PostgreSQL Reading migration and account isolation
         env:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           pg_url="postgres://postgres:test@127.0.0.1"
-          export SAVI_EGRESS_TEST_DATABASE_URL="$pg_url:$PGPORT/postgres"
-          cargo test -p savi-cloud --features postgres --lib \
-            reading_tolerates_existing_pooler_statement_names -- --ignored
+          export READING_TEST_DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres \
+            --test postgres_reading --test reading
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
