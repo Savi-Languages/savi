@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { rainLookup } from "./readingLookups";
 
 test(
   "an unavailable library is not presented as empty and retry restores " +
@@ -37,7 +38,11 @@ test(
     await expect(page.getByRole("status")).toHaveCount(0);
     await book.click();
     await expect(
-      page.getByRole("button", { name: "雨 (あめ): look up", exact: true }),
+      page.getByRole("button", rainLookup),
     ).toBeVisible();
+    // Successful background sync stays quiet while reading.
+    await expect(page.getByText("Library synced", { exact: true })).toHaveCount(
+      0,
+    );
   },
 );

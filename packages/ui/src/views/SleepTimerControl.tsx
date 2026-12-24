@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { useSleepTimer } from "../lib/useSleepTimer";
+import { hasNativePlayback } from "../lib/playbackElement";
 import Icon from "./Icon";
 
 const DURATIONS = [5, 15, 30, 45, 60, 90];
@@ -134,7 +135,10 @@ export default function SleepTimerControl({
             ))}
           </div>
           <p className="sleep-timer-hint">
-            Keeps counting while paused. Clears when you leave this episode.
+            {hasNativePlayback()
+              ? "Keeps counting while paused and through the next episodes."
+              : "Keeps counting while paused. Clears when you leave this " +
+                "episode."}
           </p>
           {timer.active && (
             <button

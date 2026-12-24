@@ -38,8 +38,12 @@ import "./style.css";
 import { registerPlugin, Capacitor } from "@capacitor/core";
 import { materializeAudio } from "./materializeAudio";
 import { nativeAudio } from "./nativeAudio";
+import { installNativeListening } from "./nativeListening";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
+import { mobileReadingAudioStorage } from "./readingAudioStorage";
 configurePlaybackElement(nativeAudio);
+configureReadingAudioStorage(mobileReadingAudioStorage);
 import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 import { sessionStorage } from "./sessionStorage";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
@@ -163,6 +167,12 @@ const netflixFixtureKey = (
 const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
+  if (path === "/qa-audio.m4a") {
+    const local =
+      (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch })
+        .CapacitorWebFetch ?? fetch;
+    return local.call(globalThis, input, init);
+  }
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
   if (path === "/v2/watch-review/knowledge") {
     if (init?.method === "PUT") {
@@ -208,14 +218,20 @@ const sampleFetch: typeof fetch = async (input, init) => {
             index: 0,
             flagLemmas: ["秩序"],
             tokens: [
+              { text: "弁護士の信用と", lemma: null },
               {
                 text: "秩序",
                 lemma: "秩序",
                 reading: "ちつじょ",
                 bucket: "word_box",
               },
-              { text: "を守る。", lemma: null },
+              { text: "を", lemma: null },
             ],
+          },
+          {
+            index: 1,
+            flagLemmas: [],
+            tokens: [{ text: "著しく低下させたんだぞ。", lemma: null }],
           },
         ],
       },
@@ -237,6 +253,21 @@ const sampleFetch: typeof fetch = async (input, init) => {
         ],
       },
     });
+  if (path === "/v2/ai/translate") {
+    if (
+      (window as Window & { __qaTranslationFailure?: boolean })
+        .__qaTranslationFailure
+    )
+      return new Response(
+        JSON.stringify({ error: "Synthetic translation outage" }),
+        { status: 503 },
+      );
+    return respond({
+      text:
+        "You significantly undermined the trust and order of the legal " +
+        "profession.",
+    });
+  }
   if (path === "/v2/words/ja/report")
     return respond({ lang: "ja", new: [], wordBox: [] });
   if (path === "/v2/review/ja/session")
@@ -403,6 +434,16 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
+  if (path === "/v2/watch-review" && init?.method === "POST") {
+    const saved = {
+      ...base,
+      ...body,
+      id: body.id ?? crypto.randomUUID(),
+    } as WatchReviewItem;
+    items = [...items.filter((item) => item.id !== saved.id), saved];
+    localStorage.setItem("native-qa-items", JSON.stringify(items));
+    return respond(saved);
+  }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
@@ -495,7 +536,9 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => path.endsWith("/" + i.id));
+    const old = items.find((i) =>
+      decodeURIComponent(path).endsWith("/" + i.id),
+    );
     if (old) {
       const updated = {
         ...old,
@@ -513,16 +556,21 @@ const sampleFetch: typeof fetch = async (input, init) => {
   throw new Error(`Unexpected QA API call: ${init?.method ?? "GET"} ${path}`);
 };
 configureHostAudio({
-  audio: async () => {
+  audio: async (episode) => {
     if (new URLSearchParams(location.search).has("sleepTimerQA")) {
       const { sleepTimerFixture } = await import("./sleepTimerFixture");
       const url = URL.createObjectURL(sleepTimerFixture());
       return { url, revoke: () => URL.revokeObjectURL(url) };
     }
-    return { url: new URL("/qa-audio.m4a", location.href).href };
+    const url = new URL("/qa-audio.m4a", location.href);
+    // Keep the bytes synthetic but make each episode a distinct media source.
+    // The retained native player otherwise sees the same URL and cannot prove
+    // that left/right episode navigation reloads audio.
+    url.searchParams.set("episode", episode.id);
+    return { url: url.href };
   },
-  sidecar: async () => ({
-    title: "Synthetic audio",
+  sidecar: async (episode) => ({
+    title: episode.title,
     source: "qa",
     lang: "ja",
     spans: [],
@@ -530,9 +578,16 @@ configureHostAudio({
       {
         index: 0,
         startMs: 2000,
-        endMs: 5000,
+        endMs: 3300,
         sourceStartMs: 852000,
-        text: "秩序を守る。",
+        text: "弁護士の信用と秩序を",
+      },
+      {
+        index: 1,
+        startMs: 3400,
+        endMs: 5000,
+        sourceStartMs: 853400,
+        text: "著しく低下させたんだぞ。",
       },
     ],
   }),
@@ -956,6 +1011,8 @@ function NativeChecks() {
     nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
       startMs: 0,
       endMs: 30000,
+      resumeOwner: "mobile-qa",
+      resumeEpisodeId: "native-background-sleep",
     }),
   );
   const [backgroundPosition, setBackgroundPosition] = useState(0);
@@ -1310,6 +1367,9 @@ function NativeChecks() {
       <p aria-label={"Background position: " + backgroundPosition.toFixed(1)}>
         Background position: {backgroundPosition.toFixed(1)}
       </p>
+      <button onClick={() => backgroundAudio.load()}>
+        Load saved background sample
+      </button>
       <button
         onClick={() => {
           (backgroundAudio as any).setPlaybackBoundary(12000);
@@ -1438,26 +1498,74 @@ function ImportPreviewSample() {
     />
   );
 }
-const sampleEpisode = {
-  id: "sample-synced",
-  title: "Synced episode QA",
-  lang: "ja",
-  source: "drive",
-  lineCount: 1,
-  durationMs: 30000,
-  takeCount: 1,
-  captureId: "qa-only",
-  drive: { audioFileId: "qa-only", sidecarFileId: "qa-only" },
-} as LibraryEpisode;
+const sampleEpisodes = [1, 2, 3].map(
+  (number) =>
+    ({
+      id: `sample-synced-${number}`,
+      title: `S01E0${number} Episode ${number}`,
+      lang: "ja",
+      source: "drive",
+      lineCount: 2,
+      durationMs: 30000,
+      takeCount: 1,
+      captureId: `qa-only-${number}`,
+      drive: { audioFileId: "qa-only", sidecarFileId: "qa-only" },
+    }) as LibraryEpisode,
+);
 function PlayerSample() {
+  const [accountReady, setAccountReady] = useState(false);
+  useEffect(() => {
+    void import("./playbackAccount")
+      .then((m) => m.selectPlaybackAccount("mobile-qa"))
+      .then(() => setAccountReady(true));
+  }, []);
+  useEffect(() => {
+    if (accountReady) return installNativeListening("mobile-qa");
+  }, [accountReady]);
   const [synthesis, setSynthesis] = useState(false);
+  const [index, setIndex] = useState(1);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const episode = sampleEpisodes[index];
+  const nextEpisode =
+    index < sampleEpisodes.length - 1 ? sampleEpisodes[index + 1] : undefined;
+  if (!accountReady) return <p>Preparing isolated playback…</p>;
   return synthesis ? (
-    <SynthesisView episode={sampleEpisode} onBack={() => setSynthesis(false)} />
+    <SynthesisView episode={episode} onBack={() => setSynthesis(false)} />
   ) : (
     <PlayerView
-      episode={sampleEpisode}
+      key={episode.id}
+      episode={episode}
+      accountId="mobile-qa"
+      nextEpisode={nextEpisode}
+      autoPlay={autoPlay}
+      onEnded={
+        nextEpisode
+          ? () => {
+              setAutoPlay(true);
+              setIndex(index + 1);
+            }
+          : undefined
+      }
       onBack={() => location.reload()}
       onSynthesis={() => setSynthesis(true)}
+      episodeNavigation={{
+        position: index + 1,
+        total: sampleEpisodes.length,
+        previous:
+          index > 0
+            ? {
+                label: sampleEpisodes[index - 1].title,
+                open: () => setIndex(index - 1),
+              }
+            : undefined,
+        next:
+          index < sampleEpisodes.length - 1
+            ? {
+                label: sampleEpisodes[index + 1].title,
+                open: () => setIndex(index + 1),
+              }
+            : undefined,
+      }}
     />
   );
 }
@@ -1508,31 +1616,35 @@ function QAShell() {
           </button>
         ))}
       </div>
-      <AppShell route={{ page: "review" }}>
-        {tab === "capture" ? (
-          <CaptureChecks />
-        ) : tab === "SRS" ? (
-          <ReviewView embedded />
-        ) : tab === "player" ? (
+      {tab === "player" ? (
+        <div className="app">
           <PlayerSample />
-        ) : tab === "native" ? (
-          <NativeChecks />
-        ) : tab === "import" ? (
-          <div className="p-3">
-            <NetflixImportSection />
-            <ImportHistoryCheck />
-            <ImportPreviewSample />
-          </div>
-        ) : tab === "targets" ? (
-          <TargetWordsPanel
-            source="sample-targets"
-            title="Sample show"
-            lang="ja"
-          />
-        ) : (
-          <WatchingReview onBack={() => location.reload()} />
-        )}
-      </AppShell>
+        </div>
+      ) : (
+        <AppShell route={{ page: "review" }}>
+          {tab === "capture" ? (
+            <CaptureChecks />
+          ) : tab === "SRS" ? (
+            <ReviewView embedded />
+          ) : tab === "native" ? (
+            <NativeChecks />
+          ) : tab === "import" ? (
+            <div className="p-3">
+              <NetflixImportSection />
+              <ImportHistoryCheck />
+              <ImportPreviewSample />
+            </div>
+          ) : tab === "targets" ? (
+            <TargetWordsPanel
+              source="sample-targets"
+              title="Sample show"
+              lang="ja"
+            />
+          ) : (
+            <WatchingReview onBack={() => location.reload()} />
+          )}
+        </AppShell>
+      )}
     </>
   );
 }

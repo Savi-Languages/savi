@@ -64,7 +64,7 @@
    * "seen once" gets its own mid-tone rather than reusing it. */
   --color-word-known: #2e9e5b;
   --color-word-learning: #4cc2ff;
-  --color-word-seen: #2f6f92;
+  --color-word-seen: #69a7ca;
   --color-word-unmet: #2b323d;
 
   --radius-card: 14px;

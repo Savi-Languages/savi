@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
+  loadCachedReadingCatalog,
   loadReadingCatalog,
   prepareEpisodeReading,
 } from "../lib/episodeReadingLibrary";
@@ -38,6 +39,11 @@ export default function ReadingShowsPage({ showKey }: { showKey?: string }) {
   useEffect(() => {
     let alive = true;
     setError("");
+    void loadCachedReadingCatalog(repository)
+      .then((cached) => {
+        if (alive && cached.episodes.length) setCatalog(cached);
+      })
+      .catch(() => {});
     void loadReadingCatalog(repository)
       .then((r) => {
         if (alive) setCatalog(r);

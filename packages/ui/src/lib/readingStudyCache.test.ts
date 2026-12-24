@@ -77,3 +77,89 @@ it(
     expect(await study.dictionary("ja", "204")).toEqual(result);
   },
 );
+
+it(
+  "keeps enough sentence translations for a full episode while remaining " +
+    "bounded",
+  async () => {
+    const study = new ReadingStudyCache(repository(new Cache()));
+    for (let n = 0; n < 505; n++) {
+      await study.saveTranslation(
+        "ja",
+        "en",
+        `sentence ${n}`,
+        `translation ${n}`,
+      );
+    }
+    expect(await study.translation("ja", "en", "sentence 0")).toBeUndefined();
+    expect(await study.translation("ja", "en", "sentence 4")).toBeUndefined();
+    expect(await study.translation("ja", "en", "sentence 5")).toBe(
+      "translation 5",
+    );
+    expect(await study.translation("ja", "en", "sentence 504")).toBe(
+      "translation 504",
+    );
+  },
+);
+
+it(
+  "loads the translation index once " + "for repeated passage lookups",
+  async () => {
+    const cache = new Cache();
+    const readingRepository = repository(cache);
+    cache.rows.set(
+      `account:${readingRepository.scope}:reading-study-v1:translations`,
+      [
+        { key: JSON.stringify(["ja", "en", "雨。"]), value: "Rain." },
+        { key: JSON.stringify(["ja", "en", "猫。"]), value: "Cat." },
+      ],
+    );
+    const get = vi.spyOn(cache, "get");
+    const study = new ReadingStudyCache(readingRepository);
+
+    await expect(
+      Promise.all([
+        study.translation("ja", "en", "雨。"),
+        study.translation("ja", "en", "猫。"),
+        study.translation("ja", "en", "犬。"),
+      ]),
+    ).resolves.toEqual(["Rain.", "Cat.", undefined]);
+    expect(get).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("refreshes a mounted reader after another wrapper saves", async () => {
+  const cache = new Cache();
+  const reader = new ReadingStudyCache(repository(cache));
+  const writer = new ReadingStudyCache(repository(cache));
+  expect(await reader.translation("ja", "en", "ame")).toBeUndefined();
+  await writer.saveTranslation("ja", "en", "ame", "rain");
+  expect(await reader.translation("ja", "en", "ame")).toBe("rain");
+});
+
+it("retries after a transient storage failure", async () => {
+  const cache = new Cache();
+  await new ReadingStudyCache(repository(cache)).saveTranslation(
+    "ja",
+    "en",
+    "ame",
+    "rain",
+  );
+  vi.spyOn(cache, "get").mockRejectedValueOnce(Error("busy"));
+  const reader = new ReadingStudyCache(repository(cache));
+  expect(await reader.translation("ja", "en", "ame")).toBeUndefined();
+  expect(await reader.translation("ja", "en", "ame")).toBe("rain");
+});
+
+it("rechecks misses after a separate tab saves a translation", async () => {
+  const cache = new Cache();
+  const reader = new ReadingStudyCache(repository(cache));
+  expect(await reader.translation("ja", "en", "ame")).toBeUndefined();
+  vi.resetModules();
+  const { api: otherApi } = await import("./instances");
+  otherApi.setToken("dev:alice");
+  const { ReadingStudyCache: OtherCache } = await import("./readingStudyCache");
+  const writer = new OtherCache(repository(cache));
+  expect(await writer.saveTranslation("ja", "en", "ame", "rain")).toBe(true);
+  expect(await reader.translation("ja", "en", "ame")).toBe("rain");
+});

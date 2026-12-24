@@ -1,4 +1,5 @@
 import { accountScope } from "./accountSubject";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
 // - Audio elements cannot send headers, so audioUrl() appends ?token= as the
@@ -190,6 +191,10 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
+  // Identity is deliberately memory-only. A desktop daemon's LAN token is
+  // the capability to use it; an account JWT merely attributes requests to
+  // the already-trusted owner.
+  private accountToken: string | null = null;
   private settingsGeneration = 0;
   private settingsWrites = new Map<string, Set<Promise<void>>>();
   private settingsScope = "";
@@ -269,10 +274,12 @@ export class ApiClient {
 
   setToken(token: string): void {
     const v = token.trim();
+    const accountChanged = accountScope(this.token) !== accountScope(v);
     const changed = (v || null) !== this.token;
     if (changed) this.invalidateSettings();
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Token for media (`?token=`) URLs when it must differ from the bearer.
@@ -288,6 +295,12 @@ export class ApiClient {
     const v = token.trim();
     if (v) this.storage.setItem(this.mediaTokenKey, v);
     else this.storage.removeItem(this.mediaTokenKey);
+  }
+
+  /** Optional account identity sent separately from the bearer capability. */
+  setAccountToken(token: string): void {
+    const v = token.trim();
+    this.accountToken = v || null;
   }
 
   /** Swap the underlying fetch after construction. The desktop host injects a
@@ -321,6 +334,7 @@ export class ApiClient {
     if (withJsonBody) h["content-type"] = "application/json";
     const token = this.token;
     if (token) h["authorization"] = `Bearer ${token}`;
+    if (this.accountToken) h["x-savi-account"] = this.accountToken;
     return h;
   }
 
@@ -404,6 +418,18 @@ export class ApiClient {
     if (path === "/v2/settings" && res.headers?.get("x-savi-offline") === "1") {
       return { ...value, offline: true };
     }
+    if (
+      method !== "GET" &&
+      (path === "/v2/words/mark-known" ||
+        /\/v2\/review\/[^/]+\/rate$/.test(path) ||
+        path === "/v2/events/flag" ||
+        (path === "/v2/events" &&
+          Boolean(
+            (body as EventBatchPayload)?.actions?.length ||
+            (body as { reviews?: unknown[] })?.reviews?.length,
+          )))
+    )
+      notifyKnowledgeChanged();
     return value;
   }
 
@@ -487,7 +513,11 @@ export class ApiClient {
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
    *  where there's no daemon to tokenize from a sidecar). */
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
-    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
+    const { requireReceipt, ...body } = payload;
+    return this.postJson<HeardTextResponse>(
+      requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard",
+      body,
+    );
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {

@@ -14,6 +14,7 @@ import { ApiError } from "./api";
 import {
   ReadingRepository,
   reconcileReadingProgress,
+  type ReadingAudioStorage,
   type ReadingCache,
 } from "./readingRepository";
 import {
@@ -93,6 +94,31 @@ function server() {
   };
 }
 describe("reading persistence", () => {
+  it("returns cached summaries without waiting for the network", async () => {
+    const cache = new Cache();
+    const cached: ReadingRecord = {
+      document: doc,
+      progress: { ...emptyReadingProgress(), sentence: 1 },
+      version: 1,
+      updatedAtMs: 1,
+    };
+    await cache.put("account:quick:book:" + doc.id, {
+      record: cached,
+      pending: false,
+    });
+    let requested = false;
+    const repository = new ReadingRepository("quick", cache, async <T>() => {
+      requested = true;
+      return new Promise<T>(() => {});
+    });
+
+    const result = await repository.listCached();
+
+    expect(result.books).toHaveLength(1);
+    expect(result.books[0].progress.sentence).toBe(1);
+    expect(requested).toBe(false);
+  });
+
   it(
     "recovers an offline import, audio and latest progress after reload, " +
       "within one account",
@@ -651,6 +677,88 @@ it("honors Drive opt-out while resolving a recording", async () => {
   }
 });
 
+it(
+  "moves legacy IndexedDB audio into verified native storage before " +
+    "deleting it",
+  async () => {
+    const cache = new Cache();
+    const key = "account:durable:audio:" + doc.id;
+    await cache.put(key, {
+      bytes: await new Blob(["legacy-audio"], {
+        type: "audio/m4a",
+      }).arrayBuffer(),
+      type: "audio/m4a",
+    });
+    const files = new Map<string, Blob>();
+    const storage: ReadingAudioStorage = {
+      has: async (scope, id) => files.has(scope + id),
+      read: async (scope, id) => files.get(scope + id),
+      write: async (scope, id, audio) => {
+        files.set(
+          scope + id,
+          audio instanceof Blob
+            ? audio
+            : new Blob([audio.bytes], { type: audio.type }),
+        );
+      },
+      remove: async (scope, id) => {
+        files.delete(scope + id);
+      },
+      source: async (scope, id) =>
+        files.has(scope + id)
+          ? {
+              url: "capacitor://reading/" + id,
+              type: files.get(scope + id)!.type,
+            }
+          : undefined,
+    };
+    const repository = new ReadingRepository(
+      "durable",
+      cache,
+      async () => {
+        throw new ApiError(0, "offline");
+      },
+      storage,
+    );
+
+    expect(await repository.audioSource(doc.id)).toEqual({
+      url: "capacitor://reading/" + doc.id,
+      type: "audio/m4a",
+    });
+    expect(await files.get("durable" + doc.id)!.text()).toBe("legacy-audio");
+    expect(await cache.get(key)).toBeUndefined();
+  },
+);
+
+it("keeps the legacy copy when durable audio verification fails", async () => {
+  const cache = new Cache();
+  const key = "account:durable-failure:audio:" + doc.id;
+  await cache.put(key, {
+    bytes: await new Blob(["legacy-audio"]).arrayBuffer(),
+    type: "audio/m4a",
+  });
+  const storage: ReadingAudioStorage = {
+    has: async () => false,
+    read: async () => undefined,
+    write: async () => {
+      throw Error("disk full");
+    },
+    remove: async () => {},
+    source: async () => undefined,
+  };
+  const repository = new ReadingRepository(
+    "durable-failure",
+    cache,
+    async () => {
+      throw new ApiError(0, "offline");
+    },
+    storage,
+  );
+
+  await expect(repository.audioSource(doc.id)).rejects.toThrow("disk full");
+  expect(await cache.get(key)).toBeDefined();
+});
+
 it.each([false, true])(
   "honors opt-out during the Drive handshake (disabled: %s)",
   async (disable) => {
@@ -980,3 +1088,50 @@ it("rebases local playback saved during a delayed cloud choice", async () => {
   expect((await repo.sync(doc.id)).pending).toBe(false);
   expect(s.remote?.progress).toEqual({ ...expected, audioMs: 12 });
 });
+
+it.each(["replace", "delete"])(
+  "orders a blocked legacy migration before a later %s",
+  async (operation) => {
+    const cache = new Cache();
+    const key = "account:durable:audio:" + doc.id;
+    await cache.put(key, new Blob(["old"]));
+    let start!: () => void, resume!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let current: Blob | undefined;
+    const storage: ReadingAudioStorage = {
+      has: async () => !!current,
+      read: async () => current,
+      write: async (_scope, _id, data) => {
+        const blob = data instanceof Blob ? data : new Blob([data.bytes]);
+        if ((await blob.text()) === "old") {
+          start();
+          await paused;
+        }
+        current = blob;
+      },
+      remove: async () => {
+        current = undefined;
+      },
+      source: async () =>
+        current ? { url: "file:///book", type: "audio/m4a" } : undefined,
+    };
+    const repo = new ReadingRepository("durable", cache, undefined, storage);
+    const migration = repo.audioSource(doc.id);
+    await started;
+    const change =
+      operation === "replace"
+        ? repo.setAudio(doc.id, new Blob(["new"]))
+        : repo.removeAudio(doc.id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resume();
+    await Promise.all([migration, change]);
+    expect(await (await repo.audio(doc.id))?.text()).toBe(
+      operation === "replace" ? "new" : undefined,
+    );
+  },
+);

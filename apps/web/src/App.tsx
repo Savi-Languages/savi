@@ -86,5 +86,5 @@ function IdentifiedApp({
     signOut();
   };
 
-  return <SaviApp onSignOut={handleSignOut} />;
+  return <SaviApp key={userId} accountId={userId} onSignOut={handleSignOut} />;
 }
