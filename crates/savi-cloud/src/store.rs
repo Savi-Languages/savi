@@ -3926,6 +3926,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0043_review_source_text.sql",
         include_str!("../migrations/0043_review_source_text.sql"),
     ),
+    (
+        "0044_review_reading_sources.sql",
+        include_str!("../migrations/0044_review_reading_sources.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -5368,22 +5372,29 @@ mod pg {
             use crate::review_pipeline::ingestion;
             let mut tx = self.pool.begin().await?;
             let row = sqlx::query(
-                "SELECT \
-                 q.user_id,q.document_id,q.next_sentence,q.total_sentences AS \
-                 total,d.document::jsonb->>'title' AS \
-                 title,d.document::jsonb->>'author' AS author,(SELECT \
-                 jsonb_agg(e.value ORDER BY e.n)::text FROM \
-                 jsonb_array_elements(d.document::jsonb->'sentences') WITH \
-                 ORDINALITY e(value,n) WHERE e.n>GREATEST(0,q.next_sentence-3) \
-                 AND e.n<=q.next_sentence+25) AS sentences FROM \
-                 review_reading_sources q JOIN reading_documents d ON \
-                 d.user_id=q.user_id AND d.id=q.document_id JOIN settings s ON \
-                 s.user_id=q.user_id AND s.key='saviBackgroundReview' AND \
-                 s.value_type='bool' AND s.value='true' \
-                 WHERE q.available_at<=$1 AND \
-                 q.next_sentence<q.total_sentences ORDER BY \
-                 q.available_at,q.user_id,q.document_id FOR UPDATE OF q SKIP \
-                 LOCKED LIMIT 1",
+                "WITH next_source AS MATERIALIZED (
+                    SELECT q.* FROM review_reading_sources q
+                    JOIN settings s ON s.user_id=q.user_id
+                      AND s.key='saviBackgroundReview'
+                      AND s.value_type='bool' AND s.value='true'
+                    WHERE q.available_at<=$1
+                      AND q.next_sentence<q.total_sentences
+                    ORDER BY q.available_at,q.user_id,q.document_id
+                    FOR UPDATE OF q SKIP LOCKED LIMIT 1
+                 )
+                 SELECT q.user_id,q.document_id,q.next_sentence,
+                    q.total_sentences AS total,doc.body->>'title' AS title,
+                    doc.body->>'author' AS author,
+                    (SELECT jsonb_agg(e.value ORDER BY e.n)::text
+                     FROM jsonb_array_elements(doc.body->'sentences')
+                     WITH ORDINALITY e(value,n)
+                     WHERE e.n>GREATEST(0,q.next_sentence-3)
+                       AND e.n<=q.next_sentence+25) AS sentences
+                 FROM next_source q JOIN reading_documents d
+                   ON d.user_id=q.user_id AND d.id=q.document_id
+                 CROSS JOIN LATERAL (SELECT
+                    public.review_reading_json(d.document) AS body OFFSET 0
+                 ) doc",
             )
             .bind(now)
             .fetch_optional(&mut *tx)

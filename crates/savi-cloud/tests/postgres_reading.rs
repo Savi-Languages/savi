@@ -54,6 +54,59 @@ async fn reading_upgrade_preserves_legacy_progress_and_enables_rls() {
     .await
     .unwrap();
     assert_eq!(row, (document.to_owned(), progress.to_owned(), 26, true));
+    // A legacy document can contain NULs before Review is installed.
+    // Run both migrations against this test schema, then repeat the
+    // forward repair as if the original 0035 was already recorded.
+    let raw = r#"{"lang":"ja","sentences":[{"text":"a\u0000b"}]}"#;
+    sqlx::query(
+        "INSERT INTO reading_documents VALUES
+         ('reader','story',$1,'{}','{}',1,1)",
+    )
+    .bind(raw)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let queue = include_str!("../migrations/0035_reading_review_sources.sql");
+    let repair = include_str!("../migrations/0044_review_reading_sources.sql")
+        .replace("public.", &format!("{schema}."));
+    sqlx::raw_sql(queue).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(&repair).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "UPDATE review_reading_sources SET next_sentence=1, blocked=true,
+         available_at=700 WHERE document_id='story'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // Simulate a preview that still calls the old, unsafe jsonb cast.
+    let old = format!(
+        "CREATE OR REPLACE FUNCTION {schema}.enqueue_reading_review_source()
+         RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM NEW.document::jsonb; RETURN NULL; END $$;"
+    );
+    sqlx::raw_sql(&old).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(&repair).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO reading_documents VALUES
+         ('reader','story2',$1,'{}','{}',1,1)",
+    )
+    .bind(raw)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let rows: Vec<(String, i32, i32, bool, i64)> = sqlx::query_as(
+        "SELECT document, total_sentences, next_sentence, blocked, available_at
+         FROM review_reading_sources q JOIN reading_documents d
+         ON q.document_id=d.id AND q.user_id=d.user_id
+         ORDER BY q.document_id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(raw.into(), 1, 1, true, 700), (raw.into(), 1, 0, false, 0),]
+    );
     tx.rollback().await.unwrap();
 }
 
@@ -80,7 +133,8 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
     let user = format!("reading-test-{}", uuid::Uuid::new_v4());
     let other = format!("{user}-other");
     let document: Document = serde_json::from_value(serde_json::json!({
-        "id": uuid::Uuid::new_v4().to_string(), "title": "Reading SQL check",
+        "id": uuid::Uuid::new_v4().to_string(),
+        "title": format!("{}\0", "x".repeat(511)),
         "source": {
             "kind":"episode",
             "episodeKey":"pg-capture:ja",
@@ -99,7 +153,8 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
              "lang": "ja",
          "sentences": [
             { "text": "猫が歩く。", "startMs": 0, "endMs": 1500 },
-            { "text": format!("a\u{0}b{}", "文字".repeat(300)) }
+            { "text": format!("a\u{0}b{}", "x".repeat(3997)) },
+            { "text": "三\\u0000\u{1}\0四" }
          ]
     }))
     .unwrap();
@@ -192,4 +247,51 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
         serde_json::to_value(summary.unwrap()).unwrap(),
         serde_json::to_value(full.summary()).unwrap()
     );
+
+    let mut position = full.progress.clone();
+    position.sentence = 2;
+    let third = store
+        .reading_checkpoint(&user, full.summary(), position)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(third.preview, "三\\u0000\u{1}\0四");
+    let reread = store.reading_summary(&user, &id).await.unwrap().unwrap();
+    assert_eq!(reread.preview, third.preview);
+
+    // The worker also reads the document through a bounded SQL slice.
+    // Only its derived job may normalize NULs for the jsonb indexes.
+    store
+        .put_setting(&user, "saviBackgroundReview", true.into(), 2)
+        .await
+        .unwrap();
+    assert!(store.review_ingest_reading(3).await.unwrap());
+    let jobs: Vec<String> = sqlx::query_scalar(
+        "SELECT payload FROM review_analysis_jobs WHERE user_id=$1
+         ORDER BY episode_id",
+    )
+    .bind(&user)
+    .fetch_all(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(jobs.len(), 3);
+    let job: serde_json::Value = serde_json::from_str(&jobs[2]).unwrap();
+    assert_eq!(job["line"]["lineText"], "三\\u0000\u{1} 四");
+    assert!(job["line"]["context"][1]
+        .as_str()
+        .unwrap()
+        .starts_with("a b"));
+    let reopened = store.reading_get(&user, &id).await.unwrap().unwrap();
+    assert_eq!(reopened.document, saved.document);
+    assert_eq!(reopened.progress, third.progress);
+    let cursor: i32 = sqlx::query_scalar(
+        "SELECT next_sentence FROM review_reading_sources
+         WHERE user_id=$1 AND document_id=$2",
+    )
+    .bind(&user)
+    .bind(&id)
+    .fetch_one(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(cursor, 3);
 }
