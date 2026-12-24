@@ -1,4 +1,4 @@
-import { daemonApi } from "./instances";
+import { studyApi } from "./studyApi";
 import type { WatchReviewItem } from "./watchReview";
 export interface RichReviewCard {
   html: string;
@@ -70,6 +70,9 @@ async function fetchReviewCard(
     defaultPrompt?: boolean;
   } = {},
 ): Promise<RichReviewCard> {
+  if (item.lang && item.lang !== "ja")
+    throw Error("Rich card details currently support Japanese only.");
+  const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(
     `${daemonApi.baseUrl}/v2/review/card`,
     {
@@ -81,6 +84,7 @@ async function fetchReviewCard(
       body: JSON.stringify({
         ...options,
         enrich,
+        lang: item.lang ?? "ja",
         episodeId: item.episodeId,
         lineText: item.lineText,
         term: item.focus,
@@ -138,9 +142,11 @@ export function loadReviewCard(
   item: WatchReviewItem,
   enrich = false,
 ): Promise<RichReviewCard> {
+  const daemonApi = studyApi();
   const identity = [
     daemonApi.baseUrl,
     daemonApi.token,
+    item.lang,
     item.episodeId,
     item.focus,
     item.lineText,

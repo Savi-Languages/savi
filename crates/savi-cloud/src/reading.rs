@@ -6,7 +6,7 @@ use crate::{
     AppState,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -298,21 +298,58 @@ pub async fn list(
 ) -> ApiResult<Json<serde_json::Value>> {
     Ok(Json(serde_json::json!({
     "books":s.store.reading_list(&user).await?,
-     "capabilities":["episode-reading-v1", "device-capture-reading-v1"]
+     "capabilities":["episode-reading-v1", "device-capture-reading-v1",
+        "compact-progress-v1"]
     })))
 }
+#[derive(Default, Deserialize)]
+pub struct ReadOptions {
+    #[serde(default)]
+    compact: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ReadingResponse {
+    Full(Box<Record>),
+    Checkpoint {
+        progress: Progress,
+        version: i64,
+        #[serde(rename = "updatedAtMs")]
+        updated_at_ms: i64,
+    },
+}
+
+impl ReadingResponse {
+    fn checkpoint(summary: Summary) -> Self {
+        Self::Checkpoint {
+            progress: summary.progress,
+            version: summary.version,
+            updated_at_ms: summary.updated_at_ms,
+        }
+    }
+}
+
 pub async fn get(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-) -> ApiResult<Json<Record>> {
-    s.store
-        .reading_get(&user, &id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
-        })
+    Query(options): Query<ReadOptions>,
+) -> ApiResult<Json<ReadingResponse>> {
+    let response = if options.compact {
+        s.store
+            .reading_summary(&user, &id)
+            .await?
+            .map(ReadingResponse::checkpoint)
+    } else {
+        s.store
+            .reading_get(&user, &id)
+            .await?
+            .map(|r| ReadingResponse::Full(Box::new(r)))
+    };
+    response.map(Json).ok_or_else(|| {
+        ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
+    })
 }
 pub async fn create(
     State(s): State<Arc<AppState>>,
@@ -397,14 +434,15 @@ pub async fn update(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
+    Query(options): Query<ReadOptions>,
     Json(body): Json<Update>,
-) -> ApiResult<Json<Record>> {
-    let Some(old) = s.store.reading_get(&user, &id).await? else {
+) -> ApiResult<Json<ReadingResponse>> {
+    let Some(old) = s.store.reading_summary(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
     };
-    let p = body.progress.apply(old.progress)?;
+    let p = body.progress.apply(old.progress.clone())?;
     if body.expected_version < 1
-        || p.sentence >= old.document.sentences.len()
+        || p.sentence >= old.sentence_count
         || p.audio_ms < 0
         || p.audio_ms > 604800000
         || [p.started_at_ms, p.last_read_at_ms]
@@ -412,9 +450,7 @@ pub async fn update(
             .flatten()
             .any(|t| !(0..=9_007_199_254_740_991).contains(&t))
         || p.bookmarks.len() > 5000
-        || p.bookmarks
-            .iter()
-            .any(|i| *i >= old.document.sentences.len())
+        || p.bookmarks.iter().any(|i| *i >= old.sentence_count)
         || p.audio_file_id.as_ref().is_some_and(|id| {
             id.is_empty()
                 || id.len() > 200
@@ -430,11 +466,18 @@ pub async fn update(
     if old.version != body.expected_version {
         return Err(progress_conflict());
     }
-    s.store
-        .reading_update(&user, &id, body.expected_version, p)
-        .await?
-        .map(Json)
-        .ok_or_else(progress_conflict)
+    let result = if options.compact {
+        s.store
+            .reading_checkpoint(&user, old, p)
+            .await?
+            .map(ReadingResponse::checkpoint)
+    } else {
+        s.store
+            .reading_update(&user, &id, body.expected_version, p)
+            .await?
+            .map(|r| ReadingResponse::Full(Box::new(r)))
+    };
+    result.map(Json).ok_or_else(progress_conflict)
 }
 
 fn progress_conflict() -> ApiError {

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "compression": "gzip",
+  "sha256": "20237cc654e01477a95e1a2210d308443f65ee4e3e33d5cfecb1923a56706b7b",
+  "bytes": 8838052,
+  "uncompressedBytes": 40735154,
+  "entries": 190429,
+  "forms": 393882,
+  "source": "JMdict / EDRDG; English glosses, common and uncommon vocabulary from Savi's pinned jmdict crate",
+  "license": "https://creativecommons.org/licenses/by-sa/4.0/"
+}
