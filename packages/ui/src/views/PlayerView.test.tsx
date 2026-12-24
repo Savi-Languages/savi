@@ -1568,3 +1568,146 @@ describe("PlayerView: PR #84 review at bcbb7e6", () => {
     },
   );
 });
+
+function armSleepTimer() {
+  fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+  fireEvent.click(screen.getByRole("button", { name: "5 min" }));
+}
+
+for (const fallback of [false, true]) {
+  const path = fallback ? "stream fallback" : "token recovery";
+  it(`expiry stops pending ${path} until explicit Play`, async () => {
+    h.state.stream.supported = fallback;
+    const { media } = await mount();
+    media.metadata();
+    play();
+    armSleepTimer();
+    const audio = h.state.audio!;
+    act(() => {
+      // Expire before the source/token promise continuation can run.
+      if (fallback) {
+        h.state.stream.instances[0].opts.onFatal(new Error("offline"));
+      } else media.fail();
+      vi.setSystemTime(Date.now() + 301_000);
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    await flush();
+    act(() => media.metadata());
+    expect(audio.play).toHaveBeenCalledOnce();
+    expect(media.m.paused).toBe(true);
+    play();
+    expect(media.m.paused).toBe(false);
+  });
+}
+
+it("explicit Play supersedes an overdue suspended timer", async () => {
+  const { media } = await mount();
+  media.metadata();
+  armSleepTimer();
+  vi.setSystemTime(Date.now() + 301_000);
+  play();
+  fireEvent.timeUpdate(h.state.audio!);
+  expect(media.m.paused).toBe(false);
+  expect(screen.getByRole("button", { name: "Sleep timer" })).toBeTruthy();
+});
+
+it("timer interruption of pending Play is a normal stop", async () => {
+  const { media } = await mount();
+  media.metadata();
+  armSleepTimer();
+  const audio = h.state.audio!;
+  vi.mocked(audio.play).mockImplementationOnce(() => {
+    media.m.paused = false;
+    return new Promise<void>((_, reject) => {
+      audio.addEventListener(
+        "pause",
+        () => reject(new DOMException("Interrupted", "AbortError")),
+        { once: true },
+      );
+    });
+  });
+  vi.setSystemTime(Date.now() + 299_999);
+  play();
+  vi.setSystemTime(Date.now() + 2);
+  fireEvent.play(audio);
+  await flush();
+  expect(media.m.paused).toBe(true);
+  expect(
+    screen.getByText("Sleep timer finished. Playback paused."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  play();
+  expect(media.m.paused).toBe(false);
+});
+
+it("reports a genuine Play failure with an armed timer", async () => {
+  const { media } = await mount();
+  media.metadata();
+  armSleepTimer();
+  vi.mocked(h.state.audio!.play).mockRejectedValueOnce(
+    new DOMException("Blocked", "NotAllowedError"),
+  );
+  play();
+  await flush();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+async function queueFallbackPlay() {
+  h.state.stream.supported = true;
+  const { media } = await mount();
+  media.metadata();
+  play();
+  armSleepTimer();
+  const audio = h.state.audio!;
+  act(() => {
+    h.state.stream.instances[0].opts.onFatal(new Error("offline"));
+    vi.setSystemTime(Date.now() + 301_000);
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  play();
+  expect(audio.play).toHaveBeenCalledOnce();
+  await flush();
+  return { audio, media };
+}
+
+it("retains a new Play while the fallback source is pending", async () => {
+  const { audio, media } = await queueFallbackPlay();
+  act(() => media.metadata());
+  expect(audio.play).toHaveBeenCalledTimes(2);
+  expect(media.m.paused).toBe(false);
+});
+
+it("cancels queued Play even after a late pause from the stream", async () => {
+  const { audio, media } = await queueFallbackPlay();
+  fireEvent.pause(audio);
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  act(() => media.metadata());
+  expect(audio.play).toHaveBeenCalledOnce();
+  expect(media.m.paused).toBe(true);
+});
+
+it("returns to Play after a blocked fallback resume", async () => {
+  const { audio, media } = await queueFallbackPlay();
+  vi.mocked(audio.play).mockRejectedValueOnce(
+    new DOMException("Gesture required", "NotAllowedError"),
+  );
+  act(() => media.metadata());
+  await flush();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  play();
+  expect(media.m.paused).toBe(false);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("ignores a queued timer pause after a fresh Play", async () => {
+  const { media } = await mount();
+  media.metadata();
+  play();
+  armSleepTimer();
+  vi.setSystemTime(Date.now() + 301_000);
+  fireEvent.timeUpdate(h.state.audio!);
+  play();
+  fireEvent.pause(h.state.audio!);
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+  expect(media.m.paused).toBe(false);
+});

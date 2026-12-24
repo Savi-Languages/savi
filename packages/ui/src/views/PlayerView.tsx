@@ -52,6 +52,7 @@ import type {
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
+import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -59,6 +60,18 @@ const WORD_COLOR_KEY = "savi.wordColor";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
+
+export function blocksPlayerShortcut(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        ".sleep-timer, input, select, textarea, " +
+          '[contenteditable]:not([contenteditable="false"])',
+      ),
+    )
+  );
+}
 
 function storedSpeed(): number {
   try {
@@ -295,8 +308,24 @@ export default function PlayerView({
   // The streaming player feeding the element, when there is one. It sets the
   // element's src itself (a MediaSource URL), so `audioSrc` stays null.
   const streamRef = useRef<StreamingAudio | null>(null);
-  // Resume playback once a fallback `<audio src>` has loaded.
-  const playAfterFallbackRef = useRef(false);
+  // null outside a source swap. While waiting for metadata, retain the
+  // latest intent instead of calling play() on a detached stream.
+  const playAfterFallbackRef = useRef<boolean | null>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  const updateFallback = useCallback((play: boolean) => {
+    if (playAfterFallbackRef.current === null) return false;
+    playAfterFallbackRef.current = play;
+    wantPlayRef.current = play;
+    setPlaying(play);
+    return true;
+  }, []);
+  const beforePlay = useRef<(() => void) | null>(null);
+  const stopGeneration = useRef(0);
+  const stopPendingPlayback = useCallback(() => {
+    stopGeneration.current++;
+    wantPlayRef.current = false;
+    updateFallback(false);
+  }, [updateFallback]);
   // The fallback's own source release: without a service worker (the desktop
   // included) its URL is a blob of the WHOLE episode. Released when the
   // source effect starts over or the player unmounts, like the first source.
@@ -341,14 +370,17 @@ export default function PlayerView({
         fallbackRevokeRef.current = resolved.revoke ?? null;
         setAudioSrc(resolved.url);
       })
-      .catch((e: unknown) =>
+      .catch((e: unknown) => {
+        if (sourceGenRef.current !== gen) return;
+        updateFallback(false);
+        playAfterFallbackRef.current = null;
         setAudioError(
           toSaviError(e, {
             component: "ui.playerView",
             code: "audio_unloadable",
           }),
-        ),
-      );
+        );
+      });
   };
 
   // How the audio reaches the element. Streamed (streamingAudio.ts) wherever
@@ -401,6 +433,7 @@ export default function PlayerView({
     return () => {
       cancelled = true;
       sourceGenRef.current += 1;
+      playAfterFallbackRef.current = null;
       streamRef.current?.destroy();
       streamRef.current = null;
       revoke?.();
@@ -1176,7 +1209,7 @@ export default function PlayerView({
       // Retry and Play for the rest of the mount.
       recoveringRef.current = false;
     }
-    if (reloaded && andPlay) {
+    if (reloaded && andPlay && wantPlayRef.current) {
       await audio.play().catch((e: unknown) => {
         if (audio.error) return; // onError reports it
         // A newer load() superseding this one is not a failure to show.
@@ -1194,6 +1227,12 @@ export default function PlayerView({
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    if (playAfterFallbackRef.current !== null) {
+      if (!playAfterFallbackRef.current) beforePlay.current?.();
+      updateFallback(!playAfterFallbackRef.current);
+      return;
+    }
+    if (audio.error || audio.paused) beforePlay.current?.();
     if (audio.error) {
       // An errored element can never play; reload it (a user gesture, so no
       // rate limit) instead of surfacing "no supported sources".
@@ -1203,7 +1242,16 @@ export default function PlayerView({
     }
     if (audio.paused) {
       wantPlayRef.current = true;
+      const generation = stopGeneration.current;
       void audio.play().catch((e: unknown) => {
+        // Expiry can interrupt a pending play(). Its rejection may
+        // arrive after a fresh user request has already started.
+        if (
+          generation !== stopGeneration.current &&
+          e instanceof DOMException &&
+          e.name === "AbortError"
+        )
+          return;
         // A load failure surfaces through onError (which may recover it);
         // don't overwrite that with play()'s generic echo of it.
         if (audio.error) return;
@@ -1217,7 +1265,7 @@ export default function PlayerView({
         );
       });
     } else audio.pause();
-  }, [recoverAudio]);
+  }, [recoverAudio, updateFallback]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -1241,7 +1289,7 @@ export default function PlayerView({
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -1265,6 +1313,8 @@ export default function PlayerView({
       artist: "savi",
     });
     navigator.mediaSession.setActionHandler("play", () => {
+      beforePlay.current?.();
+      if (updateFallback(true)) return;
       // Resuming from the lock screen after a long pause is exactly when the
       // element is likeliest to have errored (worker killed, token expired).
       if (audioRef.current?.error) {
@@ -1274,9 +1324,9 @@ export default function PlayerView({
       }
       void audioRef.current?.play().catch(() => {});
     });
-    navigator.mediaSession.setActionHandler("pause", () =>
-      audioRef.current?.pause(),
-    );
+    navigator.mediaSession.setActionHandler("pause", () => {
+      if (!updateFallback(false)) audioRef.current?.pause();
+    });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
     navigator.mediaSession.setActionHandler("previoustrack", goPrev);
     navigator.mediaSession.setActionHandler("nexttrack", goNext);
@@ -1313,6 +1363,7 @@ export default function PlayerView({
     seekToMs,
     updatePositionState,
     recoverAudio,
+    updateFallback,
   ]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
@@ -1620,6 +1671,7 @@ export default function PlayerView({
             <Icon name="skip-back" size={22} />
           </button>
           <button
+            ref={playButton}
             className="ctl-btn play-btn"
             onClick={togglePlay}
             aria-label={playing ? "Pause" : "Play"}
@@ -1629,7 +1681,12 @@ export default function PlayerView({
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
           </button>
-          <span className="speed-btn spacer" aria-hidden="true" />
+          <SleepTimerControl
+            audioRef={audioRef}
+            beforePlay={beforePlay}
+            playButton={playButton}
+            onExpire={stopPendingPlayback}
+          />
         </div>
       </footer>
 
@@ -1638,6 +1695,7 @@ export default function PlayerView({
         src={audioSrc ?? undefined}
         preload="metadata"
         onError={() => {
+          playAfterFallbackRef.current = null;
           // An errored element fires no pause, so the rAF loop would keep
           // sampling a dead element — stop it here.
           stopClock();
@@ -1690,6 +1748,8 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
         }}
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => {
+          if (audioRef.current?.paused) return;
+          setAudioError(null);
           wantPlayRef.current = true;
           // No `dirtyRef` here: pressing Play doesn't move the position.
           // Dirty is set by the sample loop once it actually advances.
@@ -1703,9 +1763,14 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           if ("mediaSession" in navigator)
             navigator.mediaSession.playbackState = "playing";
         }}
-        onPause={() => {
-          wantPlayRef.current = false;
-          setPlaying(false);
+        onPause={(event) => {
+          // A queued pause may arrive after the listener resumed.
+          if (!event.currentTarget.paused) return;
+          // A pause from the outgoing stream must not undo a queued Play.
+          if (playAfterFallbackRef.current === null) {
+            wantPlayRef.current = false;
+            setPlaying(false);
+          }
           stopClock();
           releaseAudible();
           sample(); // capture the exact stop position
@@ -1730,6 +1795,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           }
         }}
         onEnded={() => {
+          stopPendingPlayback();
           setPlaying(false);
           stopClock();
           releaseAudible();
@@ -1821,10 +1887,28 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           };
           updatePositionState();
           applyCloudOnce();
-          if (playAfterFallbackRef.current) {
-            playAfterFallbackRef.current = false;
-            void audio.play().catch(() => {
-              // onError / the Play button take it from here
+          const resume = playAfterFallbackRef.current;
+          playAfterFallbackRef.current = null;
+          if (resume) {
+            const source = sourceGenRef.current;
+            const generation = stopGeneration.current;
+            void audio.play().catch((e: unknown) => {
+              if (
+                source !== sourceGenRef.current ||
+                generation !== stopGeneration.current ||
+                !audio.paused ||
+                audio.error
+              )
+                return;
+              wantPlayRef.current = false;
+              setPlaying(false);
+              if (e instanceof DOMException && e.name === "AbortError") return;
+              setAudioError(
+                toSaviError(e, {
+                  component: "ui.playerView",
+                  code: "playback_failed",
+                }),
+              );
             });
           }
         }}
