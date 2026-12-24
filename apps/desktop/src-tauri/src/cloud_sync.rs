@@ -46,6 +46,7 @@ const OUTBOX_LIMIT: u32 = 500;
 /// webview. Memory only, by design.
 #[derive(Clone)]
 pub struct CloudSession {
+    handle: String,
     pub access_token: String,
     /// Supabase `expires_at` (epoch seconds). `None` = trust it until a 401.
     pub expires_at_epoch_s: Option<i64>,
@@ -66,6 +67,7 @@ impl CloudSession {
 /// Shared between the IPC commands (webview → here) and the loop.
 #[derive(Default)]
 pub struct SyncState {
+    outbox: savi_daemon::outbox::OutboxSession,
     session: Mutex<Option<CloudSession>>,
     /// Rings on every session change so a fresh sign-in drains immediately
     /// instead of waiting out the poll interval.
@@ -73,14 +75,45 @@ pub struct SyncState {
 }
 
 impl SyncState {
-    pub fn set(&self, session: CloudSession) {
-        *self.session.lock().unwrap() = Some(session);
+    pub fn new(outbox: savi_daemon::outbox::OutboxSession) -> Self {
+        Self {
+            outbox,
+            ..Default::default()
+        }
+    }
+
+    pub fn set(
+        &self,
+        access_token: String,
+        expires_at_epoch_s: Option<i64>,
+        cloud_base: String,
+        user_id: &str,
+    ) {
+        let mut current = self.session.lock().unwrap();
+        let handle = self.outbox.bind(&cloud_base, user_id);
+        *current = Some(CloudSession {
+            access_token,
+            expires_at_epoch_s,
+            cloud_base,
+            handle,
+        });
         self.nudge.notify_one();
     }
 
     pub fn clear(&self) {
-        *self.session.lock().unwrap() = None;
+        let mut current = self.session.lock().unwrap();
+        self.outbox.clear();
+        *current = None;
         self.nudge.notify_one();
+    }
+
+    fn ensure_current(&self, session: &CloudSession) -> Result<(), DrainError> {
+        let current = self.session.lock().unwrap();
+        if current.as_ref().is_some_and(|s| s.handle == session.handle) {
+            Ok(())
+        } else {
+            Err(DrainError::Changed)
+        }
     }
 
     fn snapshot(&self) -> Option<CloudSession> {
@@ -92,6 +125,7 @@ impl SyncState {
 
 #[derive(Debug)]
 pub(crate) enum DrainError {
+    Changed,
     /// The cloud rejected the account token — refresh it, don't retry blindly.
     Unauthorized,
     /// Anything else (daemon/cloud unreachable, non-auth HTTP failure).
@@ -101,6 +135,7 @@ pub(crate) enum DrainError {
 impl std::fmt::Display for DrainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            DrainError::Changed => write!(f, "session changed"),
             DrainError::Unauthorized => {
                 write!(f, "cloud rejected the account token")
             }
@@ -153,10 +188,12 @@ async fn fetch_outbox(
     client: &reqwest::Client,
     daemon_base: &str,
     daemon_token: &str,
+    handle: &str,
 ) -> Result<OutboxBatch, DrainError> {
     let daemon = daemon_base.trim_end_matches('/');
     let res = client
         .get(format!("{daemon}/v2/outbox?limit={OUTBOX_LIMIT}"))
+        .header("x-savi-outbox", handle)
         .bearer_auth(daemon_token)
         .send()
         .await
@@ -166,6 +203,14 @@ async fn fetch_outbox(
             "outbox drain failed: HTTP {}",
             res.status().as_u16()
         )));
+    }
+    // Older daemons ignore the capability and return a global outbox.
+    if !res
+        .headers()
+        .get("x-savi-outbox")
+        .is_some_and(|h| h == "scoped-v1")
+    {
+        return Err(DrainError::Other("unscoped outbox".into()));
     }
     // The plugin's re-exported reqwest ships without its `json` feature —
     // explicit bytes + serde_json instead of a second reqwest dependency.
@@ -193,19 +238,23 @@ pub(crate) async fn drain_cycle(
     client: &reqwest::Client,
     daemon_base: &str,
     daemon_token: &str,
-    cloud_base: &str,
-    cloud_token: &str,
+    state: &SyncState,
+    session: &CloudSession,
 ) -> Result<usize, DrainError> {
-    let batch = fetch_outbox(client, daemon_base, daemon_token).await?;
+    state.ensure_current(session)?;
+    let batch =
+        fetch_outbox(client, daemon_base, daemon_token, &session.handle)
+            .await?;
+    state.ensure_current(session)?;
     let moved = batch.moved();
     if moved == 0 {
         return Ok(0);
     }
 
-    let cloud = cloud_base.trim_end_matches('/');
+    let cloud = session.cloud_base.trim_end_matches('/');
     let push = client
         .post(format!("{cloud}/v2/events"))
-        .bearer_auth(cloud_token)
+        .bearer_auth(&session.access_token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
             serde_json::to_vec(&batch.body).expect("outbox JSON re-serializes"),
@@ -213,6 +262,7 @@ pub(crate) async fn drain_cycle(
         .send()
         .await
         .map_err(|e| DrainError::Other(format!("cloud push failed: {e}")))?;
+    state.ensure_current(session)?;
     if push.status() == reqwest::StatusCode::UNAUTHORIZED
         || push.status() == reqwest::StatusCode::FORBIDDEN
     {
@@ -233,6 +283,7 @@ pub(crate) async fn drain_cycle(
     });
     let ack = client
         .post(format!("{daemon}/v2/outbox/ack"))
+        .header("x-savi-outbox", &session.handle)
         .bearer_auth(daemon_token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(serde_json::to_vec(&ack_body).expect("ack JSON serializes"))
@@ -291,31 +342,7 @@ async fn tick(
     last_status: &mut String,
 ) -> bool {
     let Some(session) = state.snapshot() else {
-        // Signed out (or the webview hasn't restored a session yet). Still
-        // count what's waiting, so a pre-sign-in backlog is visible in the
-        // tray instead of discoverable only by API archaeology.
-        match fetch_outbox(client, daemon_base, daemon_token).await {
-            Ok(batch) => match batch.moved() {
-                0 => set_status(status, last_status, "signed out"),
-                n if n as u32 >= OUTBOX_LIMIT => set_status(
-                    status,
-                    last_status,
-                    &format!("{n}+ events waiting for sign-in"),
-                ),
-                n => set_status(
-                    status,
-                    last_status,
-                    &format!("{n} events waiting for sign-in"),
-                ),
-            },
-            Err(e) => {
-                eprintln!(
-                    "[savi] cloud sync: daemon unreachable while \
-                     counting outbox: {e}"
-                );
-                set_status(status, last_status, "daemon unreachable");
-            }
-        }
+        set_status(status, last_status, "signed out");
         return false;
     };
 
@@ -327,14 +354,8 @@ async fn tick(
 
     let mut total = 0usize;
     loop {
-        match drain_cycle(
-            client,
-            daemon_base,
-            daemon_token,
-            &session.cloud_base,
-            &session.access_token,
-        )
-        .await
+        match drain_cycle(client, daemon_base, daemon_token, state, &session)
+            .await
         {
             Ok(0) => {
                 if total > 0 {
@@ -344,6 +365,7 @@ async fn tick(
                 return false;
             }
             Ok(n) => total += n,
+            Err(DrainError::Changed) => return false,
             Err(DrainError::Unauthorized) => {
                 // The token died before its expiry said it would (revocation,
                 // clock skew). Same recovery as staleness: ask the webview.
@@ -489,7 +511,8 @@ mod drain_tests {
                     let outbox = outbox.clone();
                     async move {
                         seen.record("daemon:/v2/outbox", &headers, Value::Null);
-                        Json(outbox)
+                        assert!(headers.contains_key("x-savi-outbox"));
+                        ([("x-savi-outbox", "scoped-v1")], Json(outbox))
                     }
                 }),
             )
@@ -498,6 +521,7 @@ mod drain_tests {
                 post(move |headers: HeaderMap, Json(body): Json<Value>| {
                     let seen = seen.clone();
                     async move {
+                        assert!(headers.contains_key("x-savi-outbox"));
                         seen.record("daemon:/v2/outbox/ack", &headers, body);
                         (ack_status, Json(json!({})))
                     }
@@ -525,6 +549,79 @@ mod drain_tests {
         reqwest::Client::new()
     }
 
+    async fn drain_once(
+        client: &reqwest::Client,
+        daemon: &str,
+        lan: &str,
+        cloud: &str,
+        jwt: &str,
+    ) -> Result<usize, DrainError> {
+        let state = SyncState::default();
+        state.set(jwt.into(), None, cloud.into(), "alice");
+        let session = state.snapshot().unwrap();
+        drain_cycle(client, daemon, lan, &state, &session).await
+    }
+
+    #[tokio::test]
+    async fn refuses_legacy_global_outbox() {
+        let daemon = serve(Router::new().route(
+            "/v2/outbox",
+            get(|| async { Json(json!({"sessions": [{"id": "old"}]})) }),
+        ))
+        .await;
+        let seen = Arc::new(Seen::default());
+        let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
+        let result = drain_once(&client(), &daemon, "lan", &cloud, "jwt").await;
+        assert!(matches!(result, Err(DrainError::Other(_))));
+        assert!(seen.paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn switching_during_fetch_prevents_cloud_upload() {
+        let state = Arc::new(SyncState::default());
+        let switch = state.clone();
+        let daemon = serve(Router::new().route(
+            "/v2/outbox",
+            get(move || async move {
+                switch.clear();
+                let row = json!({"sessions": [{"id": "old"}]});
+                ([("x-savi-outbox", "scoped-v1")], Json(row))
+            }),
+        ))
+        .await;
+        let seen = Arc::new(Seen::default());
+        let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
+        state.set("jwt".into(), None, cloud, "alice");
+        let session = state.snapshot().unwrap();
+        let result =
+            drain_cycle(&client(), &daemon, "lan", &state, &session).await;
+        assert!(matches!(result, Err(DrainError::Changed)));
+        assert!(seen.paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn switching_during_upload_leaves_the_original_batch_pending() {
+        let state = Arc::new(SyncState::default());
+        let switch = state.clone();
+        let cloud = serve(Router::new().route(
+            "/v2/events",
+            post(move || async move {
+                switch.set("jwt-b".into(), None, "test".into(), "bob");
+                StatusCode::OK
+            }),
+        ))
+        .await;
+        let seen = Arc::new(Seen::default());
+        let row = json!({"sessions": [{"id": "old"}]});
+        let daemon = fake_daemon(seen.clone(), row, StatusCode::OK).await;
+        state.set("jwt-a".into(), None, cloud, "alice");
+        let session = state.snapshot().unwrap();
+        let result =
+            drain_cycle(&client(), &daemon, "lan", &state, &session).await;
+        assert!(matches!(result, Err(DrainError::Changed)));
+        assert_eq!(seen.paths(), vec!["daemon:/v2/outbox"]);
+    }
+
     #[tokio::test]
     async fn drains_pushes_then_acks_in_that_order() {
         let seen = Arc::new(Seen::default());
@@ -537,7 +634,7 @@ mod drain_tests {
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
         let moved =
-            drain_cycle(&client(), &daemon, "lan-tok", &cloud, "jwt-tok")
+            drain_once(&client(), &daemon, "lan-tok", &cloud, "jwt-tok")
                 .await
                 .unwrap();
 
@@ -582,7 +679,7 @@ mod drain_tests {
             fake_daemon(seen.clone(), batch.clone(), StatusCode::OK).await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let moved = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap();
 
@@ -602,13 +699,13 @@ mod drain_tests {
     }
 
     #[tokio::test]
-    async fn tolerates_an_outbox_with_no_sessions_key_from_an_older_daemon() {
+    async fn tolerates_a_scoped_batch_without_a_sessions_key() {
         let seen = Arc::new(Seen::default());
         let batch = json!({ "encounters": [{ "id": "e1" }], "actions": [] });
         let daemon = fake_daemon(seen.clone(), batch, StatusCode::OK).await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let moved = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap();
         assert_eq!(moved, 1);
@@ -625,7 +722,7 @@ mod drain_tests {
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let moved = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let moved = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap();
 
@@ -645,7 +742,7 @@ mod drain_tests {
         let cloud =
             fake_cloud(seen.clone(), StatusCode::INTERNAL_SERVER_ERROR).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let err = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap_err();
 
@@ -675,7 +772,7 @@ mod drain_tests {
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::UNAUTHORIZED).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let err = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap_err();
 
@@ -701,7 +798,7 @@ mod drain_tests {
         .await;
         let cloud = fake_cloud(seen.clone(), StatusCode::OK).await;
 
-        let err = drain_cycle(&client(), &daemon, "lan", &cloud, "jwt")
+        let err = drain_once(&client(), &daemon, "lan", &cloud, "jwt")
             .await
             .unwrap_err();
 
@@ -717,6 +814,7 @@ mod drain_tests {
     #[test]
     fn staleness_has_a_margin_and_no_expiry_means_trust_until_401() {
         let session = |at: Option<i64>| CloudSession {
+            handle: "h".into(),
             access_token: "t".into(),
             expires_at_epoch_s: at,
             cloud_base: "https://cloud.example".into(),

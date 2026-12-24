@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  clearShellSession,
+  pushSessionToShell,
   refreshStaleSession,
   staleTokenHandler,
   type SessionRefresher,
@@ -11,7 +13,12 @@ import type { Session } from "@savi/ui";
 // remains testable here is the webview's one job — answering the shell's
 // stale-token event with a refreshed session, or declining to.
 
+const ipc = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc }));
+vi.mock("@savi/ui", () => ({ api: { baseUrl: "https://cloud.invalid" } }));
+
 const session = {
+  user: { id: "a" },
   access_token: "fresh",
   expires_at: 1_755_000_000,
 } as unknown as Session;
@@ -95,4 +102,37 @@ describe("staleTokenHandler", () => {
       expect(refreshSession).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+it("does not restore an old refresh after shell sign-out", async () => {
+  const push = vi.fn(async () => {});
+  const pending = refreshStaleSession(client({ session }), push);
+  await clearShellSession();
+  expect(await pending).toBe(false);
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("keeps the latest token and subject together across IPC", async () => {
+  ipc.mockReset();
+  let release!: () => void;
+  ipc.mockImplementationOnce(
+    () => new Promise<boolean>((resolve) => (release = () => resolve(true))),
+  );
+  ipc.mockResolvedValue(true);
+  const old = pushSessionToShell(session);
+  await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+  const next = pushSessionToShell({
+    ...session,
+    access_token: "token-b",
+    user: { ...session.user, id: "b" },
+  });
+  release();
+  expect(await old).toBe(false);
+  expect(await next).toBe(true);
+  expect(ipc).toHaveBeenLastCalledWith("sync_set_session", {
+    userId: "b",
+    accessToken: "token-b",
+    cloudBase: "https://cloud.invalid",
+    expiresAt: session.expires_at,
+  });
 });

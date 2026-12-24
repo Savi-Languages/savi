@@ -68,7 +68,13 @@ function SignedIn({
   // job that must stay with the webview — it owns the Supabase session), and
   // stop the loop on sign-out.
   useEffect(() => {
-    void pushSessionToShell(session);
+    const controller = new AbortController();
+    void pushSessionToShell(session).then((restored) => {
+      if (!controller.signal.aborted) {
+        void provisionDaemonTrust(session, controller.signal, restored);
+      }
+    });
+    return () => controller.abort();
   }, [session]);
   useEffect(() => (supabase ? watchForStaleToken(supabase) : undefined), []);
   useEffect(() => () => void clearShellSession(), []);
@@ -79,9 +85,6 @@ function SignedIn({
   // (0.29.0). Runs itself once per Drive connection and is a no-op after
   // that — see fragmentMigration.ts for why it cannot be a shell script.
   useEffect(() => startFragmentMigration(), []);
-  useEffect(() => {
-    void provisionDaemonTrust(session);
-  }, [session]);
   // Scope the daemon's ambient capture to the language actually being studied.
   // The daemon holds no cloud credential, so it cannot read `targetLanguage`
   // itself — the webview pushes it, on boot and on every change. `loadAppLang`

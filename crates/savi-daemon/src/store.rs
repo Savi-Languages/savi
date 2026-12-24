@@ -269,11 +269,46 @@ impl EventStore {
             ); PRAGMA user_version = 10;",
             )?;
         }
+        if version < 11 {
+            // Older rows have no reliable owner. Leave them local.
+            let tx = conn.unchecked_transaction()?;
+            for table in [
+                "token_encounters",
+                "learning_actions",
+                "engagement_sessions",
+            ] {
+                if !column_exists(&tx, table, "outbox_owner")? {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE {table} ADD COLUMN outbox_owner TEXT;"
+                    ))?;
+                }
+                // A downgraded shell selects every 'pending' row without
+                // checking owners. Keep this queue invisible to that reader.
+                tx.execute_batch(&format!(
+                    "UPDATE {table} SET sync_status='queued' \
+                     WHERE sync_status='pending';"
+                ))?;
+                tx.execute_batch(&format!(
+                    "CREATE INDEX IF NOT EXISTS idx_{table}_owner \
+                     ON {table}(outbox_owner, sync_status, created_at_ms);"
+                ))?;
+            }
+            tx.execute_batch("PRAGMA user_version = 11;")?;
+            tx.commit()?;
+        }
         Ok(())
+    }
+
+    pub(crate) fn outbox<'a>(&'a self, owner: Option<&'a str>) -> Outbox<'a> {
+        Outbox {
+            conn: &self.conn,
+            owner,
+        }
     }
 
     pub fn target_heard(
         &self,
+        owner: Option<&str>,
         lang: &str,
         source: &str,
         surface: &str,
@@ -281,8 +316,9 @@ impl EventStore {
     ) -> rusqlite::Result<bool> {
         self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM token_encounters \
-             WHERE lang=?1 AND source=?2 AND surface=?3 AND occurred_at_ms=?4)",
-            params![lang, source, surface, at],
+             WHERE lang=?1 AND source=?2 AND surface=?3 \
+             AND occurred_at_ms=?4 AND outbox_owner IS ?5)",
+            params![lang, source, surface, at, owner],
             |r| r.get(0),
         )
     }
@@ -305,6 +341,7 @@ impl EventStore {
     /// twice.
     pub fn target_mine_save(
         &self,
+        owner: Option<&str>,
         account: &str,
         action: &LearningAction,
         payload: &str,
@@ -316,7 +353,7 @@ impl EventStore {
             params![action.id, account, payload, action.created_at_ms],
         )?;
         if added > 0 {
-            self.insert_action(action)?;
+            self.outbox(owner).insert_action(action)?;
         }
         tx.commit()?;
         Ok(added > 0)
@@ -410,7 +447,15 @@ impl EventStore {
         )?;
         Ok(())
     }
+}
 
+/// A NULL scope is for standalone local use. It never becomes a cloud batch.
+pub(crate) struct Outbox<'a> {
+    conn: &'a Connection,
+    owner: Option<&'a str>,
+}
+
+impl Outbox<'_> {
     // ── New model: token encounters (Level 1) + learning actions ─────────
 
     /// Idempotent on `id`: replaying a synced/pulled encounter is a no-op.
@@ -418,8 +463,10 @@ impl EventStore {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
                  (id, lang, surface, reading, pos, source, encounter_context, \
-                  gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                  gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, \
+                  outbox_owner, sync_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
+                     'queued')",
             params![
                 e.id,
                 e.lang,
@@ -431,7 +478,8 @@ impl EventStore {
                 e.gloss,
                 e.hover_dwell_ms,
                 e.occurred_at_ms,
-                e.created_at_ms
+                e.created_at_ms,
+                self.owner
             ],
         )?;
         Ok(())
@@ -442,8 +490,10 @@ impl EventStore {
         self.conn.execute(
             "INSERT OR IGNORE INTO learning_actions
                  (id, kind, lang, lemma, pos, source, interval_days, \
-                  occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                  occurred_at_ms, created_at_ms, \
+                  outbox_owner, sync_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+                     'queued')",
             params![
                 a.id,
                 a.kind.as_str(),
@@ -453,7 +503,8 @@ impl EventStore {
                 a.source,
                 a.interval_days,
                 a.occurred_at_ms,
-                a.created_at_ms
+                a.created_at_ms,
+                self.owner
             ],
         )?;
         Ok(())
@@ -472,8 +523,11 @@ impl EventStore {
             "INSERT OR IGNORE INTO engagement_sessions
                  (id, kind, lang, source, engaged_ms, started_at_ms, \
                   ended_at_ms, tz_offset_min,
-                  speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                  speaking_ms, spoken_token_count, gloss_mode, \
+                  created_at_ms, \
+                  outbox_owner, sync_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
+                     'queued')",
             params![
                 s.id,
                 s.kind.as_str(),
@@ -486,7 +540,8 @@ impl EventStore {
                 s.speaking_ms,
                 s.spoken_token_count,
                 s.gloss_mode.map(|m| m.as_str()),
-                s.created_at_ms
+                s.created_at_ms,
+                self.owner
             ],
         )?;
         Ok(())
@@ -504,11 +559,12 @@ impl EventStore {
              encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
              created_at_ms
              FROM token_encounters
-             WHERE sync_status = 'pending'
+             WHERE sync_status = 'queued' AND outbox_owner IS ?2
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
-        let rows = stmt.query_map([limit], row_to_encounter)?;
+        let rows =
+            stmt.query_map(params![limit, self.owner], row_to_encounter)?;
         rows.collect()
     }
 
@@ -521,11 +577,11 @@ impl EventStore {
             "SELECT id, kind, lang, lemma, pos, source, interval_days, \
              occurred_at_ms, created_at_ms
              FROM learning_actions
-             WHERE sync_status = 'pending'
+             WHERE sync_status = 'queued' AND outbox_owner IS ?2
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
-        let rows = stmt.query_map([limit], row_to_action)?;
+        let rows = stmt.query_map(params![limit, self.owner], row_to_action)?;
         rows.collect()
     }
 
@@ -538,10 +594,10 @@ impl EventStore {
         let mut stmt = self.conn.prepare(
             "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms \
              = \
-                 ?2 WHERE id = ?1",
+                 ?2 WHERE id = ?1 AND outbox_owner IS ?3",
         )?;
         for id in ids {
-            stmt.execute(params![id, now])?;
+            stmt.execute(params![id, now, self.owner])?;
         }
         Ok(())
     }
@@ -552,10 +608,10 @@ impl EventStore {
         let mut stmt = self.conn.prepare(
             "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms \
              = \
-                 ?2 WHERE id = ?1",
+                 ?2 WHERE id = ?1 AND outbox_owner IS ?3",
         )?;
         for id in ids {
-            stmt.execute(params![id, now])?;
+            stmt.execute(params![id, now, self.owner])?;
         }
         Ok(())
     }
@@ -570,11 +626,12 @@ impl EventStore {
              ended_at_ms, tz_offset_min,
                     speaking_ms, spoken_token_count, gloss_mode, created_at_ms
              FROM engagement_sessions
-             WHERE sync_status = 'pending'
+             WHERE sync_status = 'queued' AND outbox_owner IS ?2
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
-        let rows = stmt.query_map([limit], row_to_session)?;
+        let rows =
+            stmt.query_map(params![limit, self.owner], row_to_session)?;
         rows.collect()
     }
 
@@ -583,14 +640,16 @@ impl EventStore {
         let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
             "UPDATE engagement_sessions SET sync_status = 'synced', \
-                 synced_at_ms = ?2 WHERE id = ?1",
+                 synced_at_ms = ?2 WHERE id = ?1 AND outbox_owner IS ?3",
         )?;
         for id in ids {
-            stmt.execute(params![id, now])?;
+            stmt.execute(params![id, now, self.owner])?;
         }
         Ok(())
     }
+}
 
+impl EventStore {
     /// Engaged sessions in `[from_ms, to_ms)` by `started_at_ms`, optionally
     /// one language. Local-only: the cloud is the source of truth for stats,
     /// but the daemon runs the same projection for its offline surfaces.
@@ -1222,8 +1281,8 @@ mod tests {
     fn insert_encounter_is_idempotent_on_id() {
         let store = EventStore::open_in_memory().unwrap();
         let e = enc_at("ja", "黙秘", 1000);
-        store.insert_encounter(&e).unwrap();
-        store.insert_encounter(&e).unwrap(); // replay must be a no-op
+        store.outbox(None).insert_encounter(&e).unwrap();
+        store.outbox(None).insert_encounter(&e).unwrap();
         let encs =
             savi_core::vocab::EventLog::encounters(&store, "ja").unwrap();
         assert_eq!(encs.len(), 1);
@@ -1237,11 +1296,14 @@ mod tests {
         let store = EventStore::open_in_memory().unwrap();
         let mut aided = enc_at("es", "gato", 1000);
         aided.encounter_context = EncounterContext::Glossed;
-        store.insert_encounter(&aided).unwrap();
+        store.outbox(None).insert_encounter(&aided).unwrap();
         let mut looked_up = enc_at("es", "perro", 2000);
         looked_up.encounter_context = EncounterContext::HoverGlossed;
-        store.insert_encounter(&looked_up).unwrap();
-        store.insert_encounter(&enc_at("es", "casa", 3000)).unwrap();
+        store.outbox(None).insert_encounter(&looked_up).unwrap();
+        store
+            .outbox(None)
+            .insert_encounter(&enc_at("es", "casa", 3000))
+            .unwrap();
 
         let encs =
             savi_core::vocab::EventLog::encounters(&store, "es").unwrap();
@@ -1256,7 +1318,7 @@ mod tests {
             ]
         );
         // The outbox read (what syncs to the cloud) carries the context too.
-        let pending = store.pending_encounters(10).unwrap();
+        let pending = store.outbox(None).pending_encounters(10).unwrap();
         assert_eq!(
             pending
                 .iter()
@@ -1270,19 +1332,27 @@ mod tests {
     fn report_through_eventlog_partitions_and_excludes_known() {
         let store = EventStore::open_in_memory().unwrap();
         // New: one exposure.
-        store.insert_encounter(&enc_at("ja", "黙秘", 1000)).unwrap();
+        store
+            .outbox(None)
+            .insert_encounter(&enc_at("ja", "黙秘", 1000))
+            .unwrap();
         // WordBox: two exposures.
         store
+            .outbox(None)
             .insert_encounter(&enc_at("ja", "容疑者", 1000))
             .unwrap();
         store
+            .outbox(None)
             .insert_encounter(&enc_at("ja", "容疑者", 5000))
             .unwrap();
         // Known via marked-known action: must not appear.
         let mut k = LearningAction::marked_known("ja", "承認");
         k.occurred_at_ms = 1000;
-        store.insert_action(&k).unwrap();
-        store.insert_encounter(&enc_at("ja", "承認", 2000)).unwrap();
+        store.outbox(None).insert_action(&k).unwrap();
+        store
+            .outbox(None)
+            .insert_encounter(&enc_at("ja", "承認", 2000))
+            .unwrap();
 
         // Identity lemmatizer (surface == lemma) keeps the test analyzer-free.
         let report =
@@ -1310,7 +1380,7 @@ mod tests {
     fn actions_round_trip_through_eventlog_preserve_kind() {
         let store = EventStore::open_in_memory().unwrap();
         let seed = LearningAction::anki_seed("ja", "黙秘", 30, "Mining");
-        store.insert_action(&seed).unwrap();
+        store.outbox(None).insert_action(&seed).unwrap();
         let got = savi_core::vocab::EventLog::actions(&store, "ja").unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].kind, ActionKind::AnkiSeed);
@@ -1323,28 +1393,36 @@ mod tests {
     fn pending_drains_and_mark_synced_clears_the_outbox() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_encounter(&TokenEncounter::new("ja", "黙秘", None))
             .unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("ja", "容疑者", None))
             .unwrap();
 
-        let pe = store.pending_encounters(100).unwrap();
-        let pa = store.pending_actions(100).unwrap();
+        let pe = store.outbox(None).pending_encounters(100).unwrap();
+        let pa = store.outbox(None).pending_actions(100).unwrap();
         assert_eq!((pe.len(), pa.len()), (1, 1));
 
         store
+            .outbox(None)
             .mark_encounters_synced(
                 &pe.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
             )
             .unwrap();
         store
+            .outbox(None)
             .mark_actions_synced(
                 &pa.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
             )
             .unwrap();
-        assert!(store.pending_encounters(100).unwrap().is_empty());
-        assert!(store.pending_actions(100).unwrap().is_empty());
+        assert!(store
+            .outbox(None)
+            .pending_encounters(100)
+            .unwrap()
+            .is_empty());
+        assert!(store.outbox(None).pending_actions(100).unwrap().is_empty());
     }
 
     fn a_session(
@@ -1369,16 +1447,99 @@ mod tests {
     }
 
     #[test]
+    fn outbox_upgrades_partial_v10_without_assigning_legacy_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("upgrade.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            let session = a_session("local", ActivityKind::Listen, 500);
+            store.outbox(None).insert_session(&session).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "DROP INDEX idx_token_encounters_owner;
+                 DROP INDEX idx_learning_actions_owner;
+                 DROP INDEX idx_engagement_sessions_owner;
+                 ALTER TABLE token_encounters DROP COLUMN outbox_owner;
+                 ALTER TABLE engagement_sessions DROP COLUMN outbox_owner;
+                 UPDATE engagement_sessions SET sync_status='pending';
+                 PRAGMA user_version = 10;",
+                )
+                .unwrap();
+        }
+        let store = EventStore::open(&path).unwrap();
+        let a = store.outbox(Some("alice"));
+        assert!(a.pending_sessions(1).unwrap().is_empty());
+        a.insert_session(&a_session("a", ActivityKind::Listen, 500))
+            .unwrap();
+        a.insert_action(&LearningAction::flagged("es", "hola", None))
+            .unwrap();
+        a.insert_encounter(&enc_at("es", "hola", 500)).unwrap();
+        for table in [
+            "learning_actions",
+            "token_encounters",
+            "engagement_sessions",
+        ] {
+            let sql = format!(
+                "SELECT count(*) FROM {table} WHERE sync_status='pending'"
+            );
+            let legacy: i64 =
+                store.conn.query_row(&sql, [], |r| r.get(0)).unwrap();
+            assert_eq!(legacy, 0);
+        }
+        let local = store.outbox(None).pending_sessions(1).unwrap();
+        assert_eq!(local[0].id, "local");
+        assert_eq!(a.pending_sessions(1).unwrap()[0].id, "a");
+    }
+
+    #[test]
+    fn outbox_preserves_unowned_and_owned_rows_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.db");
+        let add = |store: &EventStore, owner, id| {
+            let outbox = store.outbox(owner);
+            let s = a_session(id, ActivityKind::Watch, 1_000);
+            outbox.insert_session(&s).unwrap();
+            outbox.insert_encounter(&enc_at("ja", id, 1_000)).unwrap();
+            let action = LearningAction::flagged("ja", id, None);
+            outbox.insert_action(&action).unwrap();
+        };
+        {
+            let store = EventStore::open(&path).unwrap();
+            add(&store, None, "offline");
+            add(&store, Some("a"), "alice");
+            add(&store, Some("b"), "bob");
+        }
+        let store = EventStore::open(&path).unwrap();
+        for (owner, id) in
+            [(None, "offline"), (Some("a"), "alice"), (Some("b"), "bob")]
+        {
+            let outbox = store.outbox(owner);
+            let sessions = outbox.pending_sessions(10).unwrap();
+            let words = outbox.pending_encounters(10).unwrap();
+            let actions = outbox.pending_actions(10).unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(words.len(), 1);
+            assert_eq!(actions.len(), 1);
+            assert_eq!(sessions[0].id, id);
+            assert_eq!(words[0].surface, id);
+            assert_eq!(actions[0].lemma, id);
+        }
+    }
+
+    #[test]
     fn sessions_drain_and_mark_synced_clears_the_outbox() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
             .unwrap();
         store
+            .outbox(None)
             .insert_session(&a_session("s2", ActivityKind::Listen, 2_000))
             .unwrap();
 
-        let pending = store.pending_sessions(100).unwrap();
+        let pending = store.outbox(None).pending_sessions(100).unwrap();
         assert_eq!(pending.len(), 2);
         // Every field must survive the round-trip, including the capture-time
         // offset — it can never be reconstructed later.
@@ -1391,11 +1552,12 @@ mod tests {
         assert_eq!(pending[0].engaged_ms, 60_000);
 
         store
+            .outbox(None)
             .mark_sessions_synced(
                 &pending.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
             )
             .unwrap();
-        assert!(store.pending_sessions(100).unwrap().is_empty());
+        assert!(store.outbox(None).pending_sessions(100).unwrap().is_empty());
     }
 
     #[test]
@@ -1404,20 +1566,21 @@ mod tests {
         // double-inserted would inflate every downstream stat.
         let store = EventStore::open_in_memory().unwrap();
         let s = a_session("dup", ActivityKind::Relisten, 1_000);
-        store.insert_session(&s).unwrap();
-        store.insert_session(&s).unwrap();
-        assert_eq!(store.pending_sessions(100).unwrap().len(), 1);
+        store.outbox(None).insert_session(&s).unwrap();
+        store.outbox(None).insert_session(&s).unwrap();
+        assert_eq!(store.outbox(None).pending_sessions(100).unwrap().len(), 1);
     }
 
     #[test]
     fn sessions_between_is_half_open_and_lang_scoped() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
             .unwrap();
         let mut ja = a_session("s2", ActivityKind::Watch, 2_000);
         ja.lang = "ja".into();
-        store.insert_session(&ja).unwrap();
+        store.outbox(None).insert_session(&ja).unwrap();
 
         assert_eq!(store.sessions_between(None, 0, 10_000).unwrap().len(), 2);
         assert_eq!(
@@ -1440,6 +1603,7 @@ mod tests {
         {
             let store = EventStore::open(&path).unwrap();
             store
+                .outbox(None)
                 .insert_encounter(&TokenEncounter::new("es", "gato", None))
                 .unwrap();
             // Rewind to v5 so the next open replays 6 and 7.
@@ -1458,17 +1622,21 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         assert_eq!(
-            upgraded.pending_encounters(100).unwrap().len(),
+            upgraded.outbox(None).pending_encounters(100).unwrap().len(),
             1,
             "history survived"
         );
 
         upgraded
+            .outbox(None)
             .insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000))
             .unwrap();
-        assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        assert_eq!(
+            upgraded.outbox(None).pending_sessions(100).unwrap().len(),
+            1
+        );
         assert!(
             column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap()
         );
@@ -1493,7 +1661,7 @@ mod tests {
             let mut e = TokenEncounter::new("es", "nube", None);
             e.encounter_context =
                 savi_core::encounter::EncounterContext::HoverGlossed;
-            store.insert_encounter(&e).unwrap();
+            store.outbox(None).insert_encounter(&e).unwrap();
             store
                 .conn
                 .execute_batch(
@@ -1508,7 +1676,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         let encounters =
             savi_core::vocab::EventLog::encounters(&upgraded, "es").unwrap();
         assert_eq!(encounters.len(), 1, "history survived");
@@ -1530,6 +1698,7 @@ mod tests {
         {
             let store = EventStore::open(&path).unwrap();
             store
+                .outbox(None)
                 .insert_encounter(&TokenEncounter::new("es", "gato", None))
                 .unwrap();
             // Reconstruct exactly what SV-20's build left behind.
@@ -1546,17 +1715,24 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         // The table is there despite step 6 having been "already applied"…
         upgraded
+            .outbox(None)
             .insert_session(&a_session("s1", ActivityKind::Watch, 1_000))
             .unwrap();
-        assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        assert_eq!(
+            upgraded.outbox(None).pending_sessions(100).unwrap().len(),
+            1
+        );
         // …and re-adding the existing gloss column didn't error.
         assert!(
             column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap()
         );
-        assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1);
+        assert_eq!(
+            upgraded.outbox(None).pending_encounters(100).unwrap().len(),
+            1
+        );
     }
 
     #[test]
@@ -1566,9 +1742,9 @@ mod tests {
         s.speaking_ms = Some(45_000);
         s.spoken_token_count = Some(120);
         s.gloss_mode = Some(savi_core::engagement::GlossMode::Glossed);
-        store.insert_session(&s).unwrap();
+        store.outbox(None).insert_session(&s).unwrap();
 
-        let drained = store.pending_sessions(100).unwrap();
+        let drained = store.outbox(None).pending_sessions(100).unwrap();
         assert_eq!(drained[0].speaking_ms, Some(45_000));
         assert_eq!(drained[0].spoken_token_count, Some(120));
         assert_eq!(
@@ -1578,6 +1754,7 @@ mod tests {
 
         // A stats-less session stays NULL, not zero — absence must survive too.
         store
+            .outbox(None)
             .insert_session(&a_session("s2", ActivityKind::Flashcard, 2_000))
             .unwrap();
         let all = store.sessions_between(None, 0, 10_000).unwrap();
@@ -1602,6 +1779,7 @@ mod tests {
         {
             let store = EventStore::open(&path).unwrap();
             store
+                .outbox(None)
                 .insert_session(&a_session("old", ActivityKind::Watch, 1_000))
                 .unwrap();
             store
@@ -1621,8 +1799,8 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
-        let rows = upgraded.pending_sessions(100).unwrap();
+        assert_eq!(version, 11);
+        let rows = upgraded.outbox(None).pending_sessions(100).unwrap();
         assert_eq!(rows.len(), 1, "history survived");
         assert_eq!(
             rows[0].speaking_ms, None,
@@ -1633,8 +1811,8 @@ mod tests {
         s.speaking_ms = Some(30_000);
         s.spoken_token_count = Some(80);
         s.gloss_mode = Some(savi_core::engagement::GlossMode::Bare);
-        upgraded.insert_session(&s).unwrap();
-        let back = upgraded.pending_sessions(100).unwrap();
+        upgraded.outbox(None).insert_session(&s).unwrap();
+        let back = upgraded.outbox(None).pending_sessions(100).unwrap();
         assert_eq!(
             back.iter().find(|x| x.id == "new").unwrap().speaking_ms,
             Some(30_000)
