@@ -83,8 +83,14 @@ test(
     expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
     await page
-      .getByRole("checkbox", { name: "Sentence mode", exact: true })
+      .getByRole("button", { name: "Replay options", exact: true })
+      .click();
+    await page
+      .getByRole("switch", { name: "Pause after each sentence", exact: true })
       .check();
+    await page
+      .getByRole("button", { name: "Close Replay options", exact: true })
+      .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(
@@ -155,12 +161,31 @@ test(
         page.getByRole("group", { name: "Sentence study" }),
       ).toBeVisible();
     }
-    await page
-      .getByRole("button", { name: "Finish listening", exact: true })
-      .click();
+    // A recording can continue after the last cue, e.g. during credits.
+    // Require the correct action for the supplied file in both cases.
+    const audio = page.locator("audio");
+    const durationMs = await audio.evaluate((a: HTMLAudioElement) =>
+      Math.round(a.duration * 1000),
+    );
+    const lastEndMs = transcript.sentences.at(-1).endMs;
+    const hasTail = durationMs > lastEndMs;
+    const name = hasTail ? "Continue audio" : "Finish listening";
+    await page.getByRole("button", { name, exact: true }).click();
     await expect(
       page.getByRole("group", { name: "Sentence study" }),
     ).toHaveCount(0);
+    if (hasTail) {
+      await expect
+        .poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime))
+        .toBeGreaterThan(lastEndMs / 1000);
+      if (durationMs - lastEndMs > 3000) {
+        await page.getByRole("button", { name: "Pause", exact: true }).click();
+      } else {
+        await expect
+          .poll(() => audio.evaluate((a: HTMLAudioElement) => a.ended))
+          .toBe(true);
+      }
+    }
     expect(
       await page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
     ).toBe(true);

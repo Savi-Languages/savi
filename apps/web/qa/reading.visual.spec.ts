@@ -1,5 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { openReadingImport } from "./openReadingImport";
+import { rainLookup } from "./readingLookups";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -165,9 +166,7 @@ test(
       page.getByRole("textbox", { name: "Search reading library" }),
     ).toHaveValue("");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await page
       .getByRole("button", { name: "Learn this word", exact: true })
       .click();

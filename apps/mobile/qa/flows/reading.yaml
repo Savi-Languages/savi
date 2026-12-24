@@ -9,10 +9,16 @@ appId: com.savilanguages.mobile.qa
 - extendedWaitUntil:
     visible: "(?s).*雨上がりの散歩.*"
     timeout: 15000
+- scrollUntilVisible:
+    element: "(?s).*雨上がりの散歩.*"
+    direction: DOWN
+    centerElement: true
 - tapOn: "(?s).*雨上がりの散歩.*"
-- assertVisible: "Play"
-- tapOn: "Sentence mode"
-- tapOn: "Play"
+- assertVisible: "^Play$"
+- tapOn: "Replay options"
+- tapOn: "Pause after each sentence"
+- tapOn: "Close Replay options"
+- tapOn: "^Play$"
 - extendedWaitUntil:
     visible: "Continue to next sentence"
     timeout: 10000

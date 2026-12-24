@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { rainLookup } from "./readingLookups";
 
 test("empty dictionary results explain the missing entry", async ({ page }) => {
   await page.goto("/qa/reading.html?emptyDictionary=1");
@@ -20,9 +21,7 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
 }) => {
   await page.goto("/qa/reading.html?failDictionary=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await expect(page.getByText(/Dictionary unavailable/)).toBeVisible();
   await page
     .getByRole("button", { name: "Retry dictionary", exact: true })
@@ -39,9 +38,12 @@ test(
       .getByRole("button", { name: "木の葉: look up", exact: true })
       .first()
       .click();
-    await expect(page.getByRole("alert")).toContainText(
-      "limited sample dictionary",
-    );
+    // Sentence translation can independently report an error here.
+    const unavailable = page
+      .getByRole("dialog")
+      .getByRole("alert")
+      .filter({ hasText: "Dictionary unavailable" });
+    await expect(unavailable).toContainText("limited sample dictionary");
     await expect(page.getByRole("dialog")).not.toContainText(
       "No dictionary entry found",
     );

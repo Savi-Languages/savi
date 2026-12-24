@@ -102,6 +102,18 @@ describe("auth token", () => {
     client.setToken("");
     expect(client.token).toBe(null);
   });
+
+  it(
+    "keeps an account identity separate " + "from the bearer capability",
+    async () => {
+      const { client, calls } = makeClient();
+      client.setToken("lan-token");
+      client.setAccountToken("account-jwt");
+      await client.getJson("/v2/episodes");
+      expect(headerOf(calls[0], "authorization")).toBe("Bearer lan-token");
+      expect(headerOf(calls[0], "x-savi-account")).toBe("account-jwt");
+    },
+  );
 });
 
 describe("getJson / postJson", () => {
@@ -571,3 +583,24 @@ describe("describeError on an explained 5xx", () => {
     });
   });
 });
+
+it(
+  "never downgrades a receipt-required " + "upload after server rollback",
+  async () => {
+    const { client, calls } = makeClient(() => ({ status: 404 }));
+    await expect(
+      client.postHeardText({
+        lang: "ja",
+        text: "猫",
+        eventId: "native-original",
+        occurredAtMs: Date.now(),
+        requireReceipt: true,
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("http://default.local/v2/events/heard-once");
+    expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty(
+      "requireReceipt",
+    );
+  },
+);

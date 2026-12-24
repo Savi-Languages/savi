@@ -1,3 +1,5 @@
+> Historical report. Current release status: [October 11 final readiness](egress-final-readiness-2026-10-11.md).
+
 # Episode analysis egress fix
 
 ## Scope note (October 11)

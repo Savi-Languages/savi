@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { openReadingImport } from "./openReadingImport";
+import { rainLookup } from "./readingLookups";
 
 test(
   "book flows across the old page boundary and resumes the visible " +
@@ -33,11 +34,16 @@ test(
     await expect(
       tools.getByRole("button", { name: "Play passage 1", exact: true }),
     ).toBeVisible();
-    await expect(
-      tools.getByRole("button", { name: "Study passage 1", exact: true }),
-    ).toBeVisible();
-    await expect(tools.locator("button")).toHaveCount(2);
-    await page.getByLabel("Sentence mode", { exact: true }).check();
+    await expect(tools.locator("button")).toHaveCount(1);
+    await page
+      .getByRole("button", { name: "Replay options", exact: true })
+      .click();
+    await page
+      .getByRole("switch", { name: "Pause after each sentence", exact: true })
+      .check();
+    await page
+      .getByRole("button", { name: "Close Replay options", exact: true })
+      .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const study = page.getByRole("group", { name: "Sentence study" });
     await expect(study).toBeVisible({ timeout: 7000 });
@@ -51,7 +57,7 @@ test(
     ).toBeVisible();
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .getByRole("button", rainLookup)
       .click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
@@ -86,7 +92,7 @@ test(
     await page.getByRole("button", { name: "Read", exact: true }).click();
     const tools = page.locator('[data-sentence="0"] .reading-line-tools');
     await expect(
-      tools.getByRole("button", { name: "Open passage 1", exact: true }),
+      tools.getByRole("button", { name: "Study passage 1", exact: true }),
     ).toBeVisible();
     await expect(tools.locator("button")).toHaveCount(1);
     await page.getByRole("button", { name: "Book contents" }).click();
@@ -107,9 +113,7 @@ test("kanji is visible directly while examples and AI stay expandable", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await expect(
     page.getByRole("region", { name: "Kanji and mnemonics" }),
   ).toContainText("雨 · あめ / ウ · rain");

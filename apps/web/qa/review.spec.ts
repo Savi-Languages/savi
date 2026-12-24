@@ -5,16 +5,17 @@ import {
   type TestInfo,
   type Locator,
 } from "@playwright/test";
-import { servePlayerAudio } from "./playerAudio";
+import { servePlayerAudio, usesPlayerAudio } from "./playerAudio";
 
 test.beforeEach(async ({ page }) => {
   // Fail closed: fixtures cannot contact a real account/provider if an API path
   // accidentally escapes the in-memory client.
-  await page.route("**/*", (route) =>
-    new URL(route.request().url()).hostname === "127.0.0.1"
-      ? route.continue()
-      : route.abort(),
-  );
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (usesPlayerAudio(url)) return servePlayerAudio(route);
+    return route.continue();
+  });
 });
 
 async function activate(control: Locator, info: TestInfo) {
@@ -465,13 +466,17 @@ test("the player draws its controls as icons, not glyphs", async ({
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
     expect((await control.textContent())?.trim(), name).toBe("");
   }
+  for (const control of [
+    page.getByRole("button", { name: "Previous episode: S01E01 Episode 1" }),
+    page.getByRole("button", { name: "Next episode: S01E03 Episode 3" }),
+  ]) {
+    await expect(control.locator("svg[aria-hidden]")).toHaveCount(1);
+  }
   await page.screenshot({
     path: info.outputPath("player.png"),
     fullPage: true,
   });
-  await page
-    .getByRole("button", { name: "Player settings", exact: true })
-    .click();
+  await activate(page.getByRole("button", { name: "Player settings" }), info);
   const drawer = page.getByRole("dialog", { name: "Player settings" });
   await expect(drawer).toBeVisible();
   for (const name of ["Study report", "Choose capture"]) {
@@ -555,3 +560,454 @@ test("a debrief that could not be written says so, with a retry", async ({
   await checkLayout(page, info, "debrief-failed");
   expect(errors).toEqual([]);
 });
+
+test(
+  "an open reading document exclusively " + "owns the bottom playback chrome",
+  async ({ page }) => {
+    await page.goto("/qa/?surface=reader-player-ownership");
+    await expect(page.getByTestId("reading-audio-owner")).toBeVisible();
+    await expect(page.getByLabel("Open the player")).toHaveCount(0);
+    // The retained episode audio stays mounted so its identity and checkpoint
+    // survive; only its competing compact controls are hidden.
+    await expect(page.locator("audio")).toHaveCount(1);
+  },
+);
+
+test("the player moves left and right through neighboring episodes", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=player");
+  await expect(
+    page.getByRole("heading", { name: "S01E02 Episode 2" }),
+  ).toBeVisible();
+  await expect(page.getByText("Episode 2 of 3", { exact: true })).toBeVisible();
+
+  await page
+    .getByRole("button", { name: "Next episode: S01E03 Episode 3" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "S01E03 Episode 3" }),
+  ).toBeVisible();
+  await expect(page.getByText("Episode 3 of 3", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "No next episode" }),
+  ).toBeDisabled();
+
+  await page
+    .getByRole("button", { name: "Previous episode: S01E02 Episode 2" })
+    .click();
+  await page
+    .getByRole("button", { name: "Previous episode: S01E01 Episode 1" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "S01E01 Episode 1" }),
+  ).toBeVisible();
+  await expect(page.getByText("Episode 1 of 3", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "No previous episode" }),
+  ).toBeDisabled();
+  await checkLayout(page, info, "player-episode-navigation");
+});
+
+test(
+  "the definition play button stops " + "at the end of only that subtitle",
+  async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/qa/?surface=player");
+    const audio = page.locator("audio");
+    await expect(audio).toHaveCount(1);
+    await activate(
+      page.getByRole("button", { name: "著しく", exact: true }),
+      info,
+    );
+    const dialog = page.getByRole("dialog", { name: "著しく", exact: true });
+    const playSubtitle = dialog.getByRole("button", {
+      name: "Play sentence",
+      exact: true,
+    });
+    await expect(playSubtitle).toBeVisible();
+    // Dictionary data can replace the sheet contents while its offline result
+    // is refreshed. Wait for that swap, then use the project's real mouse/touch
+    // activation so media playback receives a trusted user gesture.
+    await expect(dialog.getByText("著しい", { exact: true })).toBeVisible();
+    const reading = dialog.locator(".reading-dict-reading");
+    await expect(reading).toBeVisible();
+    await expect(reading).toHaveText("いちじるしい");
+    await expect(dialog.getByText("Looking up word…")).toHaveCount(0);
+    await activate(playSubtitle, info);
+
+    await expect
+      .poll(() =>
+        audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+      )
+      .toBeGreaterThan(0.1);
+    await expect
+      .poll(() => audio.evaluate((node) => (node as HTMLAudioElement).paused), {
+        timeout: 4000,
+      })
+      .toBe(true);
+    const stoppedAt = await audio.evaluate(
+      (node) => (node as HTMLAudioElement).currentTime,
+    );
+    expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
+    expect(stoppedAt).toBeLessThanOrEqual(1.3);
+
+    // The one-shot boundary must be cleared. Regular playback should continue
+    // into the rest of the episode after the learner closes the definition.
+    await dialog.getByRole("button", { name: "Close 著しく" }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect
+      .poll(() =>
+        audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+      )
+      .toBeGreaterThan(1.4);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    expect(errors).toEqual([]);
+  },
+);
+
+test(
+  "opening the dictionary lets the current subtitle finish, " + "then pauses",
+  async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/qa/?surface=player");
+    const audio = page.locator("audio");
+    await expect(audio).toHaveCount(1);
+    await activate(
+      page.getByRole("button", { name: "Play", exact: true }),
+      info,
+    );
+    await expect
+      .poll(() =>
+        audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+      )
+      .toBeGreaterThan(0.1);
+
+    await activate(
+      page.getByRole("button", { name: "著しく", exact: true }),
+      info,
+    );
+    const dialog = page.getByRole("dialog", { name: "著しく", exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("著しい", { exact: true })).toBeVisible();
+    await expect
+      .poll(() => audio.evaluate((node) => (node as HTMLAudioElement).paused), {
+        timeout: 4000,
+      })
+      .toBe(true);
+    const stoppedAt = await audio.evaluate(
+      (node) => (node as HTMLAudioElement).currentTime,
+    );
+    expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
+    expect(stoppedAt).toBeLessThanOrEqual(1.3);
+
+    // Dismissing the sheet removes its temporary guard. The learner explicitly
+    // chose to return to the episode, so ordinary Play can continue onward.
+    await dialog.getByRole("button", { name: "Close 著しく" }).click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect
+      .poll(() =>
+        audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+      )
+      .toBeGreaterThan(1.4);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    expect(errors).toEqual([]);
+  },
+);
+
+test(
+  "the player translates full subtitle thoughts inline and in word " +
+    "details",
+  async ({ page }, info) => {
+    await page.goto("/qa/?surface=player");
+    const word = page.getByRole("button", { name: /^秩序/ });
+    await expect(word).toBeVisible();
+
+    // Word details translate the whole displayed thought even while persistent
+    // inline translations are still off.
+    await activate(word, info);
+    const definition = page.getByRole("dialog", { name: "秩序", exact: true });
+    // Words in the sentence are separate controls. Verify the whole quote.
+    const quote = definition.locator(".reading-quote");
+    await expect(quote).toBeVisible();
+    await expect(quote).toHaveText("弁護士の信用と秩序を著しく低下させたんだぞ。");
+    const translation = definition.getByRole("region", {
+      name: "Sentence translation",
+    });
+    await expect(
+      translation.getByText(
+        "You significantly undermined the trust and order of the legal " +
+          "profession.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await definition.getByRole("button", { name: "Close 秩序" }).click();
+
+    await activate(page.getByRole("button", { name: "Player settings" }), info);
+    const toggle = page.getByRole("switch", { name: "Show translations" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
+    await page.getByRole("button", { name: "Close player settings" }).click();
+    await expect(
+      page.getByText(
+        "You significantly undermined the trust and order of the legal " +
+          "profession.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath("player-translations.png"),
+      fullPage: true,
+    });
+    expect(
+      await page
+        .locator("main")
+        .evaluate((main) => main.scrollWidth <= main.clientWidth + 1),
+    ).toBe(true);
+    await page.reload();
+    await activate(page.getByRole("button", { name: "Player settings" }), info);
+    await expect(
+      page.getByRole("switch", { name: "Show translations" }),
+    ).toBeChecked();
+  },
+);
+
+function savedPosition(page: Page, id: string, user = "qa-account") {
+  return page.evaluate(
+    (key) => {
+      const raw = localStorage.getItem(key);
+      return raw === null ? null : JSON.parse(raw).positionMs;
+    },
+    `savi.pos.u:${user}:ingest:${id}`,
+  );
+}
+
+test(
+  "the first resumable seconds are checkpointed before the five-second " +
+    "throttle",
+  async ({ page }) => {
+    await page.goto("/qa/?surface=player");
+    expect(await savedPosition(page, "sample-ep2")).toBeNull();
+
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    const audio = page.locator("audio");
+    await expect
+      .poll(
+        () => audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+        { timeout: 6000 },
+      )
+      .toBeGreaterThan(3.1);
+    await expect
+      .poll(() => savedPosition(page, "sample-ep2"), { timeout: 1500 })
+      .toBeGreaterThanOrEqual(3000);
+    expect(await savedPosition(page, "sample-ep2")).toBeLessThan(5000);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+  },
+);
+
+test(
+  "current audio survives a fresh app " + "load and stays on the home surface",
+  async ({ page }) => {
+    await page.goto("/qa/?surface=current-audio&seed=1");
+    await expect(page.getByLabel("Open the player")).toContainText(
+      "The episode that stays",
+    );
+    expect(await savedPosition(page, "sample-current")).toBe(12500);
+    expect(
+      await savedPosition(page, "sample-current", "startup-token-race"),
+    ).toBeNull();
+
+    // A second navigation creates a fresh JS process while preserving the
+    // browser/app local storage, matching tomorrow's app relaunch.
+    await page.goto("/qa/?surface=current-audio");
+    expect(await savedPosition(page, "sample-current")).toBe(12500);
+    const current = page.getByLabel("Open the player");
+    await expect(current).toContainText("The episode that stays");
+    await expect(current).toContainText("0:13 / 0:30");
+    await expect(
+      page.getByRole("button", { name: "Play", exact: true }),
+    ).toBeVisible();
+
+    // Prove that the media clock resumes from the stored checkpoint.
+    const resumed = page.locator("audio");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect
+      .poll(
+        () => resumed.evaluate((a) => (a as HTMLAudioElement).currentTime),
+        { timeout: 5000 },
+      )
+      .toBeGreaterThan(12.6);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+
+    // Start the independent engagement and tracking checks from zero.
+    await page.goto("/qa/?surface=current-audio&seed=tracking");
+    await expect(current).toContainText("The episode that stays");
+    await expect(current).toContainText("0:00 / 0:30");
+
+    const dock = page.getByTestId("now-playing-dock");
+    await expect(dock).toBeVisible();
+    const layout = await page.locator("main").evaluate(
+      (main, dockElement) => {
+        const mainBox = main.getBoundingClientRect();
+        const dockBox = (dockElement as HTMLElement).getBoundingClientRect();
+        return {
+          dockPosition: getComputedStyle(dockElement as HTMLElement).position,
+          mainBottom: mainBox.bottom,
+          dockTop: dockBox.top,
+        };
+      },
+      await dock.elementHandle(),
+    );
+    expect(layout.dockPosition).not.toBe("fixed");
+    expect(layout.mainBottom).toBeLessThanOrEqual(layout.dockTop + 1);
+
+    const audio = page.locator("audio");
+    await audio.evaluate((node) =>
+      node.setAttribute("data-qa-instance", "persistent"),
+    );
+    await page.getByRole("button", { name: "Stats", exact: true }).click();
+    await expect(dock).toBeVisible();
+    await expect(audio).toHaveCount(1);
+    await expect(audio).toHaveAttribute("data-qa-instance", "persistent");
+
+    // Navigation minimizes this same PlayerView instead of unmounting it. Its
+    // playback tracker and engagement clock must therefore keep owning the
+    // audio, not merely leave an untracked native/browser element making noise.
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              (
+                window as Window & {
+                  __saviQaActivity?: { heard: unknown[] };
+                }
+              ).__saviQaActivity?.heard.length ?? 0,
+          ),
+        { timeout: 5000 },
+      )
+      .toBeGreaterThan(0);
+    // Wait for actual playback, including on a slow or buffering device.
+    // A connected device should flush without another online event.
+    await expect
+      .poll(
+        () => audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+        { timeout: 15000 },
+      )
+      .toBeGreaterThan(6);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              (
+                window as Window & {
+                  __saviQaActivity?: {
+                    sessions: Array<{
+                      kind?: string;
+                      source?: string;
+                      engagedMs?: number;
+                    }>;
+                  };
+                }
+              ).__saviQaActivity?.sessions.length ?? 0,
+          ),
+        { timeout: 3000 },
+      )
+      .toBeGreaterThan(0);
+    const activity = await page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __saviQaActivity?: {
+              sessions: Array<{
+                kind?: string;
+                source?: string;
+                engagedMs?: number;
+              }>;
+            };
+          }
+        ).__saviQaActivity?.sessions ?? [],
+    );
+    expect(activity).toContainEqual(
+      expect.objectContaining({
+        kind: "relisten",
+        source: "relisten:sample-current",
+        engagedMs: expect.any(Number),
+      }),
+    );
+    const relisten = activity.find(
+      (session) => session.source === "relisten:sample-current",
+    );
+    expect(relisten?.engagedMs).toBeGreaterThanOrEqual(5000);
+
+    // With no second library item, completion loops the same recording rather
+    // than leaving the player stopped at its end.
+    await audio.evaluate((node) =>
+      (node as HTMLAudioElement).dispatchEvent(new Event("ended")),
+    );
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
+      )
+      .toBeLessThan(2);
+
+    await page.getByRole("button", { name: "Close the player" }).click();
+    await page.goto("/qa/?surface=current-audio");
+    await expect(page.getByLabel("Open the player")).toHaveCount(0);
+  },
+);
+
+test(
+  "a show finale keeps playing into " + "the next show and wraps the library",
+  async ({ page }) => {
+    await page.goto("/qa/?surface=continuous-audio&seed=1");
+    const dock = page.getByLabel("Open the player");
+    await expect(dock).toContainText("S01E02 Finale");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    async function finishCurrentEpisode() {
+      const audio = page.locator("audio");
+      await expect(audio).toHaveCount(1);
+      await expect
+        .poll(() =>
+          audio.evaluate((node) => (node as HTMLAudioElement).duration),
+        )
+        .toBeGreaterThan(1);
+      await audio.evaluate((node) => {
+        const player = node as HTMLAudioElement;
+        player.currentTime = player.duration;
+        // Chromium's mobile emulation can asynchronously undo a near-end seek
+        // while media is playing. Dispatch the browser's real completion event
+        // after moving the clock to the end; WebKit also covers natural EOF.
+        player.dispatchEvent(new Event("ended"));
+      });
+    }
+
+    await finishCurrentEpisode();
+    await expect(dock).toContainText("S01E01 Next show", { timeout: 5000 });
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+
+    await finishCurrentEpisode();
+    await expect(dock).toContainText("S01E01 First", { timeout: 5000 });
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+  },
+);

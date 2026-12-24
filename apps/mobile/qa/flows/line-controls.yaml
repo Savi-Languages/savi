@@ -6,6 +6,9 @@ appId: com.savilanguages.mobile.qa
     visible: "native"
     timeout: 30000
 - tapOn: "native"
+- scrollUntilVisible:
+    element: "Test native line controls"
+    direction: DOWN
 - tapOn: "Test native line controls"
 - extendedWaitUntil:
     visible: "PASS: native line controls and seeking"

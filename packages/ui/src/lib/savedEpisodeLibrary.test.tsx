@@ -9,7 +9,7 @@ vi.mock("./audioSyncSettings", () => ({
   useAudioSync: () => ({ enabled: false }),
 }));
 vi.mock("./appLang", () => ({ useAppLang: () => "ja" }));
-import { useShowLibrary } from "./showLibrary";
+import { ShowLibraryProvider, useShowLibrary } from "./showLibrary";
 import { configureEpisodeDownloads } from "./episodeDownloads";
 import { bumpLibrary } from "./libraryRevision";
 import type { DriveEpisode } from "./driveLibrary";
@@ -77,3 +77,20 @@ it(
     expect(screen.queryByText("Downloaded recording")).toBeNull();
   },
 );
+it("shares one library refresh across every page-level consumer", async () => {
+  const list = vi.fn().mockResolvedValue([ep]);
+  configureEpisodeDownloads({
+    list,
+    has: async () => true,
+    download: async () => {},
+    remove: async () => {},
+  });
+  render(
+    <ShowLibraryProvider>
+      <Library />
+      <Library />
+    </ShowLibraryProvider>,
+  );
+  expect(await screen.findAllByText("Downloaded recording")).toHaveLength(2);
+  expect(list).toHaveBeenCalledTimes(1);
+});
