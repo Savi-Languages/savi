@@ -97,7 +97,10 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
             },
         "origin": "device-capture",
              "lang": "ja",
-         "sentences": [{ "text": "猫が歩く。", "startMs": 0, "endMs": 1500 }]
+         "sentences": [
+            { "text": "猫が歩く。", "startMs": 0, "endMs": 1500 },
+            { "text": format!("a\u{0}b{}", "文字".repeat(300)) }
+         ]
     }))
     .unwrap();
     let id = document.id.clone();
@@ -131,10 +134,15 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
         .await
         .unwrap()
         .is_none());
-    let reopened = store.reading_get(&user, &id).await.unwrap().unwrap();
+    let second_device = PgStore::connect_for_tests(&url).await.unwrap();
+    let reopened = second_device
+        .reading_get(&user, &id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(reopened.document, saved.document);
     assert_eq!(reopened.progress.audio_ms, 800);
-    let list = store.reading_list(&user).await.unwrap();
+    let list = second_device.reading_list(&user).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].source, saved.document.source);
     assert_eq!(list[0].origin.as_deref(), Some("device-capture"));
@@ -143,4 +151,45 @@ async fn reading_migration_and_account_scoped_progress_roundtrip() {
     assert_eq!(list[0].version, 2);
     assert_eq!(list[0].progress.audio_ms, 800);
     assert_eq!(list[0].progress.bookmarks, vec![0]);
+
+    assert!(second_device
+        .reading_summary(&other, &id)
+        .await
+        .unwrap()
+        .is_none());
+    let snapshot = list[0].clone();
+    let mut one = snapshot.progress.clone();
+    one.sentence = 1;
+    let mut two = one.clone();
+    two.audio_ms += 1;
+    let (a, b) = tokio::join!(
+        store.reading_checkpoint(&user, snapshot.clone(), one),
+        second_device.reading_checkpoint(&user, snapshot, two),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_ne!(a.is_some(), b.is_some());
+    let winner = a.or(b).unwrap();
+    assert_eq!(winner.version, 3);
+    assert!(winner.preview.starts_with("a\u{0}b"));
+    assert_eq!(winner.preview.chars().count(), 240);
+    let mut next = winner.progress.clone();
+    next.audio_ms = 901;
+    let synced = store
+        .reading_checkpoint(&user, winner, next)
+        .await
+        .unwrap()
+        .unwrap();
+    let full = second_device
+        .reading_get(&user, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(full.version, 4);
+    assert_eq!(full.progress, synced.progress);
+    assert_eq!(full.document, saved.document);
+    let summary = second_device.reading_summary(&user, &id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(summary.unwrap()).unwrap(),
+        serde_json::to_value(full.summary()).unwrap()
+    );
 }
