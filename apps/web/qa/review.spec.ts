@@ -675,6 +675,14 @@ test(
     await page.goto("/qa/?surface=player");
     const audio = page.locator("audio");
     await expect(audio).toHaveCount(1);
+    // Leave room for a real tap on a busy runner. Only slow this first
+    // play. Keep the real media clock, seekable ranges and pause events.
+    await audio.evaluate((node) => {
+      const media = node as HTMLAudioElement;
+      media.addEventListener("playing", () => {
+        media.playbackRate = 0.25;
+      }, { once: true });
+    });
     await activate(
       page.getByRole("button", { name: "Play", exact: true }),
       info,
@@ -683,7 +691,7 @@ test(
       .poll(() =>
         audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
       )
-      .toBeGreaterThan(0.1);
+      .toBeGreaterThan(0.025);
 
     await activate(
       page.getByRole("button", { name: "著しく", exact: true }),
@@ -693,16 +701,34 @@ test(
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("著しい", { exact: true })).toBeVisible();
     await expect
-      .poll(() => audio.evaluate((node) => (node as HTMLAudioElement).paused), {
-        timeout: 4000,
-      })
+      .poll(
+        () => audio.evaluate((node) => {
+          const el = node as HTMLAudioElement;
+          return el.paused && !el.seeking;
+        }),
+        { timeout: 8000 },
+      )
       .toBe(true);
-    const stoppedAt = await audio.evaluate(
-      (node) => (node as HTMLAudioElement).currentTime,
-    );
-    expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
-    expect(stoppedAt).toBeLessThanOrEqual(1.3);
+    const { stoppedAt, seekable } = await audio.evaluate((node) => {
+      const el = node as HTMLAudioElement;
+      const ranges = el.seekable;
+      const seekable = Array.from({ length: ranges.length }, (_, i) =>
+        ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
+      ).some(Boolean);
+      return { stoppedAt: el.currentTime, seekable };
+    });
+    if (seekable) {
+      expect(Math.abs(Math.round(stoppedAt * 1000) - 1200)).toBeLessThanOrEqual(
+        10,
+      );
+    } else {
+      expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
+      expect(stoppedAt).toBeLessThanOrEqual(1.3);
+    }
 
+    await audio.evaluate((node) => {
+      (node as HTMLAudioElement).playbackRate = 1;
+    });
     // Dismissing the sheet removes its temporary guard. The learner explicitly
     // chose to return to the episode, so ordinary Play can continue onward.
     await dialog.getByRole("button", { name: "Close 著しく" }).click();

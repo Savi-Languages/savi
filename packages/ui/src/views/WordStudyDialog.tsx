@@ -111,7 +111,7 @@ export default function WordStudyDialog({
     "idle" | "loading" | "error"
   >("idle");
   const [translationRevision, setTranslationRevision] = useState(0);
-  const [showTranslation, setShowTranslation] = useState(true);
+  const [showTranslation, setShowTranslation] = useState(showEnglishSubtitle);
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
     [dictionaryError, setDictionaryError] = useState(""),
