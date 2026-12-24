@@ -109,7 +109,7 @@ First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month 
 
 - `tauri::generate_context!` requires `frontendDist` (apps/desktop/dist) to exist at compile time — hence `dist/.gitkeep`. Use `cargo test -p savi-core` for the fast loop.
 - Tray is core Tauri behind the `tray-icon` Cargo feature (no plugin). `.icon(app.default_window_icon()...)` panics if `bundle.icon` is emptied — keep `icons/`. macOS: left-click opens the menu when one is attached.
-- macOS menu-bar-app posture: `set_activation_policy(ActivationPolicy::Accessory)` is stable but hidden in docs (darwin-only cfg). Kept commented out — it removes Cmd-Tab/dock presence, painful during dev.
+- On macOS, keep the default activation policy so the app stays in the Dock and Cmd-Tab switcher. Setting `ActivationPolicy::Accessory` would hide it from both.
 - macOS system-audio capture requires the Screen/Audio Recording permission; Core Audio process taps need macOS 14.4+, ScreenCaptureKit audio 13+. **Windows needs no permission at all** for loopback capture, but per-process loopback needs Windows 10 build 20348+ (the whole-endpoint mixdown works everywhere).
 - **Windows subprocesses must not pop a console.** The shipped app is a GUI process, so every console child it starts allocates a visible console window — ffmpeg runs several times per condense. Spawn external tools through `crate::proc::tool` (sets `CREATE_NO_WINDOW`), never `Command::new` directly; a Mac-only developer will not see the regression.
 - **Don't shell out to `date`, `pkill`, or friends.** Windows has none of them. The `/v2/info` build stamp computes its own timestamp for exactly this reason (it silently read `unknown` on Windows before SV-35).
