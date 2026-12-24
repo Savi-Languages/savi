@@ -191,9 +191,8 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
-  // Identity is deliberately memory-only. A desktop daemon's LAN token is
-  // the capability to use it; an account JWT merely attributes requests to
-  // the already-trusted owner.
+  // Account identity stays in memory. Local playback uses the LAN token.
+  // Queued, account-bound writes must fail if identity verification fails.
   private accountToken: string | null = null;
   private settingsGeneration = 0;
   private settingsWrites = new Map<string, Set<Promise<void>>>();
@@ -334,9 +333,18 @@ export class ApiClient {
     return this.fetchFn(url, init);
   }
 
-  private headers(withJsonBody: boolean): Record<string, string> {
+  private headers(
+    withJsonBody: boolean,
+    accountBearer?: string,
+  ): Record<string, string> {
     const h: Record<string, string> = {};
     if (withJsonBody) h["content-type"] = "application/json";
+    // A LAN bearer would allow the daemon to accept an anonymous write
+    // if the session expired after the queue checked it.
+    if (accountBearer !== undefined) {
+      h.authorization = `Bearer ${accountBearer}`;
+      return h;
+    }
     const token = this.token;
     if (token) h["authorization"] = `Bearer ${token}`;
     if (this.accountToken) h["x-savi-account"] = this.accountToken;
@@ -351,14 +359,14 @@ export class ApiClient {
     method: string,
     path: string,
     body?: unknown,
-    opts: { keepalive?: boolean } = {},
+    opts: { keepalive?: boolean; accountBearer?: string } = {},
   ): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
-        headers: this.headers(body !== undefined),
+        headers: this.headers(body !== undefined, opts.accountBearer),
         body: body === undefined ? undefined : JSON.stringify(body),
         // Only set when asked: lets a write made from pagehide/freeze outlive
         // the page. Left off otherwise so no other request changes behaviour.
@@ -523,9 +531,14 @@ export class ApiClient {
     await Promise.allSettled(this.playbackWrites);
   }
 
-  postHeard(payload: HeardPayload): Promise<HeardResponse> {
+  postHeard(
+    payload: HeardPayload,
+    accountBearer?: string,
+  ): Promise<HeardResponse> {
     return this.trackPlayback(
-      this.postJson<HeardResponse>("/v2/events/heard", payload),
+      this.request<HeardResponse>("POST", "/v2/events/heard", payload, {
+        accountBearer,
+      }),
     );
   }
 
@@ -539,9 +552,14 @@ export class ApiClient {
     );
   }
 
-  postFlag(payload: FlagPayload): Promise<FlagResponse> {
+  postFlag(
+    payload: FlagPayload,
+    accountBearer?: string,
+  ): Promise<FlagResponse> {
     return this.trackPlayback(
-      this.postJson<FlagResponse>("/v2/events/flag", payload),
+      this.request<FlagResponse>("POST", "/v2/events/flag", payload, {
+        accountBearer,
+      }),
     );
   }
 

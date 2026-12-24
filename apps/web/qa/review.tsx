@@ -406,6 +406,14 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
   if (path === "/v2/events/heard") {
+    const headers = new Headers(init?.headers);
+    if (
+      surface === "current-audio" &&
+      (headers.get("authorization") !== "Bearer " + qaSession ||
+        headers.has("x-savi-account"))
+    ) {
+      return respond({ error: "Unauthenticated playback" }, 401);
+    }
     qaActivity.heard.push(body);
     return respond({ ok: true });
   }
@@ -540,7 +548,15 @@ const sampleFetch: typeof fetch = async (input, init) => {
 };
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
-api.setToken(`x.${btoa(JSON.stringify({ sub: "qa-account" }))}.x`);
+// This fixture bypasses desktop trust provisioning. Issue the same session
+// to both clients so that a queued listen has to pass the real owner gate.
+const qaClaims = {
+  sub: "qa-account",
+  exp: Math.floor(Date.now() / 1000) + 3600,
+};
+const qaSession = `x.${btoa(JSON.stringify(qaClaims))}.x`;
+api.setToken(qaSession);
+daemonApi.setAccountToken(qaSession);
 // The fixture bypasses AuthGate, which selects the signed-in storage scope.
 positions.setUser("qa-account");
 api.setFetchFn(sampleFetch);
@@ -776,7 +792,11 @@ if (surface === "current-audio" && currentAudioSeed !== null) {
   // Reproduce mobile startup: the durable owner is already known while the
   // ambient API token can still change. Player resume must stay pinned to the
   // App account instead of switching storage namespaces underneath it.
-  api.setToken(`x.${btoa(JSON.stringify({ sub: "startup-token-race" }))}.x`);
+  // Only the initial resume case races startup. The separate tracking
+  // case plays after sign-in completes and must persist under qa-account.
+  if (currentAudioSeed === "1") {
+    api.setToken(`x.${btoa(JSON.stringify({ sub: "startup-token-race" }))}.x`);
+  }
 }
 if (
   surface === "continuous-audio" &&

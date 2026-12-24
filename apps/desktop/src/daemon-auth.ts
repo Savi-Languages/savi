@@ -7,8 +7,8 @@
 // `POST /v2/auth/trust { jwks, ownerSub }`, authenticated by the LAN token
 // from `get_server_info`. Runs on every session change (boot restore, login,
 // the ~hourly token refresh), which is also how rotated signing keys reach
-// the daemon. The session JWT travels separately as `X-Savi-Account`, so a
-// stale or not-yet-provisioned JWT cannot lock the user out of local playback.
+// the daemon. Local playback still uses the LAN bearer. Queued signed-in
+// listens and flags use only the session JWT so the daemon must verify it.
 
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";

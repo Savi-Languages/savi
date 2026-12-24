@@ -63,8 +63,8 @@ it("holds desktop events while cloud work proceeds", async () => {
   expect((await queue.drain(cloud, daemon)).posted).toBe(2);
   expect(await store.count()).toBe(0);
   for (const headers of requests) {
-    expect(headers.get("authorization")).toBe("Bearer local-capability");
-    expect(headers.get("x-savi-account")).toBe(token);
+    expect(headers.get("authorization")).toBe("Bearer " + token);
+    expect(headers.has("x-savi-account")).toBe(false);
   }
   expect(requests).toHaveLength(2);
 });
@@ -87,8 +87,8 @@ it("checks each event again after an in-flight account change", async () => {
   await queue.enqueue("heard", listen, { ts: 1 });
   await queue.enqueue("flag", flag, { ts: 2 });
   const post = daemon.postHeard.bind(daemon);
-  vi.spyOn(daemon, "postHeard").mockImplementation(async (p) => {
-    const response = await post(p);
+  vi.spyOn(daemon, "postHeard").mockImplementation(async (...args) => {
+    const response = await post(...args);
     daemon.setAccountToken(jwt("bob", future));
     return response;
   });
@@ -135,4 +135,127 @@ it("waits for heard and flag writes even when one fails", async () => {
   await heard;
   await settled;
   expect(done).toHaveBeenCalledTimes(1);
+});
+
+it.each([401, 403, 409])(
+  "keeps playback ordered after HTTP %i and drains cloud rows",
+  async (status) => {
+    const { queue, store, cloud, daemon, token, future } = fixture();
+    const fresh = jwt("alice", future, 2);
+    const seen: string[] = [];
+    daemon.setAccountToken(token);
+    daemon.setFetchFn(async (input, init) => {
+      const url = new URL(String(input));
+      const auth = new Headers(init?.headers).get("authorization");
+      if (url.pathname === "/v2/episodes") {
+        expect(auth).toBe("Bearer local-capability");
+        return Response.json({ episodes: [] });
+      }
+      expect(url.search).toBe("");
+      seen.push(url.pathname);
+      // LAN access can succeed even when the daemon rejects identity.
+      if (auth === "Bearer local-capability") return Response.json({});
+      if (auth !== "Bearer " + fresh) return Response.json({}, { status });
+      return Response.json({ lemmas: 1, flagged: [] });
+    });
+    await queue.enqueue("heard", listen, { id: "h", ts: 1 });
+    await queue.enqueue("flag", flag, { id: "f", ts: 2 });
+    await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" }, { ts: 3 });
+    const mark = vi.spyOn(cloud, "markKnown").mockResolvedValue({ ok: true });
+    expect((await queue.drain(cloud, daemon)).posted).toBe(1);
+    expect(mark).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(["/v2/events/heard"]);
+    expect((await store.getAll()).map((e) => e.id)).toEqual(["h", "f"]);
+    await daemon.getJson("/v2/episodes");
+    expect(daemon.audioUrl("ep")).toBe(
+      "http://localhost:7777/v2/episodes/ep/audio?token=local-capability",
+    );
+    expect(daemon.token).toBe("local-capability");
+    cloud.setToken(fresh);
+    daemon.setAccountToken(fresh);
+    expect((await queue.drain(cloud, daemon)).posted).toBe(2);
+    expect(seen.slice(1)).toEqual(["/v2/events/heard", "/v2/events/flag"]);
+    expect(await queue.count()).toBe(0);
+  },
+);
+
+it("retries once if the session rotates during a denied write", async () => {
+  const { queue, cloud, daemon, token, future } = fixture();
+  const fresh = jwt("alice", future, 2);
+  const attempts: (string | null)[] = [];
+  daemon.setAccountToken(token);
+  daemon.setFetchFn(async (_, init) => {
+    attempts.push(new Headers(init?.headers).get("authorization"));
+    if (attempts.length === 1) {
+      cloud.setToken(fresh);
+      daemon.setAccountToken(fresh);
+      await queue.drain(cloud, daemon);
+      return Response.json({}, { status: 401 });
+    }
+    return Response.json({ flagged: [] });
+  });
+  await queue.enqueue("flag", flag);
+  await queue.drain(cloud, daemon);
+  await vi.waitFor(async () => expect(await queue.count()).toBe(0));
+  expect(attempts).toEqual(["Bearer " + token, "Bearer " + fresh]);
+});
+
+it("preserves order if trust arrives between two writes", async () => {
+  const { queue, cloud, daemon, token } = fixture();
+  const paths: string[] = [];
+  daemon.setFetchFn(async (url) => {
+    paths.push(new URL(String(url)).pathname);
+    return Response.json({ lemmas: 1, flagged: [] });
+  });
+  await queue.enqueue("heard", listen, { ts: 1 });
+  await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" }, { ts: 2 });
+  await queue.enqueue("flag", flag, { ts: 3 });
+  vi.spyOn(cloud, "markKnown").mockImplementation(async () => {
+    daemon.setAccountToken(token);
+    await queue.drain(cloud, daemon);
+    return { ok: true };
+  });
+  await queue.drain(cloud, daemon);
+  await vi.waitFor(async () => expect(await queue.count()).toBe(0));
+  expect(paths).toEqual(["/v2/events/heard", "/v2/events/flag"]);
+});
+
+it("avoids retrying a rejected session during a cloud write", async () => {
+  const { queue, cloud, daemon, token } = fixture();
+  daemon.setAccountToken(token);
+  let attempts = 0;
+  daemon.setFetchFn(async () => {
+    attempts++;
+    return Response.json({}, { status: 401 });
+  });
+  await queue.enqueue("flag", flag, { ts: 1 });
+  await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" }, { ts: 2 });
+  vi.spyOn(cloud, "markKnown").mockImplementation(async () => {
+    await queue.drain(cloud, daemon);
+    return { ok: true };
+  });
+  await queue.drain(cloud, daemon);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(attempts).toBe(1);
+  expect(await queue.count()).toBe(1);
+});
+
+it("retains missing lines without blocking other episodes", async () => {
+  const { queue, store, cloud, daemon, token } = fixture();
+  daemon.setAccountToken(token);
+  const ids: string[] = [];
+  daemon.setFetchFn(async (_, init) => {
+    const { episodeId } = JSON.parse(String(init?.body));
+    ids.push(episodeId);
+    return Response.json({}, { status: episodeId === "ep" ? 404 : 200 });
+  });
+  const mark = vi.spyOn(cloud, "markKnown").mockResolvedValue({ ok: true });
+  await queue.enqueue("heard", listen, { id: "h", ts: 1 });
+  await queue.enqueue("flag", flag, { id: "f", ts: 2 });
+  await queue.enqueue("flag", { ...flag, episodeId: "other" }, { ts: 3 });
+  await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" }, { ts: 4 });
+  expect((await queue.drain(cloud, daemon)).posted).toBe(2);
+  expect(ids).toEqual(["ep", "other"]);
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect((await store.getAll()).map((e) => e.id)).toEqual(["h", "f"]);
 });
