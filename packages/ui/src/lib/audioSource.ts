@@ -74,7 +74,10 @@ export async function resolveAudioUrl(
   const fileId = episode.drive!.audioFileId;
   if (hasServiceWorker()) {
     await primeServiceWorkerToken();
-    return { url: driveAudioUrl(fileId) };
+    // Chromium can reuse buffered media across account changes without
+    // asking the worker. Keep one opaque URL per player, stable for seeks.
+    const playback = crypto.getRandomValues(new Uint32Array(3)).join("-");
+    return { url: `${driveAudioUrl(fileId)}?playback=${playback}` };
   }
   const res = await drive.getMedia(fileId);
   if (!res.ok) throw new Error(`Drive audio ${res.status}`);
@@ -126,7 +129,11 @@ async function driveRangeResponse(
   await primeServiceWorkerToken();
   // Deliberately the PAGE fetch: the request must pass through the service
   // worker to be proxied, which is also why it needs no bearer of its own.
-  return fetch(driveAudioUrl(fileId), { headers: { Range: range }, signal });
+  return fetch(driveAudioUrl(fileId), {
+    headers: { Range: range },
+    cache: "no-store",
+    signal,
+  });
 }
 
 /**

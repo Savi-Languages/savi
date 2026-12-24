@@ -13,11 +13,8 @@ vi.mock("./instances", () => ({
     clearToken: () => {},
   },
 }));
-vi.mock("./driveAudioPath", () => ({
-  driveAudioUrl: (id: string) => `/drive-audio/${id}`,
-}));
-
-import { episodeRangeFetcher } from "./audioSource";
+import { episodeRangeFetcher, resolveAudioUrl } from "./audioSource";
+import { driveAudioFileId } from "./driveAudioPath";
 import type { LibraryEpisode } from "./driveLibrary";
 
 const driveEpisode = {
@@ -165,6 +162,7 @@ describe("episodeRangeFetcher", () => {
           RequestInit,
         ];
         expect(url).toBe("/drive-audio/f1");
+        expect(init.cache).toBe("no-store");
         expect((init.headers as Record<string, string>).Range).toBe(
           "bytes=0-1",
         );
@@ -187,6 +185,27 @@ describe("episodeRangeFetcher", () => {
       }
     },
   );
+
+  it("gives a new Drive player its own token-free media URL", async () => {
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        controller: { postMessage: vi.fn() },
+        addEventListener: vi.fn(),
+      },
+    });
+    try {
+      const first = await resolveAudioUrl(driveEpisode);
+      const next = await resolveAudioUrl(driveEpisode);
+      expect(next.url).not.toBe(first.url);
+      for (const { url } of [first, next]) {
+        const src = new URL(url, "https://app.test");
+        expect(driveAudioFileId(src.pathname)).toBe("f1");
+        expect(src.search).toMatch(/^\?playback=[\da-f-]+$/i);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it(
     "keeps the direct Drive request " + "when no service worker is present",
