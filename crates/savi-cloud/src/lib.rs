@@ -36,6 +36,7 @@ pub mod sim;
 pub mod store;
 pub mod stt;
 pub mod stt_route;
+mod study;
 pub mod supersense;
 mod target_dictionary;
 pub mod targets;
@@ -145,6 +146,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(watch_discovery::status).post(watch_discovery::discover),
         )
         .route("/v2/review/card", post(review_card::review_card))
+        .route(
+            "/v2/study/episode",
+            // Escaped JSON may need six bytes per decoded ASCII byte.
+            post(study::episode)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route("/v2/tokenize", post(review_lookup::tokenize))
         .route("/v2/dict/{lang}/{term}", get(review_lookup::dictionary))
         .route(

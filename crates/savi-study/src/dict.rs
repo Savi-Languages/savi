@@ -701,3 +701,61 @@ mod tests {
         assert!(grammar_entry("理事長").is_none());
     }
 }
+
+/// Reference metadata, with its evidence limits preserved in the API names.
+pub fn reading_metadata(term: &str) -> serde_json::Value {
+    static LEVELS: OnceLock<HashMap<String, u8>> = OnceLock::new();
+    let levels = LEVELS.get_or_init(|| {
+        serde_json::from_str(include_str!("data/kanji-levels.json"))
+            .unwrap_or_default()
+    });
+    let priorities = index()
+        .get(term)
+        .into_iter()
+        .flatten()
+        .map(|e| commonness_key(e, term))
+        .collect::<Vec<_>>();
+    let bucket = priorities
+        .iter()
+        .map(|p| p.2)
+        .filter(|v| *v != u32::MAX)
+        .min();
+    let kanji: Vec<_> = term
+        .chars()
+        .filter_map(|c| {
+            levels.get(&c.to_string()).map(|level| {
+                serde_json::json!({ "kanji": c.to_string(), "level": level })
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "common": priorities.iter().any(|p| !p.0),
+        "frequencyBand": bucket.map(|b| serde_json::json!({
+            "min": (b - 1) * 500 + 1,
+            "max": b * 500,
+            "source": "JMdict newspaper frequency",
+        })),
+        "kanjiLevels": kanji,
+        "levelSource": "Unofficial JLPT kanji levels · kanji-data / Jonathan \
+                        Waller",
+    })
+}
+
+#[cfg(test)]
+mod reading_metadata_tests {
+    #[test]
+    fn levels_and_frequency_are_labeled_as_reference_evidence() {
+        let meta = super::reading_metadata("日本");
+        assert_eq!(meta["kanjiLevels"].as_array().unwrap().len(), 2);
+        assert!(meta["levelSource"].as_str().unwrap().contains("Unofficial"));
+        if let Some(band) = meta["frequencyBand"].as_object() {
+            assert_eq!(
+                band["max"].as_u64().unwrap() - band["min"].as_u64().unwrap(),
+                499
+            );
+        }
+        assert!(super::reading_metadata("not-a-japanese-word")
+            ["frequencyBand"]
+            .is_null());
+    }
+}
