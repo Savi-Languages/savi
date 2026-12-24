@@ -212,12 +212,35 @@ export interface StoredReadingAudio {
   bytes: ArrayBuffer;
   type: string;
 }
+export interface ReadingAudioSource {
+  url: string;
+  type: string;
+}
+export interface ReadingAudioStorage {
+  has(scope: string, id: string): Promise<boolean>;
+  read(scope: string, id: string): Promise<Blob | undefined>;
+  write(
+    scope: string,
+    id: string,
+    audio: Blob | StoredReadingAudio,
+  ): Promise<void>;
+  remove(scope: string, id: string): Promise<void>;
+  source?(scope: string, id: string): Promise<ReadingAudioSource | undefined>;
+}
+let configuredAudioStorage: ReadingAudioStorage | undefined;
+/** Native hosts install persistent app-files storage before rendering. */
+export function configureReadingAudioStorage(
+  storage: ReadingAudioStorage | undefined,
+): void {
+  configuredAudioStorage = storage;
+}
 export class ReadingRepository {
   private prefix: string;
   constructor(
     readonly scope = readingAccountScope(),
     readonly cache: ReadingCache = new IndexedReadingCache(),
     private readonly requestFn = readingRequest,
+    private readonly audioStorage = configuredAudioStorage,
   ) {
     this.prefix = `account:${scope}:`;
   }
@@ -226,6 +249,23 @@ export class ReadingRepository {
   }
   private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
     return withReadingLock(this.key(id), fn);
+  }
+
+  /** Return only device state so a library can paint before cloud refresh. */
+  async listCached(): Promise<{
+    books: ReadingSummary[];
+    pending: number;
+  }> {
+    const cached = await this.cache.all<Cached>(this.prefix + "book:");
+    const index =
+      (await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ?? [];
+    const map = new Map(index.map((book) => [book.id, book]));
+    for (const item of cached)
+      map.set(item.record.document.id, readingSummary(item.record));
+    return {
+      books: [...map.values()],
+      pending: cached.filter((item) => item.pending).length,
+    };
   }
 
   async list(): Promise<{
@@ -555,7 +595,7 @@ export class ReadingRepository {
           const local = await this.cached(id);
           if (canonical(local.record.progress) !== sent) return;
           await this.cache.delete?.(this.key(id));
-          await this.cache.delete?.(this.prefix + "audio:" + id);
+          await this.deleteAudio(id);
         });
       }
       if (!unavailable(e)) throw e;
@@ -605,12 +645,14 @@ export class ReadingRepository {
   }
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
+    if (this.audioStorage && (await this.audioStorage.has(this.scope, id)))
+      return true;
     // IndexedDB checks the key without materializing hundreds of MB of audio.
     return this.cache.has
       ? this.cache.has(key)
       : (await this.cache.get(key)) !== undefined;
   }
-  async audio(id: string): Promise<Blob | undefined> {
+  private async legacyAudio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<
       Blob | { bytes: ArrayBuffer; type: string }
     >(this.prefix + "audio:" + id);
@@ -620,9 +662,44 @@ export class ReadingRepository {
         ? new Blob([saved.bytes], { type: saved.type })
         : undefined;
   }
+  /** Move an old WebView-owned blob only after the native copy can be read. */
+  private async migrateAudio(id: string): Promise<Blob | undefined> {
+    const legacy = await this.legacyAudio(id);
+    if (!legacy || !this.audioStorage) return legacy;
+    await this.audioStorage.write(this.scope, id, legacy);
+    if (!(await this.audioStorage.has(this.scope, id)))
+      throw Error("The persistent audiobook copy could not be verified.");
+    await this.cache.delete?.(this.prefix + "audio:" + id);
+    return legacy;
+  }
+  // Reading legacy audio may migrate it. Serialize these reads with writes.
+  audio(id: string): Promise<Blob | undefined> {
+    return this.serial(id, () => this.readAudio(id));
+  }
+  private async readAudio(id: string): Promise<Blob | undefined> {
+    if (!this.audioStorage) return this.legacyAudio(id);
+    const durable = await this.audioStorage.read(this.scope, id);
+    if (durable) return durable;
+    const migrated = await this.migrateAudio(id);
+    return migrated
+      ? ((await this.audioStorage.read(this.scope, id)) ?? migrated)
+      : undefined;
+  }
+  audioSource(id: string): Promise<ReadingAudioSource | undefined> {
+    return this.serial(id, () => this.resolveAudioSource(id));
+  }
+  private async resolveAudioSource(
+    id: string,
+  ): Promise<ReadingAudioSource | undefined> {
+    if (!this.audioStorage?.source) return undefined;
+    if (await this.audioStorage.has(this.scope, id))
+      return this.audioStorage.source(this.scope, id);
+    if (!(await this.migrateAudio(id))) return undefined;
+    return this.audioStorage.source(this.scope, id);
+  }
   restoreAudio(id: string, downloaded: Blob): Promise<Blob> {
     return this.serial(id, async () => {
-      const local = await this.audio(id);
+      const local = await this.readAudio(id);
       if (local) return local;
       await this.writeAudio(id, downloaded);
       return downloaded;
@@ -645,12 +722,30 @@ export class ReadingRepository {
       this.prefix + "audio-revision:" + id,
       crypto.randomUUID(),
     );
+    if (this.audioStorage) {
+      await this.audioStorage.write(this.scope, id, audio);
+      if (!(await this.audioStorage.has(this.scope, id)))
+        throw Error("The persistent audiobook copy could not be verified.");
+      await this.cache.delete?.(this.prefix + "audio:" + id);
+      return;
+    }
     await this.cache.put(
       this.prefix + "audio:" + id,
       audio instanceof Blob
         ? { bytes: await audio.arrayBuffer(), type: audio.type }
         : audio,
     );
+  }
+  removeAudio(id: string): Promise<void> {
+    return this.serial(id, () => this.deleteAudio(id));
+  }
+  private async deleteAudio(id: string): Promise<void> {
+    await this.cache.put(
+      this.prefix + "audio-revision:" + id,
+      crypto.randomUUID(),
+    );
+    await this.audioStorage?.remove(this.scope, id);
+    await this.cache.delete?.(this.prefix + "audio:" + id);
   }
 }
 async function readingRequest<T>(

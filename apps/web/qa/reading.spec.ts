@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { catLookup, rainLookup } from "./readingLookups";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -22,9 +23,7 @@ test(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
@@ -79,9 +78,10 @@ test(
           .evaluate((el: HTMLAudioElement) => el.currentTime),
       )
       .toBeGreaterThan(4);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Study passage 2", exact: true })
+    const sentenceStudy = page.getByRole("group", { name: "Sentence study" });
+    await expect(sentenceStudy).toBeVisible({ timeout: 7000 });
+    await sentenceStudy
+      .getByRole("button", { name: "Study sentence", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add bookmark for passage 2", exact: true })
@@ -94,7 +94,7 @@ test(
     await page.getByLabel("Go to passage", { exact: true }).fill("25");
     await page.getByRole("button", { name: "Go", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Play passage 25" }),
+      page.getByRole("button", { name: "Study passage 25", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to reading library" }).click();
     await expect(
@@ -135,7 +135,7 @@ test(
     await page.reload();
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
-      page.getByRole("button", { name: "Play passage 25" }),
+      page.getByRole("button", { name: "Study passage 25", exact: true }),
     ).toBeInViewport();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
     await page.getByRole("button", { name: "Book contents" }).click();
@@ -176,10 +176,7 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    const word = page.getByRole("button", {
-      name: "猫 (ねこ): look up",
-      exact: true,
-    });
+    const word = page.getByRole("button", catLookup);
     await word.scrollIntoViewIfNeeded();
     await word.dispatchEvent("pointerdown", {
       button: 0,

@@ -35,6 +35,17 @@ export default function ReadingPage() {
     );
     setError("");
     try {
+      if (!sync) {
+        await repository.listCached().then(
+          ({ books: cached }) => {
+            if (!cached.length) return;
+            setBooks(latestEpisodeReadings(cached));
+            setLoading(false);
+            setStatus("Refreshing your reading library…");
+          },
+          () => {},
+        );
+      }
       if (sync) await repository.syncAll();
       const r = await repository.list();
       setBooks(latestEpisodeReadings(r.books));
@@ -134,7 +145,9 @@ export default function ReadingPage() {
                     <ReadingAudioStatus repository={repository} book={book} />
                   )}
                   {book.preview && <p>{book.preview}</p>}
-                  <span>Continue reading →</span>
+                  <span className="reading-resume-action">
+                    Continue reading →
+                  </span>
                 </button>
               ))}
             </div>

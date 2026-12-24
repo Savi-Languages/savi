@@ -31,6 +31,9 @@ const preferred = [
   "front",
   "sentence",
   "text",
+  // Production cards may put Japanese on the answer side. The analyzer still
+  // gates language, and a whole sentence stays sentence-level evidence.
+  "back",
 ];
 export function cleanAnkiField(raw: string): string {
   let value = "",
@@ -93,11 +96,26 @@ function highlighted(raw: string): string[] {
   return [...new Set(found)].sort();
 }
 function fieldChoices(note: EvidenceNote) {
+  const japanese = (text: string) =>
+    /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(text);
+  const hasJapanesePrompt = Object.entries(note.fields).some(
+    ([key, raw]) =>
+      key.toLowerCase() !== "back" &&
+      preferred.includes(key.toLowerCase()) &&
+      japanese(cleanAnkiField(raw)),
+  );
   return preferred.flatMap((name) => {
     const raw = Object.entries(note.fields).find(
       ([key]) => key.toLowerCase() === name,
     )?.[1];
     if (typeof raw !== "string" || raw.length > 100000) return [];
+    // Don't send answer/gloss fields when the prompt already supplies Japanese,
+    // or when the answer is not Japanese study text at all.
+    if (
+      name === "back" &&
+      (hasJapanesePrompt || !japanese(cleanAnkiField(raw)))
+    )
+      return [];
     return [
       { name, highlighted: highlighted(raw), whole: cleanAnkiField(raw) },
     ];

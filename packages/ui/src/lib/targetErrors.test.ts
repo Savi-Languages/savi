@@ -23,3 +23,19 @@ it(
     expect(other.detail).toContain("Offline");
   },
 );
+it("names the two ways an episode can have no usable subtitles", () => {
+  const none = targetPreparationError(
+    new ApiError(
+      404,
+      "No public subtitles found for this episode",
+      "https://savi.tianxiaocao.com/v2/episodes/1/1/1/targets",
+    ),
+  );
+  expect(none.code).toBe("subtitles_not_found");
+  expect(none.summary).toContain("No public subtitles were found");
+  const empty = targetPreparationError(
+    new ApiError(404, "No subtitle cues available"),
+  );
+  expect(empty.code).toBe("subtitles_unusable");
+  expect(empty.summary).toContain("no usable dialogue");
+});

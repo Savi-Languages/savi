@@ -80,7 +80,7 @@ function SignedIn({
   // that — see fragmentMigration.ts for why it cannot be a shell script.
   useEffect(() => startFragmentMigration(), []);
   useEffect(() => {
-    void provisionDaemonTrust(session);
+    return provisionDaemonTrust(session);
   }, [session]);
   // Scope the daemon's ambient capture to the language actually being studied.
   // The daemon holds no cloud credential, so it cannot read `targetLanguage`
@@ -179,7 +179,14 @@ function SignedIn({
     };
   }, []);
 
-  return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
+  return (
+    <SaviApp
+      key={userId}
+      accountId={userId}
+      onSignOut={onSignOut}
+      openExternal={openExternal}
+    />
+  );
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the

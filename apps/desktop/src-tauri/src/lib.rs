@@ -302,6 +302,13 @@ struct ServerInfo {
     tls: bool,
 }
 
+/// The daemon binds only to IPv4 loopback. Do not advertise `localhost`: a
+/// client may resolve that to `::1` first, where there is intentionally no
+/// listener, and report a healthy daemon as unreachable.
+fn daemon_url(scheme: &str, port: u16) -> String {
+    format!("{scheme}://127.0.0.1:{port}")
+}
+
 /// Candidate ports, most-preferred first: 4030 ("Savi" ASCII-sum ×10, the
 /// default), 4350 ("savi"), 3070 ("SAVI"), 6880 ("Khalifa"), 8290 ("Tianxiao").
 /// None are registered or common local-dev ports. The browser extension probes
@@ -591,7 +598,7 @@ pub fn run() {
             let scheme = if tls.is_some() { "https" } else { "http" };
             let port = pick_port(settings.port);
             let info = ServerInfo {
-                url: format!("{scheme}://localhost:{port}"),
+                url: daemon_url(scheme, port),
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
@@ -811,7 +818,13 @@ mod run_marker_tests {
 
 #[cfg(test)]
 mod no_proxy_tests {
-    use super::merged_no_proxy;
+    use super::{daemon_url, merged_no_proxy};
+
+    #[test]
+    fn daemon_url_matches_the_ipv4_only_listener() {
+        assert_eq!(daemon_url("http", 4030), "http://127.0.0.1:4030");
+        assert_eq!(daemon_url("https", 4350), "https://127.0.0.1:4350");
+    }
 
     #[test]
     fn empty_becomes_loopback_list() {

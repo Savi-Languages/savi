@@ -11,7 +11,7 @@
 
 import { useEffect, useRef } from "react";
 import { EngagementClock, type ActivityKind } from "./engagementClock";
-import { queue } from "./instances";
+import { drainSoon, queue } from "./instances";
 import type { EngagementSessionPayload } from "./types";
 
 /** Poll cadence. Deliberately `setInterval` rather than rAF: rAF is paused
@@ -111,7 +111,11 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
         };
         // Through the queue, so a flush while offline survives to the next
         // drain instead of being dropped on a failed fetch.
-        void queue.enqueue("session", payload);
+        // The next online event may never fire on an already connected host.
+        void queue.enqueue("session", payload).then(drainSoon, () => {
+          // A sign-out can disarm the queue before the player unmounts.
+          console.warn("Could not queue the last activity session.");
+        });
       },
     });
 
@@ -141,7 +145,12 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
     // Best effort: a closing tab may not run cleanup, and `pagehide` is the
     // most reliable of a bad set. The clock's 5-minute chunking is what
     // actually bounds the loss.
-    const onPageHide = (): void => clock.flush();
+    const onPageHide = (): void => {
+      // Include playback since the last timer tick before applying the
+      // minimum session length. A hidden WebView may skip several ticks.
+      sample();
+      clock.flush();
+    };
     window.addEventListener("pagehide", onPageHide);
 
     return () => {
