@@ -1,0 +1,44 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Prepare transcription import"
+    direction: DOWN
+- tapOn: "Prepare transcription import"
+- extendedWaitUntil:
+    visible: "(?s).*Transcription import prepared.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Open reading QA"
+    direction: UP
+- tapOn: "Open reading QA"
+- tapOn: "＋ Add a book"
+- scrollUntilVisible:
+    element: "Transcribe and preview"
+    direction: DOWN
+- takeScreenshot: native-transcription-import
+- tapOn: "Transcribe and preview"
+- extendedWaitUntil:
+    visible: "Review transcript"
+    timeout: 90000
+- scrollUntilVisible:
+    element: "Review transcript"
+    direction: DOWN
+    centerElement: true
+- takeScreenshot: native-transcription-preview
+- scrollUntilVisible:
+    element: "Save reviewed transcript"
+    direction: DOWN
+- tapOn: "Save reviewed transcript"
+- extendedWaitUntil:
+    visible: "Original speech transcription"
+    timeout: 20000
+- assertVisible: "Play"
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "0:0[2-9]"
+    timeout: 15000
+- tapOn: "Pause"
+- assertVisible: "0:10"
+- takeScreenshot: native-transcription-saved

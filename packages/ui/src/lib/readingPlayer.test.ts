@@ -22,6 +22,174 @@ const sentences = [
   { text: "B", startMs: 4000, endMs: 7000 },
 ];
 afterEach(() => vi.useRealTimers());
+describe("resume before audio metadata", () => {
+  function setup(src = "https://example.test/episode.wav") {
+    const audio = Object.assign(new AudioStub(), { src, readyState: 0 });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    const ready = vi.fn();
+    const metadata = () => {
+      audio.readyState = 1;
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    };
+    return { audio, player, ready, metadata };
+  }
+
+  it("starts at the saved position without seeking twice", async () => {
+    const { audio, player, ready, metadata } = setup();
+    try {
+      player.resumeAt(5000, ready);
+      expect(audio.currentTime).toBe(5);
+      expect(ready).not.toHaveBeenCalled();
+      await player.play();
+      audio.currentTime = 5.012;
+      metadata();
+      expect(ready).toHaveBeenCalledOnce();
+      expect(audio.currentTime).toBe(5.012);
+      expect(player.snapshot()).toMatchObject({ timeMs: 5012, active: 1 });
+      audio.currentTime = 8;
+      metadata();
+      expect(audio.currentTime).toBe(8);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("does not rewind the first samples on a fresh stream", () => {
+    const { audio, player, ready, metadata } = setup();
+    try {
+      player.resumeAt(0, ready);
+      audio.currentTime = 0.003;
+      metadata();
+      expect(audio.currentTime).toBe(0.003);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("recovers a default start lost while loading", () => {
+    const { audio, player, ready, metadata } = setup();
+    try {
+      player.resumeAt(5000, ready);
+      audio.currentTime = 0;
+      metadata();
+      expect(audio.currentTime).toBe(5);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("leaves an unloaded blob alone and discards a late callback", () => {
+    const { audio, player, ready, metadata } = setup("blob:offline");
+    player.resumeAt(20000, ready);
+    expect(audio.currentTime).toBe(0);
+    player.dispose();
+    metadata();
+    expect(ready).not.toHaveBeenCalled();
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("waits for metadata when the browser rejects an early seek", () => {
+    const { audio, player, ready, metadata } = setup();
+    let seconds = 0;
+    Object.defineProperty(audio, "currentTime", {
+      get: () => seconds,
+      set: (value: number) => {
+        if (!audio.readyState) throw Error("Metadata required");
+        seconds = value;
+      },
+    });
+    try {
+      player.resumeAt(5000, ready);
+      expect(ready).not.toHaveBeenCalled();
+      metadata();
+      expect(seconds).toBe(5);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("keeps native seeks behind metadata", () => {
+    const { audio, player, ready, metadata } = setup();
+    Object.assign(audio, { setPlaybackBoundary: vi.fn() });
+    try {
+      player.resumeAt(5000, ready);
+      expect(audio.currentTime).toBe(0);
+      metadata();
+      expect(audio.currentTime).toBe(5);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+});
+describe("local audiobook end", () => {
+  it("rewinds from the end without requesting a byte past EOF", async () => {
+    const audio = Object.assign(new AudioStub(), {
+      src: "blob:reading-test",
+      duration: 12,
+    });
+    let seconds = 0;
+    Object.defineProperty(audio, "currentTime", {
+      get: () => seconds,
+      set: (value: number) => {
+        if (value >= audio.duration) throw Error("Invalid blob byte range");
+        seconds = value;
+      },
+    });
+    const ended = vi.fn();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+      undefined,
+      0,
+      ended,
+    );
+    try {
+      p.tick();
+      await p.play();
+      p.seek(12000);
+      p.tick();
+      expect(p.snapshot()).toMatchObject({ timeMs: 12000, playing: false });
+      expect(audio.paused).toBe(true);
+      p.seek(p.snapshot().timeMs - 10000);
+      await p.play();
+      expect(audio.currentTime).toBe(2);
+      p.seek(15000);
+      await p.replay();
+      expect(audio.currentTime).toBe(4);
+      p.seek(12000);
+      await p.play();
+      expect(p.snapshot()).toMatchObject({ timeMs: 0, playing: true });
+      expect(ended).not.toHaveBeenCalled();
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("still forwards an exact-end seek to native playback", () => {
+    const audio = Object.assign(new AudioStub(), {
+      src: "blob:reading-test",
+      setPlaybackBoundary: vi.fn(),
+    });
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      p.seek(20000);
+      expect(audio.currentTime).toBe(20);
+    } finally {
+      p.dispose();
+    }
+  });
+});
 describe("reading audio", () => {
   it(
     "replays the current sentence, restores slow replay speed, and honors " +
@@ -59,6 +227,52 @@ describe("reading audio", () => {
       audio.currentTime = 7.1;
       p.tick();
       expect(audio.paused).toBe(true);
+      p.dispose();
+    },
+  );
+  it(
+    "starts a selected passage and continues unless sentence mode is " +
+      "enabled",
+    async () => {
+      const audio = new AudioStub(),
+        p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+      await p.playFromSentence(0);
+      expect(audio.currentTime).toBe(1);
+      audio.currentTime = 3.1;
+      p.tick();
+      expect(audio.paused).toBe(false);
+      p.setIntensive(true);
+      await p.playFromSentence(1);
+      audio.currentTime = 7.1;
+      p.tick();
+      expect(p.snapshot().waiting).toBe(true);
+      expect(audio.paused).toBe(true);
+      p.dispose();
+    },
+  );
+  it(
+    "notifies the reader only when the complete audio ends, not at a " +
+      "sentence boundary",
+    () => {
+      const audio = new AudioStub(),
+        ended = vi.fn();
+      const p = new ReadingPlayer(
+        audio as unknown as HTMLAudioElement,
+        sentences,
+        () => () => {},
+        0,
+        ended,
+      );
+      audio.ended = true;
+      audio.dispatchEvent(new Event("ended"));
+      expect(ended).toHaveBeenCalledTimes(1);
+      audio.ended = false;
+      p.setIntensive(true);
+      void p.play();
+      audio.currentTime = 3;
+      audio.ended = true;
+      audio.dispatchEvent(new Event("ended"));
+      expect(ended).toHaveBeenCalledTimes(1);
       p.dispose();
     },
   );
@@ -330,3 +544,40 @@ it.each([
   );
   player.dispose();
 });
+
+it.each([true, false])(
+  "does not advance an episode after native timeupdate consumes a sentence " +
+    "boundary (intensive=%s)",
+  async (intensive) => {
+    const audio = new AudioStub(),
+      finished = vi.fn();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+      undefined,
+      0,
+      finished,
+    );
+    p.setIntensive(intensive);
+    if (intensive) await p.play();
+    else await p.clip(0, 3000);
+    audio.currentTime = 3;
+    audio.paused = true;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("timeupdate"));
+    audio.dispatchEvent(new Event("ended"));
+    // A later bridge snapshot may repeat the ended event after a seek response.
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(finished).not.toHaveBeenCalled();
+    p.setIntensive(false);
+    p.seek(4000);
+    await p.play();
+    audio.currentTime = audio.duration;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("timeupdate"));
+    audio.dispatchEvent(new Event("ended"));
+    expect(finished).toHaveBeenCalledTimes(1);
+    p.dispose();
+  },
+);

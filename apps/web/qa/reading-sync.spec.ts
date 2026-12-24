@@ -27,11 +27,17 @@ test(
         `../../.test-runtime/reading/visual/` +
         `${test.info().project.name}/library-unavailable.png`,
     });
+    // This book exists only in the simulated remote library.
+    const book = page.getByRole("button", { name: /雨上がりの散歩/ });
+    await expect(book).toHaveCount(0);
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(book).toBeVisible();
+    // Online success clears transient loading and offline indicators.
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await book.click();
     await expect(
-      page.getByRole("button", { name: /雨上がりの散歩/ }),
+      page.getByRole("button", { name: "雨 (あめ): look up", exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("Library synced");
   },
 );

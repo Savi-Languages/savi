@@ -360,6 +360,10 @@ export interface AnnotatedToken {
 export interface AnnotatedLine {
   index: number;
   tokens: AnnotatedToken[];
+  /**
+   * Desktop analyzer identities with the Known shield, before compound merging.
+   */
+  flagLemmas?: string[];
 }
 
 export interface AnnotatedResponse {
@@ -556,6 +560,8 @@ export interface SettingRow {
 }
 
 export interface SettingsResponse {
+  /** Native offline fallback. Never grants permission to upload text. */
+  offline?: boolean;
   settings: Record<string, SettingRow>;
 }
 

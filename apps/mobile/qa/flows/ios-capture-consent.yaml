@@ -1,0 +1,25 @@
+# Native picker presentation and pending-intent cancellation only. The simulator
+# does not establish an OS cross-app broadcast session.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "capture"
+- tapOn: "Record device audio"
+- tapOn: "Start recording"
+- assertVisible: "Return to Savi"
+- takeScreenshot: native-ios-capture-picker
+- tapOn: "Return to Savi"
+- assertVisible: "Cancel recording request"
+- tapOn:
+    text: "Cancel recording request"
+    retryTapIfNoChange: true
+- assertVisible: "Start recording"
+- assertNotVisible: "Stop recording"
+- takeScreenshot: native-ios-capture-cancelled
+- tapOn: "Start recording"
+- assertVisible: "Return to Savi"
+- tapOn: "Return to Savi"
+- tapOn:
+    text: "Cancel recording request"
+    retryTapIfNoChange: true
+- assertVisible: "Start recording"

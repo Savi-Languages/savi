@@ -1,0 +1,9 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Test imported audio"
+- extendedWaitUntil:
+    visible: "PASS: imported audio decoded and clipped"
+    timeout: 15000
+- takeScreenshot: imported-native-audio

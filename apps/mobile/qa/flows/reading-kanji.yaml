@@ -1,0 +1,23 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- tapOn: "Open reading QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "雨 (あめ): look up"
+- scrollUntilVisible:
+    element: ".*雨 · あめ / ウ · rain.*"
+    direction: DOWN
+    centerElement: true
+- assertVisible: ".*雨 · あめ / ウ · rain.*"
+- assertNotVisible: "It is raining."
+- takeScreenshot: native-reading-kanji-direct
+- scrollUntilVisible:
+    element: "Examples and AI explanation.*"
+    direction: DOWN
+- tapOn: "Examples and AI explanation.*"
+- scrollUntilVisible:
+    element: "It is raining."
+    direction: DOWN
+- assertVisible: "It is raining."
+- takeScreenshot: native-reading-examples-expanded

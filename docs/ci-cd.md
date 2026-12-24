@@ -1,14 +1,15 @@
 # CI/CD
 
-Five GitHub Actions workflows. One runs the tests — **on merge only; nothing
-tests a PR**; two deploy the always-on services and handle both production
-(merge to `main`) and PR previews; one ships the desktop app, which is
-downloaded rather than deployed and so only runs on a merge; and
+The main test suite runs on pushes to `main` and on manual dispatch.
+The native builds use the same triggers with a path filter on pushes.
+The heard receipt checks also run on relevant pull requests.
 `request-review.yml` asks Leon to review Khalifa's PRs once they are ready.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
 | [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [No tests on PRs](#no-tests-on-prs) |
+| [`native-mobile.yml`](../.github/workflows/native-mobile.yml) | Android unit tests, lint and debug build plus iOS QA build for relevant paths | none |
+| [`heard-receipts.yml`](../.github/workflows/heard-receipts.yml) | receipt backend checks for relevant paths | same checks, including drafts |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -103,13 +104,19 @@ push.
 
 ### No tests on PRs
 
-PRs run no tests at all — not `test.yml`, and not `deploy-cloud.yml`'s
-`cargo check` either. A PR gets only its preview deploys (the web preview
-always, the backend preview behind its label). The whole suite runs once the
-change lands on `main`, so a breakage is found **after** the merge, as a red
-run on `main`. Before merging anything risky, run the checks locally, or use
-*Run workflow* on the branch — that runs every tier, both shipping hosts
-included.
+The full Tests workflow and native builds skip pull request events.
+Before merging, use *Run workflow* on the branch to verify the current
+commit. Tests runs both platform jobs on manual dispatch. Trigger
+**Native mobile builds** separately for Android and iOS.
+
+The native workflow runs automatically when a push to `main` touches
+`apps/mobile/**`, `packages/ui/**`, `pnpm-lock.yaml`, `package.json`,
+`pnpm-workspace.yaml` or the workflow itself. It builds QA artifacts
+without publishing a release.
+
+The heard receipt backend workflow separately tests relevant changes
+on pull requests. A successful preview does not establish that either
+the full suite or native builds ran.
 
 ## Backend previews
 

@@ -1,0 +1,36 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- tapOn: "Open reading QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "Study passage 1"
+- scrollUntilVisible:
+    element: "Choose a word or phrase.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Choose a word or phrase.*"
+- tapOn: "Character 1: 雨"
+- tapOn: "Character 3: 止"
+- scrollUntilVisible:
+    element: "Study selected text"
+    direction: DOWN
+- tapOn: "Study selected text"
+- extendedWaitUntil:
+    visible: "Close 雨が止"
+    timeout: 15000
+- takeScreenshot: native-selected-phrase
+- scrollUntilVisible:
+    element: "Choose a word or phrase.*"
+    direction: DOWN
+- tapOn: "Choose a word or phrase.*"
+- tapOn: "Character 1: 雨"
+- scrollUntilVisible:
+    element: "Study selected text"
+    direction: DOWN
+- tapOn: "Study selected text"
+- extendedWaitUntil:
+    visible: "Close 雨"
+    timeout: 15000
+- assertVisible: "(?s).*rain.*"
+- takeScreenshot: native-selected-character
