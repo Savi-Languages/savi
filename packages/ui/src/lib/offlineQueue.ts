@@ -68,6 +68,7 @@ export type QueuedEvent = {
 export interface EventPoster {
   readonly token?: string | null;
   readonly hasBaseUrl?: boolean;
+  usesAccount?(token?: string | null): boolean;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -295,6 +296,7 @@ export class OfflineQueue {
   private draining = false;
   private drainingOwner: string | null | undefined;
   private followUp = false;
+  private waitingForDaemon = false;
   private receiptWait = new WeakMap<object, number>();
 
   constructor(
@@ -412,11 +414,15 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
-      if ((this.scope?.() ?? this.account?.()) !== this.drainingOwner)
+      if (
+        (this.scope?.() ?? this.account?.()) !== this.drainingOwner ||
+        (this.waitingForDaemon && daemonApi.usesAccount?.(cloudApi.token))
+      )
         this.followUp = true;
       return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
+    this.waitingForDaemon = false;
     this.drainingOwner = this.scope?.() ?? this.account?.();
     try {
       const events = await this.store.getAll();
@@ -428,26 +434,19 @@ export class OfflineQueue {
         // Legacy unowned events are retained but never attributed to a new
         // user.
         if (!this.eligible(event)) continue;
-        const owner = eventOwner(event);
         if (this.account) {
           try {
-            if (accountSubject(cloudApi.token) !== owner) continue;
+            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
           } catch {
             continue;
           }
         }
-        // A mobile/web host cannot deliver a legacy daemon event. Retain it
-        // for desktop without blocking cloud-bound activity behind it.
-        if (
-          (event.kind === "heard" || event.kind === "flag") &&
-          daemonApi.hasBaseUrl === false
-        )
-          continue;
-        if (owner && (event.kind === "heard" || event.kind === "flag")) {
-          // The daemon can retain a previous account during a switch.
-          try {
-            if (accountSubject(daemonApi.token) !== owner) continue;
-          } catch {
+        if (event.kind === "heard" || event.kind === "flag") {
+          if (daemonApi.hasBaseUrl === false) continue;
+          // LAN access alone cannot attribute signed-in playback. Keep the
+          // event until trust is ready, but continue with cloud-only rows.
+          if (this.account && !daemonApi.usesAccount?.(cloudApi.token)) {
+            this.waitingForDaemon = true;
             continue;
           }
         }

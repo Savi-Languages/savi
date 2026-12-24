@@ -1,4 +1,4 @@
-import { accountScope } from "./accountSubject";
+import { accountScope, hasLiveSession } from "./accountSubject";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
@@ -297,6 +297,11 @@ export class ApiClient {
     else this.storage.removeItem(this.mediaTokenKey);
   }
 
+  // The bearer may still be a local capability after switching accounts.
+  usesAccount(token?: string | null): boolean {
+    return !!token && token === this.accountToken && hasLiveSession(token);
+  }
+
   /** Optional account identity sent separately from the bearer capability. */
   setAccountToken(token: string): void {
     const v = token.trim();
@@ -506,8 +511,22 @@ export class ApiClient {
     );
   }
 
+  // Trust must not switch owners underneath in-flight playback writes.
+  private playbackWrites = new Set<Promise<unknown>>();
+
+  private trackPlayback<T>(write: Promise<T>): Promise<T> {
+    this.playbackWrites.add(write);
+    return write.finally(() => this.playbackWrites.delete(write));
+  }
+
+  async waitForPlaybackWrites(): Promise<void> {
+    await Promise.allSettled(this.playbackWrites);
+  }
+
   postHeard(payload: HeardPayload): Promise<HeardResponse> {
-    return this.postJson<HeardResponse>("/v2/events/heard", payload);
+    return this.trackPlayback(
+      this.postJson<HeardResponse>("/v2/events/heard", payload),
+    );
   }
 
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
@@ -521,7 +540,9 @@ export class ApiClient {
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {
-    return this.postJson<FlagResponse>("/v2/events/flag", payload);
+    return this.trackPlayback(
+      this.postJson<FlagResponse>("/v2/events/flag", payload),
+    );
   }
 
   /** Idempotent batch ingest — the whole sync protocol. The UI only ever

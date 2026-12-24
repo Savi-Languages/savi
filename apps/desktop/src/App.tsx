@@ -76,13 +76,7 @@ function SignedIn({
   // job that must stay with the webview — it owns the Supabase session), and
   // stop the loop on sign-out.
   useEffect(() => {
-    const controller = new AbortController();
-    void pushSessionToShell(session).then((restored) => {
-      if (!controller.signal.aborted) {
-        void provisionDaemonTrust(session, controller.signal, restored);
-      }
-    });
-    return () => controller.abort();
+    return provisionDaemonTrust(session, pushSessionToShell);
   }, [session]);
   useLayoutEffect(
     () => (supabase ? watchForStaleToken(supabase) : undefined),
