@@ -75,5 +75,7 @@ pub async fn dictionary(
             result["metadata"] = dict::reading_metadata(&term);
         }
         Json(result)
-    }).await.map_err(|_| ApiError::internal("Dictionary lookup failed"))
+    })
+    .await
+    .map_err(|_| ApiError::internal("Dictionary lookup failed"))
 }
