@@ -195,9 +195,16 @@ const continuousEpisodes: LibraryEpisode[] = [
   },
 ];
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const pipelineQa = new URLSearchParams(location.search).has("pipeline");
+const nativeFetch = globalThis.fetch.bind(globalThis);
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (
+    pipelineQa &&
+    (path.startsWith("/v2/watch-review") || path.startsWith("/v2/settings"))
+  )
+    return nativeFetch(path, init);
   // There is no remote history. Exercise the local checkpoint on reload.
   if (path.startsWith("/v2/playback-positions/"))
     return respond(init?.method === "PUT" ? body : null);
@@ -405,7 +412,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
-  if (path === "/v2/events/heard") {
+  if (path === "/v2/events/heard" || path === "/v2/events/heard-once") {
     const headers = new Headers(init?.headers);
     if (
       surface === "current-audio" &&
@@ -415,7 +422,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond({ error: "Unauthenticated playback" }, 401);
     }
     qaActivity.heard.push(body);
-    return respond({ ok: true });
+    return respond({ ok: true, eventId: body.eventId });
   }
   if (path === "/v2/events") {
     qaActivity.sessions.push(
@@ -555,10 +562,10 @@ const qaClaims = {
   exp: Math.floor(Date.now() / 1000) + 3600,
 };
 const qaSession = `x.${btoa(JSON.stringify(qaClaims))}.x`;
-api.setToken(qaSession);
+api.setToken(pipelineQa ? "dev:review-qa" : qaSession);
 daemonApi.setAccountToken(qaSession);
 // The fixture bypasses AuthGate, which selects the signed-in storage scope.
-positions.setUser("qa-account");
+positions.setUser(pipelineQa ? "review-qa" : "qa-account");
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
 const playerAudioUrl = new URL(
