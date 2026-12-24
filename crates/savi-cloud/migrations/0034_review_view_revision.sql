@@ -25,7 +25,5 @@ CREATE TRIGGER review_sources_revision AFTER INSERT OR UPDATE OR DELETE ON revie
  FOR EACH ROW EXECUTE FUNCTION public.bump_review_view_revision();
 CREATE TRIGGER review_vocabulary_view_revision AFTER INSERT OR UPDATE OR DELETE ON review_vocabulary
  FOR EACH ROW EXECUTE FUNCTION public.bump_review_view_revision();
-CREATE INDEX watch_review_point ON watch_review(user_id,(payload::jsonb->'learningPoint'->>'id'));
-CREATE INDEX watch_review_source_text ON watch_review(user_id,(md5(payload::jsonb->>'lineText')));
 CREATE INDEX watch_review_admissions ON watch_review_actions(user_id,((payload::jsonb->>'atMs')::bigint)) WHERE payload::jsonb->>'action'='admit';
 CREATE INDEX review_recent_metadata ON review_analysis_jobs(user_id,interested DESC,available_at DESC,id);

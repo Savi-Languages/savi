@@ -523,13 +523,33 @@ pub struct WatchAction {
     pub at_ms: i64,
 }
 
+pub(crate) fn records_knowledge(
+    item: &WatchItem,
+    action: &WatchAction,
+) -> bool {
+    // Keep the rating on malformed legacy captures. Their NUL-bearing
+    // keys cannot represent a word in PostgreSQL text or text[] columns.
+    // Stripping the NUL would mark a different word as known.
+    matches!(
+        action.action.as_str(),
+        "already_known" | "learn" | "undo_known"
+    ) && item.learning_kind == "vocabulary"
+        && !item.lang.contains('\0')
+        && !item.focus.contains('\0')
+        && item.learning_point.as_ref().is_none_or(|p| {
+            !p.term.contains('\0')
+                && !p.id.contains('\0')
+                && p.forms.iter().all(|f| !f.contains('\0'))
+        })
+}
+
 /// Explicit knowledge corrections also feed the shared word projection, with
 /// the SAME durable action ID and timestamp. Store writes both atomically.
 pub fn word_action(
     item: &WatchItem,
     action: &WatchAction,
 ) -> Option<savi_core::encounter::LearningAction> {
-    if item.learning_kind != "vocabulary" || item.focus.trim().is_empty() {
+    if !records_knowledge(item, action) || item.focus.trim().is_empty() {
         return None;
     }
     let lemma = item

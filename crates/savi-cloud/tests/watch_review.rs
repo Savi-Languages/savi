@@ -1,3 +1,6 @@
+#[cfg(feature = "postgres")]
+mod review_database;
+
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -257,47 +260,40 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
 }
 
 #[cfg(feature = "postgres")]
-async fn migrated_test_store(url: &str) -> savi_cloud::store::PgStore {
-    let parsed = url::Url::parse(url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/savi_feature_test");
-    let store = savi_cloud::store::PgStore::connect_for_tests(url)
+#[test]
+#[should_panic(expected = "Use a plain fixture URL")]
+fn fixture_rejects_database_overrides_before_connecting() {
+    review_database::fixture_url(
+        "postgres://127.0.0.1/savi_feature_test?dbname=other",
+    );
+}
+
+#[cfg(feature = "postgres")]
+async fn migrated_test_store() -> Option<(String, savi_cloud::store::PgStore)> {
+    let url = match review_database::isolated_database_url().await {
+        Ok(fresh) => fresh,
+        Err(std::env::VarError::NotPresent) => {
+            let url = std::env::var("SAVI_TEST_DATABASE_URL").ok()?;
+            let parsed = review_database::fixture_url(&url);
+            assert_eq!(parsed.path(), "/savi_feature_test");
+            url
+        }
+        Err(_) => panic!("Invalid Review fixture configuration"),
+    };
+    let store = savi_cloud::store::PgStore::connect_for_tests(&url)
         .await
         .unwrap();
     store.migrate().await.unwrap();
-    store
+    Some((url, store))
 }
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
     use savi_cloud::store::{PgStore, Store};
-    let url = if let Ok(base) = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL") {
-        let mut parsed = url::Url::parse(&base).unwrap();
-        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-        assert!(matches!(parsed.port(), Some(55439 | 55441)));
-        let pool = sqlx::PgPool::connect(&base)
-            .await
-            .expect("configured test database must be reachable");
-        let name = format!("savi79_contract_{}", uuid::Uuid::new_v4().simple());
-        sqlx::query(&format!(
-            "CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8'"
-        ))
-        .execute(&pool)
-        .await
-        .expect("isolated test database creation");
-        pool.close().await;
-        parsed.set_path(&format!("/{name}"));
-        parsed.to_string()
-    } else if let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") {
-        let parsed = url::Url::parse(&url).unwrap();
-        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-        assert_eq!(parsed.path(), "/savi_feature_test");
-        url
-    } else {
+    let Some((url, store)) = migrated_test_store().await else {
         return;
     };
-    let store = migrated_test_store(&url).await;
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
         text_timing: "timed".into(),
@@ -381,6 +377,39 @@ async fn local_postgres_preserves_review_state_across_connections() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].dismissed);
     assert_eq!(rows[0].due_at_ms, 1);
+
+    let mut point = value;
+    point.id = "prepared".into();
+    point.focus = " ".into();
+    let meaning = format!("a\0\u{1}{}", "本".repeat(130));
+    point.learning_point = Some(savi_cloud::review_pipeline::Point {
+        id: "test-point".into(),
+        term: "本".into(),
+        meaning: meaning.clone(),
+        forms: vec!["本".into()],
+    });
+    fresh.watch_review_save(&user, point).await.unwrap();
+    fresh
+        .watch_review_action(
+            &user,
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: "prepared".into(),
+                action: "already_known".into(),
+                at_ms: 20000,
+            },
+            3,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let profile = fresh.review_profile(&user).await.unwrap();
+    assert_eq!(profile["recordCount"], 1);
+    assert_eq!(profile["sample"][0]["forms"][0], "本");
+    assert_eq!(
+        profile["sample"][0]["meaning"],
+        meaning.chars().take(128).collect::<String>()
+    );
 }
 
 #[tokio::test]
@@ -1499,10 +1528,10 @@ async fn review_shelf_groups_sources_and_pages_only_ready_private_items() {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
-    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+    let Some((url, store)) = migrated_test_store().await else {
         return;
     };
-    let store = Arc::new(migrated_test_store(&url).await);
+    let store = Arc::new(store);
     let owner = format!("shelf-{}", uuid::Uuid::new_v4());
     let app = app_with_store(store, None);
     check_shelf(app.clone(), &owner).await;
@@ -1587,14 +1616,72 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
+async fn review_indexes_upgrade_without_conflating_legacy_text() {
+    use savi_cloud::store::PgStore;
+    use sqlx::Connection;
+    let Ok(url) = review_database::isolated_database_url().await else {
+        return;
+    };
+    let store = PgStore::connect_for_tests(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    // Recreate the earlier preview in this test's empty, private database.
+    sqlx::raw_sql(
+        "DROP INDEX watch_review_point, watch_review_source_text;
+         CREATE INDEX watch_review_point ON watch_review
+            (user_id,(payload::jsonb->'learningPoint'->>'id'));
+         CREATE INDEX watch_review_source_text ON watch_review
+            (user_id,(md5(payload::jsonb->>'lineText')));
+         DELETE FROM schema_migrations WHERE name IN
+            ('0041_review_index_json.sql','0042_review_point.sql',
+             '0043_review_source_text.sql')",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    store.migrate().await.unwrap();
+    let indexes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_indexes WHERE tablename='watch_review'
+         AND indexname IN ('watch_review_point','watch_review_source_text')
+         AND indexdef LIKE '%review_index_json%'",
+    )
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(indexes, 2);
+    for (id, text) in [("nul", "a\0b"), ("literal", r"a\u0000b")] {
+        sqlx::query(
+            "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
+             VALUES ('test',$1,$2,1)",
+        )
+        .bind(id)
+        .bind(serde_json::json!({"lineText": text}).to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    }
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM watch_review WHERE user_id='test'
+         AND md5(public.review_index_json(payload)->>'lineText')=md5($1)
+         AND public.review_index_json(payload)->>'lineText'=$1",
+    )
+    .bind(r"a\u0000b")
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(ids, ["literal"]);
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
 async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
 {
     use serde_json::json;
     use sqlx::Connection;
-    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+    let Some((url, store)) = migrated_test_store().await else {
         return;
     };
-    let store = Arc::new(migrated_test_store(&url).await);
+    let store = Arc::new(store);
     let app = app_with_store(store, None);
     let owner = format!("unicode-{}", uuid::Uuid::new_v4());
     let auth = format!("Bearer dev:{owner}");
@@ -1607,7 +1694,25 @@ async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
     let (status, saved) =
         req(&app, &auth, "POST", "/v2/watch-review", source).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["lineText"], "本\0を読む。");
+    assert_eq!(saved["context"][0], "context\0line");
+    assert_eq!(saved["focus"], "本\0");
     let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    for text in ["a\0b", r"a\u0000b", "a\u{1}b", "a\\\0b", "ab"] {
+        let (encoded, plain): (String, Option<String>) = sqlx::query_as(
+            "SELECT label,public.review_job_label(label) FROM \
+             (SELECT public.review_index_json($1)->>'lineText' AS label) s",
+        )
+        .bind(json!({"lineText": text}).to_string())
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+        let expected = text
+            .replace('\u{1}', "\u{1}\u{2}")
+            .replace('\0', "\u{1}\u{1}");
+        assert_eq!(encoded, expected);
+        assert_eq!(plain.as_deref(), (!text.contains('\0')).then_some(text));
+    }
     // Old captures and projections created by the initial PR must both refresh.
     sqlx::query("UPDATE watch_review SET shelf='{}'::jsonb WHERE user_id=$1")
         .bind(&owner)
@@ -1638,6 +1743,37 @@ async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
                 .await;
         assert_eq!(page["items"][0], saved);
     }
+    let path = format!("/v2/watch-review/{}", saved["id"].as_str().unwrap());
+    let (status, rated) = req(
+        &app,
+        &auth,
+        "PUT",
+        &path,
+        json!({"rating":"already_known","actionId":uuid::Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rated}");
+    assert_eq!(rated["focus"], "本\0");
+    assert_eq!(rated["feedback"], "already_known");
+    let (_, list) = req(&app, &auth, "GET", "/v2/watch-review", json!(null))
+        .await;
+    assert_eq!(list["items"][0], rated);
+    let actions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM learning_actions WHERE user_id=$1",
+    )
+    .bind(&owner)
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(actions, 0);
+    let words: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM review_vocabulary WHERE user_id=$1",
+    )
+    .bind(&owner)
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(words, 0);
 }
 
 async fn check_shelf(app: axum::Router, owner: &str) {
