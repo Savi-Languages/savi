@@ -13,6 +13,11 @@ pub fn jobs(
     offset: usize,
     sentences: &[Sentence],
 ) -> Vec<Job> {
+    // Match the PostgreSQL Review projection in the memory store too.
+    // Leave the synced Reading document and checkpoint previews intact.
+    let project = |s: &str| s.replace('\0', " ");
+    let author = project(author);
+    let title = project(title);
     // Include the previous three context sentences in the bounded source slice.
     let begin = offset.saturating_sub(3);
     sentences
@@ -30,10 +35,10 @@ pub fn jobs(
                 "lineStartMs":timed.map_or(0,|v|v.0),
                 "lineEndMs":timed.map_or(0,|v|v.1),
             "textTiming":if timed.is_some(){"timed"}else{"untimed"},
-                "lineText":s.text,
+                "lineText":project(&s.text),
                 "kind":"hover",
             "context":sentences[n.saturating_sub(3)..n].iter().map(|s|&s.text)
-            .filter(|t|t.len()<=4000).collect::<Vec<_>>() }))
+            .map(|t|project(t)).filter(|t|t.len()<=4000).collect::<Vec<_>>() }))
             .ok()?;
             valid_line(&line).then(|| Job::stored(user, line))
         })
