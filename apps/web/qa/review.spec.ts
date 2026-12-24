@@ -679,9 +679,13 @@ test(
     // play. Keep the real media clock, seekable ranges and pause events.
     await audio.evaluate((node) => {
       const media = node as HTMLAudioElement;
-      media.addEventListener("playing", () => {
-        media.playbackRate = 0.25;
-      }, { once: true });
+      media.addEventListener(
+        "playing",
+        () => {
+          media.playbackRate = 0.25;
+        },
+        { once: true },
+      );
     });
     await activate(
       page.getByRole("button", { name: "Play", exact: true }),
@@ -702,18 +706,20 @@ test(
     await expect(dialog.getByText("著しい", { exact: true })).toBeVisible();
     await expect
       .poll(
-        () => audio.evaluate((node) => {
-          const el = node as HTMLAudioElement;
-          return el.paused && !el.seeking;
-        }),
+        () =>
+          audio.evaluate((node) => {
+            const el = node as HTMLAudioElement;
+            return el.paused && !el.seeking;
+          }),
         { timeout: 8000 },
       )
       .toBe(true);
     const { stoppedAt, seekable } = await audio.evaluate((node) => {
       const el = node as HTMLAudioElement;
       const ranges = el.seekable;
-      const seekable = Array.from({ length: ranges.length }, (_, i) =>
-        ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
+      const seekable = Array.from(
+        { length: ranges.length },
+        (_, i) => ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
       ).some(Boolean);
       return { stoppedAt: el.currentTime, seekable };
     });
@@ -758,7 +764,9 @@ test(
     // Words in the sentence are separate controls. Verify the whole quote.
     const quote = definition.locator(".reading-quote");
     await expect(quote).toBeVisible();
-    await expect(quote).toHaveText("弁護士の信用と秩序を著しく低下させたんだぞ。");
+    await expect(quote).toHaveText(
+      "弁護士の信用と秩序を著しく低下させたんだぞ。",
+    );
     const translation = definition.getByRole("region", {
       name: "Sentence translation",
     });
@@ -801,13 +809,10 @@ test(
 );
 
 function savedPosition(page: Page, id: string, user = "qa-account") {
-  return page.evaluate(
-    (key) => {
-      const raw = localStorage.getItem(key);
-      return raw === null ? null : JSON.parse(raw).positionMs;
-    },
-    `savi.pos.u:${user}:ingest:${id}`,
-  );
+  return page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw === null ? null : JSON.parse(raw).positionMs;
+  }, `savi.pos.u:${user}:ingest:${id}`);
 }
 
 test(
@@ -839,6 +844,9 @@ test(
     await page.goto("/qa/?surface=current-audio&seed=1");
     await expect(page.getByLabel("Open the player")).toContainText(
       "The episode that stays",
+    );
+    await expect(page.getByLabel("Open the player")).toContainText(
+      "0:13 / 0:30",
     );
     expect(await savedPosition(page, "sample-current")).toBe(12500);
     expect(
@@ -909,9 +917,16 @@ test(
             () =>
               (
                 window as Window & {
-                  __saviQaActivity?: { heard: unknown[] };
+                  __saviQaActivity?: {
+                    heard: Array<{ episodeId: string; mediaTimeMs: number }>;
+                  };
                 }
-              ).__saviQaActivity?.heard.length ?? 0,
+              ).__saviQaActivity?.heard.filter(
+                (row) =>
+                  row.episodeId === "sample-current" &&
+                  row.mediaTimeMs >= 0 &&
+                  row.mediaTimeMs < 6000,
+              ).length ?? 0,
           ),
         { timeout: 5000 },
       )

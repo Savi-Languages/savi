@@ -4,11 +4,9 @@ import { accountSubject } from "./accountSubject";
 // remove each entry only after a successful post.
 //
 // Differences from ondoku (per the savi player spec):
-// - drain() stops on the FIRST transient failure (events must reach the daemon
-//   in
-//   order — a heard/flag stream is meaningless shuffled), instead of
-//   skip-and-continue. A permanent cloud heard-ID conflict is retained but
-//   skipped, so it cannot indefinitely block unrelated learning activity.
+// - Stop on network failure. If desktop identity is unavailable, hold
+//   playback rows in order while unrelated cloud work continues. Permanent
+//   cloud heard-ID conflicts stay queued without blocking later events.
 // - When IndexedDB is unavailable (node/vitest, exotic webviews) a
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
@@ -69,9 +67,12 @@ export interface EventPoster {
   readonly token?: string | null;
   readonly hasBaseUrl?: boolean;
   usesAccount?(token?: string | null): boolean;
-  postHeard(payload: HeardPayload): Promise<HeardResponse>;
+  postHeard(
+    payload: HeardPayload,
+    accountBearer?: string,
+  ): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
-  postFlag(payload: FlagPayload): Promise<FlagResponse>;
+  postFlag(payload: FlagPayload, accountBearer?: string): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
   postEvents(batch: EventBatchPayload): Promise<PushResponse>;
   postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse>;
@@ -423,6 +424,8 @@ export class OfflineQueue {
     }
     this.draining = true;
     this.waitingForDaemon = false;
+    let denied: string | undefined;
+    const missing = new Set<string>();
     this.drainingOwner = this.scope?.() ?? this.account?.();
     try {
       const events = await this.store.getAll();
@@ -434,18 +437,28 @@ export class OfflineQueue {
         // Legacy unowned events are retained but never attributed to a new
         // user.
         if (!this.eligible(event)) continue;
+        let token: string | undefined;
         if (this.account) {
           try {
-            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+            token = cloudApi.token ?? undefined;
+            if (accountSubject(token) !== eventOwner(event)) continue;
           } catch {
             continue;
           }
         }
-        if (event.kind === "heard" || event.kind === "flag") {
-          if (daemonApi.hasBaseUrl === false) continue;
-          // LAN access alone cannot attribute signed-in playback. Keep the
-          // event until trust is ready, but continue with cloud-only rows.
-          if (this.account && !daemonApi.usesAccount?.(cloudApi.token)) {
+        const playback = event.kind === "heard" || event.kind === "flag";
+        if (playback) {
+          // Once a playback row waits, later rows must not overtake it.
+          if (
+            this.waitingForDaemon ||
+            denied ||
+            missing.has(event.payload.episodeId)
+          )
+            continue;
+          if (
+            daemonApi.hasBaseUrl === false ||
+            (this.account && (!token || !daemonApi.usesAccount?.(token)))
+          ) {
             this.waitingForDaemon = true;
             continue;
           }
@@ -475,12 +488,37 @@ export class OfflineQueue {
           }
         }
         try {
-          if ((await postEvent(cloudApi, daemonApi, event)) === "expired") {
+          const result = await postEvent(
+            cloudApi,
+            daemonApi,
+            event,
+            playback ? token : undefined,
+          );
+          if (result === "expired") {
             await this.store.delete(event.id);
             expired += 1;
             continue;
           }
         } catch (error) {
+          if (
+            playback &&
+            token &&
+            error &&
+            typeof error === "object" &&
+            "status" in error
+          ) {
+            // A deleted episode or missing line must not block every other
+            // episode. Keep its rows and IDs in case the sidecar returns.
+            if (error.status === 404) {
+              missing.add(event.payload.episodeId);
+              continue;
+            }
+            // The scoped outbox returns 409 while sign-in is pending.
+            if ([401, 403, 409].includes(Number(error.status))) {
+              denied = token;
+              continue;
+            }
+          }
           if (
             event.kind === "heardText" &&
             event.payload.requireReceipt &&
@@ -518,6 +556,17 @@ export class OfflineQueue {
       };
     } finally {
       this.draining = false;
+      // A refresh may have finished before the rejection arrived. Never
+      // immediately retry the same rejected credential.
+      if (denied && !this.followUp) {
+        try {
+          const next = cloudApi.token;
+          if (next !== denied && daemonApi.usesAccount?.(next))
+            this.followUp = true;
+        } catch {
+          // Storage unavailable. Leave the row for a later drain.
+        }
+      }
       if (this.followUp) {
         this.followUp = false;
         void this.drain(cloudApi, daemonApi).catch(() => {});
@@ -546,6 +595,7 @@ async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
   event: QueuedEvent,
+  accountBearer?: string,
 ): Promise<void | "expired"> {
   switch (event.kind) {
     case "netflixImport":
@@ -560,7 +610,7 @@ async function postEvent(
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":
-      await daemonApi.postHeard(event.payload);
+      await daemonApi.postHeard(event.payload, accountBearer);
       return;
     case "heardText":
       // Queue identity is persisted before network I/O, including legacy q-...
@@ -578,7 +628,7 @@ async function postEvent(
       }
       return result.expired ? "expired" : undefined;
     case "flag":
-      await daemonApi.postFlag(event.payload);
+      await daemonApi.postFlag(event.payload, accountBearer);
       return;
     case "markKnown":
       await cloudApi.markKnown(event.payload);
