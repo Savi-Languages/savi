@@ -27,7 +27,9 @@ fn app_with_state() -> (axum::Router, Arc<AppState>) {
 
 /// A router over a store someone else owns — for simulating a SECOND instance
 /// (a Cloud Run cold start) against the same database: fresh memory, same rows.
-fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
+fn app_sharing(
+    store: Arc<dyn savi_cloud::store::Store>,
+) -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -387,6 +389,212 @@ async fn heard_text_credits_only_the_named_surfaces_in_context() {
     )
     .await;
     assert_eq!(none["lemmas"], 0, "{none}");
+}
+
+#[tokio::test]
+async fn heard_partial_retry_keeps_original_positions_and_fills_only_gaps() {
+    let (app, state) = app_with_state();
+    let path = "/v2/events/heard";
+    // An old offline listen is still valid. First store only position 1.
+    let mut body = serde_json::json!({
+        "lang": "es", "text": "gato perro gato", "eventId": "q-123",
+        "occurredAtMs": 1, "onlySurfaces": ["perro"]
+    });
+    let (status, partial) = send(&app, post(path, body.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(partial["lemmas"], 1);
+    let rows = state.store.streams("leon", "es").await.unwrap().0;
+    assert_eq!(rows.len(), 1);
+    let original = &rows[0].id;
+    // The same outbox can retry after a server update.
+    assert_eq!(
+        original,
+        "savi.heard.v1:5a4d466f-4601-5fc0-919a-787d1967606b"
+    );
+
+    body.as_object_mut().unwrap().remove("onlySurfaces");
+    for _ in 0..2 {
+        let (status, data) = send(&app, post(path, body.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(data["eventId"], "q-123");
+        assert_eq!(data["lemmas"], 3);
+        let rows = state.store.streams("leon", "es").await.unwrap().0;
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|e| e.occurred_at_ms == 1));
+        assert!(rows
+            .iter()
+            .any(|e| &e.id == original && e.surface == "perro"));
+        assert_eq!(rows.iter().filter(|e| e.surface == "gato").count(), 2);
+    }
+    // A fresh listen of the same words still counts.
+    body["eventId"] = "q-124".into();
+    assert_eq!(send(&app, post(path, body)).await.0, StatusCode::OK);
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 6);
+}
+
+async fn check_parallel_listens(
+    a: axum::Router,
+    b: axum::Router,
+    state: Arc<AppState>,
+) {
+    let user = uuid::Uuid::new_v4().to_string();
+    let other = uuid::Uuid::new_v4().to_string();
+    let make = |owner: &str, path: &str| {
+        let body = serde_json::json!({
+            "lang": "ja", "text": "黙秘 黙秘",
+            "eventId": "native:listen.42", "occurredAtMs": T0
+        });
+        let mut req = post(path, body);
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer dev:{owner}").parse().unwrap(),
+        );
+        req
+    };
+    let standard = "/v2/events/heard";
+    let strict = "/v2/events/heard-once";
+    let (left, right) = tokio::join!(
+        send(&a, make(&user, standard)),
+        send(&b, make(&user, strict))
+    );
+    for (status, body) in [left, right, send(&b, make(&other, strict)).await] {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["lemmas"], 2);
+        assert_eq!(body["eventId"], "native:listen.42");
+    }
+    let mut ids = std::collections::HashSet::new();
+    for owner in [user, other] {
+        let rows = state.store.streams(&owner, "ja").await.unwrap().0;
+        assert_eq!(rows.len(), 2);
+        for e in rows {
+            assert!(ids.insert(e.id));
+        }
+    }
+}
+
+#[tokio::test]
+async fn heard_parallel_retries_are_idempotent_and_account_scoped() {
+    let store = Arc::new(InMemoryStore::default());
+    let (a, state) = app_sharing(store.clone());
+    check_parallel_listens(a, app_sharing(store).0, state).await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+async fn heard_retries_across_independent_database_connections() {
+    use savi_cloud::store::PgStore;
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let a = PgStore::connect_for_tests(&url).await.unwrap();
+    let b = PgStore::connect_for_tests(&url).await.unwrap();
+    a.migrate().await.unwrap();
+    let (a, state) = app_sharing(Arc::new(a));
+    check_parallel_listens(a, app_sharing(Arc::new(b)).0, state).await;
+}
+
+#[tokio::test]
+async fn event_batches_cannot_claim_server_playback_keys() {
+    let (app, state) = app_with_state();
+    let id = "savi.heard.v1:5a4d466f-4601-5fc0-919a-787d1967606b";
+    let event = |id: &str| {
+        serde_json::json!({
+            "id":id,"lang":"es","surface":"perro",
+            "occurredAtMs":T0,"createdAtMs":T0
+        })
+    };
+    let batch = serde_json::json!({
+        "encounters":[event("ordinary"),event(id)]
+    });
+    let mut req = post("/v2/events", batch);
+    req.headers_mut()
+        .insert(header::AUTHORIZATION, "Bearer dev:other".parse().unwrap());
+    assert_eq!(send(&app, req).await.0, StatusCode::BAD_REQUEST);
+    assert!(state
+        .store
+        .streams("other", "es")
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+}
+
+#[tokio::test]
+async fn heard_strict_outbox_cannot_fall_back_to_a_new_listen() {
+    let (app, state) = app_with_state();
+    let (_, info) = send(&app, get("/v2/info")).await;
+    assert_eq!(info["capabilities"]["heardOnceV1"], true);
+    assert!(info["capabilities"].get("heardReceiptsV1").is_none());
+    let body = serde_json::json!({"lang":"es", "text":"gato"});
+    let (status, _) =
+        send(&app, post("/v2/events/heard-once", body.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for id in ["".into(), "bad/id".into(), "x".repeat(129)] {
+        let mut invalid = body.clone();
+        invalid["eventId"] = id.into();
+        invalid["occurredAtMs"] = T0.into();
+        let (status, _) = send(&app, post("/v2/events/heard", invalid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    for timestamp in [None, Some(i64::MAX)] {
+        let invalid = serde_json::json!({
+            "lang":"es", "text":"gato", "eventId":"q-123",
+            "occurredAtMs":timestamp
+        });
+        let req = post("/v2/events/heard-once", invalid);
+        assert_eq!(send(&app, req).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(state
+        .store
+        .streams("leon", "es")
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    for _ in 0..2 {
+        let (_, reply) =
+            send(&app, post("/v2/events/heard", body.clone())).await;
+        assert_eq!(reply, serde_json::json!({"lemmas":1}));
+    }
+    assert_eq!(state.store.streams("leon", "es").await.unwrap().0.len(), 2);
+}
+
+#[tokio::test]
+async fn heard_ingest_refreshes_reports_but_replays_do_not_rebuild() {
+    let (app, state) = app_with_state();
+    let uri =
+        format!("/v2/words/es/distribution?gainsFrom={}", T0 - 86_400_000);
+    let (status, before) = send(&app, get(&uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["summary"]["tracked"], 0);
+    let (_, report_before) = send(&app, get("/v2/words/es/report")).await;
+    let payload = serde_json::json!({
+        "eventId":"cache-refresh",
+        "lang":"es",
+        "text":"nube",
+        "occurredAtMs":savi_core::event::now_ms()
+    });
+    assert_eq!(
+        send(&app, post("/v2/events/heard", payload.clone()))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (_, after) = send(&app, get(&uri)).await;
+    assert_eq!(after["summary"]["tracked"], 1);
+    let (_, report_after) = send(&app, get("/v2/words/es/report")).await;
+    assert_ne!(report_before, report_after);
+    assert_eq!(state.distribution_builds("leon", "es"), 2);
+    assert_eq!(
+        send(&app, post("/v2/events/heard", payload)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(send(&app, get(&uri)).await.1, after);
+    assert_eq!(send(&app, get("/v2/words/es/report")).await.1, report_after);
+    assert_eq!(
+        state.distribution_builds("leon", "es"),
+        2,
+        "retry does not invalidate unchanged data"
+    );
 }
 
 #[tokio::test]

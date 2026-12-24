@@ -36,11 +36,14 @@ pub async fn health() -> &'static str {
 pub async fn info() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "service": "savi-cloud",
+        "capabilities": {"heardOnceV1": true},
         "version": env!("CARGO_PKG_VERSION"),
         "gitSha": env!("SAVI_GIT_SHA"),
         "builtAt": env!("SAVI_BUILT_AT"),
     }))
 }
+
+const HEARD_KEY_PREFIX: &str = "savi.heard.v1:";
 
 /// `POST /v2/events` — idempotent batch ingest for the authenticated user.
 pub async fn post_events(
@@ -48,6 +51,18 @@ pub async fn post_events(
     AuthUser(user): AuthUser,
     Json(batch): Json<EventBatch>,
 ) -> ApiResult<Json<PushResponse>> {
+    // The server derives listened-token IDs. Client batches cannot claim them.
+    if batch
+        .encounters
+        .iter()
+        .map(|e| &e.id)
+        .chain(batch.actions.iter().map(|a| &a.id))
+        .chain(batch.sessions.iter().map(|s| &s.id))
+        .chain(batch.reviews.iter().map(|r| &r.id))
+        .any(|id| id.starts_with(HEARD_KEY_PREFIX))
+    {
+        return Err(ApiError::bad_request("reserved playback ID"));
+    }
     Ok(Json(ingest(&state, &user, batch).await?))
 }
 
@@ -1048,6 +1063,8 @@ pub struct MarkKnownBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeardTextBody {
+    /// One immutable listen. Omitted by clients without a durable outbox.
+    event_id: Option<String>,
     lang: String,
     /// The subtitle line text — the cloud tokenizes it (the client on web /
     /// phone has no analyzer). For a LOCAL episode the daemon does this from
@@ -1090,18 +1107,59 @@ pub(crate) fn base_lang(lang: &str) -> String {
         .to_lowercase()
 }
 
+/// Persisted Android outboxes require an acknowledgement. An older server
+/// cannot silently accept these writes as fresh listens on every retry.
+pub async fn post_heard_once(
+    state: State<Arc<AppState>>,
+    user: AuthUser,
+    body: Json<HeardTextBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.event_id.is_none() {
+        return Err(ApiError::bad_request("eventId is required"));
+    }
+    post_heard(state, user, body).await
+}
+
+// Stable on every server. The primary key spans all accounts. Tuple encoding
+// keeps the fields separate even when an account or event ID contains ':'.
+fn heard_token_id(user: &str, event: &str, index: usize) -> String {
+    let key = serde_json::to_vec(&("savi.heard.v1", user, event, index))
+        .expect("strings and token indexes are JSON serializable");
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &key);
+    format!("{HEARD_KEY_PREFIX}{id}")
+}
+
 /// `POST /v2/events/heard` — playback exposure for a Drive-sourced episode
 /// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
 /// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
 /// reportable token, so passive listening still feeds the word report. A
-/// language without an analyzer records nothing (returns 0). Server-generated
-/// UUIDs — the exposure stream is high-volume and approximate, matching the
-/// daemon's `post_heard`.
+/// language without an analyzer records nothing (returns 0). With an event ID,
+/// retries reuse the same token keys. Without one each play is distinct.
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Json(body): Json<HeardTextBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if let Some(id) = body.event_id.as_deref() {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+        {
+            return Err(ApiError::bad_request(
+                "eventId must be 1-128 ASCII letters, digits, or -_.:",
+            ));
+        }
+        let occurred = body.occurred_at_ms.ok_or_else(|| {
+            ApiError::bad_request("occurredAtMs is required with eventId")
+        })?;
+        if occurred > now_ms().saturating_add(300_000) {
+            return Err(ApiError::bad_request(
+                "occurredAtMs is more than five minutes in the future",
+            ));
+        }
+    }
     let lang = base_lang(&body.lang);
     let default_ctx = body.encounter_context.unwrap_or_default();
     let focus = body.focus_surface.as_deref().map(str::to_lowercase);
@@ -1111,7 +1169,10 @@ pub async fn post_heard(
         .map(|list| list.iter().map(|s| s.to_lowercase()).collect());
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
-        for token in analyzer.reportable_lemmas(&body.text) {
+        // Count positions before filtering. Equal words in a single line
+        // are distinct exposures, and a partial retry must fill only gaps.
+        let tokens = analyzer.reportable_lemmas(&body.text);
+        for (index, token) in tokens.into_iter().enumerate() {
             if only
                 .as_ref()
                 .is_some_and(|o| !o.contains(&token.surface.to_lowercase()))
@@ -1120,6 +1181,9 @@ pub async fn post_heard(
             }
             let mut e =
                 TokenEncounter::new(&lang, &token.surface, body.source.clone());
+            if let Some(id) = body.event_id.as_deref() {
+                e.id = heard_token_id(&user, id, index);
+            }
             e.reading = token.reading;
             e.pos = Some(token.pos);
             e.encounter_context = match (&focus, body.focus_context) {
@@ -1144,7 +1208,11 @@ pub async fn post_heard(
         },
     )
     .await?;
-    Ok(Json(serde_json::json!({ "lemmas": lemmas })))
+    // This counts analyzed tokens, even when ingest stored zero new rows.
+    Ok(Json(match body.event_id {
+        Some(id) => serde_json::json!({ "lemmas": lemmas, "eventId": id }),
+        None => serde_json::json!({ "lemmas": lemmas }),
+    }))
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.
