@@ -12,7 +12,8 @@ pub struct LossStats {
     /// Mean binary cross-entropy in nats — the quantity being minimized.
     pub log_loss: f64,
     /// Total log-likelihood (= −n · log_loss). What the likelihood-ratio test
-    /// compares, since χ² is calibrated against summed evidence, not an average.
+    /// compares, since χ² is calibrated against summed evidence, not an
+    /// average.
     pub log_likelihood: f64,
     /// Mean squared error of the probability. Reported beside log-loss because
     /// it is bounded and therefore easier to eyeball for sanity.
@@ -77,7 +78,8 @@ pub fn base_rate_loss(preds: &[(f64, bool)]) -> LossStats {
     } else {
         preds.iter().filter(|(_, y)| *y).count() as f64 / preds.len() as f64
     };
-    let flat: Vec<(f64, bool)> = preds.iter().map(|&(_, y)| (rate, y)).collect();
+    let flat: Vec<(f64, bool)> =
+        preds.iter().map(|&(_, y)| (rate, y)).collect();
     evaluate(&flat)
 }
 
@@ -102,7 +104,9 @@ pub fn calibration(preds: &[(f64, bool)], bins: usize) -> Vec<CalibrationBin> {
         let hi = (b + 1) as f64 / bins as f64;
         let inside: Vec<&(f64, bool)> = preds
             .iter()
-            .filter(|(p, _)| *p >= lo && (*p < hi || (b + 1 == bins && *p <= hi)))
+            .filter(|(p, _)| {
+                *p >= lo && (*p < hi || (b + 1 == bins && *p <= hi))
+            })
             .collect();
         let n = inside.len();
         out.push(CalibrationBin {
@@ -146,7 +150,8 @@ pub fn log_loss_stderr(preds: &[(f64, bool)]) -> f64 {
         .collect();
     let n = losses.len() as f64;
     let mean = losses.iter().sum::<f64>() / n;
-    let var = losses.iter().map(|l| (l - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    let var =
+        losses.iter().map(|l| (l - mean).powi(2)).sum::<f64>() / (n - 1.0);
     (var / n).sqrt()
 }
 
@@ -217,7 +222,8 @@ mod tests {
         assert!(evaluate(&good).log_loss < base_rate_loss(&good).log_loss);
 
         // Same outcomes, confident predictions pointing the wrong way.
-        let bad: Vec<(f64, bool)> = good.iter().map(|&(p, y)| (1.0 - p, y)).collect();
+        let bad: Vec<(f64, bool)> =
+            good.iter().map(|&(p, y)| (1.0 - p, y)).collect();
         assert!(evaluate(&bad).log_loss > base_rate_loss(&bad).log_loss);
     }
 
@@ -239,9 +245,13 @@ mod tests {
         let a: Vec<(f64, bool)> = (0..200)
             .map(|i| (0.3 + (i % 7) as f64 * 0.08, i % 3 == 0))
             .collect();
-        let b: Vec<(f64, bool)> = a.iter().map(|&(p, y)| (p + 0.01, y)).collect();
+        let b: Vec<(f64, bool)> =
+            a.iter().map(|&(p, y)| (p + 0.01, y)).collect();
         let paired = paired_diff_stderr(&a, &b);
-        assert!(paired < log_loss_stderr(&a), "paired {paired} should be tighter");
+        assert!(
+            paired < log_loss_stderr(&a),
+            "paired {paired} should be tighter"
+        );
         assert!(paired > 0.0);
     }
 }

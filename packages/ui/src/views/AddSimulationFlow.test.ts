@@ -15,10 +15,21 @@
 // match) by building elements with `createElement` instead of JSX.
 
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/instances";
-import type { MediaMovieDetail, ShowSearchResponse, ShowSeasonResponse } from "../lib/types";
+import type {
+  MediaMovieDetail,
+  ShowSearchResponse,
+  ShowSeasonResponse,
+} from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
 
 // RTL's automatic afterEach(cleanup) only self-registers when it detects
@@ -35,9 +46,15 @@ afterEach(() => {
  *  key presence) — every call site swallows their errors, so rejecting them
  *  keeps each test scoped to the search→pick behavior under test. */
 function stubBestEffortCalls() {
-  vi.spyOn(api, "getReviewOverview").mockRejectedValue(new Error("not needed in this test"));
-  vi.spyOn(api, "engagementStats").mockRejectedValue(new Error("not needed in this test"));
-  vi.spyOn(api, "listApiKeys").mockRejectedValue(new Error("not needed in this test"));
+  vi.spyOn(api, "getReviewOverview").mockRejectedValue(
+    new Error("not needed in this test"),
+  );
+  vi.spyOn(api, "engagementStats").mockRejectedValue(
+    new Error("not needed in this test"),
+  );
+  vi.spyOn(api, "listApiKeys").mockRejectedValue(
+    new Error("not needed in this test"),
+  );
 }
 
 function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
@@ -56,27 +73,41 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
     // placeholder text itself is media-aware and under test below, so the
     // driver can't assume its value the way it could when it was constant.
     async search(query: string) {
-      fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: query },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Search" }));
-      await waitFor(() => expect(api.mediaSearch).toHaveBeenCalledWith(query, mediaType));
+      await waitFor(() =>
+        expect(api.mediaSearch).toHaveBeenCalledWith(query, mediaType),
+      );
     },
     async pick(hit: { tmdbId: number; title: string }) {
       const button = await screen.findByText(hit.title);
       fireEvent.click(button);
-      await waitFor(() => expect(root().getAttribute("data-phase")).toBe("setup"));
+      await waitFor(() =>
+        expect(root().getAttribute("data-phase")).toBe("setup"),
+      );
       // Wait past the detail fetch too — otherwise an absent testid could
       // just mean "hasn't loaded yet" rather than "movies never render one".
-      await waitFor(() => expect(within(root()).queryByText(/Loading/)).toBeNull());
+      await waitFor(() =>
+        expect(within(root()).queryByText(/Loading/)).toBeNull(),
+      );
     },
     async startRun() {
-      fireEvent.click(screen.getByRole("button", { name: "Fetch subtitles & simulate" }));
-      await waitFor(() => expect(root().getAttribute("data-phase")).toBe("running"));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Fetch subtitles & simulate" }),
+      );
+      await waitFor(() =>
+        expect(root().getAttribute("data-phase")).toBe("running"),
+      );
     },
     phase(): string | null {
       return root().getAttribute("data-phase");
     },
     header(): string {
-      return within(root()).getByRole("heading", { level: 2 }).textContent ?? "";
+      return (
+        within(root()).getByRole("heading", { level: 2 }).textContent ?? ""
+      );
     },
     placeholder(): string | null {
       return screen.getByRole("textbox").getAttribute("placeholder");
@@ -94,55 +125,74 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
 }
 
 describe("AddSimulationFlow — SV-48 movie path", () => {
-  it("a film goes straight from search to setup, with no season step", async () => {
-    const searchResponse: ShowSearchResponse = {
-      results: [{ tmdbId: 1417, title: "Pan's Labyrinth", year: 2006, posterUrl: null }],
-    };
-    vi.spyOn(api, "mediaSearch").mockResolvedValue(searchResponse);
-    const movieDetail: MediaMovieDetail = {
-      tmdbId: 1417,
-      title: "Pan's Labyrinth",
-      year: 2006,
-      posterUrl: null,
-      rating: 8.2,
-      genres: ["Fantasy", "Drama"],
-      runtimeMinutes: 118,
-    };
-    vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
+  it(
+    "a film goes straight from search to setup, " + "with no season step",
+    async () => {
+      const searchResponse: ShowSearchResponse = {
+        results: [
+          {
+            tmdbId: 1417,
+            title: "Pan's Labyrinth",
+            year: 2006,
+            posterUrl: null,
+          },
+        ],
+      };
+      vi.spyOn(api, "mediaSearch").mockResolvedValue(searchResponse);
+      const movieDetail: MediaMovieDetail = {
+        tmdbId: 1417,
+        title: "Pan's Labyrinth",
+        year: 2006,
+        posterUrl: null,
+        rating: 8.2,
+        genres: ["Fantasy", "Drama"],
+        runtimeMinutes: 118,
+      };
+      vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
 
-    const flow = renderFlow({ mediaType: "movie" });
-    // The search screen itself must read as a film picker, not a show
-    // picker — this is the copy the render test originally missed, since
-    // it only asserted on the season-picker testid past this point.
-    expect(flow.header()).toBe("Simulate a film");
-    expect(flow.placeholder()).toBe("Film name…");
+      const flow = renderFlow({ mediaType: "movie" });
+      // The search screen itself must read as a film picker, not a show
+      // picker — this is the copy the render test originally missed, since
+      // it only asserted on the season-picker testid past this point.
+      expect(flow.header()).toBe("Simulate a film");
+      expect(flow.placeholder()).toBe("Film name…");
 
-    await flow.search("pan's labyrinth");
-    await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
+      await flow.search("pan's labyrinth");
+      await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
 
-    expect(flow.phase()).toBe("setup");
-    expect(flow.queryByTestId("season-picker")).toBeNull();
-    expect(flow.queryByTestId("episode-list")).toBeNull();
-    expect(api.movieDetail).toHaveBeenCalledWith(1417);
-    // SV-48: the setup screen is where the decision to simulate gets made —
-    // a film's runtime (the design doc's own "one film at 118 minutes"
-    // comparison) must be visible there, not just on the finished watchlist
-    // row. `metaParts` used to push the episode count only for TV, leaving a
-    // film's setup screen with rating and genres but no length at all.
-    expect(flow.queryByText(/118 min/)).toBeTruthy();
+      expect(flow.phase()).toBe("setup");
+      expect(flow.queryByTestId("season-picker")).toBeNull();
+      expect(flow.queryByTestId("episode-list")).toBeNull();
+      expect(api.movieDetail).toHaveBeenCalledWith(1417);
+      // SV-48: the setup screen is where the decision to simulate gets made —
+      // a film's runtime (the design doc's own "one film at 118 minutes"
+      // comparison) must be visible there, not just on the finished watchlist
+      // row. `metaParts` used to push the episode count only for TV, leaving a
+      // film's setup screen with rating and genres but no length at all.
+      expect(flow.queryByText(/118 min/)).toBeTruthy();
 
-    // Never resolves — pins the running step's copy at "fetching", where the
-    // show-only "N/M episodes" and per-item "E1" chip used to leak through.
-    vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(new Promise(() => {}));
-    await flow.startRun();
-    expect(flow.queryByText("Fetching the film's subtitles")).toBeTruthy();
-    expect(flow.queryByText(/\d+\/\d+ episodes?/)).toBeNull();
-    expect(flow.queryByText("E1")).toBeNull();
-  });
+      // Never resolves — pins the running step's copy at "fetching", where the
+      // show-only "N/M episodes" and per-item "E1" chip used to leak through.
+      vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(
+        new Promise(() => {}),
+      );
+      await flow.startRun();
+      expect(flow.queryByText("Fetching the film's subtitles")).toBeTruthy();
+      expect(flow.queryByText(/\d+\/\d+ episodes?/)).toBeNull();
+      expect(flow.queryByText("E1")).toBeNull();
+    },
+  );
 
   it("a series still stops at the season picker", async () => {
     const searchResponse: ShowSearchResponse = {
-      results: [{ tmdbId: 90953, title: "Go! Live Your Way", year: 2023, posterUrl: null }],
+      results: [
+        {
+          tmdbId: 90953,
+          title: "Go! Live Your Way",
+          year: 2023,
+          posterUrl: null,
+        },
+      ],
     };
     vi.spyOn(api, "mediaSearch").mockResolvedValue(searchResponse);
     const season: ShowSeasonResponse = {

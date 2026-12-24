@@ -1,5 +1,6 @@
-//! Deterministic episode vocabulary profiles and learner-specific attention scores.
-//! Profiles contain public-provider cues only; callers own provenance and caching.
+//! Deterministic episode vocabulary profiles and learner-specific attention
+//! scores. Profiles contain public-provider cues only; callers own provenance
+//! and caching.
 use crate::{
     analyzer::Analyzer,
     review::{self, Deck},
@@ -36,11 +37,16 @@ pub struct EpisodeProfile {
     pub lemmas: Vec<ProfileLemma>,
 }
 
-pub fn build_profile(analyzer: &dyn Analyzer, lines: &[SubtitleLine]) -> EpisodeProfile {
+pub fn build_profile(
+    analyzer: &dyn Analyzer,
+    lines: &[SubtitleLine],
+) -> EpisodeProfile {
     let mut lemmas: BTreeMap<String, (usize, ProfileLemma)> = BTreeMap::new();
     for line in lines {
         let dialogue = scrub_cc(&line.text);
-        for (position, token) in analyzer.analyze(&dialogue).into_iter().enumerate() {
+        for (position, token) in
+            analyzer.analyze(&dialogue).into_iter().enumerate()
+        {
             if !token.is_reportable() {
                 continue;
             }
@@ -48,22 +54,23 @@ pub fn build_profile(analyzer: &dyn Analyzer, lines: &[SubtitleLine]) -> Episode
                 continue;
             };
             let cue_len = dialogue.chars().count();
-            let (shortest, row) = lemmas.entry(token.lemma.clone()).or_insert_with(|| {
-                (
-                    cue_len,
-                    ProfileLemma {
-                        lemma: token.lemma,
-                        reading: token.reading,
-                        pos: token.pos,
-                        count: 0,
-                        first_at_ms: line.start_ms,
-                        first_cue_index: line.index,
-                        example_cue: example.clone(),
-                        mid_cue_count: 0,
-                        mid_cue_upper: 0,
-                    },
-                )
-            });
+            let (shortest, row) =
+                lemmas.entry(token.lemma.clone()).or_insert_with(|| {
+                    (
+                        cue_len,
+                        ProfileLemma {
+                            lemma: token.lemma,
+                            reading: token.reading,
+                            pos: token.pos,
+                            count: 0,
+                            first_at_ms: line.start_ms,
+                            first_cue_index: line.index,
+                            example_cue: example.clone(),
+                            mid_cue_count: 0,
+                            mid_cue_upper: 0,
+                        },
+                    )
+                });
             row.count += 1;
             if line.start_ms < row.first_at_ms {
                 row.first_at_ms = line.start_ms;
@@ -75,7 +82,8 @@ pub fn build_profile(analyzer: &dyn Analyzer, lines: &[SubtitleLine]) -> Episode
             }
             if position > 0 {
                 row.mid_cue_count += 1;
-                if token.surface.chars().next().is_some_and(char::is_uppercase) {
+                if token.surface.chars().next().is_some_and(char::is_uppercase)
+                {
                     row.mid_cue_upper += 1;
                 }
             }
@@ -121,7 +129,8 @@ pub struct TargetWord {
 }
 
 /// `profiles` includes an episode distance, so future-only vocabulary can rank.
-/// Known is supplied from the combined explicit-evidence + FSRS bucket projection.
+/// Known is supplied from the combined explicit-evidence + FSRS bucket
+/// projection.
 pub fn score_profiles(
     profiles: &[(u32, &EpisodeProfile)],
     deck: &Deck,
@@ -137,11 +146,13 @@ pub fn score_profiles(
             if known.contains(&row.lemma) || suppressed.contains(&row.lemma) {
                 continue;
             }
-            // German nouns are capitalized; the Latin-name heuristic is invalid there.
+            // German nouns are capitalized; the Latin-name heuristic is invalid
+            // there.
             if profile.lang != "de"
                 && (review::is_probable_proper_noun(deck, &row.lemma)
                     || (row.mid_cue_count >= 2
-                        && row.mid_cue_upper as f64 / row.mid_cue_count as f64 >= 0.8))
+                        && row.mid_cue_upper as f64 / row.mid_cue_count as f64
+                            >= 0.8))
             {
                 continue;
             }
@@ -158,7 +169,8 @@ pub fn score_profiles(
                     _ => 0.4,
                 }
             };
-            let recall = review::recall_probability(deck, &row.lemma, now_ms).clamp(0.0, 1.0);
+            let recall = review::recall_probability(deck, &row.lemma, now_ms)
+                .clamp(0.0, 1.0);
             let score = row.count as f64
                 * (1.0 - recall)
                 * usefulness
@@ -166,22 +178,23 @@ pub fn score_profiles(
             if !score.is_finite() || score <= 0.0 {
                 continue;
             }
-            let target = candidates
-                .entry(row.lemma.clone())
-                .or_insert_with(|| TargetWord {
-                    lemma: row.lemma.clone(),
-                    reading: row.reading.clone(),
-                    gloss: None,
-                    reason: String::new(),
-                    count: 0,
-                    first_at_ms: row.first_at_ms,
-                    first_cue_index: row.first_cue_index,
-                    example_cue: row.example_cue.clone(),
-                    band,
-                    supersense: None,
-                    recall,
-                    score: 0.0,
-                    episodes_away: *distance,
+            let target =
+                candidates.entry(row.lemma.clone()).or_insert_with(|| {
+                    TargetWord {
+                        lemma: row.lemma.clone(),
+                        reading: row.reading.clone(),
+                        gloss: None,
+                        reason: String::new(),
+                        count: 0,
+                        first_at_ms: row.first_at_ms,
+                        first_cue_index: row.first_cue_index,
+                        example_cue: row.example_cue.clone(),
+                        band,
+                        supersense: None,
+                        recall,
+                        score: 0.0,
+                        episodes_away: *distance,
+                    }
                 });
             target.count += row.count;
             target.score += score;

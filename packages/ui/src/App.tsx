@@ -6,9 +6,16 @@ import {
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
-import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import {
+  goBack,
+  isEpisodeView,
+  navigate,
+  routeToPath,
+  useRoute,
+} from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
+import EpisodeResolver from "./views/EpisodeResolver";
 import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
@@ -47,18 +54,28 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
 
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
-  // unmount (sign-out) drop the in-memory Drive token, reset the cached
-  // setting, and return to the landing route so the next user doesn't open
-  // inside the previous one's episode. The cloud row survives, so signing back
-  // in restores the setting.
+  // unmount (sign-out) drop the in-memory Drive token and reset the cached
+  // setting. The cloud row survives, so signing back in restores the setting.
+  // The ROUTE is reset by AuthGate on an actual sign-out, not here: App also
+  // unmounts for a consent re-check or a StrictMode remount, and resetting on
+  // those threw away the URL the listener was on.
   useEffect(() => {
     return () => {
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
-      resetRoute();
     };
   }, []);
+
+  // A show or episode URL whose data isn't loaded yet (a reload / restored
+  // tab). Keyed by the URL, so a pending "missing" fallback timer for one can
+  // never fire against another after a quick popstate.
+  if (
+    route.page === "relisten" &&
+    ("pendingEpisode" in route || "pendingShow" in route)
+  ) {
+    return <EpisodeResolver key={routeToPath(route)} pending={route} />;
+  }
 
   // Episode drill-downs are full-bleed: they own the viewport, their own back
   // affordance, and (for the player) a media session. Rendering them outside
@@ -74,11 +91,22 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
             key={episode.id}
             episode={episode}
             onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
+            onSynthesis={() =>
+              navigate({
+                page: "relisten",
+                episode,
+                view: "synthesis",
+                showKey,
+              })
+            }
+            onTakes={() =>
+              navigate({ page: "relisten", episode, view: "takes", showKey })
+            }
           />
         )}
-        {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
+        {view === "synthesis" && (
+          <SynthesisView episode={episode} onBack={goBack} />
+        )}
         {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
       </div>
     );
@@ -95,19 +123,33 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
             showKey={route.showKey}
             onBack={goBack}
             onOpen={(episode) =>
-              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey })
+              navigate({
+                page: "relisten",
+                episode,
+                view: "player",
+                showKey: route.showKey,
+              })
             }
             onOpenTakes={(episode) =>
-              navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
+              navigate({
+                page: "relisten",
+                episode,
+                view: "takes",
+                showKey: route.showKey,
+              })
             }
           />
         ) : (
-          <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
+          <RelistenPage
+            onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
+          />
         ))}
 
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
+      {route.page === "stats" && (
+        <StatsPage tab={route.tab ?? "time"} browse={route.browse} />
+      )}
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
       )}

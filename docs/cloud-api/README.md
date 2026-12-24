@@ -12,6 +12,11 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
+| `GET` | `/v2/reading` | List the signed-in account's library. | [get-reading.md](./get-reading.md) |
+| `POST` | `/v2/reading` | Import a Reading document. | [post-reading.md](./post-reading.md) |
+| `GET` | `/v2/reading/{id}` | Load a document and its saved progress. | [get-reading-id.md](./get-reading-id.md) |
+| `PUT` | `/v2/reading/{id}` | Save progress against the last known version. | [put-reading-id.md](./put-reading-id.md) |
+| `GET` | `/v2/reading/{id}/evidence` | Page through vocabulary evidence by sentence. | [get-reading-id-evidence.md](./get-reading-id-evidence.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
@@ -20,14 +25,27 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
 | `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
+| `POST` | `/v2/ai/transcribe` | Speech to text for scene practice; audio is never stored. | [post-ai-transcribe.md](./post-ai-transcribe.md) |
+| `POST` | `/v2/chat/sessions` | Save (or replace) a situation-practice scene's head. | [post-chat-sessions.md](./post-chat-sessions.md) |
+| `POST` | `/v2/chat/sessions/{id}/turns` | Append one turn to a saved scene. | [post-chat-sessions-id-turns.md](./post-chat-sessions-id-turns.md) |
+| `GET` | `/v2/chat/sessions` | The resume list — scene metadata, newest first. | [get-chat-sessions.md](./get-chat-sessions.md) |
+| `GET` | `/v2/chat/sessions/{id}` | One scene: its head and every turn, for reopening it. | [get-chat-sessions-id.md](./get-chat-sessions-id.md) |
+| `DELETE` | `/v2/chat/sessions/{id}` | Remove a scene and its transcript. | [delete-chat-sessions-id.md](./delete-chat-sessions-id.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `POST` | `/v2/tokenize` | Split a review sentence into selectable words. | [post-tokenize.md](./post-tokenize.md) |
+| `GET` | `/v2/dict/{lang}/{term}` | Look up a word and its kanji. | [get-dict-lang-term.md](./get-dict-lang-term.md) |
+| `POST` | `/v2/review/card` | Look up, preview or enrich a Japanese word card. | [post-review-card.md](./post-review-card.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
+| `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
+| `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |
+| `GET` | `/v2/watch-review/episodes` | Page the account's episode summaries or practice items. | [get-watch-review-episodes.md](./get-watch-review-episodes.md) |
+| `GET` | `/v2/watch-review/activity` | Read recent review decisions. | [get-watch-review-activity.md](./get-watch-review-activity.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
 | `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |
@@ -88,6 +106,20 @@ The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened 
 | `DELETE /v2/shows/simulations/{id}` | `DELETE /v2/media/simulations/{id}` | **yes** |
 
 Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.53 — the release that introduced `/v2/media/*`, and so the first whose clients no longer need these aliases.
+
+## Errors
+
+Every non-2xx response carries the same JSON object:
+
+```json
+{ "error": "no configured model is available — …", "component": "cloud.ai", "code": "ai_chain_failed" }
+```
+
+- **`error`** is unchanged from before this convention, so a client that has never heard of the other two behaves exactly as it did.
+- **`component`** and **`code`** are the pair a client shows and a bug report quotes. `code` is explicit where a handler names one and otherwise derived from the status (`bad_request`, `unauthorized`, `not_found`, `too_large`, `rate_limited`, `not_configured`, `upstream_failed`, `unavailable`, `internal`), so **no error is ever anonymous**.
+- Every error logs one line to stderr on its way out — Cloud Logging in production, the terminal in dev — at `INFO` for 4xx (the caller's mistake), `WARNING` for 502/503, `ERROR` for the rest. The log line may carry detail the analytics pipe may not: it is our own log, not a third party's.
+
+Clients turn this into the repo-wide fault object (CLAUDE.md → Errors); `packages/ui`'s `ApiError` reads `component`/`code` off the body and `toSaviError` makes the server's pair the root cause, under whatever the calling layer was trying to do.
 
 ## Caching
 

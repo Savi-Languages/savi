@@ -9,7 +9,8 @@ import type { ShowSimulationSummary } from "./types";
 
 // ── Sort + filter ────────────────────────────────────────────────────────
 
-export type SimSortKey = "gainPerHour" | "knownRatio" | "wordsPerMinute" | "rating";
+export type SimSortKey =
+  "gainPerHour" | "knownRatio" | "wordsPerMinute" | "rating";
 
 export interface SimSort {
   key: SimSortKey;
@@ -52,9 +53,12 @@ export function sortAndFilter(
 ): ShowSimulationSummary[] {
   const kept = sims.filter(
     (sim) =>
-      (filters.genres.length === 0 || sim.genres.some((g) => filters.genres.includes(g))) &&
-      (filters.minRating === null || (sim.rating ?? Number.NEGATIVE_INFINITY) >= filters.minRating) &&
-      (filters.minKnownRatio === null || sim.knownRatio >= filters.minKnownRatio) &&
+      (filters.genres.length === 0 ||
+        sim.genres.some((g) => filters.genres.includes(g))) &&
+      (filters.minRating === null ||
+        (sim.rating ?? Number.NEGATIVE_INFINITY) >= filters.minRating) &&
+      (filters.minKnownRatio === null ||
+        sim.knownRatio >= filters.minKnownRatio) &&
       (filters.maxWpm === null || sim.wordsPerMinute <= filters.maxWpm),
   );
   const sign = sort.dir === "asc" ? 1 : -1;
@@ -114,10 +118,15 @@ export function wpmThreshold(
 ): WpmThreshold {
   if (speech) {
     const speakingMs = speech.watch.speakingMs + speech.relisten.speakingMs;
-    const tokens = speech.watch.spokenTokenCount + speech.relisten.spokenTokenCount;
+    const tokens =
+      speech.watch.spokenTokenCount + speech.relisten.spokenTokenCount;
     if (speakingMs >= MIN_MEASURED_SPEECH_MS && tokens > 0) {
       const measured = tokens / (speakingMs / 60_000);
-      return { thresholdWpm: measured * 1.2, isDefault: false, basis: "measured" };
+      return {
+        thresholdWpm: measured * 1.2,
+        isDefault: false,
+        basis: "measured",
+      };
     }
   }
   // One entry per SHOW, not per simulation: speaking speed is a property of
@@ -131,12 +140,20 @@ export function wpmThreshold(
   const perShow = new Map<string, number>();
   for (const s of sims) {
     const key = `${s.mediaType}:${s.tmdbId}`;
-    if (watchedTmdbIds.has(s.tmdbId) && s.wordsPerMinute > 0 && !perShow.has(key)) {
+    if (
+      watchedTmdbIds.has(s.tmdbId) &&
+      s.wordsPerMinute > 0 &&
+      !perShow.has(key)
+    ) {
       perShow.set(key, s.wordsPerMinute);
     }
   }
   if (perShow.size === 0) {
-    return { thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true, basis: "default" };
+    return {
+      thresholdWpm: DEFAULT_WPM_THRESHOLD,
+      isDefault: true,
+      basis: "default",
+    };
   }
   const speeds = [...perShow.values()];
   const mean = speeds.reduce((sum, wpm) => sum + wpm, 0) / speeds.length;
@@ -181,7 +198,8 @@ export function watchedShows(
   const watchedIds = new Set<string>();
   for (const s of sources) {
     for (const prefix of ["watch:", "relisten:"]) {
-      if (s.source.startsWith(prefix)) watchedIds.add(normalizeId(s.source.slice(prefix.length)));
+      if (s.source.startsWith(prefix))
+        watchedIds.add(normalizeId(s.source.slice(prefix.length)));
     }
   }
   if (watchedIds.size === 0) return [];
@@ -202,7 +220,10 @@ export function watchedShows(
 
 /** Rolling-mean ETA for the staged per-episode fetches: milliseconds until
  *  done, or null before the first completed sample. */
-export function etaMs(sampleMs: readonly number[], remaining: number): number | null {
+export function etaMs(
+  sampleMs: readonly number[],
+  remaining: number,
+): number | null {
   if (sampleMs.length === 0) return null;
   const mean = sampleMs.reduce((a, b) => a + b, 0) / sampleMs.length;
   return Math.round(mean * remaining);

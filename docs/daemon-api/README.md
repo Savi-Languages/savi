@@ -51,6 +51,12 @@ Which id each endpoint expects (request) or returns (response):
 
 The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
 
+## Errors
+
+Every non-2xx response carries `{ "error": …, "component": …, "code": … }` — the same shape the cloud sends (see [the cloud's note](../cloud-api/README.md#errors) and CLAUDE.md → Errors), so a webview showing a daemon failure and one showing a cloud failure reach the learner identically. `code` is explicit where a handler names one and otherwise derived from the status, so no error is anonymous. `error` is unchanged, so an older webview behaves exactly as it did.
+
+Server errors (5xx) also print one line to the daemon's stderr: `savi: <component>/<code> [<status>] <message>`. That line MAY name an episode — the documented difference between the daemon's own log and the product-analytics pipe.
+
 ## Endpoint index
 
 | Method | Path | Purpose | Doc |
@@ -72,7 +78,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
 | POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
 | GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
-| POST | `/v2/audio/fragment` | Remux audio bytes into a fragmented MP4 (the Drive migration's remuxer). | [post-audio-fragment.md](post-audio-fragment.md) |
+| POST | `/v2/audio/fragment` | Bring audio bytes to the current format — fragmented MP4 with an up-front `sidx` index (the Drive migration's converter). | [post-audio-fragment.md](post-audio-fragment.md) |
 | POST | `/v2/ambient/self-audio` | Savi is (or has stopped) making sound — hold ambient off entirely. | [post-ambient-self-audio.md](post-ambient-self-audio.md) |
 | POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
 | POST | `/v2/events/watched` | Record watch-time exposure (raw line text, no stored episode). | [post-events-watched.md](post-events-watched.md) |

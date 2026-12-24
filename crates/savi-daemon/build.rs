@@ -1,4 +1,5 @@
-// Build stamp for /v2/info (daemon): git SHA + build time, baked in at compile time.
+// Build stamp for /v2/info (daemon): git SHA + build time, baked in at compile
+// time.
 //
 // The SHA prefers the SAVI_GIT_SHA env var — Docker/Cloud Build contexts have
 // no .git directory (gcloud builds submit strips it), so CI and cloudbuild pass
@@ -25,8 +26,10 @@ fn main() {
     watch_git();
     watch_sources();
 
-    let sha =
-        std::env::var("SAVI_GIT_SHA").ok().filter(|s| !s.is_empty()).unwrap_or_else(local_sha);
+    let sha = std::env::var("SAVI_GIT_SHA")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(local_sha);
     println!("cargo:rustc-env=SAVI_GIT_SHA={sha}");
 
     println!("cargo:rustc-env=SAVI_BUILT_AT={}", built_at());
@@ -41,7 +44,9 @@ fn main() {
 /// The arithmetic is the civil-from-days algorithm; no crate needed for it,
 /// and a build script's dependencies are compile time paid by everyone.
 fn built_at() -> String {
-    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+    let Ok(now) =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    else {
         return "unknown".into(); // a clock set before 1970
     };
     let secs = now.as_secs() as i64;
@@ -94,11 +99,17 @@ fn watch_git() {
     watch(&head_path);
 
     // Detached HEAD has no symbolic ref; there the HEAD file alone suffices.
-    let Some(ref_name) = git(&["symbolic-ref", "--quiet", "HEAD"]) else { return };
-    let Some(ref_path) = git(&["rev-parse", "--git-path", &ref_name]) else { return };
+    let Some(ref_name) = git(&["symbolic-ref", "--quiet", "HEAD"]) else {
+        return;
+    };
+    let Some(ref_path) = git(&["rev-parse", "--git-path", &ref_name]) else {
+        return;
+    };
     if Path::new(&ref_path).exists() {
         watch(&ref_path);
-    } else if let Some(packed) = git(&["rev-parse", "--git-path", "packed-refs"]) {
+    } else if let Some(packed) =
+        git(&["rev-parse", "--git-path", "packed-refs"])
+    {
         // A freshly-gc'd repo keeps the ref in packed-refs instead of a file.
         watch(&packed);
     }

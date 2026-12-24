@@ -1,0 +1,47 @@
+# Line endings: LF in the index AND in the working tree, on every OS.
+#
+# Without this, Git for Windows checks out CRLF by default, and `prettier
+# --check` — whose `endOfLine` default is "lf" — fails every text file in the
+# repo. Reported from the Windows machine as 335 files "needing formatting"
+# when not one of them did. `scripts/line-width.mjs` already strips `\r`
+# before counting for the same reason, which is a hint this should have been
+# here from the start.
+#
+# Nothing in the repo wants CRLF: there are no .bat or .cmd files, and the
+# SRT/VTT/TTML fixtures that do care about CRLF are built inline in Rust
+# tests rather than committed as files. Verified before adding this: every
+# tracked text file is already LF in the index, so this changes no committed
+# bytes — only what lands in a Windows working tree.
+* text=auto eol=lf
+
+# A shell script with CRLF fails as "bad interpreter", which is the worst
+# way to find out. Stated explicitly even though the rule above covers it.
+*.sh text eol=lf
+
+# Binary: never translate, never diff. `text=auto` detects most of these on
+# its own; naming them means a misdetection cannot corrupt one.
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.mp4 binary
+*.m4a binary
+*.wav binary
+*.webm binary
+*.zip binary
+*.gz binary
+*.pdf binary
+*.dmg binary
+*.exe binary
+*.dll binary
+*.dylib binary
+*.wasm binary
+*.bin binary
+*.gguf binary

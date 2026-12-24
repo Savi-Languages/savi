@@ -24,7 +24,9 @@ export interface DriveSyncStatus {
    *  with no error, retries every minute forever, and the only way to learn
    *  why the disk never shrinks is to read the source. */
   keptLocal: number;
-  /** A blocking condition to surface (vault trashed, rate limit, unreachable). */
+  /** A blocking condition to surface (vault trashed,
+     rate limit,
+     unreachable). */
   note: string | null;
   /** The one-off fragmented-audio migration (0.30.0). `idle` = nothing to do
    *  or not applicable; `running` = converting; `done` = every file converted.

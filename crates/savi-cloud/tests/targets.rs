@@ -9,7 +9,10 @@ use savi_cloud::{
     store::{InMemoryStore, Store},
     AppState,
 };
-use savi_core::{analyzer::AnalyzerRegistry, subtitle::parse_subtitles, targets::build_profile};
+use savi_core::{
+    analyzer::AnalyzerRegistry, subtitle::parse_subtitles,
+    targets::build_profile,
+};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -26,13 +29,19 @@ fn state(store: Arc<InMemoryStore>) -> Arc<AppState> {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     })
 }
 async fn seed(store: &InMemoryStore) {
     let a = AnalyzerRegistry::new().get("es").unwrap();
     let p = build_profile(
         a.as_ref(),
-        &parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\nLa casa es grande.\n").unwrap(),
+        &parse_subtitles(
+            "1\n00:00:01,000 --> 00:00:03,000\nLa casa es grande.\n",
+        )
+        .unwrap(),
     );
     store
         .target_profile_put(
@@ -42,7 +51,11 @@ async fn seed(store: &InMemoryStore) {
         .await
         .unwrap();
 }
-async fn get(app: &axum::Router, auth: &str, path: &str) -> (StatusCode, serde_json::Value) {
+async fn get(
+    app: &axum::Router,
+    auth: &str,
+    path: &str,
+) -> (StatusCode, serde_json::Value) {
     let response = app
         .clone()
         .oneshot(
@@ -57,7 +70,10 @@ async fn get(app: &axum::Router, auth: &str, path: &str) -> (StatusCode, serde_j
     let status = response.status();
     (
         status,
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap(),
+        serde_json::from_slice(
+            &response.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap(),
     )
 }
 const PATH: &str = "/v2/episodes/1/1/1/targets?lang=es";
@@ -88,16 +104,20 @@ async fn targets_require_auth_and_only_use_public_cached_profiles() {
 async fn durable_picks_survive_restart_and_known_words_are_account_specific() {
     let store = Arc::new(InMemoryStore::default());
     seed(&store).await;
-    let (_, before) = get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
-    let (_, restart) = get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
+    let (_, before) =
+        get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
+    let (_, restart) =
+        get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
     assert_eq!(before, restart);
     store
         .ingest(
             "leon",
             savi_core::sync::EventBatch {
-                actions: vec![savi_core::encounter::LearningAction::marked_known(
-                    "es", "casa",
-                )],
+                actions: vec![
+                    savi_core::encounter::LearningAction::marked_known(
+                        "es", "casa",
+                    ),
+                ],
                 ..Default::default()
             },
         )
@@ -133,16 +153,19 @@ async fn ai_enrichment_cannot_invent_candidates_or_corrupt_scores() {
         build_router(Arc::new(state))
     };
     let (_, invalid) = get(
-        &configured(r#"[{"lemma":"invented","gloss":"x","reading":null,"reason":"x"}]"#),
+        &configured(
+            r#"[{"lemma":"invented","gloss":"x","reading":null,"reason":"x"}]"#,
+        ),
         "Bearer dev:invalid",
         PATH,
     )
     .await;
     assert_eq!(invalid["source"], "rules");
     let (_, valid) = get(
-        &configured(
-            r#"[{"lemma":"casa","gloss":"house","reading":null,"reason":"Repeated setting word"}]"#,
-        ),
+        &configured(concat!(
+            r#"[{"lemma":"casa","gloss":"house","reading":null,"reason":"#,
+            r#""Repeated setting word"}]"#,
+        )),
         "Bearer dev:valid",
         PATH,
     )
@@ -150,15 +173,17 @@ async fn ai_enrichment_cannot_invent_candidates_or_corrupt_scores() {
     assert_eq!(valid["source"], "ai");
     assert_eq!(valid["targets"][0]["gloss"], "house");
     assert_eq!(valid["targets"][0]["count"], 1);
-    let (_, restart) = get(&build_router(state(store)), "Bearer dev:valid", PATH).await;
+    let (_, restart) =
+        get(&build_router(state(store)), "Bearer dev:valid", PATH).await;
     assert_eq!(valid, restart);
 }
 
 #[tokio::test]
-async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads() {
+async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
+) {
     use savi_cloud::{
         opensubs::{FakeOpenSubtitles, FakeOutcome},
-        store::{ApiKeyRow, SubtitleUploadRow},
+        store::{ApiKeyRow, KeyCaps, SubtitleUploadRow},
     };
     let store = Arc::new(InMemoryStore::default());
     store
@@ -171,7 +196,10 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
                 label: None,
                 exhausted_until_ms: 0,
                 created_at_ms: 0,
+                model: None,
+                sealed: false,
             },
+            KeyCaps::NONE,
         )
         .await
         .unwrap();
@@ -184,7 +212,9 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
                 season_number: 1,
                 episode_number: 1,
                 file_name: None,
-                content: "1\n00:00:01,000 --> 00:00:03,000\nMi secreto privado.\n".into(),
+                content:
+                    "1\n00:00:01,000 --> 00:00:03,000\nMi secreto privado.\n"
+                        .into(),
                 created_at_ms: 0,
             },
         )
@@ -194,7 +224,9 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
         1,
         1,
         1,
-        FakeOutcome::Content("1\n00:00:01,000 --> 00:00:03,000\nLa casa.\n".into()),
+        FakeOutcome::Content(
+            "1\n00:00:01,000 --> 00:00:03,000\nLa casa.\n".into(),
+        ),
     ));
     let mut s = Arc::try_unwrap(state(store.clone())).ok().unwrap();
     s.subs = provider.clone();
@@ -207,7 +239,8 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
     assert_eq!(a.1, b.1);
     assert_eq!(provider.calls().len(), 1);
     assert!(!a.1.to_string().contains("secreto"));
-    let (status, other) = get(&build_router(state(store)), "Bearer dev:ishaq", PATH).await;
+    let (status, other) =
+        get(&build_router(state(store)), "Bearer dev:ishaq", PATH).await;
     assert_eq!(status, StatusCode::OK, "{other}");
     assert!(!other.to_string().contains("secreto"));
 }
@@ -218,7 +251,10 @@ async fn japanese_rules_have_dictionary_glosses_and_frequency_bands() {
     let analyzer = AnalyzerRegistry::new().get("ja").unwrap();
     let p = build_profile(
         analyzer.as_ref(),
-        &parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\n手術を始めます。\n").unwrap(),
+        &parse_subtitles(
+            "1\n00:00:01,000 --> 00:00:03,000\n手術を始めます。\n",
+        )
+        .unwrap(),
     );
     store
         .target_profile_put(
@@ -242,11 +278,15 @@ async fn japanese_rules_have_dictionary_glosses_and_frequency_bands() {
         .unwrap();
     assert!(word["gloss"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(word["reading"].as_str().is_some_and(|s| !s.is_empty()));
-    assert_eq!(word["band"], 3, "ranked 手術 should use its Japanese frequency band");
+    assert_eq!(
+        word["band"], 3,
+        "ranked 手術 should use its Japanese frequency band"
+    );
 }
 
 #[tokio::test]
-async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped() {
+async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped(
+) {
     let store = Arc::new(InMemoryStore::default());
     seed(&store).await;
     let profile = store
@@ -265,8 +305,13 @@ async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped(
         ("grande", "target_dismissed_known"),
     ] {
         let action = serde_json::from_value(serde_json::json!({
-            "id": uuid::Uuid::new_v4().to_string(), "lang": "es", "lemma": lemma,
-            "kind": kind, "source": "episode:1:S1E1", "occurredAtMs": 1000, "createdAtMs": 1000
+            "id": uuid::Uuid::new_v4().to_string(),
+                 "lang": "es",
+                 "lemma": lemma,
+            "kind": kind,
+                 "source": "episode:1:S1E1",
+                 "occurredAtMs": 1000,
+             "createdAtMs": 1000
         }))
         .unwrap();
         store
@@ -308,7 +353,8 @@ async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped(
         .unwrap()
         .iter()
         .any(|t| t["lemma"] == "casa"));
-    let (_, restarted) = get(&build_router(state(store)), "Bearer dev:leon", PATH).await;
+    let (_, restarted) =
+        get(&build_router(state(store)), "Bearer dev:leon", PATH).await;
     assert_eq!(after, restarted);
 }
 
@@ -323,7 +369,10 @@ async fn season_targets_use_only_cached_profiles_and_discount_future_words() {
     ] {
         let profile = build_profile(
             analyzer.as_ref(),
-            &parse_subtitles(&format!("1\n00:00:01,000 --> 00:00:03,000\n{text}\n")).unwrap(),
+            &parse_subtitles(&format!(
+                "1\n00:00:01,000 --> 00:00:03,000\n{text}\n"
+            ))
+            .unwrap(),
         );
         store
             .target_profile_put(
@@ -355,18 +404,43 @@ async fn season_targets_use_only_cached_profiles_and_discount_future_words() {
 }
 
 #[tokio::test]
-async fn mining_check_reads_fresh_combined_knowledge_and_current_export_opt_in() {
+async fn mining_check_reads_fresh_combined_knowledge_and_current_export_opt_in()
+{
     let store = Arc::new(InMemoryStore::default());
     seed(&store).await;
     let app = build_router(state(store.clone()));
-    let request = || Request::builder().method("POST").uri("/v2/targets/check")
-        .header("Authorization", "Bearer dev:leon").header("Content-Type", "application/json")
-        .body(Body::from(r#"{"lang":"es","tmdb":1,"lemmas":["casa","gato"]}"#)).unwrap();
+    let request = || {
+        Request::builder()
+            .method("POST")
+            .uri("/v2/targets/check")
+            .header("Authorization", "Bearer dev:leon")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                r#"{"lang":"es","tmdb":1,"lemmas":["casa","gato"]}"#,
+            ))
+            .unwrap()
+    };
     let response = app.clone().oneshot(request()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    store.ingest("leon", savi_core::sync::EventBatch { actions: vec![savi_core::encounter::LearningAction::marked_known("es", "casa")], ..Default::default() }).await.unwrap();
+    store
+        .ingest(
+            "leon",
+            savi_core::sync::EventBatch {
+                actions: vec![
+                    savi_core::encounter::LearningAction::marked_known(
+                        "es", "casa",
+                    ),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     let response = app.oneshot(request()).await.unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(
+        &response.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
     assert_eq!(value["account"], "leon");
     assert_eq!(value["eligible"], serde_json::json!(["gato"]));
     assert_eq!(value["autoMineToAnki"], false);

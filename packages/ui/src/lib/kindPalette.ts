@@ -15,6 +15,7 @@ import type { EngagementByKind } from "./localDays";
 /** Fallbacks for a non-DOM context (tests, SSR) — kept equal to theme.css. */
 const FALLBACK: Record<ActivityKind, string> = {
   flashcard: "#a78bfa",
+  chat: "#f472b6",
   watch: "#4cc2ff",
   relisten: "#34d399",
   listen: "#fbbf24",
@@ -23,17 +24,20 @@ const FALLBACK: Record<ActivityKind, string> = {
 
 /** How each kind is labelled and explained in a legend. The parenthetical is
  *  the point of the whole taxonomy: these are depths, not just categories. */
-export const KIND_META: Record<ActivityKind, { label: string; hint: string }> = {
-  flashcard: { label: "Review", hint: "deliberate retrieval" },
-  watch: { label: "Watching", hint: "subtitles on screen" },
-  relisten: { label: "Re-listening", hint: "condensed audio" },
-  listen: { label: "Listening", hint: "audio only, in the background" },
-  ambient: { label: "Ambient", hint: "picked up around you" },
-};
+export const KIND_META: Record<ActivityKind, { label: string; hint: string }> =
+  {
+    flashcard: { label: "Review", hint: "deliberate retrieval" },
+    chat: { label: "Scenes", hint: "speaking in a situation" },
+    watch: { label: "Watching", hint: "subtitles on screen" },
+    relisten: { label: "Re-listening", hint: "condensed audio" },
+    listen: { label: "Listening", hint: "audio only, in the background" },
+    ambient: { label: "Ambient", hint: "picked up around you" },
+  };
 
 /** The `EngagementByKind` field each kind accumulates into. */
 export const KIND_FIELD: Record<ActivityKind, keyof EngagementByKind> = {
   flashcard: "flashcardMs",
+  chat: "chatMs",
   watch: "watchMs",
   relisten: "relistenMs",
   listen: "listenMs",
@@ -50,7 +54,8 @@ export function kindColors(): Record<ActivityKind, string> {
   const root = getComputedStyle(document.documentElement);
   const out = {} as Record<ActivityKind, string>;
   for (const kind of KIND_ORDER) {
-    out[kind] = root.getPropertyValue(`--color-kind-${kind}`).trim() || FALLBACK[kind];
+    out[kind] =
+      root.getPropertyValue(`--color-kind-${kind}`).trim() || FALLBACK[kind];
   }
   cache = out;
   return out;

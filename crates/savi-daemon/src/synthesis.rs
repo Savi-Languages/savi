@@ -130,17 +130,21 @@ pub fn synthesize<L: EventLog>(
 
     // Most frequent first — the words the episode keeps using are the
     // words worth mining before re-listening.
-    synthesis.new.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
-    synthesis.word_box.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
+    synthesis
+        .new
+        .sort_by_key(|e| std::cmp::Reverse(e.occurrences));
+    synthesis
+        .word_box
+        .sort_by_key(|e| std::cmp::Reverse(e.occurrences));
     Ok(synthesis)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::EventStore;
     use savi_core::analyzer::AnalyzedToken;
     use savi_core::encounter::LearningAction;
-    use crate::store::EventStore;
 
     /// Canned analyzer: whitespace-split tokens, lemma == surface, every
     /// token reportable except those prefixed "noise_". Lets the synthesis
@@ -157,7 +161,11 @@ mod tests {
                 .map(|w| AnalyzedToken {
                     surface: w.into(),
                     lemma: w.into(),
-                    pos: if w.starts_with("noise_") { "記号".into() } else { "名詞".into() },
+                    pos: if w.starts_with("noise_") {
+                        "記号".into()
+                    } else {
+                        "名詞".into()
+                    },
                     pos_sub: "一般".into(),
                     reading: Some(format!("yomi-{w}")),
                 })
@@ -209,7 +217,8 @@ mod tests {
 
         assert_eq!(report.reportable_tokens, 3);
         assert_eq!(report.known_tokens, 2);
-        let lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["shiranai"]);
     }
 
@@ -220,9 +229,13 @@ mod tests {
             .insert_action(&LearningAction::flagged("xx", "muzukashii", None))
             .unwrap();
 
-        let report =
-            synthesize(&store, &FakeAnalyzer, "e1", &lines(&[(3, "muzukashii atarashii")]))
-                .unwrap();
+        let report = synthesize(
+            &store,
+            &FakeAnalyzer,
+            "e1",
+            &lines(&[(3, "muzukashii atarashii")]),
+        )
+        .unwrap();
 
         assert_eq!(report.word_box.len(), 1);
         assert_eq!(report.word_box[0].lemma, "muzukashii");
@@ -243,15 +256,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(report.reportable_tokens, 1);
-        let lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["kotoba"]);
     }
 
     #[test]
     fn repeated_lemma_on_same_line_dedupes_line_index_not_count() {
         let store = EventStore::open_in_memory().unwrap();
-        let report =
-            synthesize(&store, &FakeAnalyzer, "e1", &lines(&[(7, "aru aru aru")])).unwrap();
+        let report = synthesize(
+            &store,
+            &FakeAnalyzer,
+            "e1",
+            &lines(&[(7, "aru aru aru")]),
+        )
+        .unwrap();
 
         assert_eq!(report.new[0].occurrences, 3);
         assert_eq!(report.new[0].line_indexes, vec![7]);
@@ -261,9 +280,9 @@ mod tests {
 #[cfg(test)]
 mod ja_tests {
     use super::*;
+    use crate::store::EventStore;
     use savi_core::analyzer::JaAnalyzer;
     use savi_core::encounter::LearningAction;
-    use crate::store::EventStore;
     use savi_core::vocab::MATURE_INTERVAL_DAYS;
 
     #[test]
@@ -271,7 +290,12 @@ mod ja_tests {
         let store = EventStore::open_in_memory().unwrap();
         // 続ける is mature in Anki; 黙秘 was flagged once before.
         store
-            .insert_action(&LearningAction::anki_seed("ja", "続ける", MATURE_INTERVAL_DAYS, "Mining"))
+            .insert_action(&LearningAction::anki_seed(
+                "ja",
+                "続ける",
+                MATURE_INTERVAL_DAYS,
+                "Mining",
+            ))
             .unwrap();
         store
             .insert_action(&LearningAction::flagged("ja", "黙秘", None))
@@ -289,8 +313,10 @@ mod ja_tests {
         )
         .unwrap();
 
-        let new_lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
-        let box_lemmas: Vec<&str> = report.word_box.iter().map(|e| e.lemma.as_str()).collect();
+        let new_lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let box_lemmas: Vec<&str> =
+            report.word_box.iter().map(|e| e.lemma.as_str()).collect();
 
         // Known 続ける excluded; flagged 黙秘 in word box; content nouns new;
         // function words and the suffix 者 never appear.

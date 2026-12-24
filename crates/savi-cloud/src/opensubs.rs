@@ -88,7 +88,11 @@ impl std::fmt::Display for FetchError {
 
 /// The outbound-HTTP seam.
 pub trait SubtitleProvider: Send + Sync {
-    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError>;
+    fn fetch(
+        &self,
+        api_key: &str,
+        query: &SubtitleQuery,
+    ) -> Result<SubtitleDownload, FetchError>;
 }
 
 /// The `/subtitles` search query parameters for one query, in the exact
@@ -141,7 +145,8 @@ pub fn best_file(body: &serde_json::Value) -> Option<(i64, String, i64)> {
             .and_then(|v| v.as_array())
             .unwrap_or(&Vec::new())
         {
-            let Some(file_id) = file.get("file_id").and_then(|v| v.as_i64()) else {
+            let Some(file_id) = file.get("file_id").and_then(|v| v.as_i64())
+            else {
                 continue;
             };
             let name = file
@@ -162,7 +167,11 @@ pub fn best_file(body: &serde_json::Value) -> Option<(i64, String, i64)> {
 pub struct UreqOpenSubtitles;
 
 impl SubtitleProvider for UreqOpenSubtitles {
-    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError> {
+    fn fetch(
+        &self,
+        api_key: &str,
+        query: &SubtitleQuery,
+    ) -> Result<SubtitleDownload, FetchError> {
         let agent = opensubtitles_agent()?;
         let params = search_params(query);
         let query_string = params
@@ -220,11 +229,16 @@ fn opensubtitles_agent() -> Result<ureq::Agent, FetchError> {
     agent_with_proxy(configured.as_deref())
 }
 
-fn agent_with_proxy(proxy_url: Option<&str>) -> Result<ureq::Agent, FetchError> {
+fn agent_with_proxy(
+    proxy_url: Option<&str>,
+) -> Result<ureq::Agent, FetchError> {
     let mut builder = ureq::AgentBuilder::new();
-    if let Some(proxy_url) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
-        let proxy = ureq::Proxy::new(proxy_url)
-            .map_err(|_| FetchError::Upstream("invalid SAVI_OPENSUBTITLES_PROXY".into()))?;
+    if let Some(proxy_url) =
+        proxy_url.map(str::trim).filter(|value| !value.is_empty())
+    {
+        let proxy = ureq::Proxy::new(proxy_url).map_err(|_| {
+            FetchError::Upstream("invalid SAVI_OPENSUBTITLES_PROXY".into())
+        })?;
         builder = builder.proxy(proxy);
     }
     Ok(builder.build())
@@ -232,13 +246,17 @@ fn agent_with_proxy(proxy_url: Option<&str>) -> Result<ureq::Agent, FetchError> 
 
 /// Shared response handling: 406 and 429 are OpenSubtitles' quota signals;
 /// any other non-2xx (and transport failure) is an upstream error.
-fn into_json(result: Result<ureq::Response, ureq::Error>) -> Result<serde_json::Value, FetchError> {
+fn into_json(
+    result: Result<ureq::Response, ureq::Error>,
+) -> Result<serde_json::Value, FetchError> {
     match result {
         Ok(resp) => resp
             .into_json()
             .map_err(|e| FetchError::Upstream(e.to_string())),
         Err(ureq::Error::Status(406 | 429, _)) => Err(FetchError::Quota),
-        Err(ureq::Error::Status(code, _)) => Err(FetchError::Upstream(format!("HTTP {code}"))),
+        Err(ureq::Error::Status(code, _)) => {
+            Err(FetchError::Upstream(format!("HTTP {code}")))
+        }
         Err(e) => Err(FetchError::Upstream(e.to_string())),
     }
 }
@@ -298,7 +316,11 @@ impl FakeOpenSubtitles {
 }
 
 impl SubtitleProvider for FakeOpenSubtitles {
-    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError> {
+    fn fetch(
+        &self,
+        api_key: &str,
+        query: &SubtitleQuery,
+    ) -> Result<SubtitleDownload, FetchError> {
         self.calls
             .lock()
             .unwrap()
@@ -320,7 +342,9 @@ impl SubtitleProvider for FakeOpenSubtitles {
                 file_name: "fake.srt".into(),
                 content: content.clone(),
             }),
-            Some(FakeOutcome::Fail(message)) => Err(FetchError::Upstream(message.clone())),
+            Some(FakeOutcome::Fail(message)) => {
+                Err(FetchError::Upstream(message.clone()))
+            }
             Some(FakeOutcome::NotFound) | None => Err(FetchError::NotFound),
         }
     }
@@ -408,7 +432,8 @@ mod tests {
                 { "attributes": { "download_count": 900,
                     "files": [{ "file_id": 2, "file_name": "great.srt" }] } },
                 { "attributes": { "download_count": 900,
-                    "files": [{ "file_id": 3, "file_name": "tied-later.srt" }] } }
+                    "files": [{ "file_id": 3,
+                         "file_name": "tied-later.srt" }] } }
             ]
         });
         let (file_id, name, downloads) = best_file(&body).unwrap();
@@ -434,7 +459,8 @@ mod tests {
         assert!(agent_with_proxy(Some("  ")).is_ok());
         assert!(matches!(
             agent_with_proxy(Some("ftp://127.0.0.1:19080")),
-            Err(FetchError::Upstream(message)) if message == "invalid SAVI_OPENSUBTITLES_PROXY"
+            Err(FetchError::Upstream(message)) if message == "invalid \
+                 SAVI_OPENSUBTITLES_PROXY"
         ));
     }
 }

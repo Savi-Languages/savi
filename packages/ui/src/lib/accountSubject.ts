@@ -1,4 +1,7 @@
-/** Namespace only. The server validates the actual JWT; never use this as authorization. */
+/**
+ * Namespace only. The server validates the actual JWT; never use this as
+ * authorization.
+ */
 export function accountSubject(token: string | null | undefined): string {
   if (token?.startsWith("dev:") && token.length > 4) return token.slice(4);
   try {

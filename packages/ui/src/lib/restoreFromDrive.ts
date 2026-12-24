@@ -27,7 +27,8 @@ async function mediaBytes(
   what: string,
 ): Promise<Uint8Array> {
   const res = await drive.getMedia(fileId);
-  if (!res.ok) throw new Error(`downloading ${what} failed (Drive ${res.status})`);
+  if (!res.ok)
+    throw new Error(`downloading ${what} failed (Drive ${res.status})`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -44,11 +45,16 @@ export async function restoreEpisodeFromDrive(
 ): Promise<void> {
   const audio = bytesToBase64(await mediaBytes(drive, ep.audioFileId, "audio"));
   const sidecarRes = await drive.getMedia(ep.sidecarFileId);
-  if (!sidecarRes.ok) throw new Error(`downloading sidecar failed (Drive ${sidecarRes.status})`);
+  if (!sidecarRes.ok)
+    throw new Error(`downloading sidecar failed (Drive ${sidecarRes.status})`);
   const sidecarJson = await sidecarRes.text();
   const recapBase64 = ep.recapFileId
     ? bytesToBase64(await mediaBytes(drive, ep.recapFileId, "recap"))
     : undefined;
 
-  await daemonApi.restoreEpisode(ep.episodeId, { sidecarJson, audioBase64: audio, recapBase64 });
+  await daemonApi.restoreEpisode(ep.episodeId, {
+    sidecarJson,
+    audioBase64: audio,
+    recapBase64,
+  });
 }

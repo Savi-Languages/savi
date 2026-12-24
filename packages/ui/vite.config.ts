@@ -9,5 +9,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
+    // See src/test-setup.ts: the defaults are tuned for one suite alone.
+    testTimeout: 15_000,
+    setupFiles: ["src/test-setup.ts"],
   },
 });

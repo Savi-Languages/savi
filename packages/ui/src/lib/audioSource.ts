@@ -10,6 +10,7 @@
 
 import { daemonApi, drive } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
+import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 import type { RangeFetcher } from "./clipPlayback";
@@ -21,16 +22,36 @@ export interface ResolvedAudio {
 }
 
 function hasServiceWorker(): boolean {
-  return typeof navigator !== "undefined" && Boolean(navigator.serviceWorker?.controller);
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.serviceWorker?.controller)
+  );
 }
+
+let answering = false;
 
 /** Mint a Drive access token and hand it to the service worker, so its
  *  /drive-audio proxy can authenticate. Must complete before the <audio>
- *  element issues the request. No-op when there's no controlling SW. */
+ *  element issues the request. No-op when there's no controlling SW.
+ *
+ *  Also (once per page) starts answering the worker's token REQUESTS: the
+ *  pushed token dies with the worker, which mobile browsers kill freely, and
+ *  a restarted worker pulls a fresh one instead of failing the media request
+ *  (see swDriveToken.ts). */
 export async function primeServiceWorkerToken(): Promise<void> {
   if (!hasServiceWorker()) return;
+  if (!answering) {
+    answering = true;
+    answerDriveTokenRequests(navigator.serviceWorker, async (force) => {
+      if (force) drive.clearToken();
+      return (await daemonApiDriveToken()).accessToken;
+    });
+  }
   const { accessToken } = await daemonApiDriveToken();
-  navigator.serviceWorker.controller?.postMessage({ type: "DRIVE_TOKEN", token: accessToken });
+  navigator.serviceWorker.controller?.postMessage({
+    type: DRIVE_TOKEN,
+    token: accessToken,
+  });
 }
 
 // The Drive token is minted by the CLOUD client (`api`), not the daemon — but
@@ -42,8 +63,11 @@ async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
 }
 
 /** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
- *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
-export async function resolveAudioUrl(episode: LibraryEpisode): Promise<ResolvedAudio> {
+ *  first; for drive-blob, fetches the file and returns an object URL + revoke.
+ */
+export async function resolveAudioUrl(
+  episode: LibraryEpisode,
+): Promise<ResolvedAudio> {
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
@@ -63,8 +87,11 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }
 
-/** Fetch the sidecar for an episode (daemon JSON, or the Drive sidecar file). */
-export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+/** Fetch the sidecar for an episode (daemon JSON,
+   or the Drive sidecar file). */
+export async function resolveSidecar(
+  episode: LibraryEpisode,
+): Promise<Sidecar> {
   if (episode.source === "daemon") return daemonApi.getSidecar(episode.id);
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);
@@ -88,14 +115,18 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
  * worker — the Tauri webview, or SW-less dev (run `--sw` when touching
  * playback) — the direct request stays.
  */
-async function driveRangeResponse(fileId: string, range: string): Promise<Response> {
+async function driveRangeResponse(
+  fileId: string,
+  range: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!hasServiceWorker()) {
-    return drive.getMedia(fileId, range);
+    return drive.getMedia(fileId, range, signal);
   }
   await primeServiceWorkerToken();
   // Deliberately the PAGE fetch: the request must pass through the service
   // worker to be proxied, which is also why it needs no bearer of its own.
-  return fetch(driveAudioUrl(fileId), { headers: { Range: range } });
+  return fetch(driveAudioUrl(fileId), { headers: { Range: range }, signal });
 }
 
 /**
@@ -110,7 +141,7 @@ async function driveRangeResponse(fileId: string, range: string): Promise<Respon
  * index lives at the end of the file and cannot be located without it.
  */
 export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
-  return async (start: number, end: number) => {
+  return async (start: number, end: number, signal?: AbortSignal) => {
     const range = `bytes=${start}-${end}`;
     const res =
       episode.source === "daemon"
@@ -130,8 +161,9 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
           // unreadable to the code that needs its bytes.
           await daemonApi.fetchRaw(daemonApi.audioUrl(episode.id), {
             headers: { Range: range },
+            signal,
           })
-        : await driveRangeResponse(episode.drive!.audioFileId, range);
+        : await driveRangeResponse(episode.drive!.audioFileId, range, signal);
     if (!res.ok) throw new Error(`episode audio ${res.status}`);
 
     const contentRange = res.headers.get("Content-Range");
@@ -151,7 +183,8 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
     const askedFor = end - start + 1;
     if (res.status !== 206 && bytes.byteLength > askedFor) {
       console.warn(
-        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ${bytes.byteLength}B) — slicing locally`,
+        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ` +
+          `${bytes.byteLength}B) — slicing locally`,
       );
       const whole = bytes;
       bytes = whole.subarray(start, Math.min(end + 1, whole.byteLength));
@@ -162,7 +195,9 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
       // A 206 whose payload is not the window we asked for is worse than an
       // error: every offset computed from it is wrong by an unknown amount.
       if (bytes.byteLength > askedFor) {
-        throw new Error(`range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`);
+        throw new Error(
+          `range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`,
+        );
       }
       return { bytes, totalSize: total };
     }

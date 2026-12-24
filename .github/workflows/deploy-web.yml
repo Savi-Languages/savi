@@ -45,7 +45,9 @@ jobs:
     # Not while the PR is a draft (SV-51) — a preview channel for WIP commits
     # is the same billed build as any other push, and drafts are explicitly
     # not ready for anyone to look at.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     env:
       # Wire the web PREVIEW to THIS PR's tagged backend revision when the PR
@@ -56,8 +58,14 @@ jobs:
       # scoped CORS (savi-cloud build_router) allows our *.web.app preview
       # origins. Var unset / unlabeled / push → empty → the web build falls back
       # to the same-origin /v2 proxy (prod backend), i.e. today's behavior.
-      WIRE_BACKEND_PREVIEW: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'backend preview') && vars.SAVI_CLOUD_RUN_HOST != '' }}
-      PREVIEW_API_URL: https://pr-${{ github.event.pull_request.number }}---${{ vars.SAVI_CLOUD_RUN_HOST }}
+      WIRE_BACKEND_PREVIEW: >-
+        ${{ github.event_name == 'pull_request'
+        && contains(github.event.pull_request.labels.*.name,
+        'backend preview')
+        && vars.SAVI_CLOUD_RUN_HOST != '' }}
+      PREVIEW_API_URL: >-
+        https://pr-${{ github.event.pull_request.number }}---${{
+        vars.SAVI_CLOUD_RUN_HOST }}
     steps:
       - uses: actions/checkout@v4
 
@@ -77,7 +85,9 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
-          VITE_SAVI_API_URL: ${{ env.WIRE_BACKEND_PREVIEW == 'true' && env.PREVIEW_API_URL || '' }}
+          VITE_SAVI_API_URL: >-
+            ${{ env.WIRE_BACKEND_PREVIEW == 'true'
+            && env.PREVIEW_API_URL || '' }}
         run: pnpm --filter @savi/web build
 
       # channelId 'live' on push to main or a manual run → production; empty on
@@ -91,7 +101,9 @@ jobs:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           projectId: savi-languages-prod
-          channelId: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'live' || '' }}
+          channelId: >-
+            ${{ github.event_name != 'pull_request'
+            && github.ref == 'refs/heads/main' && 'live' || '' }}
 
       # Tell the dev the preview talks to the PR backend, not prod — once, when
       # the label is first added (mirrors deploy-cloud's preview-URL comment).
@@ -99,9 +111,15 @@ jobs:
         # `ready_for_review` covers a PR labeled while still a draft: the
         # whole job was skipped then, so this is the first run to see the
         # wiring at all.
-        if: env.WIRE_BACKEND_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'ready_for_review')
+        if: >-
+          env.WIRE_BACKEND_PREVIEW == 'true'
+          && (github.event.action == 'labeled'
+          || github.event.action == 'ready_for_review')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh pr comment ${{ github.event.pull_request.number }} --repo "$GITHUB_REPOSITORY" \
-            --body "🔗 The web preview for this PR is built against its **backend preview** (\`${{ env.PREVIEW_API_URL }}\`), not production."
+          PR="${{ github.event.pull_request.number }}"
+          MSG="🔗 The web preview for this PR is built against its"
+          MSG="$MSG **backend preview** (\`${{ env.PREVIEW_API_URL }}\`),"
+          MSG="$MSG not production."
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MSG"

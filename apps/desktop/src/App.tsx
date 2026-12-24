@@ -17,7 +17,11 @@ import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
 import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
-import { clearShellSession, pushSessionToShell, watchForStaleToken } from "./shellSync";
+import {
+  clearShellSession,
+  pushSessionToShell,
+  watchForStaleToken,
+} from "./shellSync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
 // webviews); the opener plugin is scoped to accounts.google.com in the
@@ -39,7 +43,8 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase =
   supabaseUrl && supabaseAnonKey
     ? createAuthClient(supabaseUrl, supabaseAnonKey, {
-        fetch: (input, init) => tauriFetch(input as string | URL | Request, init),
+        fetch: (input, init) =>
+          tauriFetch(input as string | URL | Request, init),
       })
     : null;
 
@@ -51,7 +56,13 @@ const supabase =
 // read episodes from api.baseUrl (the cloud) for now — no episode source there
 // yet, so they render empty until the next PR wires local-daemon episodes /
 // cloud audio in. Sign-out lives in the app's settings drawer.
-function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
+function SignedIn({
+  session,
+  onSignOut,
+}: {
+  session: Session;
+  onSignOut: () => void;
+}) {
   // Hand every fresh token to the shell's sync loop ([session] changes on the
   // ~hourly refresh too), answer its stale-token event by refreshing (the one
   // job that must stay with the webview — it owns the Supabase session), and
@@ -108,9 +119,14 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
       message: string;
       properties: Record<string, string | number | boolean>;
     }>("savi://capture-warning", ({ payload }) => {
-      console.error(`savi: capture warning [${payload.code}] — ${payload.message}`);
+      console.error(
+        `savi: capture warning [${payload.code}] — ${payload.message}`,
+      );
       if (analyticsOn) {
-        posthog.capture("capture_warning", { code: payload.code, ...payload.properties });
+        posthog.capture("capture_warning", {
+          code: payload.code,
+          ...payload.properties,
+        });
       }
     });
     return () => {
@@ -173,9 +189,9 @@ export default function App() {
     return (
       <div className="auth">
         <p className="auth-sub">
-          Missing Supabase config. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
-          in <code>apps/.env</code>, and VITE_SAVI_API_URL in{" "}
-          <code>apps/desktop/.env.local</code>.
+          Missing Supabase config. Set VITE_SUPABASE_URL and
+          VITE_SUPABASE_ANON_KEY in <code>apps/.env</code>, and
+          VITE_SAVI_API_URL in <code>apps/desktop/.env.local</code>.
         </p>
       </div>
     );
@@ -183,7 +199,9 @@ export default function App() {
   return (
     <AuthGate
       client={supabase}
-      signedIn={(session, signOut) => <SignedIn session={session} onSignOut={signOut} />}
+      signedIn={(session, signOut) => (
+        <SignedIn session={session} onSignOut={signOut} />
+      )}
     />
   );
 }

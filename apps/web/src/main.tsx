@@ -34,7 +34,10 @@ createRoot(rootEl).render(<App />);
 // undetected precisely because no local run could ever execute it.
 const devServiceWorker = import.meta.env.VITE_SAVI_DEV_SW === "1";
 
-if ("serviceWorker" in navigator && (import.meta.env.PROD || devServiceWorker)) {
+if (
+  "serviceWorker" in navigator &&
+  (import.meta.env.PROD || devServiceWorker)
+) {
   window.addEventListener("load", () => {
     void navigator.serviceWorker.register("/sw.js").catch((e) => {
       console.warn("[savi] service worker registration failed", e);

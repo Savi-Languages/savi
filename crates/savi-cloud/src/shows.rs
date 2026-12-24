@@ -105,11 +105,32 @@ pub enum MetaError {
 }
 
 pub trait MediaMetaProvider: Send + Sync {
-    fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
-    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
-    fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError>;
-    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError>;
-    fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError>;
+    fn search_tv(
+        &self,
+        token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError>;
+    fn search_movie(
+        &self,
+        token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError>;
+    fn show_detail(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+    ) -> Result<ShowDetail, MetaError>;
+    fn movie_detail(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+    ) -> Result<MovieDetail, MetaError>;
+    fn season(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+        season_number: i32,
+    ) -> Result<Vec<EpisodeMeta>, MetaError>;
 }
 
 /// Configured metadata lookup; `None` on `AppState` → the two `/v2/shows`
@@ -121,14 +142,25 @@ pub struct MediaMetaState {
 
 impl MediaMetaState {
     pub fn from_env() -> Option<Arc<Self>> {
-        let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
+        let token = std::env::var("TMDB_READ_TOKEN")
+            .ok()
+            .filter(|t| !t.trim().is_empty())?;
         savi_notice!("shows: TMDB metadata configured");
-        Some(Arc::new(Self { token, provider: Arc::new(UreqMediaMeta) }))
+        Some(Arc::new(Self {
+            token,
+            provider: Arc::new(UreqMediaMeta),
+        }))
     }
 
     /// Assemble from parts — the test seam.
-    pub fn from_parts(token: &str, provider: Arc<dyn MediaMetaProvider>) -> Arc<Self> {
-        Arc::new(Self { token: token.to_string(), provider })
+    pub fn from_parts(
+        token: &str,
+        provider: Arc<dyn MediaMetaProvider>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            token: token.to_string(),
+            provider,
+        })
     }
 
     fn search_tv(&self, query: &str) -> Result<Vec<ShowHit>, MetaError> {
@@ -139,7 +171,10 @@ impl MediaMetaState {
         self.provider.search_movie(&self.token, query)
     }
 
-    pub(crate) fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
+    pub(crate) fn show_detail(
+        &self,
+        tmdb_id: i64,
+    ) -> Result<ShowDetail, MetaError> {
         self.provider.show_detail(&self.token, tmdb_id)
     }
 
@@ -147,7 +182,11 @@ impl MediaMetaState {
         self.provider.movie_detail(&self.token, tmdb_id)
     }
 
-    fn season(&self, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
+    fn season(
+        &self,
+        tmdb_id: i64,
+        season_number: i32,
+    ) -> Result<Vec<EpisodeMeta>, MetaError> {
         self.provider.season(&self.token, tmdb_id, season_number)
     }
 }
@@ -156,7 +195,11 @@ impl MediaMetaState {
 pub struct UreqMediaMeta;
 
 impl MediaMetaProvider for UreqMediaMeta {
-    fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+    fn search_tv(
+        &self,
+        token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError> {
         let url = format!(
             "{TMDB_BASE}/search/tv?query={}&include_adult=false&page=1",
             urlencode(query)
@@ -164,7 +207,11 @@ impl MediaMetaProvider for UreqMediaMeta {
         Ok(parse_search(&tmdb_get(token, &url)?))
     }
 
-    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+    fn search_movie(
+        &self,
+        token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError> {
         let url = format!(
             "{TMDB_BASE}/search/movie?query={}&include_adult=false&page=1",
             urlencode(query)
@@ -172,20 +219,43 @@ impl MediaMetaProvider for UreqMediaMeta {
         Ok(parse_movie_search(&tmdb_get(token, &url)?))
     }
 
-    fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
-        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"))?;
+    fn show_detail(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+    ) -> Result<ShowDetail, MetaError> {
+        let url = format!(
+            "{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"
+        );
+        let body = tmdb_get(token, &url)?;
         parse_detail(&body).ok_or(MetaError::NotFound)
     }
 
-    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+    fn movie_detail(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+    ) -> Result<MovieDetail, MetaError> {
         let body = tmdb_get(token, &format!("{TMDB_BASE}/movie/{tmdb_id}"))?;
         parse_movie_detail(&body).ok_or(MetaError::NotFound)
     }
 
-    fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
-        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}/season/{season_number}"))?;
+    fn season(
+        &self,
+        token: &str,
+        tmdb_id: i64,
+        season_number: i32,
+    ) -> Result<Vec<EpisodeMeta>, MetaError> {
+        let body = tmdb_get(
+            token,
+            &format!("{TMDB_BASE}/tv/{tmdb_id}/season/{season_number}"),
+        )?;
         let episodes = parse_season(&body);
-        if episodes.is_empty() { Err(MetaError::NotFound) } else { Ok(episodes) }
+        if episodes.is_empty() {
+            Err(MetaError::NotFound)
+        } else {
+            Ok(episodes)
+        }
     }
 }
 
@@ -196,16 +266,22 @@ fn tmdb_get(token: &str, url: &str) -> Result<serde_json::Value, MetaError> {
         .timeout(REQUEST_TIMEOUT)
         .call();
     match resp {
-        Ok(r) => r.into_json().map_err(|e| MetaError::Upstream(e.to_string())),
+        Ok(r) => r
+            .into_json()
+            .map_err(|e| MetaError::Upstream(e.to_string())),
         Err(ureq::Error::Status(404, _)) => Err(MetaError::NotFound),
-        Err(ureq::Error::Status(code, _)) => Err(MetaError::Upstream(format!("TMDB HTTP {code}"))),
+        Err(ureq::Error::Status(code, _)) => {
+            Err(MetaError::Upstream(format!("TMDB HTTP {code}")))
+        }
         Err(e) => Err(MetaError::Upstream(e.to_string())),
     }
 }
 
 /// TMDB search payload → hits (TV field names: `name` / `first_air_date`).
 pub fn parse_search(body: &serde_json::Value) -> Vec<ShowHit> {
-    let Some(results) = body.get("results").and_then(|v| v.as_array()) else { return Vec::new() };
+    let Some(results) = body.get("results").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
     results
         .iter()
         .filter_map(|r| {
@@ -213,7 +289,10 @@ pub fn parse_search(body: &serde_json::Value) -> Vec<ShowHit> {
                 tmdb_id: r.get("id").and_then(|v| v.as_i64())?,
                 title: r.get("name").and_then(|v| v.as_str())?.to_string(),
                 year: year_of(r.get("first_air_date")),
-                poster_path: r.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+                poster_path: r
+                    .get("poster_path")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
             })
         })
         .collect()
@@ -222,7 +301,9 @@ pub fn parse_search(body: &serde_json::Value) -> Vec<ShowHit> {
 /// TMDB movie search payload → hits (movie field names: `title` /
 /// `release_date`, vs. TV's `name` / `first_air_date`).
 pub fn parse_movie_search(body: &serde_json::Value) -> Vec<ShowHit> {
-    let Some(results) = body.get("results").and_then(|v| v.as_array()) else { return Vec::new() };
+    let Some(results) = body.get("results").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
     results
         .iter()
         .filter_map(|r| {
@@ -230,7 +311,10 @@ pub fn parse_movie_search(body: &serde_json::Value) -> Vec<ShowHit> {
                 tmdb_id: r.get("id").and_then(|v| v.as_i64())?,
                 title: r.get("title").and_then(|v| v.as_str())?.to_string(),
                 year: year_of(r.get("release_date")),
-                poster_path: r.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+                poster_path: r
+                    .get("poster_path")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
             })
         })
         .collect()
@@ -243,8 +327,14 @@ pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
         tmdb_id: body.get("id").and_then(|v| v.as_i64())?,
         title: body.get("name").and_then(|v| v.as_str())?.to_string(),
         year: year_of(body.get("first_air_date")),
-        poster_path: body.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
-        rating: body.get("vote_average").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+        poster_path: body
+            .get("poster_path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        rating: body
+            .get("vote_average")
+            .and_then(|v| v.as_f64())
+            .filter(|r| *r > 0.0),
         genres: body
             .get("genres")
             .and_then(|v| v.as_array())
@@ -256,18 +346,47 @@ pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
                     .collect()
             })
             .unwrap_or_default(),
-        season_count: body.get("number_of_seasons").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-        aliases: body.get("original_name").and_then(|v| v.as_str()).into_iter()
-            .chain(body.pointer("/alternative_titles/results").and_then(|v| v.as_array()).into_iter()
-                .flatten().filter_map(|v| v.get("title").and_then(|v| v.as_str())))
-            .map(str::to_string).collect(),
-        seasons: body.get("seasons").and_then(|v| v.as_array()).into_iter().flatten()
-            .filter_map(|v| Some(SeasonMeta {
-                season_number: v.get("season_number")?.as_i64()? as i32,
-                name: v.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                episode_count: v.get("episode_count").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-                air_date: v.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
-            })).collect(),
+        season_count: body
+            .get("number_of_seasons")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0) as i32,
+        aliases: body
+            .get("original_name")
+            .and_then(|v| v.as_str())
+            .into_iter()
+            .chain(
+                body.pointer("/alternative_titles/results")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.get("title").and_then(|v| v.as_str())),
+            )
+            .map(str::to_string)
+            .collect(),
+        seasons: body
+            .get("seasons")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                Some(SeasonMeta {
+                    season_number: v.get("season_number")?.as_i64()? as i32,
+                    name: v
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    episode_count: v
+                        .get("episode_count")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0) as i32,
+                    air_date: v
+                        .get("air_date")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                })
+            })
+            .collect(),
     })
 }
 
@@ -280,8 +399,14 @@ pub fn parse_movie_detail(body: &serde_json::Value) -> Option<MovieDetail> {
         tmdb_id: body.get("id").and_then(|v| v.as_i64())?,
         title: body.get("title").and_then(|v| v.as_str())?.to_string(),
         year: year_of(body.get("release_date")),
-        poster_path: body.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
-        rating: body.get("vote_average").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+        poster_path: body
+            .get("poster_path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        rating: body
+            .get("vote_average")
+            .and_then(|v| v.as_f64())
+            .filter(|r| *r > 0.0),
         genres: body
             .get("genres")
             .and_then(|v| v.as_array())
@@ -293,38 +418,65 @@ pub fn parse_movie_detail(body: &serde_json::Value) -> Option<MovieDetail> {
                     .collect()
             })
             .unwrap_or_default(),
-        runtime_minutes: body.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+        runtime_minutes: body
+            .get("runtime")
+            .and_then(|v| v.as_f64())
+            .filter(|r| *r > 0.0),
     })
 }
 
 /// TMDB `/tv/{id}/season/{n}` payload → per-episode metadata.
 pub fn parse_season(body: &serde_json::Value) -> Vec<EpisodeMeta> {
-    let Some(episodes) = body.get("episodes").and_then(|v| v.as_array()) else { return Vec::new() };
+    let Some(episodes) = body.get("episodes").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
     episodes
         .iter()
         .filter_map(|e| {
             Some(EpisodeMeta {
-                episode_number: e.get("episode_number").and_then(|v| v.as_i64())? as i32,
-                air_date: e.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
-                overview: e.get("overview").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_string),
-                name: e.get("name").and_then(|v| v.as_str()).map(str::to_string),
-                runtime_minutes: e.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+                episode_number: e
+                    .get("episode_number")
+                    .and_then(|v| v.as_i64())?
+                    as i32,
+                air_date: e
+                    .get("air_date")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                overview: e
+                    .get("overview")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string),
+                name: e
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                runtime_minutes: e
+                    .get("runtime")
+                    .and_then(|v| v.as_f64())
+                    .filter(|r| *r > 0.0),
             })
         })
         .collect()
 }
 
 fn year_of(date: Option<&serde_json::Value>) -> Option<i32> {
-    date.and_then(|v| v.as_str()).and_then(|d| d.get(0..4)).and_then(|y| y.parse().ok())
+    date.and_then(|v| v.as_str())
+        .and_then(|d| d.get(0..4))
+        .and_then(|y| y.parse().ok())
 }
 
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.as_bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'~' => out.push(*b as char),
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -361,7 +513,12 @@ impl FakeShowMeta {
         self
     }
 
-    pub fn with_season(mut self, tmdb_id: i64, season_number: i32, episodes: Vec<EpisodeMeta>) -> Self {
+    pub fn with_season(
+        mut self,
+        tmdb_id: i64,
+        season_number: i32,
+        episodes: Vec<EpisodeMeta>,
+    ) -> Self {
         self.seasons.insert((tmdb_id, season_number), episodes);
         self
     }
@@ -378,24 +535,51 @@ impl FakeShowMeta {
 }
 
 impl MediaMetaProvider for FakeShowMeta {
-    fn search_tv(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+    fn search_tv(
+        &self,
+        _token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError> {
         Ok(self.hits.get(query).cloned().unwrap_or_default())
     }
 
-    fn search_movie(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+    fn search_movie(
+        &self,
+        _token: &str,
+        query: &str,
+    ) -> Result<Vec<ShowHit>, MetaError> {
         Ok(self.movie_hits.get(query).cloned().unwrap_or_default())
     }
 
-    fn show_detail(&self, _token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
+    fn show_detail(
+        &self,
+        _token: &str,
+        tmdb_id: i64,
+    ) -> Result<ShowDetail, MetaError> {
         self.shows.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
     }
 
-    fn movie_detail(&self, _token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
-        self.movies.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
+    fn movie_detail(
+        &self,
+        _token: &str,
+        tmdb_id: i64,
+    ) -> Result<MovieDetail, MetaError> {
+        self.movies
+            .get(&tmdb_id)
+            .cloned()
+            .ok_or(MetaError::NotFound)
     }
 
-    fn season(&self, _token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
-        self.seasons.get(&(tmdb_id, season_number)).cloned().ok_or(MetaError::NotFound)
+    fn season(
+        &self,
+        _token: &str,
+        tmdb_id: i64,
+        season_number: i32,
+    ) -> Result<Vec<EpisodeMeta>, MetaError> {
+        self.seasons
+            .get(&(tmdb_id, season_number))
+            .cloned()
+            .ok_or(MetaError::NotFound)
     }
 }
 
@@ -403,8 +587,13 @@ impl MediaMetaProvider for FakeShowMeta {
 
 fn meta_error(e: MetaError) -> ApiError {
     match e {
-        MetaError::NotFound => ApiError::new(StatusCode::NOT_FOUND, "TMDB knows no such show/season"),
-        MetaError::Upstream(message) => ApiError::bad_gateway(format!("TMDB: {message}")),
+        MetaError::NotFound => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "TMDB knows no such show/season",
+        ),
+        MetaError::Upstream(message) => {
+            ApiError::bad_gateway(format!("TMDB: {message}"))
+        }
     }
 }
 
@@ -469,10 +658,18 @@ async fn media_search(
     let is_movie = match media_type {
         "tv" => false,
         "movie" => true,
-        other => return Err(ApiError::bad_request(format!("unknown type {other:?}"))),
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "unknown type {other:?}"
+            )))
+        }
     };
     let hits = tokio::task::spawn_blocking(move || {
-        if is_movie { media.search_movie(&query) } else { media.search_tv(&query) }
+        if is_movie {
+            media.search_movie(&query)
+        } else {
+            media.search_tv(&query)
+        }
     })
     .await
     .map_err(|e| ApiError::internal(format!("show search task: {e}")))?
@@ -537,7 +734,9 @@ pub async fn get_show_season(
     Path((tmdb_id, season_number)): Path<(i64, i32)>,
 ) -> ApiResult<Json<SeasonResponse>> {
     let Some(shows) = state.media.clone() else {
-        return Err(ApiError::not_implemented("show metadata is not configured"));
+        return Err(ApiError::not_implemented(
+            "show metadata is not configured",
+        ));
     };
     let (detail, episodes) = tokio::task::spawn_blocking(move || {
         let detail = shows.show_detail(tmdb_id)?;
@@ -598,12 +797,15 @@ pub async fn get_media_movie(
     Path(tmdb_id): Path<i64>,
 ) -> ApiResult<Json<MovieDto>> {
     let Some(media) = state.media.clone() else {
-        return Err(ApiError::not_implemented("show metadata is not configured"));
+        return Err(ApiError::not_implemented(
+            "show metadata is not configured",
+        ));
     };
-    let detail = tokio::task::spawn_blocking(move || media.movie_detail(tmdb_id))
-        .await
-        .map_err(|e| ApiError::internal(format!("movie detail task: {e}")))?
-        .map_err(meta_error)?;
+    let detail =
+        tokio::task::spawn_blocking(move || media.movie_detail(tmdb_id))
+            .await
+            .map_err(|e| ApiError::internal(format!("movie detail task: {e}")))?
+            .map_err(meta_error)?;
     Ok(Json(MovieDto {
         tmdb_id: detail.tmdb_id,
         title: detail.title,
@@ -669,7 +871,9 @@ fn process_lines(
     source: &str,
 ) -> ApiResult<EpisodePayload> {
     let Some(analyzer) = state.analyzers.get(lang) else {
-        return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
+        return Err(ApiError::not_implemented(format!(
+            "no analyzer for language {lang:?}"
+        )));
     };
     #[derive(Default)]
     struct Tally {
@@ -686,7 +890,9 @@ fn process_lines(
         // analyze (not reportable_lemmas): positions matter — the first token
         // of a cue is capitalized because Spanish capitalizes sentence
         // starts, so only mid-cue tokens carry case evidence about names.
-        for (position, token) in analyzer.analyze(&dialogue).into_iter().enumerate() {
+        for (position, token) in
+            analyzer.analyze(&dialogue).into_iter().enumerate()
+        {
             if !token.is_reportable() {
                 continue;
             }
@@ -700,7 +906,8 @@ fn process_lines(
             tally.count += 1;
             if position > 0 {
                 tally.mid_cue_count += 1;
-                if token.surface.chars().next().is_some_and(char::is_uppercase) {
+                if token.surface.chars().next().is_some_and(char::is_uppercase)
+                {
                     tally.mid_cue_upper += 1;
                 }
             }
@@ -801,8 +1008,15 @@ pub async fn post_media_subtitles(
                 episode_number,
             }
         }
-        "movie" => SubtitleQuery::Movie { lang: body.lang, tmdb_id: body.tmdb_id },
-        other => return Err(ApiError::bad_request(format!("unknown mediaType {other:?}"))),
+        "movie" => SubtitleQuery::Movie {
+            lang: body.lang,
+            tmdb_id: body.tmdb_id,
+        },
+        other => {
+            return Err(ApiError::bad_request(format!(
+                "unknown mediaType {other:?}"
+            )))
+        }
     };
     fetch_subtitles(&state, &user, query).await
 }
@@ -823,7 +1037,9 @@ async fn fetch_subtitles(
     let lang = query.lang().to_string();
     // Analyzer check first: a missing language must not consume quota.
     if state.analyzers.get(&lang).is_none() {
-        return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
+        return Err(ApiError::not_implemented(format!(
+            "no analyzer for language {lang:?}"
+        )));
     }
 
     // The user's own cached upload outranks OpenSubtitles: it is exactly the
@@ -831,30 +1047,52 @@ async fn fetch_subtitles(
     // so key checks come after. (Content was validated at upload time; a
     // parse failure here would mean a served-format regression, worth a 500.)
     let (episode_number, upload) = match &query {
-        SubtitleQuery::Episode { tmdb_id, season_number, episode_number, .. } => {
+        SubtitleQuery::Episode {
+            tmdb_id,
+            season_number,
+            episode_number,
+            ..
+        } => {
             let upload = state
                 .store
-                .subtitle_upload_get(user, &lang, *tmdb_id, *season_number, *episode_number)
+                .subtitle_upload_get(
+                    user,
+                    &lang,
+                    *tmdb_id,
+                    *season_number,
+                    *episode_number,
+                )
                 .await?;
             (*episode_number, upload)
         }
         SubtitleQuery::Movie { .. } => (1, None),
     };
     if let Some(upload) = upload {
-        let lines = parse_subtitles(&upload.content)
-            .map_err(|e| ApiError::internal(format!("cached upload no longer parses: {e}")))?;
-        return process_lines(state, &lang, episode_number, &lines, upload.file_name, SOURCE_UPLOAD)
-            .map(Json);
+        let lines = parse_subtitles(&upload.content).map_err(|e| {
+            ApiError::internal(format!("cached upload no longer parses: {e}"))
+        })?;
+        return process_lines(
+            state,
+            &lang,
+            episode_number,
+            &lines,
+            upload.file_name,
+            SOURCE_UPLOAD,
+        )
+        .map(Json);
     }
     let keys = state.store.api_keys(user, Some("opensubtitles")).await?;
     if keys.is_empty() {
         return Err(ApiError::new(
             StatusCode::PRECONDITION_FAILED,
-            "no OpenSubtitles API key — add one in Settings",
+            "no OpenSubtitles API key. Add one in Settings",
         ));
     }
     let now = now_ms();
-    let usable: Vec<_> = keys.iter().filter(|k| k.exhausted_until_ms <= now).collect();
+    let usable: Vec<_> = keys
+        .iter()
+        .filter(|k| k.exhausted_until_ms <= now)
+        .collect();
     if usable.is_empty() {
         return Err(all_keys_exhausted(&keys));
     }
@@ -863,16 +1101,24 @@ async fn fetch_subtitles(
         let subs = state.subs.clone();
         let api_key = key.key_value.clone();
         let q = query.clone();
-        let fetched = tokio::task::spawn_blocking(move || subs.fetch(&api_key, &q))
-            .await
-            .map_err(|e| ApiError::internal(format!("subtitle task: {e}")))?;
+        let fetched =
+            tokio::task::spawn_blocking(move || subs.fetch(&api_key, &q))
+                .await
+                .map_err(|e| {
+                    ApiError::internal(format!("subtitle task: {e}"))
+                })?;
         match fetched {
             Ok(download) => {
-                let lines = parse_subtitles(&download.content).map_err(|e| {
-                    ApiError::bad_gateway(format!("OpenSubtitles sent an unparseable file: {e}"))
-                })?;
+                let lines =
+                    parse_subtitles(&download.content).map_err(|e| {
+                        ApiError::bad_gateway(format!(
+                            "OpenSubtitles sent an unparseable file: {e}"
+                        ))
+                    })?;
                 if lines.is_empty() {
-                    return Err(ApiError::bad_gateway("OpenSubtitles file held no usable cues"));
+                    return Err(ApiError::bad_gateway(
+                        "OpenSubtitles file held no usable cues",
+                    ));
                 }
                 return process_lines(
                     state,
@@ -891,16 +1137,28 @@ async fn fetch_subtitles(
                 };
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
-                    format!("no subtitles on OpenSubtitles for this {noun} — upload a file instead"),
+                    format!(
+                        "no subtitles on OpenSubtitles for this {noun}. \
+                         Upload a file instead"
+                    ),
                 ));
             }
             Err(FetchError::Quota) => {
                 // Park the key until the provider's reset, try the next one.
-                state.store.api_key_mark_exhausted(user, &key.id, next_utc_midnight_ms(now)).await?;
+                state
+                    .store
+                    .api_key_mark_exhausted(
+                        user,
+                        &key.id,
+                        next_utc_midnight_ms(now),
+                    )
+                    .await?;
                 continue;
             }
             Err(FetchError::Upstream(message)) => {
-                return Err(ApiError::bad_gateway(format!("OpenSubtitles: {message}")));
+                return Err(ApiError::bad_gateway(format!(
+                    "OpenSubtitles: {message}"
+                )));
             }
         }
     }
@@ -909,11 +1167,17 @@ async fn fetch_subtitles(
 }
 
 fn all_keys_exhausted(keys: &[crate::store::ApiKeyRow]) -> ApiError {
-    let reset = keys.iter().map(|k| k.exhausted_until_ms).filter(|m| *m > 0).min().unwrap_or(0);
+    let reset = keys
+        .iter()
+        .map(|k| k.exhausted_until_ms)
+        .filter(|m| *m > 0)
+        .min()
+        .unwrap_or(0);
     ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         format!(
-            "every OpenSubtitles key has hit its daily download quota — resets at UTC midnight \
+            "every OpenSubtitles key has hit its daily download quota. Resets \
+             at UTC midnight \
              (epoch ms {reset}); add another key in Settings to continue now"
         ),
     )
@@ -949,18 +1213,24 @@ pub async fn post_parse_subtitles(
     Json(body): Json<ParseSubtitlesBody>,
 ) -> ApiResult<Json<EpisodePayload>> {
     if body.content.len() > 2 * 1024 * 1024 {
-        return Err(ApiError::bad_request("subtitle file too large (2 MB max)"));
+        return Err(ApiError::bad_request(
+            "subtitle file too large (2 MB max)",
+        ));
     }
-    let lines = parse_subtitles(&body.content)
-        .map_err(|e| ApiError::bad_request(format!("could not parse subtitle file: {e}")))?;
+    let lines = parse_subtitles(&body.content).map_err(|e| {
+        ApiError::bad_request(format!("could not parse subtitle file: {e}"))
+    })?;
     if lines.is_empty() {
         return Err(ApiError::bad_request(
-            "subtitle file held no usable cues — expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
+            "subtitle file held no usable cues: expected SRT, WebVTT or \
+                 TTML/DFXP (Netflix .xml)",
         ));
     }
     // Cache AFTER validation so only files that actually parse are ever
     // served back from the cache.
-    if let (Some(tmdb_id), Some(season_number)) = (body.tmdb_id, body.season_number) {
+    if let (Some(tmdb_id), Some(season_number)) =
+        (body.tmdb_id, body.season_number)
+    {
         state
             .store
             .subtitle_upload_put(
@@ -977,8 +1247,15 @@ pub async fn post_parse_subtitles(
             )
             .await?;
     }
-    process_lines(&state, &body.lang, body.episode_number, &lines, body.file_name, SOURCE_UPLOAD)
-        .map(Json)
+    process_lines(
+        &state,
+        &body.lang,
+        body.episode_number,
+        &lines,
+        body.file_name,
+        SOURCE_UPLOAD,
+    )
+    .map(Json)
 }
 
 // ── Handlers: simulate + watchlist CRUD ──────────────────────────────────
@@ -1106,7 +1383,10 @@ pub struct GainSupersenseDto {
     count: i64,
 }
 
-fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> SimulationSummary {
+fn summary_dto(
+    row: crate::store::ShowSimulationRow,
+    genres: Vec<String>,
+) -> SimulationSummary {
     SimulationSummary {
         id: row.id,
         lang: row.lang,
@@ -1158,7 +1438,11 @@ fn detail_dto(
             .into_iter()
             .map(|(band, count)| GainBandDto {
                 band,
-                label: format!("{}–{}", (band as i64 - 1) * 1000 + 1, band as i64 * 1000),
+                label: format!(
+                    "{}–{}",
+                    (band as i64 - 1) * 1000 + 1,
+                    band as i64 * 1000
+                ),
                 count,
             })
             .collect()
@@ -1173,7 +1457,9 @@ fn detail_dto(
             count,
         })
         .collect();
-    gain_supersenses.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.domain.cmp(&b.domain)));
+    gain_supersenses.sort_by(|a, b| {
+        b.count.cmp(&a.count).then_with(|| a.domain.cmp(&b.domain))
+    });
     SimulationDetail {
         summary: summary_dto(row, genres),
         distribution_available,
@@ -1210,10 +1496,14 @@ pub async fn post_simulate(
         return Err(ApiError::bad_request("episodes must not be empty"));
     }
     if body.view_minutes_per_day <= 0.0 {
-        return Err(ApiError::bad_request("viewMinutesPerDay must be positive"));
+        return Err(ApiError::bad_request(
+            "viewMinutesPerDay must be positive",
+        ));
     }
     if body.episodes.iter().any(|e| e.runtime_minutes <= 0.0) {
-        return Err(ApiError::bad_request("every episode needs a positive runtimeMinutes"));
+        return Err(ApiError::bad_request(
+            "every episode needs a positive runtimeMinutes",
+        ));
     }
     let title = body.title.trim().to_string();
     if title.is_empty() {
@@ -1225,23 +1515,34 @@ pub async fn post_simulate(
     match body.media_type.as_str() {
         "tv" => {
             if body.season_number.is_none() {
-                return Err(ApiError::bad_request("seasonNumber is required for a series"));
+                return Err(ApiError::bad_request(
+                    "seasonNumber is required for a series",
+                ));
             }
         }
         "movie" => {
             if body.episodes.len() != 1 {
-                return Err(ApiError::bad_request("a movie simulates exactly one episode"));
+                return Err(ApiError::bad_request(
+                    "a movie simulates exactly one episode",
+                ));
             }
             if body.season_number.is_some() {
-                return Err(ApiError::bad_request("seasonNumber must be absent for a movie"));
+                return Err(ApiError::bad_request(
+                    "seasonNumber must be absent for a movie",
+                ));
             }
         }
         other => {
-            return Err(ApiError::bad_request(format!("unknown mediaType {other:?}")));
+            return Err(ApiError::bad_request(format!(
+                "unknown mediaType {other:?}"
+            )));
         }
     }
     let Some(analyzer) = state.analyzers.get(&body.lang) else {
-        return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
+        return Err(ApiError::not_implemented(format!(
+            "no analyzer for language {:?}",
+            body.lang
+        )));
     };
 
     let fold_started = std::time::Instant::now();
@@ -1255,7 +1556,11 @@ pub async fn post_simulate(
             runtime_minutes: e.runtime_minutes,
             token_count: e.token_count,
             speaking_ms: e.speaking_ms.max(0),
-            lemma_counts: e.lemma_counts.iter().map(|c| (c.lemma.clone(), c.count)).collect(),
+            lemma_counts: e
+                .lemma_counts
+                .iter()
+                .map(|c| (c.lemma.clone(), c.count))
+                .collect(),
         })
         .collect();
     let params = savi_core::simulate::SimParams {
@@ -1284,7 +1589,9 @@ pub async fn post_simulate(
     }
     let corpus_names: std::collections::HashSet<String> = case_tallies
         .into_iter()
-        .filter(|(_, (mid, upper))| *mid >= 3 && *upper as f64 / *mid as f64 > 0.8)
+        .filter(|(_, (mid, upper))| {
+            *mid >= 3 && *upper as f64 / *mid as f64 > 0.8
+        })
         .map(|(lemma, _)| lemma.to_string())
         .collect();
 
@@ -1294,10 +1601,18 @@ pub async fn post_simulate(
     let sim_lang = body.lang.clone();
     let sim_started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
-        savi_core::simulate::simulate_show(&deck.deck, &sim_lang, &episodes, &params, |lemma| {
-            corpus_names.contains(lemma)
-                || savi_core::review::is_probable_proper_noun(&deck.deck, lemma)
-        })
+        savi_core::simulate::simulate_show(
+            &deck.deck,
+            &sim_lang,
+            &episodes,
+            &params,
+            |lemma| {
+                corpus_names.contains(lemma)
+                    || savi_core::review::is_probable_proper_noun(
+                        &deck.deck, lemma,
+                    )
+            },
+        )
     })
     .await
     .map_err(|e| ApiError::internal(format!("simulate task panicked: {e}")))?;
@@ -1312,7 +1627,9 @@ pub async fn post_simulate(
             lemma: g.lemma.clone(),
             end_stability_days: g.end_stability_days,
             band: bands.and_then(|b| b.band_of(&g.lemma)).map(|b| b as i32),
-            supersense: supersenses.and_then(|s| s.domain_of(&g.lemma)).map(str::to_string),
+            supersense: supersenses
+                .and_then(|s| s.domain_of(&g.lemma))
+                .map(str::to_string),
         })
         .collect();
 
@@ -1357,12 +1674,15 @@ pub async fn post_simulate(
         .store
         .simulation_put(&user, row.clone(), &genres, &gains)
         .await
-        .map_err(|e| ApiError::internal(format!("simulation store write: {e}")))?;
+        .map_err(|e| {
+            ApiError::internal(format!("simulation store write: {e}"))
+        })?;
     // One ops line per simulation, so a slow stage is attributable from the
     // server log alone (a field report of "hung then 500" cost a diagnosis
     // round trip without this).
     savi_info!(
-        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, gained {}",
+        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — \
+             seeded {}, gained {}",
         body.episodes.len(),
         put_started.elapsed().as_millis(),
         outcome.seeded,
@@ -1404,8 +1724,10 @@ pub async fn get_simulations(
     Query(q): Query<SimulationsQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let rows = state.store.simulations(&user, &q.lang).await?;
-    let simulations: Vec<SimulationSummary> =
-        rows.into_iter().map(|(row, genres)| summary_dto(row, genres)).collect();
+    let simulations: Vec<SimulationSummary> = rows
+        .into_iter()
+        .map(|(row, genres)| summary_dto(row, genres))
+        .collect();
     Ok(Json(serde_json::json!({ "simulations": simulations })))
 }
 
@@ -1416,13 +1738,14 @@ pub async fn get_simulation(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<SimulationDetail>> {
-    let Some((row, genres, mut gains)) = state.store.simulation_get(&user, &id).await? else {
+    let Some((row, genres, mut gains)) =
+        state.store.simulation_get(&user, &id).await?
+    else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such simulation"));
     };
-    let bands = state
-        .analyzers
-        .get(&row.lang)
-        .and_then(|analyzer| crate::frequency::bands_for(&row.lang, analyzer.as_ref()));
+    let bands = state.analyzers.get(&row.lang).and_then(|analyzer| {
+        crate::frequency::bands_for(&row.lang, analyzer.as_ref())
+    });
     // Band data is derived from the current vendored list. Recompute it from
     // the stored lemma so rows created before a language gained frequency data
     // (or before a list correction) do not render every gain as off-list.
@@ -1472,15 +1795,20 @@ mod tests {
         let body = serde_json::json!({
             "id": 70523, "name": "Dark", "first_air_date": "2017-12-01",
             "poster_path": "/dark.jpg", "vote_average": 8.4,
-            "genres": [{ "id": 18, "name": "Drama" }, { "id": 10765, "name": "Sci-Fi & Fantasy" }],
+            "genres": [{ "id": 18, "name": "Drama" },
+                 { "id": 10765, "name": "Sci-Fi & Fantasy" }],
             "number_of_seasons": 3
         });
         let detail = parse_detail(&body).unwrap();
         assert_eq!(detail.rating, Some(8.4));
-        assert_eq!(detail.genres, vec!["Drama".to_string(), "Sci-Fi & Fantasy".to_string()]);
+        assert_eq!(
+            detail.genres,
+            vec!["Drama".to_string(), "Sci-Fi & Fantasy".to_string()]
+        );
         assert_eq!(detail.season_count, 3);
         // A zero vote_average means "unrated", not "rated 0".
-        let unrated = serde_json::json!({ "id": 1, "name": "X", "vote_average": 0.0 });
+        let unrated =
+            serde_json::json!({ "id": 1, "name": "X", "vote_average": 0.0 });
         assert_eq!(parse_detail(&unrated).unwrap().rating, None);
     }
 
@@ -1502,8 +1830,12 @@ mod tests {
     fn parses_catalog_aliases_season_labels_and_episode_dates() {
         let body = serde_json::json!({
             "id": 123, "name": "Catalog Title", "original_name": "原題",
-            "alternative_titles": {"results": [{"title": "Netflix Alias"}, {"iso_3166_1": "JP"}]},
-            "seasons": [{"season_number": 3, "name": "Forest Arc", "episode_count": 11, "air_date": "2024-04-01"}]
+            "alternative_titles": {"results": [{"title": "Netflix Alias"},
+                 {"iso_3166_1": "JP"}]},
+            "seasons": [{"season_number": 3,
+                 "name": "Forest Arc",
+                 "episode_count": 11,
+                 "air_date": "2024-04-01"}]
         });
         let show = parse_detail(&body).unwrap();
         assert_eq!(show.aliases, vec!["原題", "Netflix Alias"]);
@@ -1511,7 +1843,9 @@ mod tests {
         assert_eq!(show.seasons[0].name, "Forest Arc");
         assert_eq!(show.seasons[0].air_date.as_deref(), Some("2024-04-01"));
         let episodes = parse_season(&serde_json::json!({"episodes": [
-            {"episode_number": 1, "air_date": "2024-04-01"}, {"episode_number": 2, "air_date": null}
+            {"episode_number": 1,
+                 "air_date": "2024-04-01"}, {"episode_number": 2,
+                 "air_date": null}
         ]}));
         assert_eq!(episodes[0].air_date.as_deref(), Some("2024-04-01"));
         assert_eq!(episodes[1].air_date, None);
@@ -1525,7 +1859,9 @@ mod tests {
         // `release_date` not `first_air_date`.
         let body = serde_json::json!({
             "results": [
-                { "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+                { "id": 1417,
+                     "title": "Pan's Labyrinth",
+                     "release_date": "2006-05-27",
                   "poster_path": "/pan.jpg" },
                 { "title": "no id, skipped" }
             ]
@@ -1541,7 +1877,9 @@ mod tests {
     #[test]
     fn parses_a_tmdb_movie_detail() {
         let body = serde_json::json!({
-            "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+            "id": 1417,
+                 "title": "Pan's Labyrinth",
+                 "release_date": "2006-05-27",
             "poster_path": "/pan.jpg", "vote_average": 7.7, "runtime": 118,
             "genres": [
                 { "id": 18, "name": "Drama" },
@@ -1557,7 +1895,11 @@ mod tests {
         assert_eq!(detail.rating, Some(7.7));
         assert_eq!(
             detail.genres,
-            vec!["Drama".to_string(), "Fantasy".to_string(), "War".to_string()]
+            vec![
+                "Drama".to_string(),
+                "Fantasy".to_string(),
+                "War".to_string()
+            ]
         );
         assert_eq!(detail.runtime_minutes, Some(118.0));
     }
@@ -1575,7 +1917,10 @@ mod tests {
         let detail = parse_movie_detail(&body).unwrap();
         assert_eq!(detail.runtime_minutes, None);
         assert_eq!(detail.poster_path, None);
-        assert_eq!(detail.rating, None, "a zero vote_average means unrated, not rated 0");
+        assert_eq!(
+            detail.rating, None,
+            "a zero vote_average means unrated, not rated 0"
+        );
         assert!(detail.genres.is_empty());
     }
 
@@ -1640,8 +1985,14 @@ mod tests {
             (user, tmdb_id, season_number).hash(&mut hasher);
             hasher.finish()
         }
-        assert_eq!(sim_seed("leon", 70523, Some(1)), old_seed("leon", 70523, 1));
-        assert_eq!(sim_seed("leon", 70523, Some(0)), old_seed("leon", 70523, 0));
+        assert_eq!(
+            sim_seed("leon", 70523, Some(1)),
+            old_seed("leon", 70523, 1)
+        );
+        assert_eq!(
+            sim_seed("leon", 70523, Some(0)),
+            old_seed("leon", 70523, 0)
+        );
     }
 
     #[test]

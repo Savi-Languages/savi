@@ -70,7 +70,7 @@ savi: CAPTURE WARNING [all_segments_lost] — recorded 2 audio segment(s) and ke
 the name `externalBin` in
 [`tauri.windows.conf.json`](../apps/desktop/src-tauri/tauri.windows.conf.json)
 looks for. Every command that compiles the desktop crate fetches them if they are missing
-— `pnpm build:desktop|macos|windows` and `pnpm dev:remote:desktop|dev:local:desktop`,
+— `pnpm build:desktop|macos|windows` and `pnpm dev:prod:desktop|dev:local:desktop`,
 all through [`scripts/ensure-ffmpeg.mjs`](../scripts/ensure-ffmpeg.mjs) — so a
 fresh clone works on the first try either way. `pnpm fetch:ffmpeg` still does it
 on demand, and `--force` replaces what is there.
@@ -144,7 +144,7 @@ them once, per machine:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('SAVI_LIBCLANG_PATH', 'C:\path\to\libclang-19\bin', 'User')
-pnpm build:windows        # or dev:remote:desktop, dev:local:desktop
+pnpm build:windows        # or dev:prod:desktop, dev:local:desktop
 ```
 
 1. **ggml hard-refuses MSVC on Arm** — `MSVC is not supported for ARM, use

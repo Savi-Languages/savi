@@ -24,6 +24,7 @@ export interface EngagementBucket {
 /** Engaged milliseconds per kind. Mirrors savi-core's `EngagementByKind`. */
 export interface EngagementByKind {
   flashcardMs: number;
+  chatMs: number;
   watchMs: number;
   relistenMs: number;
   listenMs: number;
@@ -73,6 +74,7 @@ export interface LocalDay {
 
 export const ZERO_BY_KIND: Readonly<EngagementByKind> = Object.freeze({
   flashcardMs: 0,
+  chatMs: 0,
   watchMs: 0,
   relistenMs: 0,
   listenMs: 0,
@@ -80,9 +82,10 @@ export const ZERO_BY_KIND: Readonly<EngagementByKind> = Object.freeze({
 });
 
 /** Kind → the `EngagementByKind` field it accumulates into. Explicit rather
- *  than templated, so adding a sixth kind is a TypeScript error here. */
+ *  than templated, so adding another kind is a TypeScript error here. */
 const FIELD: Record<ActivityKind, keyof EngagementByKind> = {
   flashcard: "flashcardMs",
+  chat: "chatMs",
   watch: "watchMs",
   relisten: "relistenMs",
   listen: "listenMs",
@@ -93,6 +96,7 @@ const FIELD: Record<ActivityKind, keyof EngagementByKind> = {
  *  chart or reading a legend. */
 export const KIND_ORDER: readonly ActivityKind[] = [
   "flashcard",
+  "chat",
   "watch",
   "relisten",
   "listen",
@@ -155,7 +159,9 @@ function offsetAt(instantMs: number, timeZone: string): number {
     minute: "2-digit",
     second: "2-digit",
   });
-  const parts = Object.fromEntries(dtf.formatToParts(new Date(instantMs)).map((p) => [p.type, p.value]));
+  const parts = Object.fromEntries(
+    dtf.formatToParts(new Date(instantMs)).map((p) => [p.type, p.value]),
+  );
   // `hour: "2-digit"` with hour12:false yields "24" at midnight in some
   // engines; normalize so Date.UTC doesn't roll the day forward.
   const hour = parts.hour === "24" ? "00" : parts.hour;
@@ -282,13 +288,19 @@ export function foldToLocalDays(
         ? // Shift into the capture-time zone and read the date off the shifted
           // instant as if it were UTC — no IANA lookup needed, because the
           // offset that applied is already known.
-          new Date(b.bucketStartMs + offsetMin * 60_000).toISOString().slice(0, 10)
+          new Date(b.bucketStartMs + offsetMin * 60_000)
+            .toISOString()
+            .slice(0, 10)
         : localDayOf(b.bucketStartMs, timeZone);
     add(day, b.kind, b.engagedMs);
   }
 
   if (options.fillFrom !== undefined && options.fillTo !== undefined) {
-    for (const day of localDaysBetween(options.fillFrom, options.fillTo, timeZone)) {
+    for (const day of localDaysBetween(
+      options.fillFrom,
+      options.fillTo,
+      timeZone,
+    )) {
       if (!byDay.has(day)) byDay.set(day, { ...ZERO_BY_KIND });
     }
   }
@@ -299,7 +311,11 @@ export function foldToLocalDays(
 }
 
 /** Every `YYYY-MM-DD` touched by `[fromMs, toMs)`, in order. */
-export function localDaysBetween(fromMs: number, toMs: number, timeZone: string): string[] {
+export function localDaysBetween(
+  fromMs: number,
+  toMs: number,
+  timeZone: string,
+): string[] {
   const days: string[] = [];
   if (toMs <= fromMs) return days;
   let cursor = startOfLocalDay(fromMs, timeZone);
@@ -315,7 +331,12 @@ export function localDaysBetween(fromMs: number, toMs: number, timeZone: string)
 
 export function totalOf(byKind: EngagementByKind): number {
   return (
-    byKind.flashcardMs + byKind.watchMs + byKind.relistenMs + byKind.listenMs + byKind.ambientMs
+    byKind.flashcardMs +
+    byKind.chatMs +
+    byKind.watchMs +
+    byKind.relistenMs +
+    byKind.listenMs +
+    byKind.ambientMs
   );
 }
 

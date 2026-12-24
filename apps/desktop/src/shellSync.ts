@@ -17,7 +17,10 @@ import type { Session } from "@savi/ui";
 /** The slice of the Supabase client the stale-token handler needs. */
 export interface SessionRefresher {
   auth: {
-    refreshSession(): Promise<{ data: { session: Session | null }; error: unknown }>;
+    refreshSession(): Promise<{
+      data: { session: Session | null };
+      error: unknown;
+    }>;
   };
 }
 
@@ -67,7 +70,9 @@ export async function refreshStaleSession(
   return true;
 }
 
-/** Coalesce repeated shell events while one rotating-token refresh is active. */
+/**
+ * Coalesce repeated shell events while one rotating-token refresh is active.
+ */
 export function staleTokenHandler(
   client: SessionRefresher,
   push: (session: Session) => Promise<void> = pushSessionToShell,
@@ -89,9 +94,10 @@ export function staleTokenHandler(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  const unlisten = listen("savi://cloud-token-stale", staleTokenHandler(client)).catch(
-    () => () => {},
-  ); // non-Tauri host (tests) — nothing to watch
+  const unlisten = listen(
+    "savi://cloud-token-stale",
+    staleTokenHandler(client),
+  ).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
   return () => {
     void unlisten.then((un) => un());
   };

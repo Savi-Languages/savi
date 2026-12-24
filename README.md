@@ -62,10 +62,18 @@ session uses production's audio path — the `/drive-audio` range proxy. Add
 pnpm dev:local:web --db --no-sw
 ```
 
-Local run with remote (deployed prod) backend:
+Local run with the deployed prod backend:
 ```sh
-pnpm dev:remote:desktop  # run desktop app
-pnpm dev:remote:web      # run web app
+pnpm dev:prod:desktop  # run desktop app
+pnpm dev:prod:web      # run web app
+```
+
+Local run with the throwaway dev cloud in Singapore, on the REAL database.
+`--db` is required. It redeploys that cloud first if its code differs from this
+checkout, which needs a logged-in gcloud CLI and takes about 4 minutes:
+```sh
+pnpm dev:remote:desktop --db  # run desktop app
+pnpm dev:remote:web --db      # run web app
 ```
 
 ## Deployment & CI
@@ -98,7 +106,7 @@ test against production).
 2. **Supabase** — Auth → URL Configuration: update the **Site URL** (+ redirect
    allowlist) if email confirmation / magic links are on.
 3. **Repo** — replace the domain in:
-   - [package.json](package.json) `dev:remote:*` scripts
+   - [package.json](package.json) `dev:prod:*` scripts
    - [apps/desktop/.env.example](apps/desktop/.env.example) + each machine's
      `apps/desktop/.env.local`
    - the Tauri HTTP scope:

@@ -37,7 +37,8 @@ export default defineConfig(async () => ({
     __SAVI_ARCH__: JSON.stringify(arch),
   },
 
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
+  // Vite options tailored for Tauri development and only applied in `tauri dev`
+  // or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,

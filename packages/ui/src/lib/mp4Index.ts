@@ -44,14 +44,24 @@ function* boxes(b: Uint8Array, from = 0, to = b.byteLength): Generator<Box> {
   let off = from;
   while (off + 8 <= to) {
     const size = view.getUint32(off);
-    const type = String.fromCharCode(b[off + 4], b[off + 5], b[off + 6], b[off + 7]);
+    const type = String.fromCharCode(
+      b[off + 4],
+      b[off + 5],
+      b[off + 6],
+      b[off + 7],
+    );
     if (size < 8) return;
     yield { type, start: off + 8, end: Math.min(off + size, to) };
     off += size;
   }
 }
 
-function findBox(b: Uint8Array, path: string[], from = 0, to = b.byteLength): Box | null {
+function findBox(
+  b: Uint8Array,
+  path: string[],
+  from = 0,
+  to = b.byteLength,
+): Box | null {
   const [head, ...rest] = path;
   for (const box of boxes(b, from, to)) {
     if (box.type !== head) continue;
@@ -61,7 +71,10 @@ function findBox(b: Uint8Array, path: string[], from = 0, to = b.byteLength): Bo
 }
 
 /**
- * Length of the init segment — everything before the first `moof`.
+ * Length of the init segment — everything before the first `moof`, or before
+ * the `sidx` index that 0.76.6+ files carry ahead of it (`ftyp | moov | sidx |
+ * moof …`). The index is not init data, and finding it is enough: the first
+ * `moof` may lie past the bytes read so far.
  *
  * Returns `null` when no fragment is present, which is how a caller learns the
  * file is a plain MP4 and this whole path does not apply.
@@ -71,12 +84,46 @@ export function initSegmentEnd(head: Uint8Array): number | null {
   let off = 0;
   while (off + 8 <= head.byteLength) {
     const size = view.getUint32(off);
-    const type = String.fromCharCode(head[off + 4], head[off + 5], head[off + 6], head[off + 7]);
-    if (type === "moof") return off;
+    const type = String.fromCharCode(
+      head[off + 4],
+      head[off + 5],
+      head[off + 6],
+      head[off + 7],
+    );
+    if (type === "moof" || type === "sidx") return off;
     if (size < 8) return null;
     off += size;
   }
   return null; // need more bytes, or not fragmented
+}
+
+/**
+ * The total duration a 0.76.6+ file's up-front `sidx` declares, in its own
+ * timescale, or `null` when there is no `sidx` before the first `moof` (an
+ * older file) or `head` cuts it off.
+ */
+export function sidxDuration(
+  head: Uint8Array,
+): { ticks: number; timescale: number } | null {
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  for (const box of boxes(head)) {
+    if (box.type === "moof") return null;
+    if (box.type !== "sidx") continue;
+    const at = box.start;
+    if (box.end !== at - 8 + view.getUint32(at - 8)) return null; // truncated
+    const version = head[at];
+    const timescale = view.getUint32(at + 8);
+    // v0: 32-bit earliest_presentation_time + first_offset; v1: 64-bit.
+    const countAt = at + 12 + (version === 1 ? 16 : 8) + 2;
+    if (countAt + 2 > box.end || timescale === 0) return null;
+    const count = view.getUint16(countAt);
+    if (countAt + 2 + 12 * count > box.end) return null;
+    let ticks = 0;
+    for (let i = 0; i < count; i++)
+      ticks += view.getUint32(countAt + 2 + 12 * i + 4);
+    return { ticks, timescale };
+  }
+  return null;
 }
 
 /**
@@ -99,7 +146,9 @@ export function mediaTimescale(init: Uint8Array): number | null {
   return ts > 0 ? ts : null;
 }
 
-/** Size of the trailing `mfra`, read from the `mfro` box in the last 4 bytes. */
+/**
+ * Size of the trailing `mfra`, read from the `mfro` box in the last 4 bytes.
+ */
 export function mfraSizeFromTail(tail: Uint8Array): number | null {
   if (tail.byteLength < 4) return null;
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
@@ -113,7 +162,11 @@ export function mfraSizeFromTail(tail: Uint8Array): number | null {
  * `tail` must contain the whole `mfra`; `tailStart` is its absolute offset in
  * the file so entry offsets stay absolute.
  */
-export function parseMfra(tail: Uint8Array, tailStart: number, timescale: number): FragmentIndex | null {
+export function parseMfra(
+  tail: Uint8Array,
+  tailStart: number,
+  timescale: number,
+): FragmentIndex | null {
   const size = mfraSizeFromTail(tail);
   if (size === null) return null;
   const fileEnd = tailStart + tail.byteLength;
@@ -121,7 +174,12 @@ export function parseMfra(tail: Uint8Array, tailStart: number, timescale: number
   if (mfraAt < 0 || mfraAt + 8 > tail.byteLength) return null;
 
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-  const type = String.fromCharCode(tail[mfraAt + 4], tail[mfraAt + 5], tail[mfraAt + 6], tail[mfraAt + 7]);
+  const type = String.fromCharCode(
+    tail[mfraAt + 4],
+    tail[mfraAt + 5],
+    tail[mfraAt + 6],
+    tail[mfraAt + 7],
+  );
   if (type !== "mfra") return null;
 
   const tfra = findBox(tail, ["tfra"], mfraAt + 8, mfraAt + size);
@@ -193,5 +251,9 @@ export function clipByteRange(
   }
   const start = entries[first].moofOffset;
   if (endOffset <= start) return null;
-  return { start, end: endOffset, fragmentStartMs: toMs(entries[first].timeTicks) };
+  return {
+    start,
+    end: endOffset,
+    fragmentStartMs: toMs(entries[first].timeTicks),
+  };
 }

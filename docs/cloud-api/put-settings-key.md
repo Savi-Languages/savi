@@ -46,3 +46,10 @@ JSON body:
 
 - [`GET /v2/settings`](./get-settings.md) — read side + well-known keys
 - [`../database/settings.md`](../database/settings.md) — table doc
+
+## Known keys
+
+Free-form by design, but two are read by the server rather than only stored:
+
+- **`engagement.deliberateApps`** — the deliberate-practice app list.
+- **`ai.model.<provider>`** — which model each of the user's own provider keys is spent on (SV-10). Read by `ai::chosen_models` on every AI request, ahead of the `model` column on the `api_keys` row. A model is a choice and a key is a credential; keeping them apart is what lets the model change without re-entering the key.

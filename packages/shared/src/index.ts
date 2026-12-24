@@ -20,12 +20,7 @@ export interface TodayStats {
 // ── Word events + bucket projections (vocab.rs) ─────────────────────────
 
 export type WordEventKind =
-  | "heard"
-  | "read"
-  | "mined"
-  | "flagged"
-  | "anki_seed"
-  | "marked_known";
+  "heard" | "read" | "mined" | "flagged" | "anki_seed" | "marked_known";
 
 export interface WordEvent {
   id: string;
@@ -110,7 +105,14 @@ export type EncounterContext =
   | "review_audio"
   | "line_incidental";
 
-export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known" | "target_accepted" | "target_dismissed_known" | "target_dismissed_not_this";
+export type ActionKind =
+  | "mined"
+  | "flagged"
+  | "anki_seed"
+  | "marked_known"
+  | "target_accepted"
+  | "target_dismissed_known"
+  | "target_dismissed_not_this";
 
 /** Deliberate or imported, already lemma-resolved word-level evidence. */
 export interface LearningAction {
@@ -136,6 +138,10 @@ export interface LearningAction {
 export type ActivityKind =
   /** Deliberate retrieval practice — an SRS card session. */
   | "flashcard"
+  /** A situation-practice scene (SV-10): deliberate, with PRODUCTION and a
+   *  conversational partner. Below flashcard on the ladder (cued, forgiving,
+   *  half comprehension), above watch (the learner has to answer). */
+  | "chat"
   /** Subtitled video, tab visible AND focused. Also a PAUSED video the user is
    *  actively working on (hovering a word for a gloss) — that is studying. */
   | "watch"
@@ -169,7 +175,8 @@ export interface EngagementSession {
   /** The device's UTC offset in MINUTES EAST of UTC at capture time
    *  (`-new Date().getTimezoneOffset()`; -180 in Buenos Aires). Lets a client
    *  attribute a session to the local day it actually happened on, so moving
-   *  timezones never re-buckets history. Absent on older clients (default 0). */
+   *  timezones never re-buckets history. Absent on older clients (default 0).
+   */
   tzOffsetMin?: number;
   /** SV-30 measured WPM: overlap-merged ms of actual SPEECH the user was
    *  exposed to in this block — distinct from engagedMs, which also credits
@@ -201,6 +208,7 @@ export interface SpeechTotal {
  *  never be read as 0 WPM. Mirrors savi-core's `SpeechByKind`. */
 export interface SpeechByKind {
   flashcard: SpeechTotal;
+  chat: SpeechTotal;
   watch: SpeechTotal;
   relisten: SpeechTotal;
   listen: SpeechTotal;
@@ -211,7 +219,8 @@ export interface SpeechByKind {
 // The server does UTC only: no date strings, no calendar arithmetic. Clients
 // cut local days out of these buckets with a real IANA timezone.
 
-/** Engaged ms for one (bucket, kind) pair. Sparse — empty buckets are absent. */
+/** Engaged ms for one (bucket,
+   kind) pair. Sparse — empty buckets are absent. */
 export interface EngagementBucket {
   /** Epoch ms (UTC) of the bucket start; a multiple of the bucket width. */
   bucketStartMs: number;
@@ -223,6 +232,7 @@ export interface EngagementBucket {
  *  is a compile error here rather than a silently-missing zero in a chart. */
 export interface EngagementByKind {
   flashcardMs: number;
+  chatMs: number;
   watchMs: number;
   relistenMs: number;
   listenMs: number;
@@ -271,7 +281,7 @@ export interface ReviewEvent {
 }
 
 /** Mirror of savi_core::review::Selection. */
-export type ReviewSelection = 'urgency' | 'exploration';
+export type ReviewSelection = "urgency" | "exploration";
 
 export interface EventBatch {
   encounters: TokenEncounter[];

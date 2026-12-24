@@ -1,0 +1,10 @@
+# 80 columns, repo-wide (see CLAUDE.md -> line width).
+#
+# This is the whole config on purpose. rustfmt's default is 100, and every
+# other knob it offers is either unstable or a style opinion nobody here has
+# asked for; adding them would widen a reformat that is already large.
+#
+# `wrap_comments` is what would finish the job automatically and it is
+# NIGHTLY-ONLY, so comments are wrapped by scripts/wrap-comments.mjs instead
+# and held there by scripts/line-width.mjs.
+max_width = 80

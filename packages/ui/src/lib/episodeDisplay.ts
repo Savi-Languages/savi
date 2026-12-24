@@ -10,9 +10,16 @@ const UNKNOWN_SHOW = "unknown show";
 /** The episode's show: the VERBATIM captured name when the daemon knows it
  *  ("Go! Live Your Way"), else the id's (sanitized) folder component. Null
  *  for flat/legacy ids and the "Unknown Show" placeholder. */
-export function showOf(ep: { id: string; show?: string | null }): string | null {
+export function showOf(ep: {
+  id: string;
+  show?: string | null;
+}): string | null {
   const verbatim = ep.show?.trim();
-  if (verbatim !== undefined && verbatim.length > 0 && verbatim.toLowerCase() !== UNKNOWN_SHOW) {
+  if (
+    verbatim !== undefined &&
+    verbatim.length > 0 &&
+    verbatim.toLowerCase() !== UNKNOWN_SHOW
+  ) {
     return verbatim;
   }
   const slash = ep.id.indexOf("/");
@@ -43,7 +50,11 @@ export interface ShowGroups {
   options: Array<[string, string]>;
 }
 
-type ShowGroupEpisode = { id: string; show?: string | null; showId?: string | null };
+type ShowGroupEpisode = {
+  id: string;
+  show?: string | null;
+  showId?: string | null;
+};
 
 /**
  * Show grouping for the library filter. Keys prefer the STABLE platform
@@ -70,7 +81,8 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   for (const ep of episodes) {
     const name = showOf(ep)?.toLocaleLowerCase();
     const folder = showKeyOf(ep);
-    const key = ep.showId?.trim() || (folder ? aliases.get(folder) ?? folder : null);
+    const key =
+      ep.showId?.trim() || (folder ? (aliases.get(folder) ?? folder) : null);
     if (name && key) {
       const keys = namedKeys.get(name) ?? new Set<string>();
       keys.add(key);
@@ -86,7 +98,9 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
     const name = showOf(ep);
     if (!name) return null;
     const keys = namedKeys.get(name.toLocaleLowerCase());
-    return keys?.size === 1 ? [...keys][0] : `legacy-show:${name.toLocaleLowerCase()}`;
+    return keys?.size === 1
+      ? [...keys][0]
+      : `legacy-show:${name.toLocaleLowerCase()}`;
   };
 
   // Best label per group, by precedence: a verbatim name from a showId-bearing
@@ -113,7 +127,7 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   };
 
   const options: Array<[string, string]> = [...labels.entries()].sort((a, b) =>
-    a[1].localeCompare(b[1])
+    a[1].localeCompare(b[1]),
   );
   return { keyFor, labelFor, options };
 }
@@ -165,7 +179,11 @@ export function displayTitle(
  *  show is already the page title, so "GO! Vive a tu manera S01E11" repeated
  *  on every row is pure noise. "S01E11" when the marker parses; otherwise the
  *  cleaned title minus a leading show prefix; never empty. */
-export function episodeLabel(ep: { id: string; title: string; show?: string | null }): string {
+export function episodeLabel(ep: {
+  id: string;
+  title: string;
+  show?: string | null;
+}): string {
   const cleaned = cleanTitle(ep.title);
   const marker = cleaned.match(SEASON_EPISODE);
   if (marker !== null) {
@@ -173,7 +191,10 @@ export function episodeLabel(ep: { id: string; title: string; show?: string | nu
   }
   const show = showOf(ep);
   if (show !== null && cleaned.toLowerCase().startsWith(show.toLowerCase())) {
-    const rest = cleaned.slice(show.length).replace(/^[\s—–:-]+/, "").trim();
+    const rest = cleaned
+      .slice(show.length)
+      .replace(/^[\s—–:-]+/, "")
+      .trim();
     if (rest.length > 0) return rest;
   }
   return cleaned;

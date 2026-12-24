@@ -213,18 +213,22 @@ pub(super) fn load(spec: &Spec) -> LemmaTable {
         spec.data
     };
 
-    let mut by_form: HashMap<&'static str, &'static str> = HashMap::with_capacity(510_000);
+    let mut by_form: HashMap<&'static str, &'static str> =
+        HashMap::with_capacity(510_000);
     let mut lemmas: HashSet<&'static str> = HashSet::with_capacity(90_000);
     // form → every lemma claiming it. Only populated for forms that actually
     // collide, so this stays small.
-    let mut ambiguous: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+    let mut ambiguous: HashMap<&'static str, Vec<&'static str>> =
+        HashMap::new();
     // lemma → its forms. Needed to score a family; built only for the lemmas
     // that compete for an ambiguous form, in a second pass.
     let mut family: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
 
     for line in raw.lines() {
         let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
-        let Some((lemma, form)) = line.split_once('\t') else { continue };
+        let Some((lemma, form)) = line.split_once('\t') else {
+            continue;
+        };
         if lemma.is_empty() || form.is_empty() {
             continue;
         }
@@ -266,7 +270,11 @@ pub(super) fn load(spec: &Spec) -> LemmaTable {
     // is all that is needed — the scoring below then picks `casa` (rank 90)
     // over `casar`'s family (287, via `caso`), and `discurso` (2195) over
     // `discursar` (absent from the list).
-    for (form, current) in by_form.iter().map(|(f, l)| (*f, *l)).collect::<Vec<(&str, &str)>>() {
+    for (form, current) in by_form
+        .iter()
+        .map(|(f, l)| (*f, *l))
+        .collect::<Vec<(&str, &str)>>()
+    {
         if current != form && lemmas.contains(form) {
             ambiguous.entry(form).or_insert_with(|| vec![current]);
         }
@@ -279,8 +287,11 @@ pub(super) fn load(spec: &Spec) -> LemmaTable {
         ambiguous.values().flat_map(|v| v.iter().copied()).collect();
     if !contenders.is_empty() {
         for line in raw.lines() {
-            let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
-            let Some((lemma, form)) = line.split_once('\t') else { continue };
+            let line =
+                line.trim_start_matches('\u{feff}').trim_end_matches('\r');
+            let Some((lemma, form)) = line.split_once('\t') else {
+                continue;
+            };
             if contenders.contains(lemma) {
                 family.entry(lemma).or_default().push(form);
             }
@@ -289,7 +300,8 @@ pub(super) fn load(spec: &Spec) -> LemmaTable {
 
     let stop = (spec.stopwords)();
     for (form, candidates) in &ambiguous {
-        let winner = disambiguate(spec.lang, form, candidates, &lemmas, &family, stop);
+        let winner =
+            disambiguate(spec.lang, form, candidates, &lemmas, &family, stop);
         by_form.insert(form, winner);
     }
 
@@ -318,7 +330,11 @@ fn lemmatize(spec: &Spec, table: &LemmaTable, lower: &str) -> String {
 ///
 /// Noise is decided on the surface OR the lemma, so conjugated forms of
 /// function words (`fuiste` → `ser`) filter exactly like their lemma does.
-pub(super) fn analyze(spec: &Spec, table: &LemmaTable, text: &str) -> Vec<AnalyzedToken> {
+pub(super) fn analyze(
+    spec: &Spec,
+    table: &LemmaTable,
+    text: &str,
+) -> Vec<AnalyzedToken> {
     let stop = (spec.stopwords)();
     text.split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty())

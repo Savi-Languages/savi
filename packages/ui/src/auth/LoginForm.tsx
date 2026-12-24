@@ -18,7 +18,11 @@ interface Props {
 
 /** Shared email/password auth: sign in or create an account (mode toggle).
  *  Self-styled via `.auth-*` in styles.css. */
-export default function LoginForm({ client, title = "Savi", onSignedIn }: Props) {
+export default function LoginForm({
+  client,
+  title = "Savi",
+  onSignedIn,
+}: Props) {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,7 +58,10 @@ export default function LoginForm({ client, title = "Savi", onSignedIn }: Props)
       return;
     }
 
-    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    const { data, error } = await client.auth.signInWithPassword({
+      email,
+      password,
+    });
     if (error) {
       setError(error.message);
       setBusy(false);
@@ -74,7 +81,9 @@ export default function LoginForm({ client, title = "Savi", onSignedIn }: Props)
     <div className="auth">
       <form className="auth-card" onSubmit={onSubmit}>
         <h1 className="auth-title">{title}</h1>
-        <p className="auth-sub">{signup ? "Create your account" : "Sign in to your account"}</p>
+        <p className="auth-sub">
+          {signup ? "Create your account" : "Sign in to your account"}
+        </p>
         <label className="auth-label">
           Email
           <input
@@ -110,7 +119,9 @@ export default function LoginForm({ client, title = "Savi", onSignedIn }: Props)
               : "Sign in"}
         </button>
         <button type="button" className="auth-switch" onClick={switchMode}>
-          {signup ? "Already have an account? Sign in" : "Need an account? Sign up"}
+          {signup
+            ? "Already have an account? Sign in"
+            : "Need an account? Sign up"}
         </button>
       </form>
     </div>

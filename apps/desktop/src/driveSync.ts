@@ -49,7 +49,10 @@ export interface SourceSpan {
 
 const mergeSpans = (spans: SourceSpan[]): SourceSpan[] => {
   const sorted = [...spans]
-    .filter((s) => Number.isFinite(s.sourceStartMs) && s.sourceEndMs > s.sourceStartMs)
+    .filter(
+      (s) =>
+        Number.isFinite(s.sourceStartMs) && s.sourceEndMs > s.sourceStartMs,
+    )
     .sort((a, b) => a.sourceStartMs - b.sourceStartMs);
   const out: SourceSpan[] = [];
   for (const s of sorted) {
@@ -74,7 +77,10 @@ const mergeSpans = (spans: SourceSpan[]): SourceSpan[] => {
  * and it compounds: one redundant take per capture, each one then changing the
  * deliverable again. Episodes reached eight and ten takes that way.
  */
-export function coverageAddedMs(incoming: SourceSpan[], have: SourceSpan[]): number {
+export function coverageAddedMs(
+  incoming: SourceSpan[],
+  have: SourceSpan[],
+): number {
   const covered = mergeSpans(have);
   let added = 0;
   for (const span of mergeSpans(incoming)) {
@@ -194,7 +200,11 @@ function splitLibraryId(id: string): { show: string | null; ep: string } {
 }
 
 /** Drive filename for one artifact kind. */
-function fileName(ep: string, kind: SyncFileKind, subtitlesFormat: string | null): string {
+function fileName(
+  ep: string,
+  kind: SyncFileKind,
+  subtitlesFormat: string | null,
+): string {
   switch (kind) {
     case "audio":
       return `${ep}.m4a`;
@@ -207,7 +217,9 @@ function fileName(ep: string, kind: SyncFileKind, subtitlesFormat: string | null
   }
 }
 
-/** The daemon endpoint serving one kind's raw bytes (md5 matches the manifest). */
+/**
+ * The daemon endpoint serving one kind's raw bytes (md5 matches the manifest).
+ */
 function bytesPath(id: string, kind: SyncFileKind): string {
   const e = encodeURIComponent(id);
   switch (kind) {
@@ -273,7 +285,8 @@ function fnv1a(s: string): string {
  *  index matches stamped `saviCaptureId` against the local manifest), and two
  *  long ids sharing a prefix would collide. A hash of the FULL id rides in the
  *  last 9 bytes, so distinct ids stay distinct. Values that already fit pass
- *  through untouched — every pre-existing Latin-named upload keeps its stamp. */
+ *  through untouched — every pre-existing Latin-named upload keeps its stamp.
+ */
 export function fitId(key: string, value: string): string {
   const budget = PROP_BYTE_CAP - byteLen(key);
   if (byteLen(value) <= budget) return value;
@@ -282,7 +295,10 @@ export function fitId(key: string, value: string): string {
 
 /** Lossless identity metadata. Drive descriptions allow far more than the
  * 124-byte appProperties budget while remaining available in the flat list. */
-export function identityDescription(captureId: string, episodeId: string): string {
+export function identityDescription(
+  captureId: string,
+  episodeId: string,
+): string {
   return JSON.stringify({ saviCaptureId: captureId, saviEpisodeId: episodeId });
 }
 
@@ -299,8 +315,17 @@ function indexKey(captureKey: string, kind: SyncFileKind): string {
  * expected "not ready" cases (signed out, sync off, not connected, unreachable
  * daemon) — those return `{ uploaded: 0, … }` so the caller idles quietly.
  */
-export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResult> {
-  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
+export async function driveSyncCycle(
+  deps: DriveSyncDeps,
+): Promise<DriveSyncResult> {
+  const empty: DriveSyncResult = {
+    uploaded: 0,
+    deleted: 0,
+    failed: 0,
+    waiting: 0,
+    keptLocal: 0,
+    rateLimited: false,
+  };
 
   // ── Gates (all share the offline/opted-out early return) ──────────────────
   if (!deps.cloudToken()) return empty;
@@ -320,7 +345,12 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   // it instead of silently re-creating folders next to the trashed ones.
   try {
     if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
-      return { ...empty, note: "vault folder is in the Trash — restore it or choose a new folder" };
+      return {
+        ...empty,
+        note:
+          "vault folder is in the Trash — restore it or choose a new " +
+          "folder",
+      };
     }
   } catch (e) {
     if (isRateLimit(e)) return { ...empty, rateLimited: true };
@@ -330,7 +360,9 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
   // ── Enumerate local episodes + index the remote library once ──────────────
   let episodes: EpisodeSummary[];
   try {
-    const res = await deps.fetchFn(`${daemonBase}/v2/episodes`, { headers: daemonAuth });
+    const res = await deps.fetchFn(`${daemonBase}/v2/episodes`, {
+      headers: daemonAuth,
+    });
     if (!res.ok) return { ...empty, note: `daemon episodes ${res.status}` };
     episodes = ((await res.json()) as { episodes: EpisodeSummary[] }).episodes;
   } catch {
@@ -349,14 +381,25 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
   // ── Per-episode upload → verify → delete ──────────────────────────────────
   const folderCache = new Map<string, Promise<string>>();
-  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
+  const result: DriveSyncResult = {
+    uploaded: 0,
+    deleted: 0,
+    failed: 0,
+    waiting: 0,
+    keptLocal: 0,
+    rateLimited: false,
+  };
 
   for (const episode of episodes) {
     let manifest: SyncManifest;
+    const id = encodeURIComponent(episode.id);
     try {
-      const res = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(episode.id)}/sync-manifest`, {
-        headers: daemonAuth,
-      });
+      const res = await deps.fetchFn(
+        `${daemonBase}/v2/episodes/${id}/sync-manifest`,
+        {
+          headers: daemonAuth,
+        },
+      );
       if (!res.ok) continue;
       manifest = (await res.json()) as SyncManifest;
     } catch {
@@ -375,6 +418,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
     const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    const epId = encodeURIComponent(manifest.episodeId);
     // The FITTED id — what actually gets stamped remotely, so it is also what
     // every remote-index lookup must use.
     const captureKey = fitId("saviCaptureId", captureId);
@@ -408,11 +452,15 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         // COVERS — the question the merge-back is really asking — and reading
         // it costs kilobytes instead of downloading the whole episode.
         const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
-        if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
+        if (!sidecarRes.ok)
+          throw new Error(
+            `cloud sidecar download failed (Drive ${sidecarRes.status})`,
+          );
         const sidecarJson = await sidecarRes.text();
 
         const cloudSpans = sidecarSpans(sidecarJson);
-        let addedMs = Number.POSITIVE_INFINITY; // unreadable → import; never lose coverage
+        // unreadable → import; never lose coverage
+        let addedMs = Number.POSITIVE_INFINITY;
         if (cloudSpans !== null) {
           // Deliberately swallowed: this read only makes the merge SMARTER. If
           // the local sidecar can't be fetched or parsed we fall back to
@@ -420,12 +468,13 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           // "couldn't optimise" into "episode failed to sync".
           try {
             const localSidecarRes = await deps.fetchFn(
-              `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sidecar`,
+              `${daemonBase}/v2/episodes/${epId}/sidecar`,
               { headers: daemonAuth },
             );
             if (localSidecarRes.ok) {
               const localSpans = sidecarSpans(await localSidecarRes.text());
-              if (localSpans !== null) addedMs = coverageAddedMs(cloudSpans, localSpans);
+              if (localSpans !== null)
+                addedMs = coverageAddedMs(cloudSpans, localSpans);
             }
           } catch {
             /* keep addedMs = Infinity → import */
@@ -437,11 +486,16 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         // deliverable be uploaded over it below.
         if (addedMs >= MERGE_MIN_NEW_MS) {
           const audioRes = await deps.drive.getMedia(cloudAudio!.id);
-          if (!audioRes.ok) throw new Error(`cloud audio download failed (Drive ${audioRes.status})`);
-          const audioBase64 = bytesToBase64(new Uint8Array(await audioRes.arrayBuffer()));
+          if (!audioRes.ok)
+            throw new Error(
+              `cloud audio download failed (Drive ${audioRes.status})`,
+            );
+          const audioBase64 = bytesToBase64(
+            new Uint8Array(await audioRes.arrayBuffer()),
+          );
 
           const imp = await deps.fetchFn(
-          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/takes/import`,
+            `${daemonBase}/v2/episodes/${epId}/takes/import`,
             {
               method: "POST",
               headers: { ...daemonAuth, "content-type": "application/json" },
@@ -459,9 +513,10 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             result.failed += 1;
             continue;
           }
-          // The merge rebuilt local files — re-read the manifest for fresh md5s.
+          // The merge rebuilt local files — re-read the manifest for fresh
+          // md5s.
           const again = await deps.fetchFn(
-            `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`,
+            `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
             { headers: daemonAuth },
           );
           if (!again.ok) {
@@ -473,7 +528,10 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       }
 
       if (!folderCache.has(folderKey)) {
-        folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
+        folderCache.set(
+          folderKey,
+          deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!),
+        );
       }
       const parentId = await folderCache.get(folderKey)!;
 
@@ -494,21 +552,35 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
             (desired.saviShow && have?.saviShow !== desired.saviShow)
           ) {
-            await deps.drive.updateMetadata(existing.id, { appProperties: desired, description });
+            await deps.drive.updateMetadata(existing.id, {
+              appProperties: desired,
+              description,
+            });
           }
           continue;
         }
 
-        const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
+        const bytes = await fetchBytes(
+          deps,
+          daemonBase,
+          daemonAuth,
+          manifest.episodeId,
+          kind,
+        );
         const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
 
         let stored: DriveFile;
         if (existing) {
-          stored = await deps.drive.resumableUpdate(existing.id, bytes, MIME[kind], {
-            appProperties: props,
-            description,
-          });
+          stored = await deps.drive.resumableUpdate(
+            existing.id,
+            bytes,
+            MIME[kind],
+            {
+              appProperties: props,
+              description,
+            },
+          );
         } else {
           stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
             name,
@@ -519,7 +591,10 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           index.set(indexKey(captureKey, kind), stored);
         }
 
-        if (stored.md5Checksum !== entry.md5 || (stored.size != null && stored.size !== entry.size)) {
+        if (
+          stored.md5Checksum !== entry.md5 ||
+          (stored.size != null && stored.size !== entry.size)
+        ) {
           // Corrupt transfer: never delete local. Trash a freshly-created bad
           // file (an update-mismatch is retried in place next cycle).
           allVerified = false;
@@ -545,10 +620,13 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           continue;
         }
         // Every artifact is verified in Drive → drop all local copies.
-        const del = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`, {
-          method: "DELETE",
-          headers: daemonAuth,
-        });
+        const del = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`,
+          {
+            method: "DELETE",
+            headers: daemonAuth,
+          },
+        );
         if (del.ok) {
           result.deleted += 1;
         } else if (del.status === 409) {
@@ -591,7 +669,8 @@ function buildIndex(files: DriveFile[]): Map<string, DriveFile> {
     if (!captureId || !kind) continue;
     const key = indexKey(captureId, kind);
     const prev = index.get(key);
-    if (!prev || (f.createdTime ?? "") < (prev.createdTime ?? "")) index.set(key, f);
+    if (!prev || (f.createdTime ?? "") < (prev.createdTime ?? ""))
+      index.set(key, f);
   }
   return index;
 }
@@ -614,7 +693,8 @@ function appProps(
   };
   const title = manifest.title ?? episode.title;
   if (title) props.saviTitle = fitProp("saviTitle", title);
-  if (kind === "subtitles" && manifest.subtitlesFormat) props.saviFmt = manifest.subtitlesFormat;
+  if (kind === "subtitles" && manifest.subtitlesFormat)
+    props.saviFmt = manifest.subtitlesFormat;
   if (kind === "audio") {
     props.saviDurationMs = String(episode.durationMs);
     props.saviLineCount = String(episode.lineCount);
@@ -633,13 +713,19 @@ async function fetchBytes(
   episodeId: string,
   kind: SyncFileKind,
 ): Promise<Uint8Array> {
-  const res = await deps.fetchFn(`${daemonBase}${bytesPath(episodeId, kind)}`, { headers: daemonAuth });
+  const res = await deps.fetchFn(`${daemonBase}${bytesPath(episodeId, kind)}`, {
+    headers: daemonAuth,
+  });
   if (!res.ok) throw new Error(`daemon ${kind} bytes ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
 function isRateLimit(e: unknown): boolean {
-  return typeof e === "object" && e !== null && (e as { rateLimited?: boolean }).rateLimited === true;
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    (e as { rateLimited?: boolean }).rateLimited === true
+  );
 }
 
 // ── Loop ───────────────────────────────────────────────────────────────────
@@ -670,7 +756,9 @@ function tauriDeps(): DriveSyncDeps {
  * (a hidden webview throttles timers). Backs off exponentially on a Google rate
  * limit. Returns a cleanup fn (call on sign-out / unmount).
  */
-export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => void {
+export function startDriveSyncLoop(
+  deps: DriveSyncDeps = tauriDeps(),
+): () => void {
   let stopped = false;
   let running = false;
   let backoffMs = 0;
@@ -692,8 +780,12 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
     // and the default is what a failed or still-pending cloud load leaves in
     // place. Say which it is: "toggle is OFF" pointed a night's debugging at
     // a checkbox when the row simply hadn't loaded yet.
-    if (isAudioSyncLoadFailed()) return "idle: settings load FAILED — cloud unreachable, sync defaults off";
-    if (!isAudioSyncLoaded()) return "idle: settings still loading from the cloud";
+    if (isAudioSyncLoadFailed())
+      return (
+        "idle: settings load FAILED — cloud unreachable, sync defaults " + "off"
+      );
+    if (!isAudioSyncLoaded())
+      return "idle: settings still loading from the cloud";
     const cfg = deps.settings();
     if (!cfg.enabled) return "idle: sync toggle is OFF";
     if (!cfg.vaultFolderId) return "idle: no vault folder chosen";
@@ -711,11 +803,16 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
       // drawer shows notes and waiting/kept counts but NOT failures — a cycle
       // that fails every upload otherwise reports nothing anywhere.
       if (
-        result.uploaded || result.deleted || result.failed ||
-        result.rateLimited || result.note || result.firstError
+        result.uploaded ||
+        result.deleted ||
+        result.failed ||
+        result.rateLimited ||
+        result.note ||
+        result.firstError
       ) {
         logCycle(
-          `uploaded ${result.uploaded}, deleted ${result.deleted}, failed ${result.failed}` +
+          `uploaded ${result.uploaded}, deleted ${result.deleted}, failed ` +
+            `${result.failed}` +
             (result.rateLimited ? ", rate-limited" : "") +
             (result.note ? ` — ${result.note}` : "") +
             (result.firstError ? ` — first error: ${result.firstError}` : ""),
@@ -736,8 +833,12 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
         lastCycleAtMs: now,
         waiting: result.waiting,
         keptLocal: result.keptLocal,
-        note: result.note ?? (result.rateLimited ? "Google rate limit — retrying shortly." : null),
-        ...(result.uploaded > 0 || result.deleted > 0 ? { lastUploadedAtMs: now } : {}),
+        note:
+          result.note ??
+          (result.rateLimited ? "Google rate limit — retrying shortly." : null),
+        ...(result.uploaded > 0 || result.deleted > 0
+          ? { lastUploadedAtMs: now }
+          : {}),
       });
     } catch {
       // Unexpected error — idle until the next tick.
@@ -753,7 +854,10 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
   // wake on its own tokio timer, and event delivery still runs in a hidden
   // webview. The interval stays as a fallback for hosts without the emitter;
   // `running` + the backoff gate dedupe any overlap.
-  const shellWake: Promise<() => void> = listen("savi://drive-tick", () => void tick()).catch(
+  const shellWake: Promise<() => void> = listen(
+    "savi://drive-tick",
+    () => void tick(),
+  ).catch(
     () => () => {}, // non-Tauri host (tests) — no shell to listen to
   );
   const onWake = (): void => {

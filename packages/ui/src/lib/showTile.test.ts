@@ -17,18 +17,21 @@ describe("generatedTile", () => {
     expect(new Set(tiles).size).toBe(4);
   });
 
-  it("keeps hues clear of the accent so a tile never reads as a control", () => {
-    for (let i = 0; i < 200; i++) {
-      const bg = generatedTile(`netflix:${800000 + i}`, "Show").background;
-      const hues = [...bg.matchAll(/hsl\((\d+)/g)].map((m) => Number(m[1]));
-      for (const h of hues) {
-        expect(h).toBeGreaterThanOrEqual(0);
-        expect(h).toBeLessThan(360);
-        const nearAccent = h >= 196 && h <= 214;
-        expect(nearAccent).toBe(false);
+  it(
+    "keeps hues clear of the accent so " + "a tile never reads as a control",
+    () => {
+      for (let i = 0; i < 200; i++) {
+        const bg = generatedTile(`netflix:${800000 + i}`, "Show").background;
+        const hues = [...bg.matchAll(/hsl\((\d+)/g)].map((m) => Number(m[1]));
+        for (const h of hues) {
+          expect(h).toBeGreaterThanOrEqual(0);
+          expect(h).toBeLessThan(360);
+          const nearAccent = h >= 196 && h <= 214;
+          expect(nearAccent).toBe(false);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("stays dark enough to sit in the grid", () => {
     for (let i = 0; i < 100; i++) {
@@ -75,7 +78,9 @@ describe("youtubeThumbnail", () => {
   });
 
   it("accepts ids containing the sanitizer-safe characters", () => {
-    expect(youtubeThumbnail("youtube_a-B_c1D2e3F")).toContain("/vi/a-B_c1D2e3F/");
+    expect(youtubeThumbnail("youtube_a-B_c1D2e3F")).toContain(
+      "/vi/a-B_c1D2e3F/",
+    );
   });
 
   it("rejects anything that isn't exactly an 11-character YouTube id", () => {

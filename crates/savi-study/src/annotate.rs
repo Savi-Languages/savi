@@ -33,7 +33,10 @@ pub struct AnnotatedToken {
 /// That invariant is what lets a caller map a character offset — a cursor
 /// position, a hover-highlight span — onto the correct token; without it every
 /// word after a dropped space is off by one.
-pub fn annotate_line(analyzer: &dyn Analyzer, text: &str) -> Vec<AnnotatedToken> {
+pub fn annotate_line(
+    analyzer: &dyn Analyzer,
+    text: &str,
+) -> Vec<AnnotatedToken> {
     let chunks: Vec<RawChunk> = analyzer
         .analyze(text)
         .into_iter()
@@ -45,19 +48,25 @@ pub fn annotate_line(analyzer: &dyn Analyzer, text: &str) -> Vec<AnnotatedToken>
                 None
             };
             let lemma = t.is_reportable().then(|| t.lemma.clone());
-            RawChunk { surface: t.surface, reading, lemma }
+            RawChunk {
+                surface: t.surface,
+                reading,
+                lemma,
+            }
         })
         .collect();
     // The analyzer's surfaces are substrings of `text` in order, so they always
     // reconcile; the fallback only guards the impossible case.
-    reconcile_surfaces(text, chunks.clone())
-        .unwrap_or_else(|| chunks.into_iter().map(RawChunk::into_token).collect())
+    reconcile_surfaces(text, chunks.clone()).unwrap_or_else(|| {
+        chunks.into_iter().map(RawChunk::into_token).collect()
+    })
 }
 
 /// A pre-validation segmentation chunk: a surface plus its already-resolved
 /// reading + lemma. Both `annotate_line` (from the analyzer) and the AI line
 /// segmenter produce these; [`reconcile_surfaces`] is the shared gate that
-/// validates they reproduce the line, splicing dropped delimiters as gap tokens.
+/// validates they reproduce the line, splicing dropped delimiters as gap
+/// tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawChunk {
     pub surface: String,
@@ -67,7 +76,11 @@ pub struct RawChunk {
 
 impl RawChunk {
     fn into_token(self) -> AnnotatedToken {
-        AnnotatedToken { text: self.surface, reading: self.reading, lemma: self.lemma }
+        AnnotatedToken {
+            text: self.surface,
+            reading: self.reading,
+            lemma: self.lemma,
+        }
     }
 }
 
@@ -76,16 +89,21 @@ impl RawChunk {
 /// back in as an inert gap token — exactly as [`annotate_line`] does for the
 /// analyzer. `None` when a surface is empty or can't be found at/after the
 /// running cursor: the chunks don't reconcile with the line (a reorder, or a
-/// dropped / added / hallucinated character), and the caller should fall back to
-/// rule-based tokens. This is THE offset-invariant gate for AI segmentation.
-pub fn reconcile_surfaces(text: &str, chunks: Vec<RawChunk>) -> Option<Vec<AnnotatedToken>> {
+/// dropped / added / hallucinated character), and the caller should fall back
+/// to rule-based tokens. This is THE offset-invariant gate for AI segmentation.
+pub fn reconcile_surfaces(
+    text: &str,
+    chunks: Vec<RawChunk>,
+) -> Option<Vec<AnnotatedToken>> {
     let mut out = Vec::with_capacity(chunks.len() + 1);
     let mut cursor = 0; // bytes of `text` accounted for so far
     for chunk in chunks {
         if chunk.surface.is_empty() {
             return None;
         }
-        let rel = text.get(cursor..).and_then(|rest| rest.find(&chunk.surface))?;
+        let rel = text
+            .get(cursor..)
+            .and_then(|rest| rest.find(&chunk.surface))?;
         if rel > 0 {
             out.push(gap_token(&text[cursor..cursor + rel]));
         }
@@ -106,7 +124,11 @@ pub fn reconcile_surfaces(text: &str, chunks: Vec<RawChunk>) -> Option<Vec<Annot
 /// furigana, and never resolves a dictionary entry — it only holds the line's
 /// shape together so offsets stay aligned.
 fn gap_token(text: &str) -> AnnotatedToken {
-    AnnotatedToken { text: text.to_string(), reading: None, lemma: None }
+    AnnotatedToken {
+        text: text.to_string(),
+        reading: None,
+        lemma: None,
+    }
 }
 
 /// True if `s` contains a CJK ideograph (kanji) — the only case furigana
@@ -129,7 +151,9 @@ pub fn kata_to_hira(s: &str) -> String {
         .map(|c| match c {
             // U+30A1..=U+30F6 are the katakana with hiragana counterparts,
             // exactly 0x60 above their hiragana (U+3041..=U+3096).
-            '\u{30A1}'..='\u{30F6}' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
+            '\u{30A1}'..='\u{30F6}' => {
+                char::from_u32(c as u32 - 0x60).unwrap_or(c)
+            }
             other => other,
         })
         .collect()
@@ -160,12 +184,18 @@ mod tests {
     }
 
     fn chunk(surface: &str) -> RawChunk {
-        RawChunk { surface: surface.into(), reading: None, lemma: None }
+        RawChunk {
+            surface: surface.into(),
+            reading: None,
+            lemma: None,
+        }
     }
 
     #[test]
     fn reconcile_accepts_chunks_that_concatenate() {
-        let out = reconcile_surfaces("でもね", vec![chunk("でも"), chunk("ね")]).expect("reconciles");
+        let out =
+            reconcile_surfaces("でもね", vec![chunk("でも"), chunk("ね")])
+                .expect("reconciles");
         assert_eq!(out.len(), 2);
         let joined: String = out.iter().map(|t| t.text.clone()).collect();
         assert_eq!(joined, "でもね");
@@ -173,13 +203,18 @@ mod tests {
 
     #[test]
     fn reconcile_splices_a_dropped_space_as_a_gap() {
-        // A chunking that omits a phrase-boundary space still reconciles, with the
-        // space re-emitted as an inert gap token (no reading, no lemma) — so the
-        // surfaces still reproduce the line and offsets stay aligned.
-        let out = reconcile_surfaces("本 でも", vec![chunk("本"), chunk("でも")]).expect("reconciles");
+        // A chunking that omits a phrase-boundary space still reconciles, with
+        // the space re-emitted as an inert gap token (no reading, no lemma) —
+        // so the surfaces still reproduce the line and offsets stay aligned.
+        let out =
+            reconcile_surfaces("本 でも", vec![chunk("本"), chunk("でも")])
+                .expect("reconciles");
         let joined: String = out.iter().map(|t| t.text.clone()).collect();
         assert_eq!(joined, "本 でも");
-        let space = out.iter().find(|t| t.text == " ").expect("gap token for the space");
+        let space = out
+            .iter()
+            .find(|t| t.text == " ")
+            .expect("gap token for the space");
         assert_eq!(space.reading, None);
         assert_eq!(space.lemma, None);
     }
@@ -187,9 +222,15 @@ mod tests {
     #[test]
     fn reconcile_rejects_missing_reordered_or_empty_surfaces() {
         // Hallucinated surface (です isn't in the line) → reject.
-        assert!(reconcile_surfaces("本でも", vec![chunk("本"), chunk("です")]).is_none());
+        assert!(
+            reconcile_surfaces("本でも", vec![chunk("本"), chunk("です")])
+                .is_none()
+        );
         // Reordered (本 after でも) → the second find-after-cursor fails.
-        assert!(reconcile_surfaces("本でも", vec![chunk("でも"), chunk("本")]).is_none());
+        assert!(
+            reconcile_surfaces("本でも", vec![chunk("でも"), chunk("本")])
+                .is_none()
+        );
         // Empty surface → reject (never advances).
         assert!(reconcile_surfaces("本", vec![chunk("")]).is_none());
     }
@@ -204,8 +245,14 @@ mod ja_tests {
         JaAnalyzer::new().expect("embedded IPADIC loads")
     }
 
-    fn find<'a>(tokens: &'a [AnnotatedToken], text: &str) -> &'a AnnotatedToken {
-        tokens.iter().find(|t| t.text == text).unwrap_or_else(|| panic!("token {text:?} not found"))
+    fn find<'a>(
+        tokens: &'a [AnnotatedToken],
+        text: &str,
+    ) -> &'a AnnotatedToken {
+        tokens
+            .iter()
+            .find(|t| t.text == text)
+            .unwrap_or_else(|| panic!("token {text:?} not found"))
     }
 
     #[test]
@@ -227,8 +274,14 @@ mod ja_tests {
         let a = analyzer();
         let tokens = annotate_line(&a, "ラーメンを食べた");
         // 食べ (kanji+okurigana) → furigana over the whole token + lemma 食べる.
-        let taberu = tokens.iter().find(|t| t.text.starts_with('食')).expect("食 token");
-        assert!(taberu.reading.is_some(), "kanji token should carry a reading");
+        let taberu = tokens
+            .iter()
+            .find(|t| t.text.starts_with('食'))
+            .expect("食 token");
+        assert!(
+            taberu.reading.is_some(),
+            "kanji token should carry a reading"
+        );
         assert_eq!(taberu.lemma.as_deref(), Some("食べる"));
         // ラーメン is katakana (no kanji) → no furigana; it's a noun, so it
         // still carries a lemma for coloring.
@@ -241,8 +294,14 @@ mod ja_tests {
     fn surfaces_concatenate_back_to_the_line() {
         let a = analyzer();
         let line = "容疑者は黙秘を続けています";
-        let joined: String = annotate_line(&a, line).into_iter().map(|t| t.text).collect();
-        assert_eq!(joined, line, "rendering tokens in order reproduces the line");
+        let joined: String = annotate_line(&a, line)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(
+            joined, line,
+            "rendering tokens in order reproduces the line"
+        );
     }
 
     #[test]
@@ -258,12 +317,18 @@ mod ja_tests {
 
         // The space is an inert gap — no furigana, no lemma, so it never
         // colors or resolves a definition.
-        let space = tokens.iter().find(|t| t.text == " ").expect("space gap token");
+        let space = tokens
+            .iter()
+            .find(|t| t.text == " ")
+            .expect("space gap token");
         assert_eq!(space.reading, None);
         assert_eq!(space.lemma, None);
 
         // The content word right after the gap still parses with its lemma.
-        let omou = tokens.iter().find(|t| t.text == "思う").expect("思う token");
+        let omou = tokens
+            .iter()
+            .find(|t| t.text == "思う")
+            .expect("思う token");
         assert_eq!(omou.lemma.as_deref(), Some("思う"));
     }
 }

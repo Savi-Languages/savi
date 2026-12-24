@@ -1,0 +1,16 @@
+# Generated, vendored or bundled.
+**/dist/
+**/dist-probe/
+**/target/
+**/node_modules/
+crates/savi-daemon/src/data/
+pnpm-lock.yaml
+
+# Markdown is deliberately NOT wrapped: hard-wrapping prose makes a one-word
+# edit reflow a whole paragraph, so the diff for a typo is the block.
+*.md
+
+# JSON is left alone because scripts/set-version.mjs REWRITES package.json
+# with JSON.stringify(…, 2). Letting prettier own the same files would have
+# the two fighting on every `pnpm version:set`.
+*.json

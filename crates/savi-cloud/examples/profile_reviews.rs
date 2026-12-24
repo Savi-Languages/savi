@@ -3,8 +3,8 @@
 //! READ-ONLY. Answers the questions the training design hinges on — lapse rate
 //! (events-per-parameter), how many ratings are a card's FIRST (where the
 //! pre-review state is purely implicit and therefore purely a function of the
-//! depth weights), and per-context coverage (whether each weight is identifiable
-//! at all).
+//! depth weights), and per-context coverage (whether each weight is
+//! identifiable at all).
 //!
 //! ```sh
 //! cargo run -p savi-cloud --features postgres --example profile_reviews
@@ -25,11 +25,31 @@ async fn main() -> anyhow::Result<()> {
 
     section("totals");
     for (label, q) in [
-        ("review_events", "SELECT count(*)::bigint AS n FROM review_events"),
-        ("distinct users", "SELECT count(DISTINCT user_id)::bigint AS n FROM review_events"),
-        ("distinct lemmas", "SELECT count(DISTINCT (user_id, lang, lemma))::bigint AS n FROM review_events"),
-        ("distinct cards (lemma,sense,dir)", "SELECT count(DISTINCT (user_id, lang, lemma, sense_key, direction))::bigint AS n FROM review_events"),
-        ("token_encounters", "SELECT count(*)::bigint AS n FROM token_encounters"),
+        (
+            "review_events",
+            "SELECT count(*)::bigint AS n FROM review_events",
+        ),
+        (
+            "distinct users",
+            "SELECT count(DISTINCT user_id)::bigint AS n FROM \
+             review_events",
+        ),
+        (
+            "distinct lemmas",
+            "SELECT count(DISTINCT (user_id, lang, \
+             lemma))::bigint AS n FROM review_events",
+        ),
+        (
+            "distinct cards (lemma,sense,dir)",
+            "SELECT count(DISTINCT (user_id, \
+             lang, lemma, sense_key, direction))::bigint AS n FROM \
+             review_events",
+        ),
+        (
+            "token_encounters",
+            "SELECT count(*)::bigint AS n FROM \
+             token_encounters",
+        ),
     ] {
         let n: i64 = sqlx::query(q).fetch_one(&pool).await?.get("n");
         println!("{label:<34} {n}");
@@ -37,7 +57,8 @@ async fn main() -> anyhow::Result<()> {
 
     section("rating distribution (1=Again 2=Hard 3=Good 4=Easy)");
     let rows = sqlx::query(
-        "SELECT rating, count(*)::bigint AS n FROM review_events GROUP BY rating ORDER BY rating",
+        "SELECT rating, count(*)::bigint AS n FROM review_events GROUP BY \
+             rating ORDER BY rating",
     )
     .fetch_all(&pool)
     .await?;
@@ -78,10 +99,12 @@ async fn main() -> anyhow::Result<()> {
     section("reviews per card — how many ratings are a card's FIRST?");
     let rows = sqlx::query(
         "WITH per_card AS (
-           SELECT user_id, lang, lemma, sense_key, direction, count(*)::bigint AS n
+           SELECT user_id, lang, lemma, sense_key, direction, count(*)::bigint \
+            AS n
            FROM review_events GROUP BY 1,2,3,4,5
          )
-         SELECT n AS reviews_on_card, count(*)::bigint AS cards, (n * count(*))::bigint AS ratings
+         SELECT n AS reviews_on_card, count(*)::bigint AS cards, (n * \
+          count(*))::bigint AS ratings
          FROM per_card GROUP BY n ORDER BY n",
     )
     .fetch_all(&pool)
@@ -96,7 +119,11 @@ async fn main() -> anyhow::Result<()> {
             r.get::<i64, _>("ratings")
         );
     }
-    println!("--> {cards_total} cards; {cards_total} of {total} ratings ({:.0}%) are a card's first", 100.0 * cards_total as f64 / total as f64);
+    println!(
+        "--> {cards_total} cards; {cards_total} of {total} ratings \
+         ({:.0}%) are a card's first",
+        100.0 * cards_total as f64 / total as f64
+    );
 
     section("encounter_context mix, all encounters");
     let rows = sqlx::query(
@@ -115,7 +142,10 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    section("prior-encounter coverage per weight (LOWER BOUND — surface=lemma only)");
+    section(
+        "prior-encounter coverage per weight (LOWER BOUND — surface=lemma \
+         only)",
+    );
     // `token_encounters` stores SURFACE forms; surface→lemma is a read-time
     // Level-2 step (the analyzer), so a true join needs Rust. This exact-match
     // approximation undercounts inflected forms — treat as a floor. It answers
@@ -127,10 +157,12 @@ async fn main() -> anyhow::Result<()> {
          )
          SELECT e.encounter_context,
                 count(*)::bigint AS encounters,
-                count(DISTINCT (e.user_id, e.lang, lower(e.surface)))::bigint AS lemmas
+                count(DISTINCT (e.user_id, e.lang, lower(e.surface)))::bigint \
+                 AS lemmas
          FROM token_encounters e
          JOIN firsts f
-           ON f.user_id = e.user_id AND f.lang = e.lang AND f.lemma = lower(e.surface)
+           ON f.user_id = e.user_id AND f.lang = e.lang AND f.lemma = \
+            lower(e.surface)
          WHERE e.occurred_at_ms < f.t0 AND e.occurred_at_ms > 1577836800000
          GROUP BY 1 ORDER BY encounters DESC",
     )
@@ -172,11 +204,13 @@ async fn main() -> anyhow::Result<()> {
         "WITH ordered AS (
            SELECT surface, source, occurred_at_ms,
                   lag(occurred_at_ms) OVER (
-                    PARTITION BY user_id, lang, surface, source ORDER BY occurred_at_ms
+                    PARTITION BY user_id, lang, surface, source ORDER BY \
+                     occurred_at_ms
                   ) AS prev
            FROM token_encounters WHERE occurred_at_ms > 1577836800000
          )
-         SELECT count(*) FILTER (WHERE occurred_at_ms - prev < 5000)::bigint AS within_5s,
+         SELECT count(*) FILTER (WHERE occurred_at_ms - prev < 5000)::bigint \
+          AS within_5s,
                 count(*)::bigint AS total
          FROM ordered WHERE prev IS NOT NULL",
     )
@@ -185,19 +219,27 @@ async fn main() -> anyhow::Result<()> {
     for r in &rows {
         let w: i64 = r.get("within_5s");
         let t: i64 = r.get("total");
-        println!("{w} of {t} repeat-pairs are <5 s apart ({:.1}%)", 100.0 * w as f64 / t.max(1) as f64);
+        println!(
+            "{w} of {t} repeat-pairs are <5 s apart ({:.1}%)",
+            100.0 * w as f64 / t.max(1) as f64
+        );
     }
 
     section("review timeline (for a time-based holdout split)");
     let rows = sqlx::query(
-        "SELECT to_char(to_timestamp(occurred_at_ms / 1000), 'YYYY-MM') AS month,
+        "SELECT to_char(to_timestamp(occurred_at_ms / 1000), 'YYYY-MM') AS \
+         month,
                 count(*)::bigint AS n
          FROM review_events GROUP BY 1 ORDER BY 1",
     )
     .fetch_all(&pool)
     .await?;
     for r in &rows {
-        println!("{}  {:>6}", r.get::<String, _>("month"), r.get::<i64, _>("n"));
+        println!(
+            "{}  {:>6}",
+            r.get::<String, _>("month"),
+            r.get::<i64, _>("n")
+        );
     }
 
     Ok(())

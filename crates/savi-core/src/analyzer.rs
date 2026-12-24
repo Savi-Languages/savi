@@ -73,7 +73,8 @@ use std::sync::{Arc, Mutex};
 /// pays to load Japanese. Cheap to construct, `Send + Sync`, shared app-wide.
 #[derive(Default)]
 pub struct AnalyzerRegistry {
-    // `None` caches "this language has no analyzer" so we don't retry the build.
+    // `None` caches "this language has no analyzer" so we don't retry the
+    // build.
     cache: Mutex<HashMap<String, Option<Arc<dyn Analyzer>>>>,
 }
 
@@ -85,7 +86,10 @@ impl AnalyzerRegistry {
     /// Pre-seed an analyzer for a language — for tests, or to register one the
     /// built-in factory doesn't know about.
     pub fn preload(&self, lang: &str, analyzer: Arc<dyn Analyzer>) {
-        self.cache.lock().unwrap().insert(lang.to_string(), Some(analyzer));
+        self.cache
+            .lock()
+            .unwrap()
+            .insert(lang.to_string(), Some(analyzer));
     }
 
     /// The analyzer for a language, built and cached on first use; `None` if
@@ -106,7 +110,9 @@ impl AnalyzerRegistry {
 fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
     match lang {
         #[cfg(feature = "ja")]
-        "ja" => JaAnalyzer::new().ok().map(|a| Arc::new(a) as Arc<dyn Analyzer>),
+        "ja" => JaAnalyzer::new()
+            .ok()
+            .map(|a| Arc::new(a) as Arc<dyn Analyzer>),
         // Spanish is a first dogfood language (Leon). No feature gate, for
         // historical reasons: it predates the per-language data features and
         // every consumer enables it anyway.
@@ -128,10 +134,10 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
 
 mod dict_backed;
 
-pub use en::EnAnalyzer;
-pub use es::EsAnalyzer;
 #[cfg(feature = "de")]
 pub use de::DeAnalyzer;
+pub use en::EnAnalyzer;
+pub use es::EsAnalyzer;
 #[cfg(feature = "fr")]
 pub use fr::FrAnalyzer;
 
@@ -197,7 +203,9 @@ mod es {
     /// Spanish rule applies", and the caller falls back to the surface.
     fn spanish_fallback(lower: &str) -> Option<String> {
         let table = table();
-        for (suffix, infinitive_ending) in [("ás", "ar"), ("és", "er"), ("ís", "ir")] {
+        for (suffix, infinitive_ending) in
+            [("ás", "ar"), ("és", "er"), ("ís", "ir")]
+        {
             if let Some(stem) = lower.strip_suffix(suffix) {
                 if stem.chars().count() >= 2 {
                     let candidate = format!("{stem}{infinitive_ending}");
@@ -219,10 +227,21 @@ mod es {
     /// plain vowel is usually a name or loanword, not an imperative.
     fn voseo_imperative(lower: &str, bare_vowels: bool) -> Option<String> {
         let table = table();
-        const ACCENTED: [(&str, &str); 3] = [("á", "ar"), ("é", "er"), ("í", "ir")];
+        const ACCENTED: [(&str, &str); 3] =
+            [("á", "ar"), ("é", "er"), ("í", "ir")];
         const BARE: [(&str, &str); 3] = [("a", "ar"), ("e", "er"), ("i", "ir")];
-        let pairs: &[(&str, &str)] =
-            if bare_vowels { &[ACCENTED[0], ACCENTED[1], ACCENTED[2], BARE[0], BARE[1], BARE[2]] } else { &ACCENTED };
+        let pairs: &[(&str, &str)] = if bare_vowels {
+            &[
+                ACCENTED[0],
+                ACCENTED[1],
+                ACCENTED[2],
+                BARE[0],
+                BARE[1],
+                BARE[2],
+            ]
+        } else {
+            &ACCENTED
+        };
         for (suffix, infinitive_ending) in pairs {
             if let Some(stem) = lower.strip_suffix(suffix) {
                 if stem.chars().count() >= 2 {
@@ -239,9 +258,9 @@ mod es {
     /// Pronouns that attach to imperatives, infinitives and gerunds, longest
     /// first so `contámelo` strips `melo`, not `lo`.
     const ENCLITICS: [&str; 25] = [
-        "melos", "melas", "telos", "telas", "selos", "selas", "noslo", "nosla", "melo", "mela",
-        "telo", "tela", "selo", "sela", "les", "los", "las", "nos", "me", "te", "se", "le", "lo",
-        "la", "os",
+        "melos", "melas", "telos", "telas", "selos", "selas", "noslo", "nosla",
+        "melo", "mela", "telo", "tela", "selo", "sela", "les", "los", "las",
+        "nos", "me", "te", "se", "le", "lo", "la", "os",
     ];
 
     /// The closed class of irregular monosyllabic imperatives that take
@@ -284,7 +303,9 @@ mod es {
         let table = table();
         for lemma_pass in [false, true] {
             for suffix in ENCLITICS {
-                let Some(base) = lower.strip_suffix(suffix) else { continue };
+                let Some(base) = lower.strip_suffix(suffix) else {
+                    continue;
+                };
                 let deaccented = strip_acutes(base);
                 for candidate in [base, deaccented.as_str()] {
                     if candidate.chars().count() >= 3 {
@@ -296,13 +317,16 @@ mod es {
                             if let Some(lemma) = table.lemma_of(candidate) {
                                 return Some(lemma.to_string());
                             }
-                            if let Some(lemma) = voseo_imperative(candidate, true) {
+                            if let Some(lemma) =
+                                voseo_imperative(candidate, true)
+                            {
                                 return Some(lemma);
                             }
                         }
                     } else if !lemma_pass {
-                        if let Some((_, lemma)) =
-                            MONO_IMPERATIVES.iter().find(|(form, _)| *form == candidate)
+                        if let Some((_, lemma)) = MONO_IMPERATIVES
+                            .iter()
+                            .find(|(form, _)| *form == candidate)
                         {
                             return Some((*lemma).to_string());
                         }
@@ -354,16 +378,17 @@ mod es {
     const STOPWORDS: &[&str] = &[
         "a", "al", "ante", "aquel", "aquella", "aquello", "aqui", "aquí",
         "bajo", "como", "cómo", "con", "contra", "cual", "cuál", "cuando",
-        "cuándo", "de", "del", "desde", "donde", "dónde", "e", "el", "él", "ella", "ellas",
-        "ellos", "en", "entre", "era", "eran", "eres", "es", "esa", "ese", "eso", "esta",
-        "está", "estaba", "estamos", "están", "estar", "estas", "este", "esto", "estos",
-        "estoy", "fue", "fueron", "ha", "haber", "había", "han", "has", "hasta", "hay",
-        "he", "la", "las", "le", "les", "lo", "los", "me", "mi", "mis",
-        "ni", "no", "nos", "nosotros", "nuestra", "nuestro", "o", "os", "para", "pero",
-        "por", "porque", "pues", "que", "qué", "quien", "quién", "se", "ser",
-        "si", "sí", "sido", "sin", "sobre", "somos", "son", "soy", "su", "sus",
-        "te", "tras", "tu", "tú", "tus", "u", "un", "una", "unas", "unos",
-        "usted", "ustedes", "vosotros", "y", "ya", "yo",
+        "cuándo", "de", "del", "desde", "donde", "dónde", "e", "el", "él",
+        "ella", "ellas", "ellos", "en", "entre", "era", "eran", "eres", "es",
+        "esa", "ese", "eso", "esta", "está", "estaba", "estamos", "están",
+        "estar", "estas", "este", "esto", "estos", "estoy", "fue", "fueron",
+        "ha", "haber", "había", "han", "has", "hasta", "hay", "he", "la",
+        "las", "le", "les", "lo", "los", "me", "mi", "mis", "ni", "no", "nos",
+        "nosotros", "nuestra", "nuestro", "o", "os", "para", "pero", "por",
+        "porque", "pues", "que", "qué", "quien", "quién", "se", "ser", "si",
+        "sí", "sido", "sin", "sobre", "somos", "son", "soy", "su", "sus", "te",
+        "tras", "tu", "tú", "tus", "u", "un", "una", "unas", "unos", "usted",
+        "ustedes", "vosotros", "y", "ya", "yo",
     ];
 
     fn stopwords() -> &'static HashSet<&'static str> {
@@ -444,22 +469,24 @@ mod fr {
     /// `extension/src/savi/gloss.ts`), which must never gloss a word this list
     /// makes unreviewable.
     const STOPWORDS: &[&str] = &[
-        "a", "ai", "aie", "aient", "aies", "ait", "as", "au", "aucun", "aucune", "aura",
-        "aurai", "auraient", "aurais", "aurait", "auras", "aurez", "auriez", "aurions",
-        "aurons", "auront", "aux", "avaient", "avais", "avait", "avec", "avez", "aviez",
-        "avions", "avoir", "avons", "ayant", "ayez", "ayons", "ce", "ceci", "cela",
-        "celle", "celles", "celui", "ces", "cet", "cette", "ceux", "chaque", "chez",
-        "comme", "contre", "dans", "de", "des", "donc", "du", "dont", "elle", "elles",
-        "en", "entre", "es", "est", "et", "eu", "eux", "furent", "fus", "fusse", "fussent",
-        "fut", "ici", "il", "ils", "je", "la", "le", "les", "leur", "leurs", "lui", "ma",
-        "mais", "me", "mes", "moi", "mon", "ne", "ni", "nos", "notre", "nous", "on",
-        "ont", "ou", "par", "pas", "pour", "qu", "quand", "que", "quel", "quelle",
-        "quelles", "quels", "qui", "quoi", "sa", "sans", "se", "sera", "serai",
-        "seraient", "serais", "serait", "seras", "serez", "seriez", "serions", "serons",
-        "seront", "ses", "si", "soient", "sois", "soit", "sommes", "son", "sont", "sous",
-        "soyez", "soyons", "sur", "ta", "te", "tes", "toi", "ton", "tu", "un", "une",
-        "vos", "votre", "vous", "y", "ça", "étaient", "étais", "était", "étant", "été",
-        "étiez", "étions", "être", "êtes", "où",
+        "a", "ai", "aie", "aient", "aies", "ait", "as", "au", "aucun",
+        "aucune", "aura", "aurai", "auraient", "aurais", "aurait", "auras",
+        "aurez", "auriez", "aurions", "aurons", "auront", "aux", "avaient",
+        "avais", "avait", "avec", "avez", "aviez", "avions", "avoir", "avons",
+        "ayant", "ayez", "ayons", "ce", "ceci", "cela", "celle", "celles",
+        "celui", "ces", "cet", "cette", "ceux", "chaque", "chez", "comme",
+        "contre", "dans", "de", "des", "donc", "du", "dont", "elle", "elles",
+        "en", "entre", "es", "est", "et", "eu", "eux", "furent", "fus",
+        "fusse", "fussent", "fut", "ici", "il", "ils", "je", "la", "le", "les",
+        "leur", "leurs", "lui", "ma", "mais", "me", "mes", "moi", "mon", "ne",
+        "ni", "nos", "notre", "nous", "on", "ont", "ou", "par", "pas", "pour",
+        "qu", "quand", "que", "quel", "quelle", "quelles", "quels", "qui",
+        "quoi", "sa", "sans", "se", "sera", "serai", "seraient", "serais",
+        "serait", "seras", "serez", "seriez", "serions", "serons", "seront",
+        "ses", "si", "soient", "sois", "soit", "sommes", "son", "sont", "sous",
+        "soyez", "soyons", "sur", "ta", "te", "tes", "toi", "ton", "tu", "un",
+        "une", "vos", "votre", "vous", "y", "ça", "étaient", "étais", "était",
+        "étant", "été", "étiez", "étions", "être", "êtes", "où",
     ];
 
     fn stopwords() -> &'static HashSet<&'static str> {
@@ -553,26 +580,29 @@ mod de {
     /// `extension/src/savi/gloss.ts`), which must never gloss a word this list
     /// makes unreviewable.
     const STOPWORDS: &[&str] = &[
-        "aber", "alle", "allem", "allen", "aller", "alles", "als", "am", "an", "ander",
-        "andere", "anderem", "anderen", "anderer", "anderes", "auf", "aus", "bei", "bin",
-        "bis", "bist", "da", "damit", "dann", "das", "dass", "dein", "deine", "deinem",
-        "deinen", "deiner", "dem", "den", "denn", "der", "deren", "des", "dessen",
-        "dich", "die", "dies", "diese", "diesem", "diesen", "dieser", "dieses", "dir",
-        "doch", "dort", "du", "durch", "ein", "eine", "einem", "einen", "einer", "eines",
-        "er", "es", "euch", "euer", "eure", "für", "gegen", "gewesen", "hab", "habe",
-        "haben", "hat", "hatte", "hatten", "hattest", "hattet", "hier", "hin", "ich",
-        "ihm", "ihn", "ihnen", "ihr", "ihre", "ihrem", "ihren", "ihrer", "ihres", "im",
-        "in", "ins", "ist", "jede", "jedem", "jeden", "jeder", "jedes", "jene", "jenem",
-        "jenen", "jener", "jenes", "kann", "kein", "keine", "keinem", "keinen", "keiner",
-        "keines", "man", "mein", "meine", "meinem", "meinen", "meiner", "meines", "mich",
-        "mir", "mit", "muss", "nach", "nicht", "nichts", "noch", "nun", "nur", "ob",
-        "oder", "ohne", "sein", "seine", "seinem", "seinen", "seiner", "seines", "seid",
-        "sich", "sie", "sind", "so", "solche", "solchem", "solchen", "solcher", "solches",
-        "soll", "sollen", "sondern", "um", "und", "uns", "unser", "unsere", "unserem",
-        "unseren", "unserer", "unseres", "unter", "vom", "von", "vor", "war", "waren",
-        "warst", "wart", "was", "weg", "weil", "welche", "welchem", "welchen", "welcher",
-        "welches", "wenn", "wer", "werde", "werden", "wie", "wir", "wird", "wirst", "wo",
-        "wurde", "wurden", "während", "über",
+        "aber", "alle", "allem", "allen", "aller", "alles", "als", "am", "an",
+        "ander", "andere", "anderem", "anderen", "anderer", "anderes", "auf",
+        "aus", "bei", "bin", "bis", "bist", "da", "damit", "dann", "das",
+        "dass", "dein", "deine", "deinem", "deinen", "deiner", "dem", "den",
+        "denn", "der", "deren", "des", "dessen", "dich", "die", "dies",
+        "diese", "diesem", "diesen", "dieser", "dieses", "dir", "doch", "dort",
+        "du", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "er",
+        "es", "euch", "euer", "eure", "für", "gegen", "gewesen", "hab", "habe",
+        "haben", "hat", "hatte", "hatten", "hattest", "hattet", "hier", "hin",
+        "ich", "ihm", "ihn", "ihnen", "ihr", "ihre", "ihrem", "ihren", "ihrer",
+        "ihres", "im", "in", "ins", "ist", "jede", "jedem", "jeden", "jeder",
+        "jedes", "jene", "jenem", "jenen", "jener", "jenes", "kann", "kein",
+        "keine", "keinem", "keinen", "keiner", "keines", "man", "mein",
+        "meine", "meinem", "meinen", "meiner", "meines", "mich", "mir", "mit",
+        "muss", "nach", "nicht", "nichts", "noch", "nun", "nur", "ob", "oder",
+        "ohne", "sein", "seine", "seinem", "seinen", "seiner", "seines",
+        "seid", "sich", "sie", "sind", "so", "solche", "solchem", "solchen",
+        "solcher", "solches", "soll", "sollen", "sondern", "um", "und", "uns",
+        "unser", "unsere", "unserem", "unseren", "unserer", "unseres", "unter",
+        "vom", "von", "vor", "war", "waren", "warst", "wart", "was", "weg",
+        "weil", "welche", "welchem", "welchen", "welcher", "welches", "wenn",
+        "wer", "werde", "werden", "wie", "wir", "wird", "wirst", "wo", "wurde",
+        "wurden", "während", "über",
     ];
 
     fn stopwords() -> &'static HashSet<&'static str> {
@@ -605,17 +635,18 @@ mod en {
     /// Function words: articles, pronouns, prepositions, conjunctions,
     /// auxiliaries, and grammar adverbs. Lowercase.
     const STOPWORDS: &[&str] = &[
-        "a", "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at",
-        "be", "because", "been", "before", "being", "but", "by", "can", "could", "did",
-        "do", "does", "doing", "down", "for", "from", "had", "has", "have", "having",
-        "he", "her", "here", "hers", "him", "his", "how", "i", "if", "in", "into", "is",
-        "it", "its", "just", "me", "mine", "more", "most", "my", "no", "not", "now",
-        "of", "off", "on", "only", "or", "other", "our", "ours", "out", "over", "own",
-        "she", "should", "so", "some", "such", "than", "that", "the", "their", "theirs",
-        "them", "then", "there", "these", "they", "this", "those", "through", "to",
-        "too", "under", "until", "up", "very", "was", "we", "were", "what", "when",
-        "where", "which", "while", "who", "whom", "why", "will", "with", "would",
-        "you", "your", "yours",
+        "a", "about", "after", "all", "also", "am", "an", "and", "any", "are",
+        "as", "at", "be", "because", "been", "before", "being", "but", "by",
+        "can", "could", "did", "do", "does", "doing", "down", "for", "from",
+        "had", "has", "have", "having", "he", "her", "here", "hers", "him",
+        "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "me",
+        "mine", "more", "most", "my", "no", "not", "now", "of", "off", "on",
+        "only", "or", "other", "our", "ours", "out", "over", "own", "she",
+        "should", "so", "some", "such", "than", "that", "the", "their",
+        "theirs", "them", "then", "there", "these", "they", "this", "those",
+        "through", "to", "too", "under", "until", "up", "very", "was", "we",
+        "were", "what", "when", "where", "which", "while", "who", "whom",
+        "why", "will", "with", "would", "you", "your", "yours",
     ];
 
     fn stopwords() -> &'static HashSet<&'static str> {
@@ -633,10 +664,12 @@ mod en {
                 .filter(|w| !w.is_empty())
                 .map(|surface| {
                     let lemma = surface.to_lowercase();
-                    let noise = lemma.chars().count() < 2 || stopwords().contains(lemma.as_str());
+                    let noise = lemma.chars().count() < 2
+                        || stopwords().contains(lemma.as_str());
                     AnalyzedToken {
                         surface: surface.to_string(),
-                        pos: if noise { "function" } else { "content" }.to_string(),
+                        pos: if noise { "function" } else { "content" }
+                            .to_string(),
                         pos_sub: String::new(),
                         reading: None,
                         lemma,
@@ -671,7 +704,9 @@ mod ja {
         pub fn new() -> Result<Self, lindera::error::LinderaError> {
             let dictionary = load_embedded_dictionary(DictionaryKind::IPADIC)?;
             let segmenter = Segmenter::new(Mode::Normal, dictionary, None);
-            Ok(Self { tokenizer: Tokenizer::new(segmenter) })
+            Ok(Self {
+                tokenizer: Tokenizer::new(segmenter),
+            })
         }
     }
 
@@ -690,7 +725,9 @@ mod ja {
                     let surface = token.surface.to_string();
                     let details: Vec<String> =
                         token.details().iter().map(|d| d.to_string()).collect();
-                    let get = |i: usize| details.get(i).map(String::as_str).unwrap_or("*");
+                    let get = |i: usize| {
+                        details.get(i).map(String::as_str).unwrap_or("*")
+                    };
                     let lemma = match get(6) {
                         "*" | "" => surface.clone(),
                         base => base.to_string(),
@@ -775,14 +812,18 @@ mod tests {
     #[test]
     fn spanish_lemmatizes_through_the_dictionary() {
         let tokens = EsAnalyzer.analyze("¡La niña COMIÓ manzanas rápidamente!");
-        let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            tokens.iter().map(|t| t.lemma.as_str()).collect();
         // Dictionary lemmas: comió→comer, manzanas→manzana, niña→niño (the
         // dataset folds gender); rápidamente is absent → surface fallback.
         // `la` is one of the ambiguous forms (the dataset offers `el` and
         // `lo`, and `la` is itself a lemma); since 0.25.0 the citation form
         // wins. Every candidate is a stopword, so this never reaches a word
         // list either way — the assertion just pins the resolution.
-        assert_eq!(lemmas, vec!["la", "niño", "comer", "manzana", "rápidamente"]);
+        assert_eq!(
+            lemmas,
+            vec!["la", "niño", "comer", "manzana", "rápidamente"]
+        );
         // Surfaces keep their original casing; punctuation never tokenizes.
         assert_eq!(tokens[2].surface, "COMIÓ");
     }
@@ -802,7 +843,8 @@ mod tests {
     /// 1,200 commonest Spanish words were affected.
     #[test]
     fn a_noun_is_not_absorbed_by_a_verb_that_conjugates_to_it() {
-        let lemma_of = |w: &str| EsAnalyzer.reportable_lemmas(w)[0].lemma.clone();
+        let lemma_of =
+            |w: &str| EsAnalyzer.reportable_lemmas(w)[0].lemma.clone();
 
         // The reported cases.
         assert_eq!(lemma_of("discurso"), "discurso", "was `discursar`");
@@ -812,7 +854,11 @@ mod tests {
         assert_eq!(lemma_of("discurso"), lemma_of("discursos"));
 
         // …and the commonest casualties.
-        assert_eq!(lemma_of("casa"), "casa", "rank 90, was filed under `casar` (2631)");
+        assert_eq!(
+            lemma_of("casa"),
+            "casa",
+            "rank 90, was filed under `casar` (2631)"
+        );
         assert_eq!(lemma_of("casa"), lemma_of("casas"));
         assert_eq!(lemma_of("agua"), "agua", "was `aguar`");
         assert_eq!(lemma_of("amigo"), "amigo", "was `amigar`");
@@ -857,10 +903,17 @@ mod tests {
         // Argentine season (SV-30's show selector): the vos imperative ends
         // in a stressed vowel the dataset doesn't list. Stem + r, accepted
         // only when the infinitive is a known lemma.
-        for (form, lemma) in
-            [("tomá", "tomar"), ("esperá", "esperar"), ("dejá", "dejar"), ("decí", "decir")]
-        {
-            assert_eq!(EsAnalyzer.reportable_lemmas(form)[0].lemma, lemma, "{form}");
+        for (form, lemma) in [
+            ("tomá", "tomar"),
+            ("esperá", "esperar"),
+            ("dejá", "dejar"),
+            ("decí", "decir"),
+        ] {
+            assert_eq!(
+                EsAnalyzer.reportable_lemmas(form)[0].lemma,
+                lemma,
+                "{form}"
+            );
         }
         // Never invents a word: an unknown -á form with no matching
         // infinitive stays itself.
@@ -881,7 +934,11 @@ mod tests {
             ("contámelo", "contar"),
             ("mirándote", "mirar"),
         ] {
-            assert_eq!(EsAnalyzer.reportable_lemmas(form)[0].lemma, lemma, "{form}");
+            assert_eq!(
+                EsAnalyzer.reportable_lemmas(form)[0].lemma,
+                lemma,
+                "{form}"
+            );
         }
     }
 
@@ -1010,12 +1067,17 @@ mod tests {
         // resolution pass walks a HashMap) and must never leave a form
         // unmapped or map it to something absent from the dictionary.
         let probes = [
-            "mía", "amiga", "pasa", "idea", "primera", "vino", "fue", "di", "ven", "media",
+            "mía", "amiga", "pasa", "idea", "primera", "vino", "fue", "di",
+            "ven", "media",
         ];
         for word in probes {
             let first = EsAnalyzer.analyze(word)[0].lemma.clone();
             for _ in 0..3 {
-                assert_eq!(EsAnalyzer.analyze(word)[0].lemma, first, "{word} resolved unstably");
+                assert_eq!(
+                    EsAnalyzer.analyze(word)[0].lemma,
+                    first,
+                    "{word} resolved unstably"
+                );
             }
             assert!(!first.is_empty(), "{word} lost its lemma");
         }
@@ -1029,16 +1091,25 @@ mod tests {
         // answer is one of the plausible readings rather than a third word.
         // That is the whole correctness claim: never show a learner a word
         // that was not a reading of what they heard.
-        for (form, readings) in [("fue", ["ser", "ir"]), ("di", ["dar", "decir"]), ("ven", ["venir", "ver"])] {
+        for (form, readings) in [
+            ("fue", ["ser", "ir"]),
+            ("di", ["dar", "decir"]),
+            ("ven", ["venir", "ver"]),
+        ] {
             let got = EsAnalyzer.analyze(form)[0].lemma.clone();
-            assert!(readings.contains(&got.as_str()), "{form} → {got}, not one of {readings:?}");
+            assert!(
+                readings.contains(&got.as_str()),
+                "{form} → {got}, not one of {readings:?}"
+            );
         }
     }
 
     #[test]
     fn spanish_noise_policy_drops_function_words_and_short_tokens() {
         let lemmas: Vec<String> = EsAnalyzer
-            .reportable_lemmas("Yo no quería hablar con ella de eso, ¿sabes? 123")
+            .reportable_lemmas(
+                "Yo no quería hablar con ella de eso, ¿sabes? 123",
+            )
             .into_iter()
             .map(|t| t.lemma)
             .collect();
@@ -1054,7 +1125,8 @@ mod tests {
         // "estar"/"ser", which are — the lemma-level check keeps auxiliary
         // conjugations out of reports while real verbs survive as lemmas.
         let tokens = EsAnalyzer.reportable_lemmas("estuvieron seré corriendo");
-        let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            tokens.iter().map(|t| t.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["correr"]);
     }
 
@@ -1065,9 +1137,15 @@ mod tests {
         // it sat in STOPWORDS, and that filter runs at INGEST, so no encounter
         // was ever written. These nine are lexical items on any A1 wordlist,
         // not grammatical glue; a beginner has to learn them.
-        for word in ["más", "bien", "muy", "también", "tampoco", "algo", "así", "aunque", "según"] {
+        for word in [
+            "más", "bien", "muy", "también", "tampoco", "algo", "así",
+            "aunque", "según",
+        ] {
             let lemmas = EsAnalyzer.reportable_lemmas(word);
-            assert!(!lemmas.is_empty(), "{word} must be trackable and glossable");
+            assert!(
+                !lemmas.is_empty(),
+                "{word} must be trackable and glossable"
+            );
         }
 
         // The founder's own line, end to end.
@@ -1100,7 +1178,11 @@ mod tests {
         // word. That asymmetry is exactly where a word can fall through, so
         // pin the founder's example and its neighbours.
         let lemmas = |text: &str| -> Vec<String> {
-            EsAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+            EsAnalyzer
+                .reportable_lemmas(text)
+                .into_iter()
+                .map(|t| t.lemma)
+                .collect()
         };
 
         // "voy" → "ir": a real content verb, kept. It can be glossed AND
@@ -1125,8 +1207,10 @@ mod tests {
 
     #[test]
     fn en_analyzer_reports_content_words_and_filters_function_words() {
-        let tokens = EnAnalyzer.reportable_lemmas("The quick fox is running through the garden");
-        let surfaces: Vec<&str> = tokens.iter().map(|t| t.surface.as_str()).collect();
+        let tokens = EnAnalyzer
+            .reportable_lemmas("The quick fox is running through the garden");
+        let surfaces: Vec<&str> =
+            tokens.iter().map(|t| t.surface.as_str()).collect();
         assert_eq!(surfaces, vec!["quick", "fox", "running", "garden"]);
         assert!(tokens.iter().all(|t| t.pos == "content"));
         assert_eq!(tokens[2].lemma, "running"); // lowercase surface as lemma
@@ -1160,8 +1244,11 @@ mod ja_tests {
     #[test]
     fn conjugated_verbs_fold_to_dictionary_form() {
         let a = analyzer();
-        let lemmas: Vec<String> =
-            a.analyze("昨日友達とラーメンを食べた").into_iter().map(|t| t.lemma).collect();
+        let lemmas: Vec<String> = a
+            .analyze("昨日友達とラーメンを食べた")
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect();
         assert!(lemmas.contains(&"食べる".to_string()), "lemmas: {lemmas:?}");
     }
 
@@ -1169,7 +1256,10 @@ mod ja_tests {
     fn readings_come_back_in_katakana() {
         let a = analyzer();
         let tokens = a.analyze("容疑者は黙秘を続けています");
-        let mokuhi = tokens.iter().find(|t| t.lemma == "黙秘").expect("黙秘 found");
+        let mokuhi = tokens
+            .iter()
+            .find(|t| t.lemma == "黙秘")
+            .expect("黙秘 found");
         assert_eq!(mokuhi.reading.as_deref(), Some("モクヒ"));
     }
 
@@ -1178,8 +1268,11 @@ mod ja_tests {
         let a = analyzer();
         // 東京 is a proper noun (dropped); 行く is a content verb (kept);
         // に/た are function words (dropped).
-        let lemmas: Vec<String> =
-            a.reportable_lemmas("東京に行った").into_iter().map(|t| t.lemma).collect();
+        let lemmas: Vec<String> = a
+            .reportable_lemmas("東京に行った")
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect();
         assert_eq!(lemmas, vec!["行く".to_string()], "got: {lemmas:?}");
     }
 
@@ -1187,8 +1280,11 @@ mod ja_tests {
     fn auxiliary_chain_drops_non_independent_verbs() {
         let a = analyzer();
         // 続けています: keep 続ける (自立), drop いる (非自立) + ます (助動詞).
-        let lemmas: Vec<String> =
-            a.reportable_lemmas("容疑者は黙秘を続けています").into_iter().map(|t| t.lemma).collect();
+        let lemmas: Vec<String> = a
+            .reportable_lemmas("容疑者は黙秘を続けています")
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect();
         assert!(lemmas.contains(&"続ける".to_string()), "got: {lemmas:?}");
         assert!(!lemmas.contains(&"いる".to_string()), "got: {lemmas:?}");
         // 容疑 and 黙秘 are content nouns and must survive; 者 is a suffix.
@@ -1202,7 +1298,11 @@ mod fr_tests {
     use super::*;
 
     fn lemmas(text: &str) -> Vec<String> {
-        FrAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+        FrAnalyzer
+            .reportable_lemmas(text)
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect()
     }
 
     #[test]
@@ -1215,10 +1315,13 @@ mod fr_tests {
 
     #[test]
     fn conjugations_fold_onto_one_lemma() {
-        // The whole point of a dictionary-backed analyzer over the stopword-only
-        // `en` shape: five surfaces the learner meets as one word become one
-        // row in the word list, not five.
-        for form in ["parle", "parles", "parlons", "parlez", "parlé", "parlait", "parlerai"] {
+        // The whole point of a dictionary-backed analyzer over the
+        // stopword-only `en` shape: five surfaces the learner meets as one word
+        // become one row in the word list, not five.
+        for form in [
+            "parle", "parles", "parlons", "parlez", "parlé", "parlait",
+            "parlerai",
+        ] {
             assert_eq!(lemmas(form), vec!["parler"], "{form}");
         }
         for form in ["mange", "mangeons", "mangé", "manger"] {
@@ -1228,9 +1331,12 @@ mod fr_tests {
 
     #[test]
     fn plurals_fold_onto_the_singular() {
-        for (plural, singular) in
-            [("maisons", "maison"), ("femmes", "femme"), ("livres", "livre"), ("enfants", "enfant")]
-        {
+        for (plural, singular) in [
+            ("maisons", "maison"),
+            ("femmes", "femme"),
+            ("livres", "livre"),
+            ("enfants", "enfant"),
+        ] {
             assert_eq!(lemmas(plural), vec![singular], "{plural}");
         }
     }
@@ -1245,7 +1351,10 @@ mod fr_tests {
         assert_eq!(lemmas("qu'il parle"), vec!["parler"]);
         assert_eq!(lemmas("l'homme"), vec!["homme"]);
         assert_eq!(lemmas("j'ai vu l'eau"), vec!["voir", "eau"]);
-        assert!(lemmas("qu").is_empty(), "`qu` is an elision fragment, not a word");
+        assert!(
+            lemmas("qu").is_empty(),
+            "`qu` is an elision fragment, not a word"
+        );
     }
 
     #[test]
@@ -1274,12 +1383,22 @@ mod fr_tests {
         // unglossable AND absent from the word list: these are lexical items on
         // any A1 list, and the gloss threshold — not a hardcoded stoplist —
         // decides when the learner has finished with them.
-        for word in ["très", "bien", "aussi", "beaucoup", "déjà", "encore", "toujours"] {
-            assert!(!lemmas(word).is_empty(), "{word} must be trackable and glossable");
+        for word in [
+            "très", "bien", "aussi", "beaucoup", "déjà", "encore", "toujours",
+        ] {
+            assert!(
+                !lemmas(word).is_empty(),
+                "{word} must be trackable and glossable"
+            );
         }
         // …while the structural glue around them stays filtered.
-        for word in ["le", "la", "les", "de", "des", "que", "et", "à", "en", "pour"] {
-            assert!(lemmas(word).is_empty(), "{word} is structural and must stay filtered");
+        for word in [
+            "le", "la", "les", "de", "des", "que", "et", "à", "en", "pour",
+        ] {
+            assert!(
+                lemmas(word).is_empty(),
+                "{word} is structural and must stay filtered"
+            );
         }
     }
 
@@ -1299,7 +1418,11 @@ mod de_tests {
     use super::*;
 
     fn lemmas(text: &str) -> Vec<String> {
-        DeAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+        DeAnalyzer
+            .reportable_lemmas(text)
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect()
     }
 
     #[test]
@@ -1318,7 +1441,11 @@ mod de_tests {
         // miss the dictionary and fall through to its own surface — the
         // analyzer would silently degrade to the stopword-only `en` shape and
         // no test that only checked verbs would notice.
-        assert_eq!(lemmas("Bücher"), vec!["buch"], "a capitalized plural must resolve");
+        assert_eq!(
+            lemmas("Bücher"),
+            vec!["buch"],
+            "a capitalized plural must resolve"
+        );
         assert_eq!(lemmas("Kinder"), vec!["kind"]);
         assert_eq!(lemmas("Männer"), vec!["mann"]);
     }
@@ -1337,7 +1464,11 @@ mod de_tests {
         // Spanish nouns barely inflect, so its suite could not have caught
         // this; German nouns decline, so every declining noun was at risk.
         for form in ["Haus", "Häuser", "Hause", "Hauses"] {
-            assert_eq!(lemmas(form), vec!["haus"], "{form} must land on the noun");
+            assert_eq!(
+                lemmas(form),
+                vec!["haus"],
+                "{form} must land on the noun"
+            );
         }
         // The property that was actually broken — asserting the singular alone
         // would pass with the split still there.
@@ -1390,7 +1521,10 @@ mod de_tests {
         // morphology, not a bigger list.
         assert_eq!(lemmas("Haustürschlüssel"), vec!["haustürschlüssel"]);
         // …and it must not be mangled into something that is not a word.
-        assert_eq!(DeAnalyzer.analyze("Haustürschlüssel")[0].lemma, "haustürschlüssel");
+        assert_eq!(
+            DeAnalyzer.analyze("Haustürschlüssel")[0].lemma,
+            "haustürschlüssel"
+        );
     }
 
     #[test]
@@ -1401,11 +1535,15 @@ mod de_tests {
         // cannot be resolved without the sentence. The correctness claim is the
         // narrower one — the learner is never shown a word that was not a
         // plausible reading of what they heard.
-        for (form, readings) in
-            [("arbeiten", ["arbeit", "arbeiten"]), ("sein", ["sein", "sein"])]
-        {
+        for (form, readings) in [
+            ("arbeiten", ["arbeit", "arbeiten"]),
+            ("sein", ["sein", "sein"]),
+        ] {
             let got = DeAnalyzer.analyze(form)[0].lemma.clone();
-            assert!(readings.contains(&got.as_str()), "{form} → {got}, not one of {readings:?}");
+            assert!(
+                readings.contains(&got.as_str()),
+                "{form} → {got}, not one of {readings:?}"
+            );
         }
     }
 
@@ -1417,7 +1555,11 @@ mod de_tests {
         for word in ["haus", "arbeiten", "sie", "recht", "weg", "arm"] {
             let first = DeAnalyzer.analyze(word)[0].lemma.clone();
             for _ in 0..3 {
-                assert_eq!(DeAnalyzer.analyze(word)[0].lemma, first, "{word} resolved unstably");
+                assert_eq!(
+                    DeAnalyzer.analyze(word)[0].lemma,
+                    first,
+                    "{word} resolved unstably"
+                );
             }
             assert!(!first.is_empty(), "{word} lost its lemma");
         }

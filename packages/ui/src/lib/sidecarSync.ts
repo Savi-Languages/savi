@@ -6,10 +6,15 @@
 
 import type { SidecarLine } from "./types";
 
-/** How long (ms) a finished line keeps being reported as active inside a gap. */
+/**
+ * How long (ms) a finished line keeps being reported as active inside a gap.
+ */
 export const DEFAULT_LINGER_MS = 1500;
 
-/** Grace window (ms): "previous" pressed right after a line started goes one line further back. */
+/**
+ * Grace window (ms): "previous" pressed right after a line started goes one
+ * line further back.
+ */
 export const DEFAULT_PREV_GRACE_MS = 800;
 
 /**
@@ -17,7 +22,10 @@ export const DEFAULT_PREV_GRACE_MS = 800;
  * Returns -1 when tMs is before every line. Assumes lines sorted by startMs
  * (the daemon emits them in condensed-timeline order).
  */
-export function lastLineStartingAtOrBefore(lines: SidecarLine[], tMs: number): number {
+export function lastLineStartingAtOrBefore(
+  lines: SidecarLine[],
+  tMs: number,
+): number {
   let lo = 0;
   let hi = lines.length - 1;
   let ans = -1;
@@ -54,7 +62,10 @@ export function findActiveLineIndex(
 }
 
 /** startMs of the first line strictly after tMs, or null when there is none. */
-export function nextLineStart(lines: SidecarLine[], tMs: number): number | null {
+export function nextLineStart(
+  lines: SidecarLine[],
+  tMs: number,
+): number | null {
   let lo = 0;
   let hi = lines.length - 1;
   let ans = -1;
@@ -95,6 +106,7 @@ export function prevLineStart(
     }
   }
   if (ans === -1) return null;
-  if (tMs - lines[ans].startMs <= graceMs && ans > 0) return lines[ans - 1].startMs;
+  if (tMs - lines[ans].startMs <= graceMs && ans > 0)
+    return lines[ans - 1].startMs;
   return lines[ans].startMs;
 }

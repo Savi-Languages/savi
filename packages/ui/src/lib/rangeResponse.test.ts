@@ -152,32 +152,39 @@ describe("buildRangeResponse — unsatisfiable ranges → 416", () => {
   it("any positional range on an empty body is unsatisfiable", () => {
     const empty = makeBody(0);
     expect(buildRangeResponse(empty, "bytes=0-", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=0-10", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=-5", "audio/mp4").status).toBe(416);
-    expect(buildRangeResponse(empty, "bytes=0-", "audio/mp4").headers["content-range"]).toBe(
-      "bytes */0",
+    expect(buildRangeResponse(empty, "bytes=0-10", "audio/mp4").status).toBe(
+      416,
     );
+    expect(buildRangeResponse(empty, "bytes=-5", "audio/mp4").status).toBe(416);
+    expect(
+      buildRangeResponse(empty, "bytes=0-", "audio/mp4").headers[
+        "content-range"
+      ],
+    ).toBe("bytes */0");
   });
 });
 
-describe("buildRangeResponse — malformed/unsupported headers → 200 full", () => {
-  it.each([
-    "bites=0-99", // wrong unit
-    "bytes=", // nothing after the unit
-    "bytes=-", // no positions at all
-    "bytes=a-b", // non-numeric
-    "bytes=5", // missing dash
-    "bytes=0-1,5-9", // multipart ranges unsupported → ignored
-    "bytes=5-2", // end before start → invalid spec, header ignored
-    "bytes = 0-99", // illegal internal whitespace
-    "0-99", // missing unit entirely
-  ])("%s falls back to a 200 full response", (header) => {
-    const r = buildRangeResponse(body, header, "audio/mp4");
-    expect(r.status).toBe(200);
-    expect(r.headers["content-length"]).toBe("1000");
-    expect(bytesOf(r.body)).toHaveLength(1000);
-  });
-});
+describe(
+  "buildRangeResponse — " + "malformed/unsupported headers → 200 full",
+  () => {
+    it.each([
+      "bites=0-99", // wrong unit
+      "bytes=", // nothing after the unit
+      "bytes=-", // no positions at all
+      "bytes=a-b", // non-numeric
+      "bytes=5", // missing dash
+      "bytes=0-1,5-9", // multipart ranges unsupported → ignored
+      "bytes=5-2", // end before start → invalid spec, header ignored
+      "bytes = 0-99", // illegal internal whitespace
+      "0-99", // missing unit entirely
+    ])("%s falls back to a 200 full response", (header) => {
+      const r = buildRangeResponse(body, header, "audio/mp4");
+      expect(r.status).toBe(200);
+      expect(r.headers["content-length"]).toBe("1000");
+      expect(bytesOf(r.body)).toHaveLength(1000);
+    });
+  },
+);
 
 describe("parseRangeHeader", () => {
   it("returns null for an absent header", () => {
@@ -186,8 +193,14 @@ describe("parseRangeHeader", () => {
 
   it("parses the three RFC forms to inclusive offsets", () => {
     expect(parseRangeHeader("bytes=0-99", SIZE)).toEqual({ start: 0, end: 99 });
-    expect(parseRangeHeader("bytes=100-", SIZE)).toEqual({ start: 100, end: 999 });
-    expect(parseRangeHeader("bytes=-500", SIZE)).toEqual({ start: 500, end: 999 });
+    expect(parseRangeHeader("bytes=100-", SIZE)).toEqual({
+      start: 100,
+      end: 999,
+    });
+    expect(parseRangeHeader("bytes=-500", SIZE)).toEqual({
+      start: 500,
+      end: 999,
+    });
   });
 
   it("flags out-of-bounds starts as unsatisfiable", () => {

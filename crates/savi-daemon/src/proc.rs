@@ -39,7 +39,10 @@ pub const TOOLS_DIR_ENV: &str = "SAVI_TOOLS_DIR";
 /// PATH silently changing the output is worse than not finding one at all.
 /// Falling back to the bare name keeps `brew install ffmpeg` working for a
 /// developer running the daemon outside the bundle.
-pub(crate) fn resolve(program: &str, tools_dir: Option<&std::path::Path>) -> std::ffi::OsString {
+pub(crate) fn resolve(
+    program: &str,
+    tools_dir: Option<&std::path::Path>,
+) -> std::ffi::OsString {
     let Some(dir) = tools_dir else {
         return program.into();
     };
@@ -58,7 +61,8 @@ pub(crate) fn resolve(program: &str, tools_dir: Option<&std::path::Path>) -> std
 
 /// A `Command` for an external tool, configured not to pop a console window.
 pub(crate) fn tool(program: &str) -> std::process::Command {
-    let tools_dir = std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
+    let tools_dir =
+        std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
     let resolved = resolve(program, tools_dir.as_deref());
     // `mut` is load-bearing on Windows only; everywhere else this returns the
     // command untouched, which is the entire point of the abstraction.
@@ -114,11 +118,18 @@ mod tests {
     #[test]
     fn a_bundled_tool_wins_over_path() {
         let dir = tempfile::tempdir().unwrap();
-        let name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+        let name = if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        };
         let bundled = dir.path().join(name);
         std::fs::write(&bundled, b"#!/bin/sh\n").unwrap();
 
-        assert_eq!(resolve("ffprobe", Some(dir.path())), bundled.into_os_string());
+        assert_eq!(
+            resolve("ffprobe", Some(dir.path())),
+            bundled.into_os_string()
+        );
     }
 
     /// A tools dir that does not hold this particular tool falls back rather
@@ -127,15 +138,25 @@ mod tests {
     #[test]
     fn a_missing_tool_falls_back_to_path() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve("yt-dlp", Some(dir.path())), std::ffi::OsString::from("yt-dlp"));
+        assert_eq!(
+            resolve("yt-dlp", Some(dir.path())),
+            std::ffi::OsString::from("yt-dlp")
+        );
     }
 
     /// A directory named where the binary should be is not a binary.
     #[test]
     fn a_directory_is_not_mistaken_for_the_tool() {
         let dir = tempfile::tempdir().unwrap();
-        let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let name = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
         std::fs::create_dir(dir.path().join(name)).unwrap();
-        assert_eq!(resolve("ffmpeg", Some(dir.path())), std::ffi::OsString::from("ffmpeg"));
+        assert_eq!(
+            resolve("ffmpeg", Some(dir.path())),
+            std::ffi::OsString::from("ffmpeg")
+        );
     }
 }

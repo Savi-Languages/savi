@@ -28,7 +28,9 @@ export interface BuiltRangeResponse {
 
 type ParsedRange = { start: number; end: number } | "unsatisfiable" | null;
 
-/** A single byte-range spec; the unit token is case-insensitive per RFC 9110. */
+/**
+ * A single byte-range spec; the unit token is case-insensitive per RFC 9110.
+ */
 const RANGE_RE = /^bytes=(\d*)-(\d*)$/i;
 
 /**
@@ -36,7 +38,10 @@ const RANGE_RE = /^bytes=(\d*)-(\d*)$/i;
  * Returns inclusive offsets, "unsatisfiable", or null when the header is
  * absent/malformed and should be ignored (→ 200 full).
  */
-export function parseRangeHeader(rangeHeader: string | null, size: number): ParsedRange {
+export function parseRangeHeader(
+  rangeHeader: string | null,
+  size: number,
+): ParsedRange {
   if (rangeHeader === null) return null;
   const m = RANGE_RE.exec(rangeHeader.trim());
   if (!m) return null;

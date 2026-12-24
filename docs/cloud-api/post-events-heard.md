@@ -58,6 +58,22 @@ co-occurred are recorded as the shallow exposure they were, while the word the
 learner was actually attending to is recorded as heard. Playing just the word
 posts it as a one-word `text` with `review_audio`.
 
+## Crediting a line in parts: `onlySurfaces` (SV-10)
+
+| Field | Meaning |
+| --- | --- |
+| `onlySurfaces` | Optional string array. Record ONLY the tokens whose surface matches one of these (case-insensitive). Absent = every reportable token, as always. An empty array records nothing. |
+
+Scene practice credits the learner's own sentence in two parts: words they
+recalled (`chat:spoken:<scene>`) and words they copied off the screen
+(`chat:echo:<scene>`). Each part used to be posted as its own `text`, the
+fragments joined with spaces, so the analyzer read a sentence nobody said. In a
+language without spaces that changes the analysis: `昨日、学校へ行った。` reads
+`行っ` as 行く, while the rejoined `昨日 、 学校 へ 行っ た 。` reads it as 行う. Now
+the client posts the WHOLE sentence once per part and names the part's words
+here. The surfaces come from the gloss pass, which runs the same analyzer over
+the same sentence, so they match the tokens found here.
+
 **Every play is one encounter, deliberately not deduplicated.** Hearing a word
 twice is hearing it twice; massed repetition is discounted where it can be
 weighed (retrievability is ~1 immediately after a play, so the stability gain

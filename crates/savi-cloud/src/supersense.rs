@@ -59,7 +59,9 @@ impl Supersenses {
     fn parse(tsv: &'static str) -> Self {
         let mut by_lemma = HashMap::new();
         for line in tsv.lines() {
-            let Some((lemma, sense)) = line.split_once('\t') else { continue };
+            let Some((lemma, sense)) = line.split_once('\t') else {
+                continue;
+            };
             if lemma.is_empty() || sense.is_empty() {
                 continue;
             }
@@ -108,10 +110,15 @@ pub fn pretty(domain: &str) -> String {
         "noun.act" => return "Actions".to_string(),
         _ => {}
     }
-    let bare = domain.split_once('.').map(|(_, rest)| rest).unwrap_or(domain);
+    let bare = domain
+        .split_once('.')
+        .map(|(_, rest)| rest)
+        .unwrap_or(domain);
     let mut chars = bare.chars();
     match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        Some(first) => {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        }
         None => String::new(),
     }
 }
@@ -128,7 +135,10 @@ mod tests {
         // A domain is assigned for these; which one depends on the majority
         // sense, so assert the shape rather than a specific file.
         for lemma in ["correr", "casa", "hablar"] {
-            assert!(s.domain_of(lemma).is_some(), "{lemma} should have a domain");
+            assert!(
+                s.domain_of(lemma).is_some(),
+                "{lemma} should have a domain"
+            );
         }
     }
 
@@ -138,7 +148,9 @@ mod tests {
         // categories the UI has no label for.
         let s = supersenses_for("es").unwrap();
         for sense in s.by_lemma.values() {
-            let (pos, _) = sense.split_once('.').expect("supersense must be <pos>.<name>");
+            let (pos, _) = sense
+                .split_once('.')
+                .expect("supersense must be <pos>.<name>");
             assert!(
                 matches!(pos, "noun" | "verb" | "adj" | "adv"),
                 "unexpected supersense {sense}"
@@ -190,7 +202,10 @@ mod tests {
             // and perfectly clear. It's that none of WordNet's internal
             // catch-all names leaks through as a user-facing label.
             for meaningless in ["All", "Pert", "Ppl", "Tops"] {
-                assert_ne!(label, meaningless, "{sense} renders as a bare WordNet filename");
+                assert_ne!(
+                    label, meaningless,
+                    "{sense} renders as a bare WordNet filename"
+                );
             }
         }
     }
@@ -201,14 +216,17 @@ mod tests {
         use savi_core::analyzer::AnalyzerRegistry;
         let analyzer = AnalyzerRegistry::new().get(lang).expect("analyzer");
         let s = supersenses_for(lang).unwrap();
-        let bands = crate::frequency::bands_for(lang, analyzer.as_ref()).unwrap();
+        let bands =
+            crate::frequency::bands_for(lang, analyzer.as_ref()).unwrap();
 
         // The commonest ~3000 content words: what a learner will actually have
         // met, and therefore what the chart is really drawn from.
         let mut checked = 0usize;
         let mut covered = 0usize;
         for line in list.lines().take(3000) {
-            let Some(token) = analyzer.reportable_lemmas(line.trim()).into_iter().next() else {
+            let Some(token) =
+                analyzer.reportable_lemmas(line.trim()).into_iter().next()
+            else {
                 continue;
             };
             if bands.band_of(&token.lemma).is_none() {
@@ -244,11 +262,15 @@ mod tests {
             ("fr", crate::frequency::FR_FREQUENCY_FOR_TEST, 85),
         ] {
             let (covered, checked) = coverage(lang, list);
-            assert!(checked > 500, "{lang}: expected a meaningful sample, got {checked}");
+            assert!(
+                checked > 500,
+                "{lang}: expected a meaningful sample, got {checked}"
+            );
             let pct = (covered * 100) / checked;
             assert!(
                 pct >= floor,
-                "{lang}: supersense coverage of common vocabulary is only {pct}% \
+                "{lang}: supersense coverage of common vocabulary is only \
+                 {pct}% \
                  ({covered}/{checked}) — a domain chart drawn from this would \
                  misrepresent what the user knows"
             );

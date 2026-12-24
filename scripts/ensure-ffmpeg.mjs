@@ -21,6 +21,7 @@
 // silent multi-minute pause that reads like a hang.
 
 import { ensureSidecars, hostTarget } from "./fetch-ffmpeg.mjs";
+import { isMain } from "./is-main.mjs";
 
 /**
  * @returns {Promise<{ok: true} | {ok: false, message: string}>}
@@ -39,7 +40,10 @@ export async function ensureBundledFfmpeg({
   if (!target) {
     // Not fatal: an unrecognised host has no configured sidecar either, and
     // the daemon resolves ffmpeg from PATH.
-    log("ensure-ffmpeg: could not determine the host target — ffmpeg will resolve from PATH");
+    log(
+      "ensure-ffmpeg: could not determine the host target — ffmpeg will " +
+        "resolve from PATH",
+    );
     return { ok: true };
   }
 
@@ -51,8 +55,10 @@ export async function ensureBundledFfmpeg({
       ok: false,
       message:
         `ensure-ffmpeg: could not fetch ffmpeg for ${target}: ${e.message}\n` +
-        "  Run `pnpm fetch:ffmpeg` once you have network, or drop the binaries into\n" +
-        "  apps/desktop/src-tauri/binaries/ yourself (see scripts/fetch-ffmpeg.mjs).",
+        "  Run `pnpm fetch:ffmpeg` once you have network, or drop the " +
+        "binaries into\n" +
+        "  apps/desktop/src-tauri/binaries/ yourself (see " +
+        "scripts/fetch-ffmpeg.mjs).",
     };
   }
 
@@ -64,7 +70,7 @@ export async function ensureBundledFfmpeg({
   return { ok: true };
 }
 
-if (import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (isMain(import.meta.url)) {
   const result = await ensureBundledFfmpeg();
   if (!result.ok) {
     console.error(result.message);

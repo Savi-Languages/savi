@@ -24,12 +24,20 @@ async fn main() -> anyhow::Result<()> {
 
     let lang = "es";
     let url = std::env::var("DATABASE_URL")?;
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await?;
     let seq = extract::latest_seq(&pool).await?;
     let snap = extract::load(&pool, lang, None, seq).await?;
     let registry = AnalyzerRegistry::new();
     let analyzer = registry.get(lang);
-    let ds = Dataset::prepare(lang, snap.encounters, snap.reviews, analyzer.as_deref());
+    let ds = Dataset::prepare(
+        lang,
+        snap.encounters,
+        snap.reviews,
+        analyzer.as_deref(),
+    );
 
     let firsts: HashSet<String> = ds
         .examples()
@@ -39,11 +47,16 @@ async fn main() -> anyhow::Result<()> {
         .collect();
 
     println!("{} first ratings\n", firsts.len());
-    println!("{:>9} {:>10} {:>10} {:>10} {:>10}", "seed", "logloss", "meanPred", "observed", "all600");
+    println!(
+        "{:>9} {:>10} {:>10} {:>10} {:>10}",
+        "seed", "logloss", "meanPred", "observed", "all600"
+    );
 
     let mut best = (f64::INFINITY, 0.0f64);
-    for seed in [0.001, 0.003, 0.005, 0.0075, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15,
-                 0.2, 0.3, 0.4872, 0.75, 1.0] {
+    for seed in [
+        0.001, 0.003, 0.005, 0.0075, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15,
+        0.2, 0.3, 0.4872, 0.75, 1.0,
+    ] {
         let mut w = DepthWeights::ANCHORED;
         w.passive_seed_stability = seed;
         let obs = ds.observe(w);

@@ -32,26 +32,35 @@ export async function provisionDaemonTrust(session: Session): Promise<void> {
     return; // embedded daemon not up — nothing to provision
   }
   try {
-    const jwksRes = await tauriFetch(`${supabaseUrl}/auth/v1/.well-known/jwks.json`);
+    const jwksRes = await tauriFetch(
+      `${supabaseUrl}/auth/v1/.well-known/jwks.json`,
+    );
     if (!jwksRes.ok) throw new Error(`JWKS fetch: HTTP ${jwksRes.status}`);
     const jwks = await jwksRes.json();
 
-    const trustRes = await tauriFetch(`${info.url.replace(/\/+$/, "")}/v2/auth/trust`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${info.token}`,
-        "content-type": "application/json",
+    const trustRes = await tauriFetch(
+      `${info.url.replace(/\/+$/, "")}/v2/auth/trust`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${info.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ jwks, ownerSub: session.user.id }),
       },
-      body: JSON.stringify({ jwks, ownerSub: session.user.id }),
-    });
-    if (!trustRes.ok) throw new Error(`trust provisioning: HTTP ${trustRes.status}`);
+    );
+    if (!trustRes.ok)
+      throw new Error(`trust provisioning: HTTP ${trustRes.status}`);
 
     // Only now is the JWT a working credential — switch the bearer over. The
     // LAN token stays on mediaToken for <audio> ?token= URLs (the daemon
     // rejects JWTs in a query string, where they'd leak into logs).
     daemonApi.setToken(session.access_token);
   } catch (e) {
-    console.warn("[savi] daemon trust provisioning failed; keeping LAN token", e);
+    console.warn(
+      "[savi] daemon trust provisioning failed; keeping LAN token",
+      e,
+    );
     daemonApi.setToken(info.token);
   }
 }

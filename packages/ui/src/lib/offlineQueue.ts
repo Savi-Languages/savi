@@ -84,7 +84,9 @@ function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
   );
 }
 
-/** In-memory fallback with IndexedDB put-by-key semantics (same id overwrites). */
+/**
+ * In-memory fallback with IndexedDB put-by-key semantics (same id overwrites).
+ */
 export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
 
@@ -191,7 +193,8 @@ function randomId(): string {
     return crypto.randomUUID();
   }
   // crypto.randomUUID needs a secure context; LAN-http dev does not have one.
-  return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `q-${Date.now().toString(36)}-${rand}`;
 }
 
 export interface DrainResult {
@@ -267,8 +270,12 @@ export class OfflineQueue {
       let posted = 0;
       for (const event of events) {
         if (event.kind === "netflixImport") {
-          try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
-          catch { continue; } // Keep another account's batch without blocking this one.
+          try {
+            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+              continue;
+          } catch {
+            continue;
+          } // Keep another account's batch without blocking this one.
         }
         if (event.kind === "targetFeedback") {
           try {
@@ -297,6 +304,18 @@ export class OfflineQueue {
 // daemon records them into its outbox); heardText is the Drive-sourced
 // equivalent tokenized in the CLOUD; markKnown is a words action (the cloud);
 // session is engaged time, cloud-bound because web has no daemon at all.
+/** Integer milliseconds, as the server's i64 columns demand. The 0.76.4 clock
+ *  could stamp fractional times; those rows are already sitting in queues, and
+ *  a 422 on the head of the queue blocks everything behind it. */
+function wholeMs(s: EngagementSessionPayload): EngagementSessionPayload {
+  return {
+    ...s,
+    engagedMs: Math.round(s.engagedMs),
+    startedAtMs: Math.round(s.startedAtMs),
+    endedAtMs: Math.round(s.endedAtMs),
+  };
+}
+
 async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
@@ -304,7 +323,8 @@ async function postEvent(
 ): Promise<void> {
   switch (event.kind) {
     case "netflixImport":
-      if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
+      if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+        throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
     case "targetFeedback":
@@ -325,7 +345,7 @@ async function postEvent(
       await cloudApi.markKnown(event.payload);
       return;
     case "session":
-      await cloudApi.postEvents({ sessions: [event.payload] });
+      await cloudApi.postEvents({ sessions: [wholeMs(event.payload)] });
       return;
     case "review":
       await cloudApi.postReviewRate(event.payload);

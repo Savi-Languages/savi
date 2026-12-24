@@ -2,8 +2,8 @@
 // The GLOBAL semver, fanned out from the root package.json to every component
 // (except the asbplayer fork, which versions independently):
 //
-//   node scripts/set-version.mjs 0.2.0   # set everywhere
-//   node scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
+//   node scripts/set-version.mjs 0.2.0 # set everywhere node
+//   scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
 //
 // Touched files: root + workspace package.json "version", the Cargo workspace
 // version ([workspace.package] — every crate inherits via version.workspace),
@@ -58,7 +58,8 @@ const cargoVersion = (s) => {
 const workspaceCrates = () => {
   const cargo = readFileSync(join(root, CARGO_TOML), "utf8");
   const membersLine = cargo.match(/members = \[([^\]]*)\]/s);
-  if (!membersLine) throw new Error("Cargo.toml: [workspace] members not found");
+  if (!membersLine)
+    throw new Error("Cargo.toml: [workspace] members not found");
   const dirs = [...membersLine[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 
   return dirs.flatMap((dir) => {
@@ -72,13 +73,15 @@ const workspaceCrates = () => {
 
 /** The `[[package]]` header for one of our crates, up to its version value.
  *
- *  `\r?\n`, not `\n`: a Windows checkout has Cargo.lock in CRLF, and a `\n`-only
- *  pattern matches NOTHING there. It fails silently in both directions — the
- *  rewrite quietly changes no lines, and the check reports "absent" rather than
- *  a mismatch — so `version:set` appeared to succeed while leaving the lock at
- *  the old version, which is precisely the stale-lock state that dirties the
- *  worktree on every subsequent cargo run. */
-const packageHead = (name) => `\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = `;
+ *  `\r?\n`, not `\n`: a Windows checkout has Cargo.lock in CRLF, and a
+ *  `\n`-only pattern matches NOTHING there. It fails silently in both
+ *  directions — the rewrite quietly changes no lines, and the check reports
+ *  "absent" rather than a mismatch — so `version:set` appeared to succeed while
+ *  leaving the lock at the old version, which is precisely the stale-lock state
+ *  that dirties the worktree on every subsequent cargo run.
+ */
+const packageHead = (name) =>
+  `\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = `;
 
 /** Rewrite the version of each of OUR packages in Cargo.lock, and nothing else.
  *  Matching is anchored to a `[[package]]` block's own name, so a third-party
@@ -86,7 +89,10 @@ const packageHead = (name) => `\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\n
 const lockVersions = (lock, crates) =>
   crates.reduce(
     (acc, name) =>
-      acc.replace(new RegExp(`(${packageHead(name)})"[^"]+"`), (_, head) => `${head}"${arg}"`),
+      acc.replace(
+        new RegExp(`(${packageHead(name)})"[^"]+"`),
+        (_, head) => `${head}"${arg}"`,
+      ),
     lock,
   );
 
@@ -102,10 +108,19 @@ if (arg === "--check") {
   const seen = [];
   for (const p of PACKAGE_JSONS) seen.push([p, readJson(p).version]);
   seen.push([TAURI_CONF, readJson(TAURI_CONF).version]);
-  seen.push([CARGO_TOML, cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8"))]);
-  seen.push(...lockVersionsSeen(readFileSync(join(root, CARGO_LOCK), "utf8"), workspaceCrates()));
+  seen.push([
+    CARGO_TOML,
+    cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8")),
+  ]);
+  seen.push(
+    ...lockVersionsSeen(
+      readFileSync(join(root, CARGO_LOCK), "utf8"),
+      workspaceCrates(),
+    ),
+  );
   const bad = seen.filter(([, v]) => v !== want);
-  for (const [p, v] of bad) console.error(`version mismatch: ${p} has ${v}, want ${want}`);
+  for (const [p, v] of bad)
+    console.error(`version mismatch: ${p} has ${v}, want ${want}`);
   if (bad.length > 0) process.exit(1);
   console.log(`all components at ${want}`);
   process.exit(0);
@@ -123,7 +138,10 @@ for (const p of PACKAGE_JSONS.concat(TAURI_CONF)) {
   const next = s.replace(/^(\s*"version":\s*)"[^"]*"/m, `$1"${arg}"`);
   if (next === s && !s.includes('"version"')) {
     // package.json without a version field: insert after "name".
-    writeFileSync(path, s.replace(/^(\s*"name":\s*"[^"]*",\n)/m, `$1  "version": "${arg}",\n`));
+    writeFileSync(
+      path,
+      s.replace(/^(\s*"name":\s*"[^"]*",\n)/m, `$1  "version": "${arg}",\n`),
+    );
   } else {
     writeFileSync(path, next);
   }

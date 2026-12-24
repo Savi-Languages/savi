@@ -2,19 +2,19 @@
 // words, episodes, and whatever comes next — instead of per-view pickers.
 //
 // This is the learner's TARGET language, and it ROAMS with the account: it is
-// mirrored to the cloud settings table under the key "targetLanguage" — the SAME
-// key the browser extension reads to auto-load subtitles (SV-8) — so the choice
-// is one system-wide mode shared across desktop, web, and the extension.
-// localStorage ("savi.lang", the key WordsView's old local picker used) stays the
-// fast, offline cache; the cloud is the source of truth, loaded on sign-in
+// mirrored to the cloud settings table under the key "targetLanguage" — the
+// SAME key the browser extension reads to auto-load subtitles (SV-8) — so the
+// choice is one system-wide mode shared across desktop, web, and the extension.
+// localStorage ("savi.lang", the key WordsView's old local picker used) stays
+// the fast, offline cache; the cloud is the source of truth, loaded on sign-in
 // (<AuthGate>) and written through (LWW) on change.
 
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api";
 
 const LANG_KEY = "savi.lang";
-// Cloud KV key — MUST match the browser extension's roaming key so the two share
-// one value (see asbplayer extension/src/savi/cloud-settings.ts).
+// Cloud KV key — MUST match the browser extension's roaming key so the two
+// share one value (see asbplayer extension/src/savi/cloud-settings.ts).
 const CLOUD_KEY = "targetLanguage";
 
 /** Selectable languages. The first five are ANALYZED end to end — savi-core
@@ -77,7 +77,8 @@ export function setAppLang(lang: string, api?: ApiClient): void {
   setLocal(lang);
   if (api) {
     void api.putSetting(CLOUD_KEY, lang, Date.now()).catch(() => {
-      // Offline / lost race — the local cache still has it; reconciled next load.
+      // Offline / lost race — the local cache still has it; reconciled next
+      // load.
     });
   }
 }

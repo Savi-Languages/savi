@@ -57,19 +57,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
     println!("savi dev daemon");
     println!("  library : {}", library_dir.display());
-    println!("  url     : http://localhost:{port}  (LAN: http://<this-mac>.local:{port})");
+    println!(
+        "  url     : http://localhost:{port}  (LAN: \
+         http://<this-mac>.local:{port})"
+    );
     println!("  token   : {token}");
-    println!("  cloud   : {cloud_url}  (AI proxy; set SAVI_CLOUD_URL to override)");
+    println!(
+        "  cloud   : {cloud_url}  (AI proxy; set SAVI_CLOUD_URL to override)"
+    );
     if let Some(dir) = &static_dir {
         println!("  player  : serving {}", dir.display());
     } else {
-        println!("  player  : not served (pass a static dir, e.g. packages/player/dist)");
+        println!(
+            "  player  : not served (pass a static dir, e.g. \
+             packages/player/dist)"
+        );
     }
-    println!("  anki    : POST /v2/anki/import (Anki + AnkiConnect must be running)");
+    println!(
+        "  anki    : POST /v2/anki/import (Anki + AnkiConnect must be running)"
+    );
 
     serve(state, addr, None, static_dir).await
 }
 
 fn dirs_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }

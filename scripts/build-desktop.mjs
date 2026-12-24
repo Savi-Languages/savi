@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Build the desktop bundle, refusing to build the WRONG one.
 //
-//   node scripts/build-desktop.mjs host|macos|windows [--with-app] [extra tauri args...]
+//   node scripts/build-desktop.mjs host|macos|windows [--with-app]
+//     [extra tauri args...]
 //
 // `tauri build` always targets the machine it runs on. So `pnpm build:windows`
 // on a Mac used to produce `Savi.app` and a `.dmg` — a command that names a
@@ -42,7 +43,8 @@ const PLATFORMS = {
 };
 
 export const USAGE =
-  "usage: build-desktop.mjs host|macos|windows [--with-app] [extra tauri args...]";
+  "usage: build-desktop.mjs host|macos|windows [--with-app] [extra tauri " +
+  "args...]";
 
 // Keep the .app beside the .dmg instead of letting tauri clean it up. Consumed
 // here and never forwarded — `tauri build` does not know this flag.
@@ -50,14 +52,17 @@ export const WITH_APP_FLAG = "--with-app";
 
 function wrongPlatformMessage(requested, wanted, platform) {
   const running =
-    Object.values(PLATFORMS).find((p) => p.node === platform)?.label ?? platform;
+    Object.values(PLATFORMS).find((p) => p.node === platform)?.label ??
+    platform;
   return (
-    `\n  pnpm build:${requested} builds ${wanted.label} (${wanted.bundles}), and you are on ${running}.\n` +
+    `\n  pnpm build:${requested} builds ${wanted.label} ` +
+    `(${wanted.bundles}), and you are on ${running}.\n` +
     `\n  tauri build always targets the machine it runs on, and it cannot\n` +
     `  cross-compile to ${wanted.label}: the bundlers and the whisper.cpp\n` +
     `  toolchain both have to be native. Two ways to get one:\n` +
     `\n    • run this same command on a ${wanted.label} machine` +
-    `\n    • merge a PR that bumps the version — CI builds macOS AND Windows\n` +
+    `\n    • merge a PR that bumps the version — CI builds macOS AND ` +
+    `Windows\n` +
     `      into a GitHub Release (.github/workflows/release-desktop.yml)\n` +
     `\n  To build for THIS machine instead: pnpm build:desktop\n` +
     `  Details: docs/windows.md\n`
@@ -109,29 +114,41 @@ export function resolveBuildArgs({ requested, forwarded = [], platform }) {
  * proves nothing — the files have to be consulted the way Vite would.
  */
 export function findApiUrl({ env = {}, readFile }) {
-  if (env.VITE_SAVI_API_URL?.trim()) return { found: true, from: "the environment" };
+  if (env.VITE_SAVI_API_URL?.trim())
+    return { found: true, from: "the environment" };
   // Highest precedence last, matching Vite: .env.local overrides .env.
-  const candidates = ["apps/.env", "apps/desktop/.env", "apps/desktop/.env.local"];
+  const candidates = [
+    "apps/.env",
+    "apps/desktop/.env",
+    "apps/desktop/.env.local",
+  ];
   for (const file of candidates) {
     const contents = readFile(file);
     if (!contents) continue;
     for (const line of contents.split(/\r?\n/)) {
       const m = /^\s*VITE_SAVI_API_URL\s*=\s*(.*)$/.exec(line);
-      if (m && m[1].trim().replace(/^["']|["']$/g, "")) return { found: true, from: file };
+      if (m && m[1].trim().replace(/^["']|["']$/g, ""))
+        return { found: true, from: file };
     }
   }
   return {
     found: false,
     message:
-      "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle cannot work without it.\n" +
-      "  The app would build and install, then sit on \"Loading…\" forever: with no cloud\n" +
-      "  base URL every request goes to the webview's own origin, so the consent load never\n" +
-      "  resolves and <AuthGate> never advances. A release build has no devtools to show it.\n" +
+      "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle " +
+      "cannot work without it.\n" +
+      '  The app would build and install, then sit on "Loading…" forever: ' +
+      "with no cloud\n" +
+      "  base URL every request goes to the webview's own origin, so the " +
+      "consent load never\n" +
+      "  resolves and <AuthGate> never advances. A release build has no " +
+      "devtools to show it.\n" +
       "\n" +
       "  Fix, per apps/desktop/.env.example:\n" +
-      "    echo VITE_SAVI_API_URL=https://savi.tianxiaocao.com > apps/desktop/.env.local\n" +
+      "    echo VITE_SAVI_API_URL=https://savi.tianxiaocao.com > " +
+      "apps/desktop/.env.local\n" +
       "\n" +
-      "  (`pnpm dev:*:desktop` is unaffected — with-env.mjs supplies it there.)",
+      "  (`pnpm dev:*:desktop` is unaffected — with-env.mjs supplies it " +
+      "there.)",
   };
 }
 
@@ -180,6 +197,9 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   }
   // Windows on Arm cannot build whisper.cpp with MSVC; fill the gaps in before
   // handing over, or the failure lands ten minutes deep in a CMake error.
-  const env = applyWinArmToolchain({ ...process.env }, { label: "build-desktop" });
+  const env = applyWinArmToolchain(
+    { ...process.env },
+    { label: "build-desktop" },
+  );
   spawnTool("pnpm", resolved.args, { env });
 }

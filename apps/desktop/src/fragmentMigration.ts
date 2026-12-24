@@ -1,5 +1,8 @@
-// One-off: bring already-synced Drive audio up to the fragmented-MP4 format
-// that 0.29.0 made standard for new captures.
+// One-off: bring already-synced Drive audio up to the current format —
+// fragmented MP4 (0.29.0) WITH an up-front `sidx` index (0.76.6). Without the
+// index a browser streaming the file cannot learn its length or seek ahead
+// (see crates/savi-daemon/src/fmp4_index.rs). The pass converts plain files
+// and old fragmented ones alike; files already current cost an 8 KB check.
 //
 // Local files were converted by scripts/fragment-library-audio.sh. Drive files
 // cannot be, because the credential for them lives in this webview and nowhere
@@ -25,7 +28,6 @@ import {
   drive as driveSingleton,
   getAudioSync,
   setDriveSyncStatus,
-  updateAudioSync,
 } from "@savi/ui";
 import type { DriveClient, DriveFile, SaviAppProperties } from "@savi/ui";
 
@@ -50,9 +52,36 @@ export function isFragmentedMp4(bytes: Uint8Array): boolean {
   return false;
 }
 
+/** The current format: fragmented AND carrying a `sidx` before the first
+ *  `moof`. Matches the daemon's `condense::is_indexed_fragmented_mp4`. */
+export function isIndexedFragmentedMp4(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let off = 0;
+  let sidx = false;
+  while (off + 8 <= bytes.byteLength) {
+    const size = view.getUint32(off);
+    const type = String.fromCharCode(
+      bytes[off + 4],
+      bytes[off + 5],
+      bytes[off + 6],
+      bytes[off + 7],
+    );
+    if (type === "sidx") sidx = true;
+    if (type === "moof") return sidx;
+    if (size < 8) return false;
+    off += size;
+  }
+  return false;
+}
+
+/** Enough to see the init and the (grouped, < 3 KB) index of a current file. */
+const HEAD_CHECK_BYTES = 8 * 1024;
+
 export interface FragmentMigrationDeps {
   getDaemon: () => Promise<{ url: string; token: string }>;
   drive: Pick<DriveClient, "getMedia" | "resumableUpdate">;
+  /** Has this pass already completed for the connected Drive? */
+  isDone: () => Promise<boolean>;
   /** The raw Drive listing. Raw, not assembled episodes: `resumableUpdate`
    *  requires the file's `appProperties`, and only the listing carries them
    *  verbatim. Reconstructing them from an episode record would silently drop
@@ -60,6 +89,13 @@ export interface FragmentMigrationDeps {
    *  properties are the entire link between a Drive file and its episode. */
   files: () => Promise<DriveFile[]>;
   fetchFn: typeof fetch;
+  /** For the one request that carries a whole episode TO the daemon. The
+   *  Tauri HTTP plugin (`fetchFn`) sends a request body to Rust as a JSON
+   *  array with one number per byte, so a 50 MB file became a ~200 MB string
+   *  and froze the webview. The webview's own fetch sends it as bytes; the
+   *  daemon allows the webview's origin on this route (CORS). Absent, or
+   *  failing before the request is sent, `fetchFn` is used. */
+  bulkFetchFn?: typeof fetch;
   /** Called once the whole pass succeeded, to stamp the connection. */
   markDone: (atMs: number) => Promise<void>;
   now: () => number;
@@ -67,29 +103,45 @@ export interface FragmentMigrationDeps {
 
 export interface FragmentMigrationResult {
   converted: number;
-  alreadyFragmented: number;
+  /** Already in the current (indexed) format: left untouched. */
+  alreadyCurrent: number;
   failed: number;
   /** True when the connection was stamped — only after a clean pass. */
   completed: boolean;
 }
 
-/** Remux one file's bytes through the local daemon. */
+/** Bring one file's bytes to the current format through the local daemon
+ *  (`POST /v2/audio/fragment`: index insertion, or a stream-copy remux). */
 async function fragmentViaDaemon(
   deps: FragmentMigrationDeps,
   bytes: Uint8Array,
 ): Promise<Uint8Array> {
   const { url, token } = await deps.getDaemon();
-  const res = await deps.fetchFn(`${url}/v2/audio/fragment`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "audio/mp4" },
-    body: bytes as unknown as BodyInit,
-  });
+  const send = (fetchFn: typeof fetch) =>
+    fetchFn(`${url}/v2/audio/fragment`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "audio/mp4",
+      },
+      body: bytes as unknown as BodyInit,
+    });
+  let res: Response;
+  try {
+    res = await send(deps.bulkFetchFn ?? deps.fetchFn);
+  } catch (e) {
+    // A TypeError is fetch's "never got a response": a CORS refusal or an
+    // unreachable scheme. Stateless and idempotent on the daemon, so
+    // resending it the slow way is safe.
+    if (!deps.bulkFetchFn || !(e instanceof TypeError)) throw e;
+    res = await send(deps.fetchFn);
+  }
   if (!res.ok) throw new Error(`daemon fragment ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
 /**
- * Convert every un-fragmented Drive audio file in place.
+ * Convert every Drive audio file not yet in the current format, in place.
  *
  * `resumableUpdate` replaces CONTENT and keeps the file id, so `appProperties`
  * (`saviCaptureId`, `saviType`, …) survive untouched — losing those would
@@ -106,26 +158,42 @@ export async function fragmentDriveAudio(
   // Audio and recap are the two streamed kinds; sidecars and subtitles are
   // JSON/text and have nothing to fragment.
   const audio = files.filter(
-    (f) => f.appProperties?.saviType === "audio" || f.appProperties?.saviType === "recap",
+    (f) =>
+      f.appProperties?.saviType === "audio" ||
+      f.appProperties?.saviType === "recap",
   );
   let converted = 0;
-  let alreadyFragmented = 0;
+  let alreadyCurrent = 0;
   let failed = 0;
 
   for (const file of audio) {
     try {
+      // The head alone says whether a file is current: don't download a whole
+      // episode to learn there is nothing to do.
+      const head = await deps.drive.getMedia(
+        file.id,
+        `bytes=0-${HEAD_CHECK_BYTES - 1}`,
+      );
+      if (
+        head.ok &&
+        isIndexedFragmentedMp4(new Uint8Array(await head.arrayBuffer()))
+      ) {
+        alreadyCurrent += 1;
+        continue;
+      }
       const res = await deps.drive.getMedia(file.id);
       if (!res.ok) throw new Error(`Drive get ${res.status}`);
       const original = new Uint8Array(await res.arrayBuffer());
-      if (isFragmentedMp4(original)) {
-        alreadyFragmented += 1;
+      if (isIndexedFragmentedMp4(original)) {
+        alreadyCurrent += 1;
         continue;
       }
       const fragmented = await fragmentViaDaemon(deps, original);
-      // Belt and braces: never write back something that is not actually
-      // fragmented, or a "successful" pass would achieve nothing and then
-      // stamp itself done, making the failure permanent.
-      if (!isFragmentedMp4(fragmented)) throw new Error("daemon returned unfragmented audio");
+      // Belt and braces: never write back something that is not actually in
+      // the current format, or a "successful" pass would achieve nothing and
+      // then stamp itself done, making the failure permanent.
+      if (!isIndexedFragmentedMp4(fragmented))
+        throw new Error("daemon returned audio without the index");
       await deps.drive.resumableUpdate(file.id, fragmented, "audio/mp4", {
         appProperties: (file.appProperties ?? {}) as SaviAppProperties,
       });
@@ -137,7 +205,7 @@ export async function fragmentDriveAudio(
 
   const completed = failed === 0;
   if (completed) await deps.markDone(deps.now());
-  return { converted, alreadyFragmented, failed, completed };
+  return { converted, alreadyCurrent, failed, completed };
 }
 
 /**
@@ -149,7 +217,9 @@ export async function fragmentDriveAudio(
  * app becoming usable — the only user-visible effect of it not having run yet
  * is that a clip costs more bytes than it needs to.
  */
-export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void {
+export function startFragmentMigration(
+  deps?: FragmentMigrationDeps,
+): () => void {
   let stopped = false;
   const timer = setTimeout(() => {
     if (stopped) return;
@@ -159,16 +229,16 @@ export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void
         // `null`/absent = never run. A different Drive means different files,
         // so a reconnect legitimately re-runs.
         if (!settings.enabled) return;
-        if (settings.fragmentMigratedAtMs) {
+        if (!api.token) return;
+        const d = deps ?? tauriMigrationDeps();
+        if (await d.isDone()) {
           // Already done on a previous launch — say so, rather than leaving
           // the user with no way to tell it ever happened.
           setDriveSyncStatus({ fragmentMigration: "done" });
           return;
         }
-        if (!api.token) return;
 
         setDriveSyncStatus({ fragmentMigration: "running" });
-        const d = deps ?? tauriMigrationDeps();
         const result = await fragmentDriveAudio(d);
         setDriveSyncStatus({
           // "done" only on a clean pass — the same rule the stamp follows, so
@@ -179,7 +249,8 @@ export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void
         });
         console.info(
           `savi: audio migration — ${result.converted} converted, ` +
-            `${result.alreadyFragmented} already fragmented, ${result.failed} failed`,
+            `${result.alreadyCurrent} already current, ` +
+            `${result.failed} failed`,
         );
       } catch {
         // Never block startup on this; the next launch retries.
@@ -196,17 +267,46 @@ export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void
 /** Let the app finish signing in and settle before doing bulk Drive I/O. */
 const STARTUP_DELAY_MS = 15_000;
 
+/**
+ * Where the pass records that it finished: its OWN settings row, not a field
+ * on `audioSync`. Clients up to 0.76.5 rewrite `audioSync` with only the
+ * fields they know, so a new field there would be silently erased by any
+ * older device and the whole Drive pass would run again. Scoped to the Drive
+ * vault folder, because a different Drive holds different files.
+ */
+const INDEX_MIGRATION_KEY = "audioIndexMigration";
+interface IndexMigrationStamp {
+  vaultFolderId: string | null;
+  completedAtMs: number;
+}
+const currentVault = (): string | null => getAudioSync().vaultFolderId;
+
 function tauriMigrationDeps(): FragmentMigrationDeps {
   return {
     getDaemon: async () => {
-      const info = await invoke<{ url: string; token: string }>("get_server_info");
+      const info = await invoke<{ url: string; token: string }>(
+        "get_server_info",
+      );
       return { url: info.url, token: info.token };
     },
     drive: driveSingleton,
     files: () => driveSingleton.listSaviFiles(),
     fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
+    bulkFetchFn: (input, init) => window.fetch(input, init),
+    isDone: async () => {
+      const row = (await api.getSettings()).settings[INDEX_MIGRATION_KEY];
+      const v = row?.value as Partial<IndexMigrationStamp> | undefined;
+      return (
+        typeof v?.completedAtMs === "number" &&
+        v.vaultFolderId === currentVault()
+      );
+    },
     markDone: async (atMs) => {
-      await updateAudioSync(api, { fragmentMigratedAtMs: atMs });
+      const stamp: IndexMigrationStamp = {
+        vaultFolderId: currentVault(),
+        completedAtMs: atMs,
+      };
+      await api.putSetting(INDEX_MIGRATION_KEY, stamp, atMs);
     },
     now: () => Date.now(),
   };
