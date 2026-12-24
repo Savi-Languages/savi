@@ -1,3 +1,4 @@
+import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
 import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import ReviewSentence from "./ReviewSentence";
 import ReviewTargetPicker from "./ReviewTargetPicker";
@@ -15,6 +16,7 @@ import {
 import { api } from "../lib/instances";
 import {
   reviewAudio,
+  canRateListening,
   watchReviewRequest,
   type WatchReviewItem,
 } from "../lib/watchReview";
@@ -65,6 +67,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">(
     "idle",
   );
+  const [playedId, setPlayedId] = useState<string | null>(null);
   const audioRevoke = useRef<(() => void) | undefined>(undefined);
   const pendingAction = useRef<{
     item: string;
@@ -208,7 +211,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
-  const untimed = item?.textTiming === "untimed";
+  const untimed = item && !hasReviewTiming(item);
+  const sourceLink = item && reviewSourceLink(item);
   function startEpisode(
     show: string,
     title: string,
@@ -257,6 +261,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setTranslation("");
     setAudioMessage("");
     setAudioState("idle");
+    setPlayedId(null);
     player.current?.pause();
     if (item && session !== null) {
       practicePanel.current?.scrollIntoView({ block: "start" });
@@ -325,7 +330,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       const active = () =>
         alive.current && generation === playGeneration.current;
       audio.addEventListener("playing", () => {
-        if (active()) setAudioState("playing");
+        if (active()) {
+          setAudioState("playing");
+          setPlayedId(item.id);
+        }
       });
       audio.addEventListener("pause", () => {
         if (active()) setAudioState("idle");
@@ -845,6 +853,21 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   </kbd>
                 </button>
               )}
+              {untimed && (
+                <p className="text-sm text-muted">
+                  This text has no timestamps for line replay.
+                </p>
+              )}
+              {sourceLink && (
+                <a
+                  className="text-accent underline py-2"
+                  href={sourceLink.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {sourceLink.label}
+                </a>
+              )}
               {!untimed && audioMessage && (
                 <p role="status" className="text-sm text-muted">
                   {audioMessage}
@@ -1000,7 +1023,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         Save as bookmark
                       </button>
                     )}
-                    {!untimed && (
+                    {canRateListening(item, playedId) && (
                       <button
                         className={secondaryButton}
                         disabled={busy}

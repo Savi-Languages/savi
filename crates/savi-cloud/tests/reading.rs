@@ -469,7 +469,11 @@ async fn episode_reading_provenance_preview_and_old_client_progress() {
         call(&app, "source", "GET", "/v2/reading", Value::Null).await;
     assert_eq!(
         list["capabilities"],
-        json!(["episode-reading-v1", "device-capture-reading-v1"])
+        json!([
+            "episode-reading-v1",
+            "device-capture-reading-v1",
+            "compact-progress-v1"
+        ])
     );
     assert_eq!(list["books"][0]["preview"], "猫が歩く。");
     assert_eq!(list["books"][0]["source"], b["source"]);
@@ -602,4 +606,38 @@ async fn postgres_reading_preserves_ownership_and_single_winner_progress() {
         a.reading_list(&user).await.unwrap()[0].progress,
         winner.progress
     );
+}
+
+#[tokio::test]
+async fn compact_progress_preserves_full_reads_and_partial_edits() {
+    let app = app();
+    let original = format!("/v2/reading/{ID}");
+    let path = format!("{original}?compact=true");
+    let mut doc = book();
+    doc["sentences"] = json!(vec![json!({"text":"猫".repeat(1500)}); 500]);
+    let (status, _) = call(&app, "a", "POST", "/v2/reading", doc).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = call(&app, "b", "GET", &path, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let update = json!({"expectedVersion":1,
+        "progress":{"sentence":1, "bookmarks":[0], "audioMs":800}});
+    let (status, data) = call(&app, "a", "PUT", &path, update.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        data.get("document").is_none(),
+        "Progress returned the document"
+    );
+    assert!(data.to_string().len() < 512);
+    assert_eq!(data["version"], 2);
+    let (_, read) = call(&app, "a", "GET", &path, Value::Null).await;
+    assert_eq!(read, data);
+    let (status, _) = call(&app, "a", "PUT", &path, update).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let partial = json!({"expectedVersion":2,"progress":{"audioMs":4000}});
+    let (_, saved) = call(&app, "a", "PUT", &path, partial).await;
+    assert_eq!(saved["version"], 3);
+    assert_eq!(saved["progress"]["bookmarks"], json!([0]));
+    let (_, full) = call(&app, "a", "GET", &original, Value::Null).await;
+    assert_eq!(full["document"]["sentences"].as_array().unwrap().len(), 500);
+    assert_eq!(full["progress"], saved["progress"]);
 }

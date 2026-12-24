@@ -602,6 +602,26 @@ pub trait Store: Send + Sync {
         version: i64,
         progress: crate::reading::Progress,
     ) -> anyhow::Result<Option<crate::reading::Record>>;
+    async fn reading_summary(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::reading::Summary>> {
+        Ok(self.reading_get(user, id).await?.map(|r| r.summary()))
+    }
+
+    async fn reading_checkpoint(
+        &self,
+        user: &str,
+        prior: crate::reading::Summary,
+        progress: crate::reading::Progress,
+    ) -> anyhow::Result<Option<crate::reading::Summary>> {
+        Ok(self
+            .reading_update(user, &prior.id, prior.version, progress)
+            .await?
+            .map(|r| r.summary()))
+    }
+
     async fn watch_context_get(
         &self,
         user: &str,
@@ -3523,6 +3543,65 @@ mod pg {
             .await?
             .rows_affected();
             Ok(if n == 1 { Some(row) } else { None })
+        }
+
+        async fn reading_summary(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<crate::reading::Summary>> {
+            let data: Option<String> = sqlx::query_scalar(
+                "SELECT summary FROM reading_documents \
+                 WHERE user_id=$1 AND id=$2",
+            )
+            .bind(user)
+            .bind(id)
+            .persistent(false)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
+        }
+
+        async fn reading_checkpoint(
+            &self,
+            user: &str,
+            mut prior: crate::reading::Summary,
+            progress: crate::reading::Progress,
+        ) -> anyhow::Result<Option<crate::reading::Summary>> {
+            let expected = prior.version;
+            // Only refresh the preview on a sentence change. Use the
+            // same decoder as a full read. PostgreSQL's JSON text
+            // extraction rejects valid escaped NULs in imported books.
+            if prior.progress.sentence != progress.sentence {
+                let Some(mut book) = self.reading_get(user, &prior.id).await?
+                else {
+                    return Ok(None);
+                };
+                if book.version != expected {
+                    return Ok(None);
+                }
+                book.progress.sentence = progress.sentence;
+                prior.preview = book.summary().preview;
+            }
+            prior.version += 1;
+            prior.updated_at_ms = savi_core::event::now_ms();
+            prior.progress = progress;
+            let n = sqlx::query(
+                "UPDATE reading_documents SET progress=$1,summary=$2,\
+                 version=version+1,updated_at_ms=$3 \
+                 WHERE user_id=$4 AND id=$5 AND version=$6",
+            )
+            .bind(serde_json::to_string(&prior.progress)?)
+            .bind(serde_json::to_string(&prior)?)
+            .bind(prior.updated_at_ms)
+            .bind(user)
+            .bind(&prior.id)
+            .bind(expected)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            Ok((n == 1).then_some(prior))
         }
 
         async fn watch_context_get(

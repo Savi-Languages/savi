@@ -19,6 +19,8 @@ import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
+import ReadingPage from "./views/ReadingPage";
+import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
 import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
@@ -99,6 +101,9 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     );
   }
 
+  if (route.page === "reading" && route.bookId)
+    return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
+
   return (
     // Remount the shell when its top-level destination changes. WKWebView can
     // otherwise retain the previous button's painted selected state while the
@@ -132,6 +137,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           />
         ))}
 
+      {route.page === "reading" && <ReadingPage />}
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && (
