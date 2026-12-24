@@ -348,7 +348,11 @@ test(
   async ({ page }, info) => {
     await page.clock.install();
     await page.goto("/qa/");
-    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    const episode = page.getByRole("button", { name: /^Review Antihero,/ });
+    await expect(episode).toHaveAccessibleName(
+      "Review Antihero, S01E02 Episode 2, 2 items ready",
+    );
+    await activate(episode, info);
     await activate(
       page.getByRole("button", { name: "Show answer", exact: true }),
       info,
@@ -361,11 +365,11 @@ test(
       page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toHaveAccessibleName(/1 items ready/);
+    await expect(episode).toHaveAccessibleName(
+      "Review Antihero, S01E02 Episode 2, 1 item ready",
+    );
     await activate(page.getByRole("button", { name: "Sync now" }), info);
-    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
+    await activate(episode, info);
     await expect(
       page.getByRole("heading", { name: "秩序", exact: true }),
     ).toBeVisible();
@@ -381,17 +385,11 @@ test(
       page.getByRole("button", { name: "Choose another episode" }),
       info,
     );
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toContainText("Next review");
+    await expect(episode).toBeDisabled();
+    await expect(episode).toContainText("Next review");
     await checkLayout(page, info, "waiting-until-due");
     await page.clock.fastForward(615000);
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toBeEnabled();
+    await expect(episode).toBeEnabled();
   },
 );
 

@@ -8,6 +8,8 @@ you the project layout and the vocabulary the other docs use.
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
 and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
 scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+the Savi-owned vocabulary and background Review implementation status is tracked
+in [`review-knowledge-roadmap.md`](review-knowledge-roadmap.md);
 the show-selector's learning simulation in
 [`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
 and the attribution they oblige us to show before shipping are in

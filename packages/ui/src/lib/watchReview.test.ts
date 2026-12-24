@@ -99,7 +99,9 @@ describe("watching review", () => {
     },
   );
   it(
-    "keeps later, " + "dismissed and other-language items out of today's queue",
+    "keeps later, " +
+      "dismissed and other-language items out of today's " +
+      "queue",
     () => {
       const base = {
         id: "a",
@@ -115,6 +117,7 @@ describe("watching review", () => {
             { ...base, id: "b", dismissed: true },
             { ...base, id: "c", dueAtMs: 200 },
             { ...base, id: "d", lang: "es" },
+            { ...base, id: "known", feedback: "already_known" },
           ],
           "ja",
           100,
@@ -132,3 +135,23 @@ it("requires actual playback before rating a timed reading as heard", () => {
   expect(canRateListening({ ...cue, textTiming: "untimed" }, "a")).toBe(false);
   expect(canRateListening({ ...cue, episodeId: "episode" }, null)).toBe(true);
 });
+it(
+  "only admitted due items are ready, " + "including hover and bookmark kinds",
+  async () => {
+    const { isWatchReviewReady } = await import("./watchReview");
+    const base = {
+      state: "candidate",
+      kind: "hover",
+      dueAtMs: 0,
+      dismissed: false,
+    } as import("./watchReview").WatchReviewItem;
+    expect(isWatchReviewReady(base, 100)).toBe(false);
+    expect(
+      isWatchReviewReady({ ...base, state: "bookmark", kind: "bookmark" }, 100),
+    ).toBe(false);
+    expect(isWatchReviewReady({ ...base, state: "scheduled" }, 100)).toBe(true);
+    expect(
+      isWatchReviewReady({ ...base, state: "scheduled", dueAtMs: 200 }, 100),
+    ).toBe(false);
+  },
+);

@@ -27,22 +27,15 @@ export interface SessionRefresher {
 /**
  * Hand the current session to the shell's sync loop. Called on sign-in and on
  * every token refresh (the `[session]` effect in App.tsx), so the loop always
- * pushes under a live token. Swallows a missing command: a dev-only skew where
- * the frontend is newer than the running shell binary — nothing to do but wait
- * for the rebuild.
+ * pushes under a live token. Delivery errors propagate to the caller; silently
+ * swallowing them would falsely report successful token recovery.
  */
 export async function pushSessionToShell(session: Session): Promise<void> {
-  try {
-    await invoke("sync_set_session", {
-      accessToken: session.access_token,
-      expiresAt: session.expires_at ?? null,
-      // The base the webview itself would push to — passed over so the two
-      // sides can never drift to different hosts.
-      cloudBase: api.baseUrl,
-    });
-  } catch {
-    // Older shell without the command (dev skew) — see above.
-  }
+  await invoke("sync_set_session", {
+    accessToken: session.access_token,
+    expiresAt: session.expires_at ?? null,
+    cloudBase: api.baseUrl,
+  });
 }
 
 /** Stop the shell's drain on sign-out. */
@@ -64,10 +57,15 @@ export async function refreshStaleSession(
   client: SessionRefresher,
   push: (session: Session) => Promise<void> = pushSessionToShell,
 ): Promise<boolean> {
-  const { data, error } = await client.auth.refreshSession();
-  if (error || !data.session) return false;
-  await push(data.session);
-  return true;
+  try {
+    const { data, error } = await client.auth.refreshSession();
+    if (error || !data.session) return false;
+    await push(data.session);
+    return true;
+  } catch {
+    // Transport and IPC failures must leave recovery eligible on the next tick.
+    return false;
+  }
 }
 
 /**
@@ -76,14 +74,22 @@ export async function refreshStaleSession(
 export function staleTokenHandler(
   client: SessionRefresher,
   push: (session: Session) => Promise<void> = pushSessionToShell,
-): () => void {
+): (() => void) & { dispose: () => void } {
+  let active = true;
   let inFlight: Promise<boolean> | null = null;
-  return () => {
-    if (inFlight) return;
-    inFlight = refreshStaleSession(client, push).finally(() => {
+  const handle = () => {
+    if (!active || inFlight) return;
+    inFlight = refreshStaleSession(client, async (session) => {
+      if (!active) throw new Error("Session listener was closed");
+      await push(session);
+    }).finally(() => {
       inFlight = null;
     });
   };
+  handle.dispose = () => {
+    active = false;
+  };
+  return handle;
 }
 
 /**
@@ -94,11 +100,12 @@ export function staleTokenHandler(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  const unlisten = listen(
-    "savi://cloud-token-stale",
-    staleTokenHandler(client),
-  ).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
+  const handle = staleTokenHandler(client);
+  const unlisten = listen("savi://cloud-token-stale", handle).catch(
+    () => () => {},
+  ); // non-Tauri host (tests) — nothing to watch
   return () => {
+    handle.dispose();
     void unlisten.then((un) => un());
   };
 }

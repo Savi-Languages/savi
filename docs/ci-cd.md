@@ -14,6 +14,13 @@ The heard receipt checks also run on relevant pull requests.
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
 
+After production deployment the Review storage probe accepts either a
+completed batch or an idle service. The [scheduled job][review-batch] uses
+the same release image. Roll out its scheduler separately before enabling
+enrollment. No preview revision runs the queue.
+
+[review-batch]: operations/review-worker.md
+
 Web previews are automatic (a cheap static build); backend previews are
 label-gated (each is a full Rust build) — see below.
 

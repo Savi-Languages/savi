@@ -30,12 +30,14 @@ export async function immersionLibrary(): Promise<{
         return [];
       })
     : [];
-  return {
-    episodes: mergeLibrary(local, remote).sort((a, b) =>
-      compareEpisodesLatestFirst(b, a),
-    ),
-    warnings,
-  };
+  const episodes = mergeLibrary(local, remote).sort((a, b) =>
+    compareEpisodesLatestFirst(b, a),
+  );
+  // Reuse this metadata arrival; preparation does not hold up the library.
+  void import("./reviewPreparation")
+    .then((m) => m.prepareLibraryVocabulary(episodes))
+    .catch(() => {});
+  return { episodes, warnings };
 }
 /** The merged library plus whether every source answered — for callers that
  *  must not mistake "a source failed" for "not in the library"

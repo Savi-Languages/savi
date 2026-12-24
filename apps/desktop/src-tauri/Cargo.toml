@@ -40,6 +40,7 @@ ureq = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
+sha2 = "0.10"
 # The cloud sync loop's clock + nudge (savi#40): the schedule must live in the
 # SHELL, because webview timers suspend with the hidden window. `time`/`sync`
 # on top of the workspace features; the HTTP client is tauri-plugin-http's
