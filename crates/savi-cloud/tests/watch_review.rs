@@ -195,24 +195,7 @@ async fn rejects_invalid_cues_and_short_hover() {
 
 #[tokio::test]
 async fn hover_requires_opt_in_and_preserves_dismissal() {
-    let completion = concat!(
-        r#"{"decision":"save","category":"new_expression","focus":"～に手間取る",""#,
-        r#"quote":"準備に手間取った","meaning":"Took longer than expected getting "#,
-        r#"ready","reason":"Useful for explaining delays","novelty":"A "#,
-        r#"reusable expression for a task that takes longer than "#,
-        r#"expected","confidence":0.95,"targetLemmas":[]}"#,
-    );
-    let fake = savi_cloud::ai::FakeLlm::default()
-        .with_chat("watch-review-openrouter", Ok(completion));
-    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
-        vec![savi_cloud::ai::ChatProvider::new(
-            "openrouter",
-            false,
-            "openrouter/free",
-        )],
-        vec![],
-        Arc::new(fake),
-    )));
+    let a = hover_app(Arc::new(InMemoryStore::default()));
     let mut b = item();
     b["kind"] = "hover".into();
     b["focus"] = "".into();
@@ -293,6 +276,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     let store = migrated_test_store(&url).await;
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
+        text_timing: "timed".into(),
         id: "test-line".into(),
         lang: "ja".into(),
         episode_id: "test:1".into(),
@@ -1817,6 +1801,7 @@ async fn check_shelf(app: axum::Router, owner: &str) {
     assert!(last
         .iter()
         .all(|i| !cards.iter().any(|c| c["id"] == i["id"])));
+    check_untimed_shelf(&app, user).await;
     assert_eq!(
         req(&app, user, "GET", &get(&[("episode", key)]), null.clone())
             .await
@@ -1829,4 +1814,306 @@ async fn check_shelf(app: axum::Router, owner: &str) {
             .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+async fn check_untimed_shelf(app: &axum::Router, user: &str) {
+    use serde_json::{json, Value::Null};
+    let path = "/v2/watch-review";
+    let shelf = "/v2/watch-review/episodes?lang=ja";
+    let mut capture = item();
+    capture["kind"] = json!("bookmark");
+    capture["show"] = json!("Untimed");
+    capture["episodeId"] = json!("spotify:track:1234567890123456789012");
+    capture["episodeTitle"] = json!("Untimed S01E01");
+    capture["textTiming"] = json!("untimed");
+    capture["lineStartMs"] = json!(0);
+    capture["lineEndMs"] = json!(0);
+    let mut ids = std::collections::HashSet::new();
+    for n in 0..3 {
+        capture["lineText"] = json!(format!("手間取った。{n}"));
+        let (status, row) = req(app, user, "POST", path, capture.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{row}");
+        assert!(ids.insert(row["id"].as_str().unwrap().to_owned()));
+    }
+    let show = format!("{shelf}&show=Untimed");
+    let (_, list) = req(app, user, "GET", &show, Null).await;
+    let key = list["episodes"][0]["key"].as_str().unwrap();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("episode", key);
+    let page = format!("{show}&limit=2&{}", query.finish());
+    let (_, first) = req(app, user, "GET", &page, Null).await;
+    let cursor = first["next"].as_str().unwrap();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("after", cursor);
+    let next = format!("{page}&{}", query.finish());
+    let (_, last) = req(app, user, "GET", &next, Null).await;
+    assert!(last["next"].is_null());
+    for batch in [first, last] {
+        for card in batch["items"].as_array().unwrap() {
+            assert_eq!(card["textTiming"], "untimed");
+            assert!(ids.remove(card["id"].as_str().unwrap()));
+        }
+    }
+    assert!(ids.is_empty());
+    let (_, saved) = req(app, user, "POST", path, capture.clone()).await;
+    let id = saved["id"].as_str().unwrap();
+    let grade =
+        json!({"rating":"episode_good","actionId":uuid::Uuid::new_v4()});
+    let (_, rated) =
+        req(app, user, "PUT", &format!("{path}/{id}"), grade).await;
+    assert_eq!(rated["schedule"]["reviews"], 1);
+    let (_, duplicate) = req(app, user, "POST", path, capture).await;
+    let set = json!([id]).to_string();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("ids", &set);
+    let lookup = format!("{page}&{}", query.finish());
+    let (_, batch) = req(app, user, "GET", &lookup, Null).await;
+    assert_eq!(duplicate["id"], id);
+    assert_eq!(duplicate["textTiming"], "untimed");
+    assert_eq!(duplicate["schedule"], rated["schedule"]);
+    assert_eq!(duplicate["dueAtMs"], rated["dueAtMs"]);
+    // Grading moves the card off the ready-only shelf until it is due.
+    assert_eq!(batch["items"], json!([]));
+}
+
+#[tokio::test]
+async fn untimed_text_never_shares_a_screenshot_with_a_zero_start_cue() {
+    let a = app();
+    let auth = "Bearer dev:a";
+    let path = "/v2/watch-review";
+    let image = "data:image/jpeg;base64,/9j/2Q==";
+    let mut b = item();
+    b["lineStartMs"] = 0.into();
+    b["lineEndMs"] = 1500.into();
+    b["screenshotDataUrl"] = image.into();
+    let (status, timed) = req(&a, auth, "POST", path, b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    b["textTiming"] = "untimed".into();
+    b["lineEndMs"] = 0.into();
+    assert_eq!(
+        req(&a, auth, "POST", path, b.clone()).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    b.as_object_mut().unwrap().remove("screenshotDataUrl");
+    let (status, untimed) = req(&a, auth, "POST", path, b).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(timed["id"], untimed["id"]);
+    for (row, expected) in [(timed, Some(image)), (untimed, None)] {
+        let id = row["id"].as_str().unwrap();
+        let url = format!("{path}/{id}/screenshot");
+        let (status, data) =
+            req(&a, auth, "GET", &url, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(data, serde_json::json!({"dataUrl": expected}));
+    }
+}
+
+#[tokio::test]
+async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
+    let a = app();
+    let mut b = item();
+    b["episodeId"] = serde_json::json!("spotify:track:1234567890123456789012");
+    b["kind"] = serde_json::json!("bookmark");
+    b["textTiming"] = serde_json::json!("untimed");
+    b["lineStartMs"] = serde_json::json!(0);
+    b["lineEndMs"] = serde_json::json!(0);
+    let (status, first) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["textTiming"], "untimed");
+    assert_eq!(first["state"], "bookmark");
+    let path = format!("/v2/watch-review/{}", first["id"].as_str().unwrap());
+    let listening = serde_json::json!({"rating": "listening"});
+    assert_eq!(
+        req(&a, "Bearer dev:a", "PUT", &path, listening).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, retry) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(first["id"], retry["id"]);
+    b["lineText"] = serde_json::json!("Another real line of supplied text");
+    let (_, other) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_ne!(first["id"], other["id"]);
+    b["lineEndMs"] = serde_json::json!(3000);
+    assert_eq!(
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn untimed_targets_share_direct_and_legacy_schedules_across_parents() {
+    use savi_cloud::{store::Store, watch_review::WatchItem};
+    use sha2::{Digest, Sha256};
+
+    for legacy in [false, true] {
+        let store = Arc::new(InMemoryStore::default());
+        let a = app_with_store(store.clone(), None);
+        let auth = "Bearer dev:a";
+        let path = "/v2/watch-review";
+        let line = |focus: &str| {
+            let mut b = item();
+            b["textTiming"] = "untimed".into();
+            b["lineStartMs"] = 0.into();
+            b["lineEndMs"] = 0.into();
+            b["lineText"] = "猫と犬と鳥".into();
+            b["focus"] = focus.into();
+            b
+        };
+        let (status, cat) = req(&a, auth, "POST", path, line("猫")).await;
+        assert_eq!(status, StatusCode::OK);
+        let cat_id = cat["id"].as_str().unwrap();
+        let old_key = serde_json::to_vec(&("untimed", cat_id, "犬")).unwrap();
+        let legacy_id = format!("{:x}", Sha256::digest(old_key));
+        let key = serde_json::to_vec(&(
+            "untimed",
+            "ja",
+            "netflix:1",
+            "猫と犬と鳥",
+            "犬",
+        ))
+        .unwrap();
+        let mut bookmark: WatchItem =
+            serde_json::from_value(cat.clone()).unwrap();
+        bookmark.id = format!("{:x}", Sha256::digest(key));
+        bookmark.focus = "犬".into();
+        bookmark.kind = "bookmark".into();
+        bookmark.state = "bookmark".into();
+        let bookmark_id = bookmark.id.clone();
+        store.watch_review_save("a", bookmark).await.unwrap();
+        if legacy {
+            let mut child: WatchItem =
+                serde_json::from_value(cat.clone()).unwrap();
+            child.id = legacy_id.clone();
+            child.focus = "犬".into();
+            store.watch_review_save("a", child.clone()).await.unwrap();
+            child.created_at_ms += 1;
+            child.id = "later-legacy-dog".into();
+            store.watch_review_save("a", child).await.unwrap();
+        }
+        let target =
+            serde_json::json!({"targets":[{"quote":"犬","focus":"犬"}]});
+        let url = format!("{path}/{cat_id}/targets");
+        let (status, selected) =
+            req(&a, auth, "POST", &url, target.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{selected}");
+        let id = selected["items"][0]["id"].as_str().unwrap();
+        if legacy {
+            assert_eq!(id, legacy_id);
+        }
+        assert_ne!(id, bookmark_id);
+        assert_eq!(selected["items"][0]["state"], "scheduled");
+        let (status, rated) = req(
+            &a,
+            auth,
+            "PUT",
+            &format!("{path}/{id}"),
+            serde_json::json!({"rating":"good"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{rated}");
+        let (_, direct) = req(&a, auth, "POST", path, line(" 犬 ")).await;
+        let (_, bird) = req(&a, auth, "POST", path, line("鳥")).await;
+        let url = format!("{path}/{}/targets", bird["id"].as_str().unwrap());
+        let (_, other) = req(&a, auth, "POST", &url, target).await;
+        for saved in [&direct, &other["items"][0]] {
+            assert_eq!(saved["id"], id);
+            assert_eq!(saved["dueAtMs"], rated["dueAtMs"]);
+            assert_eq!(saved["schedule"], rated["schedule"]);
+        }
+        let mut b = line("犬");
+        b["kind"] = "bookmark".into();
+        let (_, kept) = req(&a, auth, "POST", path, b).await;
+        assert_eq!(kept["id"], bookmark_id);
+        if legacy {
+            let url = format!("{path}/later-legacy-dog/targets");
+            let same = serde_json::json!({
+                "targets": [{"quote":"犬","focus":"犬"}]
+            });
+            let (status, saved) = req(&a, auth, "POST", &url, same).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["items"][0]["id"], id);
+            assert_eq!(saved["items"][0]["schedule"], rated["schedule"]);
+        }
+        let total = if legacy { 5 } else { 4 };
+        assert_eq!(store.watch_review_list("a").await.unwrap().len(), total);
+    }
+}
+
+fn hover_app(store: Arc<InMemoryStore>) -> axum::Router {
+    let completion = concat!(
+        r#"{"decision":"save","category":"new_expression","focus":"～に手間取る",""#,
+        r#"quote":"準備に手間取った","meaning":"Took longer than expected getting "#,
+        r#"ready","reason":"Useful for explaining delays","novelty":"A "#,
+        r#"reusable expression for a task that takes longer than "#,
+        r#"expected","confidence":0.95,"targetLemmas":[]}"#,
+    );
+    let fake = savi_cloud::ai::FakeLlm::default()
+        .with_chat("watch-review-openrouter", Ok(completion));
+    app_with_store(
+        store,
+        Some(savi_cloud::ai::AiState::from_parts(
+            vec![savi_cloud::ai::ChatProvider::new(
+                "openrouter",
+                false,
+                "openrouter/free",
+            )],
+            vec![],
+            Arc::new(fake),
+        )),
+    )
+}
+
+#[tokio::test]
+async fn untimed_hover_cannot_capture_a_different_explicit_target() {
+    use savi_cloud::store::Store;
+    let store = Arc::new(InMemoryStore::default());
+    let a = hover_app(store.clone());
+    let auth = "Bearer dev:a";
+    let path = "/v2/watch-review";
+    req(
+        &a,
+        auth,
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        serde_json::json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut direct = item();
+    direct["textTiming"] = "untimed".into();
+    direct["lineStartMs"] = 0.into();
+    direct["lineEndMs"] = 0.into();
+    direct["focus"] = "準備".into();
+    let mut hover = direct.clone();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1500.into();
+    let (status, parent) = req(&a, auth, "POST", path, hover).await;
+    assert_eq!(status, StatusCode::OK, "{parent}");
+    assert_eq!(parent["focus"], "～に手間取る");
+    let id = parent["id"].as_str().unwrap();
+    let url = format!("{path}/{id}/targets");
+    let body = serde_json::json!({"targets":[{"quote":"準備","focus":"準備"}]});
+    let ((status, selected), (_, saved)) = tokio::join!(
+        req(&a, auth, "POST", &url, body.clone()),
+        req(&a, auth, "POST", path, direct),
+    );
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    let child = &selected["items"][0];
+    assert_ne!(child["id"], id);
+    assert_eq!(child["focus"], "準備");
+    assert_eq!(child["state"], "scheduled");
+    assert_eq!(child["id"], saved["id"]);
+    let (_, retry) = req(&a, auth, "POST", &url, body).await;
+    assert_eq!(retry["items"][0]["id"], child["id"]);
+    let (_, actions, _) = store.streams("a", "ja").await.unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].lemma, "準備");
+    let rows = store.watch_review_list("a").await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let original = rows.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(original.focus, "～に手間取る");
 }

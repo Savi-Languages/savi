@@ -1,11 +1,44 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   locateReviewAudio,
+  reviewAudio,
   dueWatchItems,
   type WatchReviewItem,
 } from "./watchReview";
 import type { Sidecar } from "./types";
+
+const episodes = vi.hoisted(() =>
+  vi.fn(async () => ({ episodes: [{ id: "episode" }] })),
+);
+vi.mock("./instances", () => ({ daemonApi: { getEpisodes: episodes } }));
+vi.mock("./audioSource", () => ({
+  resolveSidecar: async () => ({
+    lines: [{ sourceStartMs: 0, startMs: 100, endMs: 1800 }],
+  }),
+  resolveAudioUrl: async () => ({ url: "fixture" }),
+}));
+
 describe("watching review", () => {
+  it("plays a legacy cue that starts at zero", async () => {
+    const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
+    expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
+      url: "fixture",
+      startMs: 100,
+      endMs: 1800,
+    });
+  });
+
+  it("never looks up the zero cue for untimed text", async () => {
+    episodes.mockClear();
+    const cue = {
+      episodeId: "episode",
+      lineStartMs: 0,
+      lineEndMs: 0,
+      textTiming: "untimed",
+    } as WatchReviewItem;
+    expect(await reviewAudio(cue)).toBeNull();
+    expect(episodes).not.toHaveBeenCalled();
+  });
   it(
     "maps source timestamp to recorded audio without guessing the wrong " +
       "line",

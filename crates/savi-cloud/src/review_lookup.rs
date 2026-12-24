@@ -68,8 +68,12 @@ pub async fn dictionary(
                 })
             }));
         }
-        Json(json!({
+        let mut result = json!({
             "lang":lang, "term":term, "entries":entries, "kanji":characters
-        }))
+        });
+        if lang == "ja" {
+            result["metadata"] = dict::reading_metadata(&term);
+        }
+        Json(result)
     }).await.map_err(|_| ApiError::internal("Dictionary lookup failed"))
 }

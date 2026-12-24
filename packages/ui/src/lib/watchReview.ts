@@ -10,6 +10,7 @@ export interface WatchReviewItem {
   episodeTitle: string;
   lineStartMs: number;
   lineEndMs: number;
+  textTiming?: "timed" | "untimed";
   lineText: string;
   focus: string;
   meaning: string;
@@ -68,6 +69,7 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
+  if (item.textTiming === "untimed") return null;
   const matches = (e: { id: string; captureId?: string | null }) =>
     e.id === item.episodeId ||
     e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
