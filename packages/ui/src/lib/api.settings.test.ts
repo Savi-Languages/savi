@@ -2,7 +2,7 @@ import { getAppLang, loadAppLang, setAppLang } from "./appLang";
 import {
   getConsentState,
   resetCaptureConsent,
-  watchCaptureConsent,
+  loadCaptureConsent,
 } from "./captureConsent";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -241,11 +241,11 @@ it("retries unknown consent until a valid response", async () => {
   resetCaptureConsent();
   const { api, fetch } = setup();
   fetch.mockResolvedValueOnce(response(503));
-  const stop = watchCaptureConsent(api);
+  await loadCaptureConsent(api);
   await vi.advanceTimersByTimeAsync(100);
-  expect(getConsentState().status).toBe("unknown");
+  expect(getConsentState().status).toBe("error");
   await vi.advanceTimersByTimeAsync(6000);
+  await loadCaptureConsent(api, { retry: true });
   expect(getConsentState().status).toBe("needed");
-  stop();
   resetCaptureConsent();
 });

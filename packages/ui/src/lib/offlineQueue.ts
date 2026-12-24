@@ -53,6 +53,8 @@ export type QueuedEvent = {
   [K in QueuedEventKind]: {
     id: string;
     ts: number;
+    /** Cloud identity only, never a bearer. Absent on pre-upgrade rows. */
+    owner?: string;
     kind: K;
     payload: QueuePayloadMap[K];
   };
@@ -204,15 +206,33 @@ export interface DrainResult {
 
 export class OfflineQueue {
   private draining = false;
+  private drainingOwner: string | null | undefined;
+  private followUp = false;
 
-  constructor(private readonly store: QueueStore) {}
+  constructor(
+    private readonly store: QueueStore,
+    private readonly currentOwner?: () => string | null,
+  ) {}
+
+  // Daemon events stay local. Imports and target feedback already carry
+  // their own account and have dedicated checks before dispatch.
+  private scoped(kind: QueuedEventKind): boolean {
+    return (
+      kind === "heardText" ||
+      kind === "markKnown" ||
+      kind === "session" ||
+      kind === "review"
+    );
+  }
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
+    const owner = this.scoped(kind) ? this.currentOwner?.() : null;
     const event = {
+      ...(owner ? { owner } : {}),
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
       kind,
@@ -248,8 +268,16 @@ export class OfflineQueue {
     return hidden;
   }
 
-  count(): Promise<number> {
-    return this.store.count();
+  private eligible(event: QueuedEvent): boolean {
+    if (!this.scoped(event.kind)) return true;
+    if (!this.currentOwner && !event.owner) return true;
+    return !!event.owner && event.owner === this.currentOwner?.();
+  }
+
+  async count(): Promise<number> {
+    if (!this.currentOwner) return this.store.count();
+    return (await this.store.getAll()).filter((row) => this.eligible(row))
+      .length;
   }
 
   /**
@@ -262,13 +290,18 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
-      return { posted: 0, remaining: await this.store.count() };
+      if (this.currentOwner?.() !== this.drainingOwner) this.followUp = true;
+      return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
+    this.drainingOwner = this.currentOwner?.();
     try {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
+        // Check every send, including after an earlier upload suspended.
+        // Keep legacy rows locally if ownership cannot be established.
+        if (!this.eligible(event)) continue;
         if (event.kind === "netflixImport") {
           try {
             if (importAccount(cloudApi.token ?? "") !== event.payload.account)
@@ -293,9 +326,13 @@ export class OfflineQueue {
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.store.count() };
+      return { posted, remaining: await this.count() };
     } finally {
       this.draining = false;
+      if (this.followUp) {
+        this.followUp = false;
+        void this.drain(cloudApi, daemonApi).catch(() => {});
+      }
     }
   }
 }

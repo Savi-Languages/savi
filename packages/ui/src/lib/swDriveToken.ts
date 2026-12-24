@@ -1,19 +1,9 @@
 // The Drive token handshake between the page and the service worker's
 // /drive-audio proxy.
 //
-// WHY PULL, NOT JUST PUSH: the page used to push the token once
-// (`DRIVE_TOKEN`) and the worker kept it in a module variable. But a service
-// worker is killed whenever the browser likes — Chrome on Android does it after
-// ~30 s idle and under memory pressure — and its module state dies with it. The
-// next `<audio>` request (a resume after a long pause, or an episode opened at
-// an unlucky moment) then reached a fresh, tokenless worker, got a 401, and
-// Chrome reported that as `MEDIA_ELEMENT_ERROR: Format error`. Nothing ever
-// re-primed, so the element stayed broken until a remount.
-//
-// So the worker now ASKS for a token whenever it has none (or Drive rejects
-// the one it has), over a MessageChannel to a controlled window. The push
-// remains as the fast path; the pull is what makes worker death survivable.
-// The token is still memory-only on both sides — never cached, never in a URL.
+// Keep credentials in the requesting document. A restarted worker asks
+// that page on demand and never borrows the login from a different tab.
+// The page still primes older workers while an upgrade is waiting.
 
 export const DRIVE_TOKEN = "DRIVE_TOKEN";
 export const DRIVE_TOKEN_REQUEST = "DRIVE_TOKEN_REQUEST";
@@ -37,45 +27,17 @@ export interface TokenClients {
   matchAll(options: { type: "window" }): Promise<readonly TokenClient[]>;
 }
 
-/**
- * Ask a page for a Drive token. Prefers the client that made the request; a
- * media fetch normally carries its document's id, but fall back to any window
- * when it doesn't. `force` asks the page to discard its cached token and mint a
- * new one — used when Drive just rejected the old one.
- *
- * Resolves `null` when no page answers in time; never rejects.
- */
+/** Only the requesting document may supply a bearer. If the page is
+ *  gone, another open tab may belong to a different account. */
 export async function requestDriveToken(
   clients: TokenClients,
   clientId: string | null | undefined,
   force: boolean,
   timeoutMs: number = TOKEN_REQUEST_TIMEOUT_MS,
 ): Promise<string | null> {
-  const candidates: TokenClient[] = [];
-  if (clientId) {
-    const own = await clients.get(clientId).catch(() => undefined);
-    if (own) candidates.push(own);
-  }
-  for (const c of await clients.matchAll({ type: "window" }).catch(() => [])) {
-    // Dedupe by id: object identity would list the requesting page twice
-    // (two wrappers), halving its share of the timeout and, with `force`,
-    // minting twice.
-    const dup = candidates.some(
-      (k) => k === c || (k.id !== undefined && k.id === c.id),
-    );
-    if (!dup) candidates.push(c);
-  }
-  // Ask one at a time: a frozen background tab must not starve the visible
-  // one, but asking every tab at once would mint a token per tab.
-  const perClient = Math.max(
-    1,
-    Math.floor(timeoutMs / Math.max(1, candidates.length)),
-  );
-  for (const client of candidates) {
-    const token = await askOne(client, force, perClient);
-    if (token) return token;
-  }
-  return null;
+  if (!clientId) return null;
+  const page = await clients.get(clientId).catch(() => undefined);
+  return page ? askOne(page, force, timeoutMs) : null;
 }
 
 function askOne(

@@ -35,11 +35,7 @@ import {
   sidecarPath,
 } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
-import {
-  DRIVE_TOKEN,
-  requestDriveToken,
-  type TokenClients,
-} from "./lib/swDriveToken";
+import { requestDriveToken, type TokenClients } from "./lib/swDriveToken";
 
 // Injected by vite.sw.config.ts `define`.
 declare const __PRECACHE_MANIFEST__: string[];
@@ -75,14 +71,6 @@ const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
 
 const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
 const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
-
-// The Drive access token, pushed by the page (DRIVE_TOKEN message) or pulled
-// from it on demand (lib/swDriveToken.ts), and held in memory only — never
-// cached, dies with the worker. Dying is routine (Android kills idle workers
-// within ~30 s), which is why a missing token is re-requested rather than
-// answered with a 401. The /drive-audio proxy injects it as the Authorization
-// header the <audio> element cannot set.
-let driveToken: string | null = null;
 
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -122,8 +110,6 @@ sw.addEventListener("message", (event) => {
   const msg = data as { type?: unknown; token?: unknown };
   if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
-  } else if (msg.type === DRIVE_TOKEN && typeof msg.token === "string") {
-    driveToken = msg.token;
   }
 });
 
@@ -172,23 +158,10 @@ const driveAudio = createDriveAudioProxy({
   hasToken: async (clientId) => (await driveTokenFor(clientId, false)) !== null,
 });
 
-/** The pull in flight, shared: a restarted worker typically sees several
- *  range requests at once, and each must not make the page mint its own. */
-let tokenPull: Promise<string | null> | null = null;
-
-/** A token to use: the held one, else one pulled from a page. `force` discards
- *  the held one first (Drive just rejected it). */
-async function driveTokenFor(
-  clientId: string,
-  force: boolean,
-): Promise<string | null> {
-  if (driveToken && !force) return driveToken;
-  tokenPull ??= requestDriveToken(sw.clients, clientId, force).finally(() => {
-    tokenPull = null;
-  });
-  const fresh = await tokenPull;
-  if (fresh) driveToken = fresh;
-  return fresh;
+// The page owns credentials and expires them on sign-out. Never keep a
+// worker-wide bearer or share an in-flight token request across tabs.
+function driveTokenFor(clientId: string, force: boolean) {
+  return requestDriveToken(sw.clients, clientId, force);
 }
 
 /** GET a Drive URL with the bearer, re-pulling the token and retrying ONCE on a
