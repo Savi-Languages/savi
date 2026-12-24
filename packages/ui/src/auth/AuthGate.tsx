@@ -12,8 +12,10 @@ import LoginForm from "./LoginForm";
 
 interface Props {
   client: SupabaseClient;
+  /** Called when auth is ready and there is no session, including on startup. */
+  onSignedOut?: () => void;
   /** Rendered once signed in, given the session + a sign-out callback. */
-  signedIn: (session: Session, signOut: () => void) => ReactNode;
+  signedIn: (session: Session, signOut: () => ReturnType<SupabaseClient["auth"]["signOut"]>) => ReactNode;
 }
 
 /**
@@ -23,36 +25,35 @@ interface Props {
  * to render when authed (their own views) — the gate itself is identical across
  * hosts, so the auth structure is never duplicated per platform.
  */
-export default function AuthGate({ client, signedIn }: Props) {
+export default function AuthGate({ client, onSignedOut, signedIn }: Props) {
   const { session, ready } = useSession(client);
   const consent = useConsentState();
 
-  // Was someone signed in? Distinguishes a SIGN-OUT (reset the route, so the
-  // next account doesn't open inside this one's episode) from a signed-out
-  // BOOT on a deep link (keep it: that's where they land after logging in).
-  const hadTokenRef = useRef(false);
+  useEffect(() => {
+    if (ready && !session) onSignedOut?.();
+  }, [onSignedOut, ready, session]);
+
+  // Preserve a cold-start deep link and same-account token refreshes.
+  // A direct account switch must clear the old episode just like logout.
+  const previousAccount = useRef<string | null>(null);
 
   useEffect(() => {
     const token = session?.access_token ?? "";
+    const account = session?.user.id ?? null;
+    const leavingAccount = previousAccount.current !== null &&
+      previousAccount.current !== account;
+    previousAccount.current = account;
     api.setToken(token);
-    if (!token) {
-      // Signing out clears the record so the next account is asked on its own
-      // terms rather than inheriting this one's answer.
-      resetCaptureConsent();
-      // Here and not in <App>'s unmount: App also unmounts for a consent
-      // re-check or a StrictMode remount, and resetting there threw away
-      // the URL the user was on.
-      if (hadTokenRef.current) resetRoute();
-    }
+    if (leavingAccount) resetRoute();
+    if (!token || leavingAccount) resetCaptureConsent();
     // URL tokens are keyed by the user, so the next account's links (and its
     // back stack) don't resolve to this one's shows. Stable per user, so a
     // link reopens on any of their devices.
-    setRouteSalt(session?.user?.id ?? "");
+    setRouteSalt(account ?? "");
     // Resume points too: the next account on this device must not resume at
     // (or push to its own cloud) this one's position. Runs after the
     // signed-out commit, so the player's unmount flush still lands here.
-    positions.setUser(session?.user?.id ?? null);
-    hadTokenRef.current = token !== "";
+    positions.setUser(account);
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects
     // run BEFORE this parent effect; loading there raced the token and fell
@@ -91,5 +92,5 @@ export default function AuthGate({ client, signedIn }: Props) {
   if (consent.status === "needed") {
     return <ConsentScreen onDecline={() => void client.auth.signOut()} />;
   }
-  return <>{signedIn(session, () => void client.auth.signOut())}</>;
+  return <>{signedIn(session, () => client.auth.signOut())}</>;
 }

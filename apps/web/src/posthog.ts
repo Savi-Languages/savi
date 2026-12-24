@@ -28,18 +28,42 @@ export function startWebAnalytics(env: AnalyticsEnv, transport: Transport = {}) 
     return null;
   }
 
+  let activeUserId: string | undefined;
+  const persistedUserId = () => posthog.get_property("$user_id");
+  const versionProperties = { app_version: __SAVI_VERSION__ };
+
+  function reset() {
+    activeUserId = undefined;
+    posthog.reset();
+    posthog.register(versionProperties);
+  }
+
+  function clearIdentity() {
+    if (persistedUserId()) reset();
+  }
+
   posthog.init(key, {
     ...POSTHOG_PRIVACY_CONFIG,
     ...transport,
     api_host: host,
+    before_send(event) {
+      // Startup and effect cleanup can leave an SDK ID without a live app session.
+      const sdkUserId = persistedUserId();
+      if (sdkUserId && sdkUserId !== activeUserId) return null;
+      return POSTHOG_PRIVACY_CONFIG.before_send(event);
+    },
     // Exceptions can contain arbitrary study text.
     capture_exceptions: false,
   });
-  posthog.register({ app_version: __SAVI_VERSION__ });
+  posthog.register(versionProperties);
   console.log("savi: analytics ON -> " + host);
 
   return {
     identify(userId: string) {
+      const sdkUserId = persistedUserId();
+      if (sdkUserId && sdkUserId !== userId) reset();
+      activeUserId = userId;
+      if (sdkUserId === userId) return;
       posthog.identify(userId);
       markInternalPreRelease();
     },
@@ -48,8 +72,15 @@ export function startWebAnalytics(env: AnalyticsEnv, transport: Transport = {}) 
         posthog.capture(event, properties),
       );
     },
-    reset() {
-      posthog.reset();
+    reset,
+    clearIdentity,
+    releaseIdentity() {
+      activeUserId = undefined;
+      // Block stale captures immediately and let React replay the effect before
+      // discarding a valid SDK identity.
+      queueMicrotask(() => {
+        if (!activeUserId) clearIdentity();
+      });
     },
   };
 }

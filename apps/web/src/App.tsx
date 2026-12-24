@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AuthGate,
   App as SaviApp,
@@ -38,14 +38,28 @@ export default function App() {
   return (
     <AuthGate
       client={supabase}
-      signedIn={(session, signOut) => <IdentifiedApp session={session} signOut={signOut} />}
+      onSignedOut={analytics?.clearIdentity}
+      signedIn={(session, signOut) => (
+        <IdentifiedApp key={session.user.id} session={session} signOut={signOut} />
+      )}
     />
   );
 }
 
-function IdentifiedApp({ session, signOut }: { session: Session; signOut(): void }) {
-  const previousUserId = useRef<string | null>(null);
+function subscribeAccount(userId: string) {
+  analytics?.identify(userId);
+  return analytics?.subscribe();
+}
+
+function IdentifiedApp({ session, signOut }: { session: Session; signOut(): Promise<{ error: unknown }> }) {
+  const [ready, setReady] = useState(false);
+  const signOutAttempt = useRef<symbol>(undefined);
+  const unsubscribe = useRef<() => void>(undefined);
   const userId = session.user.id;
+
+  // Mount the new account's views after AuthGate has installed its API token
+  // and the previous app has run its passive cleanup.
+  useEffect(() => setReady(true), []);
 
   // Identified by account id ONLY.
   //
@@ -55,20 +69,49 @@ function IdentifiedApp({ session, signOut }: { session: Session; signOut(): void
   // personal data held by a third party — in a product whose pitch is that
   // what you watch stays yours. Add it back as one argument if you ever want
   // PostHog to be a support tool, but make that the decision it is.
-  useEffect(() => {
-    if (!analytics) return;
-    if (previousUserId.current === userId) return;
-    if (previousUserId.current) analytics.reset();
-    analytics.identify(userId);
-    previousUserId.current = userId;
-  }, [userId]);
+  useLayoutEffect(() => {
+    if (!ready) return;
+    unsubscribe.current = subscribeAccount(userId);
+    return () => {
+      signOutAttempt.current = undefined;
+      if (!unsubscribe.current) return;
+      unsubscribe.current();
+      unsubscribe.current = undefined;
+      analytics?.releaseIdentity();
+    };
+  }, [ready, userId]);
 
-  useEffect(() => analytics?.subscribe(), []);
+  async function handleSignOut() {
+    if (signOutAttempt.current) return;
+    const attempt = Symbol();
+    signOutAttempt.current = attempt;
+    if (unsubscribe.current) {
+      unsubscribe.current();
+      unsubscribe.current = undefined;
+      analytics?.reset();
+    }
 
-  const handleSignOut = () => {
-    analytics?.reset();
-    signOut();
-  };
+    try {
+      const { error } = await signOut();
+      if (!error) return;
+    } catch {
+      // Supabase can also reject before it returns an error result.
+    }
 
-  return <SaviApp onSignOut={handleSignOut} />;
+    if (signOutAttempt.current !== attempt) return;
+    try {
+      if (!analytics) return;
+      // Auth can change before React commits the corresponding unmount.
+      const current = await supabase?.auth.getSession();
+      if (signOutAttempt.current === attempt && current?.data.session?.user.id === userId && !current.error) {
+        unsubscribe.current = subscribeAccount(userId);
+      }
+    } catch {
+      // An unreadable session cannot confirm that this account is still signed in.
+    } finally {
+      if (signOutAttempt.current === attempt) signOutAttempt.current = undefined;
+    }
+  }
+
+  return ready ? <SaviApp onSignOut={() => void handleSignOut()} /> : null;
 }
