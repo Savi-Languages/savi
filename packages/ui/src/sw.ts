@@ -177,6 +177,7 @@ async function driveFetch(
   if (!token) return null;
   let res = await fetch(url, {
     headers: { ...headers, authorization: `Bearer ${token}` },
+    cache: "no-store",
     signal,
   });
   if (res.status === 401) {
@@ -184,6 +185,7 @@ async function driveFetch(
     if (!token) return res;
     res = await fetch(url, {
       headers: { ...headers, authorization: `Bearer ${token}` },
+      cache: "no-store",
       signal,
     });
   }
