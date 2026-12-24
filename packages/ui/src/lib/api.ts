@@ -396,7 +396,11 @@ export class ApiClient {
         Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
       );
     }
-    return (await res.json()) as T;
+    const value = (await res.json()) as T;
+    if (path === "/v2/settings" && res.headers?.get("x-savi-offline") === "1") {
+      return { ...value, offline: true };
+    }
+    return value;
   }
 
   async getJson<T>(path: string): Promise<T> {
@@ -933,6 +937,7 @@ export class ApiClient {
   /** A user retry or restored connection can resolve a transport error.
    * Keep HTTP cooldowns, including Retry-After and authentication failures. */
   retrySettingsConnection(): void {
+    if (this.settingsCached?.value.offline) this.settingsCached = null;
     const error = this.settingsFailure?.error;
     if (error instanceof ApiError && error.status === 0)
       this.settingsFailure = null;

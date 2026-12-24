@@ -13,16 +13,21 @@ import {
 } from "react";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
+import { accountSubject } from "../lib/accountSubject";
 import {
   updateAudioSync,
   useAudioSync,
   useAudioSyncLoadFailed,
   useAudioSyncLoaded,
 } from "../lib/audioSyncSettings";
-import { loadDriveLibrary, type DriveEpisode } from "../lib/driveLibrary";
+import { assembleDriveEpisodes, type DriveEpisode } from "../lib/driveLibrary";
 import { useDriveSyncStatus } from "../lib/driveSyncStatus";
 import { bumpLibrary } from "../lib/libraryRevision";
 import { api, daemonApi, drive } from "../lib/instances";
+import {
+  nativeEpisodeDownloads,
+  preserveDriveEpisodes,
+} from "../lib/episodeDownloads";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
 import Icon from "./Icon";
@@ -109,6 +114,15 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   // A daemon (local disk to restore onto) only exists on desktop.
   const daemonAvailable = daemonApi.hasBaseUrl;
+  const downloads = nativeEpisodeDownloads();
+  const canPreserve = daemonAvailable || Boolean(downloads?.list);
+  const inventoryRequest = useRef(0);
+  useEffect(
+    () => () => {
+      inventoryRequest.current++;
+    },
+    [],
+  );
   // Synchronous re-entrancy guard: `busy` is React state and updates a tick
   // late, so a rapid double-click (or a click during an in-flight op) would
   // otherwise start a SECOND mutating op — which for vault creation raced in
@@ -266,7 +280,10 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // (see the cloud's delete_drive), so the folder is still there to reuse.
   const finishDisconnect = useCallback(async () => {
     if (!mounted.current) return;
+    const owner = accountSubject(api.token);
     await api.disconnectDrive();
+    if (accountSubject(api.token) !== owner)
+      throw Error("Account changed during disconnect");
     if (!mounted.current) return;
     drive.clearToken();
     await updateAudioSync(api, { enabled: false });
@@ -290,14 +307,29 @@ export default function DriveSyncSection({ openExternal }: Props) {
     setRestoreProgress(null);
     setDisconnectPrompt(true);
     setDriveEpisodes(null);
-    if (daemonAvailable) {
-      loadDriveLibrary(drive)
-        .then(setDriveEpisodes)
-        .catch(() => setDriveEpisodes([]));
+    const request = ++inventoryRequest.current;
+    if (canPreserve) {
+      // Disconnect needs a fresh complete inventory, never an offline cache.
+      drive
+        .listSaviFiles()
+        .then(assembleDriveEpisodes)
+        .then((eps) => {
+          if (request === inventoryRequest.current) setDriveEpisodes(eps);
+        })
+        .catch((error) => {
+          if (request === inventoryRequest.current)
+            setError(
+              toSaviError(error, {
+                component: "ui.driveSyncSection",
+                code: "load_failed",
+              }),
+            );
+        });
     }
-  }, [daemonAvailable]);
+  }, [canPreserve]);
 
   const cancelDisconnect = useCallback(() => {
+    inventoryRequest.current++;
     setDisconnectPrompt(false);
     setDriveEpisodes(null);
     setRestoreProgress(null);
@@ -309,7 +341,29 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const downloadAndDisconnect = useCallback(
     () =>
       void runOp("disconnecting", async () => {
-        const eps = driveEpisodes ?? [];
+        const owner = accountSubject(api.token);
+        const check = () => {
+          if (accountSubject(api.token) !== owner)
+            throw Error("Account changed during download");
+        };
+        if (driveEpisodes === null)
+          throw Error("Check the synced library before downloading.");
+        const eps = driveEpisodes;
+        if (!daemonAvailable && downloads?.list) {
+          await preserveDriveEpisodes(
+            eps,
+            downloads,
+            finishDisconnect,
+            setRestoreProgress,
+            check,
+          );
+          bumpLibrary();
+          setNotice(
+            `Saved ${eps.length} recording${eps.length === 1 ? "" : "s"} on ` +
+              `this device. You can keep listening after disconnecting.`,
+          );
+          return;
+        }
         if (eps.length === 0) {
           await finishDisconnect();
           return;
@@ -321,8 +375,10 @@ export default function DriveSyncSection({ openExternal }: Props) {
         // 2. Download each episode back to local disk (token still valid).
         setRestoreProgress({ done: 0, total: eps.length });
         for (let i = 0; i < eps.length; i += 1) {
+          check();
           await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
           if (!mounted.current) return;
+          check();
           setRestoreProgress({ done: i + 1, total: eps.length });
         }
         // 3. VERIFY every episode is actually on disk before revoking Drive
@@ -344,10 +400,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
           `Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} ` +
             `back to this device.`,
         );
+        check();
         // 4. Now it's safe to revoke.
         await finishDisconnect();
       }),
-    [driveEpisodes, finishDisconnect, runOp],
+    [driveEpisodes, finishDisconnect, runOp, daemonAvailable, downloads],
   );
 
   return (
@@ -480,7 +537,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
 
           {disconnectPrompt ? (
             <div className="drive-disconnect">
-              {!daemonAvailable ? (
+              {!canPreserve ? (
                 <>
                   <p>
                     Your episodes stay in your Google Drive, but Savi loses
@@ -507,7 +564,25 @@ export default function DriveSyncSection({ openExternal }: Props) {
                   </div>
                 </>
               ) : driveEpisodes === null ? (
-                <p className="drawer-status">Checking your synced library…</p>
+                <div>
+                  <p className="drawer-status">
+                    {error
+                      ? "Your library could not be checked."
+                      : "Checking your synced library…"}
+                  </p>
+                  {error && (
+                    <button className="linklike" onClick={openDisconnectPrompt}>
+                      Retry
+                    </button>
+                  )}
+                  <button
+                    className="linklike"
+                    disabled={busy !== null}
+                    onClick={cancelDisconnect}
+                  >
+                    Cancel
+                  </button>
+                </div>
               ) : driveEpisodes.length === 0 ? (
                 <>
                   <p>
@@ -538,8 +613,9 @@ export default function DriveSyncSection({ openExternal }: Props) {
                     You have <strong>{driveEpisodes.length}</strong> episode
                     {driveEpisodes.length === 1 ? "" : "s"} synced to Drive.
                     Download them back to this device before disconnecting?
-                    (They stay in your Drive either way, but Savi loses access
-                    here after disconnecting.)
+                    (They stay in your Drive either way, but Savi loses online
+                    access here after disconnecting. Saved downloads stay
+                    available.)
                   </p>
                   {restoreProgress && (
                     <p className="drawer-status">

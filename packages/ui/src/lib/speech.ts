@@ -21,6 +21,22 @@ export interface VoiceLike {
   default?: boolean;
 }
 
+export interface SpeechHost {
+  available(): boolean;
+  ready(): boolean;
+  voices(): VoiceLike[];
+  prime(): void;
+  subscribe(cb: () => void): () => void;
+  speak(text: string, lang: string): Promise<void>;
+  cancel(): void;
+}
+let host: SpeechHost | null = null;
+let hostGeneration = 0;
+export function configureSpeechHost(next: SpeechHost | null): void {
+  stopSpeaking();
+  host = next;
+}
+
 function speech(): SpeechSynthesis | null {
   if (typeof window === "undefined") return null;
   return window.speechSynthesis ?? null;
@@ -28,6 +44,7 @@ function speech(): SpeechSynthesis | null {
 
 /** Is speech available at all? Drives whether the replay button renders. */
 export function speechAvailable(): boolean {
+  if (host) return host.available();
   return (
     speech() !== null && typeof window.SpeechSynthesisUtterance === "function"
   );
@@ -81,6 +98,12 @@ export function pickVoice(
 export type VoiceStatus = "ready" | "missing" | "unknown";
 
 export function voiceStatus(lang: string): VoiceStatus {
+  if (host)
+    return !lang.trim() || !host.ready()
+      ? "unknown"
+      : pickVoice(host.voices(), lang)
+        ? "ready"
+        : "missing";
   const s = speech();
   if (!s || !speechAvailable() || !(lang ?? "").trim()) return "unknown";
   const voices = s.getVoices() as unknown as VoiceLike[];
@@ -92,6 +115,7 @@ export function voiceStatus(lang: string): VoiceStatus {
  * Re-run `cb` when the platform's voice list changes. Returns an unsubscribe.
  */
 export function onVoicesChanged(cb: () => void): () => void {
+  if (host) return host.subscribe(cb);
   const s = speech();
   if (!s || typeof s.addEventListener !== "function") return () => {};
   s.addEventListener("voiceschanged", cb);
@@ -106,6 +130,10 @@ export function onVoicesChanged(cb: () => void): () => void {
  * the worst possible one to lose.
  */
 export function primeVoices(): void {
+  if (host) {
+    host.prime();
+    return;
+  }
   const s = speech();
   if (!s) return;
   s.getVoices();
@@ -179,6 +207,24 @@ export function speak(
     options?.onDone?.();
   };
 
+  if (host) {
+    stopSpeaking();
+    if (!text.trim() || !host.available() || voiceStatus(lang) === "missing") {
+      done();
+      return;
+    }
+    const generation = hostGeneration;
+    releaseHold = holdSelfAudio();
+    options?.onStart?.();
+    void host
+      .speak(text, lang)
+      .catch(() => {})
+      .finally(() => {
+        if (generation === hostGeneration) endHold();
+        done();
+      });
+    return;
+  }
   const s = speech();
   if (!s || !text.trim() || !speechAvailable()) {
     done();
@@ -238,6 +284,8 @@ export function speak(
 
 /** Stop any in-flight speech (leaving the reviewer, unmount). */
 export function stopSpeaking(): void {
+  hostGeneration++;
+  host?.cancel();
   try {
     speech()?.cancel();
   } catch {

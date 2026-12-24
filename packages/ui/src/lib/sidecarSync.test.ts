@@ -41,23 +41,16 @@ describe("findActiveLineIndex", () => {
     expect(findActiveLineIndex(LINES, 8999)).toBe(2);
   });
 
-  it("lingers on the previous line for up to 1500ms into a gap", () => {
-    expect(findActiveLineIndex(LINES, 5000)).toBe(1); // just past line 1's end
-    expect(findActiveLineIndex(LINES, 6500)).toBe(1); // exactly endMs + 1500
-    expect(findActiveLineIndex(LINES, 6501)).toBe(-1); // past the linger window
-    // still in the gap, no longer lingering
-    expect(findActiveLineIndex(LINES, 6999)).toBe(-1);
+  it("keeps the last spoken line highlighted across a dialogue gap", () => {
+    expect(findActiveLineIndex(LINES, 5000)).toBe(1);
+    expect(findActiveLineIndex(LINES, 6500)).toBe(1);
+    expect(findActiveLineIndex(LINES, 6501)).toBe(1);
+    expect(findActiveLineIndex(LINES, 6999)).toBe(1);
   });
 
-  it("lingers after the last line, then returns -1", () => {
+  it("keeps the last line highlighted through the end of the episode", () => {
     expect(findActiveLineIndex(LINES, 9000)).toBe(2);
     expect(findActiveLineIndex(LINES, 10500)).toBe(2);
-    expect(findActiveLineIndex(LINES, 10501)).toBe(-1);
-  });
-
-  it("honors a custom linger window", () => {
-    expect(findActiveLineIndex(LINES, 5400, 200)).toBe(-1);
-    expect(findActiveLineIndex(LINES, 5100, 200)).toBe(1);
   });
 
   it("returns -1 for an empty transcript", () => {

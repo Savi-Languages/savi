@@ -1,0 +1,18 @@
+# Original bundled audio -> native converter/storage/review. This does not
+# assert a ReplayKit cross-app capture; that acceptance requires a physical
+# iPhone.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "capture"
+- tapOn: "Prepare device capture QA"
+- tapOn: "Prepare iOS local recording fixture"
+- extendedWaitUntil:
+    visible: "PASS: original local recording fixture.*"
+    timeout: 30000
+- tapOn:
+    text: "Verify capture parts"
+    retryTapIfNoChange: true
+- assertVisible: "PASS: 4 numbered parts.*"
+- takeScreenshot: native-ios-capture-parts
+- stopApp

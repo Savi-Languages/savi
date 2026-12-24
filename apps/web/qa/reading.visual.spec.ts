@@ -101,14 +101,28 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Replay options", exact: true })
     .click();
+  // Back seeks and starts playback at 1.5×. Measure the position at play,
+  // before the automation round trip can add another second of audio.
+  const restart = await page
+    .locator("audio")
+    .evaluateHandle((audio: HTMLAudioElement) => {
+      const sample = { seconds: Infinity };
+      audio.addEventListener(
+        "play",
+        () => {
+          sample.seconds = audio.currentTime;
+        },
+        { once: true },
+      );
+      return sample;
+    });
   await page
     .getByRole("button", { name: "Back 10 seconds", exact: true })
     .click();
-  expect(
-    await page
-      .locator("audio")
-      .evaluate((a: HTMLAudioElement) => a.currentTime),
-  ).toBeLessThan(1);
+  await expect
+    .poll(() => restart.evaluate((sample) => sample.seconds))
+    .toBeLessThan(1);
+  await restart.dispose();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Read", exact: true }).click();
   await expect(page.locator(".reading-word rt")).toHaveCount(0);
@@ -118,6 +132,12 @@ test("reader settings, replay controls, timer, and display persist", async ({
   );
   await shot(page, info, "night-reading");
   await page.getByRole("button", { name: "Back to reading library" }).click();
+  // Back flushes progress before navigating. Reload only after the library
+  // mounts and the QA shell restores its URL instead of the app's /reading.
+  await expect(
+    page.getByRole("heading", { name: "Reading", exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/qa\/reading\.html$/);
   await page.reload();
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);

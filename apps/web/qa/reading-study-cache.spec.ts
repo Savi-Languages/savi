@@ -12,9 +12,22 @@ test(
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
+    const phrase = page.getByRole("region", {
+      name: "Selected text translation",
+    });
+    const full = page.getByRole("region", { name: "Sentence translation" });
+    await page
+      .getByRole("button", {
+        name: "Translate selected word or phrase",
+        exact: true,
+      })
+      .click();
+    await expect(phrase).toHaveText("rain");
+    await expect(full).toBeHidden();
     await page
       .getByRole("button", { name: "Translate sentence", exact: true })
       .click();
+    await expect(phrase).toHaveText("rain");
     await expect(
       page.getByText("Translation saved on this device", { exact: true }),
     ).toBeVisible();
@@ -31,6 +44,13 @@ test(
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
       .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .click();
+    // The per-book English subtitle preference is off. A cached sentence
+    // stays hidden until requested, even after translating a selection.
+    await expect(phrase).toBeHidden();
+    await expect(full).toBeHidden();
+    await page
+      .getByRole("button", { name: "Show translation", exact: true })
       .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),

@@ -15,6 +15,10 @@ savi-core = { path = "../savi-core" }
 [dev-dependencies]
 savi-core = { path = "../savi-core", features = ["ja"] }
 
+[[example]]
+name = "export-reading-dictionary"
+required-features = ["dict"]
+
 [dependencies.jmdict]
 version = "2"
 optional = true
