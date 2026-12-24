@@ -2,6 +2,7 @@
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
+    reading_knowledge::ReadingKnowledge,
     AppState,
 };
 use axum::{extract::State, Json};
@@ -53,11 +54,31 @@ pub async fn episode(
         .ok_or_else(|| ApiError::bad_request("Unsupported language"))?;
     let projection = crate::routes::projections(&s, &user, &b.lang).await?;
     let prior = savi_core::vocab::buckets_from_aggs(&projection.aggs);
+    let knowledge = ReadingKnowledge::with_projection(
+        &s,
+        &user,
+        &b.lang,
+        projection.clone(),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        // Annotation and synthesis still work from the user's own projection.
+        crate::savi_warn!("study_episode optional_evidence_unavailable");
+        ReadingKnowledge::without_imports(projection)
+    });
     let result = tokio::task::spawn_blocking(move || {
         let lines = b
             .lines
             .iter()
-            .map(|line| annotate_line(line, &b.lang, analyzer.as_ref(), &prior))
+            .map(|line| {
+                annotate_line(
+                    line,
+                    &b.lang,
+                    analyzer.as_ref(),
+                    &prior,
+                    &knowledge,
+                )
+            })
             .collect::<Vec<_>>();
         let input = b
             .lines
@@ -85,6 +106,7 @@ fn annotate_line(
     lang: &str,
     analyzer: &dyn Analyzer,
     prior: &HashMap<String, Bucket>,
+    knowledge: &ReadingKnowledge,
 ) -> Value {
     let raw = annotate::annotate_line(analyzer, &line.text);
     let merged = dict::merge_compounds(lang, raw.clone());
@@ -101,16 +123,22 @@ fn annotate_line(
                 consumed += part.text.len();
                 components.push(part);
             }
+            let reportable = components.iter().any(|p| p.lemma.is_some());
             if components.len() <= 1 {
                 components.clear();
             }
-            let bucket = token.lemma.as_ref().and_then(|l| prior.get(l));
+            let lemma = token.lemma.as_ref().filter(|_| reportable);
+            let bucket = lemma.and_then(|l| prior.get(l));
+            let status = lemma
+                .and_then(|l| knowledge.status(l, &token.text, reportable));
             json!({
                 "text": token.text,
                 "reading": token.reading,
                 "lemma": token.lemma,
                 "bucket": bucket,
-                "parts": components
+                "parts": components,
+                "reportable": reportable,
+                "status": status
             })
         })
         .collect::<Vec<_>>();
