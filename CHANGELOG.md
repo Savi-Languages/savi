@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.86.7 — Conditional study coverage
+
+- Refresh vocabulary labels by sending a saved list key instead of the full transcript. A client can resend the terms if the server has evicted them.
+- Use the same evidence rules in Reading and episode analysis. Keep incomplete history distinct from confirmed new vocabulary.
+
 ## 0.86.6 — Native mobile and offline study
 
 - Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.

@@ -156,6 +156,12 @@ jobs:
           cargo test -p savi-core --release --test simulate_scale \
             -- --ignored
 
+      - name: Cloud study routes without PostgreSQL
+        run: |
+          cargo check -p savi-cloud --all-targets --locked
+          cargo test -p savi-cloud --locked --lib --test api \
+            --test mobile_study --test reading --test live_route_compat
+
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
       # schema changes land. The tests needing a live database skip themselves.
