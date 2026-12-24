@@ -43,22 +43,28 @@ async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
 
 /** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
  *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
-export async function resolveAudioUrl(episode: LibraryEpisode): Promise<ResolvedAudio> {
+export async function resolveAudioUrl(
+  episode: LibraryEpisode,
+  signal?: AbortSignal,
+): Promise<ResolvedAudio> {
+  signal?.throwIfAborted();
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
   const fileId = episode.drive!.audioFileId;
   if (hasServiceWorker()) {
     await primeServiceWorkerToken();
+    signal?.throwIfAborted();
     return { url: driveAudioUrl(fileId) };
   }
-  const res = await drive.getMedia(fileId);
+  const res = await drive.getMedia(fileId, null, signal);
   if (!res.ok) throw new Error(`Drive audio ${res.status}`);
   // Force audio/mp4: Drive's alt=media serves the bytes as octet-stream (and
   // the Tauri fetch doesn't carry a usable blob type), and WebKit's <audio>
   // rejects anything that isn't exactly audio/mp4 ("source not supported") —
   // the same reason the daemon forces this MIME when serving local audio.
   const blob = new Blob([await res.arrayBuffer()], { type: "audio/mp4" });
+  signal?.throwIfAborted();
   const url = URL.createObjectURL(blob);
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }

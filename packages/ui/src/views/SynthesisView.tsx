@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { PlaybackHandoff } from "../lib/playbackHandoff";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
 import { useFakeProgress } from "../lib/fakeProgress";
@@ -10,6 +11,8 @@ import Icon from "./Icon";
 interface Props {
   episode: EpisodeSummary;
   onBack(): void;
+  playerMinimized?: boolean;
+  handoff?: PlaybackHandoff;
 }
 
 interface RecapState {
@@ -18,7 +21,9 @@ interface RecapState {
   words: string[] | null;
 }
 
-export default function SynthesisView({ episode, onBack }: Props) {
+export default function SynthesisView({
+  episode, onBack, playerMinimized, handoff,
+}: Props) {
   const [report, setReport] = useState<SynthesisReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set<string>());
@@ -97,7 +102,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
       : null;
 
   return (
-    <div className="overlay">
+    <div className={playerMinimized ? "overlay above-player" : "overlay"}>
       <header className="topbar">
         <button className="icon-btn" aria-label="Back to player" onClick={onBack}>
           ‹
@@ -134,7 +139,16 @@ export default function SynthesisView({ episode, onBack }: Props) {
             </h2>
             <div className="recap-card">
               {recap !== null && (
-                <audio className="recap-audio" controls preload="metadata" src={recap.src} />
+                <audio
+                  className="recap-audio"
+                  controls
+                  preload="metadata"
+                  src={recap.src}
+                  ref={(audio) => {
+                    if (handoff) handoff.recap = audio;
+                  }}
+                  onPlay={() => handoff?.playRecap()}
+                />
               )}
               {recap !== null && recap.words !== null && recap.words.length > 0 && (
                 <p className="recap-words">{recap.words.join(" · ")}</p>

@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { PlaybackHandoff } from "./lib/playbackHandoff";
 import {
   resetAnkiKnowledgeStatus,
   startAnkiKnowledgeSync,
@@ -32,6 +33,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
   const playing = useNowPlaying();
+  const [handoff] = useState(() => new PlaybackHandoff());
+  const [dismissed, setDismissed] = useState<string | null>(null);
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -76,11 +79,15 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   const routeWantsPlayer =
     routeEpisode !== null &&
     (routeEpisode.view === "player" || routeEpisode.view === "synthesis");
+  // Dismissing the mini player while reading a preview is not a request
+  // to download or start that preview.
+  const stayPreview = dismissed === routeEpisode?.episode.id;
   useEffect(() => {
-    if (playing === null && routeEpisode && routeWantsPlayer) {
+    if (!stayPreview || playing !== null) setDismissed(null);
+    if (playing === null && routeEpisode && routeWantsPlayer && !stayPreview) {
       setNowPlaying(routeEpisode.episode, routeEpisode.showKey);
     }
-  }, [playing, routeEpisode, routeWantsPlayer]);
+  }, [playing, routeEpisode, routeWantsPlayer, stayPreview]);
 
   // The owner as rendered THIS frame: the store's, or — for the one render
   // before the effect above lands — the route's episode itself, so the first
@@ -88,7 +95,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   // catching up is not a remount) instead of flashing a preview first.
   const owner =
     playing ??
-    (routeEpisode && routeWantsPlayer
+    (routeEpisode && routeWantsPlayer && !stayPreview
       ? { episode: routeEpisode.episode, showKey: routeEpisode.showKey }
       : null);
   const ownerOnScreen =
@@ -98,23 +105,23 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     routeEpisode.episode.id === owner.episode.id;
   // A different episode's player view while the owner plays: preview it.
   const previewEpisode =
-    owner !== null && routeEpisode !== null && routeWantsPlayer && !ownerOnScreen
+    routeEpisode !== null && routeWantsPlayer && !ownerOnScreen
       ? routeEpisode
       : null;
 
   // The persistent player (audio keeps playing when you leave — the move the
   // synthesis overlay always made, generalized to every route): mounted while
   // an episode is loaded, full-bleed on its own view, a mini bar everywhere
-  // else. Keyed on the episode so a takeover remounts — which is exactly what
-  // stops the old audio and starts the new.
+  // else. Both siblings use the episode ID so React preserves the audio
+  // element that received the user's Play gesture during promotion.
   const player = owner !== null && (
     <PlayerView
       key={owner.episode.id}
       episode={owner.episode}
       showKey={owner.showKey}
       minimized={!ownerOnScreen}
-      autoplay={owner.autoplay === true}
-      startMs={owner.startMs}
+      handoff={handoff}
+      covered={ownerOnScreen && routeEpisode?.view === "synthesis"}
       withSidebar={routeEpisode === null}
       reviewActive={route.page === "review"}
       onBack={goBack}
@@ -126,7 +133,10 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           showKey: owner.showKey,
         })
       }
-      onDismiss={clearNowPlaying}
+      onDismiss={() => {
+        setDismissed(previewEpisode?.episode.id ?? null);
+        clearNowPlaying();
+      }}
       onSynthesis={() =>
         navigate({
           page: "relisten",
@@ -146,18 +156,17 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     />
   );
 
-  // The preview: a second PlayerView with no audio of its own. Its ▶ hands
-  // ownership over (with autoplay, so the press it just got is honoured),
-  // at which point this instance unmounts and the owner remounts as it.
   const preview = previewEpisode !== null && (
     <PlayerView
-      key={`preview:${previewEpisode.episode.id}`}
+      key={previewEpisode.episode.id}
       episode={previewEpisode.episode}
       showKey={previewEpisode.showKey}
       preview
-      footerInset
-      onPlayRequest={(startMs) =>
-        setNowPlaying(previewEpisode.episode, previewEpisode.showKey, { autoplay: true, startMs })
+      footerInset={owner !== null}
+      handoff={handoff}
+      covered={previewEpisode.view === "synthesis"}
+      onPlayRequest={() =>
+        setNowPlaying(previewEpisode.episode, previewEpisode.showKey)
       }
       onBack={goBack}
       onSynthesis={() =>
@@ -199,7 +208,12 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       {player}
       {preview}
       {routeEpisode?.view === "synthesis" && (
-        <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
+        <SynthesisView
+          episode={routeEpisode.episode}
+          onBack={goBack}
+          playerMinimized={owner !== null && previewEpisode !== null}
+          handoff={handoff}
+        />
       )}
       {routeEpisode?.view === "takes" && (
         <TakesView episode={routeEpisode.episode} onBack={goBack} playerMinimized={playing !== null} />

@@ -617,6 +617,21 @@ button {
   margin: 0 auto;
 }
 
+.playback-notice {
+  color: var(--muted);
+  font-size: 0.875rem;
+  padding: 4px 0;
+  text-align: center;
+}
+
+.overlay.above-player {
+  bottom: calc(72px + env(safe-area-inset-bottom));
+}
+
+.overlay.above-player .overlay-body {
+  padding-bottom: 12px;
+}
+
 .overlay-body {
   flex: 1;
   overflow-y: auto;

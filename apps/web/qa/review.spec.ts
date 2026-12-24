@@ -219,3 +219,21 @@ test('the player draws its controls as icons, not glyphs',async({page},info)=>{
   }
   await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
 });
+
+test('Synthesis clears the other episode mini player', async ({ page }) => {
+  await page.route('**/v2/episodes/**/audio*', route =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.goto('/qa/?surface=synthesis-preview');
+  const last = page.getByRole('button', { name: 'Mark 単語30 as known' });
+  const mini = page.getByRole('button', { name: 'Open the player' });
+  await expect(last).toBeVisible();
+  await page.locator('.overlay-body').evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const row = await last.boundingBox();
+  const player = await mini.boundingBox();
+  if (!row || !player) throw Error('Missing report or mini player');
+  expect(row.y + row.height).toBeLessThanOrEqual(player.y);
+  await last.click({ trial: true });
+});
