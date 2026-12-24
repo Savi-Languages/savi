@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
-import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
 import {
-  loadCaptureConsent,
+  watchCaptureConsent,
   resetCaptureConsent,
   useConsentState,
 } from "../lib/captureConsent";
@@ -29,6 +29,7 @@ interface Props {
  */
 export default function AuthGate({ client, signedIn }: Props) {
   const { session, ready } = useSession(client);
+  const [owner, setOwner] = useState<string>();
   const consent = useConsentState();
 
   // Was someone signed in? Distinguishes a SIGN-OUT (reset the route, so the
@@ -39,10 +40,13 @@ export default function AuthGate({ client, signedIn }: Props) {
   useEffect(() => {
     const token = session?.access_token ?? "";
     api.setToken(token);
-    if (!token) {
-      // Signing out clears the record so the next account is asked on its own
-      // terms rather than inheriting this one's answer.
+    const account = session?.user.id;
+    setOwner(account);
+    if (!token || account !== owner) {
+      resetAudioSync();
       resetCaptureConsent();
+    }
+    if (!token) {
       // Here and not in <App>'s unmount: App also unmounts for a consent
       // re-check or a StrictMode remount, and resetting there threw away
       // the URL the user was on.
@@ -63,15 +67,13 @@ export default function AuthGate({ client, signedIn }: Props) {
     // back to defaults on a fresh device (sync looked "off" until re-enabled).
     // Re-runs on token refresh, so a change made on another device propagates.
     if (token) {
-      void loadAudioSync(api);
-      // The roaming target language, shared with the browser extension (SV-8).
-      void loadAppLang(api);
-      // Play-time condensation toggle (skip gaps between dialogue).
-      void loadCondensedPlayback(api);
-      // Whether this account has been told what Savi listens to (SV-37).
-      void loadCaptureConsent(api);
+      return watchCaptureConsent(api, (settings) => {
+        void loadAudioSync(api, settings);
+        void loadAppLang(api, settings);
+        void loadCondensedPlayback(api, settings);
+      });
     }
-  }, [session]);
+  }, [session?.access_token, session?.user.id]);
 
   if (!ready) {
     return (
@@ -85,7 +87,7 @@ export default function AuthGate({ client, signedIn }: Props) {
   // so `unknown` is the normal state for a moment on every boot, not an error.
   // Showing the loading state through it is what stops the disclosure flashing
   // at somebody who accepted long ago on another device.
-  if (consent.status === "unknown") {
+  if (owner !== session.user.id || consent.status === "unknown") {
     return (
       <div className="auth">
         <p className="auth-sub">Loading…</p>

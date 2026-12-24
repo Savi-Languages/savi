@@ -68,6 +68,7 @@ export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = {
   enabled: false,
 };
 
+let revision = 0;
 let current: CondensedPlaybackSettings = { ...DEFAULT_CONDENSED_PLAYBACK };
 const listeners = new Set<() => void>();
 
@@ -91,9 +92,14 @@ function normalize(value: unknown): CondensedPlaybackSettings {
 
 /** Load from the cloud (call on sign-in). Failures keep the default — same
  *  code path as offline / opted-out. */
-export async function loadCondensedPlayback(api: ApiClient): Promise<void> {
+export async function loadCondensedPlayback(
+  api: ApiClient,
+  settings = api.getSettings("condensedPlayback"),
+): Promise<void> {
+  const load = ++revision;
   try {
-    const res = await api.getSettings();
+    const res = await settings;
+    if (load !== revision) return;
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
   } catch {
@@ -105,6 +111,7 @@ export async function loadCondensedPlayback(api: ApiClient): Promise<void> {
 
 /** Optimistic write-through (LWW). */
 export function setCondensedPlayback(api: ApiClient, enabled: boolean): void {
+  revision++;
   current = { enabled };
   emit();
   void api.putSetting(SETTING_KEY, current, Date.now()).catch(() => {
