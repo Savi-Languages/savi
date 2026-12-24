@@ -208,6 +208,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
+  const untimed = item?.textTiming === "untimed";
   function startEpisode(
     show: string,
     title: string,
@@ -266,6 +267,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     const onKey = (event: KeyboardEvent) => {
       if (
         !item ||
+        untimed ||
         !session ||
         event.defaultPrevented ||
         event.repeat ||
@@ -290,9 +292,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, session, audioState]);
+  }, [item, session, audioState, untimed]);
   async function play(restart = false) {
-    if (!item || audioState === "loading") return;
+    if (!item || untimed || audioState === "loading") return;
     if (audioState === "playing" && !restart) {
       player.current?.pause();
       return;
@@ -808,40 +810,42 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
               <div className="flex flex-col gap-2">
                 <h2 className="text-2xl font-semibold leading-snug sm:text-3xl">
-                  {item.learningKind === "listening" && !revealed
+                  {!untimed && item.learningKind === "listening" && !revealed
                     ? "What did you hear?"
                     : item.focus || "What does this line mean?"}
                 </h2>
               </div>
 
-              <button
-                className={`${primaryButton} w-full sm:w-fit`}
-                disabled={audioState === "loading"}
-                onClick={() => void play()}
-                aria-keyshortcuts="s"
-                title="Press S to replay this card’s audio"
-              >
-                {audioState === "loading" ? (
-                  "Loading audio…"
-                ) : audioState === "playing" ? (
-                  "Pause audio"
-                ) : (
-                  <>
-                    <Icon name="play" size={14} className="mr-1.5" />
-                    Play episode audio
-                  </>
-                )}
-                <kbd
-                  aria-hidden="true"
-                  className={
-                    "review-shortcut ml-3 rounded border border-current/30 " +
-                    "px-1.5 py-0.5 text-xs font-normal"
-                  }
+              {!untimed && (
+                <button
+                  className={`${primaryButton} w-full sm:w-fit`}
+                  disabled={audioState === "loading"}
+                  onClick={() => void play()}
+                  aria-keyshortcuts="s"
+                  title="Press S to replay this card’s audio"
                 >
-                  S
-                </kbd>
-              </button>
-              {audioMessage && (
+                  {audioState === "loading" ? (
+                    "Loading audio…"
+                  ) : audioState === "playing" ? (
+                    "Pause audio"
+                  ) : (
+                    <>
+                      <Icon name="play" size={14} className="mr-1.5" />
+                      Play episode audio
+                    </>
+                  )}
+                  <kbd
+                    aria-hidden="true"
+                    className={
+                      "review-shortcut ml-3 rounded border border-current/30 " +
+                      "px-1.5 py-0.5 text-xs font-normal"
+                    }
+                  >
+                    S
+                  </kbd>
+                </button>
+              )}
+              {!untimed && audioMessage && (
                 <p role="status" className="text-sm text-muted">
                   {audioMessage}
                 </p>
@@ -996,13 +1000,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         Save as bookmark
                       </button>
                     )}
-                    <button
-                      className={secondaryButton}
-                      disabled={busy}
-                      onClick={() => void rate("listening")}
-                    >
-                      I knew it, but missed the sound
-                    </button>
+                    {!untimed && (
+                      <button
+                        className={secondaryButton}
+                        disabled={busy}
+                        onClick={() => void rate("listening")}
+                      >
+                        I knew it, but missed the sound
+                      </button>
+                    )}
                     <button
                       className={secondaryButton}
                       disabled={busy}

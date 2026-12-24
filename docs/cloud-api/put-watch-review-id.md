@@ -1,7 +1,9 @@
 # PUT /v2/watch-review/{id}
 
-All routes require the signed-in account. Sentence actions never mark words known or change Anki.
+The `listening` action requires a timed source. Untimed items return
+HTTP 400 for this action and keep their existing review state.
 
+All routes require the signed-in account. Sentence actions never mark words known or change Anki.
 
 Body: `{ "rating": "good", "actionId": "<client UUID>" }`. New clients must preserve the action ID across network retries. Legacy callers omitting it receive a server UUID for compatibility; retry idempotence then cannot be guaranteed.
 

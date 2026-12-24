@@ -1,0 +1,285 @@
+use axum::{body::Body, http::Request};
+use http_body_util::BodyExt;
+use savi_cloud::{auth::Auth, build_router, store::InMemoryStore, AppState};
+use std::sync::Arc;
+use tower::ServiceExt;
+fn app() -> axum::Router {
+    app_with(Arc::new(InMemoryStore::default()), None)
+}
+fn app_with(
+    store: Arc<InMemoryStore>,
+    ai: Option<Arc<savi_cloud::ai::AiState>>,
+) -> axum::Router {
+    build_router(Arc::new(AppState {
+        store,
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        target_locks: Default::default(),
+        analyzers: Default::default(),
+        auth: Auth::Dev,
+        drive: None,
+        ai,
+        posters: None,
+        media: None,
+        subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
+    }))
+}
+async fn request(
+    app: axum::Router,
+    path: &str,
+    body: serde_json::Value,
+) -> (u16, serde_json::Value) {
+    request_as(app, path, "learner-a", body.to_string()).await
+}
+
+async fn request_as(
+    app: axum::Router,
+    path: &str,
+    learner: &str,
+    body: String,
+) -> (u16, serde_json::Value) {
+    let r = app
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .method("POST")
+                .header("authorization", format!("Bearer dev:{learner}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let bytes = r.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+#[tokio::test]
+async fn tokenizer_preserves_whitespace_and_punctuation() {
+    let text = "秩序を\n 守る。";
+    let (status, body) = request(
+        app(),
+        "/v2/tokenize",
+        serde_json::json!({"lang":"ja","text":text}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        body["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["text"].as_str().unwrap())
+            .collect::<String>(),
+        text
+    );
+}
+#[tokio::test]
+async fn episode_analysis_restores_annotations_and_synthesis_without_exposure()
+{
+    use savi_cloud::store::Store;
+    let store = Arc::new(InMemoryStore::default());
+    let router = app_with(store.clone(), None);
+    let body = serde_json::json!({
+        "episodeId":"synced-ep",
+        "lang":"ja",
+        "lines":[{"index":7,"text":"秩序を 守る。"},{"index":12,"text":"秩序。"}]
+    });
+    let (status, analysis) =
+        request(router.clone(), "/v2/study/episode", body.clone()).await;
+    assert_eq!(status, 200, "{analysis}");
+    assert_eq!(analysis["annotated"]["lines"][0]["index"], 7);
+    let tokens = analysis["annotated"]["lines"][0]["tokens"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        tokens
+            .iter()
+            .map(|t| t["text"].as_str().unwrap())
+            .collect::<String>(),
+        "秩序を 守る。"
+    );
+    assert!(tokens.iter().any(|t| t["reading"] == "ちつじょ"));
+    assert_eq!(analysis["synthesis"]["knownTokens"], 0);
+    let words = analysis["synthesis"]["new"].as_array().unwrap();
+    let word = words.iter().find(|w| w["lemma"] == "秩序").unwrap();
+    assert_eq!(word["occurrences"], 2);
+    assert_eq!(word["lineIndexes"], serde_json::json!([7, 12]));
+    let streams = store.streams("learner-a", "ja").await.unwrap();
+    assert!(streams.0.is_empty());
+    assert!(streams.1.is_empty());
+    assert_eq!(
+        request(
+            router.clone(),
+            "/v2/words/mark-known",
+            serde_json::json!({"lang":"ja","lemma":"秩序"})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, known) =
+        request(router.clone(), "/v2/study/episode", body.clone()).await;
+    assert_eq!(known["synthesis"]["knownTokens"], 2);
+    assert!(known["annotated"]["lines"][0]["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["lemma"] == "秩序" && t["bucket"] == "known"));
+    assert!(!known["annotated"]["lines"][0]["flagLemmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l == "秩序"));
+    let (status, other) = request_as(
+        router.clone(),
+        "/v2/study/episode",
+        "learner-b",
+        body.to_string(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(other["synthesis"]["knownTokens"], 0);
+    assert!(other["annotated"]["lines"][0]["flagLemmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l == "秩序"));
+    let mut regional = body.clone();
+    regional["lang"] = "ja-JP".into();
+    let (status, regional) =
+        request(router.clone(), "/v2/study/episode", regional).await;
+    assert_eq!(status, 200, "{regional}");
+    assert_eq!(
+        regional, known,
+        "regional tags must use the same knowledge projection"
+    );
+    let count = store.streams("learner-a", "ja").await.unwrap();
+    assert!(count.0.is_empty());
+    assert_eq!(count.1.len(), 1);
+    assert!(store.streams("learner-b", "ja").await.unwrap().1.is_empty());
+    let (status, _) = request(
+        router.clone(),
+        "/v2/study/episode",
+        serde_json::json!({"episodeId":"ep",
+        "lang":"ja",
+    "lines":[{"index":1,"text":"x"},{"index":1,"text":"y"}]}),
+    )
+    .await;
+    assert_eq!(status, 400);
+    let r = router
+        .oneshot(
+            Request::builder()
+                .uri("/v2/study/episode")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
+
+#[tokio::test]
+async fn episode_study_keeps_annotation_order_and_sorts_synthesis_indexes() {
+    let a = app();
+    let path = "/v2/study/episode";
+    let body = |lang: &str| {
+        serde_json::json!({
+            "episodeId": "synthetic",
+            "lang": lang,
+            "lines": [
+                {"index": 12, "text": "秩序。秩序。"},
+                {"index": 7, "text": "秩序。"}
+            ]
+        })
+    };
+    let (status, result) = request(a.clone(), path, body("ja")).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["annotated"]["lines"][0]["index"], 12);
+    assert_eq!(result["annotated"]["lines"][1]["index"], 7);
+    let word = result["synthesis"]["new"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["lemma"] == "秩序")
+        .unwrap();
+    assert_eq!(word["occurrences"], 3);
+    assert_eq!(word["lineIndexes"], serde_json::json!([7, 12]));
+
+    let mut spanish = body("es");
+    spanish["lines"] = serde_json::json!([{"index": 4, "text": "La casa."}]);
+    let (status, base) = request(a.clone(), path, spanish.clone()).await;
+    assert_eq!(status, 200);
+    spanish["lang"] = "es-MX".into();
+    assert_eq!(request(a.clone(), path, spanish).await, (200, base));
+    assert_eq!(request(a, path, body("xx-YY")).await.0, 400);
+}
+
+#[tokio::test]
+async fn japanese_lookup_preserves_metadata_and_compound_parts() {
+    let router = app();
+    let r = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v2/dict/ja/%E6%97%A5%E6%9C%AC")
+                .header("authorization", "Bearer dev:learner-a")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let bytes = r.into_body().collect().await.unwrap().to_bytes();
+    let word: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(word["term"], "日本");
+    assert_eq!(word["metadata"]["kanjiLevels"].as_array().unwrap().len(), 2);
+    assert_eq!(word["kanji"].as_array().unwrap().len(), 2);
+    for k in word["kanji"].as_array().unwrap() {
+        assert!(k.get("story").is_none());
+        assert!(k.get("communityStory").is_some());
+    }
+    let body = serde_json::json!({
+        "episodeId":"parts", "lang":"ja",
+        "lines":[{"index":3,"text":"理事長選"}]
+    });
+    let (status, result) = request(router, "/v2/study/episode", body).await;
+    assert_eq!(status, 200);
+    let first = &result["annotated"]["lines"][0]["tokens"][0];
+    assert_eq!(first["text"], "理事長", "{result}");
+    assert_eq!(first["parts"][0]["text"], "理事");
+    assert_eq!(first["parts"][1]["text"], "長");
+}
+
+#[tokio::test]
+async fn escaped_transcripts_obey_both_wire_and_decoded_limits() {
+    let router = app();
+    let path = "/v2/study/episode";
+    let line = " ".repeat(16000);
+    let make = |count: u32| {
+        let lines = (0..count)
+            .map(|i| serde_json::json!({"index":i,"text":line}))
+            .collect::<Vec<_>>();
+        serde_json::json!({
+            "episodeId":"escaped","lang":"es","lines":lines
+        })
+        .to_string()
+        .replace(' ', r"\u0020")
+    };
+    let raw = make(23);
+    assert!(raw.len() > 2 * 1024 * 1024);
+    let (status, reply) =
+        request_as(router.clone(), path, "learner-a", raw).await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["annotated"]["lines"].as_array().unwrap().len(), 23);
+    for (count, expected) in [(32, 400), (45, 413)] {
+        let (status, _) =
+            request_as(router.clone(), path, "learner-a", make(count)).await;
+        assert_eq!(status, expected);
+    }
+}

@@ -3508,11 +3508,37 @@ mod pg {
             .bind(crate::watch_shelf::projection(&item).to_string())
             .execute(&self.pool)
             .await?;
-            self.watch_review_list(user)
-                .await?
-                .into_iter()
-                .find(|i| i.id == item.id)
-                .ok_or_else(|| anyhow::anyhow!("Review item unavailable"))
+            // Conflicts retain the original payload. Replay only this
+            // item's actions, in the same order as watch_review_list.
+            let row = sqlx::query(
+                "SELECT payload,due_at_ms,dismissed FROM \
+                 watch_review WHERE user_id=$1 AND id=$2",
+            )
+            .bind(user)
+            .bind(&item.id)
+            .fetch_one(&self.pool)
+            .await?;
+            let mut saved: crate::watch_review::WatchItem =
+                serde_json::from_str(row.get::<&str, _>("payload"))?;
+            saved.due_at_ms = row.get("due_at_ms");
+            saved.dismissed = row.get("dismissed");
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review_actions \
+                 WHERE user_id=$1 AND item_id=$2 ORDER BY seq",
+            )
+            .bind(user)
+            .bind(&item.id)
+            .fetch_all(&self.pool)
+            .await?;
+            let actions = raw
+                .iter()
+                .map(|r| serde_json::from_str(r))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(
+                std::slice::from_mut(&mut saved),
+                &actions,
+            );
+            Ok(saved)
         }
         async fn watch_review_action(
             &self,
@@ -5902,6 +5928,66 @@ mod pg {
             duration_ms: row.get("duration_ms"),
             updated_at_ms: row.get("updated_at_ms"),
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit isolated PostgreSQL"]
+    async fn reading_tolerates_existing_pooler_statement_names() {
+        let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
+            .expect("isolated database required");
+        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        let store = PgStore::connect_for_tests(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        let mut conn = store.pool.acquire().await.unwrap();
+        sqlx::raw_sql("DEALLOCATE ALL")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let names = (1..=4096)
+            .map(|id| format!("PREPARE sqlx_s_{id} AS SELECT 1;"))
+            .collect::<String>();
+        sqlx::raw_sql(&names).execute(&mut *conn).await.unwrap();
+        drop(conn);
+        let user = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let record: crate::reading::Record =
+            serde_json::from_value(serde_json::json!({
+                "document": {"id": id,
+                     "title":"Fixture",
+                     "author":"Test",
+                     "lang":"ja",
+                    "sentences":[{"text":"猫。","startMs":0,"endMs":1500}]},
+                "progress":{}, "version":1, "updatedAtMs":1
+            }))
+            .unwrap();
+        assert!(store.reading_list(&user).await.unwrap().is_empty());
+        assert!(store.reading_get(&user, &id).await.unwrap().is_none());
+        assert!(store.reading_create(&user, record.clone()).await.unwrap().1);
+        assert!(!store.reading_create(&user, record).await.unwrap().1);
+        let progress = crate::reading::Progress {
+            audio_ms: 500,
+            ..Default::default()
+        };
+        assert_eq!(
+            store
+                .reading_update(&user, &id, 1, progress)
+                .await
+                .unwrap()
+                .unwrap()
+                .version,
+            2
+        );
+        assert_eq!(store.reading_list(&user).await.unwrap().len(), 1);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+                .persistent(false)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            count, 4096,
+            "Reading must not create or clear pooler statements"
+        );
     }
 
     fn drive_token_row(row: &PgRow) -> DriveTokenRow {
