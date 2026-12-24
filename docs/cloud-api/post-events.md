@@ -21,6 +21,10 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Every array is o
 | `sessions` | array of `EngagementSession` | No (defaults to `[]`) | Blocks of actively-engaged time (SV-21). |
 | `reviews` | array of `ReviewEvent` | No (defaults to `[]`) | Reviewer ratings (SV-20). Each is usually accompanied by a paired `review_comprehension`/`review_production` encounter in the same batch. |
 
+The server reserves the `savi.heard.v1:` ID prefix for
+[playback events](post-events-heard.md). A client batch with a reserved
+ID in any stream receives HTTP 400 before any rows are written.
+
 Unknown fields are ignored and every array defaults, so the four streams version independently: a newer client talking to an older cloud has its extra array dropped rather than the whole batch rejected.
 
 ### `TokenEncounter` object (`crates/savi-core/src/encounter.rs`)

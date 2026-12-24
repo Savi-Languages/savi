@@ -171,6 +171,17 @@ jobs:
           cargo test -p savi-cloud --features postgres --test review_card \
             postgres_card_requests_preserve_the_winning_revision -- --ignored
 
+      - name: PostgreSQL ingestion and concurrent playback retries
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --locked --test api \
+            heard_retries_across_independent_database_connections -- --ignored
+          cargo test -p savi-cloud --features postgres --locked \
+            --test postgres -- --test-threads=1
+
       - name: PostgreSQL egress consistency regressions (isolated service)
         env:
           SAVI_EGRESS_TEST_DATABASE_URL: >-
