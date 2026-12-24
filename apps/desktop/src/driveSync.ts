@@ -20,6 +20,7 @@ import {
   api,
   bytesToBase64,
   drive as driveSingleton,
+  DriveError,
   getAudioSync,
   isAudioSyncLoaded,
   isAudioSyncLoadFailed,
@@ -317,6 +318,7 @@ function indexKey(captureKey: string, kind: SyncFileKind): string {
  */
 export async function driveSyncCycle(
   deps: DriveSyncDeps,
+  stopped = () => false,
 ): Promise<DriveSyncResult> {
   const empty: DriveSyncResult = {
     uploaded: 0,
@@ -328,9 +330,21 @@ export async function driveSyncCycle(
   };
 
   // ── Gates (all share the offline/opted-out early return) ──────────────────
-  if (!deps.cloudToken()) return empty;
+  const token = deps.cloudToken();
+  if (!token || stopped()) return empty;
   const cfg = deps.settings();
   if (!cfg.enabled || !cfg.vaultFolderId) return empty;
+  // A detached loop must never continue as the next user. Recheck before
+  // every new request, especially after a successful last upload.
+  const current = () => {
+    const next = deps.settings();
+    return (
+      !stopped() &&
+      deps.cloudToken() === token &&
+      next.enabled &&
+      next.vaultFolderId === cfg.vaultFolderId
+    );
+  };
 
   let daemon: { url: string; token: string };
   try {
@@ -344,6 +358,7 @@ export async function driveSyncCycle(
   // The vault being trashed hides the whole library on other devices — surface
   // it instead of silently re-creating folders next to the trashed ones.
   try {
+    if (!current()) return empty;
     if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
       return {
         ...empty,
@@ -360,6 +375,7 @@ export async function driveSyncCycle(
   // ── Enumerate local episodes + index the remote library once ──────────────
   let episodes: EpisodeSummary[];
   try {
+    if (!current()) return empty;
     const res = await deps.fetchFn(`${daemonBase}/v2/episodes`, {
       headers: daemonAuth,
     });
@@ -372,6 +388,7 @@ export async function driveSyncCycle(
 
   let remote: DriveFile[];
   try {
+    if (!current()) return empty;
     remote = await deps.drive.listSaviFiles();
   } catch (e) {
     if (isRateLimit(e)) return { ...empty, rateLimited: true };
@@ -390,10 +407,12 @@ export async function driveSyncCycle(
     rateLimited: false,
   };
 
+  if (!current()) return result;
   for (const episode of episodes) {
     let manifest: SyncManifest;
     const id = encodeURIComponent(episode.id);
     try {
+      if (!current()) return result;
       const res = await deps.fetchFn(
         `${daemonBase}/v2/episodes/${id}/sync-manifest`,
         {
@@ -451,6 +470,7 @@ export async function driveSyncCycle(
         // captured another take. The sidecar says what the cloud copy actually
         // COVERS — the question the merge-back is really asking — and reading
         // it costs kilobytes instead of downloading the whole episode.
+        if (!current()) return result;
         const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
         if (!sidecarRes.ok)
           throw new Error(
@@ -467,6 +487,7 @@ export async function driveSyncCycle(
           // importing, which is the old behaviour. Letting it throw would turn
           // "couldn't optimise" into "episode failed to sync".
           try {
+            if (!current()) return result;
             const localSidecarRes = await deps.fetchFn(
               `${daemonBase}/v2/episodes/${epId}/sidecar`,
               { headers: daemonAuth },
@@ -485,6 +506,7 @@ export async function driveSyncCycle(
         // import (it would only add a duplicate take) and let the richer local
         // deliverable be uploaded over it below.
         if (addedMs >= MERGE_MIN_NEW_MS) {
+          if (!current()) return result;
           const audioRes = await deps.drive.getMedia(cloudAudio!.id);
           if (!audioRes.ok)
             throw new Error(
@@ -494,6 +516,7 @@ export async function driveSyncCycle(
             new Uint8Array(await audioRes.arrayBuffer()),
           );
 
+          if (!current()) return result;
           const imp = await deps.fetchFn(
             `${daemonBase}/v2/episodes/${epId}/takes/import`,
             {
@@ -515,6 +538,7 @@ export async function driveSyncCycle(
           }
           // The merge rebuilt local files — re-read the manifest for fresh
           // md5s.
+          if (!current()) return result;
           const again = await deps.fetchFn(
             `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
             { headers: daemonAuth },
@@ -527,6 +551,7 @@ export async function driveSyncCycle(
         }
       }
 
+      if (!current()) return result;
       if (!folderCache.has(folderKey)) {
         folderCache.set(
           folderKey,
@@ -537,6 +562,7 @@ export async function driveSyncCycle(
 
       let allVerified = true;
       const description = identityDescription(captureId, manifest.episodeId);
+      if (!current()) return result;
       for (const kind of UPLOAD_ORDER) {
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
@@ -552,6 +578,7 @@ export async function driveSyncCycle(
             (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
             (desired.saviShow && have?.saviShow !== desired.saviShow)
           ) {
+            if (!current()) return result;
             await deps.drive.updateMetadata(existing.id, {
               appProperties: desired,
               description,
@@ -560,6 +587,7 @@ export async function driveSyncCycle(
           continue;
         }
 
+        if (!current()) return result;
         const bytes = await fetchBytes(
           deps,
           daemonBase,
@@ -572,6 +600,7 @@ export async function driveSyncCycle(
 
         let stored: DriveFile;
         if (existing) {
+          if (!current()) return result;
           stored = await deps.drive.resumableUpdate(
             existing.id,
             bytes,
@@ -582,6 +611,7 @@ export async function driveSyncCycle(
             },
           );
         } else {
+          if (!current()) return result;
           stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
             name,
             parents: [parentId],
@@ -600,6 +630,7 @@ export async function driveSyncCycle(
           allVerified = false;
           if (!existing) {
             try {
+              if (!current()) return result;
               await deps.drive.trashFile(stored.id);
             } catch {
               /* best-effort */
@@ -620,6 +651,7 @@ export async function driveSyncCycle(
           continue;
         }
         // Every artifact is verified in Drive → drop all local copies.
+        if (!current()) return result;
         const del = await deps.fetchFn(
           `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`,
           {
@@ -642,17 +674,24 @@ export async function driveSyncCycle(
         }
       } else {
         result.failed += 1;
+        result.note ??=
+          "Drive verification failed for a recording. Its local files " +
+          "were kept.";
       }
     } catch (e) {
-      // Record the REAL error before the rate-limit mapping eats it: any 403
-      // maps to `rateLimited`, so a permanent 403 looks like backoff-worthy
-      // throttling and the cycle aborts in silence forever.
+      // Keep diagnostics while distinguishing permanent failures from backoff.
       if (!result.firstError) result.firstError = String(e);
       if (isRateLimit(e)) {
         result.rateLimited = true;
         break; // abort the cycle; resume next tick after backoff
       }
       result.failed += 1;
+      result.note ??=
+        e instanceof DriveError
+          ? `A recording could not sync (Drive ` +
+            `${e.status}${e.reason ? `: ${e.reason}` : ""}). Its local ` +
+            `files were kept.`
+          : "A recording could not sync. Its local files were kept.";
     }
   }
 
@@ -798,7 +837,8 @@ export function startDriveSyncLoop(
     running = true;
     setDriveSyncStatus({ active: true });
     try {
-      const result = await driveSyncCycle(deps);
+      const result = await driveSyncCycle(deps, () => stopped);
+      if (stopped) return;
       // Surface non-idle cycles on the shell's stderr (savi's terminal). The
       // drawer shows notes and waiting/kept counts but NOT failures — a cycle
       // that fails every upload otherwise reports nothing anywhere.
@@ -834,15 +874,19 @@ export function startDriveSyncLoop(
         waiting: result.waiting,
         keptLocal: result.keptLocal,
         note:
-          result.note ??
-          (result.rateLimited ? "Google rate limit — retrying shortly." : null),
+          [
+            result.note,
+            result.rateLimited && "Google rate limit. Retrying shortly.",
+          ]
+            .filter(Boolean)
+            .join(" ") || null,
         ...(result.uploaded > 0 || result.deleted > 0
           ? { lastUploadedAtMs: now }
           : {}),
       });
     } catch {
       // Unexpected error — idle until the next tick.
-      setDriveSyncStatus({ active: false });
+      if (!stopped) setDriveSyncStatus({ active: false });
     } finally {
       running = false;
     }
@@ -869,6 +913,15 @@ export function startDriveSyncLoop(
 
   return () => {
     stopped = true;
+    // The next account must not inherit this loop's diagnostics.
+    setDriveSyncStatus({
+      active: false,
+      note: null,
+      lastCycleAtMs: null,
+      lastUploadedAtMs: null,
+      waiting: 0,
+      keptLocal: 0,
+    });
     window.clearInterval(timer);
     void shellWake.then((un) => un());
     window.removeEventListener("focus", onWake);

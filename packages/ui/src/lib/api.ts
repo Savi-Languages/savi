@@ -926,6 +926,18 @@ export class ApiClient {
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
+  settingsRetryDelay(): number {
+    return Math.max(0, (this.settingsFailure?.until ?? 0) - Date.now());
+  }
+
+  /** A user retry or restored connection can resolve a transport error.
+   * Keep HTTP cooldowns, including Retry-After and authentication failures. */
+  retrySettingsConnection(): void {
+    const error = this.settingsFailure?.error;
+    if (error instanceof ApiError && error.status === 0)
+      this.settingsFailure = null;
+  }
+
   /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
   getSettings(reason = "unspecified"): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.

@@ -467,3 +467,32 @@ it(
     );
   },
 );
+
+it("checks the owner per send and preserves unowned legacy rows", async () => {
+  const store = new MemoryQueueStore();
+  const line = { lang: "ja", text: "桜", source: "episode:S/E:line:3" };
+  const legacy = new OfflineQueue(store);
+  await legacy.enqueue("heardText", line);
+  let user: string | null = "A";
+  const queue = new OfflineQueue(store, () => user);
+  await queue.enqueue("heardText", line);
+  await queue.enqueue("heardText", line);
+  const { poster, posted } = stubPoster();
+  const send = poster.postHeardText;
+  poster.postHeardText = async (payload) => {
+    user = "B";
+    return send(payload);
+  };
+  expect((await queue.drain(poster, poster)).posted).toBe(1);
+  expect((await queue.drain(poster, poster)).posted).toBe(0);
+  await queue.enqueue("heardText", { ...line, text: "猫" });
+  expect((await queue.drain(poster, poster)).posted).toBe(1);
+  expect(posted[1].payload).toMatchObject({ text: "猫" });
+  user = "A";
+  expect(await queue.drain(poster, poster)).toEqual({
+    posted: 1,
+    remaining: 0,
+  });
+  expect(await store.count()).toBe(1);
+  expect(posted[2].payload).toMatchObject({ text: "桜" });
+});

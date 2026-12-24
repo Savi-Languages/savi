@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.86.3 — Account settings and Drive recovery
+
+- Retry unavailable account settings automatically and with a Retry now button, keeping capture and sync gated until the account is verified.
+- Keep account-switch responses from restoring another account's settings and retry partially failed preference loads.
+- Show bounded Drive failure details without Google's free-text response, preserve failed recordings locally, and continue trying other recordings.
+- Retain the full Drive episode identities and UTF-8 metadata limits already on main.
+
 ## 0.86.2 — Playback retries
 
 - Cloud playback uploads with a stable event ID can retry after a lost connection without counting the same words twice. A new play with a new ID still counts. Older clients can keep sending lines without IDs.

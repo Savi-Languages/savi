@@ -64,33 +64,22 @@ describe(
           force ? "reminted" : "cached",
         );
         const page = pageClient(mint);
-        expect(await requestDriveToken(clientsOf({}, [page]), "", true)).toBe(
-          "reminted",
-        );
+        expect(
+          await requestDriveToken(clientsOf({ c: page }, [page]), "c", true),
+        ).toBe("reminted");
         expect(mint).toHaveBeenCalledWith(true);
       },
     );
 
-    it(
-      "falls back to any window when " + "the requesting client is unknown",
-      async () => {
-        const page = pageClient(async () => "any");
-        expect(
-          await requestDriveToken(clientsOf({}, [page]), "gone", false),
-        ).toBe("any");
+    it.each(["gone", null, "frozen"])(
+      "does not borrow another tab's credentials for %s",
+      async (id) => {
+        const page = pageClient(async () => "someone-else");
+        const clients = clientsOf({ frozen: frozenClient() }, [page]);
+        expect(await requestDriveToken(clients, id, false, 20)).toBeNull();
+        expect(page.asked).toEqual([]);
       },
     );
-
-    it("skips a frozen page and asks the next one", async () => {
-      const page = pageClient(async () => "awake");
-      const token = await requestDriveToken(
-        clientsOf({}, [frozenClient(), page]),
-        null,
-        false,
-        40,
-      );
-      expect(token).toBe("awake");
-    });
 
     it(
       "resolves null — never hangs, " + "never throws — when nobody answers",
@@ -117,7 +106,12 @@ describe(
           throw new Error("signed out");
         });
         expect(
-          await requestDriveToken(clientsOf({}, [page]), null, false, 5_000),
+          await requestDriveToken(
+            clientsOf({ c: page }, [page]),
+            "c",
+            false,
+            5_000,
+          ),
         ).toBeNull();
       },
     );
