@@ -1,0 +1,33 @@
+# Continue ios-capture-storage in a new driver session after the process stops.
+# A successful transcript preview is not saved to any learning account.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Savi QA"
+    timeout: 15000
+- tapOn: "capture"
+- tapOn: "Prepare device capture QA"
+- tapOn:
+    text: "Verify capture parts"
+    retryTapIfNoChange: true
+- assertVisible: "PASS: 4 numbered parts.*"
+- tapOn: "Record device audio"
+- tapOn:
+    text: "Review recording"
+    index: 1
+    retryTapIfNoChange: true
+- assertVisible: "Device recording - Part 3.wav"
+- scrollUntilVisible:
+    element: "Transcribe and preview"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Transcribe and preview"
+- extendedWaitUntil:
+    visible: "Review transcript"
+    timeout: 240000
+- scrollUntilVisible:
+    element: "Save reviewed transcript"
+    direction: DOWN
+- takeScreenshot: native-ios-capture-transcript
+- assertVisible: "Save reviewed transcript"

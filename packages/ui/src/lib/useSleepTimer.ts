@@ -67,8 +67,9 @@ export function useSleepTimer(
 
   const beforePlay = useCallback(() => {
     if (deadlineRef.current !== null && deadlineRef.current <= Date.now()) {
-      // A play gesture after the deadline is a new user decision. Disarm the
-      // stale timer without immediately undoing that deliberate playback.
+      // This play event represents a new user decision after the old native
+      // deadline fired. Disarm the stale deadline without immediately undoing
+      // the deliberate restart.
       clear();
       setMessage("");
     }

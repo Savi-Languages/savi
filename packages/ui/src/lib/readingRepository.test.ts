@@ -1,11 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  loadTranscriptSync,
+  resetTranscriptSync,
+} from "./transcriptSyncSettings";
+afterEach(resetTranscriptSync);
+type Request = NonNullable<ConstructorParameters<typeof ReadingRepository>[2]>;
 import * as settings from "./audioSyncSettings";
 import { loadReadingAudio, uploadReadingAudio } from "./readingAudio";
 import { api, drive } from "./instances";
 import { readingAccountScope } from "./readingRepository";
 import { DriveClient } from "./drive";
 import { ApiError } from "./api";
-import { ReadingRepository, type ReadingCache } from "./readingRepository";
+import {
+  ReadingRepository,
+  reconcileReadingProgress,
+  type ReadingCache,
+} from "./readingRepository";
 import {
   emptyReadingProgress,
   parseReadingImport,
@@ -189,6 +199,40 @@ it(
     await expect(r.add({ ...doc, title: "different" })).rejects.toThrow(
       /different content/i,
     );
+  },
+);
+it(
+  "keeps captured-show transcripts " + "local when transcript sync is off",
+  async () => {
+    const cache = new Cache();
+    const request = async <T>() => {
+      throw Error("cloud request must not run");
+      return undefined as T;
+    };
+    const episodeDocument: ReadingDocument = {
+      ...doc,
+      source: {
+        kind: "episode",
+        episodeKey: "show/episode",
+        episodeId: "episode",
+        captureId: "capture",
+        showKey: "show",
+        showTitle: "Show",
+        transcriptHash: "a".repeat(64),
+        sidecarHash: "b".repeat(64),
+        audioMd5: null,
+        adapterVersion: 1,
+        transcriptScope: "raw-track",
+        audioCoverage: "partial",
+      },
+    };
+    const result = await new ReadingRepository(
+      "private",
+      cache,
+      request as Request,
+    ).add(episodeDocument);
+    expect(result.pending).toBe(true);
+    expect(await cache.all("account:private:book:")).toHaveLength(1);
   },
 );
 it("a conflicting book does not block syncing another import", async () => {
@@ -731,4 +775,208 @@ it("lists only books with saved text during an outage", async () => {
   expect((await repo.open(doc.id)).record.document).toEqual(doc);
   offline = false;
   expect((await repo.list()).books).toHaveLength(2);
+});
+
+it.each([false, true])(
+  "keeps a local checkpoint written during slow sync (network failure: %s)",
+  async (fail) => {
+    const cache = new Cache(),
+      s = server();
+    let release!: () => void,
+      entered!: () => void,
+      slow = false;
+    const waiting = new Promise<void>((r) => (entered = r));
+    const r = new ReadingRepository(
+      "checkpoint",
+      cache,
+      async <T>(...args: Parameters<typeof s.request>) => {
+        if (slow && args[1] === "PUT") {
+          entered();
+          await new Promise<void>((r) => (release = r));
+          if (fail) throw new ApiError(0, "offline");
+        }
+        return s.request<T>(...args);
+      },
+    );
+    await r.add(doc);
+    await r.save(
+      doc.id,
+      { ...emptyReadingProgress(), audioMs: 100 },
+      undefined,
+      "checkpoint",
+    );
+    slow = true;
+    const sync = r.sync(doc.id);
+    await waiting;
+    await r.save(
+      doc.id,
+      { ...emptyReadingProgress(), sentence: 1, audioMs: 200 },
+      undefined,
+      "checkpoint",
+    );
+    release();
+    await sync;
+    const reloaded = new ReadingRepository("checkpoint", cache, s.request);
+    expect((await reloaded.open(doc.id)).record.progress.audioMs).toBe(200);
+    await reloaded.sync(doc.id);
+    expect(s.remote?.progress.audioMs).toBe(200);
+  },
+);
+
+it("does not let a slow open overwrite a newer local checkpoint", async () => {
+  const cache = new Cache(),
+    s = server();
+  let slow = false,
+    entered!: () => void,
+    release!: () => void;
+  const waiting = new Promise<void>((r) => (entered = r));
+  const r = new ReadingRepository(
+    "open-race",
+    cache,
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (slow && args[1] === "GET") {
+        entered();
+        await new Promise<void>((r) => (release = r));
+      }
+      return result;
+    },
+  );
+  await r.add(doc);
+  slow = true;
+  const opening = r.open(doc.id);
+  await waiting;
+  await r.save(
+    doc.id,
+    { ...emptyReadingProgress(), sentence: 1 },
+    undefined,
+    "checkpoint",
+  );
+  release();
+  expect((await opening).record.progress.sentence).toBe(1);
+  expect((await r.open(doc.id)).pending).toBe(true);
+});
+
+it(
+  "keeps device-capture transcripts and later progress local without " +
+    "consent",
+  async () => {
+    const cache = new Cache();
+    const request = vi.fn(async <T>() => {
+      throw Error("must remain local");
+      return undefined as T;
+    });
+    const repo = new ReadingRepository("capture", cache, request as Request);
+    const captureDoc = { ...doc, origin: "device-capture" as const };
+    expect((await repo.add(captureDoc)).pending).toBe(true);
+    await repo.save(doc.id, { ...emptyReadingProgress(), sentence: 1 });
+    await new ReadingRepository("capture", cache, request as Request).syncAll();
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])(
+  "requires capture capability before upload (supported: %s)",
+  async (supported) => {
+    await loadTranscriptSync({
+      getSettings: async () => ({
+        settings: { transcriptSync: { value: { enabled: true } } },
+      }),
+    } as never);
+    const cache = new Cache(),
+      s = server();
+    const request = vi.fn(
+      async <T>(path: string, method: string, body: unknown) => {
+        if (method === "GET" && !path)
+          return {
+            capabilities: supported
+              ? ["device-capture-reading-v1"]
+              : ["episode-reading-v1"],
+          } as T;
+        return s.request<T>(path, method, body);
+      },
+    );
+    const repo = new ReadingRepository("capture", cache, request as Request);
+    const saved = await repo.add({ ...doc, origin: "device-capture" });
+    expect(saved.pending).toBe(!supported);
+    expect(s.calls.includes("POST")).toBe(supported);
+    if (supported) {
+      resetTranscriptSync();
+      s.calls.length = 0;
+      await new ReadingRepository("capture", cache, request as Request).save(
+        doc.id,
+        { ...emptyReadingProgress(), sentence: 1 },
+      );
+      expect(s.calls).toEqual([]);
+    }
+  },
+);
+it("rechecks consent after a delayed capability response", async () => {
+  await loadTranscriptSync({
+    getSettings: async () => ({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+  } as never);
+  const request = vi.fn(async <T>() => {
+    resetTranscriptSync();
+    return { capabilities: ["device-capture-reading-v1"] } as T;
+  });
+  const saved = await new ReadingRepository(
+    "capture",
+    new Cache(),
+    request as Request,
+  ).add({ ...doc, origin: "device-capture" });
+  expect(saved.pending).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("rebases local playback saved during a delayed cloud choice", async () => {
+  const s = server();
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => (started = resolve));
+  const delay = new Promise<void>((resolve) => (release = resolve));
+  const repo = new ReadingRepository(
+    "delayed-choice",
+    new Cache(),
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (args[1] === "GET") {
+        started();
+        await delay;
+      }
+      return result;
+    },
+  );
+  await repo.add(doc);
+  await repo.save(
+    doc.id,
+    { ...emptyReadingProgress(), audioMs: 2 },
+    undefined,
+    "checkpoint",
+  );
+  s.remote!.version++;
+  s.remote!.progress.audioMs = 5;
+  s.remote!.progress.bookmarks = [0];
+  const choice = repo.useCloudVersion(doc.id);
+  await waiting;
+  const progress = { ...emptyReadingProgress(), sentence: 1, audioMs: 9 };
+  await repo.save(doc.id, progress, undefined, "checkpoint");
+  const sync = repo.sync(doc.id);
+  release();
+  const expected = { ...progress, bookmarks: [0] };
+  const resolved = await choice;
+  await sync;
+  expect(s.remote?.progress).toEqual(expected);
+  expect(resolved.progress).toEqual(expected);
+
+  // ReaderView may have a newer playhead still waiting for its debounce.
+  const view = reconcileReadingProgress(
+    resolved.progress,
+    { ...emptyReadingProgress(), audioMs: 2 },
+    { ...progress, audioMs: 12 },
+  );
+  await repo.save(doc.id, view, undefined, "checkpoint");
+  expect((await repo.sync(doc.id)).pending).toBe(false);
+  expect(s.remote?.progress).toEqual({ ...expected, audioMs: 12 });
 });

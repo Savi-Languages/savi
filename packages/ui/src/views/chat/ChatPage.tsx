@@ -218,7 +218,6 @@ export default function ChatPage({
       <PageHeader
         title={chat.scene.brief.title}
         subtitle={chat.scene.brief.goal}
-        wrapSubtitle
         onBack={() => {
           chat.reset();
           onBack();

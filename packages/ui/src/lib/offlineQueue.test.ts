@@ -478,6 +478,7 @@ it("checks the owner per send and preserves unowned legacy rows", async () => {
   await queue.enqueue("heardText", line);
   await queue.enqueue("heardText", line);
   const { poster, posted } = stubPoster();
+  Object.defineProperty(poster, "token", { get: () => "dev:" + user });
   const send = poster.postHeardText;
   poster.postHeardText = async (payload) => {
     user = "B";

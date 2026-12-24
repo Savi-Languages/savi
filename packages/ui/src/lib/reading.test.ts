@@ -103,34 +103,6 @@ describe("reading imports", () => {
       parseReadingImport("a.json", JSON.stringify(doc), "ja").sentences,
     ).toEqual(doc.sentences);
   });
-  it("uses the cloud UTF-8 byte limits for Japanese annotations", () => {
-    const base = parseReadingImport("a.txt", "猫。", "ja");
-    expect(() =>
-      validateReadingDocument({ ...base, title: "猫".repeat(171) }),
-    ).toThrow(/title/i);
-    expect(() =>
-      validateReadingDocument({
-        ...base,
-        sentences: [
-          {
-            text: "猫。",
-            words: [{ text: "猫", reading: "ね".repeat(342) }],
-          },
-        ],
-      }),
-    ).toThrow(/word annotation/i);
-    expect(() =>
-      validateReadingDocument({
-        ...base,
-        sentences: [
-          {
-            text: "猫。",
-            furigana: [{ word: "猫", reading: "ね".repeat(342) }],
-          },
-        ],
-      }),
-    ).toThrow(/furigana/i);
-  });
 });
 
 it(
@@ -192,16 +164,18 @@ it("preserves cue alignment without exporting device identities", () => {
   const cue = { index: 73, startMs: 123, endMs: 467 };
   const doc = {
     ...parseReadingImport("book.txt", "猫。", "ja"),
-    source: { captureId: "private" },
-    origin: "device-capture",
+    source: { captureId: "private" } as never,
+    origin: "device-capture" as const,
     sentences: [{ text: "猫。", sourceCue: cue }],
   };
   const text = portableReadingJson(doc);
   expect(text).not.toContain("private");
-  expect(text).not.toContain("device-capture");
+  expect(text).toContain("device-capture");
   const copy = parseReadingImport("copy.json", text, "ja");
   expect(copy.sentences).toEqual(doc.sentences);
   expect(copy.id).not.toBe(doc.id);
+  expect(copy.origin).toBe("device-capture");
+  expect(copy.source).toBeUndefined();
   for (const sourceCue of [{}, { ...cue, index: -1 }, { ...cue, endMs: 0 }]) {
     const invalid = JSON.stringify({
       sentences: [{ text: "猫。", sourceCue }],
@@ -221,4 +195,35 @@ it("finds the latest-starting cue that still contains the position", () => {
       activeReadingIndex(spans, ms),
     ),
   ).toEqual([0, 1, 1, 0, 0, -1, 2]);
+});
+
+describe("restored cloud limits", () => {
+  it("uses the cloud UTF-8 byte limits for Japanese annotations", () => {
+    const base = parseReadingImport("a.txt", "猫。", "ja");
+    expect(() =>
+      validateReadingDocument({ ...base, title: "猫".repeat(171) }),
+    ).toThrow(/title/i);
+    expect(() =>
+      validateReadingDocument({
+        ...base,
+        sentences: [
+          {
+            text: "猫。",
+            words: [{ text: "猫", reading: "ね".repeat(342) }],
+          },
+        ],
+      }),
+    ).toThrow(/word annotation/i);
+    expect(() =>
+      validateReadingDocument({
+        ...base,
+        sentences: [
+          {
+            text: "猫。",
+            furigana: [{ word: "猫", reading: "ね".repeat(342) }],
+          },
+        ],
+      }),
+    ).toThrow(/furigana/i);
+  });
 });

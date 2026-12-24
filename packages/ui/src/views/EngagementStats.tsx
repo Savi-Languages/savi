@@ -16,10 +16,10 @@ import {
 import { useAppLang } from "../lib/appLang";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
-import { api, daemonApi } from "../lib/instances";
+import { api } from "../lib/instances";
+import { useShowLibrary } from "../lib/showLibrary";
 import {
   buildSourceNames,
-  EMPTY_SOURCE_NAMES,
   sourceLabel,
   type SourceNames,
 } from "../lib/sourceLabel";
@@ -71,22 +71,13 @@ export default function EngagementStats() {
   const [loading, setLoading] = useState(true);
 
   const timeZone = useMemo(() => currentTimeZone(), []);
-  // Names for the "where the time went" rows. One shot, best-effort: web has
-  // no daemon, and sourceLabel degrades to a platform-and-id label there.
-  const [names, setNames] = useState<SourceNames>(EMPTY_SOURCE_NAMES);
-  useEffect(() => {
-    if (!daemonApi.hasBaseUrl) return;
-    let alive = true;
-    daemonApi
-      .getEpisodes()
-      .then((r) => {
-        if (alive) setNames(buildSourceNames(r.episodes));
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // The same account/language library used by Re-listen includes local,
+  // synced and saved episodes. Names refresh when that library changes.
+  const library = useShowLibrary();
+  const names = useMemo(
+    () => buildSourceNames(library.episodes),
+    [library.episodes],
+  );
 
   // The window is derived from the viewer's own local midnights, then sent as
   // UTC instants — "the last 30 days" is a calendar idea, and the calendar

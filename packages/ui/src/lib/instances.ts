@@ -20,16 +20,26 @@ export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
-export const queue = new OfflineQueue(createQueueStore(), () => {
-  try {
-    return JSON.stringify([
-      new URL(api.baseUrl).origin,
-      accountSubject(api.token),
-    ]);
-  } catch {
-    return null;
-  }
-});
+export const queue = new OfflineQueue(
+  createQueueStore(),
+  () => {
+    try {
+      return accountSubject(api.token);
+    } catch {
+      return null;
+    }
+  },
+  () => {
+    try {
+      return JSON.stringify([
+        new URL(api.baseUrl).origin,
+        accountSubject(api.token),
+      ]);
+    } catch {
+      return null;
+    }
+  },
+);
 
 /** The user's own Google Drive, for audio sync. The access token is minted by
  *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop

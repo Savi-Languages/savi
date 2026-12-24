@@ -13,7 +13,15 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 export function createAuthClient(
   url: string,
   anonKey: string,
-  options?: { fetch?: typeof fetch },
+  options?: {
+    fetch?: typeof fetch;
+    storage?: {
+      getItem(key: string): Promise<string | null>;
+      setItem(key: string, value: string): Promise<void>;
+      removeItem(key: string): Promise<void>;
+    };
+    detectSessionInUrl?: boolean;
+  },
 ): SupabaseClient {
   if (!url || !anonKey) {
     throw new Error(
@@ -22,7 +30,14 @@ export function createAuthClient(
     );
   }
   return createClient(url, anonKey, {
-    auth: { persistSession: true, autoRefreshToken: true },
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      ...(options?.storage ? { storage: options.storage } : {}),
+      ...(options?.detectSessionInUrl === false
+        ? { detectSessionInUrl: false, flowType: "pkce" as const }
+        : {}),
+    },
     ...(options?.fetch ? { global: { fetch: options.fetch } } : {}),
   });
 }

@@ -1,0 +1,11 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- assertVisible: "Savi QA"
+- tapOn: "native"
+- assertVisible: "Native verification"
+- tapOn: "Run native checks"
+- extendedWaitUntil:
+    visible: "PASS: secure storage, native files, HTTPS"
+    timeout: 30000
+- takeScreenshot: native-checks

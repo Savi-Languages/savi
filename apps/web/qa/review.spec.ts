@@ -5,6 +5,7 @@ import {
   type TestInfo,
   type Locator,
 } from "@playwright/test";
+import { servePlayerAudio } from "./playerAudio";
 
 test.beforeEach(async ({ page }) => {
   // Fail closed: fixtures cannot contact a real account/provider if an API path
@@ -446,6 +447,10 @@ test("the review menu renders every option in one card style", async ({
 test("the player draws its controls as icons, not glyphs", async ({
   page,
 }, info) => {
+  await page.route(
+    /^http:\/\/127\.0\.0\.1:\d+\/v2\/episodes\/sample-ep2\/audio(\?.*)?$/,
+    servePlayerAudio,
+  );
   await page.goto("/qa/?surface=player");
   await expect(
     page.getByRole("button", { name: "Play", exact: true }),
@@ -454,8 +459,7 @@ test("the player draws its controls as icons, not glyphs", async ({
     "Previous line",
     "Play",
     "Next line",
-    "Synthesis report",
-    "Takes — choose which capture to keep",
+    "Player settings",
   ]) {
     const control = page.getByRole("button", { name, exact: true });
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
@@ -465,6 +469,17 @@ test("the player draws its controls as icons, not glyphs", async ({
     path: info.outputPath("player.png"),
     fullPage: true,
   });
+  await page
+    .getByRole("button", { name: "Player settings", exact: true })
+    .click();
+  const drawer = page.getByRole("dialog", { name: "Player settings" });
+  await expect(drawer).toBeVisible();
+  for (const name of ["Study report", "Choose capture"]) {
+    const action = drawer.getByRole("button", { name, exact: true });
+    await expect(action).toBeVisible();
+    await expect(action.locator("svg[aria-hidden]")).toHaveCount(1);
+    await expect(action).toHaveText(name);
+  }
 });
 
 /** A microphone that always works and always records enough to send. */

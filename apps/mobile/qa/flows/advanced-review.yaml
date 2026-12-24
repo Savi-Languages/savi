@@ -1,0 +1,59 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Reset synthetic review"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Reset synthetic review"
+- scrollUntilVisible:
+    element: "(?s)Review Antihero.*"
+    direction: DOWN
+    centerElement: true
+    visibilityPercentage: 100
+- tapOn: "(?s)Review Antihero.*"
+- scrollUntilVisible:
+    element: "Show answer"
+    direction: DOWN
+    centerElement: true
+    visibilityPercentage: 100
+- tapOn: "Show answer"
+- scrollUntilVisible:
+    element: "Other words I don’t know"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Other words I don’t know"
+- scrollUntilVisible:
+    element: "信用"
+    direction: DOWN
+    centerElement: true
+- tapOn: "信用"
+- scrollUntilVisible:
+    element: "Add 1 to this session"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Add 1 to this session"
+- assertVisible: "Saved to this episode.*"
+- scrollUntilVisible:
+    element: "(?s)AI prompt & teaching preferences.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "(?s)AI prompt & teaching preferences.*"
+- scrollUntilVisible:
+    element: "Teaching preferences"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Teaching preferences"
+- inputText: "Use concise English."
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Regenerate explanation"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Regenerate explanation"
+- scrollUntilVisible:
+    element: "Explanation updated.*"
+    direction: UP
+    centerElement: true
+- takeScreenshot: teaching-preferences

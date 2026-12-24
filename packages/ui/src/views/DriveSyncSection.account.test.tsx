@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import DriveSyncSection from "./DriveSyncSection";
 
 const calls = vi.hoisted(() => ({
+  token: "dev:test",
   confirmDrive: vi.fn(),
   disconnectDrive: vi.fn(),
   clearToken: vi.fn(),

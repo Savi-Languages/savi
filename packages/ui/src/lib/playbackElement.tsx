@@ -6,7 +6,34 @@ import {
   useState,
   type AudioHTMLAttributes,
 } from "react";
-export type AudioOptions = { startMs?: number; endMs?: number };
+/** `artist` names the show on the lock screen; `durationMs` is the catalog
+ *  duration a native engine falls back to when the container declares none
+ *  (our fragmented-MP4 captures carry no mehd box). */
+export interface PlaybackMediaInfo {
+  title: string;
+  artist?: string;
+  artworkUrl?: string;
+  durationMs?: number;
+  lineStartsMs: number[];
+  episodeId?: string;
+}
+export function setPlaybackMediaInfo(
+  audio: HTMLAudioElement | null,
+  info: PlaybackMediaInfo,
+): void {
+  (
+    audio as
+      | (HTMLAudioElement & {
+          setMediaInfo?: (info: PlaybackMediaInfo) => void;
+        })
+      | null
+  )?.setMediaInfo?.(info);
+}
+export type AudioOptions = {
+  startMs?: number;
+  endMs?: number;
+  keepAlive?: boolean;
+};
 type Factory = (src: string, options?: AudioOptions) => HTMLAudioElement;
 let factory: Factory | null = null;
 /**
@@ -15,6 +42,9 @@ let factory: Factory | null = null;
  */
 export function configurePlaybackElement(next: Factory | null): void {
   factory = next;
+}
+export function hasNativePlayback(): boolean {
+  return factory !== null;
 }
 export function createPlaybackAudio(
   src: string,
@@ -28,10 +58,16 @@ export function disposePlaybackAudio(audio: HTMLAudioElement | null): void {
 }
 const NativeElement = forwardRef<
   HTMLAudioElement,
-  AudioHTMLAttributes<HTMLAudioElement>
->(function NativeElement(props, ref) {
-  const [audio] = useState(() => factory!("", {}));
+  AudioHTMLAttributes<HTMLAudioElement> & { keepAlive?: boolean }
+>(function NativeElement({ keepAlive = false, ...props }, ref) {
+  const [audio] = useState(() => factory!("", { keepAlive }));
   const callbacks = useRef(props);
+  const [state, setState] = useState({
+    playing: false,
+    position: 0,
+    duration: 0,
+    error: false,
+  });
   callbacks.current = props;
   useImperativeHandle(ref, () => audio, [audio]);
   useEffect(() => {
@@ -46,28 +82,91 @@ const NativeElement = forwardRef<
     } as const;
     const clean = Object.entries(mapping).map(([event, key]) => {
       const listener = () => {
+        if (callbacks.current.controls)
+          setState({
+            playing: !audio.paused,
+            position: audio.currentTime,
+            duration: audio.duration,
+            error: !!audio.error,
+          });
         const fn = callbacks.current[key];
         fn?.({ currentTarget: audio, target: audio } as never);
       };
       audio.addEventListener(event, listener);
       return () => audio.removeEventListener(event, listener);
     });
+    // A retained native player may already be playing when the learner
+    // navigates back to its transcript. Reflect that state immediately rather
+    // than waiting for the next native time update.
+    const nativeAudio = audio as HTMLAudioElement & {
+      refresh?: () => Promise<void>;
+    };
+    // Pull once as well as listening for events. Android keeps playback alive
+    // outside the WebView, so the `play` event can have happened before this
+    // screen remounted. `refresh` emits the regular media events afterwards.
+    void nativeAudio.refresh?.();
+    if (!audio.paused) {
+      callbacks.current.onPlay?.({
+        currentTarget: audio,
+        target: audio,
+      } as never);
+      callbacks.current.onTimeUpdate?.({
+        currentTarget: audio,
+        target: audio,
+      } as never);
+    }
     return () => {
       clean.forEach((c) => c());
-      disposePlaybackAudio(audio);
+      if (!keepAlive) disposePlaybackAudio(audio);
     };
   }, [audio]);
   useEffect(() => {
-    if (props.src) {
-      audio.src = String(props.src);
+    const src = props.src ? String(props.src) : "";
+    // A retained native player already owns this recording after the learner
+    // leaves the transcript. Reload only when opening a different recording.
+    if (src && audio.src !== src) {
+      audio.src = src;
       audio.load();
     }
   }, [audio, props.src]);
-  return null;
+  if (!props.controls) return null;
+  return (
+    <div className={props.className}>
+      <button
+        type="button"
+        className="primary-btn"
+        aria-label={state.playing ? "Pause audio" : "Play audio"}
+        onClick={() =>
+          state.playing
+            ? audio.pause()
+            : void audio
+                .play()
+                .catch(() => setState((s) => ({ ...s, error: true })))
+        }
+      >
+        {state.playing ? "Pause" : "Play"}
+      </button>
+      <input
+        aria-label="Audio position"
+        type="range"
+        min={0}
+        max={Number.isFinite(state.duration) ? state.duration : 0}
+        step={0.1}
+        value={state.position}
+        onChange={(e) => {
+          audio.currentTime = Number(e.target.value);
+        }}
+      />
+      <span>
+        {Math.floor(state.position)} / {Math.floor(state.duration || 0)}s
+      </span>
+      {state.error && <p role="alert">Audio could not play.</p>}
+    </div>
+  );
 });
 export const PlaybackElement = forwardRef<
   HTMLAudioElement,
-  AudioHTMLAttributes<HTMLAudioElement>
+  AudioHTMLAttributes<HTMLAudioElement> & { keepAlive?: boolean }
 >(function PlaybackElement(props, ref) {
   return factory ? (
     <NativeElement {...props} ref={ref} />

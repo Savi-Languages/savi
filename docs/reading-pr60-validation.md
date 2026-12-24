@@ -1,3 +1,5 @@
+> Historical verification record. For current release order and final checks, see `docs/egress-final-readiness-2026-10-11.md`.
+
 # PR #60 refresh: show-reading sync
 
 ## Scope

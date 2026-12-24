@@ -1,3 +1,4 @@
+import { RequestTimeoutError, withRequestTimeout } from "./requestTimeout";
 import { api } from "./instances";
 import { ApiError } from "./api";
 import {
@@ -10,6 +11,7 @@ import {
   type ReadingProgress,
   type ReadingSummary,
 } from "./reading";
+import { getTranscriptSync } from "./transcriptSyncSettings";
 
 export interface ReadingCache {
   has?(key: string): Promise<boolean>;
@@ -164,6 +166,33 @@ export function withReadingLock<T>(
     .catch(() => {});
   return next;
 }
+export function reconcileReadingProgress(
+  cloud: ReadingProgress,
+  before: ReadingProgress,
+  current: ReadingProgress,
+): ReadingProgress {
+  const merged = { ...cloud };
+  for (const field of [
+    "sentence",
+    "audioMs",
+    "startedAtMs",
+    "lastReadAtMs",
+    "finished",
+    "archived",
+    "audioFileId",
+  ] as const) {
+    if (before[field] !== current[field])
+      Object.assign(merged, { [field]: current[field] });
+  }
+  const old = new Set(before.bookmarks);
+  const now = new Set(current.bookmarks);
+  const bookmarks = new Set(cloud.bookmarks);
+  for (const index of old) if (!now.has(index)) bookmarks.delete(index);
+  for (const index of now) if (!old.has(index)) bookmarks.add(index);
+  merged.bookmarks = [...bookmarks];
+  return merged;
+}
+
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, v) =>
     v && typeof v === "object" && !Array.isArray(v)
@@ -204,20 +233,21 @@ export class ReadingRepository {
     books: ReadingSummary[];
     offline: boolean;
     pending: number;
+    episodeSyncAvailable?: boolean;
   }> {
     const cached = await this.cache.all<Cached>(this.prefix + "book:");
     try {
-      const remote = await this.requestFn<{ books: ReadingSummary[] }>(
-        "",
-        "GET",
-        undefined,
-        this.scope,
-      );
+      const remote = await this.requestFn<{
+        books: ReadingSummary[];
+        capabilities?: string[];
+      }>("", "GET", undefined, this.scope);
       const map = new Map(remote.books.map((b) => [b.id, b]));
       for (const c of cached)
         if (c.pending) map.set(c.record.document.id, readingSummary(c.record));
       return {
         books: [...map.values()],
+        episodeSyncAvailable:
+          remote.capabilities?.includes("episode-reading-v1") ?? false,
         offline: false,
         pending: cached.filter((c) => c.pending).length,
       };
@@ -231,9 +261,13 @@ export class ReadingRepository {
     }
   }
   async open(id: string): Promise<Cached> {
-    return this.serial(id, async () => {
-      const cached = await this.cache.get<Cached>(this.key(id));
-      if (cached?.pending) return cached;
+    const cached = await this.serial(id, () =>
+      this.cache.get<Cached>(this.key(id)),
+    );
+    if (cached?.pending) return cached;
+    return withReadingLock("sync:" + this.key(id), async () => {
+      const local = await this.cache.get<Cached>(this.key(id));
+      if (local?.pending) return local;
       try {
         const record = await this.requestFn<ReadingRecord>(
           "/" + id,
@@ -241,10 +275,21 @@ export class ReadingRepository {
           undefined,
           this.scope,
         );
-        await this.cache.put(this.key(id), { record, pending: false });
-        return { record, pending: false };
+        return this.serial(id, async () => {
+          const latest = await this.cache.get<Cached>(this.key(id));
+          if (
+            latest?.pending ||
+            (latest && latest.record.version > record.version)
+          )
+            return latest;
+          await this.cache.put(this.key(id), { record, pending: false });
+          return { record, pending: false };
+        });
       } catch (e) {
-        if (cached && unavailable(e)) return cached;
+        if (unavailable(e)) {
+          const latest = await this.cache.get<Cached>(this.key(id));
+          if (latest) return latest;
+        }
         throw e;
       }
     });
@@ -373,7 +418,30 @@ export class ReadingRepository {
     let record = c.record;
     const id = record.document.id;
     const sent = canonical(record.progress);
+    const captured =
+      !!record.document.source || record.document.origin === "device-capture";
+    if (captured && !getTranscriptSync().enabled) return c;
     try {
+      if (captured && record.version === 0) {
+        const capabilities = await this.requestFn<{ capabilities?: string[] }>(
+          "",
+          "GET",
+          undefined,
+          this.scope,
+          true,
+        );
+        // Do not send episode documents to an older server which would silently
+        // strip their provenance. Keep the full local reading usable until
+        // rollout.
+        if (
+          (record.document.source &&
+            !capabilities.capabilities?.includes("episode-reading-v1")) ||
+          (record.document.origin === "device-capture" &&
+            !capabilities.capabilities?.includes("device-capture-reading-v1"))
+        )
+          return { record, pending: true };
+      }
+      if (captured && !getTranscriptSync().enabled) return c;
       if (record.version === 0) {
         const created = await this.requestFn<ReadingRecord>(
           "",
@@ -451,6 +519,8 @@ export class ReadingRepository {
             },
           });
         });
+        if (captured && !getTranscriptSync().enabled)
+          return this.serial(id, () => this.cached(id));
         saved = await this.requestFn<Ack>(
           path,
           "PUT",
@@ -499,18 +569,42 @@ export class ReadingRepository {
    * Conflict resolution is explicit. Do not silently overwrite a newer device.
    */
   async useCloudVersion(id: string): Promise<ReadingRecord> {
-    return withReadingLock("sync:" + this.key(id), () =>
-      this.serial(id, async () => {
-        const r = await this.requestFn<ReadingRecord>(
-          "/" + id,
-          "GET",
-          undefined,
-          this.scope,
-        );
-        await this.cache.put(this.key(id), { record: r, pending: false });
-        return r;
-      }),
-    );
+    const key = this.key(id);
+    // Capture the user's choice before waiting behind any network retries.
+    const baseline = withReadingLock(key, () => this.cache.get<Cached>(key));
+    return withReadingLock("sync:" + key, async () => {
+      const before = await baseline;
+      const r = await this.requestFn<ReadingRecord>(
+        "/" + id,
+        "GET",
+        undefined,
+        this.scope,
+      );
+      return withReadingLock(key, async () => {
+        const latest = await this.cache.get<Cached>(key);
+        const progress =
+          latest && before
+            ? reconcileReadingProgress(
+                r.progress,
+                before.record.progress,
+                latest.record.progress,
+              )
+            : r.progress;
+        const next =
+          latest && canonical(progress) !== canonical(r.progress)
+            ? {
+                record: {
+                  ...r,
+                  progress,
+                  updatedAtMs: latest.record.updatedAtMs,
+                },
+                pending: true,
+              }
+            : { record: r, pending: false };
+        await this.cache.put(key, next);
+        return next.record;
+      });
+    });
   }
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
@@ -567,51 +661,82 @@ async function readingRequest<T>(
   method: string,
   body: unknown,
   scope: string,
+  live = false,
 ): Promise<T> {
   if (readingAccountScope() !== scope)
     throw new ApiError(401, "Account changed. Reopen your reading library.");
-  let response: Response;
   try {
-    response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${api.token}`,
-        "content-type": "application/json",
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    return await withRequestTimeout(async (signal) => {
+      let response: Response;
+      try {
+        response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
+          method,
+          signal,
+          headers: {
+            authorization: `Bearer ${api.token}`,
+            "content-type": "application/json",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch {
+        throw new ApiError(
+          0,
+          "Reading sync unavailable. Changes are saved on this device.",
+        );
+      }
+      if (readingAccountScope() !== scope)
+        throw new ApiError(
+          401,
+          "Account changed. Reopen your reading library.",
+        );
+      // Cached capabilities and acknowledgements cannot authorize
+      // an upload or reconcile a write with an uncertain result.
+      if (
+        (live || path.endsWith("?compact=true")) &&
+        response.headers.get("x-savi-offline") === "1"
+      )
+        throw new ApiError(0, "Reading is waiting for a live connection.");
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        if (readingAccountScope() !== scope)
+          throw new ApiError(
+            401,
+            "Account changed. Reopen your reading library.",
+          );
+        // A missing collection route means this server has not enabled reading.
+        // Preserve individual-book 404s and all auth/conflict errors as
+        // failures.
+        const missingService =
+          path === "" && (response.status === 404 || response.status === 405);
+        throw new ApiError(
+          response.status,
+          missingService
+            ? "Reading sync isn’t available yet. Please try again later."
+            : (detail?.error ?? "Could not sync reading."),
+        );
+      }
+      try {
+        return await response.json();
+      } catch {
+        throw new ApiError(
+          0,
+          "Reading service returned an unreadable response. Showing local " +
+            "data.",
+        );
+      } finally {
+        if (readingAccountScope() !== scope)
+          throw new ApiError(
+            401,
+            "Account changed. Reopen your reading library.",
+          );
+      }
     });
-  } catch {
-    throw new ApiError(
-      0,
-      "Reading sync unavailable. Changes are saved on this device.",
-    );
-  }
-  if (readingAccountScope() !== scope)
-    throw new ApiError(401, "Account changed. Reopen your reading library.");
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    if (readingAccountScope() !== scope)
-      throw new ApiError(401, "Account changed. Reopen your reading library.");
-    // A missing collection route means this server has not enabled reading.
-    // Preserve individual-book 404s and all auth/conflict errors as failures.
-    const missingService =
-      path === "" && (response.status === 404 || response.status === 405);
-    throw new ApiError(
-      response.status,
-      missingService
-        ? "Reading sync isn’t available yet. Please try again later."
-        : (detail?.error ?? "Could not sync reading."),
-    );
-  }
-  try {
-    return await response.json();
-  } catch {
-    throw new ApiError(
-      0,
-      "Reading service returned an unreadable response. Showing local data.",
-    );
-  } finally {
-    if (readingAccountScope() !== scope)
-      throw new ApiError(401, "Account changed. Reopen your reading library.");
+  } catch (error) {
+    if (error instanceof RequestTimeoutError)
+      throw new ApiError(
+        0,
+        "Reading sync timed out. Changes are saved on this device.",
+      );
+    throw error;
   }
 }
