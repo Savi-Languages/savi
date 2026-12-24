@@ -18,6 +18,8 @@ import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
   api,
+  prepareEpisodeVocabulary,
+  type Sidecar,
   bytesToBase64,
   drive as driveSingleton,
   DriveError,
@@ -178,6 +180,16 @@ export interface DriveSyncDeps {
    *  · 0:00", play errors) even though the bytes are safe in Drive. Optional —
    *  a host that doesn't track this just keeps the old delete-eagerly shape. */
   openEpisodes?: () => string[];
+  /** Acknowledge review preparation before reclaiming its only local
+   * transcript.
+   * Uploads have already succeeded. False/throw retains files for the next
+   * cycle.
+   */
+  beforeReclaim?: (
+    episode: EpisodeSummary,
+    manifest: SyncManifest,
+    daemon: { url: string; token: string },
+  ) => Promise<boolean>;
 }
 
 const MIME: Record<SyncFileKind, string> = {
@@ -650,8 +662,21 @@ export async function driveSyncCycle(
           result.keptLocal += 1;
           continue;
         }
-        // Every artifact is verified in Drive → drop all local copies.
-        if (!current()) return result;
+        let prepared = current();
+        try {
+          if (prepared && deps.beforeReclaim)
+            prepared = await deps.beforeReclaim(episode, manifest, daemon);
+        } catch {
+          prepared = false;
+        }
+        if (!prepared || !current()) {
+          result.keptLocal += 1;
+          result.note =
+            "Upload complete. Keeping local files until vocabulary " +
+            "preparation syncs.";
+          continue;
+        }
+        // Every artifact is verified and preparation acknowledged → reclaim.
         const del = await deps.fetchFn(
           `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`,
           {
@@ -787,6 +812,26 @@ function tauriDeps(): DriveSyncDeps {
     fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
     now: () => Date.now(),
     openEpisodes: openEpisodeIds,
+    beforeReclaim: async (episode, manifest, daemon) => {
+      if (baseLang(episode.lang) !== "ja") return true;
+      const response = await tauriFetch(
+        `${daemon.url.replace(/\/+$/, "")}/v2/episodes/` +
+          `${encodeURIComponent(manifest.episodeId)}/sidecar`,
+        {
+          headers: { authorization: `Bearer ${daemon.token}` },
+        },
+      );
+      if (!response.ok)
+        throw new Error("Transcript unavailable for preparation");
+      return prepareEpisodeVocabulary(
+        {
+          ...episode,
+          title: episode.title ?? manifest.episodeId,
+          captureId: manifest.captureId,
+        },
+        (await response.json()) as Sidecar,
+      );
+    },
   };
 }
 
