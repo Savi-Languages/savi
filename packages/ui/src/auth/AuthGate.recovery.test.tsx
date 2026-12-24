@@ -68,7 +68,12 @@ const accepted = {
 };
 const props = {
   client: { auth: { signOut: mocks.signOut } } as never,
-  signedIn: () => <p>Library and upload loop</p>,
+  signedIn: (_session: unknown, signOut: () => void) => (
+    <div>
+      <p>Library and upload loop</p>
+      <button onClick={signOut}>Sign out</button>
+    </div>
+  ),
 };
 async function mount() {
   const view = render(<AuthGate {...props} />);
@@ -432,5 +437,59 @@ it("rechecks consent on token refresh before continuing capture", async () => {
     view.rerender(<AuthGate {...props} />);
   });
   expect(screen.getByText("Consent required")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+});
+
+it("keeps sync unmounted until a failed sign-out is dismissed", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let fail!: (reason: Error) => void;
+  mocks.signOut.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  await act(async () => fail(new Error("offline")));
+  expect(screen.getByRole("alert").textContent).toContain("could not finish");
+  mocks.session = { user: { id: "alice" }, access_token: "renewed" };
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("ignores late sign-out errors from the previous account", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let fail!: (reason: Error) => void;
+  mocks.signOut.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  mocks.session = { user: { id: "bob" }, access_token: "other" };
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => fail(new Error("offline")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("keeps sync stopped on sign-out retry through SIGNED_OUT", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks.signOut
+    .mockResolvedValueOnce({ error: new Error("offline") })
+    .mockResolvedValueOnce({ error: null });
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Retry sign out" }));
+  await act(async () => {});
+  expect(mocks.signOut).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  mocks.session = null;
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.getByText("Sign in")).toBeTruthy();
   expect(screen.queryByText("Library and upload loop")).toBeNull();
 });
