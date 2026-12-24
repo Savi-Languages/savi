@@ -273,13 +273,19 @@ describe("folderExists", () => {
 
 it("does not restore a token whose mint finished after sign-out", async () => {
   let finish!: (value: MintedToken) => void;
-  const drive = new DriveClient({
-    mintToken: () => new Promise((resolve) => (finish = resolve)),
-  });
+  const mintToken = vi.fn(async () => ({
+    ...freshToken(),
+    accessToken: "new-session",
+  }));
+  mintToken.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+  const drive = new DriveClient({ mintToken });
   const pending = drive.accessToken();
   drive.clearToken();
   finish(freshToken());
-  await expect(pending).rejects.toThrow("Account changed");
+  await expect(pending).rejects.toThrow("Drive session changed");
+  // No replacement was cached when the stale mint finished.
+  expect(await drive.accessToken()).toBe("new-session");
+  expect(mintToken).toHaveBeenCalledTimes(2);
 });
 describe("DriveError classification", () => {
   it(

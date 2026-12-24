@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   locateReviewAudio,
   canRateListening,
@@ -7,6 +7,7 @@ import {
   type WatchReviewItem,
 } from "./watchReview";
 import type { Sidecar } from "./types";
+import { resolveSidecar } from "./audioSource";
 
 const episodes = vi.hoisted(() =>
   vi.fn(async () => ({ episodes: [{ id: "episode" }] })),
@@ -21,15 +22,28 @@ vi.mock("./readingRepository", () => ({
   },
 }));
 vi.mock("./readingAudio", () => ({ loadReadingAudio }));
-vi.mock("./instances", () => ({ daemonApi: { getEpisodes: episodes } }));
+const daemon = vi.hoisted(() => ({ hasBaseUrl: true, getEpisodes: episodes }));
+const library = vi.hoisted(() =>
+  vi.fn(async () => ({
+    episodes: [{ id: "episode", source: "drive" }],
+    warnings: [],
+  })),
+);
+vi.mock("./instances", () => ({ daemonApi: daemon }));
+vi.mock("./immersion", () => ({ immersionLibrary: library }));
 vi.mock("./audioSource", () => ({
-  resolveSidecar: async () => ({
+  resolveSidecar: vi.fn(async () => ({
     lines: [{ sourceStartMs: 0, startMs: 100, endMs: 1800 }],
-  }),
+  })),
   resolveAudioUrl: async () => ({ url: "fixture" }),
 }));
 
 describe("watching review", () => {
+  afterEach(() => {
+    daemon.hasBaseUrl = true;
+    vi.clearAllMocks();
+  });
+
   it("plays a legacy cue that starts at zero", async () => {
     const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
     expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
@@ -37,10 +51,31 @@ describe("watching review", () => {
       startMs: 100,
       endMs: 1800,
     });
+    expect(episodes).toHaveBeenCalledTimes(1);
+    expect(resolveSidecar).toHaveBeenCalledWith({
+      id: "episode",
+      source: "daemon",
+    });
+    expect(library).not.toHaveBeenCalled();
+  });
+
+  it("finds a zero cue in the library on hosts without a daemon", async () => {
+    daemon.hasBaseUrl = false;
+    const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
+    expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
+      url: "fixture",
+      startMs: 100,
+      endMs: 1800,
+    });
+    expect(episodes).not.toHaveBeenCalled();
+    expect(library).toHaveBeenCalledTimes(1);
+    expect(resolveSidecar).toHaveBeenCalledWith({
+      id: "episode",
+      source: "drive",
+    });
   });
 
   it("never looks up the zero cue for untimed text", async () => {
-    episodes.mockClear();
     const cue = {
       episodeId: "episode",
       lineStartMs: 0,
@@ -48,6 +83,7 @@ describe("watching review", () => {
       textTiming: "untimed",
     } as WatchReviewItem;
     expect(await reviewAudio(cue)).toBeNull();
+    expect(library).not.toHaveBeenCalled();
     expect(episodes).not.toHaveBeenCalled();
   });
   it(
