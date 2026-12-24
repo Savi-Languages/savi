@@ -1,3 +1,8 @@
+#[cfg(feature = "postgres")]
+mod review_database;
+
+#[cfg(feature = "postgres")]
+use review_database::isolated_database_url;
 use savi_cloud::{
     review_pipeline::*,
     store::{InMemoryStore, Store},
@@ -1639,36 +1644,6 @@ async fn status_and_profile_are_bounded_without_transcript_or_baseline() {
         .as_array()
         .unwrap()
         .is_empty());
-}
-
-#[cfg(feature = "postgres")]
-async fn isolated_database_url() -> Result<String, Box<dyn std::error::Error>> {
-    let base = std::env::var("SAVI_REVIEW_TEST_DATABASE_URL")?;
-    let mut parsed =
-        url::Url::parse(&base).expect("invalid SAVI_REVIEW_TEST_DATABASE_URL");
-    assert_eq!(
-        parsed.host_str(),
-        Some("127.0.0.1"),
-        "Never run contract fixtures against a remote database"
-    );
-    assert!(matches!(parsed.port(), Some(55439 | 55441)));
-    let pool = sqlx::PgPool::connect(&base)
-        .await
-        .expect("configured PostgreSQL fixture database must be reachable");
-    let name = format!("savi79_contract_{}", uuid::Uuid::new_v4().simple());
-    sqlx::query(&format!(
-        "CREATE DATABASE {name} TEMPLATE template0 ENCODING \
-        'UTF8'"
-    ))
-    .execute(&pool)
-    .await
-    .expect(
-        "configured PostgreSQL fixture \
-            database must allow isolated database creation",
-    );
-    pool.close().await;
-    parsed.set_path(&format!("/{name}"));
-    Ok(parsed.to_string())
 }
 
 async fn reading_arrival_contract(s: &dyn Store, user: &str) {
