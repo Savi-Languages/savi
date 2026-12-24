@@ -2785,7 +2785,9 @@ mod pg {
                     if let Some(ddl) = sql.strip_prefix(ONLINE_INDEX) {
                         // An interrupted build can leave an invalid index.
                         // IF NOT EXISTS alone would mark it as complete.
-                        let index = ddl.split_whitespace().next()
+                        let index = ddl
+                            .split_whitespace()
+                            .next()
                             .expect("index name in embedded migration");
                         let invalid: bool = sqlx::query_scalar(
                             "SELECT EXISTS (SELECT 1 FROM pg_index
