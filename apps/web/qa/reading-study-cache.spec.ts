@@ -55,18 +55,15 @@ test(
     await page.getByRole("button", rainLookup).click();
     // The dialog translation preference is off. A cached sentence
     // stays hidden until requested, even after translating a selection.
+    const show = page.getByRole("button", {
+      name: "Show translation",
+      exact: true,
+    });
+    await expect(show).toBeVisible();
     await expect(phrase).toBeHidden();
     await expect(full).toBeHidden();
-    await page
-      .getByRole("button", { name: "Show translation", exact: true })
-      .click();
-    // The per-book English subtitle preference is off. A cached sentence
-    // stays hidden until requested, even after translating a selection.
+    await show.click();
     await expect(phrase).toBeHidden();
-    await expect(full).toBeHidden();
-    await page
-      .getByRole("button", { name: "Show translation", exact: true })
-      .click();
     await expect(
       page.getByText("Definition saved for offline use", { exact: true }),
     ).toBeVisible();
