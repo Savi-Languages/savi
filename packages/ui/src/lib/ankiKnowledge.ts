@@ -126,7 +126,7 @@ export function refreshAnkiKnowledge(
   publish({ state: "syncing", note: null });
   const task = (async () => {
     try {
-      const settings = await api.getSettings();
+      const settings = await api.getSettings("ankiKnowledge");
       if (requestGeneration !== generation || api.token !== cloudToken)
         return current;
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {

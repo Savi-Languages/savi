@@ -8,6 +8,56 @@ use savi_cloud::{
 use sqlx::{Connection, PgConnection};
 
 #[tokio::test]
+async fn reading_upgrade_preserves_legacy_progress_and_enables_rls() {
+    let Ok(url) = std::env::var("READING_TEST_DATABASE_URL") else {
+        return;
+    };
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    let schema = format!("legacy_{}", uuid::Uuid::new_v4().simple());
+    // Reproduce 0026 without touching other tests' tables or ledger.
+    let legacy = format!(
+        "CREATE SCHEMA {schema};
+         SET LOCAL search_path TO {schema};
+         CREATE TABLE reading_documents (
+             user_id TEXT NOT NULL, id TEXT NOT NULL,
+             document TEXT NOT NULL, summary TEXT NOT NULL,
+             progress TEXT NOT NULL,
+             version BIGINT NOT NULL DEFAULT 1 CHECK (version > 0),
+             updated_at_ms BIGINT NOT NULL,
+             PRIMARY KEY (user_id, id)
+         );
+         CREATE INDEX reading_documents_recent
+             ON reading_documents(user_id, updated_at_ms DESC);"
+    );
+    sqlx::raw_sql(&legacy).execute(&mut *tx).await.unwrap();
+    let document = r#"{"title":"雨の日の手紙"}"#;
+    let progress = r#"{"audioMs":800,"bookmarks":[0,2]}"#;
+    sqlx::query(
+        "INSERT INTO reading_documents VALUES
+         ('reader', 'book', $1, '{}', $2, 26, 1700000000000)",
+    )
+    .bind(document)
+    .bind(progress)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let upgrade = include_str!("../migrations/0034_reading_documents.sql");
+    sqlx::raw_sql(upgrade).execute(&mut *tx).await.unwrap();
+    let row: (String, String, i64, bool) = sqlx::query_as(
+        "SELECT document, progress, version,
+                (SELECT relrowsecurity FROM pg_class
+                 WHERE oid = 'reading_documents'::regclass)
+         FROM reading_documents WHERE user_id = 'reader' AND id = 'book'",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(row, (document.to_owned(), progress.to_owned(), 26, true));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn reading_migration_and_account_scoped_progress_roundtrip() {
     let Ok(url) = std::env::var("READING_TEST_DATABASE_URL") else {
         eprintln!(
