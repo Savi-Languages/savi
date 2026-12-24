@@ -1,3 +1,4 @@
+import type { SettingsResponse } from "./types";
 // Capture consent (SV-37): the user's explicit, recorded agreement that Savi
 // may listen to system audio and turn it into learning data.
 //
@@ -53,6 +54,7 @@ export type ConsentState =
   | { status: "accepted"; consent: CaptureConsent }
   | { status: "needed" };
 
+let consentGeneration = 0;
 let current: ConsentState = { status: "unknown" };
 const listeners = new Set<() => void>();
 
@@ -87,14 +89,16 @@ function parse(value: unknown): CaptureConsent | null {
  * silently let capture proceed either. The caller waits.
  */
 export async function loadCaptureConsent(api: ApiClient): Promise<void> {
+  const generation = ++consentGeneration;
   try {
-    const res = await api.getSettings();
+    const res = await api.getSettings("captureConsent");
+    if (generation !== consentGeneration) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
   } catch {
-    current = { status: "unknown" };
+    if (generation === consentGeneration) current = { status: "unknown" };
   } finally {
-    emit();
+    if (generation === consentGeneration) emit();
   }
 }
 
@@ -108,11 +112,13 @@ export async function loadCaptureConsent(api: ApiClient): Promise<void> {
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
+  const generation = ++consentGeneration;
   const consent: CaptureConsent = {
     acceptedAtMs: Date.now(),
     version: CONSENT_VERSION,
   };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
+  if (generation !== consentGeneration) return;
   current = { status: "accepted", consent };
   emit();
 }
@@ -120,8 +126,47 @@ export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
 /** Reset to `unknown` — used on sign-out so the next account starts clean
  *  rather than inheriting the previous user's answer. */
 export function resetCaptureConsent(): void {
+  consentGeneration++;
   current = { status: "unknown" };
   emit();
+}
+
+/** Retry unknown consent while signed in. ApiClient enforces backoff. */
+export function watchCaptureConsent(
+  api: ApiClient,
+  onStartup?: (settings: Promise<SettingsResponse>) => void,
+): () => void {
+  const generation = ++consentGeneration;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const active = () => generation === consentGeneration;
+  // Keep one promise across retries so each loader fences local edits from
+  // the start of the session. Register preferences before publishing consent.
+  const settings = new Promise<SettingsResponse>((resolve) => {
+    async function check() {
+      if (!active()) return;
+      try {
+        const result = await api.getSettings("captureConsent");
+        if (active()) resolve(result);
+      } catch {
+        if (!active()) return;
+        current = { status: "unknown" };
+        emit();
+        timer = setTimeout(check, 6_000);
+      }
+    }
+    void check();
+  });
+  onStartup?.(settings);
+  void settings.then((res) => {
+    if (!active()) return;
+    const consent = parse(res.settings[SETTING_KEY]?.value);
+    current = consent ? { status: "accepted", consent } : { status: "needed" };
+    emit();
+  });
+  return () => {
+    if (active()) consentGeneration++;
+    clearTimeout(timer);
+  };
 }
 
 export function useConsentState(): ConsentState {

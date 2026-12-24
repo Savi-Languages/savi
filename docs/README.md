@@ -405,3 +405,9 @@ keeping some silence.
 
 **Existing deliverables are not repaired by this** — they are already written.
 Re-capturing or rebuilding an affected episode regenerates it correctly.
+
+### Cloud study and request costs
+
+- [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [review cards](cloud-api/post-review-card.md).
+- [Reading routes](cloud-api/get-reading.md) and [reading_documents](database/reading_documents.md).
+- [Live backend compatibility](live-backend-compat.md) and the [request and database egress controls](egress-controls.md).
