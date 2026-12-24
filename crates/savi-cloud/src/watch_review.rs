@@ -25,6 +25,8 @@ pub struct WatchItem {
     pub line_start_ms: i64,
     pub line_end_ms: i64,
     pub line_text: String,
+    #[serde(default = "timed")]
+    pub text_timing: String,
     pub focus: String,
     pub meaning: String,
     pub reason: String,
@@ -45,6 +47,9 @@ pub struct WatchItem {
     #[serde(default)]
     pub feedback: Option<String>,
 }
+fn timed() -> String {
+    "timed".into()
+}
 fn scheduled() -> String {
     "scheduled".into()
 }
@@ -64,6 +69,8 @@ pub struct SaveItem {
     pub(crate) line_start_ms: i64,
     pub(crate) line_end_ms: i64,
     pub(crate) line_text: String,
+    #[serde(default = "timed")]
+    pub(crate) text_timing: String,
     #[serde(default)]
     pub(crate) focus: String,
     #[serde(default)]
@@ -112,6 +119,54 @@ pub async fn save(
         .await
         .map_err(|_| ApiError::internal("Review assessment worker failed"))?
 }
+
+// Direct saves and selections from any parent represent the same untimed
+// target. Older selections were keyed by parent ID. Reuse their stored ID
+// so ratings and the existing immutable action history remain attached.
+fn untimed_target_id(
+    existing: &[WatchItem],
+    kind: &str,
+    lang: &str,
+    episode: &str,
+    text: &str,
+    focus: &str,
+) -> String {
+    let text = text.trim();
+    let focus = focus.trim();
+    let key =
+        serde_json::to_vec(&("untimed", lang, episode, text, focus)).unwrap();
+    let canonical = format!("{:x}", Sha256::digest(key));
+    // Keep the assessment cache key stable. A hover's final focus can
+    // differ from its input, so explicit targets use a separate namespace.
+    if kind == "hover" {
+        return canonical;
+    }
+    let bookmark = kind == "bookmark";
+    existing
+        .iter()
+        .filter(|item| {
+            let compatible = if bookmark {
+                item.kind == "bookmark"
+            } else {
+                matches!(item.kind.as_str(), "learn" | "refresh")
+            };
+            compatible
+                && item.text_timing == "untimed"
+                && item.lang == lang
+                && item.episode_id == episode
+                && item.line_text.trim() == text
+                && item.focus.trim() == focus
+        })
+        .min_by_key(|item| (item.id != canonical, item.created_at_ms, &item.id))
+        .map(|item| item.id.clone())
+        .unwrap_or_else(|| {
+            let role = if bookmark { "bookmark" } else { "target" };
+            let key =
+                serde_json::to_vec(&("untimed", role, &canonical)).unwrap();
+            format!("{:x}", Sha256::digest(key))
+        })
+}
+
 async fn save_inner(
     s: Arc<AppState>,
     user: String,
@@ -131,8 +186,7 @@ async fn save_inner(
         || b.show.len() > 512
         || b.episode_title.len() > 512
         || b.line_start_ms < 0
-        || b.line_end_ms <= b.line_start_ms
-        || b.line_end_ms - b.line_start_ms > 120000
+        || !valid_text_timing(&b.text_timing, b.line_start_ms, b.line_end_ms)
         || !matches!(
             b.kind.as_str(),
             "learn" | "refresh" | "hover" | "bookmark"
@@ -156,6 +210,11 @@ async fn save_inner(
             "Paused-hover saving is disabled",
         ));
     }
+    if b.text_timing == "untimed" && b.screenshot_data_url.is_some() {
+        return Err(ApiError::bad_request(
+            "Untimed text cannot attach a timed scene screenshot",
+        ));
+    }
     if let Some(image) = &b.screenshot_data_url {
         if !valid_screenshot(image) {
             return Err(ApiError::bad_request(
@@ -165,18 +224,34 @@ async fn save_inner(
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
-    let key = serde_json::to_vec(&(
-        b.lang.as_str(),
-        b.episode_id.as_str(),
-        b.line_start_ms,
-        if b.kind == "hover" {
-            ""
+    let id = if b.text_timing == "untimed" {
+        let existing = if b.kind == "hover" {
+            Vec::new()
         } else {
-            b.focus.trim()
-        },
-    ))
-    .unwrap();
-    let id = format!("{:x}", Sha256::digest(key));
+            s.store.watch_review_list(&user).await?
+        };
+        untimed_target_id(
+            &existing,
+            &b.kind,
+            &b.lang,
+            &b.episode_id,
+            &b.line_text,
+            &b.focus,
+        )
+    } else {
+        let key = serde_json::to_vec(&(
+            b.lang.as_str(),
+            b.episode_id.as_str(),
+            b.line_start_ms,
+            if b.kind == "hover" {
+                ""
+            } else {
+                b.focus.trim()
+            },
+        ))
+        .unwrap();
+        format!("{:x}", Sha256::digest(key))
+    };
     let now = savi_core::event::now_ms();
     let mut assessment = None;
     let _guard;
@@ -194,6 +269,9 @@ async fn save_inner(
                 v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
+                    && v.text_timing == b.text_timing
+                    && (b.text_timing != "untimed"
+                        || v.line_text.trim() == b.line_text.trim())
             })
         {
             if let Some(image) = &screenshot {
@@ -308,6 +386,7 @@ async fn save_inner(
         line_start_ms: b.line_start_ms,
         line_end_ms: b.line_end_ms,
         line_text: b.line_text,
+        text_timing: b.text_timing,
         focus: b.focus,
         meaning: b.meaning,
         reason: b.reason,
@@ -602,6 +681,11 @@ pub async fn rate(
             .ok_or_else(|| {
                 ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
             })?;
+        if source.text_timing == "untimed" {
+            return Err(ApiError::bad_request(
+                "Listening requires a timed source",
+            ));
+        }
         if source.learning_kind == "listening" {
             return Ok(Json(source));
         }
@@ -702,13 +786,20 @@ pub async fn screenshot(
         .ok_or_else(|| {
             ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
         })?;
-    let image = s
-        .store
-        .watch_context_get(
-            &user,
-            &screenshot_key(&item.lang, &item.episode_id, item.line_start_ms),
-        )
-        .await?;
+    let image = if item.text_timing == "untimed" {
+        None
+    } else {
+        s.store
+            .watch_context_get(
+                &user,
+                &screenshot_key(
+                    &item.lang,
+                    &item.episode_id,
+                    item.line_start_ms,
+                ),
+            )
+            .await?
+    };
     Ok(Json(
         serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))}),
     ))
@@ -728,15 +819,15 @@ pub async fn add_targets(
     Path(id): Path<String>,
     Json(body): Json<TargetSelection>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let parent = s
-        .store
-        .watch_review_list(&user)
-        .await?
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-        })?;
+    let existing = s.store.watch_review_list(&user).await?;
+    let parent =
+        existing
+            .iter()
+            .find(|i| i.id == id)
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
+            })?;
     if body.targets.is_empty()
         || body.targets.len() > 8
         || body.targets.iter().any(|t| {
@@ -753,19 +844,39 @@ pub async fn add_targets(
     let mut items = Vec::new();
     for target in body.targets {
         let focus = target.focus.trim();
-        if focus == parent.focus.trim() {
+        let same_focus = focus == parent.focus.trim();
+        if same_focus && parent.text_timing != "untimed" {
             items.push(parent.clone());
             continue;
         }
-        let key = serde_json::to_vec(&(
-            &parent.lang,
-            &parent.episode_id,
-            parent.line_start_ms,
-            focus,
-        ))
-        .unwrap();
         let mut child = parent.clone();
-        child.id = format!("{:x}", Sha256::digest(key));
+        child.id = if parent.text_timing == "untimed" {
+            untimed_target_id(
+                &existing,
+                "learn",
+                &parent.lang,
+                &parent.episode_id,
+                &parent.line_text,
+                focus,
+            )
+        } else {
+            let key = serde_json::to_vec(&(
+                &parent.lang,
+                &parent.episode_id,
+                parent.line_start_ms,
+                focus,
+            ))
+            .unwrap();
+            format!("{:x}", Sha256::digest(key))
+        };
+        // Two old parents may each have their own copy of this target.
+        // Use the same schedule as a direct save, without flagging it again.
+        if same_focus && matches!(parent.kind.as_str(), "learn" | "refresh") {
+            if let Some(saved) = existing.iter().find(|i| i.id == child.id) {
+                items.push(saved.clone());
+                continue;
+            }
+        }
         child.focus = focus.into();
         child.meaning = String::new();
         child.reason = "You selected this as another unfamiliar word or \
@@ -806,4 +917,26 @@ pub async fn add_targets(
         }
     }
     Ok(Json(serde_json::json!({"items":items})))
+}
+
+fn valid_text_timing(timing: &str, start: i64, end: i64) -> bool {
+    match timing {
+        "timed" => {
+            start >= 0 && end > start && end.saturating_sub(start) <= 120000
+        }
+        "untimed" => start == 0 && end == 0,
+        _ => false,
+    }
+}
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    #[test]
+    fn untimed_text_has_no_fabricated_span() {
+        assert!(valid_text_timing("untimed", 0, 0));
+        assert!(!valid_text_timing("untimed", 0, 1000));
+        assert!(!valid_text_timing("timed", 0, 0));
+        assert!(valid_text_timing("timed", 1000, 2500));
+        assert!(!valid_text_timing("estimated", 0, 2000));
+    }
 }

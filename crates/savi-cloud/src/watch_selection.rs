@@ -749,6 +749,7 @@ mod tests {
 
     fn item(lang: &str) -> WatchItem {
         WatchItem {
+            text_timing: "timed".into(),
             id: "one".into(),
             lang: lang.into(),
             episode_id: "episode".into(),

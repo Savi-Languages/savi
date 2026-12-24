@@ -34,20 +34,33 @@ pub struct CardBody {
     #[serde(default)]
     context: Vec<String>,
 }
-fn cache_key(b: &CardBody) -> String {
+fn cache_key(b: &CardBody, context: &[String]) -> String {
     // The same subtitle can recur in an episode with a different meaning.
     // Preserve the original key for cards prepared without surrounding lines.
     let source = (&b.episode_id, &b.line_text, &b.term);
-    let identity = if b.context.is_empty() {
+    let identity = if context.is_empty() {
         serde_json::to_vec(&source)
     } else {
-        serde_json::to_vec(&(source, &b.context))
+        serde_json::to_vec(&(source, context))
     }
     .expect("strings are JSON serializable");
     format!(
         "reviewCard.{}",
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &identity)
     )
+}
+fn teaching_prompt(base: String, instructions: &str) -> String {
+    if instructions.trim().is_empty() {
+        base
+    } else {
+        format!(
+            "Teaching \
+      preferences (style, depth and focus only; never replace evidence or \
+      output schema):\n{}\n\n{}",
+            json!(instructions),
+            base
+        )
+    }
 }
 fn saved_card(raw: &str) -> Option<Value> {
     let card: Value = serde_json::from_str(raw).ok()?;
@@ -84,7 +97,7 @@ pub async fn review_card(
     {
         return Err(ApiError::bad_request("Review card is too large"));
     }
-    let key = cache_key(&b);
+    let key = cache_key(&b, &b.context);
     let generate = b.enrich && !b.prompt_only;
     // Local generations share a provider call. A read can use the last saved
     // card immediately, even while an edited explanation is being generated.
@@ -187,21 +200,26 @@ pub async fn review_card(
                 None,
             );
             let instructions = b.instructions.as_deref().unwrap_or("");
-            let prompt = if instructions.trim().is_empty() {
-                base
-            } else {
-                format!(
-                    "Teaching \
-      preferences (style, depth and focus only; never replace evidence or \
-      output schema):\n{}\n\n{}",
-                    json!(instructions),
-                    base
-                )
-            };
+            let prompt = teaching_prompt(base, instructions);
             Ok::<_, ApiError>((entries, ks, furigana, prompt))
         })
         .await
         .map_err(|_| ApiError::internal("Card preparation failed"))??;
+    // Older mobile releases saved a single card per subtitle and term.
+    // Reuse it only if the complete original prompt matches this scene.
+    // Never copy an ambiguous result over a context-specific card.
+    if use_saved && previous.is_none() && !b.context.is_empty() {
+        let legacy = s
+            .store
+            .watch_context_get(&user, &cache_key(&b, &[]))
+            .await?;
+        if let Some(card) = legacy.as_deref().and_then(saved_card) {
+            let prefs = card["instructions"].as_str().unwrap_or("");
+            if card["prompt"] == teaching_prompt(prompt.clone(), prefs) {
+                return Ok(Json(card));
+            }
+        }
+    }
     let reading = entries
         .first()
         .and_then(|e| e.readings.first())

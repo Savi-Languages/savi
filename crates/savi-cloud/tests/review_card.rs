@@ -424,3 +424,54 @@ async fn explicit_generation_cached_per_account_failed_revision_keeps_it() {
         card
     );
 }
+
+#[tokio::test]
+async fn context_specific_cards_reopen_only_in_their_own_scene() {
+    let store = Arc::new(InMemoryStore::default());
+    let examples = serde_json::json!([{"jp":"少佐の命令。","en":"An order."}]);
+    let router = app_with(store.clone(), Some(with_reply(&reply(examples))));
+    let mut body = generation();
+    body["context"] = serde_json::json!(["少佐が来た。"]);
+    let (status, saved) = request(router, ROUTE, body.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["enriched"], true);
+    body["enrich"] = false.into();
+    let reader = app_with(store, None);
+    assert_eq!(request(reader.clone(), ROUTE, body.clone()).await.1, saved);
+    body["context"] = serde_json::json!(["別の場面"]);
+    assert_eq!(request(reader, ROUTE, body).await.1["enriched"], false);
+}
+
+#[tokio::test]
+async fn older_mobile_card_reopens_only_for_matching_dialogue() {
+    let store = Arc::new(InMemoryStore::default());
+    let mut body = generation();
+    body["context"] = serde_json::json!(["少佐が来た。"]);
+    body["instructions"] = "Explain simply".into();
+    let examples = serde_json::json!([{"jp":"少佐の命令。","en":"An order."}]);
+    let writer = app_with(
+        Arc::new(InMemoryStore::default()),
+        Some(with_reply(&reply(examples))),
+    );
+    let (status, saved) = request(writer, ROUTE, body.clone()).await;
+    assert_eq!(status, 200);
+    let identity = (&body["episodeId"], &body["lineText"], &body["term"]);
+    let old_key = format!(
+        "reviewCard.{}",
+        uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_OID,
+            &serde_json::to_vec(&identity).unwrap()
+        )
+    );
+    store
+        .watch_context_put("learner-a", &old_key, &saved.to_string())
+        .await
+        .unwrap();
+    body.as_object_mut().unwrap().remove("instructions");
+    let reader = app_with(store, None);
+    // No AI provider is available when reopening this card.
+    assert_eq!(request(reader.clone(), ROUTE, body.clone()).await.1, saved);
+    body["enrich"] = false.into();
+    body["context"] = serde_json::json!(["少佐が来た。", "別の場面"]);
+    assert_eq!(request(reader, ROUTE, body).await.1["enriched"], false);
+}

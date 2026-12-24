@@ -1,7 +1,13 @@
 # POST /v2/watch-review
 
-All routes require the signed-in account. Sentence actions never mark words known or change Anki.
+Omitting `textTiming` selects `timed`. Supply a nonnegative `lineStartMs`
+and a later `lineEndMs`, up to 120 seconds apart. A cue can start at zero.
+For text without timestamps, set `textTiming` to `untimed` and supply zero
+for both times. Omit `screenshotDataUrl`. Invalid spans, unknown timing
+values and screenshots on untimed text return HTTP 400. Text and focus
+distinguish untimed targets that share the same episode and zero span.
 
+All routes require the signed-in account. Sentence actions never mark words known or change Anki.
 
 Save a bounded subtitle line. Existing `learn`, `refresh`, and opted-in `hover` inputs remain accepted; `bookmark` explicitly saves without AI or a due date. Hover requires >=1500 ms dwell and `saviSavePausedHovers=true`. Strong AI selects one evidenced learning point, skips ordinary known lines, or stays pending on provider/validation failure. Successful hover decisions create candidates. Pending returns 503; the extension retains its local queue for retry. Explicit bookmarks are independent of hover consent.
 
