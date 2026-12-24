@@ -41,7 +41,10 @@ export default function AuthGate({ client, signedIn }: Props) {
     "loading",
   );
   const [admitted, setAdmitted] = useState(false);
-  const [signOutError, setSignOutError] = useState(false);
+  const [exit, setExit] = useState<{
+    account: string;
+    failed: boolean;
+  } | null>(null);
   const [retrying, setRetrying] = useState(false);
   const retrySettings = useRef<() => void>(() => {});
   const previous = useRef<string | null>(null);
@@ -62,7 +65,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       resetCondensedPlayback();
       setPreferences("loading");
       setAdmitted(false);
-      setSignOutError(false);
+      setExit(null);
     }
     api.setToken(token);
     setConfiguredAccount(account);
@@ -163,12 +166,18 @@ export default function AuthGate({ client, signedIn }: Props) {
   }, [ready, token, account]);
 
   const signOut = async () => {
+    const attempt = { account, failed: false };
+    setExit(attempt);
     try {
       const result = await client.auth.signOut();
-      setSignOutError(Boolean(result?.error));
+      // A successful logout publishes SIGNED_OUT through useSession.
+      if (!result?.error) return;
     } catch {
-      setSignOutError(true);
+      // The account remains signed in. Offer retry without restarting sync.
     }
+    setExit((current) =>
+      current === attempt ? { account, failed: true } : current,
+    );
   };
 
   if (
@@ -183,6 +192,33 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (!session) return <LoginForm client={client} />;
+  // Unmount the signed-in host immediately. In particular, a slow or failed
+  // sign-out must not let a token refresh restart desktop uploads.
+  if (exit?.account === account) {
+    return (
+      <div className="auth">
+        <section className="auth-card">
+          {exit.failed ? (
+            <>
+              <p role="alert">
+                Sign out could not finish. Check your connection and try again.
+              </p>
+              <button className="auth-button" onClick={() => void signOut()}>
+                Retry sign out
+              </button>
+              <button className="auth-switch" onClick={() => setExit(null)}>
+                Stay signed in
+              </button>
+            </>
+          ) : (
+            <p className="auth-sub" role="status">
+              Signing out…
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  }
   if (consent.status === "error" || (preferences === "error" && !admitted)) {
     return (
       <div className="auth">
@@ -219,11 +255,6 @@ export default function AuthGate({ client, signedIn }: Props) {
           >
             Sign out
           </button>
-          {signOutError && (
-            <p role="alert">
-              Sign out could not finish. Check your connection and try again.
-            </p>
-          )}
         </section>
       </div>
     );
@@ -240,25 +271,7 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (consent.status === "needed") {
-    return (
-      <>
-        <ConsentScreen onDecline={() => void signOut()} />
-        {signOutError && (
-          <p role="alert">
-            Sign out could not finish. Check your connection and try again.
-          </p>
-        )}
-      </>
-    );
+    return <ConsentScreen onDecline={() => void signOut()} />;
   }
-  return (
-    <>
-      {signedIn(session, () => void signOut())}
-      {signOutError && (
-        <p role="alert">
-          Sign out could not finish. Check your connection and try again.
-        </p>
-      )}
-    </>
-  );
+  return <>{signedIn(session, () => void signOut())}</>;
 }

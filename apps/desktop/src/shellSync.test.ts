@@ -4,6 +4,7 @@ import {
   pushSessionToShell,
   refreshStaleSession,
   staleTokenHandler,
+  watchForStaleToken,
   type SessionRefresher,
 } from "./shellSync";
 import type { Session } from "@savi/ui";
@@ -13,6 +14,8 @@ import type { Session } from "@savi/ui";
 // remains testable here is the webview's one job — answering the shell's
 // stale-token event with a refreshed session, or declining to.
 
+const listen = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
 const ipc = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc }));
 vi.mock("@savi/ui", () => ({ api: { baseUrl: "https://cloud.invalid" } }));
@@ -135,4 +138,109 @@ it("keeps the latest token and subject together across IPC", async () => {
     cloudBase: "https://cloud.invalid",
     expiresAt: session.expires_at,
   });
+});
+
+it("treats rejected refreshes and handoffs as failed delivery", async () => {
+  const push = vi.fn().mockRejectedValueOnce(new Error("IPC"));
+  const refreshSession = vi.fn().mockRejectedValueOnce(new Error("offline"));
+  const offline = { auth: { refreshSession } };
+  await expect(refreshStaleSession(offline, push)).resolves.toBe(false);
+  expect(push).not.toHaveBeenCalled();
+  await expect(refreshStaleSession(client({ session }), push)).resolves.toBe(
+    false,
+  );
+  push.mockResolvedValue(false);
+  expect(await refreshStaleSession(client({ session }), push)).toBe(false);
+});
+
+it("retries an offline stale event and removes the listener", async () => {
+  const unlisten = vi.fn();
+  listen.mockResolvedValueOnce(unlisten);
+  ipc.mockReset().mockResolvedValue(true);
+  const refreshSession = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ data: { session }, error: null });
+  const stop = watchForStaleToken({ auth: { refreshSession } });
+  const [event, emit] = listen.mock.calls[0];
+  expect(event).toBe("savi://cloud-token-stale");
+  emit();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ipc).not.toHaveBeenCalled();
+  emit();
+  await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+  expect(ipc).toHaveBeenCalledWith(
+    "sync_set_session",
+    expect.objectContaining({ userId: "a", accessToken: "fresh" }),
+  );
+  stop();
+  emit();
+  await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+  expect(refreshSession).toHaveBeenCalledTimes(2);
+});
+
+it("discards an unfinished refresh on listener disposal", async () => {
+  const refreshSession = vi.fn().mockResolvedValue({
+    data: { session },
+    error: null,
+  });
+  const push = vi.fn(async () => {});
+  const handle = staleTokenHandler({ auth: { refreshSession } }, push);
+  handle();
+  handle.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  handle();
+  expect(refreshSession).toHaveBeenCalledOnce();
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("orders a sign-out before a replacement that fails", async () => {
+  let release!: () => void;
+  ipc
+    .mockReset()
+    .mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (release = () => resolve(true))),
+    )
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("offline"));
+  const old = pushSessionToShell(session);
+  await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+  const cleared = clearShellSession();
+  const next = pushSessionToShell({
+    ...session,
+    user: { ...session.user, id: "b" },
+    access_token: "token-b",
+  });
+  release();
+  expect(await old).toBe(false);
+  await cleared;
+  expect(await next).toBe(false);
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "sync_set_session",
+    "sync_clear_session",
+    "sync_set_session",
+  ]);
+});
+
+it("retries a rejected native clear before a new session", async () => {
+  ipc
+    .mockReset()
+    .mockRejectedValueOnce(new Error("IPC"))
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(true);
+  const clear = clearShellSession();
+  const push = pushSessionToShell(session);
+  expect(await clear).toBe(true);
+  expect(await push).toBe(true);
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "sync_clear_session",
+    "sync_clear_session",
+    "sync_set_session",
+  ]);
+});
+
+it("reports a persistent clear failure without looping", async () => {
+  ipc.mockReset().mockRejectedValue(new Error("IPC"));
+  expect(await clearShellSession()).toBe(false);
+  expect(ipc).toHaveBeenCalledTimes(2);
 });
