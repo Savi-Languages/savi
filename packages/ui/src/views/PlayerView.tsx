@@ -962,7 +962,10 @@ export default function PlayerView({
       restoredTargetRef.current = null;
       checkpointReadyRef.current = true;
     }
-    const subtitleEnd = subtitleBoundaryRef.current.stopIfReached(audio);
+    const subtitleEnd = subtitleBoundaryRef.current.stopIfReached(
+      audio,
+      (endMs) => reanchoredSeek(audio, endMs),
+    );
     if (subtitleEnd !== null) {
       setCurrentMs(subtitleEnd);
       updatePositionState();
@@ -1859,7 +1862,7 @@ export default function PlayerView({
       return;
     }
     const audio = audioRef.current;
-    if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
+    if (audio) subtitleBoundaryRef.current.armForDefinition(audio, line.endMs);
     setStudyNotice("");
     setDefinition({
       ...study,

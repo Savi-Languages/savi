@@ -2,6 +2,7 @@ export type BoundaryAudio = Pick<
   HTMLAudioElement,
   "currentTime" | "ended" | "pause"
 > & {
+  readonly seekable?: TimeRanges;
   setPlaybackBoundary?: (endMs: number | null) => void;
 };
 
@@ -17,6 +18,16 @@ export class SubtitlePlaybackBoundary {
   // once. Retain the completed boundary until real playback resumes so every
   // copy is consumed as a subtitle stop instead of episode completion.
   private stoppedAtMs: number | null = null;
+
+  // A lookup on an earlier line should pause here, never seek backwards.
+  armForDefinition(audio: BoundaryAudio, endMs: number): void {
+    if (audio.currentTime * 1000 > endMs) {
+      this.clear(audio);
+      audio.pause();
+      return;
+    }
+    this.arm(audio, endMs);
+  }
 
   arm(audio: BoundaryAudio, endMs: number): void {
     this.clear(audio);
@@ -39,7 +50,10 @@ export class SubtitlePlaybackBoundary {
   /**
    * Returns the exact line end when this sample reaches the active boundary.
    */
-  stopIfReached(audio: BoundaryAudio): number | null {
+  stopIfReached(
+    audio: BoundaryAudio,
+    seek?: (endMs: number) => void,
+  ): number | null {
     if (this.endMs === null || audio.currentTime * 1000 < this.endMs)
       return null;
     const endMs = this.endMs;
@@ -47,13 +61,24 @@ export class SubtitlePlaybackBoundary {
     // armed until PlayerView's ended handler consumes it, so the event cannot
     // be mistaken for completion of the whole episode.
     if (audio.ended) return endMs;
-    audio.pause();
-    // Do not seek a progressive HTML response after pausing: WebKit and
-    // Chromium can reset a non-range response to zero. The sample loop runs
-    // every animation frame, so its natural stop is already at the boundary.
-    audio.setPlaybackBoundary?.(null);
     this.endMs = null;
     this.stoppedAtMs = endMs;
+    audio.pause();
+    audio.setPlaybackBoundary?.(null);
+    // A late frame can leave the media clock past the subtitle. Correct it
+    // only within a seekable range. A non-range response may restart at 0.
+    if (
+      !audio.setPlaybackBoundary && seek && audio.currentTime * 1000 > endMs
+    ) {
+      const ranges = audio.seekable;
+      const end = endMs / 1000;
+      for (let i = 0; ranges && i < ranges.length; i++) {
+        if (ranges.start(i) <= end && end <= ranges.end(i)) {
+          seek(endMs);
+          break;
+        }
+      }
+    }
     return endMs;
   }
 
@@ -63,8 +88,15 @@ export class SubtitlePlaybackBoundary {
   finishEnded(audio: BoundaryAudio): number | null {
     if (this.endMs === null) return this.stoppedAtMs;
     const endMs = this.endMs;
-    audio.setPlaybackBoundary?.(null);
     this.endMs = null;
+    if (!audio.setPlaybackBoundary) {
+      // Bad subtitle timestamps can extend beyond the actual media.
+      // Let the player handle a real EOF. Never scrub an ended stream.
+      if (audio.currentTime * 1000 < endMs) return null;
+      this.stoppedAtMs = endMs;
+      return endMs;
+    }
+    audio.setPlaybackBoundary(null);
     this.stoppedAtMs = endMs;
     // Seeking clears the native element's ended state, so the next ordinary
     // Play continues from this subtitle instead of restarting the episode.
