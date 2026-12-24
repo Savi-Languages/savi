@@ -5,7 +5,7 @@ Authenticated, read-only analysis for a user-selected synced recording. Reuses
 account-scoped vocabulary buckets. No database migration, AI call, recording,
 encounter, learning action or transcript retention occurs. Request bodies must
 not be logged. This is library transcript processing, not ambient transcript
-sync; the player offers an explicit Load word tools action with disclosure.
+sync. When the learner enables word tools (on by default), opening a synced recording analyzes its subtitle text. Turning word tools off prevents this analysis. This transient request is distinct from optional transcript retention, which stays off by default.
 
 Send `{episodeId, lang, lines: [{index, text}]}`. Allow up to 4 MiB
 of encoded JSON and 10,000 unique line indexes. Decoded text is limited to

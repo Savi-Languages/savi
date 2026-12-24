@@ -26,9 +26,16 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    // The audio URL resolves asynchronously. Check the settled controls,
+    // since the text-only action can appear briefly while audio loads.
+    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
     await expect(
-      page.locator('[data-sentence="0"] .reading-line-tools button'),
-    ).toHaveCount(1);
+      tools.getByRole("button", { name: "Play passage 1", exact: true }),
+    ).toBeVisible();
+    await expect(
+      tools.getByRole("button", { name: "Study passage 1", exact: true }),
+    ).toBeVisible();
+    await expect(tools.locator("button")).toHaveCount(2);
     await page.getByLabel("Sentence mode", { exact: true }).check();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     const study = page.getByRole("group", { name: "Sentence study" });
@@ -76,6 +83,11 @@ test(
       .click();
     expect(await page.locator("[data-sentence]").count()).toBeLessThan(100);
     await page.getByRole("button", { name: "Read", exact: true }).click();
+    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
+    await expect(
+      tools.getByRole("button", { name: "Open passage 1", exact: true }),
+    ).toBeVisible();
+    await expect(tools.locator("button")).toHaveCount(1);
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("300");
     await page.getByRole("button", { name: "Go", exact: true }).click();

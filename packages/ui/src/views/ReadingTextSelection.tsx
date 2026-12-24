@@ -37,7 +37,11 @@ export default function ReadingTextSelection({
     }
   }
   return (
-    <details className="reading-study-disclosure reading-text-selection">
+    <details
+      className={
+        "reading-study-disclosure reading-text-selection reading-dialog-bottom"
+      }
+    >
       <summary>Choose a word or phrase</summary>
       <p className="reading-small" role="status">
         {anchor === null

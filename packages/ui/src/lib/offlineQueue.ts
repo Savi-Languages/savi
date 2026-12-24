@@ -34,6 +34,7 @@ import type {
 export interface QueuePayloadMap {
   netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   targetFeedback: { account: string; actions: unknown[] };
+  flaggedWords: { account: string; actions: unknown[] };
   heard: HeardPayload;
   /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
   heardText: HeardTextPayload;
@@ -52,6 +53,7 @@ export type QueuedEventKind = keyof QueuePayloadMap;
 export type QueuedEvent = {
   [K in QueuedEventKind]: {
     id: string;
+    account?: string;
     ts: number;
     /** Cloud identity only, never a bearer. Absent on pre-upgrade rows. */
     owner?: string;
@@ -63,6 +65,7 @@ export type QueuedEvent = {
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
   readonly token?: string | null;
+  readonly hasBaseUrl?: boolean;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -78,6 +81,27 @@ export interface QueueStore {
   getAll(): Promise<QueuedEvent[]>;
   delete(id: string): Promise<void>;
   count(): Promise<number>;
+  claimLegacy(account: string, owner?: string): Promise<number>;
+}
+
+function eventOwner(event: QueuedEvent): string | undefined {
+  if (event.owner) {
+    try {
+      const key = JSON.parse(event.owner);
+      if (Array.isArray(key) && typeof key[1] === "string") return key[1];
+    } catch {
+      // Unknown owner formats stay quarantined.
+    }
+    return undefined;
+  }
+  if (event.account) return event.account;
+  if (
+    event.kind === "netflixImport" ||
+    event.kind === "targetFeedback" ||
+    event.kind === "flaggedWords"
+  )
+    return event.payload.account;
+  return undefined;
 }
 
 function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
@@ -94,6 +118,15 @@ export class MemoryQueueStore implements QueueStore {
 
   async put(event: QueuedEvent): Promise<void> {
     this.map.set(event.id, event);
+  }
+  async claimLegacy(account: string, owner?: string): Promise<number> {
+    let claimed = 0;
+    for (const [id, event] of this.map) {
+      if (event.owner || eventOwner(event)) continue;
+      this.map.set(id, { ...event, account, owner });
+      claimed++;
+    }
+    return claimed;
   }
 
   async getAll(): Promise<QueuedEvent[]> {
@@ -168,6 +201,28 @@ export class IndexedDbQueueStore implements QueueStore {
     await this.withStore("readwrite", (s) => s.delete(id));
   }
 
+  // One readwrite transaction also serializes recovery from different tabs.
+  async claimLegacy(account: string, owner?: string): Promise<number> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const request = tx.objectStore(STORE_NAME).openCursor();
+      let claimed = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const event = cursor.value as QueuedEvent;
+        if (!event.owner && !eventOwner(event)) {
+          cursor.update({ ...event, account, owner });
+          claimed++;
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(claimed);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  }
+
   async count(): Promise<number> {
     return this.withStore("readonly", (s) => s.count());
   }
@@ -211,30 +266,22 @@ export class OfflineQueue {
 
   constructor(
     private readonly store: QueueStore,
-    private readonly currentOwner?: () => string | null,
+    private readonly account?: () => string | null,
+    private readonly scope?: () => string | null,
   ) {}
-
-  // The desktop daemon drains its own outbox to the cloud. Playback
-  // therefore needs the same enqueue-time owner as direct cloud events.
-  private scoped(kind: QueuedEventKind): boolean {
-    return (
-      kind === "heard" ||
-      kind === "flag" ||
-      kind === "heardText" ||
-      kind === "markKnown" ||
-      kind === "session" ||
-      kind === "review"
-    );
-  }
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
-    const owner = this.scoped(kind) ? this.currentOwner?.() : null;
+    const owner = this.account?.();
+    const scope = this.scope?.();
+    if ((this.account && !owner) || (this.scope && !scope))
+      throw new Error("Sign in before saving activity");
     const event = {
-      ...(owner ? { owner } : {}),
+      ...(owner ? { account: owner } : {}),
+      ...(scope ? { owner: scope } : {}),
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
       kind,
@@ -270,16 +317,48 @@ export class OfflineQueue {
     return hidden;
   }
 
-  private eligible(event: QueuedEvent): boolean {
-    if (!this.scoped(event.kind)) return true;
-    if (!this.currentOwner && !event.owner) return true;
-    return !!event.owner && event.owner === this.currentOwner?.();
-  }
-
   async count(): Promise<number> {
-    if (!this.currentOwner) return this.store.count();
+    if (!this.account) return this.store.count();
     return (await this.store.getAll()).filter((row) => this.eligible(row))
       .length;
+  }
+
+  private eligible(event: QueuedEvent): boolean {
+    const user = this.account?.();
+    if (event.owner && event.owner !== this.scope?.()) return false;
+    if (!this.account) return true;
+    return (
+      !!user &&
+      eventOwner(event) === user &&
+      (!event.account || event.account === user)
+    );
+  }
+
+  async recoverableCount(): Promise<number> {
+    return (await this.store.getAll()).filter(
+      (event) => !event.owner && !eventOwner(event),
+    ).length;
+  }
+
+  /**
+   * User-confirmed ownership only. Preserve original IDs, ordering and
+   * payloads.
+   */
+  async recoverLegacy(expectedAccount: string): Promise<number> {
+    if (!expectedAccount || this.account?.() !== expectedAccount)
+      throw Error(
+        "Account changed. Reopen Settings before recovering activity.",
+      );
+    const key = this.scope?.();
+    if (this.scope && !key) throw Error("Account changed. Reopen Settings.");
+    return this.store.claimLegacy(expectedAccount, key ?? undefined);
+  }
+
+  /**
+   * Preserved events with unknown ownership or belonging to another account.
+   */
+  async retainedCount(): Promise<number> {
+    return (await this.store.count()) - (await this.count());
   }
 
   /**
@@ -292,25 +371,38 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
-      if (this.currentOwner?.() !== this.drainingOwner) this.followUp = true;
+      if ((this.scope?.() ?? this.account?.()) !== this.drainingOwner)
+        this.followUp = true;
       return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
-    this.drainingOwner = this.currentOwner?.();
+    this.drainingOwner = this.scope?.() ?? this.account?.();
     try {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
-        // Check every send, including after an earlier upload suspended.
-        // Keep legacy rows locally if ownership cannot be established.
+        // Legacy unowned events are retained but never attributed to a new
+        // user.
         if (!this.eligible(event)) continue;
-        if (event.owner && (event.kind === "heard" || event.kind === "flag")) {
-          // Daemon trust can lag behind a sign-in or fall back to LAN.
-          // Retain the row until both clients identify the same account.
+        if (this.account) {
           try {
-            if (
-              accountSubject(daemonApi.token) !== accountSubject(cloudApi.token)
-            )
+            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+          } catch {
+            continue;
+          }
+        }
+        // A mobile/web host cannot deliver a legacy daemon event. Retain it
+        // for desktop without blocking cloud-bound activity behind it.
+        if (
+          (event.kind === "heard" || event.kind === "flag") &&
+          daemonApi.hasBaseUrl === false
+        )
+          continue;
+        if (eventOwner(event) &&
+            (event.kind === "heard" || event.kind === "flag")) {
+          // The daemon can retain a previous account during a switch.
+          try {
+            if (accountSubject(daemonApi.token) !== eventOwner(event))
               continue;
           } catch {
             continue;
@@ -378,9 +470,10 @@ async function postEvent(
         throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
+    case "flaggedWords":
     case "targetFeedback":
       if (accountSubject(cloudApi.token) !== event.payload.account)
-        throw new Error("Target feedback belongs to another account");
+        throw new Error("Learning action belongs to another account");
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":

@@ -1,0 +1,28 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "SRS"
+    timeout: 30000
+- tapOn: "SRS"
+- tapOn: "Start"
+- extendedWaitUntil:
+    visible: "Show answer"
+    timeout: 15000
+- tapOn: "Show answer"
+- assertVisible: "(?s).*order; discipline.*"
+- takeScreenshot: native-srs-answer
+- tapOn: "(?s).*3.*Good.*"
+- assertVisible: "Session done"
+- tapOn: "Review more"
+- tapOn: "Production"
+- tapOn: "Start"
+- extendedWaitUntil:
+    visible: "Show answer"
+    timeout: 15000
+- tapOn: "Show answer"
+- assertVisible: "(?s).*秩序.*"
+- tapOn: "(?s).*4.*Easy.*"
+- assertVisible: "Session done"
+- takeScreenshot: native-srs-production

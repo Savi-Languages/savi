@@ -8,6 +8,7 @@ previews and releases.
 | [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none |
 | [Preflight](../.github/workflows/preflight.yml) | none | [PR checks](#pr-checks) |
 | [Verification](../.github/workflows/pr-verification.yml) | none | PR evidence and approval |
+| [`native-mobile.yml`](../.github/workflows/native-mobile.yml) | Android unit tests, lint and debug build plus iOS QA build for relevant paths | none |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -149,6 +150,11 @@ on Main Branch Protection before disabling the temporary review ruleset.
 Verify the live rules before each merge.
 Keep native review protections active. Review workflow changes independently
 because the PR can also change the workflow that invokes the validator.
+
+The native mobile workflow runs on relevant pushes to main and on manual
+dispatch. It checks Android and builds Android and iOS QA artifacts
+without publishing a release. Run it separately when validating changes
+to the native apps or their shared code.
 
 The full Tests workflow still runs on main and manual dispatch. Before
 merging, run it on the candidate branch and verify its head. To include

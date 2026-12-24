@@ -3,13 +3,6 @@ import type { ReactNode } from "react";
 interface Props {
   title: string;
   subtitle?: string;
-  /** Let the subtitle wrap instead of truncating.
-   *
-   *  Off by default: most subtitles are a short standing label and one clean
-   *  line looks better than a ragged two. A scene's GOAL is a sentence the
-   *  learner is working towards, and half of it — "…to open the account a…" —
-   *  is not a goal. */
-  wrapSubtitle?: boolean;
   /** Shown when set — the shell has no global back button, so drill-down
    *  pages inside the shell bring their own. */
   onBack?: () => void;
@@ -21,7 +14,6 @@ interface Props {
 export default function PageHeader({
   title,
   subtitle,
-  wrapSubtitle,
   onBack,
   actions,
 }: Props) {
@@ -45,15 +37,11 @@ export default function PageHeader({
         <h1 className="truncate text-xl font-semibold tracking-tight">
           {title}
         </h1>
+        {/* Wraps rather than truncates: a subtitle is a whole sentence, and on
+            a phone the actions leave it too little room to survive one line —
+            Media's read "Simulate a TV show's gain b…". */}
         {subtitle && (
-          <p
-            className={
-              `text-sm text-muted ` +
-              `${wrapSubtitle ? "text-pretty" : "truncate"}`
-            }
-          >
-            {subtitle}
-          </p>
+          <p className="text-sm text-muted text-pretty">{subtitle}</p>
         )}
       </div>
       {actions}

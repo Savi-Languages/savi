@@ -1,3 +1,11 @@
+import {
+  loadTranscriptSync,
+  resetTranscriptSync,
+} from "../lib/transcriptSyncSettings";
+import {
+  loadWordToolsPreference,
+  resetWordToolsPreference,
+} from "../lib/wordToolsPreference";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
@@ -39,7 +47,7 @@ export default function AuthGate({
   signInPaused,
   signedIn,
 }: Props) {
-  const { session, ready } = useSession(client);
+  const { session, ready, error, retry } = useSession(client);
   const consent = useConsentState();
   const [configuredAccount, setConfiguredAccount] = useState<string | null>(
     null,
@@ -67,6 +75,8 @@ export default function AuthGate({
       previous.current = account;
       drive.clearToken();
       resetCaptureConsent();
+      resetTranscriptSync();
+      resetWordToolsPreference();
       resetAudioSync();
       resetAppLang(account, api.baseUrl);
       resetCondensedPlayback();
@@ -84,6 +94,7 @@ export default function AuthGate({
     let stopped = false;
     let busy = false;
     let failed = false;
+    let offlineSnapshot = false;
     let delay = 5_000;
     let timer: ReturnType<typeof setTimeout>;
     const active = () => !stopped;
@@ -104,7 +115,9 @@ export default function AuthGate({
       const settings = manual
         ? api.getSettings("captureConsent", { retry: "immediate" })
         : api.getSettings("captureConsent");
-      const [audio, lang, condensed, valid] = await Promise.all([
+      void loadTranscriptSync(api, settings, active);
+      void loadWordToolsPreference(api, settings, active);
+      const [audio, lang, condensed, snapshot] = await Promise.all([
         loadAudioSync(api, settings, active),
         language === languageChoice()
           ? loadAppLang(api, settings, active)
@@ -112,10 +125,7 @@ export default function AuthGate({
         playback === playbackChoice()
           ? loadCondensedPlayback(api, settings, active)
           : "loaded",
-        settings.then(
-          () => true,
-          () => false,
-        ),
+        settings.catch(() => null),
         loadCaptureConsent(api, {
           settings,
           active,
@@ -123,18 +133,21 @@ export default function AuthGate({
         }),
       ]);
       if (stopped) return;
+      // Cached disclosure consent permits offline entry. Transcript uploads
+      // still require a live settings response after reconnecting.
+      offlineSnapshot = snapshot?.offline === true;
       failed =
-        !valid ||
+        !snapshot ||
         audio !== "loaded" ||
         (lang !== "loaded" && language === languageChoice()) ||
         (condensed !== "loaded" && playback === playbackChoice());
       setPreferences(failed ? "error" : "ready");
-      if (failed) schedule();
-      else setAdmitted(true);
+      if (failed || offlineSnapshot) schedule();
+      if (!failed) setAdmitted(true);
     }
 
     async function retry(trigger: "timer" | "reconnect" | "manual" = "timer") {
-      if (stopped || busy || !failed) return;
+      if (stopped || busy || (!failed && !offlineSnapshot)) return;
       clearTimeout(timer);
       if (navigator.onLine === false) {
         schedule();
@@ -143,7 +156,7 @@ export default function AuthGate({
       busy = true;
       setRetrying(true);
       try {
-        if (trigger !== "timer") api.retrySettingsConnection();
+        if (trigger !== "timer" || offlineSnapshot) api.retrySettingsConnection();
         await check(false, trigger === "manual");
       } finally {
         busy = false;
@@ -190,6 +203,13 @@ export default function AuthGate({
     );
   };
 
+  if (error)
+    return (
+      <div className="auth">
+        <p role="alert">{error}</p>
+        <button onClick={retry}>Retry sign-in</button>
+      </div>
+    );
   if (
     !ready ||
     (session && (!token || configuredAccount !== session.user.id)) ||

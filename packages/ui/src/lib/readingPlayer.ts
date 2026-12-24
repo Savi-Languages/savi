@@ -47,6 +47,7 @@ export class ReadingPlayer {
   };
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
+  private stoppedAtBoundary = false;
   private waitingAfter = -1;
   private restoreRate: number | null = null;
   private release: (() => void) | undefined;
@@ -60,6 +61,7 @@ export class ReadingPlayer {
     readonly sentences: ReadingSentence[],
     private hold: () => () => void = () => () => {},
     resumeMs = 0,
+    private onEpisodeEnded?: () => void,
   ) {
     this.resumeMs = resumeMs;
     this.state.timeMs = resumeMs;
@@ -79,10 +81,14 @@ export class ReadingPlayer {
       this.tick();
     });
     listen("ended", () => {
+      // Native sentence boundaries can surface as `ended`; those still have a
+      // stop boundary armed and must never advance the episode.
+      const stoppedAtBoundary = this.stopAt !== null || this.stoppedAtBoundary;
       this.release?.();
       this.release = undefined;
       this.restore();
       this.tick();
+      if (!stoppedAtBoundary && this.audio.ended) this.onEpisodeEnded?.();
     });
     listen("timeupdate", () => this.tick());
     listen("loadedmetadata", () => this.tick());
@@ -142,7 +148,12 @@ export class ReadingPlayer {
     // Seeking to the exact end of a blob can make WebKit request a byte
     // range starting at its length. Keep the end position until the next
     // seek or explicit play, without invalidating the media source.
-    if (this.audio.src?.startsWith("blob:") && duration > 0 && ms >= duration) {
+    if (
+      !this.audio.setPlaybackBoundary &&
+      this.audio.src?.startsWith("blob:") &&
+      duration > 0 &&
+      ms >= duration
+    ) {
       this.endMs = duration;
       if (!this.audio.paused) this.audio.pause();
       return;
@@ -205,6 +216,9 @@ export class ReadingPlayer {
     }
     if (this.stopAt !== null && this.positionMs >= this.stopAt) {
       const stop = this.stopAt;
+      // NativeAudio delivers timeupdate before ended. Retain why we stopped
+      // after consuming the boundary, including repeated native snapshots.
+      this.stoppedAtBoundary = true;
       this.stopAt = null;
       this.audio.setPlaybackBoundary?.(null);
       this.audio.pause();
@@ -250,6 +264,7 @@ export class ReadingPlayer {
     }
     if (this.stopAt === null) this.armIntensive();
     try {
+      this.stoppedAtBoundary = false;
       await this.audio.play();
       this.tick();
     } catch (e) {
@@ -270,7 +285,36 @@ export class ReadingPlayer {
     this.restore();
     this.tick();
   }
+  resumeAt(ms: number, ready: () => void) {
+    const a = this.audio;
+    const stream = !a.setPlaybackBoundary && /^https?:/.test(a.src);
+    // Set the browser's default start before an early tap can play from
+    // zero. Seeking again on loadedmetadata can stall an active WebKit
+    // range request. Keep native and blob EOF handling in seek().
+    if (stream && a.readyState === 0 && ms > 0) {
+      try {
+        a.currentTime = ms / 1000;
+      } catch {
+        // Some media elements only accept a seek after metadata arrives.
+      }
+    }
+    const resume = () => {
+      // Allow one player tick for the clock to advance during loading.
+      if (!stream || Math.abs(a.currentTime * 1000 - ms) > 50) this.seek(ms);
+      else {
+        this.armIntensive();
+        this.tick();
+      }
+      ready();
+    };
+    if (a.readyState >= 1) resume();
+    else {
+      a.addEventListener("loadedmetadata", resume, { once: true });
+      this.handlers.push(["loadedmetadata", resume]);
+    }
+  }
   seek(ms: number) {
+    this.stoppedAtBoundary = false;
     const target = Math.max(0, Math.min(ms, this.state.durationMs || Infinity));
     this.pendingStartMs = null;
     this.continuingTail = false;
@@ -314,6 +358,15 @@ export class ReadingPlayer {
       this.restoreRate = this.state.rate;
       this.audio.playbackRate = Math.max(0.25, this.state.rate / 2);
     }
+    await this.play();
+  }
+  /** Start a selected passage and continue naturally into later passages.
+   * Sentence mode still arms its normal stop boundary through seek(). */
+  async playFromSentence(index: number) {
+    const sentence = this.sentences[index];
+    if (sentence?.startMs === undefined) return;
+    this.pause();
+    this.seek(sentence.startMs);
     await this.play();
   }
   async replay(slow = false, previous = false) {
