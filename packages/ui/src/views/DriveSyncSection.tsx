@@ -4,7 +4,13 @@
 // choose a vault folder. Audio bytes go client → the user's own Drive; this UI
 // only manages the credential + config.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import {
@@ -107,6 +113,15 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // late, so a rapid double-click (or a click during an in-flight op) would
   // otherwise start a SECOND mutating op — which for vault creation raced in
   // Drive and created duplicate folders. This ref blocks that immediately.
+  // AuthGate unmounts this screen before installing a different account.
+  // Do not continue an operation with the next account's shared clients.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const opRef = useRef(false);
 
   const refreshStatus = useCallback(async (): Promise<DriveStatus | null> => {
@@ -207,6 +222,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
         }
         // Not linked → start the OAuth dance; opens in the system browser.
         const { authUrl } = await api.startDriveOauth();
+        if (!mounted.current) return;
         openExternal(authUrl);
         setAwaitingBrowser(true);
       }),
@@ -217,7 +233,9 @@ export default function DriveSyncSection({ openExternal }: Props) {
     () =>
       void runOp("confirming", async () => {
         await api.confirmDrive();
+        if (!mounted.current) return;
         await refreshStatus();
+        if (!mounted.current) return;
         // Turn sync on, but DON'T auto-create a vault — the user picks the
         // folder explicitly below (auto-creating here made a stray "Savi"
         // vault before they'd chosen their real one).
@@ -232,6 +250,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
         if (!connected || !canSaveVault) return;
         const path = trimmedDraft || "Savi";
         const folderId = await drive.ensureFolderPath(path);
+        if (!mounted.current) return;
         await updateAudioSync(api, {
           enabled: true,
           vaultPath: path,
@@ -246,10 +265,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // the SAME vault instead of creating a duplicate — the grant isn't revoked
   // (see the cloud's delete_drive), so the folder is still there to reuse.
   const finishDisconnect = useCallback(async () => {
+    if (!mounted.current) return;
     await api.disconnectDrive();
+    if (!mounted.current) return;
     drive.clearToken();
     await updateAudioSync(api, { enabled: false });
     await refreshStatus();
+    if (!mounted.current) return;
     setAwaitingBrowser(false);
     setDisconnectPrompt(false);
     setDriveEpisodes(null);
@@ -300,11 +322,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
         setRestoreProgress({ done: 0, total: eps.length });
         for (let i = 0; i < eps.length; i += 1) {
           await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
+          if (!mounted.current) return;
           setRestoreProgress({ done: i + 1, total: eps.length });
         }
         // 3. VERIFY every episode is actually on disk before revoking Drive
         //    access — a silent restore failure must not lose them.
         const local = await daemonApi.getEpisodes();
+        if (!mounted.current) return;
         const localIds = new Set(local.episodes.map((e) => e.id));
         const missing = eps.filter((e) => !localIds.has(e.episodeId));
         if (missing.length > 0) {

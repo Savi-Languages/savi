@@ -53,7 +53,8 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
     fileId: string,
     clientId: string,
   ): Promise<number | null> {
-    const inFlight = lookups.get(fileId);
+    const key = JSON.stringify([clientId, fileId]);
+    const inFlight = lookups.get(key);
     if (inFlight) return inFlight;
     const task = (async () => {
       try {
@@ -66,15 +67,15 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
         const body = (await res.json()) as { size?: unknown };
         const size = Number(body.size);
         if (!Number.isFinite(size) || size <= 0) return null;
-        lastSize.set(fileId, size);
+        lastSize.set(key, size);
         return size;
       } catch {
         return null;
       } finally {
-        lookups.delete(fileId);
+        lookups.delete(key);
       }
     })();
-    lookups.set(fileId, task);
+    lookups.set(key, task);
     return task;
   }
 
@@ -115,7 +116,7 @@ export function createDriveAudioProxy(deps: DriveProxyDeps) {
       return new Response("drive token unavailable", { status: 401 });
     }
     const rangeHeader = request.headers.get("range");
-    const known = lastSize.get(fileId) ?? null;
+    const known = lastSize.get(JSON.stringify([clientId, fileId])) ?? null;
     const sizing = lookupSize(fileId, clientId);
 
     // Speculate on the known size, so confirming it costs no extra round trip.

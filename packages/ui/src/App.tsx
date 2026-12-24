@@ -4,8 +4,7 @@ import {
   startAnkiKnowledgeSync,
 } from "./lib/ankiKnowledge";
 import { useAppLang } from "./lib/appLang";
-import { resetAudioSync } from "./lib/audioSyncSettings";
-import { drainSoon, drive } from "./lib/instances";
+import { drainSoon } from "./lib/instances";
 import {
   goBack,
   isEpisodeView,
@@ -52,20 +51,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   // and retry after Anki or connectivity becomes available.
   useEffect(() => startAnkiKnowledgeSync(lang), [lang]);
 
-  // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
-  // the auth token (loading here would race the token — see AuthGate). On
-  // unmount (sign-out) drop the in-memory Drive token and reset the cached
-  // setting. The cloud row survives, so signing back in restores the setting.
-  // The ROUTE is reset by AuthGate on an actual sign-out, not here: App also
-  // unmounts for a consent re-check or a StrictMode remount, and resetting on
-  // those threw away the URL the listener was on.
-  useEffect(() => {
-    return () => {
-      drive.clearToken();
-      resetAnkiKnowledgeStatus();
-      resetAudioSync();
-    };
-  }, []);
+  // AuthGate owns Drive and audio settings across StrictMode remounts.
+  useEffect(() => () => resetAnkiKnowledgeStatus(), []);
 
   // A show or episode URL whose data isn't loaded yet (a reload / restored
   // tab). Keyed by the URL, so a pending "missing" fallback timer for one can

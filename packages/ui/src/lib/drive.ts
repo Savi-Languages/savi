@@ -108,20 +108,23 @@ export class DriveError extends Error {
    *  and the loop treats those very differently. Body read is best-effort. */
   static async fromResponse(res: Response, label: string): Promise<DriveError> {
     let reason: string | null = null;
-    let detail = "";
     try {
       const body = (await res.json()) as {
         error?: { message?: string; errors?: Array<{ reason?: string }> };
       };
-      reason = body.error?.errors?.find((e) => e.reason)?.reason ?? null;
-      const message = body.error?.message;
-      detail = [reason, message].filter(Boolean).join(": ").slice(0, 200);
+      const code = body.error?.errors?.find((e) => e.reason)?.reason;
+      // Keep a bounded machine code, never Google's free-text message, which
+      // may contain private recording titles or filenames.
+      reason =
+        typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code)
+          ? code
+          : null;
     } catch {
       // Non-JSON body (HTML error page) — the status alone will have to do.
     }
     return new DriveError(
       res.status,
-      `${label} ${res.status}${detail ? ` (${detail})` : ""}`,
+      `${label} ${res.status}${reason ? ` (${reason})` : ""}`,
       reason,
     );
   }
@@ -158,6 +161,11 @@ export class DriveClient {
   private uploadFetchFn: typeof fetch | null = null;
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
+  private generation = 0;
+
+  private checkGeneration(start: number): void {
+    if (start !== this.generation) throw new Error("Drive session changed.");
+  }
 
   constructor(options: DriveClientOptions) {
     this.mintToken = options.mintToken;
@@ -184,6 +192,7 @@ export class DriveClient {
 
   /** Drop the cached token (on sign-out / disconnect). */
   clearToken(): void {
+    this.generation++;
     this.cached = null;
   }
 
@@ -192,7 +201,10 @@ export class DriveClient {
     if (this.cached && this.cached.expiresAtMs - TOKEN_SLACK_MS > now) {
       return this.cached.accessToken;
     }
-    this.cached = await this.mintToken();
+    const start = this.generation;
+    const token = await this.mintToken();
+    this.checkGeneration(start);
+    this.cached = token;
     return this.cached.accessToken;
   }
 
@@ -207,11 +219,14 @@ export class DriveClient {
     retryOn401 = true,
     fetchFn: typeof fetch = this.fetchFn,
   ): Promise<Response> {
+    const start = this.generation;
     const headers = {
       ...(init.headers as Record<string, string>),
       ...(await this.authHeader()),
     };
+    this.checkGeneration(start);
     const res = await fetchFn(url, { ...init, headers });
+    this.checkGeneration(start);
     if (res.status === 401 && retryOn401) {
       this.cached = null; // force a re-mint, then retry once
       return this.driveFetch(url, init, false, fetchFn);
@@ -235,9 +250,11 @@ export class DriveClient {
    *  so a same-named pre-existing folder is invisible and a fresh one is made
    *  (documented caveat). Idempotent: re-running returns the same ids. */
   async ensureFolderPath(path: string, startParent = "root"): Promise<string> {
+    const start = this.generation;
     let parent = startParent;
     for (const segment of vaultSegments(path)) {
       parent = await this.findOrCreateFolder(segment, parent);
+      this.checkGeneration(start);
     }
     return parent;
   }
@@ -251,11 +268,13 @@ export class DriveClient {
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
     const query = encodeURIComponent(q);
     const url = `${DRIVE_API}/files?q=${query}&fields=files(id)&pageSize=1`;
+    const start = this.generation;
     const found = await this.json<{ files: { id: string }[] }>(url, {
       method: "GET",
     });
     if (found.files.length > 0) return found.files[0].id;
 
+    this.checkGeneration(start);
     const created = await this.json<{ id: string }>(
       `${DRIVE_API}/files?fields=id`,
       {
@@ -319,6 +338,7 @@ export class DriveClient {
     const fields =
       "nextPageToken,files(id,name,description,size,md5Checksum," +
       "appProperties,createdTime,modifiedTime,parents)";
+    const start = this.generation;
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -337,6 +357,7 @@ export class DriveClient {
         files?: DriveFile[];
         nextPageToken?: string;
       }>(`${DRIVE_API}/files?${params.toString()}`, { method: "GET" });
+      this.checkGeneration(start);
       for (const f of page.files ?? []) {
         files.push({
           ...f,
@@ -427,6 +448,7 @@ export class DriveClient {
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
   ): Promise<DriveFile> {
+    const start = this.generation;
     const fast = this.uploadFetchFn;
     if (fast) {
       let session: string | null = null;
@@ -436,6 +458,7 @@ export class DriveClient {
         if (!(e instanceof TypeError) && !(e instanceof SessionUnreadable))
           throw e;
       }
+      this.checkGeneration(start);
       if (session !== null)
         return this.uploadBytes(session, body, mimeType, fast);
     }
@@ -445,6 +468,7 @@ export class DriveClient {
       metadata,
       this.fetchFn,
     );
+    this.checkGeneration(start);
     return this.uploadBytes(session, body, mimeType, this.fetchFn);
   }
 
@@ -533,7 +557,7 @@ export class DriveClient {
       },
     );
     if (!res.ok)
-      throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+      throw await DriveError.fromResponse(res, "Drive metadata update");
   }
 
   async trashFile(fileId: string): Promise<void> {
@@ -545,7 +569,7 @@ export class DriveClient {
         body: JSON.stringify({ trashed: true }),
       },
     );
-    if (!res.ok) throw new DriveError(res.status, `Drive trash ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive trash");
   }
 
   /** Is the vault folder still present (not trashed)? A trashed vault hides the
@@ -556,8 +580,7 @@ export class DriveClient {
       { method: "GET" },
     );
     if (res.status === 404) return false;
-    if (!res.ok)
-      throw new DriveError(res.status, `Drive folder check ${res.status}`);
+    if (!res.ok) throw await DriveError.fromResponse(res, "Drive folder check");
     const meta = (await res.json()) as { trashed?: boolean };
     return meta.trashed !== true;
   }

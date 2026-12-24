@@ -3,14 +3,10 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { api } from "../lib/instances";
-import { getAppLang, setAppLang, setAppLangAccount } from "../lib/appLang";
+import { getAppLang, setAppLang, resetAppLang } from "../lib/appLang";
 import { getAudioSync } from "../lib/audioSyncSettings";
 import { getCondensedPlayback } from "../lib/condensedPlayback";
-import {
-  getConsentState,
-  resetCaptureConsent,
-  watchCaptureConsent,
-} from "../lib/captureConsent";
+import { getConsentState, resetCaptureConsent } from "../lib/captureConsent";
 import AuthGate from "./AuthGate";
 
 let account = "A";
@@ -24,6 +20,7 @@ vi.mock("../lib/instances", async () => {
   const { ApiClient } = await import("../lib/api");
   return {
     api: new ApiClient({ storage: localStorage, defaultOrigin: "http://test" }),
+    drive: { clearToken: vi.fn() },
     positions: { setUser: vi.fn() },
   };
 });
@@ -49,7 +46,7 @@ const flush = async (ms = 0) => {
 afterEach(() => {
   cleanup();
   resetCaptureConsent();
-  setAppLangAccount(undefined);
+  resetAppLang();
   localStorage.clear();
   account = "A";
   api.setToken("");
@@ -96,7 +93,7 @@ it("retries startup immediately after a transient failure", async () => {
   );
   await flush();
   expect(signedIn).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole("button", { name: "Retry" }));
+  fireEvent.click(view.getByRole("button", { name: "Retry now" }));
   await flush();
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(view.getByText("Signed in")).toBeTruthy();
@@ -162,16 +159,48 @@ it.each([200, 503])("ignores stopped loads with status %i", async (status) => {
   const pending = new Promise<Response>((resolve) => (finish = resolve));
   api.setToken("dev:A");
   api.setFetchFn(vi.fn<() => Promise<Response>>().mockReturnValueOnce(pending));
+  const gate = () => (
+    <AuthGate client={{} as SupabaseClient} signedIn={() => account} />
+  );
+  const view = render(gate());
   const before = getConsentState();
-  const stop = watchCaptureConsent(api);
-  stop();
+  view.unmount();
   finish(new Response(JSON.stringify({ settings: accepted }), { status }));
   await flush(7000);
   expect(getConsentState()).toBe(before);
   api.setToken("dev:B");
   api.setFetchFn(async () => reply({ settings: {} }));
-  const replace = watchCaptureConsent(api);
+  account = "B";
+  render(gate());
   await flush();
   expect(getConsentState().status).toBe("needed");
-  replace();
+});
+
+it("keeps a local language private when the cloud row is missing", async () => {
+  vi.useFakeTimers();
+  localStorage.setItem("savi.lang", "fr");
+  const settings = { captureConsent: accepted.captureConsent };
+  const fetch = vi.fn(async () => reply({ settings }));
+  api.setFetchFn(fetch);
+  const gate = () => (
+    <AuthGate client={{} as SupabaseClient} signedIn={() => getAppLang()} />
+  );
+  account = "spanish";
+  const view = render(gate());
+  await flush();
+  expect(getAppLang()).toBe("ja");
+  setAppLang("es");
+  account = "other";
+  view.rerender(gate());
+  await flush();
+  expect(view.container.textContent).toBe("ja");
+  account = "spanish";
+  view.rerender(gate());
+  await flush();
+  expect(view.container.textContent).toBe("es");
+  view.unmount();
+  const again = render(gate());
+  await flush();
+  expect(again.container.textContent).toBe("es");
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

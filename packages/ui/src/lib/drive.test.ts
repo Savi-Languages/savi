@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DriveClient,
+  DriveError,
   escapeQueryValue,
   vaultSegments,
   type MintedToken,
@@ -271,6 +272,51 @@ describe("folderExists", () => {
 });
 
 describe("DriveError classification", () => {
+  it(
+    "keeps diagnostic codes but never " + "exposes private Google messages",
+    async () => {
+      for (const reason of [
+        "userRateLimitExceeded",
+        "storageQuotaExceeded",
+        "insufficientFilePermissions",
+      ]) {
+        const error = await DriveError.fromResponse(
+          jsonRes(
+            {
+              error: {
+                message: "Private recording filename must not leak",
+                errors: [{ reason }],
+              },
+            },
+            403,
+          ),
+          "Drive upload",
+        );
+        expect(error.reason).toBe(reason);
+        expect(error.message).toContain(reason);
+        expect(error.message).not.toContain("Private recording");
+      }
+    },
+  );
+
+  it("rejects private text disguised as a diagnostic reason", async () => {
+    const error = await DriveError.fromResponse(
+      jsonRes(
+        {
+          error: {
+            message: "private filename",
+            errors: [{ reason: "private filename.mp4" }],
+          },
+        },
+        403,
+      ),
+      "Drive upload",
+    );
+    expect(error.reason).toBeNull();
+    expect(error.message).toBe("Drive upload 403");
+    expect(error.rateLimited).toBe(true);
+  });
+
   const googleBody = (reason: string): Response =>
     ({
       status: 403,
@@ -461,4 +507,21 @@ describe("uploads on a separate fetch (desktop)", () => {
     expect(page).not.toHaveBeenCalled();
     expect(plugin).toHaveBeenCalledTimes(2);
   });
+});
+
+it("does not reuse a late token minted before sign-out", async () => {
+  let resolve!: (value: MintedToken) => void;
+  const mintToken = vi.fn(async () => ({
+    accessToken: "bob",
+    expiresAtMs: Date.now() + 900_000,
+  }));
+  mintToken.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+  const drive = new DriveClient({ mintToken });
+  const stale = drive.accessToken();
+  drive.clearToken();
+  expect(await drive.accessToken()).toBe("bob");
+  resolve({ accessToken: "alice", expiresAtMs: Date.now() + 900_000 });
+  await expect(stale).rejects.toThrow("Drive session changed");
+  expect(await drive.accessToken()).toBe("bob");
+  expect(mintToken).toHaveBeenCalledTimes(2);
 });
