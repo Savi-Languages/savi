@@ -129,10 +129,20 @@ missing or exceeds the 100-review snapshot.
 
 The evidence job runs the validator and its imports from protected main,
 including for stacked PRs. Changes to the validator take effect only once
-merged. The first installation (#103) requires GitHub's independent approval
-before fetching the pinned validator blob, with its helper already on main.
-This path is restricted to the original main revision and the installation
-PR. Remove the bootstrap step after rollout. A missing policy otherwise fails.
+merged. The first installation (#103) fetches a pinned validator blob
+and uses the helper already on main. Only that PR on the original main
+revision can bootstrap. The validator also checks GitHub's review decision
+during installation. A missing policy otherwise fails.
+
+From 2026-12-24 17:45 UTC until 2026-12-31 17:45 UTC, the administrator
+Gentle-mann can merge their own same-repository PRs into main without a
+second approval. This includes #103. The validator checks GitHub account
+and repository IDs, open state and branch. Evidence, matching revision,
+unresolved objections and conversation rules still apply. Other contributors
+follow the usual policy. The validator returns to normal at the deadline.
+Cached checks do not expire, so restore the native approval requirement
+on Main Branch Protection before disabling the temporary review ruleset.
+Verify the live rules before each merge.
 Keep native review protections active. Review workflow changes independently
 because the PR can also change the workflow that invokes the validator.
 

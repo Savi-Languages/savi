@@ -154,3 +154,142 @@ test("check live PR and paginated reviews at the triggering head", (t) => {
   writeFileSync(reviews, "[[]]");
   assert.match(run(head).stderr, /get approval/);
 });
+
+const windowPR = {
+  ...pr,
+  author: { login: "Gentle-mann", databaseId: 66851229 },
+  number: 103,
+  headRepository: { databaseId: 1264800895 },
+  baseRepository: { databaseId: 1264800895 },
+  baseRefName: "main",
+  state: "OPEN",
+  isDraft: false,
+  writers: { nodes: [], pageInfo: { hasNextPage: false } },
+  reviewDecision: "REVIEW_REQUIRED",
+};
+const start = Date.parse("2026-12-24T17:45:00Z");
+const end = Date.parse("2026-12-31T17:45:00Z");
+
+test("temporary review window is closed outside the seven days", () => {
+  assert.equal(end - start, 7 * 86400000);
+  for (const now of [start, end - 1]) {
+    assert.ok(reviewed(windowPR, [], { now, install: true }));
+    assert.ok(reviewed({ ...windowPR, number: 102 }, [], { now }));
+  }
+  for (const now of [start - 1, end, NaN, Infinity]) {
+    assert.ok(!reviewed(windowPR, [], { now }));
+    assert.ok(!reviewed(windowPR, [], { now, install: true }));
+  }
+  const fresh = {
+    ...windowPR,
+    writers: pr.writers,
+    reviewDecision: "APPROVED",
+  };
+  assert.ok(reviewed(fresh, [approval], { now: end, install: true }));
+  assert.ok(
+    !reviewed({ ...fresh, reviewDecision: "REVIEW_REQUIRED" }, [approval], {
+      now: end,
+      install: true,
+    }),
+  );
+});
+
+test("relief is only for the named account on same-repository main PRs", () => {
+  for (const change of [
+    { author: { login: "Gentle-mann", databaseId: 1 } },
+    { author: { login: "Other", databaseId: 66851229 } },
+    { author: { login: "Gentle-mann" } },
+    { baseRepository: { databaseId: 1 } },
+    { headRepository: { databaseId: 1 } },
+    { headRepository: null },
+    { baseRefName: "dev" },
+    { state: "CLOSED" },
+    { isDraft: true },
+    { reviewDecision: undefined },
+    { reviewDecision: null },
+    { reviewDecision: "CHANGES_REQUESTED" },
+    { writers: { pageInfo: { hasNextPage: false } } },
+    {
+      writers: {
+        nodes: [{ state: "CHANGES_REQUESTED" }],
+        pageInfo: { hasNextPage: false },
+      },
+    },
+    { writers: { nodes: [], pageInfo: { hasNextPage: true } } },
+    { lastEditedAt: "broken" },
+  ])
+    assert.ok(!reviewed({ ...windowPR, ...change }, [], { now: start }));
+  const block = { ...approval, state: "CHANGES_REQUESTED" };
+  assert.ok(
+    !reviewed(windowPR, [block, { state: "COMMENTED" }], { now: start }),
+  );
+  assert.ok(
+    !reviewed({ ...windowPR, number: 104 }, [], { now: start, install: true }),
+  );
+});
+
+test("objections must clear on both live snapshots", () => {
+  const objection = { ...approval, state: "CHANGES_REQUESTED" };
+  const dismissed = { ...objection, state: "DISMISSED" };
+  const stale = {
+    ...windowPR,
+    writers: {
+      nodes: [objection],
+      pageInfo: { hasNextPage: false },
+    },
+  };
+  const reviews = [objection, dismissed];
+  assert.ok(!reviewed(stale, reviews, { now: start }));
+  assert.ok(!reviewed(windowPR, [objection], { now: start }));
+  assert.ok(reviewed(windowPR, reviews, { now: start }));
+});
+
+test("installed CLI checks evidence and the event head during relief", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pr-install-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const details = join(dir, "pr.json");
+  const reviews = join(dir, "reviews.json");
+  const clock = join(dir, "clock.cjs");
+  const cli = fileURLToPath(new URL("./pr-evidence.mjs", import.meta.url));
+  writeFileSync(reviews, "[[]]");
+  function run({ now = start, event = head, change = {} } = {}) {
+    writeFileSync(clock, "Date.now = () => " + now);
+    writeFileSync(details, JSON.stringify({ ...windowPR, body, ...change }));
+    const args = ["--require", clock, cli, details, reviews, event];
+    return spawnSync(process.execPath, args, {
+      env: { ...process.env, SAVI_INSTALL_POLICY: "1" },
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  }
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(run({ now: end }).stderr, /get approval/);
+  assert.match(run({ event: old }).stderr, /head changed/);
+  assert.match(run({ change: { number: 104 } }).stderr, /get approval/);
+  const stale = body.replace(head, old);
+  assert.match(run({ change: { body: stale } }).stderr, /Tested commit/);
+  assert.match(run({ change: { body: "" } }).stderr, /video/);
+});
+
+test("the installer remains pinned to the approved repository and blob", () => {
+  const verify = workflow("pr-verification");
+  assert.ok(verify.includes('test "$PR" = 103'));
+  assert.ok(verify.includes("1455ab71d29a2aec7e9cebdf720a18cb6f890d78"));
+  assert.ok(verify.includes("Savi-Languages/savi"));
+  assert.match(verify, /headRepository \{ databaseId \}/);
+  assert.match(verify, /baseRepository \{ databaseId \}/);
+  const policy = readFileSync(
+    new URL("./pr-evidence.mjs", import.meta.url),
+    "utf8",
+  );
+  const hash = spawnSync("git", ["hash-object", "--stdin"], {
+    input: policy.replaceAll("\r\n", "\n"),
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  assert.equal(hash.status, 0);
+  assert.ok(verify.includes("blob=" + hash.stdout.trim()));
+  assert.match(verify, /git hash-object/);
+  assert.ok(verify.includes("SAVI_INSTALL_POLICY=1"));
+});
