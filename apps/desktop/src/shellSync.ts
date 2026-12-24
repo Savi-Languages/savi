@@ -24,34 +24,37 @@ export interface SessionRefresher {
   };
 }
 
-/**
- * Hand the current session to the shell's sync loop. Called on sign-in and on
- * every token refresh (the `[session]` effect in App.tsx), so the loop always
- * pushes under a live token. Swallows a missing command: a dev-only skew where
- * the frontend is newer than the running shell binary — nothing to do but wait
- * for the rebuild.
- */
-export async function pushSessionToShell(session: Session): Promise<void> {
-  try {
-    await invoke("sync_set_session", {
-      accessToken: session.access_token,
-      expiresAt: session.expires_at ?? null,
-      // The base the webview itself would push to — passed over so the two
-      // sides can never drift to different hosts.
-      cloudBase: api.baseUrl,
-    });
-  } catch {
-    // Older shell without the command (dev skew) — see above.
-  }
+// Serial IPC prevents a late sign-in from overwriting a newer clear.
+// Invalidate refreshes immediately, before waiting for the previous IPC.
+let generation = 0;
+let pending = Promise.resolve(false);
+
+function handoff(command: string, data?: Record<string, unknown>) {
+  const version = ++generation;
+  pending = pending.then(async () => {
+    if (version !== generation) return false;
+    try {
+      const verified = await invoke<boolean>(command, data);
+      return version === generation && verified === true;
+    } catch {
+      // A development shell may predate session handoff.
+      return false;
+    }
+  });
+  return pending;
 }
 
-/** Stop the shell's drain on sign-out. */
+export function pushSessionToShell(session: Session): Promise<boolean> {
+  return handoff("sync_set_session", {
+    userId: session.user.id,
+    accessToken: session.access_token,
+    expiresAt: session.expires_at ?? null,
+    cloudBase: api.baseUrl,
+  });
+}
+
 export async function clearShellSession(): Promise<void> {
-  try {
-    await invoke("sync_clear_session");
-  } catch {
-    // Same dev-only skew as above.
-  }
+  await handoff("sync_clear_session");
 }
 
 /**
@@ -62,12 +65,12 @@ export async function clearShellSession(): Promise<void> {
  */
 export async function refreshStaleSession(
   client: SessionRefresher,
-  push: (session: Session) => Promise<void> = pushSessionToShell,
+  push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
 ): Promise<boolean> {
+  const started = generation;
   const { data, error } = await client.auth.refreshSession();
-  if (error || !data.session) return false;
-  await push(data.session);
-  return true;
+  if (started !== generation || error || !data.session) return false;
+  return (await push(data.session)) !== false;
 }
 
 /**
@@ -75,7 +78,7 @@ export async function refreshStaleSession(
  */
 export function staleTokenHandler(
   client: SessionRefresher,
-  push: (session: Session) => Promise<void> = pushSessionToShell,
+  push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
 ): () => void {
   let inFlight: Promise<boolean> | null = null;
   return () => {
@@ -94,11 +97,13 @@ export function staleTokenHandler(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  const unlisten = listen(
-    "savi://cloud-token-stale",
-    staleTokenHandler(client),
-  ).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
+  let active = true;
+  const refresh = staleTokenHandler(client);
+  const unlisten = listen("savi://cloud-token-stale", () => {
+    if (active) refresh();
+  }).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
   return () => {
+    active = false;
     void unlisten.then((un) => un());
   };
 }

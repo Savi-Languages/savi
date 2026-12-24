@@ -69,6 +69,7 @@ fn error(message: impl ToString) -> ApiError {
 pub async fn mine_target(
     State(state): State<Arc<AppState>>,
     Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
+    Extension(owner): Extension<crate::EventOwner>,
     Json(mut body): Json<MineTargetBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if jwt.is_empty() {
@@ -111,7 +112,13 @@ pub async fn mine_target(
         .store
         .lock()
         .unwrap()
-        .target_heard(&body.lang, &source, &body.surface, body.occurred_at_ms)
+        .target_heard(
+            owner.0.as_deref(),
+            &body.lang,
+            &source,
+            &body.surface,
+            body.occurred_at_ms,
+        )
         .map_err(error)?;
     if !matched || !heard {
         return Err(ApiError {
@@ -123,7 +130,7 @@ pub async fn mine_target(
         });
     }
     tokio::task::spawn_blocking(move || {
-        mine_blocking(state, &jwt, body, source)
+        mine_blocking(state, &jwt, body, source, owner)
     })
     .await
     .map_err(error)?
@@ -134,6 +141,7 @@ fn mine_blocking(
     jwt: &str,
     body: MineTargetBody,
     source: String,
+    owner: crate::EventOwner,
 ) -> Result<serde_json::Value, ApiError> {
     // Serializes automatic exports too, including uncertain addNote
     // reconciliation. Capture never takes this lock; database locks are held
@@ -192,6 +200,7 @@ fn mine_blocking(
             .lock()
             .unwrap()
             .target_mine_save(
+                owner.0.as_deref(),
                 &body.account,
                 &action,
                 &serde_json::to_string(&artifact).map_err(error)?,

@@ -214,10 +214,12 @@ export class OfflineQueue {
     private readonly currentOwner?: () => string | null,
   ) {}
 
-  // Daemon events stay local. Imports and target feedback already carry
-  // their own account and have dedicated checks before dispatch.
+  // The desktop daemon drains its own outbox to the cloud. Playback
+  // therefore needs the same enqueue-time owner as direct cloud events.
   private scoped(kind: QueuedEventKind): boolean {
     return (
+      kind === "heard" ||
+      kind === "flag" ||
       kind === "heardText" ||
       kind === "markKnown" ||
       kind === "session" ||
@@ -302,6 +304,18 @@ export class OfflineQueue {
         // Check every send, including after an earlier upload suspended.
         // Keep legacy rows locally if ownership cannot be established.
         if (!this.eligible(event)) continue;
+        if (event.owner && (event.kind === "heard" || event.kind === "flag")) {
+          // Daemon trust can lag behind a sign-in or fall back to LAN.
+          // Retain the row until both clients identify the same account.
+          try {
+            if (
+              accountSubject(daemonApi.token) !== accountSubject(cloudApi.token)
+            )
+              continue;
+          } catch {
+            continue;
+          }
+        }
         if (event.kind === "netflixImport") {
           try {
             if (importAccount(cloudApi.token ?? "") !== event.payload.account)

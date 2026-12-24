@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createDriveAudioProxy } from "./driveProxy";
 import {
   answerDriveTokenRequests,
   DRIVE_TOKEN_REQUEST,
@@ -71,7 +72,7 @@ describe(
       },
     );
 
-    it.each(["gone", null, "frozen"])(
+    it.each(["gone", "", null, undefined, "frozen"])(
       "does not borrow another tab's credentials for %s",
       async (id) => {
         const page = pageClient(async () => "someone-else");
@@ -170,3 +171,20 @@ describe(
     );
   },
 );
+
+it("blocks anonymous media requests even with a signed-in tab", async () => {
+  const other = pageClient(async () => "other");
+  const clients = clientsOf({}, [other]);
+  const driveFetch = vi.fn(async () => null);
+  const proxy = createDriveAudioProxy({
+    driveFetch,
+    hasToken: async (id) => !!(await requestDriveToken(clients, id, false)),
+  });
+  const media = new Request("https://app.invalid/drive-audio/abc", {
+    headers: { range: "bytes=0-1023" },
+  });
+  const response = await proxy.serve(media, "abc", "");
+  expect(response.status).toBe(401);
+  expect(other.asked).toEqual([]);
+  expect(driveFetch).not.toHaveBeenCalled();
+});

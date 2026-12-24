@@ -496,3 +496,23 @@ it("checks the owner per send and preserves unowned legacy rows", async () => {
   expect(await store.count()).toBe(1);
   expect(posted[2].payload).toMatchObject({ text: "桜" });
 });
+
+it("keeps offline playback and flags with their original login", async () => {
+  const store = new MemoryQueueStore();
+  let user = "a";
+  const queue = new OfflineQueue(store, () => user);
+  await new OfflineQueue(store).enqueue("flag", flag(0));
+  await queue.enqueue("heard", heard(1));
+  await queue.enqueue("flag", flag(2));
+  const { poster, posted } = stubPoster();
+  const a = { ...poster, token: "dev:a" };
+  const b = { ...poster, token: "dev:b" };
+  user = "b";
+  expect((await queue.drain(b, b)).posted).toBe(0);
+  user = "a";
+  expect((await queue.drain(a, b)).posted).toBe(0);
+  expect((await queue.drain(a, poster)).posted).toBe(0);
+  expect((await queue.drain(a, a)).posted).toBe(2);
+  expect(posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
+  expect(await store.count()).toBe(1);
+});
