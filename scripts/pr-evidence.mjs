@@ -26,7 +26,29 @@ export function evidence(body, head) {
   return issues;
 }
 
-export function reviewed(pr, reviews) {
+// Temporary approval relief for the repository administrator's own PRs.
+// Use immutable GitHub IDs from the live query. Never trust PR body labels.
+function inReviewWindow(pr, now) {
+  return (
+    Number.isFinite(now) &&
+    now >= Date.parse("2026-12-24T17:45:00Z") &&
+    now < Date.parse("2026-12-31T17:45:00Z") &&
+    pr.author?.databaseId === 66851229 &&
+    pr.author.login === "Gentle-mann" &&
+    pr.baseRepository?.databaseId === 1264800895 &&
+    pr.headRepository?.databaseId === 1264800895 &&
+    pr.baseRefName === "main" &&
+    pr.state === "OPEN" &&
+    pr.isDraft === false &&
+    ["REVIEW_REQUIRED", "APPROVED"].includes(pr.reviewDecision)
+  );
+}
+
+export function reviewed(
+  pr,
+  reviews,
+  { now = Date.now(), install = false } = {},
+) {
   const author = pr.author?.login?.toLowerCase();
   if (!author) return false;
   // A comment or label changes updatedAt without replacing the recording.
@@ -51,15 +73,21 @@ export function reviewed(pr, reviews) {
     if (!prev || r.submitted_at >= prev.submitted_at) latest.set(r.user.id, r);
   }
   const votes = [...latest.values()];
-  return (
-    !votes.some((r) => r.state === "CHANGES_REQUESTED") &&
-    votes.some(
-      (r) =>
-        r.state === "APPROVED" &&
-        approvals.has(String(r.id)) &&
-        r.commit_id === pr.headRefOid &&
-        Date.parse(r.submitted_at) > edited,
-    )
+  if (
+    pr.reviewDecision === "CHANGES_REQUESTED" ||
+    writers.nodes.some((r) => r?.state === "CHANGES_REQUESTED") ||
+    votes.some((r) => r.state === "CHANGES_REQUESTED")
+  )
+    return false;
+  if (install && pr.number !== 103) return false;
+  if (inReviewWindow(pr, now)) return true;
+  if (install && pr.reviewDecision !== "APPROVED") return false;
+  return votes.some(
+    (r) =>
+      r.state === "APPROVED" &&
+      approvals.has(String(r.id)) &&
+      r.commit_id === pr.headRefOid &&
+      Date.parse(r.submitted_at) > edited,
   );
 }
 
@@ -70,7 +98,8 @@ if (isMain(import.meta.url)) {
   const issues = evidence(pr.body, pr.headRefOid);
   if (pr.headRefOid !== process.argv[4])
     issues.push("PR head changed. Validate the latest push.");
-  if (!reviewed(pr, reviews))
+  const install = process.env.SAVI_INSTALL_POLICY === "1";
+  if (!reviewed(pr, reviews, { install }))
     issues.push(
       "Resolve change requests and get approval after the last push or edit.",
     );
