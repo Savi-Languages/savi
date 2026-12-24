@@ -10,7 +10,12 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 const fetchRaw = vi.hoisted(() => vi.fn());
 vi.mock("../lib/instances", () => ({
-  daemonApi: { baseUrl: "http://daemon", token: "test", fetchRaw },
+  daemonApi: {
+    hasBaseUrl: true,
+    baseUrl: "http://daemon",
+    token: "test",
+    fetchRaw,
+  },
 }));
 import ReviewSentence from "./ReviewSentence";
 afterEach(() => {

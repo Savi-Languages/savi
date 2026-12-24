@@ -1,3 +1,4 @@
+import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
@@ -69,7 +70,31 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
-  if (item.textTiming === "untimed") return null;
+  if (!hasReviewTiming(item)) return null;
+  const reading = item.episodeId.match(/^reading:([0-9a-f-]{36}):(\d+)$/i);
+  if (reading) {
+    const { ReadingRepository } = await import("./readingRepository");
+    const { loadReadingAudio } = await import("./readingAudio");
+    const repository = new ReadingRepository();
+    const { record } = await repository.open(reading[1]);
+    const sentence = record.document.sentences[Number(reading[2])];
+    if (
+      !sentence ||
+      sentence.text !== item.lineText ||
+      sentence.startMs === undefined ||
+      sentence.endMs === undefined
+    )
+      return null;
+    const blob = await loadReadingAudio(repository, record);
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    return {
+      url,
+      startMs: sentence.startMs,
+      endMs: sentence.endMs,
+      revoke: () => URL.revokeObjectURL(url),
+    };
+  }
   const matches = (e: { id: string; captureId?: string | null }) =>
     e.id === item.episodeId ||
     e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
@@ -102,4 +127,15 @@ export function dueWatchItems(
         i.dueAtMs <= now,
     )
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs);
+}
+
+// A subtitle timestamp can be present without a corresponding audio file.
+export function canRateListening(
+  item: WatchReviewItem,
+  playedId: string | null,
+): boolean {
+  return (
+    hasReviewTiming(item) &&
+    (!item.episodeId.startsWith("reading:") || item.id === playedId)
+  );
 }

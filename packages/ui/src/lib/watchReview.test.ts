@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   locateReviewAudio,
+  canRateListening,
   reviewAudio,
   dueWatchItems,
   type WatchReviewItem,
@@ -85,4 +86,13 @@ describe("watching review", () => {
       ).toEqual(["a"]);
     },
   );
+});
+
+it("requires actual playback before rating a timed reading as heard", () => {
+  const cue = { id: "a", episodeId: "reading:book:7" } as WatchReviewItem;
+  expect(canRateListening(cue, null)).toBe(false);
+  expect(canRateListening(cue, "other")).toBe(false);
+  expect(canRateListening(cue, "a")).toBe(true);
+  expect(canRateListening({ ...cue, textTiming: "untimed" }, "a")).toBe(false);
+  expect(canRateListening({ ...cue, episodeId: "episode" }, null)).toBe(true);
 });

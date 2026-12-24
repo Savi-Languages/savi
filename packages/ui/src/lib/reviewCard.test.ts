@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { WatchReviewItem } from "./watchReview";
 const daemon = vi.hoisted(() => ({
+  hasBaseUrl: true,
   baseUrl: "http://daemon",
   token: "account-a",
   fetchRaw: vi.fn(),
@@ -89,3 +90,13 @@ it(
     expect(daemon.fetchRaw).toHaveBeenCalledTimes(3);
   },
 );
+
+it("does not send non-Japanese cards to the Japanese generator", async () => {
+  const { loadReviewCard } = await import("./reviewCard");
+  await expect(
+    loadReviewCard(
+      { lang: "es", episodeId: "es", lineText: "hola", focus: "hola" } as never,
+      true,
+    ),
+  ).rejects.toThrow("Japanese");
+});

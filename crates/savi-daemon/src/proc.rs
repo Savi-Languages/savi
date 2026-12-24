@@ -64,10 +64,21 @@ pub(crate) fn tool(program: &str) -> std::process::Command {
     let tools_dir =
         std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
     let resolved = resolve(program, tools_dir.as_deref());
+    tool_path(resolved)
+}
+
+/// As [`tool`], but for an already-resolved executable path.
+///
+/// Reading's isolated Python environment is selected per account and cannot
+/// be represented by the bare tool-name resolver above. It still needs the
+/// same Windows no-console configuration as every bundled executable.
+pub(crate) fn tool_path(
+    program: impl AsRef<std::ffi::OsStr>,
+) -> std::process::Command {
     // `mut` is load-bearing on Windows only; everywhere else this returns the
     // command untouched, which is the entire point of the abstraction.
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
-    let mut command = std::process::Command::new(resolved);
+    let mut command = std::process::Command::new(program);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -80,15 +91,127 @@ pub(crate) fn tool(program: &str) -> std::process::Command {
     command
 }
 
+// stable-ts invokes ffmpeg by name inside Python. Finder does not
+// inherit the user's shell PATH, even with a working bundled sidecar.
+pub(crate) fn alignment_worker(
+    python: impl AsRef<std::ffi::OsStr>,
+) -> Option<std::process::Command> {
+    let tools = std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    // A standalone LaunchAgent may have only /usr/bin and /bin.
+    let fallback: &[&str] = if cfg!(target_os = "macos") {
+        &["/opt/homebrew/bin", "/usr/local/bin"]
+    } else {
+        &[]
+    };
+    let path = alignment_path(tools.as_deref(), &inherited, fallback)?;
+    let mut worker = tool_path(python);
+    worker.env("PATH", path);
+    Some(worker)
+}
+
+fn alignment_path(
+    tools: Option<&std::path::Path>,
+    inherited: &std::ffi::OsStr,
+    fallback: &[&str],
+) -> Option<std::ffi::OsString> {
+    use std::env::{join_paths, split_paths};
+    let dirs: Vec<_> = tools
+        .map(std::path::PathBuf::from)
+        .into_iter()
+        .chain(split_paths(inherited))
+        .chain(fallback.iter().map(std::path::PathBuf::from))
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect();
+    let ffmpeg = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let available = dirs.iter().any(|dir| {
+        let file = dir.join(ffmpeg);
+        if !file.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            return file
+                .metadata()
+                .is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+        }
+        #[cfg(not(unix))]
+        true
+    });
+    if !available {
+        return None;
+    }
+    join_paths(dirs).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn alignment_worker_finds_fallback_with_minimal_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("ffmpeg");
+        std::fs::write(&exe, b"#!/bin/sh\nprintf 'worker-ok'\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let brew = [root.path().to_str().unwrap()];
+        let path = alignment_path(None, "/missing".as_ref(), &brew).unwrap();
+        let output = tool_path("/bin/sh")
+            .env("PATH", path)
+            .args(["-c", "ffmpeg"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"worker-ok");
+    }
+
+    #[test]
+    fn alignment_finds_bundled_or_inherited_ffmpeg() {
+        let root = tempfile::tempdir().unwrap();
+        let sidecars = root.path().join("sidecar tools");
+        let minimal = root.path().join("bin");
+        std::fs::create_dir(&sidecars).unwrap();
+        let inherited = minimal.as_os_str();
+        assert!(alignment_path(Some(&sidecars), inherited, &[]).is_none());
+        let name = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
+        let exe = sidecars.join(name);
+        std::fs::write(&exe, b"fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(alignment_path(Some(&sidecars), inherited, &[]).is_none());
+            let mode = std::fs::Permissions::from_mode(0o700);
+            std::fs::set_permissions(&exe, mode).unwrap();
+        }
+        let path = alignment_path(Some(&sidecars), inherited, &[]).unwrap();
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs, vec![sidecars.clone(), minimal]);
+        assert!(alignment_path(None, sidecars.as_os_str(), &[]).is_some());
+    }
 
     #[test]
     fn tool_builds_a_command_for_the_named_program() {
         let command = tool("ffmpeg");
         assert_eq!(command.get_program(), "ffmpeg");
         assert_eq!(command.get_args().count(), 0, "no args are added for us");
+    }
+
+    #[test]
+    fn tool_path_preserves_an_explicit_executable_path() {
+        let command = tool_path(std::path::Path::new("some runtime/python"));
+        assert_eq!(command.get_program(), "some runtime/python");
     }
 
     /// The whole point of the module: a tool spawned through it still runs.

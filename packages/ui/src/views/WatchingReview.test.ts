@@ -18,7 +18,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
-  daemonApi: { baseUrl: "http://daemon", token: "test", fetchRaw: mocks.fetch },
+  daemonApi: {
+    hasBaseUrl: true,
+    baseUrl: "http://daemon",
+    token: "test",
+    fetchRaw: mocks.fetch,
+  },
   api: {
     getSettings: async () => ({
       settings: { saviRecordedHistoryComplete: { value: true } },
