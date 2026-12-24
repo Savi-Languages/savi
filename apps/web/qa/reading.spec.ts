@@ -54,14 +54,16 @@ test(
         exact: true,
       }),
     ).toBeVisible({ timeout: 7000 });
-    const stopped = await page
-      .locator("audio")
-      .evaluate((el: HTMLAudioElement) => ({
-        paused: el.paused,
-        time: el.currentTime,
-      }));
-    expect(stopped.paused).toBe(true);
-    expect(stopped.time).toBeCloseTo(3, 1);
+    // The native media clock can settle after the pause event.
+    await expect
+      .poll(() =>
+        page
+          .locator("audio")
+          .evaluate((el: HTMLAudioElement) =>
+            el.paused && !el.seeking ? el.currentTime : -1,
+          ),
+      )
+      .toBeCloseTo(3, 1);
     await page
       .getByRole("button", { name: "Continue to next sentence", exact: true })
       .click();
@@ -93,20 +95,48 @@ test(
     await expect(
       page.getByRole("heading", { name: "Reading", exact: true }),
     ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () =>
-          JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0]
-            .progress.sentence,
-      ),
-    ).toBeGreaterThanOrEqual(24);
+    // Read the local checkpoint once after Back, then wait separately
+    // for the background cloud write to reach the fixture.
+    const id = "11111111-1111-4111-8111-111111111111";
+    const local = await page.evaluate(
+      (id) =>
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open("savi-reading-cache");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const key =
+              "account:" + location.origin + "|dev:reading-qa:book:" + id;
+            const row = db.transaction("cache").objectStore("cache").get(key);
+            row.onerror = () => reject(row.error);
+            row.onsuccess = () => resolve(row.result?.record.progress);
+            db.close();
+          };
+        }),
+      id,
+    );
+    expect(local).toMatchObject({ sentence: 24, bookmarks: [1] });
+    await expect
+      .poll(() =>
+        page.evaluate((id) => {
+          const raw = localStorage.getItem("savi.qa.reading.remote");
+          const books = JSON.parse(raw ?? "[]");
+          return books.find(
+            (book: { document: { id: string } }) => book.document.id === id,
+          )?.progress;
+        }, id),
+      )
+      .toMatchObject({ sentence: 24, bookmarks: [1] });
     await page.reload();
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
       page.getByRole("button", { name: "Open passage 25" }),
-    ).toBeVisible();
+    ).toBeInViewport();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
     await page.getByRole("button", { name: "Book contents" }).click();
+    await expect(page.getByLabel("Go to passage", { exact: true })).toHaveValue(
+      "25",
+    );
     await expect(page.getByRole("button", { name: /2 · 猫/ })).toBeVisible();
   },
 );
