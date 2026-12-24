@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { androidVersions, iosVersions } from "./native-versions.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -106,8 +107,20 @@ const lockVersionsSeen = (lock, crates) =>
     return [`${CARGO_LOCK} (${name})`, m ? m[1] : "absent"];
   });
 
-if (arg === "--check") {
-  const want = readJson("package.json").version;
+const checking = arg === "--check";
+if (!checking && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(arg)) {
+  console.error(`not a semver: ${arg}`);
+  process.exit(1);
+}
+
+const want = checking ? readJson("package.json").version : arg;
+const iosPath = join(root, IOS_PROJECT);
+const androidPath = join(root, ANDROID_BUILD);
+// Validate both native layouts before writing any part of the release.
+const ios = iosVersions(readFileSync(iosPath, "utf8"), want);
+const android = androidVersions(readFileSync(androidPath, "utf8"), want);
+
+if (checking) {
   const seen = [];
   for (const p of PACKAGE_JSONS) seen.push([p, readJson(p).version]);
   seen.push([TAURI_CONF, readJson(TAURI_CONF).version]);
@@ -121,29 +134,14 @@ if (arg === "--check") {
       workspaceCrates(),
     ),
   );
-  seen.push([
-    IOS_PROJECT,
-    readFileSync(join(root, IOS_PROJECT), "utf8").match(
-      /MARKETING_VERSION = ([^;]+);/,
-    )[1],
-  ]);
-  seen.push([
-    ANDROID_BUILD,
-    readFileSync(join(root, ANDROID_BUILD), "utf8").match(
-      /versionName "([^"]+)"/,
-    )[1],
-  ]);
+  const nativeErrors = [...ios.errors, ...android.errors];
+  for (const error of nativeErrors) console.error("version mismatch: " + error);
   const bad = seen.filter(([, v]) => v !== want);
   for (const [p, v] of bad)
     console.error(`version mismatch: ${p} has ${v}, want ${want}`);
-  if (bad.length > 0) process.exit(1);
+  if (bad.length || nativeErrors.length) process.exit(1);
   console.log(`all components at ${want}`);
   process.exit(0);
-}
-
-if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(arg)) {
-  console.error(`not a semver: ${arg}`);
-  process.exit(1);
 }
 
 for (const p of PACKAGE_JSONS.concat(TAURI_CONF)) {
@@ -179,24 +177,5 @@ const lockPath = join(root, CARGO_LOCK);
 writeFileSync(lockPath, lockVersions(readFileSync(lockPath, "utf8"), crates));
 console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
 
-// Native packaging versions follow the same global release number.
-const nativeNumber = arg.split("-")[0];
-const [major, minor, patch] = nativeNumber.split(".").map(Number);
-const buildNumber = major * 1000000 + minor * 1000 + patch;
-const iosPath = join(root, IOS_PROJECT);
-writeFileSync(
-  iosPath,
-  readFileSync(iosPath, "utf8")
-    .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${arg};`)
-    .replace(
-      /CURRENT_PROJECT_VERSION = \d+;/g,
-      `CURRENT_PROJECT_VERSION = ${buildNumber};`,
-    ),
-);
-const androidPath = join(root, ANDROID_BUILD);
-writeFileSync(
-  androidPath,
-  readFileSync(androidPath, "utf8")
-    .replace(/versionName "[^"]+"/, `versionName "${arg}"`)
-    .replace(/versionCode \d+/, `versionCode ${buildNumber}`),
-);
+writeFileSync(iosPath, ios.text);
+writeFileSync(androidPath, android.text);
