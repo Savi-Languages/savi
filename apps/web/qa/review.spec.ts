@@ -138,11 +138,11 @@ test(
       info,
     );
     await page
-      .getByRole("button", { name: "Add 1 to this session" })
+      .getByRole("button", { name: "Save 1 target" })
       .scrollIntoViewIfNeeded();
     await checkLayout(page, info, "unknown-words");
     await activate(
-      page.getByRole("button", { name: "Add 1 to this session" }),
+      page.getByRole("button", { name: "Save 1 target" }),
       info,
     );
     await expect(page.getByText(/Saved to this episode/)).toBeVisible();

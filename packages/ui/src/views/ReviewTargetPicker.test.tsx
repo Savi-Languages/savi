@@ -49,10 +49,11 @@ it(
       screen.getByRole("button", { name: "Other words I don’t know" }),
     );
     expect(screen.getByText("Collapse")).toBeTruthy();
+    expect(screen.getByText(/sentence and audio/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("checkbox", { name: "検察官" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "義務付けられる" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Add 2 to this session" }),
+      screen.getByRole("button", { name: "Save 2 targets" }),
     );
     await screen.findByRole("status");
     expect(mocks.save).toHaveBeenCalledWith("/parent/targets", "POST", {
@@ -80,7 +81,7 @@ it(
     );
     fireEvent.click(screen.getByRole("button", { name: "Select expression" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Add 1 to this session" }),
+      screen.getByRole("button", { name: "Save 1 target" }),
     );
     await screen.findByRole("alert");
     expect(
@@ -90,3 +91,49 @@ it(
     ).toBe("true");
   },
 );
+
+it(
+  "encodes reserved card ID characters when saving an untimed target",
+  async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ tokens: [{ text: "制約", lemma: "制約" }] }),
+    });
+    mocks.save.mockResolvedValue({ items: [] });
+    render(
+      <ReviewTargetPicker
+        item={{ ...item, id: "spotify:track/id?#%", textTiming: "untimed" }}
+        onAdded={() => {}}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Other words I don’t know" }),
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "制約" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save 1 target" }),
+    );
+    await screen.findByRole("status");
+    expect(mocks.save).toHaveBeenCalledWith(
+      "/spotify%3Atrack%2Fid%3F%23%25/targets",
+      "POST",
+      { targets: [{ quote: "制約", focus: "制約" }] },
+    );
+  },
+);
+
+it("describes untimed targets as sentence review", async () => {
+  mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+  render(
+    <ReviewTargetPicker
+      item={{ ...item, textTiming: "untimed" }}
+      onAdded={() => {}}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Other words I don’t know" }),
+  );
+  expect(await screen.findByText(/separate review with this sentence/))
+    .toBeTruthy();
+  expect(screen.queryByText(/sentence and audio/)).toBeNull();
+});

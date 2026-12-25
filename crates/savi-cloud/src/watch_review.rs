@@ -676,7 +676,24 @@ pub fn apply_action(
     Ok(())
 }
 
+const SELECTED_REASON: &str = "You selected this as another unfamiliar word or \
+                               expression in the sentence.";
+
 pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
+    // Older selections copied the source word's point. On reads and
+    // retries the store keeps that original payload and replays its grades.
+    // Preserve exact forms linked later by the vocabulary reconciler.
+    for item in items.iter_mut() {
+        if item.kind == "learn"
+            && item.reason == SELECTED_REASON
+            && item.learning_point.as_ref().is_some_and(|point| {
+                let focus = item.focus.trim();
+                point.term != focus && !point.forms.iter().any(|f| f == focus)
+            })
+        {
+            item.learning_point = None;
+        }
+    }
     for action in actions {
         if let Some(item) = items.iter_mut().find(|i| i.id == action.item_id) {
             let _ = apply_action(item, action);
@@ -1001,10 +1018,12 @@ pub async fn add_targets(
             }
         }
         child.focus = focus.into();
+        // Known and undo prefer the point's lemma over the selected focus.
+        if !same_focus {
+            child.learning_point = None;
+        }
         child.meaning = String::new();
-        child.reason = "You selected this as another unfamiliar word or \
-             expression in the sentence."
-            .into();
+        child.reason = SELECTED_REASON.into();
         child.kind = "learn".into();
         child.state = "scheduled".into();
         child.feedback = None;

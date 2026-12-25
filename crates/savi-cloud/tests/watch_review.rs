@@ -1199,6 +1199,100 @@ async fn adds_many_targets_from_one_line_without_resetting_reviews() {
     );
 }
 #[tokio::test]
+async fn a_second_word_does_not_correct_the_original_learning_point() {
+    use savi_cloud::store::Store;
+    use serde_json::json;
+
+    let store = Arc::new(InMemoryStore::default());
+    let a = app_with_store(store.clone(), None);
+    let user = "Bearer dev:a";
+    let mut parent = item();
+    parent["id"] = "parent".into();
+    parent["createdAtMs"] = 1.into();
+    parent["dueAtMs"] = 1.into();
+    parent["dismissed"] = false.into();
+    parent["learningPoint"] = json!({
+        "id": "original",
+        "term": "手間取る",
+        "meaning": "take time",
+        "forms": ["手間取る", "手間取った"]
+    });
+    store
+        .watch_review_save("a", serde_json::from_value(parent).unwrap())
+        .await
+        .unwrap();
+    let (status, result) = req(
+        &a,
+        user,
+        "POST",
+        "/v2/watch-review/parent/targets",
+        json!({"targets": [
+            {"quote": "手間取った", "focus": "手間取る"},
+            {"quote": "準備", "focus": "準備"}
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let items = &result["items"];
+    assert_eq!(items[0]["learningPoint"]["id"], "original");
+    let child = &items[1];
+    assert_eq!(child["focus"], "準備");
+    assert!(child["learningPoint"].is_null());
+    assert_eq!(child["lineText"], items[0]["lineText"]);
+    let path = format!("/v2/watch-review/{}", child["id"].as_str().unwrap());
+    for rating in ["already_known", "undo_known"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let action = json!({"rating": rating, "actionId": id});
+        let (status, rated) = req(&a, user, "PUT", &path, action).await;
+        assert_eq!(status, StatusCode::OK, "{rated}");
+        let rows = store.watch_review_list("a").await.unwrap();
+        assert!(rows.iter().any(|i| i.id == "parent"));
+        assert_eq!(
+            rated["feedback"] == "already_known",
+            rating == "already_known"
+        );
+        let (_, actions, _) = store.streams("a", "ja").await.unwrap();
+        let event = actions.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(event.lemma, "準備");
+    }
+}
+
+#[tokio::test]
+async fn a_previously_selected_word_keeps_its_own_schedule_and_forms() {
+    use savi_cloud::store::Store;
+    use serde_json::json;
+
+    let store = InMemoryStore::default();
+    let reason = "You selected this as another unfamiliar word or \
+                  expression in the sentence.";
+    for (id, focus) in [("child", "準備"), ("form", "手間取った")] {
+        let mut row = item();
+        row["id"] = id.into();
+        row["focus"] = focus.into();
+        row["reason"] = reason.into();
+        row["createdAtMs"] = 1.into();
+        row["dueAtMs"] = 1234.into();
+        row["dismissed"] = false.into();
+        row["learningPoint"] = json!({
+            "id": "original",
+            "term": "手間取る",
+            "meaning": "take time",
+            "forms": ["手間取る", "手間取った"]
+        });
+        store
+            .watch_review_save("a", serde_json::from_value(row).unwrap())
+            .await
+            .unwrap();
+    }
+    let rows = store.watch_review_list("a").await.unwrap();
+    let child = rows.iter().find(|i| i.id == "child").unwrap();
+    assert!(child.learning_point.is_none());
+    assert_eq!(child.due_at_ms, 1234);
+    let form = rows.iter().find(|i| i.id == "form").unwrap();
+    assert_eq!(form.learning_point.as_ref().unwrap().id, "original");
+}
+
+#[tokio::test]
 async fn moment_screenshot_is_private_bounded_and_shared_by_targets() {
     let a = app();
     let mut b = item();
