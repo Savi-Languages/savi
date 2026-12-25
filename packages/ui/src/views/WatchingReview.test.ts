@@ -95,14 +95,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 function setup(items = [first, second, other]) {
-  mocks.request.mockImplementation(async (path = "", method = "GET") =>
-    method === "PUT"
-      ? {
-          ...items.find((i) => `/${i.id}` === path),
-          dueAtMs: Date.now() + 600000,
-        }
-      : { items, savePausedHovers: false, knowledgeRevision: 0 },
-  );
+  mocks.request.mockImplementation(async (path = "", method = "GET", body) => {
+    if (method !== "PUT")
+      return { items, savePausedHovers: false, knowledgeRevision: 0 };
+    const item = items.find((i) => `/${i.id}` === path);
+    if (body.rating === "already_known")
+      return { ...item, feedback: "already_known", state: "bookmark" };
+    if (body.rating === "undo_known") return item;
+    return { ...item, dueAtMs: Date.now() + 600000 };
+  });
   render(createElement(WatchingReview, { onBack: () => {} }));
 }
 async function enter() {
@@ -320,43 +321,166 @@ it(
   },
 );
 
-it(
-  "adds selected unknown words to this episode session without losing the " +
-    "current card",
-  async () => {
+async function selectExtraTarget() {
+  mocks.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      tokens: [{ text: "こんにちは", lemma: "こんにちは" }],
+    }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Other words I don’t know" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "こんにちは" }),
+  );
+}
+
+it.each(["one target", "duplicate IDs", "an older refresh"])(
+  "keeps the current card and adds a saved target once with %s",
+  async (scenario) => {
     setup([first]);
-    mocks.fetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        tokens: [{ text: "こんにちは", lemma: "こんにちは" }],
-      }),
-    });
     const added = { ...first, id: "selected", focus: "こんにちは" };
-    mocks.request.mockImplementation(async (path = "", method = "GET") =>
-      method === "POST"
-        ? { items: [added] }
-        : path.endsWith("/screenshot")
-          ? {}
-          : { items: [first], savePausedHovers: false },
-    );
+    let resolveRefresh!: (value: {
+      items: (typeof first)[];
+      savePausedHovers: boolean;
+    }) => void;
+    mocks.request.mockImplementation(async (path = "", method = "GET") => {
+      if (method === "POST")
+        return {
+          items: scenario === "duplicate IDs" ? [added, added] : [added],
+        };
+      if (path.endsWith("/screenshot")) return {};
+      return { items: [first], savePausedHovers: false };
+    });
     await enter();
-    fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
+    await selectExtraTarget();
+    if (scenario === "an older refresh") {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const refresh = new Promise((resolve) => {
+        resolveRefresh = resolve;
+      });
+      mocks.request.mockImplementationOnce(() => refresh);
+      fireEvent.focus(window);
+      expect(mocks.request).toHaveBeenLastCalledWith("");
+    }
     fireEvent.click(
-      screen.getByRole("button", { name: "Other words I don’t know" }),
+      screen.getByRole("button", { name: "Save 1 target" }),
     );
-    fireEvent.click(
-      await screen.findByRole("checkbox", { name: "こんにちは" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add 1 to this session" }),
-    );
-    await screen.findByText("Item 1 of 2");
+    await screen.findByText(/Saved to this episode/);
+    if (scenario === "an older refresh") {
+      await act(async () =>
+        resolveRefresh({ items: [first], savePausedHovers: false }),
+      );
+    }
+    expect(screen.getByText("Item 1 of 2")).toBeTruthy();
     expect(screen.getByText("Hello")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await screen.findByRole("heading", { name: "こんにちは" });
     expect(screen.getByText("Item 2 of 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await screen.findByRole("heading", { name: "Episode complete" });
+    expect(screen.getByText("0 reviewed · 2 skipped")).toBeTruthy();
   },
 );
+
+it("leaves a re-selected future target on its existing schedule", async () => {
+  const future = {
+    ...second,
+    focus: "こんにちは",
+    dueAtMs: Date.now() + 86_400_000,
+  };
+  setup([first, future]);
+  await enter();
+  await selectExtraTarget();
+  mocks.request.mockResolvedValueOnce({ items: [future, future] });
+  fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
+  await screen.findByText(/only ready targets join the current session/i);
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "0",
+  );
+  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+  expect(screen.getByText("Hello")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  const row = screen.getByRole("button", {
+    name: "Review Trillion Game, Episode 10, 1 item ready",
+  });
+  expect(row.textContent).toContain("2 saved");
+  expect(row.textContent).toContain(
+    "Next review " +
+      new Date(future.dueAtMs).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+  );
+});
+
+it("only queues due, eligible targets from a mixed receipt", async () => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const known = {
+    ...second,
+    focus: "Known vocabulary",
+    state: "bookmark",
+    feedback: "already_known",
+  };
+  setup([first, known]);
+  await enter();
+  await selectExtraTarget();
+  now += 1_000;
+  const ready = {
+    ...second,
+    id: "new",
+    focus: "こんにちは",
+    dueAtMs: now,
+  };
+  const future = { ...ready, id: "future", dueAtMs: now + 86_400_000 };
+  const blocked = { ...ready, id: "blocked", focus: known.focus };
+  mocks.request.mockResolvedValueOnce({
+    items: [future, ready, blocked, ready],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
+  await screen.findByText(/Saved to this episode/);
+  expect(screen.getByText("Item 1 of 2")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  await screen.findByRole("heading", { name: "こんにちは" });
+  expect(screen.getByText("Item 2 of 2")).toBeTruthy();
+});
+
+it("keeps a late target save out of a new session", async () => {
+  setup([first]);
+  const added = { ...first, id: "selected", focus: "こんにちは" };
+  let resolveSave!: (value: { items: (typeof first)[] }) => void;
+  const save = new Promise((resolve) => {
+    resolveSave = resolve;
+  });
+  mocks.request.mockImplementation(async (path = "", method = "GET") => {
+    if (method === "POST") return save;
+    if (path.endsWith("/screenshot")) return {};
+    return { items: [first], savePausedHovers: false };
+  });
+  await enter();
+  await selectExtraTarget();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Save 1 target" }),
+  );
+  expect(mocks.request).toHaveBeenLastCalledWith(
+    "/first/targets",
+    "POST",
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await enter();
+  await act(async () => resolveSave({ items: [added] }));
+  expect(screen.getByRole("heading", { name: "First moment" })).toBeTruthy();
+  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  expect(screen.getByText("0 reviewed · 1 skipped")).toBeTruthy();
+});
 
 it(
   "removes known focuses from episode reviews, including duplicates, after " +
@@ -621,20 +745,96 @@ it("lets the learner deliberately learn an optional candidate", async () => {
     ).toBe(true),
   );
 });
-it("offers an undo after a known confirmation", async () => {
-  setup();
+it("counts known, recalled, and skipped cards separately", async () => {
+  const third = {
+    ...second,
+    id: "third",
+    focus: "Third moment",
+    lineStartMs: 4000,
+  };
+  setup([first, second, third]);
   await enter();
   fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Return to learning" }),
+  await screen.findByRole("heading", { name: "Second moment" });
+  await grade();
+  await screen.findByRole("heading", { name: "Third moment" });
+  fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  expect(screen.getByText("1 reviewed · 1 already known · 1 skipped"))
+    .toBeTruthy();
+});
+
+it("returns only the latest known card to the session", async () => {
+  setup([first, second]);
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Second moment" });
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
+  await screen.findByRole("heading", { name: "Second moment" });
+  expect(mocks.request).toHaveBeenLastCalledWith(
+    "/second", "PUT", expect.objectContaining({ rating: "undo_known" }),
   );
+  await grade();
+  await screen.findByRole("heading", { name: "Episode complete" });
+  expect(screen.getByText("1 reviewed · 1 already known · 0 skipped"))
+    .toBeTruthy();
+});
+
+it("keeps a failed correction available to retry", async () => {
+  setup([first]);
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  mocks.request.mockRejectedValueOnce(Error("Correction failed"));
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("heading", { name: "Episode complete" }))
+    .toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
+  await screen.findByRole("heading", { name: "First moment" });
+  const writes = mocks.request.mock.calls.filter(
+    (c) => c[1] === "PUT" && c[2].rating === "undo_known",
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
+});
+
+it("leaves a corrected card out of practice when it is not ready", async () => {
+  setup([first]);
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  mocks.request.mockResolvedValueOnce({ ...first, state: "candidate" });
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
+  await screen.findByText("0 reviewed · 0 skipped");
+  expect(screen.getByRole("heading", { name: "Episode complete" }))
+    .toBeTruthy();
+});
+
+it("keeps a correction out of a new session for the same episode", async () => {
+  setup([first, second]);
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Second moment" });
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await waitFor(() =>
-    expect(
-      mocks.request.mock.calls.some(
-        (c) => c[1] === "PUT" && c[2].rating === "undo_known",
-      ),
-    ).toBe(true),
+    expect(screen.queryByRole("button", { name: "Return to learning" }))
+      .toBeNull(),
   );
+  expect(screen.getByText("Item 1 of 1")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Second moment" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  await screen.findByRole("heading", { name: "Episode complete" });
+  expect(screen.getByText("0 reviewed · 1 skipped")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Choose another episode" }),
+  );
+  await enter();
+  expect(screen.getByRole("heading", { name: "First moment" })).toBeTruthy();
 });
 
 it(

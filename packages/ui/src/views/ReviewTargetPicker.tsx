@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";
+import { hasReviewTiming } from "../lib/spotifySource";
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 type Target = { quote: string; focus: string };
 export default function ReviewTargetPicker({
@@ -18,6 +19,8 @@ export default function ReviewTargetPicker({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const alive = useRef(true);
+  const saveLabel =
+    selected.length === 1 ? "Save 1 target" : `Save ${selected.length} targets`;
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -112,7 +115,7 @@ export default function ReviewTargetPicker({
     setError("");
     try {
       const result = await watchReviewRequest<{ items: WatchReviewItem[] }>(
-        `/${item.id}/targets`,
+        `/${encodeURIComponent(item.id)}/targets`,
         "POST",
         { targets: selected },
       );
@@ -120,7 +123,8 @@ export default function ReviewTargetPicker({
         onAdded(result.items);
         setSelected([]);
         setMessage(
-          "Saved to this episode. Each target has its own review schedule.",
+          "Saved to this episode. Only ready targets join the current " +
+            "session.",
         );
       }
     } catch {
@@ -179,7 +183,8 @@ export default function ReviewTargetPicker({
         >
           <p className="text-sm text-muted">
             Select every unfamiliar part. Each gets a separate review with this
-            sentence and audio. Up to eight at a time.
+            sentence{hasReviewTiming(item) ? " and audio" : ""}. Up to eight at
+            a time.
           </p>
           <div className="flex flex-wrap gap-2">
             {choices.map((target) => (
@@ -240,7 +245,7 @@ export default function ReviewTargetPicker({
             disabled={busy || !selected.length}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : `Add ${selected.length} to this session`}
+            {busy ? "Saving…" : saveLabel}
           </button>
         </div>
       )}

@@ -28,6 +28,8 @@ import {
   type WatchReviewItem,
 } from "../lib/watchReview";
 
+type ReviewOutcome = "reviewed" | "again" | "known" | "skipped";
+
 function episodeCount(n: number) {
   return n === 1 ? "1 episode" : `${n} episodes`;
 }
@@ -75,7 +77,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [lastKnown, setLastKnown] = useState<WatchReviewItem | null>(null);
+  const [lastKnown, setLastKnown] = useState<{
+    item: WatchReviewItem;
+    sessionId: symbol;
+  } | null>(null);
   const correctionId = useRef<{
     item: string;
     action: string;
@@ -88,12 +93,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const reviewLoadInFlight = useRef(false);
   const [dailyLimit, setDailyLimit] = useState(3);
   const [session, setSession] = useState<{
+    id: symbol;
     show: string;
     title: string;
     ids: string[];
     lang: string;
+    outcomes: Map<string, ReviewOutcome>;
   } | null>(null);
-  const [completed, setCompleted] = useState<string[]>([]);
   useEffect(() => {
     if (!session) return;
     const back = (event: Event) => {
@@ -103,9 +109,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     window.addEventListener("savi:native-back", back);
     return () => window.removeEventListener("savi:native-back", back);
   }, [session]);
-  const [sessionReviewed, setSessionReviewed] = useState(0);
-  const [sessionAgain, setSessionAgain] = useState(0);
-  const [sessionSkipped, setSessionSkipped] = useState(0);
   const [recordedEpisodes, setRecordedEpisodes] = useState<LibraryEpisode[]>(
     [],
   );
@@ -290,67 +293,83 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       .map((i) => i.focus.trim())
       .filter(Boolean),
   );
-  const savedItems = items.filter(
-    (i) =>
-      i.lang === lang &&
-      !i.dismissed &&
-      i.feedback !== "already_known" &&
-      (i.learningPoint ||
-        i.learningKind === "listening" ||
-        !knownFocuses.has(i.focus.trim())),
-  );
+  const isSavedItem = (i: WatchReviewItem) =>
+    i.lang === lang &&
+    !i.dismissed &&
+    i.feedback !== "already_known" &&
+    (i.learningPoint ||
+      i.learningKind === "listening" ||
+      !knownFocuses.has(i.focus.trim()));
+  const savedItems = items.filter(isSavedItem);
   const ready = (i: WatchReviewItem) => isWatchReviewReady(i, now);
   const filteredItems = savedItems.filter(ready);
   const remaining =
     session?.lang === lang
       ? session.ids.filter(
           (id) =>
-            !completed.includes(id) && filteredItems.some((i) => i.id === id),
+            !session.outcomes.has(id) && filteredItems.some((i) => i.id === id),
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
   const untimed = item && !hasReviewTiming(item);
   const sourceLink = item && reviewSourceLink(item);
+  const counts = { reviewed: 0, again: 0, known: 0, skipped: 0 };
+  for (const outcome of session?.outcomes.values() ?? []) counts[outcome]++;
   function startEpisode(
     show: string,
     title: string,
     episodeItems: WatchReviewItem[],
   ) {
-    setCompleted([]);
-    setSessionReviewed(0);
-    setSessionAgain(0);
-    setSessionSkipped(0);
     setError("");
-    setSession({ show, title, lang, ids: episodeItems.map((i) => i.id) });
+    setSession({
+      id: Symbol(),
+      show,
+      title,
+      lang,
+      ids: episodeItems.map((i) => i.id),
+      outcomes: new Map(),
+    });
   }
   function addSelectedTargets(added: WatchReviewItem[]) {
-    setItems((old) => [
-      ...old.filter((i) => !added.some((a) => a.id === i.id)),
-      ...added,
-    ]);
+    if (!added.length) return;
+    reviewRevision.current++;
+    const savedAt = Date.now();
+    setNow(savedAt);
+    const byId = new Map(added.map((target) => [target.id, target]));
+    const targets = [...byId.values()];
+    setItems((old) => [...old.filter((i) => !byId.has(i.id)), ...targets]);
     setSession((old) => {
-      if (!old || !item || !old.ids.includes(item.id)) return old;
-      const extra = added
+      if (!old || old.id !== session?.id || !item) return old;
+      const index = old.ids.indexOf(item.id);
+      if (index < 0) return old;
+      const extra = targets
         .filter(
           (a) =>
             a.episodeId === item.episodeId &&
-            a.lang === old.lang &&
-            !old.ids.includes(a.id),
+            !old.ids.includes(a.id) &&
+            isSavedItem(a) &&
+            isWatchReviewReady(a, savedAt),
         )
         .map((a) => a.id);
-      const index = old.ids.indexOf(item.id) + 1;
+      if (!extra.length) return old;
       return {
         ...old,
-        ids: [...old.ids.slice(0, index), ...extra, ...old.ids.slice(index)],
+        ids: [
+          ...old.ids.slice(0, index + 1),
+          ...extra,
+          ...old.ids.slice(index + 1),
+        ],
       };
     });
   }
-  function finishItem(id: string) {
-    setRevealed(false);
-    setTranslation("");
-    setCompleted((previous) =>
-      previous.includes(id) ? previous : [...previous, id],
-    );
+  function finishItem(id: string, outcome: ReviewOutcome) {
+    setSession((current) => {
+      if (!current || current.id !== session?.id || current.outcomes.has(id))
+        return current;
+      const outcomes = new Map(current.outcomes);
+      outcomes.set(id, outcome);
+      return { ...current, outcomes };
+    });
   }
   useEffect(() => {
     requestGeneration.current++;
@@ -548,7 +567,21 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       );
       correctionId.current = null;
       setItems((old) => [...old.filter((i) => i.id !== updated.id), updated]);
-      if (action === "undo_known") setLastKnown(null);
+      if (action === "undo_known") {
+        setLastKnown(null);
+        setSession((current) => {
+          if (
+            !current ||
+            current.id !== lastKnown?.sessionId ||
+            updated.id !== target.id ||
+            current.outcomes.get(target.id) !== "known"
+          )
+            return current;
+          const outcomes = new Map(current.outcomes);
+          outcomes.delete(target.id);
+          return { ...current, outcomes };
+        });
+      }
       setNow(Date.now());
     } catch (e) {
       setError(String(e));
@@ -558,7 +591,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }
 
   async function rate(rating: string) {
-    if (!item || busy) return;
+    if (!item || !session || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -580,7 +613,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       pendingAction.current = null;
       setNow(Date.now());
       if (rating === "already_known" && correctionsAvailable)
-        setLastKnown(item);
+        setLastKnown({ item, sessionId: session.id });
       if (rating === "already_known" && item.learningPoint) {
         const pointId = item.learningPoint.id;
         setItems((old) =>
@@ -605,13 +638,16 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           "episode_good",
         ].includes(rating)
       ) {
-        finishItem(item.id);
-        setSessionReviewed((count) => count + 1);
-        if (rating === "again" || rating === "episode_again")
-          setSessionAgain((count) => count + 1);
+        finishItem(
+          item.id,
+          rating === "again" || rating === "episode_again"
+            ? "again"
+            : "reviewed",
+        );
+      } else if (rating === "already_known") {
+        finishItem(item.id, "known");
       } else if (!["admit", "listening", "restore"].includes(rating)) {
-        finishItem(item.id);
-        setSessionSkipped((count) => count + 1);
+        finishItem(item.id, "skipped");
       }
       player.current?.pause();
     } catch (e) {
@@ -778,11 +814,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             "bg-surface-2 p-4 text-sm"
           }
         >
-          <span>{lastKnown.focus} marked known.</span>
+          <span>{lastKnown.item.focus} marked known.</span>
           <button
             className={secondaryButton}
             disabled={busy}
-            onClick={() => void correctVocabulary(lastKnown, "undo_known")}
+            onClick={() => void correctVocabulary(lastKnown.item, "undo_known")}
           >
             Return to learning
           </button>
@@ -1264,10 +1300,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   "disabled:opacity-50"
                 }
                 disabled={busy}
-                onClick={() => {
-                  finishItem(item.id);
-                  setSessionSkipped((n) => n + 1);
-                }}
+                onClick={() => finishItem(item.id, "skipped")}
               >
                 Skip for now
               </button>
@@ -1361,8 +1394,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
               <h2 className="text-xl font-semibold">Episode complete</h2>
               <p className="max-w-md text-muted">
-                {sessionReviewed} reviewed · {sessionSkipped} skipped
-                {sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
+                {counts.reviewed + counts.again} reviewed
+                {counts.known ? ` · ${counts.known} already known` : ""}
+                {` · ${counts.skipped} skipped`}
+                {counts.again ? ` · ${counts.again} to revisit soon` : ""}
               </p>
               <p className="max-w-md text-sm text-muted">
                 You’ve reached the end of this episode’s saved items. Any
