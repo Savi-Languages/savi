@@ -1,4 +1,5 @@
 import { getIdentifier } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { desktopBackend } from "./backend";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -45,14 +46,18 @@ async function boot(): Promise<void> {
   // plugin if it ever does not.
   drive.setUploadFetchFn((input, init) => window.fetch(input, init));
   try {
+    await connectDaemon();
+  } catch (e) {
+    console.warn("[savi] embedded daemon not reachable at startup", e);
+  }
+  try {
     const configured = await invoke<boolean>("sync_configure_cloud_base", {
       cloudBase: api.baseUrl,
     });
     if (!configured)
       console.warn("[savi] desktop sync destination was not registered");
-    await connectDaemon();
   } catch (e) {
-    console.warn("[savi] embedded daemon not reachable at startup", e);
+    console.warn("[savi] desktop sync destination was not registered", e);
   }
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>

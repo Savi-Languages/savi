@@ -364,6 +364,7 @@ export default function WordStudyDialog({
           text={sentence.text}
           lang={doc.lang}
           tokens={tokens}
+          words={sentence.words}
           token={token}
           onSelect={onSelect}
         />

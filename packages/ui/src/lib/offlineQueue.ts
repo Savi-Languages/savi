@@ -620,8 +620,12 @@ async function postEvent(
       const result = await cloudApi.postHeardText({
         ...event.payload,
         eventId,
+        occurredAtMs: event.payload.occurredAtMs ?? event.ts,
       });
-      if (event.payload.requireReceipt && result.eventId !== eventId) {
+      if (
+        event.payload.requireReceipt &&
+        (result.eventId !== eventId || result.expired)
+      ) {
         throw new Error(
           "Listening upload did not return its receipt; retained for retry",
         );
