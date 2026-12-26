@@ -428,6 +428,7 @@ fn cors_layer() -> CorsLayer {
             Method::DELETE,
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .expose_headers([header::RETRY_AFTER])
 }
 
 #[cfg(test)]
@@ -448,7 +449,63 @@ mod no_store_tests {
 
 #[cfg(test)]
 mod cors_tests {
-    use super::is_allowed_web_origin;
+    use super::{cors_layer, is_allowed_web_origin};
+
+    #[tokio::test]
+    async fn preview_can_read_retry_after_from_a_service_unavailable() {
+        use axum::body::Body;
+        use axum::http::{header, Request, StatusCode};
+        use axum::routing::get;
+        use axum::Router;
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(
+                "/v2/settings",
+                get(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [(header::RETRY_AFTER, "2")],
+                    )
+                }),
+            )
+            .layer(cors_layer());
+        let allowed = "https://savi-languages-prod--pr5-ab12cd.web.app";
+        for origin in [allowed, "https://evil.web.app"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get("/v2/settings")
+                        .header(header::ORIGIN, origin)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let headers = response.headers();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(headers[header::RETRY_AFTER], "2");
+            assert!(
+                !headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            );
+            if origin == allowed {
+                assert_eq!(
+                    headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                    origin
+                );
+                let exposed = headers[header::ACCESS_CONTROL_EXPOSE_HEADERS]
+                    .to_str()
+                    .unwrap();
+                assert!(exposed.split(',').any(|name| {
+                    name.trim().eq_ignore_ascii_case("retry-after")
+                }));
+            } else {
+                assert!(
+                    !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                );
+            }
+        }
+    }
 
     #[test]
     fn allows_our_live_and_preview_firebase_origins() {
