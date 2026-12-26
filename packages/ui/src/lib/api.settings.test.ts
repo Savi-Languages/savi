@@ -59,7 +59,9 @@ it(
     for (let n = 0; n < 100; n++) await api.getSettings().catch(() => {});
     expect(fetch).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(19000);
-    await api.getSettings().catch(() => {});
+    await expect(
+      api.getSettings("captureConsent", { retry: true }),
+    ).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockResolvedValue(response(200));
     vi.advanceTimersByTime(1001);

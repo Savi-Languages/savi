@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { api } from "../lib/instances";
-import { getAppLang, setAppLang } from "../lib/appLang";
+import { getAppLang, setAppLang, setAppLangAccount } from "../lib/appLang";
 import { getAudioSync } from "../lib/audioSyncSettings";
 import { getCondensedPlayback } from "../lib/condensedPlayback";
 import {
@@ -49,6 +49,8 @@ const flush = async (ms = 0) => {
 afterEach(() => {
   cleanup();
   resetCaptureConsent();
+  setAppLangAccount(undefined);
+  localStorage.clear();
   account = "A";
   api.setToken("");
   vi.useRealTimers();
@@ -79,6 +81,52 @@ it.each([false, true])("recovers startup settings, edited=%s", async (edit) => {
     (edit ? "fr" : "de") + "/true/true",
   );
   expect(view.container.textContent).toContain("/true/true");
+});
+
+it("retries startup immediately after a transient failure", async () => {
+  vi.useFakeTimers();
+  const fetch = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(reply({ settings: accepted }));
+  api.setFetchFn(fetch);
+  const signedIn = vi.fn(() => "Signed in");
+  const view = render(
+    <AuthGate client={{} as SupabaseClient} signedIn={signedIn} />,
+  );
+  await flush();
+  expect(signedIn).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole("button", { name: "Retry" }));
+  await flush();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(view.getByText("Signed in")).toBeTruthy();
+});
+
+it("uses account preferences when cloud rows are absent", async () => {
+  vi.useFakeTimers();
+  const fetch = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(reply({ settings: accepted }))
+    .mockImplementation(async () =>
+      reply({ settings: { captureConsent: accepted.captureConsent } }),
+    );
+  api.setFetchFn(fetch);
+  const signedIn = () =>
+    [account, getAppLang(), getCondensedPlayback().enabled].join("/");
+  const gate = () => (
+    <AuthGate client={{} as SupabaseClient} signedIn={signedIn} />
+  );
+  const view = render(gate());
+  await flush();
+  expect(view.container.textContent).toBe("A/de/true");
+  account = "B";
+  view.rerender(gate());
+  await flush();
+  expect(view.container.textContent).toBe("B/ja/false");
+  account = "A";
+  view.rerender(gate());
+  await flush();
+  expect(view.container.textContent).toBe("A/de/false");
 });
 
 it("blocks direct account replacement until fresh consent", async () => {

@@ -196,7 +196,11 @@ export class ApiClient {
   private settingsPending: Promise<SettingsResponse> | null = null;
   private settingsCached: { value: SettingsResponse; until: number } | null =
     null;
-  private settingsFailure: { error: unknown; until: number } | null = null;
+  private settingsFailure: {
+    error: unknown;
+    until: number;
+    retryAt: number;
+  } | null = null;
   private settingsFailures = 0;
   private settingsCallers = new Map<string, number>();
   private settingsCounters = {
@@ -927,7 +931,10 @@ export class ApiClient {
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
   /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
-  getSettings(reason = "unspecified"): Promise<SettingsResponse> {
+  getSettings(
+    reason = "unspecified",
+    options: { retry?: boolean } = {},
+  ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
       /^[a-zA-Z]{1,40}$/.test(reason) &&
@@ -948,7 +955,7 @@ export class ApiClient {
       return Promise.allSettled([...writes]).then(() => {
         if (scope !== this.settingsIdentity())
           throw new Error("Account changed while loading settings");
-        return this.getSettings(reason);
+        return this.getSettings(reason, options);
       });
     const generation = this.settingsGeneration;
     const current = () =>
@@ -966,7 +973,7 @@ export class ApiClient {
         scope === this.settingsIdentity() &&
         generation !== this.settingsGeneration
       )
-        return this.getSettings(reason);
+        return this.getSettings(reason, options);
       throw error;
     };
     if (this.settingsPending) {
@@ -977,9 +984,11 @@ export class ApiClient {
       this.settingsCounters.cached++;
       return Promise.resolve(copy(this.settingsCached.value));
     }
-    if (this.settingsFailure && this.settingsFailure.until > Date.now()) {
+    const failure = this.settingsFailure;
+    const retryAt = options.retry ? failure?.retryAt : failure?.until;
+    if (failure && retryAt !== undefined && retryAt > Date.now()) {
       this.settingsCounters.suppressed++;
-      return Promise.reject(this.settingsFailure.error);
+      return Promise.reject(failure.error);
     }
     this.settingsCounters.requests++;
     const pending = this.getJson<SettingsResponse>("/v2/settings")
@@ -1005,15 +1014,15 @@ export class ApiClient {
               5_000 * 2 ** Math.min(this.settingsFailures++, 3),
             ) *
             (1 + Math.random() * 0.2);
-          const until =
-            error instanceof ApiError && error.status === 401
-              ? Date.now() + 30_000
-              : Date.now() +
-                Math.max(
-                  delay,
-                  error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0,
-                );
-          this.settingsFailure = { error, until };
+          const now = Date.now();
+          const unauthorized =
+            error instanceof ApiError && error.status === 401;
+          const retryAfter =
+            error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0;
+          const retryAt =
+            now + Math.max(retryAfter, unauthorized ? 30_000 : 0);
+          const until = Math.max(retryAt, now + (unauthorized ? 0 : delay));
+          this.settingsFailure = { error, until, retryAt };
         }
         throw error;
       })

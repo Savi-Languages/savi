@@ -50,7 +50,7 @@ export interface CaptureConsent {
 }
 
 export type ConsentState =
-  | { status: "unknown" }
+  | { status: "unknown"; retry?: () => void }
   | { status: "accepted"; consent: CaptureConsent }
   | { status: "needed" };
 
@@ -138,20 +138,25 @@ export function watchCaptureConsent(
 ): () => void {
   const generation = ++consentGeneration;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let checking = false;
   const active = () => generation === consentGeneration;
   // Keep one promise across retries so each loader fences local edits from
   // the start of the session. Register preferences before publishing consent.
   const settings = new Promise<SettingsResponse>((resolve) => {
-    async function check() {
-      if (!active()) return;
+    async function check(retry = false) {
+      if (!active() || checking) return;
+      clearTimeout(timer);
+      checking = true;
       try {
-        const result = await api.getSettings("captureConsent");
+        const result = await api.getSettings("captureConsent", { retry });
         if (active()) resolve(result);
       } catch {
         if (!active()) return;
-        current = { status: "unknown" };
+        current = { status: "unknown", retry: () => void check(true) };
         emit();
         timer = setTimeout(check, 6_000);
+      } finally {
+        checking = false;
       }
     }
     void check();

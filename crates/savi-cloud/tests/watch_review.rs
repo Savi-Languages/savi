@@ -1562,6 +1562,97 @@ async fn postgres_review_shelf_reads_and_refreshes_private_pages() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
+async fn postgres_cold_shelf_reuses_projections_between_private_pages() {
+    use serde_json::{json, Value};
+    use sqlx::Connection;
+    let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+        return;
+    };
+    let store = Arc::new(migrated_test_store(&url).await);
+    let app = app_with_store(store, None);
+    let owner = format!("cold-{}", uuid::Uuid::new_v4());
+    let other = format!("cold-{}", uuid::Uuid::new_v4());
+    let auth = format!("Bearer dev:{owner}");
+    let other_auth = format!("Bearer dev:{other}");
+    let mut source = item();
+    source["kind"] = json!("bookmark");
+    source["focus"] = json!("");
+    let (status, seed) =
+        req(&app, &auth, "POST", "/v2/watch-review", source).await;
+    assert_eq!(status, StatusCode::OK, "{seed}");
+
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    let mut backfill_lock = db.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(0x5341_5649_5256_5701_i64)
+        .execute(&mut *backfill_lock)
+        .await
+        .unwrap();
+    let mut fixture =
+        sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    for (account, count, prefix) in [(&owner, 257, "A"), (&other, 1, "B")] {
+        // The first two page results are in different id-ordered batches.
+        sqlx::query(
+            "INSERT INTO watch_review(user_id,id,payload,due_at_ms)
+             SELECT $1, key, ($2::jsonb || jsonb_build_object(
+               'id', key, 'episodeId', key, 'episodeTitle',
+               'Cold ' || $5::text || ' ' || lpad(
+                 (CASE WHEN i = 257 THEN 0 ELSE i END)::text, 3, '0')
+             ))::text, $3
+             FROM generate_series(1,$4) i
+             CROSS JOIN LATERAL (SELECT 'cold-' ||
+               lpad(i::text, 3, '0') AS key) k",
+        )
+        .bind(account)
+        .bind(seed.to_string())
+        .bind(seed["dueAtMs"].as_i64().unwrap())
+        .bind(count)
+        .bind(prefix)
+        .execute(&mut fixture)
+        .await
+        .unwrap();
+    }
+    // Count bytes in legacy bodies eligible for transfer during the fallback.
+    const LEGACY_BYTES: &str =
+        "SELECT COALESCE(SUM(octet_length(payload)), 0)
+         FROM watch_review WHERE user_id=$1 AND shelf->'lineStartMs' IS NULL";
+    let before: i64 = sqlx::query_scalar(LEGACY_BYTES)
+        .bind(&owner)
+        .fetch_one(&mut fixture)
+        .await
+        .unwrap();
+    assert!(before > 0);
+    let path = "/v2/watch-review/episodes?lang=ja&q=cold&limit=1";
+    let (status, first) =
+        req(&app, &auth, "GET", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["episodes"][0]["title"], "Cold A 000");
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let after = first["next"].as_str().unwrap();
+    let remaining: i64 = sqlx::query_scalar(LEGACY_BYTES)
+        .bind(&owner)
+        .fetch_one(&mut fixture)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0, "legacy body bytes eligible for page two");
+    let path_after = format!("{path}&after={after}");
+    let (status, second) =
+        req(&app, &auth, "GET", &path_after, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["episodes"][0]["title"], "Cold A 001");
+    assert_eq!(second["episodes"].as_array().unwrap().len(), 1);
+    assert_ne!(first["episodes"][0]["key"], second["episodes"][0]["key"]);
+
+    let (status, private) =
+        req(&app, &other_auth, "GET", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{private}");
+    assert_eq!(private["episodes"][0]["title"], "Cold B 001");
+    assert!(private["next"].is_null());
+    backfill_lock.rollback().await.unwrap();
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
 async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
 {
     use serde_json::json;
