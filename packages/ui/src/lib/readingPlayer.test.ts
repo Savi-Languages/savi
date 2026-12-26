@@ -151,6 +151,25 @@ describe("resume before audio metadata", () => {
     }
   });
 
+  it("keeps an explicit clip past the last cue while duration is zero", async () => {
+    const { audio, player, metadata } = setup();
+    try {
+      audio.duration = 0;
+      player.seek(17000);
+      expect(audio.currentTime).toBe(7);
+      await player.clip(8000, 9500);
+      audio.duration = 12;
+      metadata();
+      expect(audio.currentTime).toBe(8);
+      expect(player.snapshot().durationMs).toBe(12000);
+      audio.currentTime = 9.5;
+      player.tick();
+      expect(audio.paused).toBe(true);
+    } finally {
+      player.dispose();
+    }
+  });
+
   it("keeps progress after an early passage tap", async () => {
     const { audio, player, ready, metadata } = setup();
     try {
