@@ -701,7 +701,7 @@ it.each([4999, 5000])(
   },
 );
 
-it("lists only downloadable text already saved on this device during an outage", async () => {
+it("lists only books with saved text during an outage", async () => {
   const cache = new Cache();
   let offline = false;
   const local: ReadingRecord = {

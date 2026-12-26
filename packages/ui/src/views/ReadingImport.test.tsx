@@ -73,7 +73,7 @@ it("reuses the parsed ID after draft cleanup fails", async () => {
   expect(add.mock.calls[1][0].id).toBe(add.mock.calls[0][0].id);
 });
 
-it("reopens a corrected transcript after another import completes", async () => {
+it("reopens a corrected transcript after a second import", async () => {
   const cache = new IndexedReadingCache();
   const repo = new ReadingRepository("concurrent-imports", cache);
   const values = new Map<string, unknown>();
