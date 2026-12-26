@@ -5053,16 +5053,30 @@ async fn sync_provenance_restore_rejects_foreign_overwrite() {
     let foreign =
         send(&env, post_json_split(&uri, &bob, payload.clone())).await;
     assert_eq!(foreign.0, StatusCode::CONFLICT);
+    assert_eq!(
+        foreign.1["error"],
+        "This local recording belongs to another sync account"
+    );
     assert_eq!(std::fs::read(&audio).unwrap(), b"original");
 
     env.state.outbox.bind(&env.state.config.cloud_url, "alice");
     provision_owner(&env, "alice").await;
     let alice = auth_jwt::test_keys::token("alice");
+    // The owner passes the account check, but restores must never
+    // replace a live take store, even for its verified owner.
+    let owned =
+        send(&env, post_json_split(&uri, &alice, payload.clone())).await;
+    assert_eq!(owned.0, StatusCode::CONFLICT);
+    assert_eq!(owned.1["error"], "restore would replace a local take store");
+    assert_eq!(std::fs::read(&audio).unwrap(), b"original");
+
+    let vacant = "/v2/episodes/Recovered/restore";
+    let restored = send(&env, post_json_split(vacant, &alice, payload)).await;
+    assert_eq!(restored.0, StatusCode::OK, "{}", restored.1);
     assert_eq!(
-        send(&env, post_json_split(&uri, &alice, payload)).await.0,
-        StatusCode::OK
+        std::fs::read(env.state.audio_path("Recovered")).unwrap(),
+        b"new-audio"
     );
-    assert_eq!(std::fs::read(&audio).unwrap(), b"new-audio");
 }
 
 #[tokio::test]
