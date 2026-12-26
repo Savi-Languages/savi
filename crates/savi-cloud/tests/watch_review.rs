@@ -1613,8 +1613,7 @@ async fn postgres_cold_shelf_reuses_projections_between_private_pages() {
         .unwrap();
     }
     // Count bytes in legacy bodies eligible for transfer during the fallback.
-    const LEGACY_BYTES: &str =
-        "SELECT COALESCE(SUM(octet_length(payload)), 0)
+    const LEGACY_BYTES: &str = "SELECT COALESCE(SUM(octet_length(payload)), 0)
          FROM watch_review WHERE user_id=$1 AND shelf->'lineStartMs' IS NULL";
     let before: i64 = sqlx::query_scalar(LEGACY_BYTES)
         .bind(&owner)
@@ -1645,8 +1644,7 @@ async fn postgres_cold_shelf_reuses_projections_between_private_pages() {
     assert_eq!(blocked_bytes, before);
     blocker.rollback().await.unwrap();
 
-    let (status, first) =
-        req(&app, &auth, "GET", path, Value::Null).await;
+    let (status, first) = req(&app, &auth, "GET", path, Value::Null).await;
     assert_eq!(blocked["next"], first["next"]);
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["episodes"][0]["title"], "Cold A 000");

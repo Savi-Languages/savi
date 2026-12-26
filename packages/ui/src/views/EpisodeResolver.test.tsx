@@ -79,9 +79,13 @@ describe("EpisodeResolver", () => {
       const headers = retryAfter ? { "Retry-After": retryAfter } : undefined;
       fetch
         .mockResolvedValueOnce(new Response(null, { status: 503, headers }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({
-          settings: { audioSync: { value: { enabled: true } } },
-        })));
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              settings: { audioSync: { value: { enabled: true } } },
+            }),
+          ),
+        );
       await loadAudioSync(api);
       render(<EpisodeResolver pending={pending} />);
       await flush();
