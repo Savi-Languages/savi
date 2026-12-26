@@ -55,8 +55,11 @@ export default function ReadingPage() {
   }, [repository]);
   async function restore(book: ReadingSummary) {
     try {
-      const c = await repository.open(book.id);
-      await repository.save(book.id, { ...c.record.progress, archived: false });
+      await repository.open(book.id);
+      await repository.save(book.id, (current) => ({
+        ...current,
+        archived: false,
+      }));
       await load();
     } catch (e) {
       setError(String(e));

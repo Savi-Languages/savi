@@ -293,13 +293,17 @@ export class ReadingRepository {
 
   async save(
     id: string,
-    progress: ReadingProgress,
+    update:
+      | ReadingProgress
+      | ((current: Readonly<ReadingProgress>) => ReadingProgress),
     baseline?: { current: ReadingProgress },
     mode: "checkpoint" | "sync" = "sync",
   ): Promise<Cached> {
     const local = await this.serial(id, async () => {
       const old = await this.cache.get<Cached>(this.key(id));
       if (!old) throw Error("Reading is not cached. Reopen it before saving.");
+      const progress =
+        typeof update === "function" ? update(old.record.progress) : update;
       // Compare inside the lock so queued saves from this reader see
       // their own previous write, while another tab cannot overwrite it.
       if (
