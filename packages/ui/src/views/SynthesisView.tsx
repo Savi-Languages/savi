@@ -1,3 +1,4 @@
+import type { PlaybackHandoff } from "../lib/playbackHandoff";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { studyEpisode } from "../lib/episodeStudy";
 import {
@@ -24,6 +25,8 @@ import Icon from "./Icon";
 interface Props {
   episode: LibraryEpisode;
   onBack(): void;
+  playerMinimized?: boolean;
+  handoff?: PlaybackHandoff;
 }
 
 interface RecapState {
@@ -32,7 +35,12 @@ interface RecapState {
   words: string[] | null;
 }
 
-export default function SynthesisView({ episode, onBack }: Props) {
+export default function SynthesisView({
+  episode,
+  onBack,
+  playerMinimized,
+  handoff,
+}: Props) {
   const [report, setReport] = useState<SynthesisReport | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(
@@ -152,7 +160,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
       : null;
 
   return (
-    <div className="overlay">
+    <div className={playerMinimized ? "overlay above-player" : "overlay"}>
       <header className="topbar">
         <button
           className="icon-btn"
@@ -201,6 +209,10 @@ export default function SynthesisView({ episode, onBack }: Props) {
                   controls
                   preload="metadata"
                   src={recap.src}
+                  ref={(audio) => {
+                    if (handoff) handoff.recap = audio;
+                  }}
+                  onPlay={() => handoff?.playRecap()}
                 />
               )}
               {recap !== null &&

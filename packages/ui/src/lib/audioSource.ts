@@ -64,25 +64,30 @@ export async function primeServiceWorkerToken(): Promise<boolean> {
 /** Resolve an audio source using the scoped proxy or an owned blob URL. */
 export async function resolveAudioUrl(
   episode: LibraryEpisode,
+  signal?: AbortSignal,
 ): Promise<ResolvedAudio> {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   if (hostAudio) return hostAudio.audio(episode);
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
   const fileId = episode.drive!.audioFileId;
-  if (await primeServiceWorkerToken()) {
+  const proxyReady = await primeServiceWorkerToken();
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  if (proxyReady) {
     // Chromium can reuse buffered media across account changes without
     // asking the worker. Keep one opaque URL per player, stable for seeks.
     const playback = crypto.getRandomValues(new Uint32Array(3)).join("-");
     return { url: `${driveAudioUrl(fileId)}?playback=${playback}` };
   }
-  const res = await drive.getMedia(fileId);
+  const res = await drive.getMedia(fileId, null, signal);
   if (!res.ok) throw new Error(`Drive audio ${res.status}`);
   // Force audio/mp4: Drive's alt=media serves the bytes as octet-stream (and
   // the Tauri fetch doesn't carry a usable blob type), and WebKit's <audio>
   // rejects anything that isn't exactly audio/mp4 ("source not supported") —
   // the same reason the daemon forces this MIME when serving local audio.
   const blob = new Blob([await res.arrayBuffer()], { type: "audio/mp4" });
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const url = URL.createObjectURL(blob);
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }

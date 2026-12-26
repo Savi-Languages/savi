@@ -1,24 +1,31 @@
 // @vitest-environment jsdom
 import { useEffect } from "react";
-import { render, cleanup } from "@testing-library/react";
+import { render, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  clearNowPlaying,
+  getNowPlaying,
+  setNowPlaying,
+} from "./lib/nowPlaying";
+import type { LibraryEpisode } from "./lib/driveLibrary";
 const state = vi.hoisted(() => ({
   route: {} as any,
   mounts: 0,
   unmounts: 0,
   pages: 0,
-  ep: { id: "ep", source: "drive", lang: "ja", title: "Episode", show: "Show" },
+  ep: {
+    id: "ep",
+    source: "drive",
+    lang: "ja",
+    title: "Episode",
+    show: "Show",
+  } as LibraryEpisode,
 }));
 vi.mock("./lib/navigation", async (original) => ({
   ...(await original<any>()),
   useRoute: () => state.route,
   navigate: vi.fn(),
   resetRoute: vi.fn(),
-}));
-vi.mock("./lib/nowPlaying", () => ({
-  useNowPlaying: () => ({ episode: state.ep, episodeQueue: [state.ep] }),
-  setNowPlaying: vi.fn(),
-  clearNowPlaying: vi.fn(),
 }));
 vi.mock("./lib/showLibrary", () => ({
   ShowLibraryProvider: ({ children }: any) => children,
@@ -39,7 +46,7 @@ vi.mock("./lib/transcriptSyncSettings", () => ({
 }));
 vi.mock("./lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("./views/PlayerView", () => ({
-  default: ({ minimized }: any) => {
+  default: ({ episode, minimized, preview, onPlayRequest, onEnded }: any) => {
     useEffect(() => {
       state.mounts++;
       return () => {
@@ -47,10 +54,15 @@ vi.mock("./views/PlayerView", () => ({
       };
     }, []);
     return (
-      <audio
-        data-testid="persistent-audio"
-        data-minimized={String(minimized)}
-      />
+      <>
+        <audio
+          data-testid={preview ? "preview-audio" : "persistent-audio"}
+          data-minimized={String(minimized)}
+          data-capture={episode.captureId}
+        />
+        {onPlayRequest && <button onClick={onPlayRequest}>Play preview</button>}
+        {onEnded && <button onClick={onEnded}>End episode</button>}
+      </>
     );
   },
 }));
@@ -76,7 +88,10 @@ vi.mock("./views/StatsPage", () => ({ default: () => null }));
 vi.mock("./views/SynthesisView", () => ({ default: () => null }));
 vi.mock("./views/TakesView", () => ({ default: () => null }));
 import App from "./App";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearNowPlaying("a");
+});
 it(
   "preserves the player and its audio node across full, compact, Reading " +
     "and settings navigation",
@@ -117,7 +132,7 @@ it(
   },
 );
 
-it("replaces the player when a different capture reuses its path", () => {
+it("promotes a different capture without replacing its audio node", () => {
   const first = { ...state.ep, captureId: "original" };
   const second = { ...first, captureId: "replacement" };
   state.route = { page: "relisten", episode: first, view: "player" };
@@ -125,5 +140,30 @@ it("replaces the player when a different capture reuses its path", () => {
   const oldAudio = view.getByTestId("persistent-audio");
   state.route = { ...state.route, episode: second };
   view.rerender(<App accountId="a" />);
-  expect(view.getByTestId("persistent-audio")).not.toBe(oldAudio);
+  expect(view.getByTestId("persistent-audio")).toBe(oldAudio);
+  expect(getNowPlaying("a")?.episode.captureId).toBe("original");
+  const preview = view.getByTestId("preview-audio");
+
+  fireEvent.click(view.getByRole("button", { name: "Play preview" }));
+  expect(getNowPlaying("a")?.episode.captureId).toBe("replacement");
+  expect(view.getByTestId("persistent-audio")).toBe(preview);
+  expect(oldAudio.isConnected).toBe(false);
+});
+
+it("autoplays a queued successor that was open as a preview", () => {
+  const first = { ...state.ep, captureId: "original" };
+  const second = { ...state.ep, id: "next", captureId: "next" };
+  const queue = [first, second];
+  setNowPlaying("a", first, { episodeQueue: queue });
+  state.route = { page: "relisten", episode: second, view: "player" };
+  const view = render(<App accountId="a" />);
+  const preview = view.getByTestId("preview-audio");
+
+  fireEvent.click(view.getByRole("button", { name: "End episode" }));
+  expect(getNowPlaying("a")).toMatchObject({
+    episode: second,
+    episodeQueue: queue,
+    autoPlay: true,
+  });
+  expect(view.getByTestId("persistent-audio")).not.toBe(preview);
 });

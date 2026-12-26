@@ -406,14 +406,14 @@ class NativeAudio extends EventTarget {
     if (this.error) throw Error(this.error.message);
     await this.readiness;
     if (generation !== this.generation || intent !== this.playIntent)
-      throw Error("Playback was cancelled");
+      throw new DOMException("Playback was cancelled", "AbortError");
     if (this.ended) {
       await player.seek({
         id: this.id,
         position: (this.options.startMs ?? 0) / 1000,
       });
       if (generation !== this.generation || intent !== this.playIntent)
-        throw Error("Playback was cancelled");
+        throw new DOMException("Playback was cancelled", "AbortError");
       this.ended = false;
     }
     try {
@@ -428,7 +428,7 @@ class NativeAudio extends EventTarget {
       )
         throw error;
       if (generation !== this.generation || intent !== this.playIntent)
-        throw Error("Playback was cancelled");
+        throw new DOMException("Playback was cancelled", "AbortError");
       this.load(this.currentTime * 1000, true);
       await this.playNative(false);
     }

@@ -97,6 +97,10 @@ button {
   min-height: 0;
 }
 
+.screen.with-mini-player {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
 .topbar {
   display: flex;
   align-items: center;
@@ -888,6 +892,16 @@ button.line-translation.retry {
   flex-direction: column;
   max-width: 640px;
   margin: 0 auto;
+}
+
+.overlay.above-player {
+  bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+.playback-notice {
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: center;
 }
 
 .overlay-body {
