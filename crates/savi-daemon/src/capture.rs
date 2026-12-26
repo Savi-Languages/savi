@@ -176,10 +176,19 @@ pub fn client_segment_id(generation: u32, key: &str) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureWriter<'a> {
+    Verified(&'a str),
+    Mismatched,
+    Offline,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("unknown capture session")]
     UnknownSession,
+    #[error("capture belongs to another sync account")]
+    WriterChanged,
     #[error("capture has no subtitles. POST /v2/capture/subtitles first")]
     NoSubtitles,
     #[error("capture has no audio segments")]
@@ -392,6 +401,30 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
     std::fs::write(&tmp_path, json)?;
     std::fs::rename(&tmp_path, &final_path)?;
     Ok(())
+}
+
+fn authorize_writer(
+    session: &mut CaptureSession,
+    writer: CaptureWriter<'_>,
+) -> Result<(), CaptureError> {
+    let Some(owner) = session.sync_owner.as_deref() else {
+        return Ok(());
+    };
+    match writer {
+        CaptureWriter::Verified(actual) if actual == owner => Ok(()),
+        CaptureWriter::Verified(_) | CaptureWriter::Mismatched => {
+            Err(CaptureError::WriterChanged)
+        }
+        CaptureWriter::Offline => {
+            // Persist the loss of provenance before accepting any local data.
+            let previous = session.sync_owner.take();
+            if let Err(error) = write_manifest(session) {
+                session.sync_owner = previous;
+                return Err(error);
+            }
+            Ok(())
+        }
+    }
 }
 
 /// In-memory session registry. Daemon-scale (one user, a handful of
@@ -684,10 +717,31 @@ impl CaptureManager {
         rate: f32,
         bytes: &[u8],
     ) -> Result<u64, CaptureError> {
+        self.append_chunk_from(
+            capture_id,
+            segment_id,
+            media_time_ms,
+            rate,
+            bytes,
+            CaptureWriter::Offline,
+        )
+    }
+
+    pub(crate) fn append_chunk_from(
+        &self,
+        capture_id: &str,
+        segment_id: &str,
+        media_time_ms: i64,
+        rate: f32,
+        bytes: &[u8],
+        writer: CaptureWriter<'_>,
+    ) -> Result<u64, CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
+
+        authorize_writer(session, writer)?;
 
         // Namespaced like `begin_local_segment`: a resumed session's `s0` must
         // not append into the previous run's file.
@@ -822,14 +876,42 @@ impl CaptureManager {
         content: String,
         format: String,
     ) -> Result<(), CaptureError> {
+        self.set_subtitles_from(
+            capture_id,
+            content,
+            format,
+            CaptureWriter::Offline,
+        )
+    }
+
+    pub(crate) fn set_subtitles_from(
+        &self,
+        capture_id: &str,
+        content: String,
+        format: String,
+        writer: CaptureWriter<'_>,
+    ) -> Result<(), CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
+        authorize_writer(session, writer)?;
         session.subtitles = Some((content, format));
         write_manifest(session)?;
         self.stamp(capture_id);
         Ok(())
+    }
+
+    pub(crate) fn authorize_playback_writer(
+        &self,
+        capture_id: &str,
+        writer: CaptureWriter<'_>,
+    ) -> Result<(), CaptureError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
+        authorize_writer(session, writer)
     }
 
     /// The manager's `.capture` root (fixed at first `global()` call —

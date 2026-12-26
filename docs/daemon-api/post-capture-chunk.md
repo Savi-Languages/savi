@@ -34,6 +34,7 @@ Query params (`CaptureChunkQuery`):
 | `400 Bad Request` | Body exceeds the 32 MiB limit (axum `DefaultBodyLimit`). |
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
+| `409 Conflict` | The request identifies a different account from the live capture owner. |
 | `500 Internal Server Error` | Disk write / manifest write failure. |
 
 ```json
@@ -42,7 +43,10 @@ Query params (`CaptureChunkQuery`):
 
 ## Behaviour
 
-Delegates to `CaptureManager::append_chunk` (`crates/savi-daemon/src/capture.rs`). The first chunk of a `segmentId` creates the segment (recording its `mediaTimeMs` + `rate`) and a `.webm` file under the working dir; later chunks open it `append` and add bytes. Since 0.44.6 the file is named by the segment's **generation-namespaced key** (`g<N>-<segmentId>.webm`, verbatim on generation 0) so a resumed session's `s0` cannot append into the previous run's file — see [`playback-state`](./post-capture-playback-state.md#segment-ids-are-namespaced-per-resume-0446). The session's `manifest.json` is rewritten atomically after every chunk so a daemon restart recovers the exact byte/rate/media-time state (the `.webm` bytes themselves were never lost). Wall-clock never enters the timeline math — each segment is placed at its media-time offset at finish, so pauses/replays can't desync audio from subtitle timestamps. No event rows written.
+Verified writes must match the live capture's account and sync server. A token refresh for the same account keeps ownership. If an offline or LAN-only write arrives without verified ownership, the capture can continue locally and becomes ineligible for automatic Drive sync.
+
+
+Delegates to `CaptureManager::append_chunk_from` (`crates/savi-daemon/src/capture.rs`). The first chunk of a `segmentId` creates the segment (recording its `mediaTimeMs` + `rate`) and a `.webm` file under the working dir; later chunks open it `append` and add bytes. Since 0.44.6 the file is named by the segment's **generation-namespaced key** (`g<N>-<segmentId>.webm`, verbatim on generation 0) so a resumed session's `s0` cannot append into the previous run's file — see [`playback-state`](./post-capture-playback-state.md#segment-ids-are-namespaced-per-resume-0446). The session's `manifest.json` is rewritten atomically after every chunk so a daemon restart recovers the exact byte/rate/media-time state (the `.webm` bytes themselves were never lost). Wall-clock never enters the timeline math — each segment is placed at its media-time offset at finish, so pauses/replays can't desync audio from subtitle timestamps. No event rows written.
 
 **No idempotency key — retry safety is the caller's job.** Unlike the UUID-idempotent event endpoints (`events/heard`, `events/flag`), a chunk has nothing to dedupe on: every call simply appends its bytes to the segment file. A retried or duplicated chunk therefore appends those bytes **again**, corrupting the segment with a duplicate stretch. The caller must not retry a chunk it can't confirm failed; on an ambiguous failure, start a **new `segmentId`** rather than resending into the old one.
 

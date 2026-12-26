@@ -35,6 +35,7 @@ JSON body (`PlaybackStateBody`):
 | --- | --- |
 | `200 OK` | Body below — including accepted-but-stale, audio-off no-ops, and unknown sessions (`sessionGone`). |
 | `401 Unauthorized` | Missing/wrong token. |
+| `409 Conflict` | The request identifies a different account from the live capture owner. |
 | `500 Internal Server Error` | Manifest write failure. |
 
 | Field | Type | Notes |
@@ -47,6 +48,9 @@ JSON body (`PlaybackStateBody`):
 | `openSegment` | string \| null | **0.44.4.** The `segmentId` the recorder actually has open; `null` when nothing is. Absent on the `sessionGone` / `audio: "off"` early returns, and on any daemon older than 0.44.4 — clients MUST treat absent as "no information" rather than as `null`. See below. |
 
 ## Behaviour
+
+Verified writes must match the live capture's account and sync server. A token refresh for the same account keeps ownership. If an offline or LAN-only write arrives without verified ownership, the capture can continue locally and becomes ineligible for automatic Drive sync.
+
 
 **When `audio` is `off`.** The ops are accepted as a no-op — deliberately, so
 the extension's send loop needs no special-casing and no phantom segments enter
