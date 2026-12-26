@@ -189,30 +189,36 @@ describe("episodeRangeFetcher", () => {
     },
   );
 
-  it("keeps a pre-upgrade worker out of new playback and range requests", async () => {
-    const postMessage = vi.fn((_: unknown, [port]: [MessagePort]) =>
-      port.close(),
-    );
-    vi.stubGlobal("navigator", {
-      serviceWorker: { controller: { postMessage }, addEventListener: vi.fn() },
-    });
-    getMedia.mockClear();
-    getMedia.mockResolvedValueOnce(
-      response(new Uint8Array([1]), 206, "bytes 5-5/50"),
-    );
-    try {
-      expect((await episodeRangeFetcher(driveEpisode)(5, 5)).totalSize).toBe(
-        50,
+  it(
+    "keeps a pre-upgrade worker out " + "of new playback and range requests",
+    async () => {
+      const postMessage = vi.fn((_: unknown, [port]: [MessagePort]) =>
+        port.close(),
       );
-      expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
-      expect(postMessage).toHaveBeenCalledExactlyOnceWith(
-        { type: DRIVE_AUDIO_SCOPE },
-        [expect.anything()],
+      vi.stubGlobal("navigator", {
+        serviceWorker: {
+          controller: { postMessage },
+          addEventListener: vi.fn(),
+        },
+      });
+      getMedia.mockClear();
+      getMedia.mockResolvedValueOnce(
+        response(new Uint8Array([1]), 206, "bytes 5-5/50"),
       );
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+      try {
+        expect((await episodeRangeFetcher(driveEpisode)(5, 5)).totalSize).toBe(
+          50,
+        );
+        expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
+        expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+          { type: DRIVE_AUDIO_SCOPE },
+          [expect.anything()],
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("tries the same scoped worker again after a slow handshake", async () => {
     const postMessage = vi

@@ -1505,7 +1505,9 @@ mod tests {
                 "INSERT INTO engagement_sessions
                  (id, kind, lang, engaged_ms, started_at_ms, ended_at_ms,
                   tz_offset_min, created_at_ms, sync_status)
-                 VALUES ('rollback', 'watch', 'es', 1000, 0, 1000, 0, 1000, 'pending')",
+                 VALUES
+                 ('rollback', 'watch', 'es', 1000, 0, 1000,
+                  0, 1000, 'pending')",
                 [],
             ).unwrap();
         }

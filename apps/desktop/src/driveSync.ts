@@ -429,7 +429,8 @@ export async function driveSyncCycle(
     if (manifest.driveSyncEligible !== true) {
       result.keptLocal += 1;
       result.note ??=
-        "Some recordings are kept on this device because their sync account could not be verified.";
+        "Some recordings are kept on this device because " +
+        "their sync account could not be verified.";
       continue;
     }
 
@@ -668,8 +669,10 @@ export async function driveSyncCycle(
         }
         // Every artifact is verified in Drive → drop all local copies.
         if (!current()) return result;
+        const episodeId = encodeURIComponent(manifest.episodeId);
+        const syncVersion = encodeURIComponent(manifest.syncVersion);
         const del = await deps.fetchFn(
-          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}?syncVersion=${encodeURIComponent(manifest.syncVersion)}`,
+          `${daemonBase}/v2/episodes/${episodeId}?syncVersion=${syncVersion}`,
           {
             method: "DELETE",
             headers: manifestAuth,
