@@ -122,7 +122,11 @@ it(
     "events",
   async () => {
     const store = new MemoryQueueStore();
-    const queue = new OfflineQueue(store, () => "alice");
+    const queue = new OfflineQueue(
+      store,
+      () => "alice",
+      () => JSON.stringify(["https://savi.test", "alice"]),
+    );
     await queue.enqueue("flag", { episodeId: "ep", lineId: 1 });
     await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" } as never);
     const cloud = {
@@ -135,8 +139,13 @@ it(
     } as unknown as EventPoster;
     await queue.drain(cloud, daemon);
     expect(cloud.markKnown).not.toHaveBeenCalled();
-    await queue.drain({ ...cloud, token: "dev:alice" }, daemon);
+    const stale = { ...daemon, token: "dev:bob", hasBaseUrl: true };
+    await queue.drain({ ...cloud, token: "dev:alice" }, stale);
+    expect(stale.postFlag).not.toHaveBeenCalled();
     expect(cloud.markKnown).toHaveBeenCalledTimes(1);
+    await queue.enqueue("markKnown", { lang: "ja", lemma: "犬" } as never);
+    await queue.drain({ ...cloud, token: "dev:alice" }, daemon);
+    expect(cloud.markKnown).toHaveBeenCalledTimes(2);
     expect(daemon.postFlag).not.toHaveBeenCalled();
     expect(await queue.count()).toBe(1);
   },

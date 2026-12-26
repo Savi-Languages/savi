@@ -146,7 +146,9 @@ export default function AuthGate({
       if (!failed) setAdmitted(true);
     }
 
-    async function retry(trigger: "timer" | "reconnect" | "manual" = "timer") {
+    async function retry(
+      trigger: "timer" | "reconnect" | "manual" = "timer",
+    ) {
       if (stopped || busy || (!failed && !offlineSnapshot)) return;
       clearTimeout(timer);
       if (navigator.onLine === false) {
@@ -156,7 +158,8 @@ export default function AuthGate({
       busy = true;
       setRetrying(true);
       try {
-        if (trigger !== "timer" || offlineSnapshot) api.retrySettingsConnection();
+        if (trigger !== "timer" || offlineSnapshot)
+          api.retrySettingsConnection();
         await check(false, trigger === "manual");
       } finally {
         busy = false;

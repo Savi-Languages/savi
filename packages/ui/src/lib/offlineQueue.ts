@@ -384,9 +384,10 @@ export class OfflineQueue {
         // Legacy unowned events are retained but never attributed to a new
         // user.
         if (!this.eligible(event)) continue;
+        const owner = eventOwner(event);
         if (this.account) {
           try {
-            if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+            if (accountSubject(cloudApi.token) !== owner) continue;
           } catch {
             continue;
           }
@@ -398,12 +399,10 @@ export class OfflineQueue {
           daemonApi.hasBaseUrl === false
         )
           continue;
-        if (eventOwner(event) &&
-            (event.kind === "heard" || event.kind === "flag")) {
+        if (owner && (event.kind === "heard" || event.kind === "flag")) {
           // The daemon can retain a previous account during a switch.
           try {
-            if (accountSubject(daemonApi.token) !== eventOwner(event))
-              continue;
+            if (accountSubject(daemonApi.token) !== owner) continue;
           } catch {
             continue;
           }
