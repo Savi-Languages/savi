@@ -211,6 +211,32 @@ test("rejects Android output and flavor version overrides", (t) => {
   }
 });
 
+test("rejects mutations through quoted Android version properties", (t) => {
+  const { read, reject } = fixture(t);
+  const gradle = read(android);
+  reject(
+    android,
+    `${gradle}\nandroidComponents.onVariants { variant ->
+      variant.outputs.each { output -> output.'versionCode'.set(42) }
+    }\n`,
+    "versionCode",
+  );
+});
+
+test("accepts ordinary Android variants that read version values", (t) => {
+  const { read, write, ok } = fixture(t);
+  write(
+    android,
+    `${read(android)}\nandroidComponents.onVariants { variant ->
+      variant.outputs.each { output ->
+        logger.info(output.versionCode.get().toString())
+        logger.info(output.'versionName'.get())
+      }
+    }\n`,
+  );
+  ok();
+});
+
 test("rejects iOS device SDK overrides of either version field", (t) => {
   const { read, reject } = fixture(t);
   const text = read(ios);
