@@ -171,6 +171,15 @@ jobs:
           cargo test -p savi-cloud --features postgres --test watch_review \
             postgres_untimed_duplicate_keeps_legacy_schedule -- --ignored
 
+      - name: Reading prepared-statement collisions on PostgreSQL
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export SAVI_EGRESS_TEST_DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --lib \
+            reading_tolerates_existing_pooler_statement_names -- --ignored
+
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
       # is C that the build script compiles FOR THE TARGET, so it needs

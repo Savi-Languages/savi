@@ -5993,7 +5993,14 @@ mod pg {
     async fn reading_tolerates_existing_pooler_statement_names() {
         let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
             .expect("isolated database required");
-        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        let parsed = url::Url::parse(&url).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert_eq!(parsed.path(), "/postgres");
+        assert!(matches!(
+            (parsed.username(), parsed.password(), parsed.port()),
+            ("savi_egress", None, Some(55441))
+                | ("postgres", Some("test"), Some(_))
+        ));
         let store = PgStore::connect_for_tests(&url).await.unwrap();
         store.migrate().await.unwrap();
         let mut conn = store.pool.acquire().await.unwrap();
