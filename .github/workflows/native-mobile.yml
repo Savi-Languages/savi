@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - "apps/mobile/**"
+      - "apps/web/qa/reading.tsx"
       - "packages/ui/**"
       - "pnpm-lock.yaml"
       - "package.json"
