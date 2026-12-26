@@ -6169,12 +6169,10 @@ mod pg {
             .await
             .unwrap();
 
-        let first = PgStore::connect_for_tests(isolated.as_str())
-            .await
-            .unwrap();
-        let second = PgStore::connect_for_tests(isolated.as_str())
-            .await
-            .unwrap();
+        let first =
+            PgStore::connect_for_tests(isolated.as_str()).await.unwrap();
+        let second =
+            PgStore::connect_for_tests(isolated.as_str()).await.unwrap();
         let mut pids = Vec::new();
         for store in [&first, &second] {
             let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -6226,7 +6224,10 @@ mod pg {
             .await
             .unwrap();
         assert!(waited, "both migrations should wait for the same lock");
-        assert!(early.is_none(), "the ledger appeared before taking the lock");
+        assert!(
+            early.is_none(),
+            "the ledger appeared before taking the lock"
+        );
         assert!(applied > 0);
     }
 

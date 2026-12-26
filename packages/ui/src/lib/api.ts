@@ -1038,8 +1038,7 @@ export class ApiClient {
             error instanceof ApiError && error.status === 401;
           const retryAfter =
             error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0;
-          const retryAt =
-            now + Math.max(retryAfter, unauthorized ? 30_000 : 0);
+          const retryAt = now + Math.max(retryAfter, unauthorized ? 30_000 : 0);
           const until = Math.max(retryAt, now + (unauthorized ? 0 : delay));
           this.settingsFailure = { error, until, retryAt };
         }

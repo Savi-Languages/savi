@@ -249,11 +249,18 @@ pub(super) async fn browse(
                GROUP BY sort_show, show COLLATE "C"
                ORDER BY sort_show, show COLLATE "C" LIMIT $10"#
         ))
-        .bind(user).bind(&overlay).bind(db_label(&q.lang)).bind(now)
-        .bind(None::<String>).bind(q.all).bind(&q.query)
-        .bind(after.map(db_label)).bind(after.map(sort_key))
+        .bind(user)
+        .bind(&overlay)
+        .bind(db_label(&q.lang))
+        .bind(now)
+        .bind(None::<String>)
+        .bind(q.all)
+        .bind(&q.query)
+        .bind(after.map(db_label))
+        .bind(after.map(sort_key))
         .bind(q.limit as i64 + 1)
-        .fetch_all(&mut *tx).await?;
+        .fetch_all(&mut *tx)
+        .await?;
         page.shows = Some(names.iter().map(|s| display_label(s)).collect());
     } else {
         let cursor = match &q.after {
