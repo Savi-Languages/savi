@@ -331,7 +331,7 @@ it.each([
   player.dispose();
 });
 
-it("keeps the last displayed passage through silence with no active cue", async () => {
+it("keeps the displayed passage through silence without a cue", async () => {
   const audio = new AudioStub();
   const player = new ReadingPlayer(
     audio as unknown as HTMLAudioElement,
@@ -353,7 +353,7 @@ it("keeps the last displayed passage through silence with no active cue", async 
   }
 });
 
-it("does not play the beginning for a clip beyond a short local file", async () => {
+it("avoids playing the start for a clip beyond a short file", async () => {
   const audio = Object.assign(new AudioStub(), {
     src: "blob:short",
     duration: 5,
@@ -381,7 +381,7 @@ it("does not play the beginning for a clip beyond a short local file", async () 
   }
 });
 
-it("finishes intensive listening without rewinding into an unreachable cue", async () => {
+it("finishes intensive listening past an unreachable cue", async () => {
   const audio = Object.assign(new AudioStub(), {
     src: "blob:short",
     duration: 5,
@@ -440,7 +440,7 @@ it.each([2, 8])(
   },
 );
 
-it("continues the audio tail after studying the last overlapping cue", async () => {
+it("plays the audio tail after studying the last overlapping cue", async () => {
   const audio = new AudioStub();
   const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
     { text: "Long cue", startMs: 0, endMs: 10000 },
