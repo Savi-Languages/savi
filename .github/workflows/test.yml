@@ -19,14 +19,18 @@ name: Tests
 # The trade named in docs/ci-cd.md: on an ordinary merge the daemon is
 # compiled but its tests are not run, and a change OUTSIDE the gate's paths
 # that breaks only on a real macOS or Windows host is found at release time
-# (the release workflow compiles both). *Run workflow* forces both hosts.
+# (the release workflow compiles both). Manual runs default to both hosts.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       desktop_shell:
-        description: Test the Tauri shell on both hosts (builds Whisper)
+        description: Test the Tauri shell on selected hosts (builds Whisper)
+        type: boolean
+        default: false
+      windows_only:
+        description: Skip macOS on feature branches. Keep Ubuntu and Windows.
         type: boolean
         default: false
 
@@ -243,6 +247,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       platforms: ${{ steps.decide.outputs.platforms }}
+      hosts: ${{ steps.decide.outputs.hosts }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
@@ -259,6 +264,8 @@ jobs:
         id: decide
         env:
           GATE_EVENT: ${{ github.event_name }}
+          GATE_REF: ${{ github.ref }}
+          GATE_WINDOWS_ONLY: ${{ inputs.windows_only }}
           # The commit before the push and the pushed one. (A manual run has
           # no `before`, but the script short-circuits to `true` for it.)
           BASE: ${{ github.event.before }}
@@ -269,7 +276,7 @@ jobs:
           echo "::notice title=Platform gate::$reason"
 
   rust-platforms:
-    # BOTH shipping platforms, each on its own machine — when `gate` says so.
+    # The gate selects the shipping hosts for this run.
     #
     # macOS compiles the real Core Audio tap; Windows compiles the WASAPI one
     # in `tap/windows.rs` — along with `proc::tool`'s CREATE_NO_WINDOW path and
@@ -292,7 +299,7 @@ jobs:
       # a change breaks IS the information wanted here.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.gate.outputs.hosts) }}
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Windows has taken ~10 minutes with a warm cache; a cold one is longer.

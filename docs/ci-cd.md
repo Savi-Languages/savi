@@ -73,7 +73,11 @@ gate job itself), and it says yes when any of these hold:
   `cfg(windows)` in a file nobody listed still counts;
 - the run was started by hand (*Run workflow*).
 
-It diffs the merge against the previous tip of `main`, so a merge whose diff
+Manual runs on a feature branch can select `windows_only` to keep Windows
+and Ubuntu running while macOS is unavailable. The default runs both
+shipping hosts. Pushes, tags and runs on `main` ignore this option.
+
+The gate compares a merge to the previous tip of `main`, so a merge that
 never touched platform code does not pay for both hosts.
 
 **The trade, stated plainly.** On an ordinary merge the daemon is compiled but
