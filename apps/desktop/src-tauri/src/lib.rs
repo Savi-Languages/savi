@@ -353,7 +353,7 @@ fn sync_configure_cloud_base(
     daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
     cloud_base: String,
 ) -> bool {
-    let Ok(url) = reqwest::Url::parse(&cloud_base) else {
+    let Ok(url) = tauri_plugin_http::reqwest::Url::parse(&cloud_base) else {
         return false;
     };
     url.host().is_some()
