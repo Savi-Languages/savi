@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { ReadingWord } from "../lib/reading";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
 
@@ -6,12 +7,14 @@ export default function ReadingTextSelection({
   text,
   lang,
   tokens,
+  words,
   token,
   onSelect,
 }: {
   text: string;
   lang: string;
   tokens: ReadingToken[];
+  words?: ReadingWord[];
   token?: ReadingToken;
   onSelect: (token: ReadingToken) => void;
 }) {
@@ -23,7 +26,7 @@ export default function ReadingTextSelection({
   ]);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [page, setPage] = useState(Math.floor(initial / 80));
-  const selected = readingSelectedText(text, range[0], range[1], tokens);
+  const selected = readingSelectedText(text, range[0], range[1], tokens, words);
   function choose(index: number) {
     if (anchor === null) {
       setAnchor(index);

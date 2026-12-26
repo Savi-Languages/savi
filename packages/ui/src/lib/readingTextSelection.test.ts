@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { readingTokens } from "./readingStudy";
 import { readingSelectedText } from "./readingTextSelection";
 it(
   "selects the intended repeated occurrence and retains only complete " +
@@ -43,5 +44,35 @@ it(
       expect(readingSelectedText("雨", range[0], range[1], [])).toBeNull();
     expect(readingSelectedText("　 ", 0, 2, [])).toBeNull();
     expect(readingSelectedText("雨".repeat(81), 0, 81, [])).toBeNull();
+  },
+);
+
+it.each([false, true])(
+  "uses the imported range across differently analyzed tokens (%s)",
+  (analyzed) => {
+    const text = "食べました、食べました。";
+    const words = [
+      { text: "食べました", startMs: 100, endMs: 900 },
+      { text: "食べました", startMs: 1400, endMs: 2100 },
+    ];
+    const evidence = analyzed
+      ? [
+          { text: "食べ", lemma: "食べる" },
+          { text: "ました", lemma: "ます" },
+          { text: "、" },
+          { text: "食べ", lemma: "食べる" },
+          { text: "ました", lemma: "ます" },
+          { text: "。" },
+        ]
+      : undefined;
+    const tokens = readingTokens(text, words, evidence);
+    expect(readingSelectedText(text, 6, 11, tokens, words)).toMatchObject({
+      textOffset: 6,
+      startMs: 1400,
+      endMs: 2100,
+    });
+    expect(
+      readingSelectedText(text, 6, 8, tokens, words)?.startMs,
+    ).toBeUndefined();
   },
 );

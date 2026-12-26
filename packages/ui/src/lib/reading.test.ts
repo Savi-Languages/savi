@@ -209,3 +209,16 @@ it("preserves cue alignment without exporting device identities", () => {
     expect(() => parseReadingImport("bad.json", invalid, "ja")).toThrow();
   }
 });
+
+it("finds the latest-starting cue that still contains the position", () => {
+  const spans = [
+    { startMs: 0, endMs: 10000 },
+    { startMs: 2000, endMs: 4000 },
+    { startMs: 12000, endMs: 13000 },
+  ];
+  expect(
+    [1999, 2000, 3999, 4000, 9999, 10000, 12000].map((ms) =>
+      activeReadingIndex(spans, ms),
+    ),
+  ).toEqual([0, 1, 1, 0, 0, -1, 2]);
+});

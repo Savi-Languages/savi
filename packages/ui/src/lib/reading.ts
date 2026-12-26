@@ -350,30 +350,46 @@ export function parseReadingImport(
         : {}),
   });
 }
-// Immutable document arrays are indexed once; lookups stay logarithmic for long
-// books.
+// Cache subtree end times so a shorter overlapping cue cannot hide an
+// earlier cue, and a lookup can skip expired subtrees.
 const timeIndexes = new WeakMap<
   readonly { startMs?: number; endMs?: number }[],
-  number[]
+  { indices: number[]; maxEnds: Float64Array; leaves: number }
 >();
 export function activeReadingIndex(
   spans: readonly { startMs?: number; endMs?: number }[],
   time: number,
 ): number {
-  let indices = timeIndexes.get(spans);
-  if (!indices) {
-    indices = spans.flatMap((s, i) => (s.startMs === undefined ? [] : [i]));
-    timeIndexes.set(spans, indices);
+  if (!Number.isFinite(time)) return -1;
+  let index = timeIndexes.get(spans);
+  if (!index) {
+    const indices = spans.flatMap((s, i) =>
+      s.startMs === undefined ? [] : [i],
+    );
+    const leaves = 2 ** Math.ceil(Math.log2(Math.max(1, indices.length)));
+    const maxEnds = new Float64Array(leaves * 2).fill(-Infinity);
+    indices.forEach((i, leaf) => {
+      maxEnds[leaves + leaf] = spans[i].endMs!;
+    });
+    for (let i = leaves - 1; i > 0; i--)
+      maxEnds[i] = Math.max(maxEnds[i * 2], maxEnds[i * 2 + 1]);
+    index = { indices, maxEnds, leaves };
+    timeIndexes.set(spans, index);
   }
-  let lo = 0,
-    hi = indices.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (spans[indices[mid]].startMs! <= time) lo = mid + 1;
-    else hi = mid;
+  const { indices, maxEnds, leaves } = index;
+  function find(node: number, first: number, size: number): number {
+    if (
+      first >= indices.length ||
+      maxEnds[node] <= time ||
+      spans[indices[first]].startMs! > time
+    )
+      return -1;
+    if (size === 1) return indices[first];
+    const half = size / 2;
+    const later = find(node * 2 + 1, first + half, half);
+    return later === -1 ? find(node * 2, first, half) : later;
   }
-  const i = indices[lo - 1];
-  return i !== undefined && time < spans[i].endMs! ? i : -1;
+  return find(1, 0, leaves);
 }
 export function readingSummary(r: ReadingRecord): ReadingSummary {
   const { sentences, chapters: _chapters, ...meta } = r.document;

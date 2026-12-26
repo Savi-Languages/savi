@@ -34,7 +34,11 @@ import {
   type ReadingSentence,
 } from "../lib/reading";
 import { ReadingCheckpoints } from "../lib/readingCheckpoints";
-import { ReadingPlayer, type ReadingPlayback } from "../lib/readingPlayer";
+import {
+  nextReadingAudioIndex,
+  ReadingPlayer,
+  type ReadingPlayback,
+} from "../lib/readingPlayer";
 import { useReadingPreferences } from "../lib/readingPreferences";
 import {
   readingEvidence,
@@ -66,6 +70,7 @@ const blankPlayback: ReadingPlayback = {
   durationMs: 0,
   playing: false,
   active: -1,
+  displayActive: -1,
   rate: 1,
   intensive: false,
   waiting: false,
@@ -243,11 +248,6 @@ export function ReaderSession({
     immediate = false,
     mode: "checkpoint" | "sync" = "sync",
   ) {
-    if (mode === "sync") queueSync.current = true;
-    progressRevision.current++;
-    progress.current = { ...progress.current, ...patch };
-    setRecord((r) => ({ ...r, progress: progress.current }));
-    setPending(true);
     if (patch.bookmarks) {
       try {
         checkReadingBookmarkCount(
@@ -259,6 +259,11 @@ export function ReaderSession({
         return;
       }
     }
+    if (mode === "sync") queueSync.current = true;
+    progressRevision.current++;
+    progress.current = { ...progress.current, ...patch };
+    setRecord((r) => ({ ...r, progress: progress.current }));
+    setPending(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(
       () =>
@@ -483,8 +488,9 @@ export function ReaderSession({
     }
   }, [range]);
   useEffect(() => {
-    if (prefs.mode !== "listen" || !follow || playback.active < 0) return;
-    const index = playback.active;
+    if (prefs.mode !== "listen" || !follow || playback.displayActive < 0)
+      return;
+    const index = playback.displayActive;
     setPage(Math.floor(index / PAGE_SIZE));
     if (index < range.start || index >= range.end) {
       jumpTo.current = index;
@@ -496,7 +502,7 @@ export function ReaderSession({
       scroll.current
         ?.querySelector(`[data-sentence="${index}"]`)
         ?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [playback.active, prefs.mode, follow]);
+  }, [playback.displayActive, prefs.mode, follow]);
   useEffect(() => {
     if (!scroll.current || !loadMore.current) return;
     const observer = new IntersectionObserver(
@@ -606,8 +612,11 @@ export function ReaderSession({
   }, []);
   const seekWord = useCallback((timeMs: number) => {
     void run(async () => {
-      seekAudio(timeMs);
-      await controller.current?.play();
+      const player = controller.current;
+      if (!player) return;
+      player.seekToAudio(timeMs);
+      changeProgress({ audioMs: player.snapshot().timeMs });
+      await player.play();
     });
   }, []);
   const evidenceByIndex = useMemo(
@@ -621,9 +630,11 @@ export function ReaderSession({
   const continueLabel = useMemo(() => {
     if (!playback.waiting) return "Continue to next sentence";
     if (
-      doc.sentences.some(
-        (s, i) => i > playback.active && s.startMs !== undefined,
-      )
+      nextReadingAudioIndex(
+        doc.sentences,
+        playback.active,
+        playback.durationMs || Infinity,
+      ) >= 0
     )
       return "Continue to next sentence";
     return playback.timeMs >= playback.durationMs
@@ -803,10 +814,9 @@ export function ReaderSession({
                 lang={doc.lang}
                 chapter={chaptersByIndex.get(index)}
                 evidence={evidenceByIndex.get(index)}
-                active={playback.active === index}
+                active={playback.displayActive === index}
                 timeMs={
-                  playback.active === index &&
-                  (playback.playing || playback.waiting)
+                  playback.active === index && playback.playing
                     ? playback.timeMs
                     : -1
                 }
@@ -856,7 +866,7 @@ export function ReaderSession({
           className="reading-follow"
           onClick={() => {
             setFollow(true);
-            if (playback.active >= 0) jump(playback.active);
+            if (playback.displayActive >= 0) jump(playback.displayActive);
           }}
         >
           Follow audio ↓
@@ -1569,6 +1579,7 @@ function ReadingDictionary({
           text={sentence.text}
           lang={doc.lang}
           tokens={tokens}
+          words={sentence.words}
           token={token}
           onSelect={onSelect}
         />
