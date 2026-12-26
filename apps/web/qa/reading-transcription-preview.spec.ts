@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 import path from "node:path";
 test(
   "generated transcript stays local " + "until reviewed and explicitly saved",
@@ -20,7 +21,7 @@ test(
         }),
       });
     }, moduleUrl);
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .locator("input[type=file]")
       .nth(1)
@@ -42,7 +43,7 @@ test(
     expect(await remote()).toBe(false);
     await page.getByLabel("Passage 1 · 0.0s").fill("晴れです。");
     await page.getByRole("button", { name: "Close Add a book" }).click();
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await expect(page.getByLabel("Passage 1 · 0.0s")).toHaveValue("晴れです。");
     await page
       .getByRole("button", { name: "Save reviewed transcript" })

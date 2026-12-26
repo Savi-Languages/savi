@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -150,7 +151,7 @@ test(
     "text",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .locator("input[type=file]")
       .first()

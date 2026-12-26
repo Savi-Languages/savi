@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -32,7 +33,7 @@ function textPdf() {
 }
 test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openReadingImport(page);
   await page.locator("input[type=file]").first().setInputFiles({
     name: "Morning.pdf",
     mimeType: "application/pdf",
@@ -67,7 +68,7 @@ test(
       console.log("ASR page error:", error.message),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .locator("input[type=file]")
       .nth(1)

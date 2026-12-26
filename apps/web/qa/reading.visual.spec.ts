@@ -1,4 +1,5 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -240,7 +241,7 @@ test("import validation and subtitle formats retain readable text", async ({
   page,
 }, info) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openReadingImport(page);
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({

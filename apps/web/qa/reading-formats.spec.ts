@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -32,7 +33,7 @@ for (const sample of cases)
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({
