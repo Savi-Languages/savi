@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -2396,6 +2396,18 @@ async fn outbox_queues_verified_extension_events_during_startup_recovery() {
     env.state.outbox.clear();
     let jwt = auth_jwt::test_keys::token("alice");
     let session = "/v2/events/session";
+    let daemon_base = &env.state.config.cloud_url;
+    let sync_base = "http://127.0.0.1:8083";
+    assert_ne!(daemon_base, sync_base);
+    let early =
+        post_json_split(session, &jwt, session_body("too-early", 90_000));
+    assert_eq!(send(&env, early).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(env.state.outbox.configure_cloud_base(sync_base));
+    assert!(!env
+        .state
+        .outbox
+        .configure_cloud_base("http://localhost:8083"));
+    assert!(!env.state.outbox.matches_cloud_base(daemon_base));
     for req in [
         post_json_split(session, &jwt, session_body("verified", 90_000)),
         post_json(session, session_body("unverified", 90_000)),
@@ -2410,10 +2422,10 @@ async fn outbox_queues_verified_extension_events_during_startup_recovery() {
         assert_eq!(send(&env, req).await.0, StatusCode::OK);
     }
     assert_eq!(send(&env, get("/v2/outbox")).await.0, StatusCode::FORBIDDEN);
-    let other = env.state.outbox.bind("https://other.invalid", "alice");
+    let other = env.state.outbox.bind(daemon_base, "alice");
     let (_, batch) = send(&env, scoped(get("/v2/outbox"), &other)).await;
     assert_eq!(batch["sessions"], serde_json::json!([]));
-    let alice = env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    let alice = env.state.outbox.bind(sync_base, "alice");
     let (_, batch) = send(&env, scoped(get("/v2/outbox"), &alice)).await;
     assert_eq!(batch["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(batch["sessions"][0]["id"], "verified");
@@ -4798,6 +4810,107 @@ async fn sync_manifest_allows_only_the_verified_capture_owner() {
         send(&env, alice_manifest()).await.1["driveSyncEligible"],
         false
     );
+}
+
+#[tokio::test]
+async fn sync_manifest_refuses_automatic_delete_after_recapture() {
+    let env = test_env();
+    let lib = &env.state.config.library_dir;
+    let src = lib.join("recapture.m4a");
+    std::fs::write(&src, b"original").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "recapture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    let audio_path = env.state.audio_path(&id);
+    std::fs::write(&audio_path, b"original").unwrap();
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let owner = env.state.outbox.producer("alice");
+    store
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    let episode_url = format!("/v2/episodes/{}", id.replace('/', "%2F"));
+    let manifest =
+        || get_split(&format!("{episode_url}/sync-manifest"), &alice);
+    let old = send(&env, manifest()).await.1;
+    let version = old["syncVersion"].as_str().unwrap();
+    assert!(old["files"].as_array().unwrap()[0]["sha256"].is_string());
+    let delete = |query: &str| {
+        let mut req = get_split(&format!("{episode_url}{query}"), &alice);
+        *req.method_mut() = Method::DELETE;
+        req
+    };
+    assert_eq!(send(&env, delete("")).await.0, StatusCode::CONFLICT);
+    std::fs::write(&audio_path, b"changed!").unwrap();
+    assert_eq!(
+        send(&env, delete(&format!("?syncVersion={version}")))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    std::fs::write(&audio_path, b"original").unwrap();
+    // A new take with the same deliverable bytes is still another capture version.
+    store
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    assert_ne!(send(&env, manifest()).await.1["syncVersion"], version);
+    let stale = format!("?syncVersion={version}");
+    assert_eq!(send(&env, delete(&stale)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio_path).unwrap(), b"original");
+    let current = send(&env, manifest()).await.1;
+    let version = current["syncVersion"].as_str().unwrap();
+    store
+        .add_captured_take(&src, vec![(1000, 2000)], 2000, None)
+        .unwrap();
+    std::fs::write(&audio_path, b"new local").unwrap();
+    assert_eq!(
+        send(&env, delete(&format!("?syncVersion={version}")))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(std::fs::read(&audio_path).unwrap(), b"new local");
+    assert_eq!(send(&env, delete("?force=true")).await.0, StatusCode::OK);
+    assert!(!audio_path.exists());
+
+    let mut fresh = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "recapture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    assert_eq!(fresh.library_id(), id);
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(&audio_path, b"original").unwrap();
+    fresh
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    let fresh_manifest = send(&env, manifest()).await.1;
+    assert_ne!(fresh_manifest["syncVersion"], old["syncVersion"]);
+    let fresh_version = fresh_manifest["syncVersion"].as_str().unwrap();
+    assert_eq!(
+        send(&env, delete(&format!("?syncVersion={fresh_version}")))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(!audio_path.exists());
 }
 
 #[tokio::test]

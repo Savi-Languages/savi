@@ -21,6 +21,7 @@ savi-study = { path = "../savi-study" }
 # verifies uploads byte-for-byte against the daemon's own hash before the
 # delete-local ack.
 md-5 = "0.10"
+sha2 = "0.10"
 # Restore-from-Drive carries the episode audio as base64 in a JSON body.
 base64 = "0.22"
 mime = "0.3"

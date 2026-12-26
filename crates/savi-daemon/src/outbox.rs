@@ -2,7 +2,7 @@
 //! per-session drain capability. Never persist a bearer or reassign old rows.
 
 use axum::http::{HeaderMap, StatusCode};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::ApiError;
 
@@ -24,7 +24,7 @@ enum Mode {
 }
 
 #[derive(Default, Clone)]
-pub struct OutboxSession(Arc<RwLock<Mode>>);
+pub struct OutboxSession(Arc<RwLock<Mode>>, Arc<OnceLock<String>>);
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct EventOwner(pub Option<String>);
@@ -97,23 +97,45 @@ impl OutboxSession {
         serde_json::json!([base.trim_end_matches('/'), subject]).to_string()
     }
 
-    // Verified extension writes can queue before the desktop admits sync.
-    // The daemon already has the extension's cloud destination in its config.
+    pub fn configure_cloud_base(&self, base: &str) -> bool {
+        let base = base.trim_end_matches('/');
+        !base.is_empty() && self.1.get_or_init(|| base.to_owned()) == base
+    }
+
+    pub fn matches_cloud_base(&self, base: &str) -> bool {
+        self.1
+            .get()
+            .is_some_and(|configured| configured == base.trim_end_matches('/'))
+    }
+
+    // Verified extension writes can queue once the shell supplies its
+    // destination, even before account settings load.
     pub(crate) fn extension_producer(
         &self,
-        base: &str,
         subject: &str,
-    ) -> EventOwner {
+    ) -> Result<EventOwner, ApiError> {
         let mode = self.0.read().unwrap();
-        let owner = match &*mode {
-            Mode::Active(b) if b.subject == subject => Some(b.owner.clone()),
-            Mode::SignedOut => Some(Self::owner(base, subject)),
-            Mode::Provisioning(expected) if expected == subject => {
-                Some(Self::owner(base, subject))
-            }
-            _ => None,
+        let from_configured_base = || {
+            self.1
+                .get()
+                .map(|base| EventOwner(Some(Self::owner(base, subject))))
+                .ok_or_else(|| {
+                    ApiError::of(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Waiting for desktop sync destination",
+                    )
+                })
         };
-        EventOwner(owner)
+        match &*mode {
+            Mode::Active(b) if b.subject == subject => {
+                Ok(EventOwner(Some(b.owner.clone())))
+            }
+            Mode::SignedOut => from_configured_base(),
+            Mode::Provisioning(expected) if expected == subject => {
+                from_configured_base()
+            }
+            _ => Ok(EventOwner(None)),
+        }
     }
 
     pub(crate) fn embedded(&self) -> bool {

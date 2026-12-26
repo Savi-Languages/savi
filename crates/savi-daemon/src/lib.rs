@@ -1322,9 +1322,18 @@ async fn auth(
     } else if let Some(header_jwt) = account_header {
         match state.trust.verified_subject(&header_jwt) {
             Ok(sub) => {
-                owner = state
-                    .outbox
-                    .extension_producer(&state.config.cloud_url, &sub);
+                match state.outbox.extension_producer(&sub) {
+                    Ok(scoped) => owner = scoped,
+                    Err(error)
+                        if matches!(
+                            req.uri().path(),
+                            "/v2/events/watched" | "/v2/events/session"
+                        ) =>
+                    {
+                        return error.into_response();
+                    }
+                    Err(_) => {}
+                }
                 state.trust.log_recovered();
                 (header_jwt, AccountStatus::Verified)
             }
@@ -1764,6 +1773,7 @@ struct SyncFileEntry {
     /// client can verify the whole disk→webview→Drive chain byte-for-byte
     /// before asking the daemon to delete.
     md5: String,
+    sha256: String,
 }
 
 #[derive(Serialize)]
@@ -1775,6 +1785,7 @@ struct SyncManifest {
     /// the client substitutes `ingest:<episodeId>`.
     capture_id: Option<String>,
     drive_sync_eligible: bool,
+    sync_version: Option<String>,
     lang: Option<String>,
     title: Option<String>,
     /// A capture session is open right now — don't sync.
@@ -1794,11 +1805,38 @@ async fn get_sync_manifest(
     Extension(EventOwner(owner)): Extension<EventOwner>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let sidecar = state.load_sidecar(&id)?; // includes the valid_id guard
-    let store = episode_store::EpisodeStore::find_by_library_id(
-        &state.config.library_dir,
-        &id,
-    )?;
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let manifest = tokio::task::spawn_blocking(move || {
+        let library = &state.config.library_dir;
+        let discovered =
+            episode_store::EpisodeStore::find_by_library_id(library, &id)?;
+        let lock_key =
+            discovered.as_ref().map_or(id.as_str(), |s| s.capture_id());
+        let lock = episode_store::store_lock(lock_key);
+        let _serialized = lock.lock();
+        let store =
+            episode_store::EpisodeStore::find_by_library_id(library, &id)?;
+        if store.as_ref().map(|s| s.capture_id())
+            != discovered.as_ref().map(|s| s.capture_id())
+        {
+            return Err(ApiError::conflict("Recording changed during sync"));
+        }
+        build_sync_manifest(&state, id, store.as_ref(), owner.as_deref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("manifest task: {e}")))??;
+    Ok(([("cache-control", "private, no-store")], Json(manifest)))
+}
+
+fn build_sync_manifest(
+    state: &AppState,
+    id: String,
+    store: Option<&episode_store::EpisodeStore>,
+    owner: Option<&str>,
+) -> Result<SyncManifest, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
     let (capture_id, subtitles_format, last_take_at_ms, subtitles_path) =
         match &store {
             Some(s) => (
@@ -1825,57 +1863,76 @@ async fn get_sync_manifest(
     if let Some(path) = subtitles_path {
         candidates.push(("subtitles", path));
     }
-    let files = tokio::task::spawn_blocking(
-        move || -> std::io::Result<Vec<SyncFileEntry>> {
-            let mut files = Vec::new();
-            for (kind, path) in candidates {
-                match md5_file(&path) {
-                    Ok((size, md5)) => {
-                        files.push(SyncFileEntry { kind, size, md5 })
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
+    let mut files = Vec::new();
+    for (kind, path) in candidates {
+        match sync_file_checksums(&path) {
+            Ok((size, md5, sha256)) => files.push(SyncFileEntry {
+                kind,
+                size,
+                md5,
+                sha256,
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(ApiError::internal(format!("manifest hash: {e}")))
             }
-            Ok(files)
-        },
-    )
-    .await
-    .map_err(|e| ApiError::internal(format!("manifest task: {e}")))?
-    .map_err(|e| ApiError::internal(format!("manifest hash: {e}")))?;
-
+        }
+    }
+    use sha2::Digest;
+    let sync_version = owner
+        .zip(store)
+        .filter(|(owner, store)| !capturing && store.may_sync_to(owner))
+        .map(|(owner, store)| {
+            let snapshot = serde_json::json!([
+                owner,
+                id,
+                store.capture_id(),
+                store.sync_revision(),
+                files
+            ]);
+            format!("{:x}", sha2::Sha256::digest(snapshot.to_string()))
+        });
     let drive_sync_eligible = owner
-        .as_deref()
-        .zip(store.as_ref())
+        .zip(store)
         .is_some_and(|(owner, store)| store.may_sync_to(owner));
-    Ok((
-        [("cache-control", "private, no-store")],
-        Json(SyncManifest {
-            episode_id: id,
-            capture_id,
-            drive_sync_eligible,
-            lang: sidecar.lang.clone(),
-            title: sidecar.title.clone(),
-            capturing,
-            last_take_at_ms,
-            subtitles_format,
-            files,
-        }),
-    ))
+    Ok(SyncManifest {
+        episode_id: id,
+        capture_id,
+        drive_sync_eligible,
+        sync_version,
+        lang: sidecar.lang.clone(),
+        title: sidecar.title.clone(),
+        capturing,
+        last_take_at_ms,
+        subtitles_format,
+        files,
+    })
 }
 
-/// Streaming MD5 + size of one file (blocking; call under `spawn_blocking`).
-fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
-    use md5::Digest;
+fn sync_file_checksums(
+    path: &std::path::Path,
+) -> std::io::Result<(u64, String, String)> {
+    use sha2::Digest;
+    use std::io::Read;
     let mut file = std::fs::File::open(path)?;
-    let mut hasher = md5::Md5::new();
-    let size = std::io::copy(&mut file, &mut hasher)?;
-    let hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok((size, hex))
+    let mut md5 = md5::Md5::new();
+    let mut sha256 = sha2::Sha256::new();
+    let mut buffer = [0; 32 * 1024];
+    let mut size = 0;
+    loop {
+        let len = file.read(&mut buffer)?;
+        if len == 0 {
+            break;
+        }
+        size += len as u64;
+        md5.update(&buffer[..len]);
+        sha256.update(&buffer[..len]);
+    }
+    Ok((
+        size,
+        format!("{:x}", md5.finalize()),
+        format!("{:x}", sha256.finalize()),
+    ))
 }
 
 /// `DELETE /v2/episodes/{id}` — the audio-sync ack: the client verified every
@@ -1892,10 +1949,12 @@ fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
 struct DeleteEpisodeQuery {
     #[serde(default)]
     force: bool,
+    sync_version: Option<String>,
 }
 
 async fn delete_episode(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Path(id): Path<String>,
     Query(q): Query<DeleteEpisodeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -1916,6 +1975,31 @@ async fn delete_episode(
             let _serialized = lock.lock();
             let store =
                 episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+            if store.as_ref().map(|s| s.capture_id())
+                != discovered.as_ref().map(|s| s.capture_id())
+            {
+                return Err(ApiError::conflict(
+                    "Recording changed during sync",
+                ));
+            }
+            if !force && (q.sync_version.is_some() || state.outbox.embedded()) {
+                let expected = q.sync_version.as_deref().ok_or_else(|| {
+                    ApiError::conflict("Verified recording version required")
+                })?;
+                let current = build_sync_manifest(
+                    &state,
+                    id.clone(),
+                    store.as_ref(),
+                    owner.as_deref(),
+                )?;
+                if current.sync_version.as_deref() != Some(expected)
+                    || lock.pending_finishes() > 0
+                {
+                    return Err(ApiError::conflict(
+                        "Recording changed during sync",
+                    ));
+                }
+            }
             if let Some(s) = &store {
                 if capture::CaptureManager::global(&library)
                     .is_active(s.capture_id())
@@ -2051,6 +2135,7 @@ struct TakeImportBody {
     /// Wall-clock time of the remote copy (take ordering display); now if
     /// absent.
     created_at_ms: Option<i64>,
+    sync_version: Option<String>,
 }
 
 /// `POST /v2/episodes/{id}/takes/import` — merge a synced (cloud) deliverable
@@ -2067,6 +2152,7 @@ struct TakeImportBody {
 /// episode. Idempotent on `sourceMd5`; 409 while a capture session is open.
 async fn post_take_import(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Path(id): Path<String>,
     Json(body): Json<TakeImportBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -2103,8 +2189,7 @@ async fn post_take_import(
 
     let lock_key = store.capture_id().to_string();
     let imported = tokio::task::spawn_blocking(
-        move || -> Result<Option<(String,
-             Vec<(i64, i64)>)>, capture::CaptureError> {
+        move || -> Result<Option<(String, Vec<(i64, i64)>)>, ApiError> {
             // Appending the imported take and rebuilding is one read-modify-
             // write of the store, so it takes the store's lock like a finish
             // does — the 409 above only rules out a capture session that is
@@ -2112,43 +2197,57 @@ async fn post_take_import(
             // condense. See `episode_store::store_lock`.
             let lock = episode_store::store_lock(&lock_key);
             let _serialized = lock.lock();
-            let Some(mut store) = episode_store::EpisodeStore::open(&library,
-                 &lock_key)? else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("take store '{lock_key}' disappeared while \
-                         importing"),
-                )
-                .into());
+            let Some(mut store) =
+                episode_store::EpisodeStore::open(&library, &lock_key)?
+            else {
+                return Err(ApiError::not_found(format!(
+                    "take store '{lock_key}' disappeared while importing"
+                )));
             };
+            if let Some(expected) = body.sync_version.as_deref() {
+                let current = build_sync_manifest(
+                    &state,
+                    id.clone(),
+                    Some(&store),
+                    owner.as_deref(),
+                )?;
+                if current.sync_version.as_deref() != Some(expected)
+                    || lock.pending_finishes() > 0
+                {
+                    return Err(ApiError::conflict(
+                        "Recording changed during sync",
+                    ));
+                }
+            }
             if store.has_import(&source_md5)? {
                 return Ok(None);
             }
-            let scratch = library.join(format!(".import-{}",
-                 uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&scratch)?;
-            let result = (|| {
+            let scratch =
+                library.join(format!(".import-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&scratch)
+                .map_err(capture::CaptureError::from)?;
+            let result = (|| -> Result<_, capture::CaptureError> {
                 let condensed = scratch.join("condensed.m4a");
                 std::fs::write(&condensed, &audio)?;
                 let take = scratch.join("take.m4a");
-                let covered = episode_store::reconstruct_media_true(&sidecar,
-                     &condensed,
-                     &take)?;
-                let take_id =
-                    store.add_imported_take(&take,
-                         covered.clone(),
-                         created_at_ms,
-                         &source_md5)?;
+                let covered = episode_store::reconstruct_media_true(
+                    &sidecar, &condensed, &take,
+                )?;
+                let take_id = store.add_imported_take(
+                    &take,
+                    covered.clone(),
+                    created_at_ms,
+                    &source_md5,
+                )?;
                 episode_store::rebuild_deliverable(&store, &library)?;
                 Ok(Some((take_id, covered)))
             })();
             let _ = std::fs::remove_dir_all(&scratch);
-            result
+            result.map_err(ApiError::from)
         },
     )
     .await
-    .map_err(|e| ApiError::internal(format!("import task: {e}")))?
-    .map_err(ApiError::from)?;
+    .map_err(|e| ApiError::internal(format!("import task: {e}")))??;
 
     let Some((take_id, covered)) = imported else {
         return Ok(Json(
@@ -3524,16 +3623,24 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start_scoped(
-        body.episode_id,
-        body.show,
-        body.show_id,
-        body.title,
-        body.lang,
-        body.audio,
-        body.browser.clone(),
-        owner,
-    )?;
+    let browser = body.browser.clone();
+    let capture_id = tokio::task::spawn_blocking(move || {
+        let capture_id = capture::safe(&body.episode_id);
+        let lock = episode_store::store_lock(&capture_id);
+        let _serialized = lock.lock();
+        manager.start_scoped(
+            body.episode_id,
+            body.show,
+            body.show_id,
+            body.title,
+            body.lang,
+            body.audio,
+            browser,
+            owner,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("capture start task: {e}")))??;
 
     // SV-18: arm the daemon's own audio recording when the extension asked
     // for it. The TCC system-audio prompt fires here, at session start.
