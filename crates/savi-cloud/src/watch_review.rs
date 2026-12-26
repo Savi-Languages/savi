@@ -202,6 +202,33 @@ fn untimed_target_id(
         })
 }
 
+// Legacy timed bookmarks retain their IDs. A new bookmark or a learning
+// item colliding with a legacy bookmark uses its own namespace.
+async fn timed_review_ids(
+    store: &dyn crate::store::Store,
+    user: &str,
+    lang: &str,
+    episode: &str,
+    at: i64,
+    focus: &str,
+    kind: &str,
+) -> ApiResult<(String, String)> {
+    let key = serde_json::to_vec(&(lang, episode, at, focus)).unwrap();
+    let legacy = format!("{:x}", Sha256::digest(key));
+    let legacy_is_bookmark =
+        store.watch_review_is_bookmark(user, &legacy).await?;
+    if (kind == "bookmark") == legacy_is_bookmark {
+        return Ok((legacy.clone(), legacy));
+    }
+    let namespace = match kind {
+        "bookmark" | "hover" => kind,
+        _ => "learn",
+    };
+    let key =
+        serde_json::to_vec(&(lang, episode, at, namespace, focus)).unwrap();
+    Ok((format!("{:x}", Sha256::digest(key)), legacy))
+}
+
 async fn save_inner(
     s: Arc<AppState>,
     user: String,
@@ -287,7 +314,7 @@ async fn save_inner(
     }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
-    let id = if b.text_timing == "untimed" {
+    let (id, legacy_id) = if b.text_timing == "untimed" {
         let existing = if b.kind == "hover" {
             Vec::new()
         } else {
@@ -295,27 +322,31 @@ async fn save_inner(
                 .watch_review_untimed_candidates(&user, &b.lang, &b.episode_id)
                 .await?
         };
-        untimed_target_id(
+        let id = untimed_target_id(
             &existing,
             &b.kind,
             &b.lang,
             &b.episode_id,
             &b.line_text,
             &b.focus,
-        )
+        );
+        (id.clone(), id)
     } else {
-        let key = serde_json::to_vec(&(
-            b.lang.as_str(),
-            b.episode_id.as_str(),
+        let focus = if b.kind == "hover" {
+            ""
+        } else {
+            b.focus.trim()
+        };
+        timed_review_ids(
+            s.store.as_ref(),
+            &user,
+            &b.lang,
+            &b.episode_id,
             b.line_start_ms,
-            if b.kind == "hover" {
-                ""
-            } else {
-                b.focus.trim()
-            },
-        ))
-        .unwrap();
-        format!("{:x}", Sha256::digest(key))
+            focus,
+            &b.kind,
+        )
+        .await?
     };
     let now = savi_core::event::now_ms();
     let mut assessment = None;
@@ -323,7 +354,7 @@ async fn save_inner(
     if b.kind == "hover" {
         let lock = s
             .target_locks
-            .builder_lock(&format!("watch-interest:{user}:{id}"));
+            .builder_lock(&format!("watch-interest:{user}:{legacy_id}"));
         _guard = lock.lock_owned().await;
         if let Some(existing) = s
             .store
@@ -331,6 +362,9 @@ async fn save_inner(
             .await?
             .into_iter()
             .find(|v| {
+                if v.kind == "bookmark" {
+                    return false;
+                }
                 if b.text_timing == "untimed" {
                     // The stored ID follows the submitted focus, even when
                     // the assessment chooses a different focus for the card.
@@ -347,7 +381,8 @@ async fn save_inner(
             }
             return Ok(Json(serde_json::to_value(existing).unwrap()));
         }
-        let audit_key = format!("decision:{id}");
+        // Only the item identity changes when a bookmark owns the old ID.
+        let audit_key = format!("decision:{legacy_id}");
         if let Some(raw) = s.store.watch_context_get(&user, &audit_key).await? {
             if let Ok(old) =
                 serde_json::from_str::<crate::watch_selection::Assessment>(&raw)
@@ -512,7 +547,7 @@ async fn save_inner(
         s.store
             .watch_context_put(
                 &user,
-                &format!("decision:{}", checked.id),
+                &format!("decision:{legacy_id}"),
                 &serde_json::to_string(&checked).unwrap(),
             )
             .await?;
@@ -989,7 +1024,10 @@ pub async fn add_targets(
     for target in body.targets {
         let focus = target.focus.trim();
         let same_focus = focus == parent.focus.trim();
-        if same_focus && parent.text_timing != "untimed" {
+        if same_focus
+            && parent.text_timing != "untimed"
+            && parent.kind != "bookmark"
+        {
             items.push(parent.clone());
             continue;
         }
@@ -1004,14 +1042,17 @@ pub async fn add_targets(
                 focus,
             )
         } else {
-            let key = serde_json::to_vec(&(
+            timed_review_ids(
+                s.store.as_ref(),
+                &user,
                 &parent.lang,
                 &parent.episode_id,
                 parent.line_start_ms,
                 focus,
-            ))
-            .unwrap();
-            format!("{:x}", Sha256::digest(key))
+                "learn",
+            )
+            .await?
+            .0
         };
         // Two old parents may each have their own copy of this target.
         // Use the same schedule as a direct save, without flagging it again.
@@ -1023,7 +1064,7 @@ pub async fn add_targets(
         }
         child.focus = focus.into();
         // Known and undo prefer the point's lemma over the selected focus.
-        if !same_focus {
+        if !same_focus || parent.kind == "bookmark" {
             child.learning_point = None;
         }
         child.meaning = String::new();

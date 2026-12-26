@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { targetAction } from "./targets";
 import {
   MemoryQueueStore,
   OfflineQueue,
@@ -807,3 +808,46 @@ it(
     });
   },
 );
+
+it("matches regional tags for current and legacy dismissals", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  const known = targetAction(
+    { mediaType: "tv", tmdbId: 1, season: 1, episode: 2, title: "Test" },
+    "ja-JP",
+    "著しい",
+    "target_dismissed_known",
+  );
+  expect(known.lang).toBe("ja");
+  await queue.enqueue("targetFeedback", {
+    account: "alice",
+    actions: [
+      known,
+      {
+        kind: "target_dismissed_not_this",
+        lang: " JA_jp ",
+        lemma: "秩序",
+        source: known.source,
+      },
+      { ...known, lang: "en-US", lemma: "order" },
+      { ...known, lang: null, lemma: "invalid" },
+      { ...known, lang: " ", lemma: "empty" },
+    ],
+  });
+  for (const tag of ["ja-JP", "JA_jp", "ja"]) {
+    expect(await queue.pendingTargetDismissals("alice", tag, 1)).toEqual(
+      new Set(["著しい", "秩序"]),
+    );
+  }
+  expect(await queue.pendingTargetDismissals("alice", "ja", 2)).toEqual(
+    new Set(["著しい"]),
+  );
+  expect(await queue.pendingTargetDismissals("alice", "en", 1)).toEqual(
+    new Set(["order"]),
+  );
+  expect(await queue.pendingTargetDismissals("alice", "", 1)).toEqual(
+    new Set(),
+  );
+  expect(await queue.pendingTargetDismissals("bob", "ja-JP", 1)).toEqual(
+    new Set(),
+  );
+});

@@ -17,6 +17,12 @@ The strong selector uses Claude Opus 5 when `SAVI_ANTHROPIC_API_KEY` is configur
 
 With the account preference `saviRecordedHistoryComplete=true`, the selector receives `knowledgeBaseline: "recorded_history_complete"`. Words with no matching study or prior-day encounter evidence are labelled `new_to_baseline` for recommendations. The tutor must not defer merely by speculating about undocumented knowledge. Exact studied expressions, known words, scene ambiguity and source-grounding checks still apply. Default/missing preference keeps the `open_world` policy. Baseline policy/version is included in the assessment cache identity; already saved cards and word knowledge are unchanged.
 
+Timed bookmarks and hover candidates have distinct identities in either save
+order. Existing bookmarks, hover decisions, retry deadlines and review
+schedules keep their original identities. When a legacy bookmark owns a
+focused learning ID, direct saves, refreshes and selected targets share a
+separate learning ID.
+
 ## Spotify and untimed text
 
 Spotify songs and podcasts use `spotify:track:<22-character-id>` and `spotify:episode:<22-character-id>`. Optional `textTiming` defaults to `timed` for existing callers. Timed lines retain the existing positive span of at most two minutes. `untimed` requires `lineStartMs=0` and `lineEndMs=0`; these values mean absent timing, never a playable span. Untimed interests deduplicate by account, language, item, trimmed text and focus; they do not create heard events. Their review cards offer the canonical Spotify source link and text review, without exact audio replay. Existing timed identities and schedules are unchanged. Payload storage is additive; no new database is needed.
