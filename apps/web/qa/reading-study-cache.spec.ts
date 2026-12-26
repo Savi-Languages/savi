@@ -140,6 +140,9 @@ test(
     ).toBeVisible();
     await page.getByText("Export to Anki", { exact: true }).click();
     await page.getByLabel("Card front", { exact: true }).selectOption("word");
+    await expect(
+      page.getByLabel("Original word audio on the back", { exact: true }),
+    ).toBeChecked();
     await page
       .getByRole("button", { name: "Create Anki deck file", exact: true })
       .click();

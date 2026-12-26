@@ -9,6 +9,7 @@ import {
   configure,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 import WordStudyDialog from "./WordStudyDialog";
 import {
   ReadingRepository,
@@ -89,7 +90,11 @@ const study = episodeWordStudy(
   0,
   0,
 );
-function mount(sentenceTranslation = false, cachedTranslation?: string) {
+function mount(
+  sentenceTranslation = false,
+  cachedTranslation?: string,
+  overrides?: Partial<ComponentProps<typeof WordStudyDialog>>,
+) {
   const cache = new Map<string, unknown>();
   const repository = new ReadingRepository(readingAccountScope(), {
     get: async <T,>(key: string) => cache.get(key) as T | undefined,
@@ -138,7 +143,7 @@ function mount(sentenceTranslation = false, cachedTranslation?: string) {
       token?: typeof study.token,
     ) => episodeWordReviewItem(episode, doc, index, token),
   };
-  const view = render(<WordStudyDialog {...props} />);
+  const view = render(<WordStudyDialog {...props} {...overrides} />);
   return { ...props, view };
 }
 beforeEach(() => {
@@ -337,6 +342,116 @@ it(
     );
     expect(props.loadAudio).toHaveBeenCalledOnce();
     expect(mocks.clip).toHaveBeenCalledWith(expect.any(Blob), 2000, 5000);
+  },
+);
+it("exports the timed word when the player arrives after opening", async () => {
+  const selection = {
+    index: study.index,
+    token: { ...study.token, startMs: 2000, endMs: 3000 },
+  };
+  const { view, ...props } = mount(false, undefined, {
+    player: null,
+    selection,
+  });
+  const preferences = { ...props.preferences, cardType: "word" as const };
+  const renderDialog = (player: typeof props.player | null) =>
+    view.rerender(
+      <WordStudyDialog
+        {...props}
+        player={player}
+        selection={selection}
+        preferences={preferences}
+      />,
+    );
+  renderDialog(null);
+  await screen.findByText("rain");
+  const audio = screen.getByLabelText<HTMLInputElement>(
+    "Original word audio on the back",
+  );
+  expect(audio.disabled).toBe(true);
+  expect(audio.checked).toBe(false);
+
+  renderDialog(props.player);
+  expect(audio.disabled).toBe(false);
+  expect(audio.checked).toBe(true);
+  fireEvent.click(screen.getByText("Create Anki deck file"));
+  await waitFor(() =>
+    expect(mocks.export).toHaveBeenCalledWith(
+      expect.objectContaining({ audioBase64: "audio-base64" }),
+    ),
+  );
+  expect(mocks.clip).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Blob),
+    2000,
+    3000,
+  );
+});
+const audioSources = ["player", "timing"] as const;
+
+function withoutAudioSource(source: (typeof audioSources)[number]) {
+  if (source === "player") return { player: null };
+  return {
+    doc: {
+      ...study.doc,
+      sentences: [
+        { ...study.doc.sentences[0], startMs: undefined, endMs: undefined },
+      ],
+    },
+  };
+}
+
+it.each(audioSources)(
+  "exports text only if %s becomes unavailable before export",
+  async (source) => {
+    const { view, ...props } = mount();
+    await screen.findByText("rain");
+    const audio = screen.getByLabelText<HTMLInputElement>(
+      "Original sentence audio on the back",
+    );
+    expect(audio.checked).toBe(true);
+
+    view.rerender(
+      <WordStudyDialog {...props} {...withoutAudioSource(source)} />,
+    );
+    expect(audio.disabled).toBe(true);
+    expect(audio.checked).toBe(false);
+    fireEvent.click(screen.getByText("Create Anki deck file"));
+    await waitFor(() =>
+      expect(mocks.export).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ audioBase64: undefined }),
+      ),
+    );
+    expect(props.loadAudio).not.toHaveBeenCalled();
+    expect(mocks.clip).not.toHaveBeenCalled();
+  },
+);
+it.each(audioSources)(
+  "keeps audio disabled by choice when %s returns",
+  async (source) => {
+    const { view, ...props } = mount();
+    await screen.findByText("rain");
+    const audio = screen.getByLabelText<HTMLInputElement>(
+      "Original sentence audio on the back",
+    );
+    fireEvent.click(audio);
+    expect(audio.checked).toBe(false);
+
+    view.rerender(
+      <WordStudyDialog {...props} {...withoutAudioSource(source)} />,
+    );
+    expect(audio.disabled).toBe(true);
+
+    view.rerender(<WordStudyDialog {...props} />);
+    expect(audio.disabled).toBe(false);
+    expect(audio.checked).toBe(false);
+    fireEvent.click(screen.getByText("Create Anki deck file"));
+    await waitFor(() =>
+      expect(mocks.export).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ audioBase64: undefined }),
+      ),
+    );
+    expect(props.loadAudio).not.toHaveBeenCalled();
+    expect(mocks.clip).not.toHaveBeenCalled();
   },
 );
 it("blocks stale-account study actions", async () => {
