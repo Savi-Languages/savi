@@ -91,9 +91,7 @@ it.each([false, true])(
     });
     makeRepository.mockReturnValue(repo);
     render(<ReadingPage />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Archived", exact: true }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Restore to library" }),
     );

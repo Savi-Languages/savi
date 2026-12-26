@@ -61,6 +61,12 @@ export const emptyReadingProgress = (): ReadingProgress => ({
   bookmarks: [],
   audioFileId: null,
 });
+export function checkReadingBookmarkCount(previous: number, next: number) {
+  if (next > 5000 && next > previous)
+    throw Error(
+      "A book can have up to 5,000 bookmarks. Remove one to add another.",
+    );
+}
 export const MAX_READING_CHARACTERS = 2_000_000;
 const MAX_TIME = 604800000;
 const utf8Length = (value: string) => new TextEncoder().encode(value).length;

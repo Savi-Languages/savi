@@ -1,6 +1,7 @@
 import { api } from "./instances";
 import { ApiError } from "./api";
 import {
+  checkReadingBookmarkCount,
   emptyReadingProgress,
   readingSummary,
   validateReadingDocument,
@@ -215,7 +216,6 @@ export class ReadingRepository {
       const map = new Map(remote.books.map((b) => [b.id, b]));
       for (const c of cached)
         if (c.pending) map.set(c.record.document.id, readingSummary(c.record));
-      await this.cache.put(this.prefix + "index", remote.books);
       return {
         books: [...map.values()],
         offline: false,
@@ -223,13 +223,8 @@ export class ReadingRepository {
       };
     } catch (e) {
       if (!unavailable(e)) throw e;
-      const index =
-        (await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ?? [];
-      const map = new Map(index.map((b) => [b.id, b]));
-      for (const c of cached)
-        map.set(c.record.document.id, readingSummary(c.record));
       return {
-        books: [...map.values()],
+        books: cached.map(({ record }) => readingSummary(record)),
         offline: true,
         pending: cached.filter((c) => c.pending).length,
       };
@@ -316,6 +311,10 @@ export class ReadingRepository {
           "Progress changed in another tab. Reopen this book.",
         );
       }
+      checkReadingBookmarkCount(
+        old.record.progress.bookmarks.length,
+        progress.bookmarks.length,
+      );
       if (
         baseline &&
         !old.pending &&
