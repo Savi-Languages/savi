@@ -1854,3 +1854,53 @@ it.each([
     prime.mockRestore();
   }
 });
+
+it.each([
+  { action: "Play", pauseAgain: false },
+  { action: "Pause", pauseAgain: true },
+])(
+  "the on-screen $action intent survives Retry finishing",
+  async ({ pauseAgain }) => {
+    const source = await import("../lib/audioSource");
+    let releaseToken!: () => void;
+    const token = new Promise<void>((resolve) => {
+      releaseToken = resolve;
+    });
+    const prime = vi
+      .spyOn(source, "primeServiceWorkerToken")
+      .mockReturnValueOnce(token);
+    try {
+      const { media } = await mount();
+      act(() => media.metadata());
+      const audio = h.state.audio!;
+      vi.mocked(audio.play).mockRejectedValueOnce(
+        new DOMException("Gesture required", "NotAllowedError"),
+      );
+      play();
+      await flush();
+      expect(media.m.error).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(prime).toHaveBeenCalledOnce();
+      expect(audio.load).not.toHaveBeenCalled();
+
+      play();
+      expect(media.m.paused).toBe(false);
+      if (pauseAgain) {
+        vi.mocked(audio.pause).mockImplementationOnce(() => {
+          media.m.paused = true;
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+        expect(media.m.paused).toBe(true);
+        fireEvent.pause(audio);
+      }
+
+      releaseToken();
+      await flush();
+      expect(audio.load).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledTimes(pauseAgain ? 2 : 3);
+      expect(media.m.paused).toBe(pauseAgain);
+    } finally {
+      prime.mockRestore();
+    }
+  },
+);

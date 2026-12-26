@@ -1274,7 +1274,10 @@ export default function PlayerView({
           }),
         );
       });
-    } else audio.pause();
+    } else {
+      wantPlayRef.current = false;
+      audio.pause();
+    }
   }, [recoverAudio, updateFallback]);
 
   const cycleSpeed = () =>
