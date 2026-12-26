@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.86.2 — Playback retries
+
+- Cloud playback uploads with a stable event ID can retry after a lost connection without counting the same words twice. A new play with a new ID still counts. Older clients can keep sending lines without IDs.
+
 ## 0.76.13 — Review clips on web Drive survive the index upgrade
 
 - On the web, review clips from a Drive episode no longer fall back to synthetic speech after the desktop's background index upgrade replaces that episode's audio during an open session. The service worker remembered each Drive file's size for its whole lifetime, so it kept describing the upgraded file with the old size and the client never noticed the file had changed. It now confirms the size on every request, in parallel with the audio fetch, so an unchanged file costs no extra round trip; a changed size re-asks for the right bytes.
