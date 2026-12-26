@@ -7,6 +7,12 @@ import { isMain } from "./is-main.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const assignment = /^(?:let|const|var) (?:mut )?\w+[^;]*=\s*.+;$/;
 const call = /^(?:await )?[\w$]+(?:(?:\.|::)[\w$]+)*\(.*\);$/;
+const returned = /^return(?:\s+[\w$.]+(?:\(.*\))?)?;$/;
+const fixLog =
+  /^(?:(?:hot)?fix(?:ed)?|bugfix)(?:\s+(?:in )?(?:PR )?#\d+)?[.:]$/i;
+const fixHeading =
+  /^(?:fix|bugfix|hotfix|fix notes|fix log|fixed in PR #\d+):/i;
+const disabled = /^\s*(?:\/\/(?![!/])\s*(.+)|\/\*(?!\*)\s*(.+?)\s*\*\/)\s*$/;
 const setter = /^set([A-Z]\w*)\((true|false)\);?$/;
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -14,9 +20,14 @@ export function check(text) {
   const issues = [];
   const lines = text.split(/\r?\n/);
   lines.forEach((line, i) => {
-    const body = line.match(/^\s*\/\/\s+(.+)/)?.[1].trim();
+    const match = line.match(disabled);
+    const body = (match?.[1] ?? match?.[2])?.trim();
     if (!body) return;
-    if (assignment.test(body) || call.test(body)) {
+    if (fixLog.test(body) || fixHeading.test(body)) {
+      issues.push([i + 1, "Keep routine fix history in the PR."]);
+      return;
+    }
+    if (assignment.test(body) || call.test(body) || returned.test(body)) {
       issues.push([i + 1, "Remove disabled code or label a worked example."]);
       return;
     }

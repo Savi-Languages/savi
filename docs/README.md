@@ -267,9 +267,27 @@ cloud's is unauthenticated text.
 
 ## The docs
 
-- [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
-- [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
-- [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
+| Owning code | Purpose | References |
+| --- | --- | --- |
+| [Cloud](../crates/savi-cloud/) | HTTP contract | [Endpoints](cloud-api/README.md) |
+| [Daemon](../crates/savi-daemon/) | Local HTTP contract | [Endpoints](daemon-api/README.md) |
+| [Storage](../crates/savi-cloud/migrations/) | SQLite and Postgres schema | [Tables](database/README.md) |
+| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](auth-architecture-decision.md), [Observability](observability.md) |
+| [Learning UI](../packages/ui/) | Learning and capture decisions | [Capture](immersion-loop-design.md), [Scope](immersion-learning-scope.md), [Targets](target-words-design.md), [Discovery](episode-discovery-design.md) |
+| [Core](../crates/savi-core/) | Vocabulary and scheduling | [Review](review-algorithm.md), [Licenses](third-party-data.md), [Depth weights](superpowers/specs/2026-07-31-depth-weight-training-design.md), [Hover grading](superpowers/specs/2026-08-18-hover-gloss-as-partial-again-design.md) |
+| [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](chat-scenes.md), [Shows](show-simulation.md), [Media design](superpowers/specs/2026-08-29-media-simulation-design.md) |
+| [CI](../.github/workflows/) | Build and release checks | [CI](ci-cd.md), [Windows](windows.md), [Runbook](manual-verification.md), [Phone QA](mobile-review-qa.md) |
+
+The owning module maintains these references. Keep each endpoint or table
+in its section index. READMEs, licenses, skills and repository instructions
+belong beside the code or workflow they describe.
+
+Keep temporary plans, fix logs and one-off QA reports in issues or PRs.
+At completion, retain decisions and reusable checks in the existing reference.
+Reviewers verify the scope and relevance of each change. Run `pnpm lint:hygiene`
+before sharing changes. It checks repository paths, documented ownership,
+relative inline links, generated output, asset budgets and comment patterns.
+Files over 1 MiB require an explicit reviewed budget in the checker.
 
 API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc

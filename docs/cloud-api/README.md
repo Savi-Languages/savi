@@ -8,6 +8,10 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
+| `GET` | `/v2/watch-review` | Read sentence reviews and decisions. | [get-watch-review.md](./get-watch-review.md) |
+| `POST` | `/v2/watch-review/scene` | Search scenes or request speaking feedback. | [post-watch-review-scene.md](./post-watch-review-scene.md) |
+| `POST` | `/v2/watch-review` | Save a sentence for review. | [post-watch-review.md](./post-watch-review.md) |
+| `PUT` | `/v2/watch-review/{id}` | Update a sentence review. | [put-watch-review-id.md](./put-watch-review-id.md) |
 | `POST` | `/v2/targets/check` | Fresh account-scoped mining eligibility. | [post-targets-check.md](./post-targets-check.md) |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
