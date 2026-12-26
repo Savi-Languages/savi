@@ -37,9 +37,7 @@ test(
     // Online success clears transient loading and offline indicators.
     await expect(page.getByRole("status")).toHaveCount(0);
     await book.click();
-    await expect(
-      page.getByRole("button", rainLookup),
-    ).toBeVisible();
+    await expect(page.getByRole("button", rainLookup)).toBeVisible();
     // Successful background sync stays quiet while reading.
     await expect(page.getByText("Library synced", { exact: true })).toHaveCount(
       0,

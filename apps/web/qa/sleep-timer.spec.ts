@@ -1,11 +1,7 @@
 import { createServer } from "node:http";
 import { expect, test, type Locator } from "@playwright/test";
 
-import {
-  servePlayerAudio,
-  silentAudio,
-  usesPlayerAudio,
-} from "./playerAudio";
+import { servePlayerAudio, silentAudio, usesPlayerAudio } from "./playerAudio";
 
 // Windows WebKit delegates WAV requests to the native media stack.
 // It bypasses page.route and cannot play a WAV blob. Serve the same

@@ -15,24 +15,21 @@ function audio(overrides: Partial<BoundaryAudio> = {}) {
 }
 
 describe("SubtitlePlaybackBoundary", () => {
-  it(
-    "leaves native positioning to the engine and clears the boundary",
-    () => {
-      const clip = new SubtitlePlaybackBoundary();
-      const element = audio({
-        seekable: { length: 1, start: () => 0, end: () => 6 },
-      });
-      clip.armForDefinition(element, 1200);
-      element.currentTime = 1.21;
-      const seek = vi.fn();
-      expect(clip.stopIfReached(element, seek)).toBe(1200);
-      expect(seek).not.toHaveBeenCalled();
-      expect(element.pause).toHaveBeenCalledOnce();
-      expect(element.currentTime).toBe(1.21);
-      expect(element.setPlaybackBoundary).toHaveBeenNthCalledWith(1, 1200);
-      expect(element.setPlaybackBoundary).toHaveBeenNthCalledWith(2, null);
-    },
-  );
+  it("leaves native positioning to the engine and clears the boundary", () => {
+    const clip = new SubtitlePlaybackBoundary();
+    const element = audio({
+      seekable: { length: 1, start: () => 0, end: () => 6 },
+    });
+    clip.armForDefinition(element, 1200);
+    element.currentTime = 1.21;
+    const seek = vi.fn();
+    expect(clip.stopIfReached(element, seek)).toBe(1200);
+    expect(seek).not.toHaveBeenCalled();
+    expect(element.pause).toHaveBeenCalledOnce();
+    expect(element.currentTime).toBe(1.21);
+    expect(element.setPlaybackBoundary).toHaveBeenNthCalledWith(1, 1200);
+    expect(element.setPlaybackBoundary).toHaveBeenNthCalledWith(2, null);
+  });
 
   it("pauses in place for an old line, without arming a rewind", () => {
     const clip = new SubtitlePlaybackBoundary();
@@ -63,19 +60,19 @@ describe("SubtitlePlaybackBoundary", () => {
     expect(seek).not.toHaveBeenCalled();
   });
 
-  it.each([[1, null], [1.3, 1200]])(
-    "handles HTML EOF at %s without seeking",
-    (time, result) => {
-      const clip = new SubtitlePlaybackBoundary();
-      const element = audio({ setPlaybackBoundary: undefined });
-      clip.armForDefinition(element, 1200);
-      element.ended = true;
-      element.currentTime = time;
-      expect(clip.finishEnded(element)).toBe(result);
-      expect(element.currentTime).toBe(time);
-      expect(clip.stopIfReached(element)).toBeNull();
-    },
-  );
+  it.each([
+    [1, null],
+    [1.3, 1200],
+  ])("handles HTML EOF at %s without seeking", (time, result) => {
+    const clip = new SubtitlePlaybackBoundary();
+    const element = audio({ setPlaybackBoundary: undefined });
+    clip.armForDefinition(element, 1200);
+    element.ended = true;
+    element.currentTime = time;
+    expect(clip.finishEnded(element)).toBe(result);
+    expect(element.currentTime).toBe(time);
+    expect(clip.stopIfReached(element)).toBeNull();
+  });
 
   it.each([true, false])(
     "corrects a late sample only within a seekable range (%s)",
