@@ -14,6 +14,9 @@ Settings and profile updates use last-write-wins. Reading progress uses a versio
 
 | Table | DB | Status | Purpose |
 |---|---|---|---|
+| [`episode_profiles`](./episode_profiles.md) | cloud Postgres only | active | Rebuildable episode vocabulary cache. |
+| [`episode_targets`](./episode_targets.md) | cloud Postgres only | active | Learner attention lists. |
+| [`watch_review_actions`](./watch-review-actions.md) | cloud Postgres only | active | Append-only sentence review actions. |
 | [`token_encounters`](./token_encounters.md) | both (SQLite + Postgres) | active | Passive exposures: raw words in their **surface** form as heard/read (Level 1). The high-volume synced stream. |
 | [`target_mines`](./target_mines.md) | local SQLite only | active | Atomic heard-target artifact and durable export identity. |
 | [`learning_actions`](./learning_actions.md) | both (SQLite + Postgres) | active | Deliberate/imported evidence about a **lemma** (flag, mine, Anki seed, mark-known). |

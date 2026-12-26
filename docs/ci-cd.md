@@ -102,6 +102,10 @@ push.
 
 ### PR checks
 
+The script suite runs the [hygiene rules](README.md#the-docs) on the full
+tree, including unchanged references to deleted files. Check the meaning
+of comments, ownership and historical evidence during review.
+
 **Soak preflight** checks the proposed merge on ready PRs, new pushes and
 edits, including a change of target branch. An edit reruns the full check
 so a skipped job cannot replace an in-progress result for the same head.
