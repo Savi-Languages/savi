@@ -358,12 +358,21 @@ export class DriveClient {
 
   // ── Playback + housekeeping ────────────────────────────────────────────────
 
-  /** Range-aware media fetch for streaming playback. Returns the raw Response
-   *  (200 or 206) so the caller (service worker) can pass it through. */
-  async getMetadata(fileId: string): Promise<DriveFile> {
-    return this.json<DriveFile>(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,size,md5Checksum,appProperties,modifiedTime`, {method:"GET"});
+  async getMetadata(fileId: string): Promise<DriveFile & { trashed?: boolean }> {
+    const generation = this.generation;
+    const fields = "id,name,size,md5Checksum,appProperties,modifiedTime,trashed";
+    const file = await this.json<
+      Omit<DriveFile, "size"> & { trashed?: boolean; size?: number | string }
+    >(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${fields}`,
+      { method: "GET", cache: "no-store" },
+    );
+    this.requireAccount(generation);
+    return { ...file, size: file.size !== undefined ? Number(file.size) : undefined };
   }
 
+  /** Range-aware media fetch for streaming playback. Returns the raw Response
+   *  (200 or 206) so the caller (service worker) can pass it through. */
   async getMedia(fileId: string, range?: string | null): Promise<Response> {
     const init: RequestInit = { method: "GET" };
     if (range) init.headers = { range };

@@ -159,6 +159,7 @@ export interface DriveSyncDeps {
     | "resumableUpdate"
     | "updateMetadata"
     | "getMedia"
+    | "getMetadata"
     | "trashFile"
     | "folderExists"
   >;
@@ -428,7 +429,8 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       result.note ??=
         "Drive has a different or unverified subtitle track. Copies were kept.";
     };
-    if (subtitlesConflict()) {
+    const hadSubtitleConflict = subtitlesConflict();
+    if (hadSubtitleConflict && !manifest.files.some((f) => f.kind === "subtitles")) {
       keepConflictingTracks();
       continue;
     }
@@ -543,12 +545,15 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             result.waiting += 1;
             continue;
           }
-          if (subtitlesConflict()) {
-            keepConflictingTracks();
-            continue;
-          }
           imported = true;
         }
+      }
+
+      // Merge-back rebuilds from the selected local track. Keep the Drive
+      // version intact until the tracks agree, even when audio was imported.
+      if (hadSubtitleConflict || subtitlesConflict()) {
+        keepConflictingTracks();
+        continue;
       }
 
       // A rebuild can finish between the listing and the manifest.
@@ -701,7 +706,32 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           result.note = "Uploaded safely; keeping local files until vocabulary preparation syncs.";
           continue;
         }
-        // The player can open while vocabulary preparation is in flight.
+        // A list entry or upload receipt can go stale before reclamation.
+        const track = manifest.files.find((f) => f.kind === "subtitles");
+        if (track) {
+          const fileId = index.get(indexKey(captureKey, "subtitles"))?.id;
+          const copy = fileId
+            ? await deps.drive.getMetadata(fileId).catch((error: unknown) => {
+                if (error instanceof DriveError && error.status === 404) {
+                  return null;
+                }
+                throw error;
+              })
+            : null;
+          if (!currentAccount()) return accountChanged();
+          if (!copy || copy.id !== fileId || copy.trashed !== false ||
+              copy.md5Checksum !== track.md5 || copy.size !== track.size ||
+              copy.appProperties?.saviV !== "1" ||
+              copy.appProperties.saviType !== "subtitles" ||
+              copy.appProperties.saviCaptureId !== captureKey) {
+            result.keptLocal += 1;
+            result.note ??=
+              "The Drive subtitle could not be verified. Local files were kept.";
+            continue;
+          }
+        }
+
+        // The player can open during preparation or Drive verification.
         if (deps.openEpisodes?.().includes(manifest.episodeId)) {
           result.keptLocal += 1;
           continue;

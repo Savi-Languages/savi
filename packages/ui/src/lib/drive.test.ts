@@ -65,6 +65,36 @@ it("preserves Drive error reasons and only backs off actual rate limits", async 
   expect(new DriveError(403, "forbidden").rateLimited).toBe(false);
 });
 
+describe("file metadata", () => {
+  it("reads trash state and normalizes the byte count for verification", async () => {
+    const { fetchFn, calls } = scriptedFetch([() => jsonRes({
+      id: "track/1", name: "Episode.srt", size: "18",
+      md5Checksum: "checksum", trashed: false,
+    })]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+
+    await expect(drive.getMetadata("track/1")).resolves.toMatchObject({
+      id: "track/1", size: 18, md5Checksum: "checksum", trashed: false,
+    });
+    const url = new URL(calls[0].url);
+    expect(url.pathname).toBe("/drive/v3/files/track%2F1");
+    expect(url.searchParams.get("fields")?.split(",")).toContain("trashed");
+  });
+
+  it("rejects a stale response if the Drive account changes while reading it", async () => {
+    const { fetchFn } = scriptedFetch([() => ({
+      ok: true,
+      json: async () => {
+        drive.clearToken();
+        return { id: "track", name: "Episode.srt", trashed: false };
+      },
+    }) as Response]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+
+    await expect(drive.getMetadata("track")).rejects.toThrow("Account changed");
+  });
+});
+
 describe("query helpers", () => {
   it("escapes single quotes and backslashes for Drive q literals", () => {
     expect(escapeQueryValue("Bob's \\ folder")).toBe("Bob\\'s \\\\ folder");
