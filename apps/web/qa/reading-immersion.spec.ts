@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 
 test(
   "book flows across the old page boundary and resumes the visible " +
@@ -64,7 +65,7 @@ test(
     "when reading earlier",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({

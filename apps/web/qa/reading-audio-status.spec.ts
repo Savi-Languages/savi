@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 
 test(
   "library distinguishes local audio, a timed transcript needing audio " +
@@ -16,9 +17,7 @@ test(
       ],
       ["Text without audio", [{ text: "雨です。" }], "Text only"],
     ] as const) {
-      await page
-        .getByRole("button", { name: "＋ Add a book", exact: true })
-        .click();
+      await openReadingImport(page);
       await page
         .getByLabel("Text or aligned transcript", { exact: true })
         .setInputFiles({

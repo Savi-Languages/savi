@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -23,7 +24,7 @@ test(
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openReadingImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles(path.resolve(transcriptFile!));

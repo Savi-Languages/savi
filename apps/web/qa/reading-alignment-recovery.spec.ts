@@ -1,12 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 test(
   "resumes a rejected alignment after reload without replacing files or " +
     "duplicating the job",
   async ({ page }) => {
     await page.goto("/qa/reading.html?alignmentRecovery");
-    await page
-      .getByRole("button", { name: "＋ Add a book", exact: true })
-      .click();
+    await openReadingImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({
@@ -27,9 +26,7 @@ test(
       "Another audiobook is still aligning",
     );
     await page.reload();
-    await page
-      .getByRole("button", { name: "＋ Add a book", exact: true })
-      .click();
+    await openReadingImport(page);
     await expect(
       page.getByText("Saved audio.wav", { exact: true }),
     ).toBeVisible();

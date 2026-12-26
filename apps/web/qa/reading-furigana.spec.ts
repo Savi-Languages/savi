@@ -1,12 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { openReadingImport } from "./openReadingImport";
 
 test(
   "Japanese imported furigana uses " + "hiragana without rewriting the text",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await page
-      .getByRole("button", { name: "＋ Add a book", exact: true })
-      .click();
+    await openReadingImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({
