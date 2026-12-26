@@ -99,7 +99,8 @@ export default function AppShell({
       className={
         fullBleed
           ? "contents"
-          : "flex h-[100dvh] flex-col bg-bg text-text md:flex-row"
+          : "flex h-[100dvh] flex-col bg-bg text-text md:flex-row " +
+            "pt-[var(--shell-safe-area-top,env(safe-area-inset-top))]"
       }
     >
       {/* Sidebar — wide viewports only. */}

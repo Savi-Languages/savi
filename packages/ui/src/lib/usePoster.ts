@@ -35,17 +35,22 @@ export function usePoster(
   title: string,
   enabled = true,
 ): Art | null {
-  const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
+  // A stable show ID can arrive with a different search title after a rename.
+  const lookupKey = JSON.stringify([showKey, title]);
+  const [result, setResult] = useState(() => ({
+    key: lookupKey,
+    art: memo.get(lookupKey) ?? null,
+  }));
 
   useEffect(() => {
     if (!enabled || !showKey || !title) return;
-    if (memo.has(showKey)) {
-      setArt(memo.get(showKey) ?? null);
+    if (memo.has(lookupKey)) {
+      setResult({ key: lookupKey, art: memo.get(lookupKey) ?? null });
       return;
     }
 
     let alive = true;
-    let pending = inFlight.get(showKey);
+    let pending = inFlight.get(lookupKey);
     if (!pending) {
       pending = api
         .showPoster(showKey, title)
@@ -61,22 +66,24 @@ export function usePoster(
         // a caller that has a tile to fall back on.
         .catch(() => null)
         .then((resolved) => {
-          memo.set(showKey, resolved);
-          inFlight.delete(showKey);
+          memo.set(lookupKey, resolved);
+          inFlight.delete(lookupKey);
           return resolved;
         });
-      inFlight.set(showKey, pending);
+      inFlight.set(lookupKey, pending);
     }
     void pending.then((resolved) => {
-      if (alive) setArt(resolved);
+      if (alive) setResult({ key: lookupKey, art: resolved });
     });
 
     return () => {
       alive = false;
     };
-  }, [showKey, title, enabled]);
+  }, [showKey, title, enabled, lookupKey]);
 
-  return art;
+  return enabled && showKey && title && result.key === lookupKey
+    ? result.art
+    : null;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */

@@ -221,6 +221,7 @@ function AppContent({
     <PlayerView
       key={JSON.stringify([ownerIdentity, takeRevision])}
       episode={owner.episode}
+      showKey={ownerShowKey}
       accountId={accountId}
       autoPlay={
         owner.autoPlay === true &&
