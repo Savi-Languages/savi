@@ -7,16 +7,30 @@ export function authCode(url: string): string | null {
     const u = new URL(url);
     if (
       u.protocol !== "savi:" ||
-      u.hostname !== "auth" ||
+      u.host !== "auth" ||
+      u.username ||
+      u.password ||
       u.pathname !== "/callback" ||
       u.hash
     )
       return null;
-    const code = u.searchParams.get("code");
-    return code && /^[A-Za-z0-9_-]{8,512}$/.test(code) ? code : null;
+    const [code, duplicate] = u.searchParams.getAll("code");
+    if (duplicate !== undefined || !code) return null;
+    return /^[A-Za-z0-9_-]{8,512}$/.test(code) ? code : null;
   } catch {
     return null;
   }
+}
+
+export function createAuthCallback(exchange: (code: string) => void) {
+  const exchanged = new Set<string>();
+  return (url: string) => {
+    const code = authCode(url);
+    if (!code || exchanged.has(code)) return;
+    // Capacitor can deliver the same one-time code through both URL sources.
+    exchanged.add(code);
+    exchange(code);
+  };
 }
 
 /** The media notification uses this internal link to return to its episode.

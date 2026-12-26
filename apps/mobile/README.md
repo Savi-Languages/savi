@@ -9,11 +9,15 @@ From the repository root, `pnpm install --frozen-lockfile`. Supply the existing
 public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in gitignored `apps/.env`.
 These are public client configuration; never put provider keys or a service-role
 key in the app. Set `VITE_SAVI_API_URL=https://savi.tianxiaocao.com` in the build
-environment; the mobile runtime uses that fixed cloud URL.
+environment for the mobile build only. The app uses that origin for its API
+requests. The Firebase Hosting origin `https://savi-languages-prod.web.app`
+is also supported. Keep this setting out of shared web configuration.
 
 Ordinary mobile builds stop before packaging if any of those three public values
 is empty, so an unusable app cannot be installed. The explicitly isolated QA
-build may omit them because it never authenticates or writes the personal account.
+build may omit them because it never authenticates or writes the personal
+account. The QA health check uses the configured origin when present and
+defaults to `https://savi.tianxiaocao.com`.
 
 Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
 Runtime minimums: iOS 16.4 (the bundled native speech engine minimum) and Android 8.0 (API 26).

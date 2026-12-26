@@ -50,7 +50,7 @@ import {
   continuousShowKey,
 } from "../../../packages/ui/src/lib/continuousPlaybackQueue";
 import { selectAccountCache } from "./accountCache";
-import { authCode, playerEpisodeId } from "./deepLink";
+import { createAuthCallback, playerEpisodeId } from "./deepLink";
 import { nativeAudio, releaseEpisodeAudio } from "./nativeAudio";
 import { installNativeListening } from "./nativeListening";
 import { selectPlaybackAccount } from "./playbackAccount";
@@ -66,8 +66,7 @@ configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
-const CLOUD = "https://savi.tianxiaocao.com";
-api.setBaseUrl(CLOUD);
+api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL);
 api.setFetchFn(cachedNativeFetch((input, init) => fetch(input, init)));
 drive.setFetchFn((input, init) => fetch(input, init));
 daemonApi.setBaseUrl("");
@@ -81,6 +80,21 @@ const auth =
         detectSessionInUrl: false,
       })
     : null;
+const completeSignIn = auth
+  ? createAuthCallback((code) => {
+      void auth.auth
+        .exchangeCodeForSession(code)
+        .then(({ error }) => {
+          if (error) throw error;
+        })
+        .catch(() => {
+          window.alert(
+            "Sign-in link could not be completed. Sign in with your email " +
+              "and password.",
+          );
+        });
+    })
+  : null;
 
 // Auth removal (including expiry) invalidates resumable controls even if the
 // player service is not alive. Do not tie this to an Activity cleanup effect.
@@ -203,22 +217,18 @@ function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
   const [pendingEpisodeId, setPendingEpisodeId] = useState<string | null>(null);
   useEffect(() => {
-    const open = NativeApp.addListener("appUrlOpen", ({ url }) => {
-      const code = authCode(url);
-      if (code && auth)
-        void auth.auth.exchangeCodeForSession(code).then(({ error }) => {
-          if (error)
-            window.alert(
-              "Sign-in link could not be completed. Sign in with your email " +
-                "and password.",
-            );
-        });
+    let active = true;
+    const handleUrl = (url: string) => {
+      if (!active) return;
+      completeSignIn?.(url);
       const episode = playerEpisodeId(url);
       if (episode) setPendingEpisodeId(episode);
-    });
+    };
+    const open = NativeApp.addListener("appUrlOpen", ({ url }) =>
+      handleUrl(url),
+    );
     void NativeApp.getLaunchUrl().then((launch) => {
-      const episode = launch?.url ? playerEpisodeId(launch.url) : null;
-      if (episode) setPendingEpisodeId(episode);
+      if (launch?.url) handleUrl(launch.url);
     });
     const state = NativeApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
@@ -233,6 +243,7 @@ function MobileApp() {
       window.dispatchEvent(new Event(connected ? "online" : "offline"));
     });
     return () => {
+      active = false;
       void open.then((h) => h.remove());
       void state.then((h) => h.remove());
       void back.then((h) => h.remove());

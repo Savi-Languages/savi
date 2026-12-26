@@ -1061,14 +1061,15 @@ function NativeChecks() {
         path: "qa-probe.txt",
         directory: Directory.Cache,
       });
-      const r = await fetch("https://savi.tianxiaocao.com/v2/health");
+      const url = import.meta.env.VITE_SAVI_API_URL + "/v2/health";
+      const r = await fetch(url);
       if (!r.ok) throw Error("Native HTTPS");
       const target = await Filesystem.getUri({
         path: "qa-transfer.json",
         directory: Directory.Cache,
       });
       await FileTransfer.downloadFile({
-        url: "https://savi.tianxiaocao.com/v2/health",
+        url,
         path: target.uri,
       });
       const saved = await Filesystem.readFile({

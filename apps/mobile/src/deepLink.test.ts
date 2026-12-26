@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { authCode, playerEpisodeId } from "./deepLink";
+import { expect, it, vi } from "vitest";
+import { authCode, createAuthCallback, playerEpisodeId } from "./deepLink";
 it("accepts only the fixed callback with a bounded code", () => {
   expect(authCode("savi://auth/callback?code=valid_code_123")).toBe(
     "valid_code_123",
@@ -8,10 +8,26 @@ it("accepts only the fixed callback with a bounded code", () => {
     "https://evil/auth/callback?code=valid_code",
     "savi://evil/callback?code=valid_code",
     "savi://auth/other?code=valid_code",
+    "savi://auth:123/callback?code=valid_code",
+    "savi://user@auth/callback?code=valid_code",
+    "savi://auth/callback?code=valid_code&code=another_code",
     "savi://auth/callback#access_token=secret",
     "savi://auth/callback?code=short",
   ])
     expect(authCode(url)).toBeNull();
+});
+
+it("exchanges each callback code once across launch and open events", () => {
+  const exchange = vi.fn();
+  const handle = createAuthCallback(exchange);
+  handle("savi://player?episode=fixture");
+  handle("savi-qa://auth/callback?code=fixture_code");
+  expect(exchange).not.toHaveBeenCalled();
+
+  handle("savi://auth/callback?code=fixture_code");
+  handle("savi://auth/callback?code=fixture_code");
+  handle("savi://auth/callback?code=different_code");
+  expect(exchange.mock.calls).toEqual([["fixture_code"], ["different_code"]]);
 });
 
 it("accepts only a Savi player link with a usable episode id", () => {
