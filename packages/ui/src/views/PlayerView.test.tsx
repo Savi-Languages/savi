@@ -131,7 +131,7 @@ vi.mock("../lib/audioSource", () => ({
         sourceStartMs: i * 10_000 + h.state.introMs,
       })),
     }),
-  primeServiceWorkerToken: () => Promise.resolve(),
+  primeServiceWorkerToken: () => Promise.resolve(true),
   episodeRangeFetcher: () => async () => ({
     bytes: new Uint8Array(),
     totalSize: 0,
@@ -1713,7 +1713,7 @@ it("ignores a queued timer pause after a fresh Play", async () => {
 });
 
 for (const activation of ["keyboard Escape", "keyboard preset", "pointer"]) {
-  it(`seeks with arrows after ${activation} closes the sleep timer`, async () => {
+  it(`arrow keys seek after ${activation} closes the timer`, async () => {
     const { container, media } = await mount();
     act(() => {
       media.metadata();
@@ -1758,7 +1758,8 @@ for (const activation of ["keyboard Escape", "keyboard preset", "pointer"]) {
 for (const fallback of [false, true]) {
   for (const overdue of [false, true]) {
     const path = fallback ? "stream fallback" : "token recovery";
-    it(`${path} ${overdue ? "stays paused after" : "resumes before"} an unsampled deadline`, async () => {
+    const outcome = overdue ? "stays paused after" : "resumes before";
+    it(`${path} ${outcome} an unsampled deadline`, async () => {
       h.state.stream.supported = fallback;
       const { media } = await mount();
       act(() => media.metadata());
@@ -1812,8 +1813,8 @@ it.each([
 ])("Media Session $name", async ({ startedPlaying, pauseAgain }) => {
   const source = await import("../lib/audioSource");
   let releaseToken!: () => void;
-  const token = new Promise<void>((resolve) => {
-    releaseToken = resolve;
+  const token = new Promise<boolean>((resolve) => {
+    releaseToken = () => resolve(true);
   });
   const prime = vi
     .spyOn(source, "primeServiceWorkerToken")
@@ -1869,8 +1870,8 @@ it.each([
   async ({ pauseAgain }) => {
     const source = await import("../lib/audioSource");
     let releaseToken!: () => void;
-    const token = new Promise<void>((resolve) => {
-      releaseToken = resolve;
+    const token = new Promise<boolean>((resolve) => {
+      releaseToken = () => resolve(true);
     });
     const prime = vi
       .spyOn(source, "primeServiceWorkerToken")
@@ -1919,8 +1920,8 @@ it.each([
   async ({ overdue }) => {
     const source = await import("../lib/audioSource");
     let releaseToken!: () => void;
-    const token = new Promise<void>((resolve) => {
-      releaseToken = resolve;
+    const token = new Promise<boolean>((resolve) => {
+      releaseToken = () => resolve(true);
     });
     const prime = vi
       .spyOn(source, "primeServiceWorkerToken")

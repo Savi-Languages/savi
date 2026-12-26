@@ -70,7 +70,8 @@ export function blocksPlayerShortcut(
   if (!(target instanceof Element)) return false;
   if (
     target.closest(
-      'input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+      "input, select, textarea, " +
+        '[contenteditable]:not([contenteditable="false"])',
     )
   )
     return true;
