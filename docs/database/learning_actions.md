@@ -15,7 +15,7 @@
 |---|---|---|---|
 | `id` | TEXT | no | PRIMARY KEY. Client-generated UUIDv4 — the idempotency key. |
 | `user_id` | TEXT | no | **Cloud-only.** Owner of the event; not present locally and not part of the wire payload. |
-| `seq` | BIGINT | no | **Cloud-only.** The `seq` cursor: a number the cloud stamps on each event as it arrives, always increasing, defining one global pull order. `DEFAULT nextval('events_seq')`. Not present locally. |
+| `seq` | BIGINT | no | Cloud only. Assigned by the shared [Postgres sequence](./events_seq.md). |
 | `kind` | TEXT | no | `ActionKind` string: `mined`, `flagged`, `anki_seed`, `marked_known`, `target_accepted`, `target_dismissed_known`, `target_dismissed_not_this` (snake_case, identical in JSON/SQLite/Postgres/TS mirror). |
 | `lang` | TEXT | no | BCP-47-ish code, e.g. `ja`, `es`. |
 | `lemma` | TEXT | no | The dictionary (**lemma**) form the user acted on — e.g. `話す`, not the surface `話した`. Stays stable even if encounters are re-lemmatized later, because the user tapped a lemma that was already displayed to them. |
@@ -34,26 +34,24 @@
   - `idx_learning_actions_lemma (lang, lemma, occurred_at_ms)` — serves per-lemma evidence lookups and the Level-2 projection read.
   - `idx_learning_actions_outbox (sync_status, created_at_ms)` — serves the outbox drain (`pending` rows oldest-first).
 - **Cloud Postgres**
-  - `idx_act_user_seq (user_id, seq)` — serves the pull stream (`GET /v2/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
+  - `idx_act_user_seq (user_id, seq)`
   - `idx_act_user_lang (user_id, lang, occurred_at_ms)` — serves the per-user, per-language Level-2 projection (`streams`).
 
 ## Semantics
 
-- **Idempotency:** inserts are `INSERT OR IGNORE` (SQLite) / `ON CONFLICT (id) DO NOTHING` (Postgres) on the client UUID; replaying a synced or pulled action is a no-op.
+- **Idempotency:** inserts are `INSERT OR IGNORE` (SQLite) / `ON CONFLICT (id) DO NOTHING` (Postgres) on the client UUID; replaying a synced action is a no-op.
 - **Outbox (local only):** identical mechanics to `token_encounters` — rows start `pending` and flip to `synced` (with `synced_at_ms`) on cloud acknowledgement. "Cloud off" = the outbox never drains.
 - **What each action means for word state (decided at Level 2):** the bucket a word lands in (New → WordBox → Known — see the [primer](../README.md)) is computed from these actions. Two kinds matter: `marked_known` and a *mature* `anki_seed` are evidence the word is **Known** (it gets shielded from the "what to study" report); `flagged`, `mined`, and a *young*/suspended `anki_seed` are evidence it's still being learned (**WordBox**). An action is one or the other, never both. Passive exposures are NOT actions — those live in [`token_encounters`](./token_encounters.md).
 - **This is a Level-1 source stream of deliberate evidence.** The New/WordBox/Known classification it feeds is **derived at read time** (Level 2) via `report_over`/`classify`, never stored.
 - **Local ↔ cloud differences:** cloud adds `user_id` + server `seq`; local adds the outbox columns. The portable `LearningAction` struct (the wire payload) carries neither set.
-- **`seq` (cloud):** assigned from the shared `events_seq` SEQUENCE so actions interleave with encounters in one global pull order.
 
 ## Related
 
 - Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
-- Cloud pull: [`GET /v2/events`](../cloud-api/get-events.md)
 - Cloud mark-known write: [`POST /v2/words/mark-known`](../cloud-api/post-words-mark-known.md)
 - Daemon mark-known write: [`POST /v2/words/mark-known`](../daemon-api/post-words-mark-known.md)
-- Cloud / daemon Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
-- Companion stream: [`token_encounters`](./token_encounters.md); ingest order: [`events_seq`](./events_seq.md)
+- Cloud Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
+- Companion stream: [`token_encounters`](./token_encounters.md); sequence: [`events_seq`](./events_seq.md)
 
 ## Target feedback (#52)
 

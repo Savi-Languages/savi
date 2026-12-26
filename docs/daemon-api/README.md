@@ -4,7 +4,7 @@ Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daem
 
 It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 
-> New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, the New/WordBox/Known buckets, and the sync `seq` cursor that these docs lean on.
+> New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, and the New/WordBox/Known buckets.
 
 ## Auth & posture
 

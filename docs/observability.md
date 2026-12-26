@@ -345,7 +345,7 @@ read your data and must never be in a build.
 self-hosting. Region matters: a key from the EU cloud will not ingest against
 the US host.
 
-Both live in `apps/.env` (see [`apps/.env.example`](../../apps/.env.example)),
+Both live in `apps/.env` (see [`apps/.env.example`](../apps/.env.example)),
 shared by both hosts.
 
 ## Not done: cloud → PostHog

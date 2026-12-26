@@ -1,5 +1,10 @@
 # Savi docs
 
+For historical plans and one-off QA reports, search Git history with
+`git log --all -- docs/`. To read a deleted file, use
+`git show <deletion-commit>^:<path>`. Check [design decisions](superpowers/specs/)
+against the current implementation before relying on them.
+
 Savi is a language-learning tool that turns what you actually listen to and
 watch into learning data — vocabulary tracking, spaced review, and AI-generated
 practice. This folder is the reference for its APIs and data; this page gives
