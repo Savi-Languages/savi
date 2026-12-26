@@ -6189,9 +6189,13 @@ async fn capture_transcript_finish_switches_sync_and_playback_to_new_format() {
         .iter()
         .find(|f| f["kind"] == "subtitles")
         .unwrap();
-    let (size, hash) = md5_file(&dir.join("subtitles.vtt")).unwrap();
-    assert_eq!(entry["size"], size);
-    assert_eq!(entry["md5"], hash);
+    use sha2::Digest;
+    let bytes = track.as_bytes();
+    let md5 = format!("{:x}", md5::Md5::digest(bytes));
+    let sha256 = format!("{:x}", sha2::Sha256::digest(bytes));
+    assert_eq!(entry["size"], bytes.len() as u64);
+    assert_eq!(entry["md5"], md5);
+    assert_eq!(entry["sha256"], sha256);
 
     let reply = build_router(env.state.clone())
         .oneshot(get("/v2/episodes/Format%2FEpisode/subtitles"))
