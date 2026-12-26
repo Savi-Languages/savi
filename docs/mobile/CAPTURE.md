@@ -1,4 +1,4 @@
-# Native capture implementation plan
+# Native audio capture
 
 Status: segmented Android recording for 0.72.0; iOS cross-app recording remains open.
 

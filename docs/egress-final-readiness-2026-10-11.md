@@ -1,3 +1,5 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
 # Egress release verification, October 11, 2026
 
 This is a release-stack record, superseding the historical draft-blocker lists.
