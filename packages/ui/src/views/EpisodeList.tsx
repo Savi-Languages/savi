@@ -469,7 +469,7 @@ export default function EpisodeList({
       )}
 
       {error === null && visibleEpisodes.length > 0 && (
-        <main className="episode-list">
+        <section className="episode-list" aria-label="Episodes">
           {offline && (
             <p className="offline-hint">
               Offline — showing downloaded episodes.{" "}
@@ -552,7 +552,7 @@ export default function EpisodeList({
               />
             </div>
           ))}
-        </main>
+        </section>
       )}
     </div>
   );

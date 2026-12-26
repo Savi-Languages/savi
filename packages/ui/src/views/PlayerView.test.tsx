@@ -65,7 +65,11 @@ const h = vi.hoisted(() => {
       destroyed: 0,
     },
   };
-  return { state, MemoryStorage };
+  const showPoster = vi.fn(async (_key: string, title: string) => ({
+    posterUrl: "/" + title + ".jpg",
+    backdropUrl: null,
+  }));
+  return { state, MemoryStorage, showPoster };
 });
 
 vi.mock("../lib/instances", async () => {
@@ -102,7 +106,7 @@ vi.mock("../lib/instances", async () => {
         now: () => Date.now(),
       },
     ),
-    api: { baseUrl: "", token: "dev:test" },
+    api: { baseUrl: "", token: "dev:test", showPoster: h.showPoster },
     daemonApi: {
       baseUrl: "",
       token: "",
@@ -181,6 +185,7 @@ vi.mock("./TargetWordsPanel", () => ({ default: () => null }));
 import PlayerView from "./PlayerView";
 import { positions } from "../lib/instances";
 import { setCondensedPlayback } from "../lib/condensedPlayback";
+import { resetPosterCache } from "../lib/usePoster";
 import type { ApiClient } from "../lib/api";
 
 const settingsApi = {
@@ -372,6 +377,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(navigator, "mediaSession");
+  resetPosterCache();
+  h.showPoster.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -1847,17 +1855,7 @@ it.each([
   const prime = vi
     .spyOn(source, "primeServiceWorkerToken")
     .mockReturnValueOnce(token);
-  const handlers = new Map<string, (() => void) | null>();
-  const session = {
-    setActionHandler: (action: string, handler: (() => void) | null) => {
-      handlers.set(action, handler);
-    },
-  };
-  vi.stubGlobal("MediaMetadata", class {});
-  Object.defineProperty(navigator, "mediaSession", {
-    value: session,
-    configurable: true,
-  });
+  const { handlers } = mockMediaSession();
   try {
     const { media } = await mount();
     act(() => media.metadata());
@@ -1874,8 +1872,8 @@ it.each([
     });
     expect(prime).toHaveBeenCalledOnce();
     expect(audio.load).not.toHaveBeenCalled();
-    act(() => handlers.get("play")!());
-    if (pauseAgain) act(() => handlers.get("pause")!());
+    act(() => handlers.get("play")!({ action: "play" }));
+    if (pauseAgain) act(() => handlers.get("pause")!({ action: "pause" }));
     fireEvent.pause(audio);
     releaseToken();
     await flush();
@@ -2058,4 +2056,124 @@ it("hands playback to Review and waits for Play after leaving", async () => {
   expect(media.m.paused).toBe(true);
   play();
   expect(media.m.paused).toBe(false);
+});
+
+function mockMediaSession() {
+  const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>();
+  vi.stubGlobal(
+    "MediaMetadata",
+    class {
+      constructor(init: MediaMetadataInit) {
+        Object.assign(this, init);
+      }
+    },
+  );
+  const session = {
+    metadata: null as MediaMetadata | null,
+    playbackState: "none" as MediaSessionPlaybackState,
+    setActionHandler(
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null,
+    ) {
+      if (handler) handlers.set(action, handler);
+      else handlers.delete(action);
+    },
+  };
+  Object.defineProperty(navigator, "mediaSession", {
+    configurable: true,
+    value: session,
+  });
+  return { session, handlers };
+}
+
+it("uses the library folder for pre-stamp artist and art", async () => {
+  const { session } = mockMediaSession();
+  const view = render(
+    <PlayerView
+      episode={{ ...episode, show: null }}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+    />,
+  );
+  const setMediaInfo = vi.fn();
+  Object.assign(view.container.querySelector("audio")!, { setMediaInfo });
+  await flush();
+  expect(session.metadata?.artist).toBe("Show");
+  expect(h.showPoster).toHaveBeenCalledWith("Show", "Show");
+  expect(session.metadata?.artwork).toEqual([{ src: "/Show.jpg" }]);
+  expect(setMediaInfo).toHaveBeenLastCalledWith(
+    expect.objectContaining({ artist: "Show", artworkUrl: "/Show.jpg" }),
+  );
+});
+
+it("keeps a stamped title and its poster on Now Playing", async () => {
+  const { session } = mockMediaSession();
+  render(
+    <PlayerView
+      episode={{ ...episode, showId: "test:show", show: "Letters" }}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+    />,
+  );
+  await flush();
+  expect(h.showPoster).toHaveBeenCalledWith("test:show", "Letters");
+  expect(session.metadata).toMatchObject({
+    title: "Ep",
+    artist: "Letters",
+    artwork: [{ src: "/Letters.jpg" }],
+  });
+});
+
+it.each([
+  { name: "Review", props: { competingAudio: true } },
+  { name: "Reading", props: { hideCompactControls: true } },
+])("ignores queued actions after $name takes focus", async ({ props }) => {
+  const { session, handlers } = mockMediaSession();
+  const view = await mount();
+  const queuedPlay = handlers.get("play")!;
+  const queuedSeek = handlers.get("seekto")!;
+  session.playbackState = "playing";
+  view.rerender(
+    <PlayerView
+      episode={episode}
+      {...props}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+    />,
+  );
+  act(() => {
+    queuedPlay({ action: "play" });
+    queuedSeek({ action: "seekto", seekTime: 6 });
+  });
+  expect(view.media.m.paused).toBe(true);
+  expect(view.media.m.currentTime).toBe(0);
+  expect(session.metadata).toBeNull();
+  expect(session.playbackState).toBe("none");
+});
+
+it("keeps replacement metadata and ignores stale actions", async () => {
+  const { session, handlers } = mockMediaSession();
+  const view = await mount();
+  const queuedPlay = handlers.get("play")!;
+  const replacement = new MediaMetadata({ title: "Other" });
+  const playReplacement = vi.fn();
+  session.metadata = replacement;
+  session.playbackState = "playing";
+  session.setActionHandler("play", playReplacement);
+  act(() => queuedPlay({ action: "play" }));
+  expect(view.media.m.paused).toBe(true);
+  view.unmount();
+  expect(session.metadata).toBe(replacement);
+  expect(session.playbackState).toBe("playing");
+  expect(handlers.get("play")).toBe(playReplacement);
+});
+
+it("releases metadata and playback state on dismissal", async () => {
+  const { session, handlers } = mockMediaSession();
+  const view = await mount();
+  session.playbackState = "playing";
+  view.unmount();
+  expect(session.metadata).toBeNull();
+  expect(session.playbackState).toBe("none");
+  expect(handlers.size).toBe(0);
 });

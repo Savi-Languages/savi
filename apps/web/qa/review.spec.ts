@@ -1048,6 +1048,29 @@ test(
   },
 );
 
+test("the app shell responds to changes in the top safe area", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Inset override requires CDP");
+  await page.goto("/qa/");
+  const main = page.getByRole("main");
+  await expect(main).toBeVisible();
+  const top = async () => (await main.boundingBox())?.y;
+  expect(await top()).toBe(0);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const inset of [36, 0]) {
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+        insets: { top: inset },
+      });
+      await expect.poll(top).toBe(inset);
+    }
+  } finally {
+    await cdp.detach();
+  }
+});
+
 test("the mini player leaves the Takes rebuild button clear", async ({
   page,
 }, info) => {

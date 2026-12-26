@@ -61,6 +61,8 @@ import {
   resolveResumePositionMs,
 } from "../lib/playbackPosition";
 import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
+import { showKeyOf, showOf } from "../lib/episodeDisplay";
+import { nowPlayingMeta } from "../lib/nowPlayingMeta";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
@@ -166,6 +168,7 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  showKey?: string;
   /** Stable account namespace for resume checkpoints across auth startup. */
   accountId?: string;
   /** Start immediately when this screen was reached by episode completion. */
@@ -204,6 +207,7 @@ interface Props {
 
 export default function PlayerView({
   episode,
+  showKey,
   accountId,
   autoPlay = false,
   minimized = false,
@@ -263,22 +267,13 @@ export default function PlayerView({
     knownDurationMs,
     currentMs,
   );
-  // Lock-screen artwork. Same key the grid memoises on (`showGroups.keyFor`
-  // prefers the stable showId), so opening an episode reuses the lookup the
-  // grid already made rather than asking the cloud again. Artwork is
-  // decoration: every failure path here is `undefined`, and Now Playing simply
-  // shows none.
+  const showLabel = showOf(episode);
+  const posterKey =
+    episode.showId?.trim() || showKey || showKeyOf(episode) || showLabel || "";
   const episodeThumb = youtubeThumbnail(episode.captureId);
-  // showId where the platform gave one, else the show name — the same
-  // precedence `showGroups.keyFor` uses. Keying on showId alone left Drive
-  // episodes without one asking for artwork under an empty key, which
-  // `usePoster` skips entirely.
-  const showKey = episode.showId?.trim() || episode.show?.trim() || "";
-  const showArt = usePoster(showKey, episode.show ?? "", episodeThumb === null);
-  // Now Playing draws a square-ish tile, so the portrait poster reads better
-  // here than the 16:9 backdrop the grid prefers.
+  const showArt = usePoster(posterKey, showLabel ?? "", episodeThumb === null);
   const artworkUrl =
-    showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
+    episodeThumb ?? showArt?.posterUrl ?? showArt?.backdropUrl ?? undefined;
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
   const [studyRevision, setStudyRevision] = useState(0);
@@ -1712,7 +1707,7 @@ export default function PlayerView({
   useEffect(() => {
     setPlaybackMediaInfo(audioRef.current, {
       title: sidecar?.title ?? episode.title,
-      artist: episode.show || undefined,
+      artist: showLabel ?? undefined,
       artworkUrl,
       durationMs: knownDurationMs,
       lineStartsMs: (sidecar?.lines ?? []).map((l) => l.startMs),
@@ -1727,7 +1722,7 @@ export default function PlayerView({
     audioSrc,
     sidecar,
     episode.title,
-    episode.show,
+    showLabel,
     episode.id,
     knownDurationMs,
     artworkUrl,
@@ -1773,7 +1768,7 @@ export default function PlayerView({
         if (cancelled) return;
         await setNextPlayback(audioRef.current, url, {
           title: nextEpisode.title,
-          artist: nextEpisode.show || undefined,
+          artist: showOf(nextEpisode) ?? undefined,
           durationMs: nextEpisode.durationMs,
           lineStartsMs: successor?.lines.map((line) => line.startMs) ?? [],
           heardCues: successor ? playbackHeardCues(successor.lines) : undefined,
@@ -1809,14 +1804,32 @@ export default function PlayerView({
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (audioBlocked || !("mediaSession" in navigator)) return;
-    const metadata = new MediaMetadata({
-      title: sidecar?.title ?? episode.title,
-      artist: episode.show || "Savi",
-      artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
-    });
-    navigator.mediaSession.metadata = metadata;
-    navigator.mediaSession.setActionHandler("play", () => {
-      if (competing.current) return;
+    const metadata = new MediaMetadata(
+      nowPlayingMeta({
+        episodeTitle: episode.title,
+        sidecarTitle: sidecar?.title,
+        show: showLabel,
+        thumbUrl: episodeThumb,
+        posterUrl: showArt?.posterUrl,
+        backdropUrl: showArt?.backdropUrl,
+      }),
+    );
+    const session = navigator.mediaSession;
+    session.metadata = metadata;
+    const actions: MediaSessionAction[] = [];
+    const bind = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler,
+    ) => {
+      // The OS can deliver queued actions after a playback handoff.
+      session.setActionHandler(action, (details) => {
+        if (session.metadata === metadata && !competing.current) {
+          handler(details);
+        }
+      });
+      actions.push(action);
+    };
+    bind("play", () => {
       sentencePreviewRef.current?.cancel();
       sleepTimer.current?.beforePlay();
       if (updateFallback(true)) return;
@@ -1829,45 +1842,46 @@ export default function PlayerView({
       }
       void audioRef.current?.play().catch(() => {});
     });
-    navigator.mediaSession.setActionHandler("pause", () => {
+    bind("pause", () => {
       if (updateFallback(false)) return;
       wantPlayRef.current = false;
       audioRef.current?.pause();
     });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
-    navigator.mediaSession.setActionHandler("previoustrack", goPrev);
-    navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    bind("previoustrack", goPrev);
+    bind("nexttrack", goNext);
     // Lock-screen scrubber: a position the OS can render, and seek gestures.
-    navigator.mediaSession.setActionHandler("seekbackward", (d) => {
+    bind("seekbackward", (d) => {
       const audio = audioRef.current;
       if (audio)
         seekToMs(
           Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000),
         );
     });
-    navigator.mediaSession.setActionHandler("seekforward", (d) => {
+    bind("seekforward", (d) => {
       const audio = audioRef.current;
       if (audio) seekToMs((audio.currentTime + (d.seekOffset ?? 10)) * 1000);
     });
-    navigator.mediaSession.setActionHandler("seekto", (d) => {
+    bind("seekto", (d) => {
       if (typeof d.seekTime === "number") seekToMs(d.seekTime * 1000);
     });
     updatePositionState();
     return () => {
-      if (navigator.mediaSession.metadata !== metadata) return;
-      navigator.mediaSession.metadata = null;
-      navigator.mediaSession.setActionHandler("play", null);
-      navigator.mediaSession.setActionHandler("pause", null);
-      navigator.mediaSession.setActionHandler("previoustrack", null);
-      navigator.mediaSession.setActionHandler("nexttrack", null);
-      navigator.mediaSession.setActionHandler("seekbackward", null);
-      navigator.mediaSession.setActionHandler("seekforward", null);
-      navigator.mediaSession.setActionHandler("seekto", null);
+      if (session.metadata !== metadata) return;
+      if (!audioRef.current || competing.current) {
+        session.playbackState = "none";
+      }
+      session.metadata = null;
+      for (const action of actions) session.setActionHandler(action, null);
     };
   }, [
     audioBlocked,
-    sidecar,
+    sidecar?.title,
     episode.title,
+    showLabel,
+    episodeThumb,
+    showArt?.posterUrl,
+    showArt?.backdropUrl,
     goPrev,
     goNext,
     seekToMs,
