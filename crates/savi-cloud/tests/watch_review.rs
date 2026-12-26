@@ -1657,7 +1657,10 @@ async fn postgres_cold_shelf_reuses_projections_between_private_pages() {
         .await
         .unwrap();
     assert_eq!(remaining, 0, "legacy body bytes eligible for page two");
-    let path_after = format!("{path}&after={after}");
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("after", after)
+        .finish();
+    let path_after = format!("{path}&{query}");
     let (status, second) =
         req(&app, &auth, "GET", &path_after, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{second}");
