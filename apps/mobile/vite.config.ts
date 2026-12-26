@@ -1,9 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
-import {
-  mobileApiOrigin,
-  validateMobileBuildConfig,
-} from "./src/buildConfig";
+import { mobileApiOrigin, validateMobileBuildConfig } from "./src/buildConfig";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
