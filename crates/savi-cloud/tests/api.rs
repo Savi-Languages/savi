@@ -489,7 +489,58 @@ async fn heard_retries_across_independent_database_connections() {
     let b = PgStore::connect_for_tests(&url).await.unwrap();
     a.migrate().await.unwrap();
     let (a, state) = app_sharing(Arc::new(a));
-    check_parallel_listens(a, app_sharing(Arc::new(b)).0, state).await;
+    let (b, _) = app_sharing(Arc::new(b));
+    check_parallel_listens(a.clone(), b.clone(), state.clone()).await;
+
+    let user = uuid::Uuid::new_v4().to_string();
+    let event_id = "native:partial-listen.42";
+    let standard = "/v2/events/heard";
+    let strict = "/v2/events/heard-once";
+    let request = |path: &str, body: serde_json::Value| {
+        let mut req = post(path, body);
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer dev:{user}").parse().unwrap(),
+        );
+        req
+    };
+
+    let retry = serde_json::json!({
+        "lang": "es", "text": "gato perro gato", "eventId": event_id,
+        "occurredAtMs": T0, "source": "episode:retry"
+    });
+    let mut seed = retry.clone();
+    seed["onlySurfaces"] = serde_json::json!(["perro"]);
+    seed["source"] = "episode:seed".into();
+    let (status, body) = send(&a, request(standard, seed)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({"lemmas": 1, "eventId": event_id}));
+    let initial = state.store.streams(&user, "es").await.unwrap().0;
+    assert_eq!(initial.len(), 1);
+    let seeded = &initial[0];
+    assert_eq!(seeded.surface, "perro");
+    assert_eq!(seeded.source.as_deref(), Some("episode:seed"));
+
+    let (left, right) = tokio::join!(
+        send(&a, request(standard, retry.clone())),
+        send(&b, request(strict, retry))
+    );
+    for (status, body) in [left, right] {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, serde_json::json!({"lemmas": 3, "eventId": event_id}));
+    }
+
+    let rows = state.store.streams(&user, "es").await.unwrap().0;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().find(|row| row.id == seeded.id), Some(seeded));
+    let gaps: Vec<_> = rows.iter().filter(|row| row.id != seeded.id).collect();
+    assert_eq!(gaps.len(), 2);
+    assert_ne!(gaps[0].id, gaps[1].id);
+    for gap in gaps {
+        assert_eq!(gap.surface, "gato");
+        assert_eq!(gap.source.as_deref(), Some("episode:retry"));
+        assert_eq!(gap.occurred_at_ms, T0);
+    }
 }
 
 #[tokio::test]
