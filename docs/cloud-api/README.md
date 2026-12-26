@@ -1,6 +1,6 @@
 # savi-cloud HTTP API
 
-> New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
+> New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the two backends).
 
 Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; handlers live in `crates/savi-cloud/src/routes.rs`.
 

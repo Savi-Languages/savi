@@ -1,9 +1,8 @@
 # Manual verification runbook
 
-The automated suites cover everything that can run headless (280 tests across
-savi-core, savi-daemon, the player, and the extension fork). Three things can
-only be proven on real hardware with real accounts. This is the step-by-step
-for each. See [immersion-loop-design.md](immersion-loop-design.md) for the why.
+These checks exercise hardware and account behavior beyond the automated
+suites. See [capture decisions](immersion-loop-design.md) and
+[the browser QA guide](mobile-review-qa.md) for complementary coverage.
 
 Prerequisites once: `cargo` (rustup stable), `pnpm`, `ffmpeg` on PATH.
 
@@ -494,3 +493,23 @@ that can only be true or false on a real Windows machine. Build with
 
 Expect also: SmartScreen warns on first run of an unsigned build ("More info"
 → "Run anyway"), the counterpart of Gatekeeper's right-click→Open.
+
+## Watch review and import checks
+
+Use a dedicated test account. For a persistent local backend, build
+[the test server](../crates/savi-cloud/src/bin/savi-local-test.rs) with
+the `postgres` feature. Its `SAVI_TEST_DATABASE_URL` must point to
+`127.0.0.1` with an explicit port and database `savi_feature_test`.
+Keep authentication settings and source data outside Git.
+
+- With the same test account on both clients, load a Japanese episode and
+  subtitle track. Play a target line normally, then seek across a different
+  target. Only the sufficiently heard, acknowledged line should qualify.
+  Check that export to Anki remains opt-in.
+- Preview a test viewing-history CSV, resolve ambiguous matches, import a
+  selection and reimport it. Confirm duplicates do not inflate watch time.
+  This checks import independently of the capture path.
+- For selection quality, [the fixture runner](../crates/savi-cloud/examples/watch_selection_check.rs)
+  uses a live provider. Configure provider access and a private
+  `SAVI_SELECTION_REPORT` destination before running
+  `cargo run -p savi-cloud --features postgres --example watch_selection_check`.

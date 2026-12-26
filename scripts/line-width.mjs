@@ -1,34 +1,6 @@
 #!/usr/bin/env node
-// An 80-column limit for the repo, enforced absolutely.
-//
-// Every tracked `.rs`/`.ts`/`.tsx`/`.mjs`/`.js`/`.css`/`.sh`/`.toml`/`.yml`
-// line is at or under 80 columns, and this fails the build if one is not.
-// There is no baseline and no allowance: a long line is a long line.
-//
-// It did start as a ratchet, over a recorded backlog of 9441 lines, because
-// reformatting them all at once looked unsafe — most were prompt text, where
-// a newline changes what the model receives. That turned out to be solvable
-// rather than unavoidable:
-//
-//   Rust    `concat!` joins string literals at compile time and accepts RAW
-//           literals, so a prompt becomes several literals with the same
-//           value. The join is exact, so the split can fall anywhere — which
-//           is what made it work on Japanese and on space-free JSON.
-//   TS      A `\` line continuation inside a template literal produces
-//           nothing, so prompts wrap at column 0 where their paragraphs
-//           already sat.
-//
-// With those two, nothing had to be left over, and the baseline became dead
-// weight. `scripts/` holds the tools that got the repo there:
-// wrap-comments, split-strings, concat-raw-strings, wrap-template-lines,
-// wrap-args, move-trailing-comments, wrap-test-names, brace-jsx-attrs.
-//
-//   node scripts/line-width.mjs            check (the default)
-//   node scripts/line-width.mjs --all      list every over-long line
-//
-// It runs in the regular suite through `scripts/line-width.test.mjs`, which
-// `pnpm test:scripts` picks up — and which CI already runs on all three Rust
-// legs, so this needed no workflow change.
+// Use --all to see every violation. Preserve prompt text when wrapping
+// literals, since a new line can change what the model receives.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -38,18 +10,9 @@ import { isMain } from "./is-main.mjs";
 
 export const LIMIT = 80;
 
-/** The repo root, however this is invoked. */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/**
- * Where a column limit earns its keep: code a human reads side by side with
- * other code.
- *
- * `.md` is deliberately absent. Hard-wrapping prose at 80 makes every later
- * edit reflow a paragraph, so the diff for a one-word change is the whole
- * block — and docs are read in editors that soft-wrap anyway. `.json` is
- * absent because it is data far more often than it is source.
- */
+// Editors soft-wrap prose. Hard wrapping would obscure small wording edits.
 export const EXTENSIONS = [
   ".rs",
   ".ts",

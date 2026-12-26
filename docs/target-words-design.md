@@ -1,7 +1,7 @@
 # Target words: what to pay attention to in *this* episode
 
-> Status: **proposed** (2026-09-04, Khalifa + Claude). For both builders to
-> review before anything is built. Milestones are filed as issues (see the end).
+> Original design from September 2026. For current behavior, check the
+> [episode targets API](cloud-api/get-episode-targets.md) and the implementation.
 >
 > Given an episode the learner is about to watch (or has just watched) and
 > their current word state, decide which words are worth their attention —

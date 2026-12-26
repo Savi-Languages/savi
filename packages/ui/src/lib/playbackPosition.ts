@@ -1,36 +1,9 @@
-// Per-episode playback position memory, so a page reload (or close, or
-// backgrounding the PWA, or Chrome discarding the tab) resumes where you left
-// off instead of jumping to 0 — and, since 0.76.4, so the phone resumes where
-// the desktop stopped and vice versa.
-//
-// Two tiers, local first (capture never blocks on network — the same posture
-// as the event outbox):
-//   1. localStorage, one key per episode, written on every save. Survives an
-//      abnormal end (tab discarded, app killed, offline) on THIS device.
-//   2. The cloud (`/v2/playback-positions`, last-write-wins on `updatedAtMs`),
-//      written on a throttle and on every "flush" moment (pause, hide, freeze,
-//      close). A failed write is dropped: the local copy still resumes this
-//      device and the next write supersedes it.
-// On open the player applies the local copy at once and the cloud's answer
-// when it arrives (`readRemote`), keeping whichever is NEWER — unless the
-// listener has already played or seeked by then. Cloud writes for an episode
-// are HELD until its read settles: otherwise a cold-start-slow GET could read
-// back our own stale write and the newer position from the other device would
-// never be seen.
-//
-// The cloud never sees the episode identity, only its SHA-256: a raw
-// `ingest:<show/episode>` key holds `/` (Firebase decodes `%2F` before it
-// forwards, splitting the path) and names the show in every request log.
-//
-// Keyed by the episode's durable identity (`episodeKey` in driveLibrary), so a
-// daemon episode and its Drive copy share one resume point. The store and the
-// "where should I start?" decision are split so the decision is pure and
-// unit-testable (vitest runs in node, no DOM).
-//
-// Local rows belong to the signed-in account (0.76.12, `setUser`): on a shared
-// device two accounts can see the same capture, and ranking one's local row
-// against the other's cloud row put the first account's position into the
-// second account's cloud.
+// A daemon episode and its Drive copy share a resume point within an
+// account. Hash the episode key before sync to keep titles out of request
+// logs and prevent embedded slashes from splitting the route.
+// Save locally first. Delay ordinary writes during the initial cloud read
+// so a stale checkpoint cannot overwrite newer progress on another device.
+// Once playback or seeking begins, a late read must not move the listener.
 
 import { sha256Hex } from "./sha256";
 

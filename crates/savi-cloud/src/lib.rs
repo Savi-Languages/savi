@@ -1,7 +1,7 @@
 //! Savi cloud: the all-Rust source-of-truth API.
 //!
 //! Responsibilities (CLAUDE.md restructure): store the append-only event log
-//! (Postgres), serve event sync (`POST/GET /v2/events`), and compute Level-2
+//! (Postgres), serve event sync (`POST /v2/events`), and compute Level-2
 //! projections for thin web/mobile clients via savi-core — the SAME code the
 //! daemon runs, so reports never diverge. Auth is Supabase-issued JWT
 //! verification only (the cloud owns no sessions).

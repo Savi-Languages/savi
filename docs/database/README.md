@@ -1,12 +1,14 @@
 # Savi databases
 
-> New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
+> New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the two backends).
 
 Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crates/savi-core/src/store.rs`, migrated by `PRAGMA user_version`) and the cloud's **Postgres** (`crates/savi-cloud/migrations/`, applied in filename order by `PgStore::migrate`).
 
-## Data model in three sentences
+## Data model
 
-Almost everything is an **append-only event log**: captured exposures and deliberate user actions are only ever *added*, never edited, and each row carries a **client-generated UUID** as its key — so re-sending the same event is harmless and devices never conflict (`INSERT OR IGNORE` / `ON CONFLICT (id) DO NOTHING`). Anything *derived* from those events — turning surface words into dictionary lemmas, sorting words into the New/WordBox/Known buckets, SRS schedules, streaks, synthesis (all the **Level-2** state) — is **never stored**; it is recomputed on demand by the same savi-core code on both sides (`report_over` / `classify`), so the daemon and the cloud cannot drift apart. The **cloud Postgres is the source of truth**: it stamps every event with an always-increasing `seq` number (from the shared `events_seq` counter) that orders ingest, while the daemon's per-row outbox columns are just local push bookkeeping (the client drains the outbox and pushes — there is no pull, no cursor). Settings/profile uses last-write-wins. Reading progress uses a version check to prevent stale saves.
+Clients assign UUIDs to encounters and learning actions so retries are safe. The daemon tracks pending uploads in a SQLite outbox. Clients push those events to the cloud, where savi-core computes vocabulary reports.
+
+Settings and profile updates use last-write-wins. Reading progress uses a version check to prevent stale saves.
 
 ## Tables
 
@@ -30,10 +32,10 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`subtitle_uploads`](./subtitle_uploads.md) | cloud Postgres only | active | User-uploaded subtitle files cached per episode identity; re-runs serve them before OpenSubtitles (SV-30 follow-up). |
 | [`drive_tokens`](./drive_tokens.md) | cloud Postgres only | active | Sealed Google Drive refresh token per user (audio-sync token broker; no read-back route). |
 | [`drive_oauth_states`](./drive_oauth_states.md) | cloud Postgres only | active | Single-use CSRF/PKCE state for in-flight Drive OAuth dances (10-min TTL). |
-| [`events_seq`](./events_seq.md) | cloud Postgres only | active | The shared `seq` counter (`SEQUENCE`) stamping both event tables for one global pull order. |
+| [`events_seq`](./events_seq.md) | cloud Postgres only | active | Postgres sequence shared across event tables and users. |
 | [`events`](./events.md) | local SQLite only | **DEPRECATED** | Original transcript-text log; superseded by `token_encounters`, no longer written. |
 | [`word_events`](./word_events.md) | local SQLite only | **DEPRECATED** | Older combined log; split into `token_encounters` + `learning_actions`. |
 
 ## Sync protocol (recap)
 
-`POST /v2/events` ingests a batch idempotently on UUID; `GET /v2/events?since=<seq>` returns events with `seq > since` ordered by `seq`. See [`../cloud-api/`](../cloud-api/) for endpoint docs.
+[`POST /v2/events`](../cloud-api/post-events.md) accepts batches and deduplicates by UUID. Clients push local events and read derived state through the [cloud API](../cloud-api/).
