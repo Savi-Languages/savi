@@ -25,6 +25,14 @@ import {
   type WatchReviewItem,
 } from "../lib/watchReview";
 
+function episodeCount(n: number) {
+  return n === 1 ? "1 episode" : `${n} episodes`;
+}
+
+function readyCount(n: number) {
+  return n === 1 ? "1 item ready" : `${n} items ready`;
+}
+
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
@@ -73,6 +81,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
+  const [sessionKnown, setSessionKnown] = useState(0);
   const [recordedEpisodes, setRecordedEpisodes] = useState<LibraryEpisode[]>(
     [],
   );
@@ -235,6 +244,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setSessionReviewed(0);
     setSessionAgain(0);
     setSessionSkipped(0);
+    setSessionKnown(0);
     setError("");
     setSession({ show, title, lang, ids: episodeItems.map((i) => i.id) });
   }
@@ -434,6 +444,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setSessionReviewed((count) => count + 1);
         if (rating === "again" || rating === "episode_again")
           setSessionAgain((count) => count + 1);
+      } else if (rating === "already_known") {
+        finishItem(item.id);
+        setSessionKnown((count) => count + 1);
       } else if (!["admit", "listening", "restore"].includes(rating)) {
         finishItem(item.id);
         setSessionSkipped((count) => count + 1);
@@ -616,8 +629,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <section aria-label="Episodes" className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted">
-                {groupedItems.reduce((n, s) => n + s.episodes.length, 0)}{" "}
-                episodes · {filteredItems.length} items ready
+                {episodeCount(
+                  groupedItems.reduce((n, s) => n + s.episodes.length, 0),
+                )}{" "}
+                · {readyCount(filteredItems.length)}
               </p>
               <button
                 className={secondaryButton}
@@ -680,7 +695,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                         key={episode.id}
                         aria-label={
                           `Review ${show.show}, ${episode.title}, ` +
-                          `${episode.ready.length} items ready`
+                          readyCount(episode.ready.length)
                         }
                         className={
                           "flex min-h-20 w-full items-center justify-between " +
@@ -702,9 +717,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                             {episode.title}
                           </span>
                           <span className="mt-1 block text-sm text-muted">
-                            {episode.ready.length}{" "}
-                            {episode.ready.length === 1 ? "item" : "items"}{" "}
-                            ready
+                            {readyCount(episode.ready.length)}
                             {episode.items.length === 0
                               ? " · No saved review items yet"
                               : ` · ${episode.items.length} saved`}
@@ -1106,7 +1119,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
               <h2 className="text-xl font-semibold">Episode complete</h2>
               <p className="max-w-md text-muted">
-                {sessionReviewed} reviewed · {sessionSkipped} skipped
+                {sessionReviewed} reviewed
+                {sessionKnown ? ` · ${sessionKnown} already known` : ""}
+                {` · ${sessionSkipped} skipped`}
                 {sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
               </p>
               <p className="max-w-md text-sm text-muted">

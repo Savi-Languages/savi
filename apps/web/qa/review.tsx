@@ -65,7 +65,7 @@ if (spotifyQa)
   items = [
     {
       ...base,
-      id: "spotify-untimed",
+      id: "spotify/untimed:1",
       episodeId: "spotify:track:1234567890123456789012",
       show: "Synthetic artist",
       episodeTitle: "Synthetic song",

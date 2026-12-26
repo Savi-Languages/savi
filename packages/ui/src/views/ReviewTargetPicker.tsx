@@ -112,7 +112,7 @@ export default function ReviewTargetPicker({
     setError("");
     try {
       const result = await watchReviewRequest<{ items: WatchReviewItem[] }>(
-        `/${item.id}/targets`,
+        `/${encodeURIComponent(item.id)}/targets`,
         "POST",
         { targets: selected },
       );

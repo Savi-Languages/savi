@@ -84,7 +84,7 @@ test("a new untimed Spotify target keeps its source and can be rated", async ({
   await press("Show answer");
   await press("Other words I don’t know");
   await activate(page.getByRole("checkbox", { name: "秩序" }), info);
-  await press("Save 1 target");
+  await press("Add 1 to this session");
   await expect(page.getByText("Item 1 of 2", { exact: true })).toBeVisible();
   await press(/Review again soon/);
   await expect(
@@ -407,7 +407,7 @@ test(
     );
     await expect(
       page.getByRole("button", { name: /Review Antihero/ }),
-    ).toHaveAccessibleName(/1 items ready/);
+    ).toHaveAccessibleName(/1 item ready/);
     await activate(page.getByRole("button", { name: "Sync now" }), info);
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await expect(
