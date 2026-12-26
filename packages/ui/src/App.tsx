@@ -1,12 +1,12 @@
 import { drainVocabularyRetirements } from "./lib/reviewRetirement";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   resetAnkiKnowledgeStatus,
   startAnkiKnowledgeSync,
 } from "./lib/ankiKnowledge";
 import { useAppLang } from "./lib/appLang";
 import { drainSoon } from "./lib/instances";
-import type { LibraryEpisode } from "./lib/driveLibrary";
+import { playerIdentity, type LibraryEpisode } from "./lib/driveLibrary";
 import {
   buildContinuousPlaybackQueue,
   continuousShowKey,
@@ -23,8 +23,10 @@ import {
   useRoute,
 } from "./lib/navigation";
 import { episodeLabel } from "./lib/episodeDisplay";
+import { bumpLibrary } from "./lib/libraryRevision";
 import {
   clearNowPlaying,
+  refreshNowPlayingAfterTakeChange,
   setNowPlaying,
   useNowPlaying,
 } from "./lib/nowPlaying";
@@ -63,6 +65,13 @@ function AppContent({
   const route = useRoute();
   const lang = useAppLang();
   const persistedOwner = useNowPlaying(accountId);
+  const signedIn = useRef(false);
+  useLayoutEffect(() => {
+    signedIn.current = true;
+    return () => {
+      signedIn.current = false;
+    };
+  }, []);
   const library = useShowLibrary();
   const continuousQueue = useMemo(
     () => buildContinuousPlaybackQueue(library.episodes),
@@ -103,13 +112,12 @@ function AppContent({
   // A player route replaces the current audio immediately. Everywhere else,
   // including the landing page after a fresh launch, the durable owner wins.
   const ownerSnapshot = routeOwner ?? persistedOwner;
+  const ownerIdentity = ownerSnapshot && playerIdentity(ownerSnapshot.episode);
   const refreshedEpisode =
     ownerSnapshot === null
       ? undefined
       : continuousQueue.find(
-          (candidate) =>
-            candidate.id === ownerSnapshot.episode.id &&
-            candidate.source === ownerSnapshot.episode.source,
+          (candidate) => playerIdentity(candidate) === ownerIdentity,
         );
   // Keep the player identity stable while taking current metadata from the
   // library. This updates stale saved durations without remounting playback.
@@ -140,8 +148,7 @@ function AppContent({
   const ownerOnScreen =
     owner !== null &&
     routeOwner !== null &&
-    routeOwner.episode.id === owner.episode.id &&
-    routeOwner.episode.source === owner.episode.source;
+    playerIdentity(routeOwner.episode) === ownerIdentity;
   const readingDocumentOnScreen = isReadingDocument(route);
   const fullBleed = routeEpisode !== null || readingDocumentOnScreen;
   const shellVisible = routeEpisode === null && !readingDocumentOnScreen;
@@ -149,9 +156,7 @@ function AppContent({
   const libraryContainsOwner =
     owner !== null &&
     continuousQueue.some(
-      (candidate) =>
-        candidate.id === owner.episode.id &&
-        candidate.source === owner.episode.source,
+      (candidate) => playerIdentity(candidate) === ownerIdentity,
     );
   const ownerQueue =
     owner === null
@@ -176,8 +181,7 @@ function AppContent({
   const repeatsCurrent =
     owner !== null &&
     nextEpisode !== undefined &&
-    nextEpisode.id === owner.episode.id &&
-    nextEpisode.source === owner.episode.source;
+    playerIdentity(nextEpisode) === ownerIdentity;
   const ownerShowQueue =
     owner === null ? [] : currentShowPlaybackQueue(ownerQueue, owner.episode);
   const ownerNeighbors =
@@ -209,12 +213,21 @@ function AppContent({
     ownerQueue,
   ]);
 
+  const takeRevision =
+    persistedOwner && playerIdentity(persistedOwner.episode) === ownerIdentity
+      ? persistedOwner.takeRevision
+      : undefined;
   const player = owner !== null && (
     <PlayerView
-      key={`${owner.episode.source}:${owner.episode.id}`}
+      key={JSON.stringify([ownerIdentity, takeRevision])}
       episode={owner.episode}
       accountId={accountId}
-      autoPlay={owner.autoPlay === true}
+      autoPlay={
+        owner.autoPlay === true &&
+        (!takeRevision || persistedOwner?.autoPlay === true)
+      }
+      takeRevision={takeRevision}
+      competingAudio={route.page === "review"}
       minimized={!ownerOnScreen}
       hideCompactControls={readingDocumentOnScreen}
       withSidebar={shellVisible}
@@ -362,7 +375,17 @@ function AppContent({
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
       {routeEpisode?.view === "takes" && (
-        <TakesView episode={routeEpisode.episode} onBack={goBack} />
+        <TakesView
+          key={playerIdentity(routeEpisode.episode)}
+          episode={routeEpisode.episode}
+          withMiniPlayer={owner !== null}
+          onBack={goBack}
+          onChanged={() => {
+            if (!signedIn.current) return;
+            refreshNowPlayingAfterTakeChange(accountId, routeEpisode.episode);
+            bumpLibrary();
+          }}
+        />
       )}
       {route.page === "reading" && route.bookId && (
         <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
@@ -374,7 +397,7 @@ function AppContent({
 export default function App(props: Props) {
   return (
     <ShowLibraryProvider>
-      <AppContent {...props} />
+      <AppContent key={props.accountId} {...props} />
     </ShowLibraryProvider>
   );
 }

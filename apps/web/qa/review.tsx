@@ -10,6 +10,7 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import { navigate } from "../../../packages/ui/src/lib/navigation";
 import SaviApp from "../../../packages/ui/src/App";
 import {
   episodeKey,
@@ -200,6 +201,22 @@ const nativeFetch = globalThis.fetch.bind(globalThis);
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (path === "/v2/episodes/sample-ep2/takes/select") {
+    return respond({ totalLines: 2 });
+  }
+  if (path === "/v2/episodes/sample-ep2/takes") {
+    return respond({
+      libraryId: "sample-ep2",
+      episodeMaxMs: 5000,
+      takes: [1, 2].map((n) => ({
+        takeId: "take-" + n,
+        createdAtMs: n,
+        enabled: true,
+        durationMs: 5000,
+        coveredRanges: [[0, 5000]],
+      })),
+    });
+  }
   if (
     pipelineQa &&
     (path.startsWith("/v2/watch-review") || path.startsWith("/v2/settings"))
@@ -816,8 +833,16 @@ if (
     episodeQueue: continuousEpisodes.slice(0, 2),
   });
 }
+if (surface === "takes") {
+  navigate(
+    { page: "relisten", episode: playerEpisode, view: "player" },
+    { replace: true },
+  );
+}
 createRoot(document.getElementById("root")!).render(
-  surface === "current-audio" || surface === "continuous-audio" ? (
+  surface === "current-audio" ||
+  surface === "continuous-audio" ||
+  surface === "takes" ? (
     <SaviApp accountId="qa-account" />
   ) : surface === "reader-player-ownership" ? (
     <ReaderPlayerOwnershipSample />

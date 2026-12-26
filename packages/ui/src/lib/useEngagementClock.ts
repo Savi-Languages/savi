@@ -121,7 +121,16 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
 
     const sample = (): void => {
       const o = optsRef.current;
-      if (o.enabled === false || !o.lang) return;
+      if (!o.lang) return;
+      if (o.enabled === false) {
+        clock.tick(performance.now(), Date.now(), {
+          playing: false,
+          visible: false,
+          focused: false,
+          lastInteractionAt,
+        });
+        return;
+      }
       clock.tick(performance.now(), Date.now(), {
         playing: o.playing?.() ?? false,
         visible: document.visibilityState === "visible",

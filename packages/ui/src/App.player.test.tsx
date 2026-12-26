@@ -116,3 +116,14 @@ it(
     expect(state.pages).toBe(0);
   },
 );
+
+it("replaces the player when a different capture reuses its path", () => {
+  const first = { ...state.ep, captureId: "original" };
+  const second = { ...first, captureId: "replacement" };
+  state.route = { page: "relisten", episode: first, view: "player" };
+  const view = render(<App accountId="a" />);
+  const oldAudio = view.getByTestId("persistent-audio");
+  state.route = { ...state.route, episode: second };
+  view.rerender(<App accountId="a" />);
+  expect(view.getByTestId("persistent-audio")).not.toBe(oldAudio);
+});

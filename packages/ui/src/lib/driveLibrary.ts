@@ -263,6 +263,13 @@ export function episodeKey(episode: {
   return localIdentity(episode.id, episode.captureId);
 }
 
+/** Match the recording and the source that owns its playback. */
+export function playerIdentity(
+  episode: Pick<LibraryEpisode, "id" | "source" | "captureId">,
+): string {
+  return JSON.stringify([episode.source, episode.id, episodeKey(episode)]);
+}
+
 /**
  * Merge local (daemon) episodes with Drive episodes into one list. A Drive
  * episode is hidden only when the SAME episode is present locally — matched on
