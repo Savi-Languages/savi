@@ -23,7 +23,7 @@ and works before installing dependencies. Each command also has a
 
 The first writer can use the primary development branch in place. Other
 writers receive unique branches under work/ and separate directories under
-~/.codex/worktrees. A shared lock serializes allocation and cleanup. Use the
+~/.codex/worktrees. A short shared lock protects registry updates. Use the
 reported path for all source changes, builds and tests. Choose a separate
 SAVI_QA_PORT for each browser suite. Keep service ports, databases and device
 deployments separate. Do not run two deployments against one connected phone.
@@ -41,15 +41,62 @@ writer still owns a lease and recover any outstanding files before finishing.
 An interrupted registry update may leave an empty updating directory. Only
 remove that empty lock after verifying no manager command is still running.
 
-A finished branch tip is pinned locally under refs/savi/finished/. After
-seven days, cleanup requires an unchanged tip included in the primary HEAD
-or an explicit park decision. Locked, moved, busy, modified and unregistered
-trees are skipped. Ignored local files such as .env also block retirement.
-Known dependency directories and Cargo target are moved to saved-builds in
-the registry directory. The manager removes the clean tree through Git,
-without force. A cross-volume move or other failure leaves work for review.
-Branches remain accessible. To resume a parked branch, start a new task
-with --base and its branch name.
+### When a workspace is retired
+
+Use one reservation for each writer and reuse it on follow-ups. Prefer
+`git show` and `git diff` for reviews that do not require builds. After
+stopping your processes, finish your own ID from the primary checkout.
+Finish pins the branch tip under `refs/savi/finished/<id>` and checks the
+released folder. The daily maintenance run checks again, including work
+merged after its owner finished.
+
+| State | What happens |
+| --- | --- |
+| Active or unmanaged | Always protected |
+| Finished at its starting commit | Eligible immediately |
+| Finished tip included in primary HEAD, main or cached origin/main | Eligible immediately |
+| Independent, explicitly parked branch | Eligible 12 hours after release |
+| Other unmerged work | Kept pending integration |
+| Changed branch, missing pin, lock or outstanding edits | Kept for review |
+
+The immediate checks use commit ancestry. A squash merge can leave a
+different tip. Use `finish ID --park` for a completed branch if you want to
+preserve its exact commits without keeping an idle checkout. Use a new
+reservation with `--base <branch>` to resume. Branches and pins stay local.
+The manager does not fetch, merge or push.
+
+Cleanup checks Git registration, path, branch, pin, index flags, files and
+pending operations. Another checkout's cache link into a folder protects
+that folder. If an older task linked node_modules to the same package in
+a registered checkout, retirement saves the link itself without touching
+its target. Unexpected links block cleanup.
+A per-ID lock protects removal. Other writers can still
+start and finish. Local ignored files such as .env block retirement.
+Known generated directories and mobile browser evidence are moved to
+`savi-workspaces/saved-builds/<id>` under the common Git directory before
+the remaining folder is rechecked. Git removes the tree without force.
+If a lock remains after a crash, verify the owner and paths before recovery.
+
+### Exceptional backlog
+
+Only for a user-requested migration, first save the registry, a verified Git
+bundle, the branch mapping and a file inventory in private storage. Pass
+`--archive-released <saved-leases.json>` to the cleanup preview. This limits
+the run to exactly matching released records with the same branch, tip,
+base, ID and release time. It allows early retirement of those clean trees
+even if the commits are not integrated. For an absent folder it can retire
+the old registry entry only when Git no longer has the path or branch in
+use and the saved refs still match. Inspect the result before applying
+with `cleanup --apply --archive-released <saved-leases.json>`. Never use
+this option on a schedule or to release an active job.
+
+### Disk use
+
+The manager reports available bytes and `disk.low` below 15 GB. A warning
+does not authorize more deletion. Prefer pnpm's shared content-addressed
+store with `pnpm install --frozen-lockfile --prefer-offline`. Keep mutable
+dependency links, test output and Vite caches local to each worktree.
+Never link an agent's node_modules to another agent's working folder.
 
 The manager coordinates participating writers. Shells and other programs
 can bypass it. Audit reports extra checkouts under ~/source, ~/Documents/Codex

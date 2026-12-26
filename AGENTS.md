@@ -1,7 +1,9 @@
 # Working in Savi
 
 One permanent checkout owns workspace allocation. Codex, Claude and shell
-users share the same local registry. Read-only research needs no reservation.
+users share the same local registry. Read-only reviews need no reservation.
+Use `git show` or `git diff` for inspection. Create an isolated checkout only
+for edits or commands that need a separate working directory.
 
 ## Before writing
 
@@ -91,13 +93,20 @@ users share the same local registry. Read-only research needs no reservation.
 - Check status and test the feature. Commit only your changes on your assigned
   feature branch. Keep pushes, deployments, PR creation and merges into main
   under user control. Never reset, clean or stash another writer's work.
-- Stop your servers. Run `node scripts/workspace.mjs finish ID` from the
-  permanent checkout. After finish, never write to that path under the old ID.
-  If deliberately parking a completed, clean branch for later, use
-  `finish ID --park`. Do not park pending work by default.
-- `node scripts/workspace.mjs cleanup` previews eligibility. Only the manager
-  may retire released temporary trees, after seven days. It never deletes a
-  branch. No age alone proves that work is abandoned. See docs/workspaces.md.
+- Use a single lease across follow-ups. Stop servers and builds before running
+  `node scripts/workspace.mjs finish ID` from the permanent checkout. Never
+  release a different agent's ID. Use the returned cleanup state in handoffs.
+  Finish a completed independent branch with `finish ID --park` when its
+  commits are saved and no working folder is needed. Keep pending work open
+  or finish normally if its checkout still needs to be protected.
+- Finish checks for immediate retirement of unchanged reviews and integrated
+  branches. Explicitly parked work gets 12 hours. Daily cleanup rechecks
+  eligibility. Only the manager may retire worktrees. Keep all branches.
+  Never use a bulk archive during routine maintenance.
+- If `disk.low` is true, warn once and preview cleanup before large builds.
+  Reuse the pnpm store. Never link dependencies across worktrees. Keep
+  writable build outputs isolated.
+  See [workspace policy](docs/workspaces.md) for recovery and safety checks.
 - If a session was interrupted, inspect the lease and establish that the
   writer is done before releasing it. Leave uncertain leases alone.
 - Keep server and client migrations, user data, credentials and generated

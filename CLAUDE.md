@@ -145,8 +145,15 @@ Guidelines to stay inside the allowlist:
 
 Read and follow @AGENTS.md before writing. Use the shared workspace tool for
 every writer. You may create temporary worktrees without confirmation through
-that tool. Work only in your assigned path. Keep branch publication and merges
-under user control. The detailed lifecycle is in docs/workspaces.md.
+that tool. Use read-only Git commands for inspection when possible. Reuse
+your lease and only write in your assigned path. Stop your processes before
+running `node scripts/workspace.mjs finish ID` from the permanent checkout.
+Use `--park` only for completed branches that no longer need their folders.
+Unchanged or integrated work can retire on finish. Parked work gets 12 hours.
+Daily cleanup rechecks released work only. Report low disk space below 15 GB.
+Share pnpm's store only. Never link dependencies across worktrees.
+Never release another agent's lease or force removal. Keep publication and
+merges under user control. See docs/workspaces.md.
 
 ## Testing
 **Always** test your implementations. This includes unit tests and integration tests when applicable. Blackbox testing is preferred. For visual integration tests, please make sure to always verify visual layout, even taking screenshots sparingly if necessary.

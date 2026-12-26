@@ -5,10 +5,10 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync,
-  readdirSync, renameSync, rmdirSync, writeFileSync,
+  readdirSync, renameSync, rmdirSync, statfsSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 function requireThat(condition, message) {
@@ -32,7 +32,7 @@ const primary = dirname(common);
 const directory = join(common, "savi-workspaces");
 const registry = join(directory, "leases.json");
 const mutex = join(directory, "updating");
-const retention = 7 * 24 * 60 * 60 * 1000;
+const retention = 12 * 60 * 60 * 1000;
 const worktrees = join(homedir(), ".codex", "worktrees");
 const output = (value) => console.log(JSON.stringify(value, null, 2));
 
@@ -47,6 +47,10 @@ function folder(item) {
 }
 function workdir(item) {
   return item.temporary ? folder(item) : primary;
+}
+
+function load() {
+  return existsSync(registry) ? JSON.parse(readFileSync(registry, "utf8")) : [];
 }
 
 function locked(action) {
@@ -64,15 +68,13 @@ function locked(action) {
     }
   }
   try {
-    const items = existsSync(registry)
-      ? JSON.parse(readFileSync(registry, "utf8"))
-      : [];
+    const items = load();
     const save = () => {
       const tmp = registry + "." + randomUUID();
       writeFileSync(tmp, JSON.stringify(items, null, 2), { flag: "wx" });
       renameSync(tmp, registry);
     };
-    action(items, save);
+    return action(items, save);
   } finally {
     rmdirSync(mutex);
   }
@@ -82,8 +84,7 @@ const head = (p) => run(p, "rev-parse", "HEAD");
 const branch = (p) => run(p, "branch", "--show-current");
 const edits = (p) =>
   run(p, "status", "--porcelain=v1", "-uall", "--ignore-submodules=none");
-function pending(p) {
-  const admin = run(p, "rev-parse", "--absolute-git-dir");
+function pending(p, admin = run(p, "rev-parse", "--absolute-git-dir")) {
   return [
     "index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-apply",
     "rebase-merge", "BISECT_START", "REVERT_HEAD", "sequencer",
@@ -118,7 +119,7 @@ function start(items, save, args) {
   }
   items.push(item);
   save();
-  output({ ...item, path: workdir(item),
+  output({ ...item, path: workdir(item), disk: disk(),
     note: isolate ? "Use only this folder. Base is a committed snapshot."
       : "You hold the primary checkout until finish." });
 }
@@ -144,7 +145,7 @@ function finish(items, save, args) {
     items.splice(index, 1);
   }
   save();
-  output({ released: id, dirty, path: p });
+  return { item, dirty, p };
 }
 
 function registered() {
@@ -155,75 +156,201 @@ function registered() {
     });
 }
 
+const cacheKeys = [
+  "node_modules", "target", "apps/mobile/node_modules",
+  "apps/desktop/node_modules", "apps/web/node_modules",
+  "packages/ui/node_modules", "packages/shared/node_modules",
+  ".test-runtime/mobile-review",
+];
+
+const entryAt = (p) => lstatSync(p, { throwIfNoEntry: false });
 function cacheDirs(p) {
-  // Preserve even generated dependencies outside the retiring worktree.
-  return ["node_modules", "target", "apps/mobile/node_modules",
-    "apps/desktop/node_modules", "apps/web/node_modules",
-    "packages/ui/node_modules", "packages/shared/node_modules"]
-    .filter((key) => existsSync(join(p, key)));
+  return cacheKeys.filter((key) => entryAt(join(p, key)));
 }
-function eligible(item, trees) {
+
+// An older checkout may have borrowed dependencies via a Windows junction.
+// Move only the link itself, and only for a known sibling dependency root.
+function validCache(p, key, trees) {
+  const d = join(p, key);
+  const entry = lstatSync(d);
+  if (entry.isDirectory()) return realpathSync(d) === d;
+  if (!entry.isSymbolicLink() || !key.endsWith("node_modules") ||
+      realpathSync(dirname(d)) !== dirname(d) || !existsSync(d)) return false;
+  const target = realpathSync(d);
+  return trees.some((t) => t.path !== p && join(t.path, key) === target) &&
+    lstatSync(target).isDirectory();
+}
+
+function borrowed(p, trees) {
+  for (const tree of trees) {
+    if (tree.path === p) continue;
+    for (const key of cacheKeys) {
+      const d = join(tree.path, key);
+      if (!entryAt(d)?.isSymbolicLink() || !existsSync(d)) continue;
+      const target = realpathSync(d);
+      if (target === p || target.startsWith(p + sep)) return true;
+    }
+  }
+  return false;
+}
+
+function disk() {
+  const info = statfsSync(worktreesRoot());
+  const freeBytes = info.bavail * info.bsize;
+  return { freeBytes, low: freeBytes < 15e9, warningBytes: 15e9 };
+}
+
+function worktreesRoot() {
+  return existsSync(worktrees) ? worktrees : homedir();
+}
+
+function inventory() {
+  const trees = registered();
+  const refs = new Map(run(primary, "for-each-ref",
+    "--format=%(refname) %(objectname)", "refs/heads",
+    "refs/remotes/origin/main", "refs/savi/finished")
+    .split("\n").map((line) => line.split(" ")));
+  const bases = ["refs/heads/main", "refs/remotes/origin/main"]
+    .map((ref) => refs.get(ref)).filter(Boolean);
+  const included = new Set(run(primary, "rev-list", "HEAD", ...bases)
+    .split("\n"));
+  return { trees, refs, included };
+}
+
+const pin = (item) => "refs/savi/finished/" + item.id;
+const ref = (item) => "refs/heads/" + item.branch;
+
+function sameRelease(a, b) {
+  return b && a.id === b.id && a.task === b.task && a.temporary &&
+    b.temporary && a.finished && a.finished === b.finished &&
+    a.tip === b.tip && a.parent === b.parent && a.branch === b.branch;
+}
+
+function policy(item, snapshot, archive) {
   if (!item.temporary || !item.finished) return "active";
-  if (!(Date.now() - item.finished >= retention)) return "grace period";
   const p = folder(item);
+  const { refs, trees, included } = snapshot;
   const entry = trees.find((tree) => tree.path === p);
-  if (!entry || !existsSync(p)) return "missing or moved";
-  if (entry.details.some((s) => /^(locked|prunable)/.test(s))) {
+  if (item.branch !== "work/" + item.task + "-" + item.id ||
+      !/^[a-f0-9]{40,64}$/.test(item.tip) ||
+      refs.get(ref(item)) !== item.tip || refs.get(pin(item)) !== item.tip) {
+    return "branch or saved commit changed";
+  }
+  if (!entry || !existsSync(p)) {
+    const moved = trees.some((t) => t.details.includes("branch " + ref(item)));
+    if (archive && !entry && !moved && !existsSync(p) &&
+        !lstatSync(p, { throwIfNoEntry: false })) return "stale record";
+    return "missing or moved";
+  }
+  if (!entry.details.includes("HEAD " + item.tip) ||
+      !entry.details.includes("branch " + ref(item)) ||
+      entry.details.some((s) => /^(locked|prunable)/.test(s))) {
     return "locked or unavailable";
   }
-  const matches = realpathSync(p) === p &&
-    realpathSync(run(p, "rev-parse", "--path-format=absolute",
-      "--git-common-dir")) === common;
-  if (!matches || pending(p)) return "path or Git state changed";
-  if (item.branch !== "work/" + item.task + "-" + item.id ||
-      branch(p) !== item.branch || head(p) !== item.tip ||
-      run(primary, "rev-parse", "refs/savi/finished/" + item.id)
-        !== item.tip) return "branch or saved commit changed";
-  if (!item.park &&
-      run(primary, "rev-list", "--max-count=1", item.tip,
-        "--not", "HEAD")) return "pending integration";
-  if (edits(p)) return "outstanding files";
-  if (run(p, "ls-files", "-v", "-z").split("\0")
-      .some((row) => /^[a-zS] /.test(row))) return "hidden index flags";
+  // A review that made no commits needs no task-name heuristic.
+  if (archive || item.tip === item.parent || included.has(item.tip)) {
+    return null;
+  }
+  if (!(Date.now() - item.finished >= retention)) return "grace period";
+  return item.park ? null : "pending integration";
+}
+
+function validateTree(item, trees) {
+  const p = folder(item);
+  if (realpathSync(p) !== p || !lstatSync(p).isDirectory() ||
+      !lstatSync(join(p, ".git")).isFile()) return "path changed";
+  const [top, dir, admin, tip, current] = run(p, "rev-parse",
+    "--path-format=absolute", "--show-toplevel", "--git-common-dir",
+    "--absolute-git-dir", "HEAD", "--abbrev-ref", "HEAD")
+    .split("\n");
+  if (realpathSync(top) !== p || realpathSync(dir) !== common ||
+      dirname(realpathSync(admin)) !== join(common, "worktrees") ||
+      existsSync(join(admin, "locked")) || pending(p, admin) ||
+      current !== item.branch || tip !== item.tip) {
+    return "path or Git state changed";
+  }
   const caches = cacheDirs(p);
   for (const key of caches) {
-    const d = join(p, key);
-    if (!lstatSync(d).isDirectory() || realpathSync(d) !== d ||
-        run(p, "ls-files", "--", key)) return "unusual cache path";
+    if (!validCache(p, key, trees)) return "unusual cache path";
   }
-  const rest = run(p, "status", "--porcelain=v1", "-uall",
-    "--ignored=matching", "-z").split("\0").some((row) =>
-    row && !caches.some((key) => row.startsWith("!! " + key + "/")));
-  return rest ? "local or ignored files" : null;
+  const indexed = run(p, "ls-files", "-v", "-z").split("\0");
+  if (indexed.some((row) => /^[a-zS] /.test(row))) {
+    return "hidden index flags";
+  }
+  if (indexed.some((row) =>
+    caches.some((key) => row.slice(2) === key ||
+      row.slice(2).startsWith(key + "/")))) {
+    return "tracked build files";
+  }
+  const status = run(p, "status", "--porcelain=v1", "-uall",
+    "--ignore-submodules=none", "--ignored=matching", "-z").split("\0");
+  for (const row of status.filter(Boolean)) {
+    if (!row.startsWith("!! ")) return "outstanding files";
+    if (!caches.some((key) => row === "!! " + key ||
+        row.startsWith("!! " + key + "/"))) {
+      return "local or ignored files";
+    }
+  }
+  return borrowed(p, trees) ? "in use by another checkout" : null;
 }
 
 function retire(item) {
   const p = folder(item);
   const cache = join(directory, "saved-builds", item.id);
   const moved = [];
+  const trees = registered();
+  requireThat(!borrowed(p, trees), "Another checkout needs this folder");
   try {
     for (const key of cacheDirs(p)) {
       const from = join(p, key);
       const to = join(cache, key);
-      requireThat(!existsSync(to), "Cache already preserved");
+      requireThat(validCache(p, key, trees) && !entryAt(to),
+        "Build path changed");
       mkdirSync(dirname(to), { recursive: true });
+      requireThat(realpathSync(dirname(to)) === dirname(to),
+        "Redirected build archive");
       renameSync(from, to);
       moved.push([from, to]);
     }
-    requireThat(!run(p, "status", "--porcelain=v1", "-uall",
-      "--ignored=matching") && head(p) === item.tip &&
-      branch(p) === item.branch && !pending(p),
+    requireThat(!validateTree(item, trees) && !cacheDirs(p).length &&
+      run(primary, "rev-parse", "--verify", pin(item)) === item.tip,
       "Files changed during retirement");
     run(primary, "worktree", "remove", p);
   } catch (e) {
     for (const [from, to] of moved.reverse()) {
-      if (existsSync(p) && !existsSync(from)) renameSync(to, from);
+      if (existsSync(p) && !entryAt(from)) renameSync(to, from);
     }
     throw e;
   }
-  // Remove the empty per-job container only.
   try { rmdirSync(dirname(p)); } catch { /* Keep unrelated files. */ }
   return moved.length ? cache : null;
+}
+
+// Serialize retirement per ID. Git checks and slow disk operations must
+// never hold the registry lock needed by other agents to start or finish.
+function applyOne(item, report, stale) {
+  const lock = join(directory, "removing-" + item.id);
+  mkdirSync(lock);
+  try {
+    const found = load().find((v) => v.id === item.id);
+    requireThat(sameRelease(item, found), "Lease changed");
+    if (stale) {
+      requireThat(!existsSync(folder(item)) &&
+        !registered().some((t) => t.path === folder(item) ||
+          t.details.includes("branch " + ref(item))), "Tree reappeared");
+    } else {
+      report.savedBuilds = retire(item);
+    }
+    locked((items, save) => {
+      const i = items.findIndex((v) => sameRelease(item, v));
+      requireThat(i !== -1, "Lease changed during retirement");
+      items.splice(i, 1);
+      save();
+    });
+    report.state = stale ? "reconciled" : "retired";
+  } finally {
+    rmdirSync(lock);
+  }
 }
 
 function audit(trees) {
@@ -258,32 +385,37 @@ function audit(trees) {
   return { extra, skipped };
 }
 
-function inspect(items, save, apply) {
-  const trees = registered();
-  const reports = [];
-  for (const item of [...items]) {
-    const path = workdir(item);
-    const report = { ...item, path };
-    try {
-      const reason = eligible(item, trees);
-      report.state = reason || "eligible";
-      if (!reason && apply) {
-        report.savedBuilds = retire(item);
-        items.splice(items.indexOf(item), 1);
-        save();
-        report.state = "retired";
-      }
-    } catch (e) {
-      report.state = "blocked";
-      report.error = e.message;
-      process.exitCode = 1;
+function check(item, snapshot, apply, archive) {
+  const report = { ...item, path: workdir(item) };
+  try {
+    const reason = policy(item, snapshot, archive);
+    report.state = reason || validateTree(item, snapshot.trees) || "eligible";
+    if (apply && ["eligible", "stale record"].includes(report.state)) {
+      applyOne(item, report, report.state === "stale record");
     }
-    reports.push(report);
+  } catch (e) {
+    report.state = "blocked";
+    report.error = e.message;
+    process.exitCode = 1;
   }
-  const unmanaged = trees.map((t) => t.path)
+  return report;
+}
+
+function inspect(items, apply, releaseFile) {
+  const snapshot = inventory();
+  const releases = releaseFile
+    ? JSON.parse(readFileSync(releaseFile, "utf8")) : [];
+  const reports = items.map((item) => {
+    const archive = releases.some((v) => sameRelease(item, v));
+    if (releaseFile && !archive) {
+      return { id: item.id, path: workdir(item), state: "excluded" };
+    }
+    return check(item, snapshot, apply, archive);
+  });
+  const unmanaged = snapshot.trees.map((t) => t.path)
     .filter((p) => p !== primary && !reports.some((v) => v.path === p));
   output({ primary, branch: branch(primary), unmanaged, reports,
-    ...(op === "audit" ? audit(trees) : {}) });
+    disk: disk(), ...(op === "audit" ? audit(snapshot.trees) : {}) });
 }
 
 // Keep a private local checkpoint without changing any index or branch.
@@ -324,17 +456,26 @@ const [op = "status", ...args] = process.argv.slice(2);
 try {
   requireThat(realpathSync(join(primary, ".git")) === common,
     "Run from the main Savi repository or a registered worktree");
-  locked((items, save) => {
-    if (op === "start") return start(items, save, args);
-    if (op === "finish") return finish(items, save, args);
-    if (op === "backup") return backup();
-    if (["status", "audit", "cleanup"].includes(op)) {
-      const apply = op === "cleanup" && args[0] === "--apply";
-      requireThat(args.length === Number(apply), "Unexpected arguments");
-      return inspect(items, save, apply);
-    }
-    throw new Error("Expected start, finish, status, audit or cleanup");
-  });
+  if (op === "start") {
+    locked((items, save) => start(items, save, args));
+  } else if (op === "finish") {
+    const done = locked((items, save) => finish(items, save, args));
+    const cleanup = done.item.temporary
+      ? check(done.item, inventory(), true, false) : { state: "primary" };
+    output({ released: done.item.id, dirty: done.dirty, path: done.p,
+      cleanup, disk: disk() });
+  } else if (op === "backup") {
+    backup();
+  } else if (["status", "audit", "cleanup"].includes(op)) {
+    const apply = op === "cleanup" && args[0] === "--apply";
+    if (apply) args.shift();
+    const file = op === "cleanup" && args[0] === "--archive-released" &&
+      args.length === 2 ? args[1] : null;
+    requireThat(!args.length || file, "Unexpected arguments");
+    inspect(load(), apply, file);
+  } else {
+    throw new Error("Expected start, finish, status, audit, backup or cleanup");
+  }
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;
