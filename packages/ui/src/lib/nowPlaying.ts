@@ -4,7 +4,11 @@
 // a fresh user gesture.
 
 import { useSyncExternalStore } from "react";
-import type { DriveEpisode, LibraryEpisode } from "./driveLibrary";
+import {
+  playerIdentity,
+  type DriveEpisode,
+  type LibraryEpisode,
+} from "./driveLibrary";
 
 export interface NowPlaying {
   episode: LibraryEpisode;
@@ -12,6 +16,7 @@ export interface NowPlaying {
   episodeQueue?: LibraryEpisode[];
   /** Memory-only: a deliberate takeover or auto-next may start immediately. */
   autoPlay?: boolean;
+  takeRevision?: number;
 }
 
 export interface NowPlayingOptions {
@@ -139,6 +144,7 @@ export class NowPlayingStore {
   private readonly storage: NowPlayingStorage | null;
   private readonly current = new Map<string, NowPlaying | null>();
   private readonly listeners = new Set<() => void>();
+  private takeRevision = 0;
 
   constructor(storage?: NowPlayingStorage | null) {
     this.storage = storage === undefined ? defaultStorage() : storage;
@@ -195,8 +201,7 @@ export class NowPlayingStore {
     const autoPlay = options.autoPlay === true;
     let next: NowPlaying;
     if (
-      previous?.episode.id === episode.id &&
-      previous.episode.source === episode.source
+      previous && playerIdentity(previous.episode) === playerIdentity(episode)
     ) {
       const episodeUnchanged = sameEpisodeDescriptor(previous.episode, episode);
       if (
@@ -207,6 +212,7 @@ export class NowPlayingStore {
       )
         return;
       next = {
+        ...previous,
         episode: episodeUnchanged ? previous.episode : episode,
         showKey: options.showKey,
         episodeQueue: options.episodeQueue,
@@ -217,6 +223,22 @@ export class NowPlayingStore {
     }
     this.current.set(accountId, next);
     this.persist(accountId, next);
+    this.emit();
+  }
+
+  refreshAfterTakeChange(accountId: string, episode: LibraryEpisode): void {
+    const previous = this.get(accountId);
+    if (
+      episode.source !== "daemon" ||
+      !previous ||
+      playerIdentity(previous.episode) !== playerIdentity(episode)
+    )
+      return;
+    this.current.set(accountId, {
+      ...previous,
+      autoPlay: false,
+      takeRevision: ++this.takeRevision,
+    });
     this.emit();
   }
 
@@ -252,6 +274,13 @@ export function setNowPlaying(
   store.set(accountId, episode, options);
 }
 
+export function refreshNowPlayingAfterTakeChange(
+  accountId: string,
+  episode: LibraryEpisode,
+): void {
+  store.refreshAfterTakeChange(accountId, episode);
+}
+
 export function clearNowPlaying(accountId: string): void {
   store.clear(accountId);
 }
@@ -267,4 +296,28 @@ export function useNowPlaying(accountId: string): NowPlaying | null {
     () => getNowPlaying(accountId),
     () => null,
   );
+}
+
+const relistenStops = new Set<() => void>();
+
+// The native Re-listen player has no audio element in the document.
+export function registerRelistenStop(stop: () => void): () => void {
+  relistenStops.add(stop);
+  return () => {
+    relistenStops.delete(stop);
+  };
+}
+
+export function pauseTakePreviews(active: HTMLAudioElement): void {
+  for (const audio of document.querySelectorAll<HTMLAudioElement>(
+    "audio.take-audio",
+  )) {
+    if (audio !== active && !audio.paused) audio.pause();
+  }
+}
+
+export function pauseForTakePreview(active: HTMLAudioElement): void {
+  if (active.paused) return;
+  relistenStops.forEach((stop) => stop());
+  pauseTakePreviews(active);
 }

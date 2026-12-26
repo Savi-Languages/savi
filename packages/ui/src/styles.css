@@ -1332,6 +1332,10 @@ button.line-translation.retry {
   height: 40px;
 }
 
+.takes-with-mini-player {
+  padding-bottom: 4.25rem;
+}
+
 .takes-foot {
   flex-shrink: 0;
   border-top: 1px solid var(--border);

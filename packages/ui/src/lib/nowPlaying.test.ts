@@ -148,3 +148,30 @@ describe("NowPlayingStore", () => {
     },
   );
 });
+
+it("reloads only the matching account and capture after editing Takes", () => {
+  const storage = new MemoryStorage();
+  const store = new NowPlayingStore(storage);
+  const episode = { ...ep("same-path"), captureId: "first-capture" };
+  const replacement = { ...episode, captureId: "other-capture" };
+  const options = { autoPlay: true, episodeQueue: [episode, ep("next")] };
+
+  store.set("a", episode, options);
+  store.set("b", episode, options);
+  store.refreshAfterTakeChange("a", replacement);
+  expect(store.get("a")?.takeRevision).toBeUndefined();
+
+  store.refreshAfterTakeChange("a", episode);
+  const refreshed = store.get("a");
+  expect(refreshed?.takeRevision).toBe(1);
+  expect(refreshed?.autoPlay).toBe(false);
+  expect(refreshed?.episodeQueue).toEqual(options.episodeQueue);
+  expect(store.get("b")?.takeRevision).toBeUndefined();
+  expect(store.get("b")?.autoPlay).toBe(true);
+  expect(new NowPlayingStore(storage).get("a")?.takeRevision).toBeUndefined();
+
+  store.set("a", replacement, options);
+  store.refreshAfterTakeChange("a", episode);
+  expect(store.get("a")?.episode).toEqual(replacement);
+  expect(store.get("a")?.takeRevision).toBeUndefined();
+});

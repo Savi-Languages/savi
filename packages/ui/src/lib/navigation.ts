@@ -22,7 +22,11 @@
 // with `/v2/`, `/assets/`, `/drive-audio`, or name a real file (`/sw.js`).
 
 import { useSyncExternalStore } from "react";
-import { episodeKey, type LibraryEpisode } from "./driveLibrary";
+import {
+  episodeKey,
+  playerIdentity,
+  type LibraryEpisode,
+} from "./driveLibrary";
 import { sha256Hex } from "./sha256";
 
 /** The five sidebar destinations. */
@@ -130,7 +134,7 @@ export function isReadingDocument(
  * different audio sources. */
 export function episodeNeighbors(
   queue: readonly LibraryEpisode[] | undefined,
-  current: Pick<LibraryEpisode, "id" | "source">,
+  current: Pick<LibraryEpisode, "id" | "source" | "captureId">,
 ): {
   index: number;
   total: number;
@@ -138,9 +142,9 @@ export function episodeNeighbors(
   next: LibraryEpisode | undefined;
 } | null {
   if (!queue?.length) return null;
+  const identity = playerIdentity(current);
   const index = queue.findIndex(
-    (candidate) =>
-      candidate.id === current.id && candidate.source === current.source,
+    (candidate) => playerIdentity(candidate) === identity,
   );
   if (index < 0) return null;
   return {

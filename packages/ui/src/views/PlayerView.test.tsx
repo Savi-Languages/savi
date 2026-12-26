@@ -2016,3 +2016,46 @@ it.each(["Retry", "Play"])(
     expect(media.m.paused).toBe(false);
   },
 );
+
+it("saves the final compact position before dismissal", async () => {
+  const view = await mount();
+  const { media } = view;
+  const audio = h.state.audio!;
+  const props = { episode, onBack: () => {}, onSynthesis: () => {} };
+  media.metadata();
+  play();
+  act(() => media.at(13.2));
+
+  view.rerender(<PlayerView {...props} minimized onDismiss={view.unmount} />);
+  expect(view.container.querySelector("audio")).toBe(audio);
+  expect(media.m.paused).toBe(false);
+
+  // The browser delivers pause asynchronously, after this view disappears.
+  audio.pause = vi.fn(() => {
+    media.m.paused = true;
+    queueMicrotask(() => audio.dispatchEvent(new Event("pause")));
+  });
+  media.m.currentTime = 13.75;
+  fireEvent.click(screen.getByRole("button", { name: "Close the player" }));
+  expect(media.m.paused).toBe(true);
+  expect(local()?.positionMs).toBe(13_750);
+});
+
+it("hands playback to Review and waits for Play after leaving", async () => {
+  const view = await mount();
+  const { media } = view;
+  const props = { episode, onBack: () => {}, onSynthesis: () => {} };
+  media.metadata();
+  play();
+  view.rerender(<PlayerView {...props} minimized competingAudio />);
+  expect(media.m.paused).toBe(true);
+  const disabled = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Playback paused during Review",
+  });
+  expect(disabled.disabled).toBe(true);
+
+  view.rerender(<PlayerView {...props} minimized />);
+  expect(media.m.paused).toBe(true);
+  play();
+  expect(media.m.paused).toBe(false);
+});

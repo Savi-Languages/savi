@@ -1,10 +1,6 @@
-import type { LibraryEpisode } from "./driveLibrary";
+import { playerIdentity, type LibraryEpisode } from "./driveLibrary";
 import { compareEpisodesLatestFirst, showGroups } from "./episodeDisplay";
 import { buildShowLibrary } from "./showLibrary";
-
-function sameEpisode(a: LibraryEpisode, b: LibraryEpisode): boolean {
-  return a.id === b.id && a.source === b.source;
-}
 
 /** The route key for an episode in the full Re-listen library. */
 export function continuousShowKey(
@@ -62,7 +58,10 @@ export function nextContinuousEpisode(
   queue: readonly LibraryEpisode[],
   current: LibraryEpisode,
 ): LibraryEpisode | undefined {
-  const index = queue.findIndex((candidate) => sameEpisode(candidate, current));
+  const identity = playerIdentity(current);
+  const index = queue.findIndex(
+    (candidate) => playerIdentity(candidate) === identity,
+  );
   if (index < 0 || queue.length === 0) return undefined;
   return queue[(index + 1) % queue.length];
 }

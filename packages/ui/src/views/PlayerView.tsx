@@ -14,6 +14,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import { fault, toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api, daemonApi, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
+import { pauseTakePreviews, registerRelistenStop } from "../lib/nowPlaying";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
@@ -173,6 +175,8 @@ interface Props {
    * shell.
    */
   minimized?: boolean;
+  competingAudio?: boolean;
+  takeRevision?: number;
   /**
    * Keep retained audio mounted, but let another full-screen player own the
    * bottom chrome.
@@ -203,6 +207,8 @@ export default function PlayerView({
   accountId,
   autoPlay = false,
   minimized = false,
+  competingAudio = false,
+  takeRevision = 0,
   hideCompactControls = false,
   withSidebar = false,
   onBack,
@@ -306,9 +312,8 @@ export default function PlayerView({
   const studyPreferences = useReadingPreferences(studyRepository.scope);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
-    if (hideCompactControls) audioRef.current?.pause();
-  }, [hideCompactControls]);
+  const audioBlocked = competingAudio || hideCompactControls;
+  const competing = useRef(audioBlocked);
   const appLang = useAppLang();
   const reportedLang = episode.lang ?? sidecar?.lang;
   const sourceLang =
@@ -341,7 +346,7 @@ export default function PlayerView({
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
-    enabled: !hasNativeListeningTime(),
+    enabled: !audioBlocked && !hasNativeListeningTime(),
     kind: "relisten",
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
@@ -356,7 +361,7 @@ export default function PlayerView({
     },
     // Sitting on a loaded-but-unstarted episode, or on one that has finished,
     // is not relistening — even with the tab focused and the mouse moving.
-    everPlayed: () => (audioRef.current?.played.length ?? 0) > 0,
+    everPlayed: () => !minimized && (audioRef.current?.played.length ?? 0) > 0,
     ended: () => audioRef.current?.ended ?? false,
     // The witness for a screen-off phone, whose timers and timeupdate can sit
     // tens of seconds apart while the audio plays on (SV-59).
@@ -475,6 +480,7 @@ export default function PlayerView({
   const rafRef = useRef<number | null>(null);
   // wall-clock of the last throttled currentMs update
   const sampleAtRef = useRef(0);
+  const persistBeforeClose = useRef<() => void>(() => {});
   // a seek requested before metadata loaded
   const pendingSeekRef = useRef<number | null>(null);
   // Whether `pendingSeekRef` holds an AUTOMATIC restore — the open's resume
@@ -581,7 +587,13 @@ export default function PlayerView({
         }
         fallbackRevokeRef.current?.();
         fallbackRevokeRef.current = resolved.revoke ?? null;
+        if (takeRevision > 0 && latestEpisodeRef.current.source === "daemon") {
+        const src = new URL(resolved.url, location.href);
+        src.searchParams.set("takeRevision", String(takeRevision));
+        setAudioSrc(src.href);
+      } else {
         setAudioSrc(resolved.url);
+      }
       })
       .catch((e: unknown) => {
         if (sourceGenRef.current !== gen) return;
@@ -601,6 +613,7 @@ export default function PlayerView({
   const audioKey = JSON.stringify([
     accountId,
     episodeAssetKey(episode, "audio"),
+    takeRevision,
     daemonApi.baseUrl,
   ]);
   const latestEpisodeRef = useRef(episode);
@@ -728,6 +741,7 @@ export default function PlayerView({
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
     if (
+      competing.current ||
       !("mediaSession" in navigator) ||
       typeof navigator.mediaSession.setPositionState !== "function"
     ) {
@@ -1174,9 +1188,21 @@ export default function PlayerView({
   // screen-off phone also keeps saving from the timeupdate-driven sample loop
   // while audio plays, so an abrupt kill loses at most one tick.
   useEffect(() => {
-    const persist = (keepalive: boolean) => {
-      if (!dirtyRef.current) return; // nothing changed since the last flush
+    const persist = (keepalive: boolean, closing = false) => {
       const audio = audioRef.current;
+      const previousMs = lastSampleMsRef.current ?? restoreAnchorRef.current;
+      if (
+        closing &&
+        audio &&
+        !audio.paused &&
+        !audio.ended &&
+        audio.currentTime * 1000 > previousMs &&
+        positionIsListeners(audio)
+      ) {
+        dirtyRef.current = true;
+        movedAtRef.current = Date.now();
+      }
+      if (!dirtyRef.current) return;
       // During unmount the ref is already null — fall back to the last
       // position known to be the listener's.
       const at =
@@ -1198,6 +1224,7 @@ export default function PlayerView({
         dirtyRef.current = false;
       }
     };
+    persistBeforeClose.current = () => persist(false, true);
     const onLeave = () => persist(true);
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist(true);
@@ -1540,7 +1567,28 @@ export default function PlayerView({
     }
   }, []);
 
+  const pausePlayback = useCallback(() => {
+    const audio = audioRef.current;
+    const pending = wantPlayRef.current;
+    stopPendingPlayback();
+    sentencePreviewRef.current?.cancel();
+    if (audio && (pending || !audio.paused)) audio.pause();
+  }, [stopPendingPlayback]);
+
+  useLayoutEffect(() => registerRelistenStop(pausePlayback), [pausePlayback]);
+
+  useLayoutEffect(() => {
+    competing.current = audioBlocked;
+    if (audioBlocked) {
+      if (autoPlay) autoStartedRef.current = true;
+      pausePlayback();
+    }
+    engagement.sample();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- latest inputs
+  }, [audioBlocked, autoPlay, minimized, pausePlayback]);
+
   const playAudio = useCallback(() => {
+    if (competing.current) return;
     const audio = audioRef.current;
     if (!audio) return;
     sentencePreviewRef.current?.cancel();
@@ -1760,13 +1808,15 @@ export default function PlayerView({
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
+    if (audioBlocked || !("mediaSession" in navigator)) return;
+    const metadata = new MediaMetadata({
       title: sidecar?.title ?? episode.title,
       artist: episode.show || "Savi",
       artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
     });
+    navigator.mediaSession.metadata = metadata;
     navigator.mediaSession.setActionHandler("play", () => {
+      if (competing.current) return;
       sentencePreviewRef.current?.cancel();
       sleepTimer.current?.beforePlay();
       if (updateFallback(true)) return;
@@ -1804,6 +1854,8 @@ export default function PlayerView({
     });
     updatePositionState();
     return () => {
+      if (navigator.mediaSession.metadata !== metadata) return;
+      navigator.mediaSession.metadata = null;
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);
@@ -1813,6 +1865,7 @@ export default function PlayerView({
       navigator.mediaSession.setActionHandler("seekto", null);
     };
   }, [
+    audioBlocked,
     sidecar,
     episode.title,
     goPrev,
@@ -2092,6 +2145,10 @@ export default function PlayerView({
           checkpointReadyRef.current = true;
         }
         const actuallyPlaying = !audio.paused && !audio.ended;
+        if (actuallyPlaying && competing.current) {
+          audio.pause();
+          return;
+        }
         setPlaying((wasPlaying) =>
           wasPlaying === actuallyPlaying ? wasPlaying : actuallyPlaying,
         );
@@ -2103,8 +2160,13 @@ export default function PlayerView({
         }
         handleTimeUpdate();
       }}
-      onPlay={() => {
-        if (audioRef.current?.paused) return;
+      onPlay={({ currentTarget: audio }) => {
+        if (audio.paused) return;
+        if (competing.current) {
+          audio.pause();
+          return;
+        }
+        pauseTakePreviews();
         setAudioError(null);
         sentencePreviewRef.current?.observePlay();
         subtitleBoundaryRef.current.observePlay();
@@ -2140,7 +2202,7 @@ export default function PlayerView({
         stopClock();
         releaseAudible();
         sample(); // capture the exact stop position
-        if ("mediaSession" in navigator)
+        if (!competing.current && "mediaSession" in navigator)
           navigator.mediaSession.playbackState = "paused";
         const audio = audioRef.current;
         if (
@@ -2275,7 +2337,7 @@ export default function PlayerView({
           }
           if (!restoredRef.current) restoreAnchorRef.current = to;
           restoredRef.current = true;
-        } else if (autoPlay && !autoStartedRef.current) {
+        } else if (autoPlay && !competing.current && !autoStartedRef.current) {
           // Reached from the previous episode: start this one at its
           // beginning, never at a stale saved resume point — nor at one the
           // cloud answers with later, so this counts as the listener's seek.
@@ -2464,18 +2526,24 @@ export default function PlayerView({
             <button
               type="button"
               onClick={togglePlay}
+              disabled={competingAudio}
               className={
                 "flex h-9 w-9 shrink-0 items-center justify-center " +
                 "rounded-full bg-accent text-accent-ink"
               }
-              aria-label={showPause ? "Pause" : "Play"}
+              aria-label={
+                competingAudio ? "Playback paused during Review"
+                  : showPause ? "Pause" : "Play"
+              }
             >
               <Icon name={showPause ? "pause" : "play"} size={18} />
             </button>
             <button
               type="button"
               onClick={() => {
-                audioRef.current?.pause();
+                engagement.sample();
+                persistBeforeClose.current();
+                pausePlayback();
                 onDismiss?.();
               }}
               className={

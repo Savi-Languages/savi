@@ -1047,3 +1047,28 @@ test(
     ).toBeVisible();
   },
 );
+
+test("the mini player leaves the Takes rebuild button clear", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=takes");
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  await activate(button("Player settings"), info);
+  await activate(button("Choose capture"), info);
+  await activate(page.getByRole("checkbox").first(), info);
+  const rebuild = button("Rebuild episode");
+  const reopen = button("Open the player");
+  await expect(rebuild).toBeEnabled();
+  await expect(reopen).toBeInViewport();
+  const action = await rebuild.boundingBox();
+  const player = await reopen.boundingBox();
+  if (!action || !player) throw Error("Missing Takes controls");
+  expect(action.y + action.height).toBeLessThanOrEqual(player.y);
+  const audio = page.locator("audio:not(.take-audio)");
+  await audio.evaluate((node) => node.setAttribute("data-before-rebuild", "1"));
+  await activate(rebuild, info);
+  await expect(page.getByText("Rebuilt — 2 lines kept.")).toBeVisible();
+  await expect(page.locator("[data-before-rebuild]")).toHaveCount(0);
+  await activate(reopen, info);
+  await expect(button("Player settings")).toBeVisible();
+});
