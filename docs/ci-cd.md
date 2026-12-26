@@ -10,6 +10,7 @@ Khalifa’s PRs once they are ready.
 | [Preflight](../.github/workflows/preflight.yml) | none | [PR checks](#pr-checks) |
 | [Verification](../.github/workflows/pr-verification.yml) | none | PR evidence and approval |
 | [`native-mobile.yml`](../.github/workflows/native-mobile.yml) | Android unit tests, lint and debug build plus iOS QA build for relevant paths | none |
+| [Capture regression tests](../.github/workflows/capture-tests.yml) | none | macOS capture regressions |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
@@ -168,6 +169,13 @@ The native mobile workflow runs on relevant pushes to main and on manual
 dispatch. It checks Android and builds Android and iOS QA artifacts
 without publishing a release. Run it separately when validating changes
 to the native apps or their shared code.
+
+**Capture regression tests** run on macOS for PR changes to the daemon,
+core crate, root `Cargo.toml` or `Cargo.lock`, or the capture workflow.
+The job runs `cargo test --locked -p savi-daemon -- capture playback_state`
+and covers the idle sweep, recorder and playback-state regressions. It uses
+read-only repository permissions, cancels superseded runs, and has a
+30-minute timeout. The workflow also supports manual dispatch.
 
 The full Tests workflow still runs on main and manual dispatch. Before
 merging, run it on the candidate branch and verify its head. To include
