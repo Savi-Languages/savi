@@ -693,12 +693,20 @@ export async function driveSyncCycle(
         } catch {
           prepared = false;
         }
-        if (!current()) return result;
+        // Preparation may outlive this account or a return to the player.
+        if (!current()) {
+          result.keptLocal += 1;
+          return result;
+        }
         if (!prepared) {
           result.keptLocal += 1;
           result.note =
             "Upload complete. Keeping local files until vocabulary " +
             "preparation syncs.";
+          continue;
+        }
+        if (deps.openEpisodes?.().includes(manifest.episodeId)) {
+          result.keptLocal += 1;
           continue;
         }
         // Every artifact is verified and preparation acknowledged → reclaim.
