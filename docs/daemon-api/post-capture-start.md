@@ -23,12 +23,13 @@ JSON body (`CaptureStartBody`):
 | `lang` | string \| null | No | Episode language. |
 | `audio` | bool \| null | No | SV-18: `true` = the daemon records audio itself via its per-process browser tap; `false` = subtitles-only session. **Absent = legacy chunk mode** — a pre-SV-18 extension records tab audio and POSTs chunks, so the tap must NOT also start (double audio). |
 | `browser` | string \| null | No | Browser-family hint (`chrome`, `firefox`, `edge`, `brave`, `vivaldi`, `chromium`, `safari`) narrowing the tap's process match. Unknown/absent = tap every known browser family. |
+| `requirePlaybackGeneration` | bool | No | Opt in to generation checks for playback, subtitle writes, and finish requests from this start. Defaults to false. |
 
 ## Response
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ captureId, audio }`. |
+| `200 OK` | Body `{ captureId, audio }`, with `playbackGeneration` when opted in. |
 | `400 Bad Request` | `episodeId` empty/whitespace. Body: `{ "error": "episodeId is required" }`. |
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Working-dir / manifest write failure. |
@@ -36,6 +37,7 @@ JSON body (`CaptureStartBody`):
 | Field | Type | Notes |
 | --- | --- | --- |
 | `captureId` | string | Deterministic `safe(episodeId)` (path-unsafe chars collapse to `_`). The same `episodeId` always yields the same `captureId`, which is what makes resume work. |
+| `playbackGeneration` | string | Opaque identifier for this start. Present when the daemon accepts the opt-in. Persist it and attach it to each [playback batch](./post-capture-playback-state.md), [subtitle write](./post-capture-subtitles.md), and [finish request](./post-capture-finish.md) produced by this start. |
 | `audio.state` | string | `recording` (tap armed) \| `disabled` (`audio: false`) \| `unavailable` (macOS < 14.4, Windows < 10 build 20348, permission denied — see `reason`) \| `legacy` (`audio` absent). |
 | `audio.reason` | string \| null | Human-readable cause when `unavailable`. |
 | `audio.sourceApp` | string \| null | Bundle id(s) the tap matched, when already known. Clients should SHOW this: "recording" is otherwise unverifiable without inspecting the daemon's working directory, and "which process is it tapping?" is the first question a capture that records silence raises. |

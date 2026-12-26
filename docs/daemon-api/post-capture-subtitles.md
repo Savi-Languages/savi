@@ -17,6 +17,7 @@ JSON body (`CaptureSubtitlesBody`):
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `captureId` | string | Yes | The session id from `/v2/capture/start`. |
+| `playbackGeneration` | string | When opted in | Value returned by the start that issued this request. |
 | `content` | string | Yes | The full subtitle file content. |
 | `format` | string | Yes | Must be `"srt"` or `"vtt"`; any other value is rejected with `400`. |
 
@@ -29,6 +30,7 @@ JSON body (`CaptureSubtitlesBody`):
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
 | `409 Conflict` | The request identifies a different account from the live capture owner. |
+| `409 Conflict` | The generation is stale or missing for an opted-in capture. The current capture is unaffected. |
 | `500 Internal Server Error` | Manifest write failure. |
 
 ```json
