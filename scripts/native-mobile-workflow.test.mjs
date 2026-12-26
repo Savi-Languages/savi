@@ -17,7 +17,11 @@ test("native QA builds cover the Reading fixture and its stylesheet", () => {
   const paths = [...mainPushPaths.matchAll(/^ {6}- "([^"]+)"/gm)].map(
     ([, path]) => path,
   );
-  for (const input of ["apps/web/qa/reading.tsx", "apps/web/src/index.css"]) {
+  for (const input of [
+    "apps/web/qa/reading.tsx",
+    "apps/web/qa/readingWav.ts",
+    "apps/web/src/index.css",
+  ]) {
     assert.ok(paths.includes(input), `${input} must select the native builds`);
   }
 });

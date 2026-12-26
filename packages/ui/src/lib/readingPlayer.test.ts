@@ -58,6 +58,38 @@ describe("resume before audio metadata", () => {
     }
   });
 
+  it.each([0, 5000])(
+    "keeps a playing stream ahead of %i ms when metadata arrives late",
+    async (start) => {
+      const { audio, player, ready, metadata } = setup();
+      try {
+        player.resumeAt(start, ready);
+        await player.play();
+        audio.currentTime = start / 1000 + 0.5;
+        metadata();
+        expect(audio.currentTime).toBe(start / 1000 + 0.5);
+        expect(player.snapshot().timeMs).toBe(start + 500);
+        expect(ready).toHaveBeenCalledOnce();
+      } finally {
+        player.dispose();
+      }
+    },
+  );
+
+  it("seeks a previously loaded stream back to its saved point", () => {
+    const { audio, player, ready, metadata } = setup();
+    try {
+      metadata();
+      audio.currentTime = 8;
+      audio.paused = false;
+      player.resumeAt(5000, ready);
+      expect(audio.currentTime).toBe(5);
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      player.dispose();
+    }
+  });
+
   it("does not rewind the first samples on a fresh stream", () => {
     const { audio, player, ready, metadata } = setup();
     try {
