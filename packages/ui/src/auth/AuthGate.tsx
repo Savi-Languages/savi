@@ -143,7 +143,7 @@ export default function AuthGate({
       busy = true;
       setRetrying(true);
       try {
-        if (trigger === "reconnect") api.retrySettingsConnection();
+        if (trigger !== "timer") api.retrySettingsConnection();
         await check(false, trigger === "manual");
       } finally {
         busy = false;
