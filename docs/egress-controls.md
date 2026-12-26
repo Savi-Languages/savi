@@ -4,7 +4,7 @@
 
 This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds gzip negotiation for existing responses. The new study coverage endpoint is extracted into a separate PR paired with #72. No schema migration or projection-version change.
 
-The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress-fix.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
+The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode cache](episode-analysis-cache.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
 
 ## Settings
 

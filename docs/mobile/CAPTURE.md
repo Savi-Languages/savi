@@ -1,6 +1,10 @@
-# Native capture implementation plan
+# Native playback capture
 
-Status: segmented Android recording for 0.72.0; iOS cross-app recording remains open.
+See [iOS capture](IOS-CAPTURE.md) for the ReplayKit implementation and
+physical-device acceptance limits. Simulator transcription alone cannot
+establish that another app's audio can be captured on a physical iPhone.
+
+## Android 10 and newer
 
 Android Settings → Device audio starts an explicit MediaProjection consent flow.
 The audio permission enables playback capture; notification permission is optional
@@ -24,48 +28,21 @@ speech. Review opens the existing local Whisper preview. Saving a book is an
 explicit separate action; raw audio is never automatically uploaded. Deleting a
 recording also removes its unfinished capture-import draft.
 
-Native acceptance so far: OS consent cancellation, permission denial/retry,
-38.176 seconds of audible fixture PCM with exact saved duration, actual eight-
-passage English transcript preview, background capture, notification Stop,
-silent-source state, account-change isolation and interrupted-file recovery. No real personal recordings
-or learning events were created. Physical-device/source-app acceptance is open. The 0.72 accelerated fixture
-uses ten-second parts only in the isolated QA bundle; normal builds always use
-ten-minute parts. Seven segmentation tests cover exact PCM across boundaries,
-whole-session bounds, file-open failure, interruption, legacy metadata and active
-file/account guards. Native acceptance produced five parts totaling 40.8 seconds,
-continued in the background, retained identical durations after process restart,
-and opened Part 2 in local Whisper as a two-passage transcript preview. The
-transcript was not saved to a personal account. A first Maestro playback attempt
-did not start its fixture; actual audible acceptance used the rendered QA button
-and native system consent, with subsequent restart/transcript Maestro checks.
+## Acceptance boundaries
+
+- Verify PCM, headers, duration and storage limits first. Exercise the real
+  consent dialog, denial, retry, revocation, notification Stop and repeated
+  starts in the isolated emulator. The accelerated QA fixture uses ten-second
+  parts. Regular builds use ten-minute parts.
+- Check the final partial part, background capture, restart, interrupted
+  files, account changes and low storage. Preview a saved part in local
+  Whisper without uploading recordings or creating learning events.
+- Check silent and protected playback separately. Source apps can disallow
+  capture. Synthetic audio cannot establish physical source-app compatibility.
 
 The mobile Whisper helper's macOS test package minimum is 13.3, matching its
-bundled official binary; this does not change desktop Savi's own runtime target.
-
-## Implementation plan and remaining platform work
-
-1. Baseline: desktop captures audio locally; mobile imports files and runs local
-   Whisper. Android now has a native playback recording service; iOS does not.
-2. Acceptance: explicit user start/OS consent, visible recording state and Stop,
-   owner-scoped local audio, stop on permission revocation, and review before any
-   Reading save. Capturing must not upload raw audio or invent learning events.
-3. Android path: Android 10+ AudioPlaybackCapture plus MediaProjection and a
-   foreground service. Capture permitted media/game audio, exclude Savi's own UID
-   in ordinary builds, and write bounded mono 16 kHz WAV off the main thread.
-   The QA bundle may capture only its original synthetic playback for acceptance.
-4. Failure handling: denied/revoked permissions, silent/protected sources, full
-   storage, app/process interruption, account change, repeated start/stop, and
-   incomplete recordings. Unavailable sources must be labelled, never reported as
-   successfully captured. Source apps can disallow playback capture.
-5. Validation: first test PCM/header/duration/storage boundaries, then real OS
-   consent and fixture capture on the dedicated Android emulator, then local
-   transcription/preview. iOS cross-app capture requires a ReplayKit broadcast
-   extension and shared-container/signing work; simulator file transcription is
-   not evidence of iOS cross-app capture or physical-device readiness.
+bundled binary. The desktop app has its own runtime target.
 
 Android source: [playback capture](https://developer.android.com/media/platform/av-capture),
 [MediaProjection lifecycle and consent](https://developer.android.com/media/grow/media-projection).
 iOS source: [ReplayKit broadcast picker](https://developer.apple.com/documentation/replaykit/rpsystembroadcastpickerview).
-
-This plan changes no cloud endpoint or database. Existing Reading and event
-contracts remain unchanged. No production recording is used for synthetic QA.

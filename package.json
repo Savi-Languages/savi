@@ -34,6 +34,7 @@
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
     "lint:architecture": "node scripts/lint-architecture.mjs",
+    "lint:hygiene": "node scripts/lint-hygiene.mjs && pnpm lint:comments",
     "lint:comments": "node scripts/lint-comments.mjs",
     "lint:ui": "node scripts/lint-ui.mjs",
     "lint:width": "node scripts/line-width.mjs",

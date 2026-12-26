@@ -276,12 +276,37 @@ cloud's is unauthenticated text.
 
 ## The docs
 
-- [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
-- [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
-- [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
-- [`ondoku-reading-parity.md`](ondoku-reading-parity.md) — Reading feature matrix, implementation decisions, and verification record.
-- [`reading-cloud-rollout.md`](reading-cloud-rollout.md) — production backend rollout and authenticated cross-device acceptance evidence.
-- [`reading-visual-qa.md`](reading-visual-qa.md) — responsive reader, import, dictionary, and playback QA evidence.
+| Owning code | Purpose | References |
+| --- | --- | --- |
+| [Cloud](../crates/savi-cloud/) | HTTP contract | [Endpoints](cloud-api/README.md) |
+| [Daemon](../crates/savi-daemon/) | Local HTTP contract | [Endpoints](daemon-api/README.md) |
+| [Storage](../crates/savi-cloud/migrations/) | SQLite and Postgres schema | [Tables](database/README.md) |
+| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](auth-architecture-decision.md), [Observability](observability.md), [Progress](account-progress.md), [Compatibility](live-backend-compat.md) |
+| [Learning UI](../packages/ui/) | Learning and capture decisions | [Capture](immersion-loop-design.md), [Scope](immersion-learning-scope.md), [Targets](target-words-design.md), [Discovery](episode-discovery-design.md) |
+| [Core](../crates/savi-core/) | Vocabulary and scheduling | [Review](review-algorithm.md), [Licenses](third-party-data.md), [Depth weights](superpowers/specs/2026-07-31-depth-weight-training-design.md), [Hover grading](superpowers/specs/2026-08-18-hover-gloss-as-partial-again-design.md) |
+| [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](chat-scenes.md), [Shows](show-simulation.md), [Media design](superpowers/specs/2026-08-29-media-simulation-design.md) |
+| [CI](../.github/workflows/) | Build and release checks | [CI](ci-cd.md), [Windows](windows.md), [Runbook](manual-verification.md), [Phone QA](mobile-review-qa.md) |
+| [Tooling](../scripts/) | Workspace and regression checks | [Workspaces](workspaces.md), [Repairs](repair.md) |
+| [Learning UI](../packages/ui/) | Shared component migration | [Coast](coast-migration.md) |
+| [Cloud](../crates/savi-cloud/) | Egress and playback caching | [Controls](egress-controls.md), [Cache](episode-analysis-cache.md) |
+| [Cloud](../crates/savi-cloud/) | Historical deployment evidence | [Latency](egress-latency-2026-10-11.md), [Pixel](egress-verification-2026-10-11.md), [Release](egress-final-readiness-2026-10-11.md) |
+| [Learning UI](../packages/ui/) | Reading and rollout | [Parity](ondoku-reading-parity.md), [Rollout](reading-cloud-rollout.md), [Visual QA](reading-visual-qa.md), [Device QA](reading-phone-qa-2026-09-22.md) |
+| [Cloud](../crates/savi-cloud/) | Playback receipts | [Review](heard-receipt-review.md), [Rollout](heard-receipt-rollout.md) |
+| [Web](../apps/web/) | Playback integrations | [Spotify](spotify-web.md) |
+| [Mobile](../apps/mobile/) | Native architecture and parity | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Rollout](mobile/CLOUD-ROLLOUT.md), [Study](mobile-study.md) |
+| [Mobile](../apps/mobile/) | Audio and transcription | [Capture](mobile/CAPTURE.md), [iOS](mobile/IOS-CAPTURE.md), [Transcription](mobile/LOCAL-TRANSCRIPTION.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md) |
+| [Mobile](../apps/mobile/) | Anki interchange | [Export](mobile/ANKI-EXPORT.md), [Evidence](mobile/ANKI-EVIDENCE.md) |
+
+The owning module maintains these references. Keep each endpoint or table
+in its section index. READMEs, licenses, skills and repository instructions
+belong beside the code or workflow they describe.
+
+Keep temporary plans, fix logs and one-off QA reports in issues or PRs.
+At completion, retain decisions and reusable checks in the existing reference.
+Reviewers verify the scope and relevance of each change. Run `pnpm lint:hygiene`
+before sharing changes. It checks repository paths, documented ownership,
+relative inline links, generated output, asset budgets and comment patterns.
+Files over 1 MiB require an explicit reviewed budget in the checker.
 
 API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc
