@@ -2122,7 +2122,16 @@ export default function PlayerView({
         // Ignore stale events from a replaced stream or a rapid resume.
         if (!event.currentTarget.paused) return;
         if (playAfterFallbackRef.current === null) {
-          wantPlayRef.current = false;
+          // An errored browser element can deliver a queued pause while
+          // recovery is waiting for a token. Explicit Pause clears intent
+          // directly, and native transport controls report it here.
+          if (
+            !recoveringRef.current ||
+            !event.currentTarget.error ||
+            hasNativePlayback()
+          ) {
+            wantPlayRef.current = false;
+          }
           setPlaying(false);
         }
         stopClock();
