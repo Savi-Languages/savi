@@ -265,7 +265,10 @@ function daemonFetch(script: DaemonScript) {
       return res(
         (importBodies.length ? script.manifestAfterImport : undefined) ??
           script.manifests?.[id] ??
-          manifest({ episodeId: id }),
+          manifest({
+            episodeId: id,
+            captureId: episodes.find((ep) => ep.id === id)?.captureId ?? null,
+          }),
       );
     }
     // Byte fetches — check /recap/audio BEFORE /audio (recap ends with /audio).
@@ -321,7 +324,7 @@ it(
       episodes: [
         { id, title, show: title, lang: "ja", lineCount: 5, durationMs: 60000 },
       ],
-      manifests: { [id]: manifest({ episodeId: id, title }) },
+      manifests: { [id]: manifest({ episodeId: id, title, captureId: null }) },
     });
     const result = await driveSyncCycle(deps({ drive, fetchFn }));
     expect(result.uploaded).toBe(4);
@@ -335,6 +338,17 @@ it(
       }
   },
 );
+
+it("defers a recording replaced after the episode list was read", async () => {
+  const drive = new FakeDrive();
+  const { fetchFn, calls } = daemonFetch({
+    manifests: { "Show/Ep1": manifest({ captureId: "replacement" }) },
+  });
+  const result = await driveSyncCycle(deps({ drive, fetchFn }));
+  expect(result.waiting).toBe(1);
+  expect(drive.created).toHaveLength(0);
+  expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+});
 
 it(
   "keeps a previous account's recording " +
