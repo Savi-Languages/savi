@@ -146,9 +146,7 @@ export default function AuthGate({
       if (!failed) setAdmitted(true);
     }
 
-    async function retry(
-      trigger: "timer" | "reconnect" | "manual" = "timer",
-    ) {
+    async function retry(trigger: "timer" | "reconnect" | "manual" = "timer") {
       if (stopped || busy || (!failed && !offlineSnapshot)) return;
       clearTimeout(timer);
       if (navigator.onLine === false) {

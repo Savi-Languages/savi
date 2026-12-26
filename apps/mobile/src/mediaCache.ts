@@ -439,10 +439,13 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
       progress: (value: { done: number; total: number }) => void,
       check: () => void,
     ): Promise<void> {
-      return saveBatch(episodes.map((ep) => driveLibraryEpisode(ep)), {
-        progress,
-        check,
-      });
+      return saveBatch(
+        episodes.map((ep) => driveLibraryEpisode(ep)),
+        {
+          progress,
+          check,
+        },
+      );
     },
     remove(ep: LibraryEpisode): Promise<void> {
       return serial(async (owner, check) => {
