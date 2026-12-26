@@ -414,6 +414,28 @@ it(
   },
 );
 
+it("keeps sign-out visible while mobile finishes a pending login", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const signOutSession = vi.fn(async () => {
+    await pending;
+    throw new Error("offline");
+  });
+  render(<AuthGate {...props} signOutSession={signOutSession} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(screen.getByRole("status").textContent).toMatch(/signing out/i);
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  expect(signOutSession).toHaveBeenCalledOnce();
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(screen.getByRole("alert").textContent).toMatch(/could not finish/i);
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
 it("shows a failed sign-out instead of silently ignoring it", async () => {
   await mount();
   mocks.signOut.mockResolvedValue({ error: new Error("offline") });
