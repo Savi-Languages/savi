@@ -1,22 +1,32 @@
 // driveSyncCycle tests over a fake Drive + scripted daemon fetch.
 //
-// Trick: the fake Drive echoes md5 = the uploaded byte content (decoded), and
-// the daemon returns bytes `content-<kind>` with manifest md5 `content-<kind>`.
-// So a correct upload verifies automatically; a mismatch is forced by flipping
-// the fake to return "corrupt".
+// Drive and daemon fixtures use real binary checksums. A corrupt transfer
+// is simulated by returning a bad checksum.
 
 import { describe, expect, it, vi } from "vitest";
 import { tauriDeps, coverageAddedMs, driveSyncCycle, sidecarSpans, type DriveSyncDeps } from "./driveSync";
 import type { AudioSyncSettings, DriveFile, SaviAppProperties, SyncFileKind, SyncManifest } from "@savi/ui";
 import { DriveError } from "@savi/ui";
+import { md5Hex } from "./driveChecksum";
 
 const KINDS: SyncFileKind[] = ["audio", "sidecar", "subtitles", "recap"];
 
+const subtitleTrack =
+  "1\n00:00:00,000 --> 00:00:01,000\nFirst dialogue\n\n" +
+  "2\n00:00:01,000 --> 00:00:02,000\nSecond dialogue\n";
+
 function bytesFor(kind: SyncFileKind): Uint8Array {
-  return new TextEncoder().encode(`content-${kind}`);
+  return new TextEncoder().encode(
+    kind === "subtitles" ? subtitleTrack : `content-${kind}`,
+  );
 }
+
+function md5(bytes: string | Uint8Array): string {
+  return md5Hex(typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
+}
+
 function md5For(kind: SyncFileKind): string {
-  return `content-${kind}`;
+  return md5(bytesFor(kind));
 }
 
 function manifest(over: Partial<SyncManifest> = {}): SyncManifest {
@@ -94,7 +104,7 @@ class FakeDrive {
       id,
       name: id,
       size: bytes.byteLength,
-      md5Checksum: this.opts.corrupt ? "corrupt" : new TextDecoder().decode(bytes),
+      md5Checksum: this.opts.corrupt ? "corrupt" : md5(bytes),
     };
   }
   async resumableCreate(
@@ -160,6 +170,7 @@ interface DaemonScript {
    *  default `content-sidecar` bytes are unparseable, which (deliberately)
    *  falls back to importing. */
   localSidecarJson?: string;
+  changedSubtitles?: string;
 }
 
 /** A scripted daemon fetch + a call ledger. */
@@ -209,7 +220,11 @@ function daemonFetch(script: DaemonScript) {
             : new TextEncoder().encode(script.localSidecarJson),
         );
       }
-      if (url.endsWith("/subtitles")) return bytesRes(bytesFor("subtitles"));
+      if (url.endsWith("/subtitles")) {
+        return bytesRes(script.changedSubtitles === undefined
+          ? bytesFor("subtitles")
+          : new TextEncoder().encode(script.changedSubtitles));
+      }
     }
     if (method === "DELETE") {
       if (script.duringUpload && url.endsWith("/sync-manifest")) {
@@ -372,6 +387,82 @@ describe("driveSyncCycle upload", () => {
 
     return existing;
   }
+
+  it.each(["different", "unknown", "duplicate", "remote-only"] as const)(
+    "keeps both copies when the remote subtitle track is %s",
+    async (scenario) => {
+      const list = syncedFiles();
+      const remoteTrack = list.find((file) => file.id === "remote-subtitles")!;
+      const competingTrack = md5(subtitleTrack.replace("dialogue", "captions"));
+      if (scenario === "duplicate") {
+        remoteTrack.createdTime = "2026-01-01T00:00:00Z";
+        list.push({
+          ...remoteTrack,
+          id: "other-subtitles",
+          md5Checksum: competingTrack,
+          createdTime: "2026-02-01T00:00:00Z",
+        });
+      } else if (scenario === "unknown") {
+        delete remoteTrack.md5Checksum;
+      } else if (scenario === "different") {
+        remoteTrack.md5Checksum = competingTrack;
+      }
+      const local = manifest();
+      if (scenario === "remote-only") {
+        local.files = local.files.filter((file) => file.kind !== "subtitles");
+      }
+      const drive = new FakeDrive({ list });
+      const { fetchFn, calls } = daemonFetch({
+        manifests: { [local.episodeId]: local },
+      });
+
+      const result = await driveSyncCycle(deps({ drive, fetchFn }));
+
+      expect(drive.updated).toEqual([]);
+      expect(drive.created).toEqual([]);
+      expect(drive.metadataUpdates).toEqual([]);
+      expect(drive.trashed).toEqual([]);
+      expect(result.keptLocal).toBe(1);
+      expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+    },
+  );
+
+  it("waits for matching subtitle bytes before starting an upload", async () => {
+    const drive = new FakeDrive({
+      list: syncedFiles().filter((file) => file.id !== "remote-subtitles"),
+    });
+    const { fetchFn, calls } = daemonFetch({
+      changedSubtitles: subtitleTrack.replace("First", "Furst"),
+    });
+
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(drive.created).toEqual([]);
+    expect(drive.updated).toEqual([]);
+    expect(drive.metadataUpdates).toEqual([]);
+    expect(drive.trashed).toEqual([]);
+    expect(result.waiting).toBe(1);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+    const retry = await driveSyncCycle(deps({ drive }));
+    expect(retry).toMatchObject({ uploaded: 1, deleted: 1, waiting: 0 });
+    expect(drive.created.map((file) => file.name)).toEqual(["Ep1.srt"]);
+    expect(drive.updated).toEqual([]);
+  });
+
+  it("rejects changed bytes before replacing an existing Drive file", async () => {
+    const list = syncedFiles();
+    list.find((file) => file.id === "remote-sidecar")!.md5Checksum = "old";
+    const drive = new FakeDrive({ list });
+    const { fetchFn, calls } = daemonFetch({ localSidecarJson: "changed-bytes!" });
+
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(drive.updated).toEqual([]);
+    expect(drive.trashed).toEqual([]);
+    expect(result.waiting).toBe(1);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
 
   it("defers a reclaimed episode path", async () => {
     const existing = syncedFiles();
@@ -643,12 +734,12 @@ describe("driveSyncCycle merge-back", () => {
   const span = (a: number, b: number) => ({ sourceStartMs: a, sourceEndMs: b });
   const sidecarOf = (spans: ReturnType<typeof span>[]) => JSON.stringify({ spans });
   /** A manifest whose sidecar CONTENT is `json`, so the fake's
-   *  content-echoed-as-md5 upload verification still holds. */
+   *  upload verification still holds. */
   const manifestWithSidecar = (json: string): SyncManifest =>
     manifest({
       files: KINDS.map((kind) =>
         kind === "sidecar"
-          ? { kind, size: json.length, md5: json }
+          ? { kind, size: new TextEncoder().encode(json).byteLength, md5: md5(json) }
           : { kind, size: bytesFor(kind).byteLength, md5: md5For(kind) },
       ),
     });
