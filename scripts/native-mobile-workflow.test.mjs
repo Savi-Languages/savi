@@ -21,3 +21,19 @@ test("native QA builds cover the Reading fixture and its stylesheet", () => {
     assert.ok(paths.includes(input), `${input} must select the native builds`);
   }
 });
+
+test("Android-only runs are opt-in and never suppress iOS on main", () => {
+  const workflow = readFileSync(
+    new URL("../.github/workflows/native-mobile.yml", import.meta.url),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const [triggers, jobs] = workflow.split("\njobs:\n");
+  assert.doesNotMatch(triggers, /pull_request/);
+  assert.match(triggers, /workflow_dispatch:\s+inputs:\s+android_only:/);
+  assert.match(triggers, /type: boolean\n        default: false/);
+  const [android, ios] = jobs.split("\n  ios:\n");
+  assert.match(android, /runs-on: ubuntu-latest/);
+  assert.doesNotMatch(android, /android_only/);
+  const condition = "github.event_name == 'push' || !inputs.android_only";
+  assert.equal(ios.split("\n")[0].trim(), "if: " + condition);
+});

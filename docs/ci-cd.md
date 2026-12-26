@@ -17,6 +17,11 @@ Khalifa’s PRs once they are ready.
 Web previews are automatic (a cheap static build); backend previews are
 label-gated (each is a full Rust build) — see below.
 
+Native mobile builds run on relevant pushes to `main`. Manual runs build
+both hosts by default. Select `android_only` to check the Android QA APK
+on Linux without allocating a macOS runner. The Android job checks the
+application ID, bundled web entry point and both transcription libraries.
+
 **Runtime secrets stay on the services, not in CI.** `gcloud run deploy --image`
 preserves the current revision's env vars, so `DATABASE_URL` / `SUPABASE_JWKS_URL`
 are never handled by GitHub Actions. The web build needs no `VITE_SAVI_API_URL`
