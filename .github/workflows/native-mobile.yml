@@ -12,6 +12,11 @@ on:
       - "pnpm-workspace.yaml"
       - ".github/workflows/native-mobile.yml"
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: Run only the Android QA build for this manual check
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -42,7 +47,20 @@ jobs:
           "ndk;28.2.13676358"
       - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
         working-directory: apps/mobile/android
+      - name: Verify the packaged QA app, web entry point and native libraries
+        working-directory: apps/mobile/android
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$analyzer" manifest application-id "$apk")" = \
+            com.savilanguages.mobile.qa
+          unzip -p "$apk" assets/public/index.html > /dev/null
+          for abi in arm64-v8a x86_64; do
+            unzip -p "$apk" "lib/$abi/libsavi_transcription.so" > /dev/null
+          done
   ios:
+    if: github.event_name == 'push' || !inputs.android_only
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
