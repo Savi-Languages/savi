@@ -1765,6 +1765,12 @@ for (const fallback of [false, true]) {
       play();
       armSleepTimer();
       const audio = h.state.audio!;
+      if (overdue && !fallback) {
+        // load() already paused the element, so pause() emits no event.
+        vi.mocked(audio.pause).mockImplementationOnce(() => {
+          expect(audio.paused).toBe(true);
+        });
+      }
       act(() => {
         if (fallback) {
           h.state.stream.instances[0].opts.onFatal(new Error("offline"));
@@ -1902,5 +1908,82 @@ it.each([
     } finally {
       prime.mockRestore();
     }
+  },
+);
+
+it.each([
+  { deadline: "active", overdue: false },
+  { deadline: "overdue", overdue: true },
+])(
+  "Pause during automatic media recovery preserves an $deadline sleep deadline",
+  async ({ overdue }) => {
+    const source = await import("../lib/audioSource");
+    let releaseToken!: () => void;
+    const token = new Promise<void>((resolve) => {
+      releaseToken = resolve;
+    });
+    const prime = vi
+      .spyOn(source, "primeServiceWorkerToken")
+      .mockReturnValueOnce(token);
+    try {
+      const { media } = await mount();
+      act(() => media.metadata());
+      play();
+      armSleepTimer();
+      act(() => media.fail());
+      const audio = h.state.audio!;
+      expect(audio.error?.code).toBe(4);
+      expect(prime).toHaveBeenCalledOnce();
+      expect(audio.load).not.toHaveBeenCalled();
+
+      if (overdue) vi.setSystemTime(Date.now() + 301_000);
+      fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+      const timerStillArmed =
+        screen.queryByRole("button", { name: /Sleep timer: .* remaining/ }) !==
+        null;
+      releaseToken();
+      await flush();
+
+      expect(audio.load).toHaveBeenCalledOnce();
+      expect(audio.play).toHaveBeenCalledOnce();
+      expect(media.m.paused).toBe(true);
+      expect(timerStillArmed).toBe(true);
+      if (overdue) {
+        expect(
+          screen.getByText("Sleep timer finished. Playback paused."),
+        ).toBeTruthy();
+      } else {
+        expect(
+          screen.getByRole("button", { name: /Sleep timer: .* remaining/ }),
+        ).toBeTruthy();
+      }
+      play();
+      expect(audio.play).toHaveBeenCalledTimes(2);
+      expect(media.m.paused).toBe(false);
+    } finally {
+      prime.mockRestore();
+    }
+  },
+);
+
+it.each(["Retry", "Play"])(
+  "%s stays available after a visible media failure",
+  async (action) => {
+    const { media } = await mount();
+    act(() => media.metadata());
+    play();
+    act(() => media.fail(1));
+    const audio = h.state.audio!;
+    expect(audio.error?.code).toBe(1);
+    expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    await flush();
+    expect(audio.load).toHaveBeenCalledOnce();
+    expect(audio.play).toHaveBeenCalledTimes(action === "Play" ? 2 : 1);
+    expect(media.m.paused).toBe(action === "Retry");
+    if (action === "Retry") play();
+    expect(media.m.paused).toBe(false);
   },
 );
