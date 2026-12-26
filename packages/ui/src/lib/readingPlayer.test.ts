@@ -151,7 +151,7 @@ describe("resume before audio metadata", () => {
     }
   });
 
-  it("keeps an explicit clip past the last cue while duration is zero", async () => {
+  it("allows a clip past the last cue when duration is zero", async () => {
     const { audio, player, metadata } = setup();
     try {
       audio.duration = 0;
