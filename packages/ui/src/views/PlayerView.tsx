@@ -1326,18 +1326,11 @@ export default function PlayerView({
     }
   }, []);
 
-  const showPause = playing && audioError === null;
-  const togglePlay = useCallback(() => {
+  const playAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (!showPause) sleepTimer.current?.beforePlay();
-    if (updateFallback(!showPause)) return;
-    if (showPause) {
-      wantPlayRef.current = false;
-      setPlaying(false);
-      audio.pause();
-      return;
-    }
+    sleepTimer.current?.beforePlay();
+    if (updateFallback(true)) return;
     wantPlayRef.current = true;
     if (audio.error) {
       // An errored element can never play; reload it (a user gesture, so no
@@ -1367,26 +1360,27 @@ export default function PlayerView({
         }),
       );
     });
-  }, [recoverAudio, showPause, updateFallback]);
+  }, [recoverAudio, updateFallback]);
+
+  const showPause = playing && audioError === null;
+  const togglePlay = useCallback(() => {
+    if (!showPause) {
+      playAudio();
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio || updateFallback(false)) return;
+    wantPlayRef.current = false;
+    setPlaying(false);
+    audio.pause();
+  }, [playAudio, showPause, updateFallback]);
 
   const playFromLine = useCallback(
     (line: SidecarLine) => {
       seekToMs(line.startMs);
-      const audio = audioRef.current;
-      if (!audio) return;
-      void audio.play().catch((e: unknown) => {
-        const detail =
-          e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-        setError(
-          fault({
-            component: "ui.playerView",
-            code: "playback_failed",
-            detail,
-          }),
-        );
-      });
+      playAudio();
     },
-    [seekToMs],
+    [seekToMs, playAudio],
   );
 
   const cycleSpeed = () =>

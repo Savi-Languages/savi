@@ -1,7 +1,8 @@
 # CI/CD
 
 The [workflows](../.github/workflows/) separate PR checks, full testing,
-previews and releases.
+previews and releases. The review request workflow asks Leon to review
+Khalifa’s PRs once they are ready.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
