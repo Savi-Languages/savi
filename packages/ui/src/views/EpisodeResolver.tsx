@@ -70,7 +70,8 @@ export default function EpisodeResolver({ pending }: Props) {
   const retry = () => {
     setState("loading");
     if (syncFailed || !syncLoaded) {
-      void loadAudioSync(api).finally(() => setAttempt((n) => n + 1));
+      const settings = api.getSettings("audioSyncSettings", { retry: "wait" });
+      void loadAudioSync(api, settings).finally(() => setAttempt((n) => n + 1));
     } else {
       setAttempt((n) => n + 1);
     }

@@ -60,7 +60,7 @@ it(
     expect(fetch).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(19000);
     await expect(
-      api.getSettings("captureConsent", { retry: true }),
+      api.getSettings("captureConsent", { retry: "immediate" }),
     ).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockResolvedValue(response(200));
@@ -69,6 +69,19 @@ it(
     expect(fetch).toHaveBeenCalledTimes(2);
   },
 );
+it("cancels a deferred settings retry after an account switch", async () => {
+  vi.useFakeTimers();
+  const { api, fetch } = setup(async () =>
+    response(503, {}, { "Retry-After": "2" }),
+  );
+  await expect(api.getSettings()).rejects.toThrow();
+  const waiting = api.getSettings("audioSyncSettings", { retry: "wait" });
+  const rejected = expect(waiting).rejects.toThrow(/changed|superseded/i);
+  api.setToken("second");
+  await vi.advanceTimersByTimeAsync(2000);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 it(
   "expires successful settings and does not leak them between " +
     "accounts/backends",

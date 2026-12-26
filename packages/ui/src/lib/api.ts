@@ -930,10 +930,12 @@ export class ApiClient {
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
-  /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
+  /** All mutable per-user settings, keyed by name (e.g. `audioSync`).
+   *  A user retry can bypass local backoff or wait out a server Retry-After.
+   */
   getSettings(
     reason = "unspecified",
-    options: { retry?: boolean } = {},
+    options: { retry?: "immediate" | "wait" } = {},
   ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
@@ -985,10 +987,27 @@ export class ApiClient {
       return Promise.resolve(copy(this.settingsCached.value));
     }
     const failure = this.settingsFailure;
-    const retryAt = options.retry ? failure?.retryAt : failure?.until;
-    if (failure && retryAt !== undefined && retryAt > Date.now()) {
-      this.settingsCounters.suppressed++;
-      return Promise.reject(failure.error);
+    if (failure) {
+      const retryAt = options.retry ? failure.retryAt : failure.until;
+      const delay = retryAt - Date.now();
+      if (delay > 0) {
+        if (
+          options.retry === "wait" &&
+          failure.error instanceof ApiError &&
+          failure.error.retryAfterMs !== undefined
+        ) {
+          return new Promise<void>((resolve) => {
+            setTimeout(resolve, Math.min(delay, 2_147_483_647));
+          }).then(() => {
+            if (!current()) {
+              throw new Error("Settings request superseded or account changed");
+            }
+            return this.getSettings(reason, { retry: "immediate" });
+          });
+        }
+        this.settingsCounters.suppressed++;
+        return Promise.reject(failure.error);
+      }
     }
     this.settingsCounters.requests++;
     const pending = this.getJson<SettingsResponse>("/v2/settings")

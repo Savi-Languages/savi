@@ -2840,15 +2840,6 @@ mod pg {
             // "SAVI MIGR" + version
             const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001;
 
-            sqlx::raw_sql(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (
-                     name          TEXT PRIMARY KEY,
-                     applied_at_ms BIGINT NOT NULL
-                 )",
-            )
-            .execute(&self.pool)
-            .await?;
-
             let mut conn = self.pool.acquire().await?;
             sqlx::query("SELECT pg_advisory_lock($1)")
                 .bind(MIGRATION_LOCK)
@@ -2856,6 +2847,15 @@ mod pg {
                 .await?;
 
             let result = async {
+                sqlx::raw_sql(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations (
+                         name          TEXT PRIMARY KEY,
+                         applied_at_ms BIGINT NOT NULL
+                     )",
+                )
+                .execute(&mut *conn)
+                .await?;
+
                 let applied: std::collections::HashSet<String> =
                     sqlx::query_scalar::<_, String>(
                         "SELECT name FROM \
@@ -6138,6 +6138,96 @@ mod pg {
             duration_ms: row.get("duration_ms"),
             updated_at_ms: row.get("updated_at_ms"),
         }
+    }
+
+    #[tokio::test]
+    async fn postgres_bootstraps_the_migration_ledger_under_lock() {
+        use sqlx::Connection;
+        use std::time::Duration;
+
+        let Ok(url) = std::env::var("SAVI_TEST_DATABASE_URL") else {
+            return;
+        };
+        let mut isolated = url::Url::parse(&url).unwrap();
+        assert_eq!(isolated.host_str(), Some("127.0.0.1"));
+        assert_eq!(isolated.path(), "/savi_feature_test");
+
+        let schema = format!("migration_{}", uuid::Uuid::new_v4().simple());
+        let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+        sqlx::raw_sql(&format!("CREATE SCHEMA {schema}"))
+            .execute(&mut db)
+            .await
+            .unwrap();
+        isolated
+            .query_pairs_mut()
+            .append_pair("options[search_path]", &schema);
+
+        let mut blocker = db.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(0x5A56_4D49_4752_0001_i64)
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+
+        let first = PgStore::connect_for_tests(isolated.as_str())
+            .await
+            .unwrap();
+        let second = PgStore::connect_for_tests(isolated.as_str())
+            .await
+            .unwrap();
+        let mut pids = Vec::new();
+        for store in [&first, &second] {
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+            pids.push(pid);
+        }
+        let migrate = |store: PgStore| async move { store.migrate().await };
+        let one = tokio::spawn(migrate(first));
+        let two = tokio::spawn(migrate(second));
+        let waited = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiters: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks
+                     WHERE pid=ANY($1) AND locktype='advisory' AND NOT granted",
+                )
+                .persistent(false)
+                .bind(&pids)
+                .fetch_one(&mut *blocker)
+                .await
+                .unwrap();
+                if waiters == 2 || one.is_finished() || two.is_finished() {
+                    return waiters == 2;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or(false);
+        let ledger = format!("{schema}.schema_migrations");
+        let early: Option<String> =
+            sqlx::query_scalar("SELECT to_regclass($1)::text")
+                .bind(&ledger)
+                .fetch_one(&mut *blocker)
+                .await
+                .unwrap();
+        blocker.rollback().await.unwrap();
+
+        one.await.unwrap().unwrap();
+        two.await.unwrap().unwrap();
+        let count_sql = format!("SELECT count(*) FROM {ledger}");
+        let applied: i64 = sqlx::query_scalar(&count_sql)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+            .execute(&mut db)
+            .await
+            .unwrap();
+        assert!(waited, "both migrations should wait for the same lock");
+        assert!(early.is_none(), "the ledger appeared before taking the lock");
+        assert!(applied > 0);
     }
 
     #[tokio::test]

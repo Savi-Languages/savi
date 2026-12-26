@@ -113,6 +113,12 @@ async fn persist_pending(
     pending: &[Pending],
 ) -> anyhow::Result<usize> {
     let mut tx = pool.begin().await?;
+    sqlx::raw_sql(
+        "SET LOCAL lock_timeout = '100ms';
+         SET LOCAL statement_timeout = '1s'",
+    )
+    .execute(&mut *tx)
+    .await?;
     let mut saved = 0;
     for batch in pending.chunks(BATCH) {
         saved += persist(&mut tx, user, batch).await? as usize;
@@ -291,10 +297,12 @@ pub(super) async fn browse(
     if !pending.is_empty() {
         // Reuse this request's work on the next page even when the background
         // backfill is busy. Rows skipped here can still be filled later.
-        match persist_pending(&store.pool, user, &pending).await {
-            Ok(saved) if saved == pending.len() => {}
-            Ok(_) => start_backfill(store.pool.clone()),
-            Err(error) => {
+        let fill = persist_pending(&store.pool, user, &pending);
+        let budget = std::time::Duration::from_secs(1);
+        match tokio::time::timeout(budget, fill).await {
+            Ok(Ok(saved)) if saved == pending.len() => {}
+            Ok(Ok(_)) | Err(_) => start_backfill(store.pool.clone()),
+            Ok(Err(error)) => {
                 crate::savi_warn!("Shelf projection write failed: {error}");
                 start_backfill(store.pool.clone());
             }
