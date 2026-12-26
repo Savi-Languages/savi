@@ -6,7 +6,7 @@ use crate::watch_shelf::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{Executor, PgPool, Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use tokio::sync::Semaphore;
 
@@ -113,11 +113,10 @@ async fn persist_pending(
     pending: &[Pending],
 ) -> anyhow::Result<usize> {
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql(
+    tx.execute(sqlx::raw_sql(
         "SET LOCAL lock_timeout = '100ms';
          SET LOCAL statement_timeout = '1s'",
-    )
-    .execute(&mut *tx)
+    ))
     .await?;
     let mut saved = 0;
     for batch in pending.chunks(BATCH) {
