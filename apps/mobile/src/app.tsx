@@ -50,7 +50,11 @@ import {
   continuousShowKey,
 } from "../../../packages/ui/src/lib/continuousPlaybackQueue";
 import { selectAccountCache } from "./accountCache";
-import { createAuthCallback, playerEpisodeId } from "./deepLink";
+import {
+  createAuthCallback,
+  listenForAppUrls,
+  playerEpisodeId,
+} from "./deepLink";
 import { nativeAudio, releaseEpisodeAudio } from "./nativeAudio";
 import { installNativeListening } from "./nativeListening";
 import { selectPlaybackAccount } from "./playbackAccount";
@@ -80,20 +84,19 @@ const auth =
         detectSessionInUrl: false,
       })
     : null;
-const completeSignIn = auth
-  ? createAuthCallback((code) => {
-      void auth.auth
-        .exchangeCodeForSession(code)
-        .then(({ error }) => {
-          if (error) throw error;
-        })
-        .catch(() => {
-          window.alert(
-            "Sign-in link could not be completed. Sign in with your email " +
-              "and password.",
-          );
-        });
-    })
+const authCallback = auth
+  ? createAuthCallback(
+      async (code) => {
+        const { error } = await auth.auth.exchangeCodeForSession(code);
+        if (error) throw error;
+      },
+      () => auth.auth.signOut(),
+      () =>
+        window.alert(
+          "Sign-in link could not be completed. Sign in with your email " +
+            "and password.",
+        ),
+    )
   : null;
 
 // Auth removal (including expiry) invalidates resumable controls even if the
@@ -217,18 +220,10 @@ function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
   const [pendingEpisodeId, setPendingEpisodeId] = useState<string | null>(null);
   useEffect(() => {
-    let active = true;
-    const handleUrl = (url: string) => {
-      if (!active) return;
-      completeSignIn?.(url);
+    const stopUrls = listenForAppUrls(NativeApp, (url) => {
+      void authCallback?.handle(url);
       const episode = playerEpisodeId(url);
       if (episode) setPendingEpisodeId(episode);
-    };
-    const open = NativeApp.addListener("appUrlOpen", ({ url }) =>
-      handleUrl(url),
-    );
-    void NativeApp.getLaunchUrl().then((launch) => {
-      if (launch?.url) handleUrl(launch.url);
     });
     const state = NativeApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
@@ -243,8 +238,7 @@ function MobileApp() {
       window.dispatchEvent(new Event(connected ? "online" : "offline"));
     });
     return () => {
-      active = false;
-      void open.then((h) => h.remove());
+      stopUrls();
       void state.then((h) => h.remove());
       void back.then((h) => h.remove());
       void net.then((h) => h.remove());
@@ -269,6 +263,7 @@ function MobileApp() {
       </div>
       <AuthGate
         client={auth}
+        signOutSession={authCallback?.signOut}
         signedIn={(session, signOut) => (
           <AccountApp
             key={session.user.id}

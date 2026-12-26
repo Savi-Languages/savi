@@ -29,6 +29,7 @@ import LoginForm from "./LoginForm";
 interface Props {
   client: SupabaseClient;
   beforeSignOut?: () => Promise<boolean>;
+  signOutSession?: SupabaseClient["auth"]["signOut"];
   signInPaused?: boolean;
   /** Rendered once signed in, given the session + a sign-out callback. */
   signedIn: (session: Session, signOut: () => void) => ReactNode;
@@ -44,6 +45,7 @@ interface Props {
 export default function AuthGate({
   client,
   beforeSignOut,
+  signOutSession,
   signInPaused,
   signedIn,
 }: Props) {
@@ -193,7 +195,9 @@ export default function AuthGate({
       if (beforeSignOut && !(await beforeSignOut()))
         throw new Error("Desktop sync did not stop");
       if (previous.current !== account) return;
-      const result = await client.auth.signOut();
+      const result = await (signOutSession
+        ? signOutSession()
+        : client.auth.signOut());
       // A successful logout publishes SIGNED_OUT through useSession.
       if (!result?.error) return;
     } catch {
