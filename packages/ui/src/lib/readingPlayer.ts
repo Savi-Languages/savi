@@ -48,9 +48,9 @@ export class ReadingPlayer {
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
   private stoppedAtBoundary = false;
-  /** A native pause event can arrive after a backward seek was requested. Do
+  /** A queued pause event can arrive after a backward seek was requested. Do
    * not interpret that stale pre-seek position as the new boundary ending
-   * until native playback confirms it started near the requested position. */
+   * until playback confirms the new position. */
   private awaitingBoundarySeekMs: number | null = null;
   private endMs: number | null = null;
   private pendingResume: { seekMs?: number; landed?: boolean } | null = null;
@@ -148,9 +148,8 @@ export class ReadingPlayer {
     );
   }
   private get durationMs() {
-    return Number.isFinite(this.audio.duration)
-      ? this.audio.duration * 1000
-      : Infinity;
+    const seconds = this.audio.duration;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Infinity;
   }
   private get shownDurationMs() {
     return Number.isFinite(this.durationMs)
@@ -240,8 +239,9 @@ export class ReadingPlayer {
       observedMediaState &&
       !this.audio.paused &&
       !this.audio.ended &&
-      mediaTime >= Math.max(0, this.awaitingBoundarySeekMs - 100) &&
-      mediaTime <= this.awaitingBoundarySeekMs + 1000
+      (!this.audio.setPlaybackBoundary ||
+        (mediaTime >= Math.max(0, this.awaitingBoundarySeekMs - 100) &&
+          mediaTime <= this.awaitingBoundarySeekMs + 1000))
     )
       this.awaitingBoundarySeekMs = null;
     if (
@@ -284,8 +284,7 @@ export class ReadingPlayer {
       else if (
         this.endMs !== null ||
         this.audio.ended ||
-        (Number.isFinite(this.audio.duration) &&
-          this.audio.currentTime >= this.audio.duration)
+        this.audio.currentTime * 1000 >= this.durationMs
       )
         return;
       else this.continuingTail = true;
@@ -373,6 +372,15 @@ export class ReadingPlayer {
     }
   }
   seek(ms: number) {
+    // A scrub is bounded by the visible timeline until metadata arrives.
+    // A clip may start in the audio tail beyond the last transcript cue.
+    const duration = this.durationMs;
+    const limit = Number.isFinite(duration)
+      ? duration
+      : this.catalogDurationMs || Infinity;
+    this.seekPosition(ms, limit);
+  }
+  private seekPosition(ms: number, limit: number) {
     this.stoppedAtBoundary = false;
     this.pendingStartMs = null;
     this.continuingTail = false;
@@ -381,7 +389,7 @@ export class ReadingPlayer {
     this.stopAt = null;
     this.awaitingBoundarySeekMs = null;
     this.audio.setPlaybackBoundary?.(null);
-    const target = Math.max(0, Math.min(ms, this.durationMs));
+    const target = Math.max(0, Math.min(ms, limit));
     this.update({ waiting: false, timeMs: target, displayActive: -1 });
     if (this.pendingResume) this.pendingResume = { seekMs: target };
     this.initialMs =
@@ -418,7 +426,7 @@ export class ReadingPlayer {
   }
   seekToAudio(ms: number) {
     this.checkStart(ms);
-    this.seek(ms);
+    this.seekPosition(ms, this.durationMs);
     if (!Number.isFinite(this.durationMs)) this.pendingStartMs = ms;
   }
   async clip(startMs: number, endMs: number, slow = false) {
@@ -427,8 +435,7 @@ export class ReadingPlayer {
     this.pause();
     this.seekToAudio(startMs);
     this.stopAt = Math.min(endMs, this.durationMs);
-    if (this.audio.setPlaybackBoundary)
-      this.awaitingBoundarySeekMs = startMs;
+    this.awaitingBoundarySeekMs = startMs;
     this.audio.setPlaybackBoundary?.(this.stopAt);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);
     if (slow) {
