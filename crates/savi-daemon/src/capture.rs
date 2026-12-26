@@ -115,7 +115,7 @@ pub struct SegmentMeta {
 #[derive(Debug)]
 pub struct CaptureSession {
     pub capture_id: String,
-    sync_owner: Option<String>,
+    pub(crate) sync_owner: Option<String>,
     pub episode_id: String,
     pub show: Option<String>,
     /// Stable platform show id ("netflix:80209013") for library grouping.
