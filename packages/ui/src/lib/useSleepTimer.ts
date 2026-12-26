@@ -30,20 +30,22 @@ export function useSleepTimer(
     setRemainingSeconds(0);
   }, [audioRef]);
 
-  const sample = useCallback(() => {
-    if (deadlineRef.current === null) return;
-    const remaining = deadlineRef.current - Date.now();
-    if (remaining <= 0) {
-      // Disarm before pause dispatches more media events. A later, deliberate
-      // play starts normally, without an expired timer pausing it again.
-      clear();
-      onExpire?.();
-      audioRef.current?.pause();
-      setMessage("Sleep timer finished. Playback paused.");
-    } else {
-      setRemainingSeconds(Math.ceil(remaining / 1000));
-    }
+  const expireIfDue = useCallback(() => {
+    if (deadlineRef.current === null || deadlineRef.current > Date.now())
+      return false;
+    // Disarm before pause dispatches more media events. A later, deliberate
+    // play starts normally, without an expired timer pausing it again.
+    clear();
+    onExpire?.();
+    audioRef.current?.pause();
+    setMessage("Sleep timer finished. Playback paused.");
+    return true;
   }, [audioRef, clear, onExpire]);
+
+  const sample = useCallback(() => {
+    if (expireIfDue() || deadlineRef.current === null) return;
+    setRemainingSeconds(Math.ceil((deadlineRef.current - Date.now()) / 1000));
+  }, [expireIfDue]);
 
   const start = useCallback(
     (minutes: number) => {
@@ -113,6 +115,7 @@ export function useSleepTimer(
 
   return {
     beforePlay,
+    expireIfDue,
     active: deadline !== null,
     remainingSeconds,
     message,

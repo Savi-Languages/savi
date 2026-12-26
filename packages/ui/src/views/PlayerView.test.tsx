@@ -1711,3 +1711,146 @@ it("ignores a queued timer pause after a fresh Play", async () => {
   expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
   expect(media.m.paused).toBe(false);
 });
+
+for (const activation of ["keyboard Escape", "keyboard preset", "pointer"]) {
+  it(`seeks with arrows after ${activation} closes the sleep timer`, async () => {
+    const { container, media } = await mount();
+    act(() => {
+      media.metadata();
+      media.at(1);
+    });
+    const trigger = screen.getByRole("button", { name: "Sleep timer" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const preset = screen.getByRole("button", { name: "5 min" });
+    preset.focus();
+    fireEvent.keyDown(preset, { key: "ArrowRight" });
+    expect(media.m.currentTime).toBe(1);
+    if (activation === "keyboard Escape")
+      fireEvent.keyDown(preset, { key: "Escape" });
+    else fireEvent.click(preset, { detail: activation === "pointer" ? 1 : 0 });
+
+    const focused =
+      activation === "pointer"
+        ? screen.getByRole("button", { name: /^Play$/ })
+        : trigger;
+    expect(document.activeElement).toBe(focused);
+    expect(
+      screen.queryByRole("group", { name: "Sleep timer options" }),
+    ).toBeNull();
+    const scrubber = container.querySelector("input[type=range]")!;
+    fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+    expect(media.m.currentTime).toBe(1);
+    if (activation !== "pointer") {
+      fireEvent.keyDown(trigger, { key: "ArrowRight", altKey: true });
+      fireEvent.keyDown(trigger, { key: " " });
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      expect(media.m.currentTime).toBe(1);
+      expect(media.m.paused).toBe(true);
+    }
+    fireEvent.keyDown(focused, { key: "ArrowRight" });
+    expect(media.m.currentTime).toBe(11);
+    fireEvent.keyDown(focused, { key: "ArrowLeft" });
+    expect(media.m.currentTime).toBe(1);
+  });
+}
+
+for (const fallback of [false, true]) {
+  for (const overdue of [false, true]) {
+    const path = fallback ? "stream fallback" : "token recovery";
+    it(`${path} ${overdue ? "stays paused after" : "resumes before"} an unsampled deadline`, async () => {
+      h.state.stream.supported = fallback;
+      const { media } = await mount();
+      act(() => media.metadata());
+      play();
+      armSleepTimer();
+      const audio = h.state.audio!;
+      act(() => {
+        if (fallback) {
+          h.state.stream.instances[0].opts.onFatal(new Error("offline"));
+        } else media.fail();
+        vi.setSystemTime(Date.now() + (overdue ? 301_000 : 299_000));
+      });
+      await flush();
+      if (fallback) act(() => media.metadata());
+      await flush();
+      expect(audio.play).toHaveBeenCalledTimes(overdue ? 1 : 2);
+      expect(media.m.paused).toBe(overdue);
+      if (overdue) {
+        expect(
+          screen.getByText("Sleep timer finished. Playback paused."),
+        ).toBeTruthy();
+        play();
+        expect(media.m.paused).toBe(false);
+      }
+    });
+  }
+}
+
+it.each([
+  {
+    name: "Play survives a late timer pause during recovery",
+    startedPlaying: true,
+    pauseAgain: false,
+  },
+  {
+    name: "Pause supersedes Play during recovery",
+    startedPlaying: true,
+    pauseAgain: true,
+  },
+  {
+    name: "Play resumes a recovery that started while paused",
+    startedPlaying: false,
+    pauseAgain: false,
+  },
+])("Media Session $name", async ({ startedPlaying, pauseAgain }) => {
+  const source = await import("../lib/audioSource");
+  let releaseToken!: () => void;
+  const token = new Promise<void>((resolve) => {
+    releaseToken = resolve;
+  });
+  const prime = vi
+    .spyOn(source, "primeServiceWorkerToken")
+    .mockReturnValueOnce(token);
+  const handlers = new Map<string, (() => void) | null>();
+  const session = {
+    setActionHandler: (action: string, handler: (() => void) | null) => {
+      handlers.set(action, handler);
+    },
+  };
+  vi.stubGlobal("MediaMetadata", class {});
+  Object.defineProperty(navigator, "mediaSession", {
+    value: session,
+    configurable: true,
+  });
+  try {
+    const { media } = await mount();
+    act(() => media.metadata());
+    if (startedPlaying) play();
+    armSleepTimer();
+    const audio = h.state.audio!;
+    vi.mocked(audio.pause).mockImplementation(() => {
+      media.m.paused = true;
+    });
+    act(() => {
+      media.fail();
+      vi.setSystemTime(Date.now() + 301_000);
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    expect(prime).toHaveBeenCalledOnce();
+    expect(audio.load).not.toHaveBeenCalled();
+    act(() => handlers.get("play")!());
+    if (pauseAgain) act(() => handlers.get("pause")!());
+    fireEvent.pause(audio);
+    releaseToken();
+    await flush();
+    expect(audio.play).toHaveBeenCalledTimes(
+      Number(startedPlaying) + Number(!pauseAgain),
+    );
+    expect(media.m.paused).toBe(pauseAgain);
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(navigator, "mediaSession");
+    prime.mockRestore();
+  }
+});
