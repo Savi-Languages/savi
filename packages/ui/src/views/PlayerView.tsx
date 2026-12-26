@@ -1685,8 +1685,7 @@ export default function PlayerView({
   useEffect(() => {
     if (!hasNativePlayback()) return;
     const audio = audioRef.current as
-      | (HTMLAudioElement & { clearNext?: () => Promise<void> })
-      | null;
+      (HTMLAudioElement & { clearNext?: () => Promise<void> }) | null;
     // Invalidate before resolving a replacement, including repeat-current.
     void audio?.clearNext?.().catch((error) => {
       setError(

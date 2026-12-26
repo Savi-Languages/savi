@@ -55,10 +55,7 @@ test(
     await expect(
       page.getByRole("button", { name: "Remove bookmark for passage 1" }),
     ).toBeVisible();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", rainLookup)
-      .click();
+    await page.getByRole("dialog").getByRole("button", rainLookup).click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();

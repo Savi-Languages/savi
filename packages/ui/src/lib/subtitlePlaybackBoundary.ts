@@ -68,7 +68,9 @@ export class SubtitlePlaybackBoundary {
     // A late frame can leave the media clock past the subtitle. Correct it
     // only within a seekable range. A non-range response may restart at 0.
     if (
-      !audio.setPlaybackBoundary && seek && audio.currentTime * 1000 > endMs
+      !audio.setPlaybackBoundary &&
+      seek &&
+      audio.currentTime * 1000 > endMs
     ) {
       const ranges = audio.seekable;
       const end = endMs / 1000;
