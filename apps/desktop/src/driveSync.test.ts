@@ -66,6 +66,7 @@ class FakeDrive {
   /** Every getMedia id, so a test can assert the big audio download was
    *  AVOIDED — the whole point of deciding from the sidecar first. */
   fetched: string[] = [];
+  private readonly storedFiles = new Map<string, DriveFile>();
   private opts: FakeDriveOptions;
   constructor(opts: FakeDriveOptions = {}) {
     this.opts = opts;
@@ -95,6 +96,12 @@ class FakeDrive {
     if (this.opts.rateLimitOnList) throw { rateLimited: true };
     return this.opts.list ?? [];
   }
+  async getMetadata(fileId: string): Promise<DriveFile & { trashed: boolean }> {
+    const file = this.storedFiles.get(fileId)
+      ?? this.opts.list?.find((entry) => entry.id === fileId);
+    if (!file) throw new DriveError(404, "File not found");
+    return { ...file, trashed: this.trashed.includes(fileId) };
+  }
   async ensureFolderPath(): Promise<string> {
     return "parent-folder";
   }
@@ -113,7 +120,9 @@ class FakeDrive {
     meta: { name: string; parents: string[]; appProperties: SaviAppProperties },
   ): Promise<DriveFile> {
     this.created.push({ name: meta.name, props: meta.appProperties });
-    return this.stored(body, `file-${meta.name}`);
+    const stored = this.stored(body, `file-${meta.name}`);
+    this.storedFiles.set(stored.id, { ...stored, appProperties: meta.appProperties });
+    return stored;
   }
   async resumableUpdate(fileId: string, body: Uint8Array | ArrayBuffer, _mime: string, meta: { appProperties: SaviAppProperties }): Promise<DriveFile> {
     this.uploadMetadata.push({ id: fileId, props: meta.appProperties });
@@ -360,6 +369,7 @@ describe("driveSyncCycle upload", () => {
     const existing: DriveFile[] = KINDS.map((kind) => ({
       id: `remote-${kind}`,
       name: kind,
+      size: bytesFor(kind).byteLength,
       md5Checksum: md5For(kind),
       createdTime: "2026-01-01T00:00:00Z",
       appProperties: { saviV: "1", saviType: kind, saviCaptureId: "netflix_81" },
@@ -377,6 +387,7 @@ describe("driveSyncCycle upload", () => {
   function syncedFiles() {
     const existing: DriveFile[] = KINDS.map((kind) => ({
       id: `remote-${kind}`, name: kind, md5Checksum: md5For(kind),
+      size: bytesFor(kind).byteLength,
       description: JSON.stringify({ saviCaptureId: "netflix_81", saviEpisodeId: "Show/Ep1" }),
       appProperties: {
         saviV: "1", saviType: kind, saviCaptureId: "netflix_81",
@@ -424,6 +435,44 @@ describe("driveSyncCycle upload", () => {
       expect(drive.trashed).toEqual([]);
       expect(result.keptLocal).toBe(1);
       expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+    },
+  );
+
+  it.each(["changed", "trashed", "missing", "retagged", "account"] as const)(
+    "retains local subtitles when live verification sees %s before reclamation",
+    async (scenario) => {
+      const list = syncedFiles();
+      const track = list.find((file) => file.id === "remote-subtitles")!;
+      const drive = new FakeDrive({ list });
+      let token = "first";
+      let prepared = false;
+      const metadata = vi.spyOn(drive, "getMetadata").mockImplementation(async () => {
+        expect(prepared).toBe(true);
+        if (scenario === "missing") throw new DriveError(404, "File not found");
+        if (scenario === "account") token = "second";
+        return {
+          ...track,
+          trashed: scenario === "trashed",
+          md5Checksum: scenario === "changed" ? md5("changed") : track.md5Checksum,
+          appProperties: {
+            ...track.appProperties,
+            saviCaptureId: scenario === "retagged" ? "other" : "netflix_81",
+          },
+        };
+      });
+      const { fetchFn, calls } = daemonFetch({});
+
+      const result = await driveSyncCycle(deps({
+        drive, fetchFn, cloudToken: () => token,
+        beforeReclaim: async () => {
+          prepared = true;
+          return true;
+        },
+      }));
+
+      expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+      expect(metadata).toHaveBeenCalledExactlyOnceWith(track.id);
+      expect(result.keptLocal).toBe(1);
     },
   );
 
@@ -657,6 +706,42 @@ describe("driveSyncCycle merge-back", () => {
     expect(importIdx).toBeLessThan(firstByteFetch);
   });
 
+  it("merges extra audio locally while preserving competing subtitle tracks", async () => {
+    const cloudSidecar = '{"spans":[{"sourceStartMs":10000,"sourceEndMs":20000}]}';
+    const localSidecar = '{"spans":[{"sourceStartMs":0,"sourceEndMs":5000}]}';
+    const remoteTrack = subtitleTrack.replace("dialogue", "captions");
+    const list = [...cloudFiles(), {
+      id: "cloud-subtitles",
+      name: "Ep1.srt",
+      size: new TextEncoder().encode(remoteTrack).byteLength,
+      md5Checksum: md5(remoteTrack),
+      appProperties: {
+        saviV: "1", saviType: "subtitles", saviCaptureId: "netflix_81",
+      },
+    } satisfies DriveFile];
+    const drive = new FakeDrive({
+      list,
+      media: { ...media, "cloud-sidecar": cloudSidecar },
+    });
+    const { fetchFn, calls, importBodies } = daemonFetch({
+      localSidecarJson: localSidecar,
+    });
+
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(importBodies).toHaveLength(1);
+    expect(importBodies[0]).toMatchObject({
+      sidecarJson: cloudSidecar, sourceMd5: "cloud-md5",
+    });
+    expect(drive.fetched).toEqual(["cloud-sidecar", "cloud-audio"]);
+    expect(drive.created).toEqual([]);
+    expect(drive.updated).toEqual([]);
+    expect(drive.metadataUpdates).toEqual([]);
+    expect(drive.trashed).toEqual([]);
+    expect(result.keptLocal).toBe(1);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
+
   it("publishes the merged duration and line count, not the short recapture summary", async () => {
     const drive = new FakeDrive({ list: cloudFiles(), media });
     const merged = { id: "Show/Ep1", captureId: "netflix_81", title: "Ep 1", lang: "ja", durationMs: 2571107, lineCount: 710 };
@@ -864,6 +949,7 @@ describe("driveSyncCycle show identity", () => {
     const existing: DriveFile[] = KINDS.map((kind) => ({
       id: `remote-${kind}`,
       name: kind,
+      size: bytesFor(kind).byteLength,
       md5Checksum: md5For(kind),
       createdTime: "2026-01-01T00:00:00Z",
       // Uploaded before the show identity existed (or under the old name).
