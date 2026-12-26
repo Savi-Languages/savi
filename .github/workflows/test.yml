@@ -164,10 +164,11 @@ jobs:
 
       - name: Untimed Watch Review legacy saves on PostgreSQL
         env:
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          SAVI_WATCH_REVIEW_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           pg_url="postgres://postgres:test@127.0.0.1"
-          export SAVI_WATCH_REVIEW_TEST_DATABASE_URL="$pg_url:$PGPORT/postgres"
+          port="$SAVI_WATCH_REVIEW_TEST_PORT"
+          export SAVI_WATCH_REVIEW_TEST_DATABASE_URL="$pg_url:$port/postgres"
           cargo test -p savi-cloud --features postgres --test watch_review \
             postgres_untimed_duplicate_keeps_legacy_schedule -- --ignored
 

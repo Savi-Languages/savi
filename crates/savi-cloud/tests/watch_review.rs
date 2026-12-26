@@ -1946,6 +1946,44 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
 }
 
 #[cfg(feature = "postgres")]
+fn is_watch_review_ci_database(url: &str, port: &str) -> bool {
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    port != 0
+        && url == format!("postgres://postgres:test@127.0.0.1:{port}/postgres")
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn watch_review_ci_database_requires_the_configured_local_endpoint() {
+    let url = "postgres://postgres:test@127.0.0.1:49152/postgres";
+    assert!(is_watch_review_ci_database(url, "49152"));
+    assert!(!is_watch_review_ci_database(
+        "postgres://postgres:test@127.0.0.1:0/postgres",
+        "0",
+    ));
+    for port in ["", "49153", "65536", "unexpected"] {
+        assert!(!is_watch_review_ci_database(url, port), "{port:?}");
+    }
+    for invalid in [
+        "http://postgres:test@127.0.0.1:49152/postgres",
+        "postgres://postgres:test@127.0.0.1/postgres",
+        "postgres://postgres:test@127.0.0.1:49152",
+        "postgres://postgres@127.0.0.1:49152/postgres",
+        "postgres://postgres:other@127.0.0.1:49152/postgres",
+        "postgres://other:test@127.0.0.1:49152/postgres",
+        "postgres://postgres:test@localhost:49152/postgres",
+        "postgres://postgres:test@example.org:49152/postgres",
+        "postgres://postgres:test@127.0.0.1:49152/other",
+        "postgres://postgres:test@127.0.0.1:49152/postgres?sslmode=disable",
+        "postgres://postgres:test@127.0.0.1:49152/postgres#test",
+    ] {
+        assert!(!is_watch_review_ci_database(invalid, "49152"), "{invalid}");
+    }
+}
+
+#[cfg(feature = "postgres")]
 #[tokio::test]
 #[ignore = "requires explicit isolated PostgreSQL"]
 async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
@@ -1954,9 +1992,12 @@ async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
 
     let url = std::env::var("SAVI_WATCH_REVIEW_TEST_DATABASE_URL")
         .expect("isolated database required");
-    let parsed = url::Url::parse(&url).unwrap();
-    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    assert_eq!(parsed.path(), "/postgres");
+    let port = std::env::var("SAVI_WATCH_REVIEW_TEST_PORT")
+        .expect("isolated database port required");
+    assert!(
+        is_watch_review_ci_database(&url, &port),
+        "Watch Review requires the isolated CI PostgreSQL endpoint"
+    );
     let store = savi_cloud::store::PgStore::connect_for_tests(&url)
         .await
         .unwrap();
@@ -1976,8 +2017,7 @@ async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
     legacy["id"] = json!("older-id");
     legacy["lineText"] = json!("\u{3000}準備に手間取った\t");
     legacy["focus"] = json!(" 手間取る ");
-    let unrelated_payload = legacy.to_string();
-    legacy["meaning"] = json!("Legacy\0meaning");
+    legacy["meaning"] = json!("Ordinary legacy meaning");
     let due = legacy["dueAtMs"].as_i64().unwrap();
     sqlx::query(
         "UPDATE watch_review SET id='older-id', payload=$2 \
@@ -2002,8 +2042,9 @@ async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
         req(&app, &auth, "POST", path, capture.clone()).await;
     assert_eq!(status, StatusCode::OK, "{duplicate}");
     assert_eq!(duplicate["id"], "older-id");
-    assert!(duplicate["schedule"].is_object());
-    assert_eq!(duplicate["meaning"], "Legacy\0meaning");
+    assert!(rated["schedule"].is_object());
+    assert_eq!(duplicate["schedule"], rated["schedule"]);
+    assert_eq!(duplicate["meaning"], "Ordinary legacy meaning");
 
     sqlx::query(
         "INSERT INTO watch_review(user_id,id,payload,due_at_ms) \
@@ -2012,7 +2053,7 @@ async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
          FROM generate_series(1,128) i",
     )
     .bind(&owner)
-    .bind(unrelated_payload)
+    .bind(legacy.to_string())
     .bind(due)
     .execute(&mut db)
     .await
@@ -2030,9 +2071,26 @@ async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
     .execute(&mut db)
     .await
     .unwrap();
-    let (status, after_growth) = req(&app, &auth, "POST", path, capture).await;
+    let (status, after_growth) =
+        req(&app, &auth, "POST", path, capture.clone()).await;
     assert_eq!(status, StatusCode::OK, "{after_growth}");
     assert_eq!(after_growth, duplicate);
+
+    // The same legacy row can also contain a NUL in the stored JSON text.
+    legacy["meaning"] = json!("Legacy\0meaning");
+    sqlx::query(
+        "UPDATE watch_review SET payload=$2 WHERE user_id=$1 AND id='older-id'",
+    )
+    .bind(&owner)
+    .bind(legacy.to_string())
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let (status, with_nul) = req(&app, &auth, "POST", path, capture).await;
+    assert_eq!(status, StatusCode::OK, "{with_nul}");
+    let mut expected = duplicate;
+    expected["meaning"] = legacy["meaning"].clone();
+    assert_eq!(with_nul, expected);
 }
 
 #[tokio::test]
