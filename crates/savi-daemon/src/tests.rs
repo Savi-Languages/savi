@@ -2389,6 +2389,16 @@ async fn outbox_keeps_verified_events_with_their_original_account() {
     assert_eq!(store.outbox(None).pending_sessions(10).unwrap().len(), 2);
 }
 
+async fn expect_request_waiting(
+    mut request: std::pin::Pin<&mut impl std::future::Future>,
+) {
+    std::future::poll_fn(|cx| {
+        assert!(request.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn outbox_queues_verified_extension_events_during_startup_recovery() {
     let env = test_env();
@@ -2399,18 +2409,12 @@ async fn outbox_queues_verified_extension_events_during_startup_recovery() {
     let daemon_base = &env.state.config.cloud_url;
     let sync_base = "http://127.0.0.1:8083";
     assert_ne!(daemon_base, sync_base);
-    let early =
-        post_json_split(session, &jwt, session_body("too-early", 90_000));
-    assert_eq!(send(&env, early).await.0, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(env.state.outbox.configure_cloud_base(sync_base));
-    assert!(!env
-        .state
-        .outbox
-        .configure_cloud_base("http://localhost:8083"));
-    assert!(!env.state.outbox.matches_cloud_base(daemon_base));
-    for req in [
+    let engagement = send(
+        &env,
         post_json_split(session, &jwt, session_body("verified", 90_000)),
-        post_json(session, session_body("unverified", 90_000)),
+    );
+    let watched = send(
+        &env,
         post_json_split(
             "/v2/events/watched",
             &jwt,
@@ -2418,9 +2422,26 @@ async fn outbox_queues_verified_extension_events_during_startup_recovery() {
                 "lang": "xx", "text": "mokuhi", "source": "watch:fixture:1",
             }),
         ),
-    ] {
-        assert_eq!(send(&env, req).await.0, StatusCode::OK);
-    }
+    );
+    tokio::pin!(engagement, watched);
+    expect_request_waiting(engagement.as_mut()).await;
+    expect_request_waiting(watched.as_mut()).await;
+
+    assert!(env.state.outbox.configure_cloud_base(sync_base));
+    assert!(!env
+        .state
+        .outbox
+        .configure_cloud_base("http://localhost:8083"));
+    assert!(!env.state.outbox.matches_cloud_base(daemon_base));
+    let (engagement, watched) = tokio::join!(engagement, watched);
+    assert_eq!(engagement.0, StatusCode::OK);
+    assert_eq!(watched.0, StatusCode::OK);
+    assert_eq!(
+        send(&env, post_json(session, session_body("unverified", 90_000)))
+            .await
+            .0,
+        StatusCode::OK
+    );
     assert_eq!(send(&env, get("/v2/outbox")).await.0, StatusCode::FORBIDDEN);
     let other = env.state.outbox.bind(daemon_base, "alice");
     let (_, batch) = send(&env, scoped(get("/v2/outbox"), &other)).await;
@@ -2430,6 +2451,45 @@ async fn outbox_queues_verified_extension_events_during_startup_recovery() {
     assert_eq!(batch["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(batch["sessions"][0]["id"], "verified");
     assert_eq!(batch["encounters"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn outbox_rejects_waiting_extension_write_after_account_switch() {
+    let env = test_env();
+    provision_owner(&env, "alice").await;
+    env.state.outbox.clear();
+    let jwt = auth_jwt::test_keys::token("alice");
+    let pending = send(
+        &env,
+        post_json_split(
+            "/v2/events/session",
+            &jwt,
+            session_body("original", 90_000),
+        ),
+    );
+    tokio::pin!(pending);
+    expect_request_waiting(pending.as_mut()).await;
+
+    let base = "http://127.0.0.1:8083";
+    let bob = env.state.outbox.bind(base, "bob");
+    provision_owner(&env, "bob").await;
+    assert!(env.state.outbox.configure_cloud_base(base));
+    assert_eq!(pending.await.0, StatusCode::CONFLICT);
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &bob)).await;
+    assert_eq!(batch["sessions"], serde_json::json!([]));
+    let store = env.state.store.lock().unwrap();
+    assert!(store.outbox(None).pending_sessions(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn outbox_wait_times_out_without_guessing_a_destination() {
+    let env = test_env();
+    env.state.outbox.clear();
+    env.state
+        .outbox
+        .wait_for_cloud_base(std::time::Duration::ZERO)
+        .await;
+    assert!(env.state.outbox.extension_producer("alice").is_err());
 }
 
 #[tokio::test]
@@ -4745,6 +4805,118 @@ fn seed_synced_episode(
     std::fs::write(env.state.audio_path(&id), b"hello world").unwrap();
     std::fs::write(env.state.recap_audio_path(&id), b"recap-bytes").unwrap();
     id
+}
+
+#[test]
+fn sync_provenance_new_capture_does_not_adopt_restored_files() {
+    let env = test_env();
+    let library = &env.state.config.library_dir;
+    let existing = library.join("Show/Ep.recap.m4a");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, b"previous recording").unwrap();
+    let store = episode_store::EpisodeStore::open_or_create(
+        library,
+        "fixture",
+        "fixture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    assert_ne!(store.library_id(), "Show/Ep");
+    assert_eq!(std::fs::read(existing).unwrap(), b"previous recording");
+}
+
+#[tokio::test]
+async fn sync_provenance_restore_rejects_foreign_overwrite() {
+    let env = test_env();
+    let (id, _) = seed_owned_sync_capture(&env).await;
+    let audio = env.state.audio_path(&id);
+    let sidecar = std::fs::read_to_string(env.state.sidecar_path(&id)).unwrap();
+    let uri = format!("/v2/episodes/{}/restore", id.replace('/', "%2F"));
+    let payload = serde_json::json!({
+        "audioBase64": "bmV3LWF1ZGlv",
+        "sidecarJson": sidecar,
+    });
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    let foreign =
+        send(&env, post_json_split(&uri, &bob, payload.clone())).await;
+    assert_eq!(foreign.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio).unwrap(), b"original");
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    assert_eq!(
+        send(&env, post_json_split(&uri, &alice, payload)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read(&audio).unwrap(), b"new-audio");
+}
+
+#[tokio::test]
+async fn sync_provenance_transcript_rejects_foreign_overwrite() {
+    let env = test_env();
+    let (_, subtitles) = seed_owned_sync_capture(&env).await;
+    let payload = serde_json::json!({
+        "episodeId": "fixture",
+        "content": "updated",
+        "format": "srt",
+    });
+    let uri = "/v2/episode/transcript";
+    env.state.outbox.bind(&env.state.config.cloud_url, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    assert_eq!(
+        send(&env, post_json_split(uri, &bob, payload.clone()))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(std::fs::read_to_string(&subtitles).unwrap(), "original");
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    assert_eq!(
+        send(&env, post_json_split(uri, &alice, payload)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read_to_string(&subtitles).unwrap(), "updated");
+}
+
+async fn seed_owned_sync_capture(
+    env: &TestEnv,
+) -> (String, std::path::PathBuf) {
+    let library = &env.state.config.library_dir;
+    let mut episode = episode_store::EpisodeStore::open_or_create(
+        library,
+        "fixture",
+        "fixture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    let id = episode.library_id().to_string();
+    let audio = env.state.audio_path(&id);
+    write_sidecar(env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(&audio, b"original").unwrap();
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(env, "alice").await;
+    let owner = env.state.outbox.producer("alice");
+    episode
+        .add_captured_take(&audio, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    episode.write_subtitles("original", "srt").unwrap();
+    (id, episode.subtitles_path())
 }
 
 #[tokio::test]

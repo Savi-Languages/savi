@@ -601,8 +601,12 @@ impl EpisodeStore {
         )
     }
 
+    pub(crate) fn sync_owner(&self) -> Option<&str> {
+        self.record.sync_owner.as_deref()
+    }
+
     pub(crate) fn may_sync_to(&self, owner: &str) -> bool {
-        self.record.sync_owner.as_deref() == Some(owner)
+        self.sync_owner() == Some(owner)
     }
 
     pub(crate) fn add_captured_take(
@@ -791,13 +795,21 @@ fn assign_library_id(
         }
     }
 
+    // A standalone restore or ingest may already occupy the deliverable path.
+    // A new take store cannot establish ownership of those existing artifacts.
+    let available = |id: &str| {
+        !taken.contains(id)
+            && ["m4a", "sidecar.json", "recap.m4a"].iter().all(|suffix| {
+                !library_dir.join(format!("{id}.{suffix}")).exists()
+            })
+    };
     let base = format!("{safe_show}/{safe_episode}");
-    if !taken.contains(&base) {
+    if available(&base) {
         return base;
     }
     for n in 2..10_000 {
         let candidate = format!("{safe_show}/{safe_episode} ({n})");
-        if !taken.contains(&candidate) {
+        if available(&candidate) {
             return candidate;
         }
     }

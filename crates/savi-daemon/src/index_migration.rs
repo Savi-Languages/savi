@@ -142,7 +142,34 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 }
 
 /// Convert one file in place. `Err` leaves the original untouched.
-fn index_one(path: &Path) -> Result<(), String> {
+fn index_one(root: &Path, path: &Path) -> Result<(), String> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let Some((stem, _)) = relative.rsplit_once('.') else {
+        return Err("unrecognized recording path".into());
+    };
+    let id = stem.strip_suffix(".recap").unwrap_or(stem);
+    let find_capture = || -> Result<Option<String>, String> {
+        if let Some(staging) = relative
+            .strip_prefix(".episodes/")
+            .or_else(|| relative.strip_prefix(".capture/"))
+        {
+            return Ok(staging.split('/').next().map(str::to_owned));
+        }
+        crate::episode_store::EpisodeStore::find_by_library_id(root, id)
+            .map(|store| store.map(|store| store.capture_id().to_owned()))
+            .map_err(|e| e.to_string())
+    };
+    let capture = find_capture()?;
+    let lock =
+        crate::episode_store::store_lock(capture.as_deref().unwrap_or(id));
+    let _serialized = lock.lock();
+    if find_capture()? != capture {
+        return Err("recording changed during conversion".into());
+    }
     let before = mtime(path);
     let tmp = tmp_path_for(path);
     let result = (|| {
@@ -194,7 +221,7 @@ pub fn migrate_library(root: &Path, min_age: Duration) -> Report {
                     report.too_recent += 1;
                     continue;
                 }
-                match index_one(&path) {
+                match index_one(root, &path) {
                     Ok(()) => report.converted += 1,
                     Err(_) => report.failed += 1,
                 }
