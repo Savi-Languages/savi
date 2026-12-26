@@ -109,15 +109,25 @@ export function iosVersions(project, version) {
 function gradleFields(src) {
   const stack = [];
   const fields = { versionName: [], versionCode: [] };
+  const property = String.raw`version(?:Code|Name)(?:Override|Suffix)?`;
+  const quotedProperty = String.raw`\.\s*(?:"${property}"|'${property}')`;
+  const setter = String.raw`setVersion(?:Code|Name)(?:Override|Suffix)?`;
+  const write =
+    String.raw`\s*(?:[+*/%\-]?=(?![=~])|\(|` +
+    String.raw`\.\s*(?:set|value|convention|unset)\s*\()`;
+  const command = String.raw`(?<=^|[;{}])[ \t]*(?:${property}|${setter})\b`;
   const tokens = new RegExp(
     String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(\w+)?\s*\{|}|` +
       String.raw`^[ \t]*(versionCode|versionName)[ \t]+(.+?)[ \t]*;?[ \t]*$|` +
-      String.raw`\b((?:version|setVersion)(?:Code|Name)` +
-      String.raw`(?:Override|Suffix)?)\b`,
+      String.raw`(?<override>(?:\b(?:${property}|${setter})\b|` +
+      String.raw`${quotedProperty})(?=${write})|${command}(?=[ \t]+[\w"']))`,
     "gmd",
   );
   for (const m of src.matchAll(tokens)) {
-    if (m[4]) throw new Error("Unsupported Android version setting: " + m[4]);
+    const override = m.groups.override?.trim();
+    if (override) {
+      throw new Error("Unsupported Android version setting: " + override);
+    }
     if (m[2]) {
       if (stack.join(".") !== "android.defaultConfig") {
         throw new Error("Unsupported Android version setting: " + m[2]);

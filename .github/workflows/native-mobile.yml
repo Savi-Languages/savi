@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/mobile/**"
       - "apps/web/qa/reading.tsx"
+      - "apps/web/src/index.css"
       - "packages/ui/**"
       - "pnpm-lock.yaml"
       - "package.json"
