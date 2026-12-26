@@ -147,3 +147,21 @@ it("waits for playback writes and skips stale trust changes", async () => {
   expect(mocks.setAccountToken).toHaveBeenLastCalledWith("carol");
   cleanup();
 });
+
+it("waits for native outbox session verification", async () => {
+  const start = await setup();
+  const verifyShell = vi.fn().mockResolvedValue(false);
+  const stop = start(session("alice"), verifyShell);
+  try {
+    await vi.waitFor(() => expect(verifyShell).toHaveBeenCalledTimes(2));
+    expect(mocks.setAccountToken).toHaveBeenLastCalledWith("");
+    expect(mocks.drainSoon).not.toHaveBeenCalled();
+
+    verifyShell.mockResolvedValue(true);
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(mocks.drainSoon).toHaveBeenCalledTimes(1));
+    expect(mocks.setAccountToken).toHaveBeenLastCalledWith("alice");
+  } finally {
+    stop();
+  }
+});

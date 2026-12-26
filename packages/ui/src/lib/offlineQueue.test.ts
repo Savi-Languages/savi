@@ -697,8 +697,16 @@ it("keeps offline playback and flags with their original login", async () => {
   await queue.enqueue("heard", heard(1));
   await queue.enqueue("flag", flag(2));
   const { poster, posted } = stubPoster();
-  const a = { ...poster, token: "dev:a" };
-  const b = { ...poster, token: "dev:b" };
+  const a = {
+    ...poster,
+    token: "dev:a",
+    usesAccount: (token?: string | null) => token === "dev:a",
+  };
+  const b = {
+    ...poster,
+    token: "dev:b",
+    usesAccount: (token?: string | null) => token === "dev:b",
+  };
   user = "b";
   expect((await queue.drain(b, b)).posted).toBe(0);
   user = "a";
@@ -779,10 +787,21 @@ it(
       postHeardText: async () => ({
         lemmas: 0,
         eventId: "someone-else",
-        expired: true,
       }),
     };
     expect(await queue.drain(wrong, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+    const expired = {
+      ...poster,
+      postHeardText: async () => ({
+        lemmas: 0,
+        eventId: "native-a",
+        expired: true,
+      }),
+    };
+    expect(await queue.drain(expired, poster)).toMatchObject({
       posted: 0,
       remaining: 1,
     });

@@ -72,7 +72,8 @@ export function provisionDaemonTrust(
     busy = true;
     void provision(session, () => active).then(async (installed) => {
       const verified =
-        installed && active &&
+        installed &&
+        active &&
         (!verifyShellSession || (await verifyShellSession(session)));
       busy = false;
       if (!active) return;
