@@ -10,7 +10,10 @@
 | Understand product constraints | [Architecture and privacy](../CLAUDE.md), [capture and re-listen decisions](immersion-loop-design.md), [data licenses](third-party-data.md) |
 | Verify a release | [CI guide](ci-cd.md), [workflow definitions](../.github/workflows/) and results for the revision you intend to ship |
 
-**Reading history.** [Feature plans](feature-plans/), [earlier designs and task lists](superpowers/), dated QA reports and PR records explain past decisions. Use them to recover intent or find a regression case. Check current behavior against the actual callers and tests. An old checklist, approval or release order applies to its original revision. Report conflicts with current requirements before acting on them.
+For historical plans and one-off QA reports, search Git history with
+`git log --all -- docs/`. To read a deleted file, use
+`git show <deletion-commit>^:<path>`. Check [design decisions](superpowers/specs/)
+against the current implementation before relying on them.
 
 **Writing docs.** Update the relevant reference in place. Keep routine fix notes in the PR. Store visual evidence privately and link only safe examples. Keep a regression in the owning suite. When a decision needs a permanent record, include its scope and date and link the superseding decision when it changes.
 

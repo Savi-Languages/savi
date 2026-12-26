@@ -1,40 +1,6 @@
-// One error shape for the whole repo.
-//
-// Before this, a failure three layers down arrived at the UI as a sentence —
-// or as nothing at all. `planScene` returned `SceneState | null`, so "every AI
-// provider refused", "the brief would not parse twice", "no provider is
-// configured" and "you are signed out" all reached the learner as the same
-// "Couldn't build a scene just now — try again." The information was not
-// hidden; it was destroyed, one layer below the message.
-//
-// So a failure is an OBJECT, and it carries four things:
-//
-//   component  where it happened      "chat.planner"
-//   code       what happened          "ai_chain_failed"
-//   summary    what that code means   "every AI provider refused or failed"
-//   detail     everything else        provider bodies, HTTP text, stacks
-//
-// The UI decides how much of that to show; `detail` is always available behind
-// a disclosure, and `toText()` is what the copy button hands over.
-//
-// ## Two rules that are structural rather than editorial
-//
-// **`summary` is derived from `code`, never passed in.** It is the only
-// human-readable field that reaches the analytics pipe, so there is simply no
-// parameter through which learner text could get into it.
-//
-// **`detail` never leaves the device.** Hard constraint #2: product analytics
-// gets codes and numbers only. A detail holds provider error bodies, prompt
-// fragments and the learner's own sentences, so it is for the screen and the
-// clipboard and nothing else. `facts` is typed to numbers and booleans for the
-// same reason — identity belongs in `component` and `code`.
-//
-// ## Reporting happens at construction
-//
-// Not where the error is displayed. A fault that is swallowed, retried, or
-// lost down a path nobody reviewed is precisely the one worth knowing about,
-// and "remember to report it" is not a mechanism. Make one, it is reported —
-// once, however many times it is then caught and re-thrown.
+// Report once at construction so swallowed faults still count. Derive the
+// summary from the code and restrict facts to numbers and booleans. Detail
+// can contain learner text and provider responses and must stay local.
 
 import { trackAnalyticsEvent } from "./analytics";
 

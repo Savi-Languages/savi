@@ -754,9 +754,6 @@ pub fn run() {
                 sync_status_i,
             );
 
-            // Keep the macOS Dock icon and Cmd-Tab entry during development.
-            // Accessory mode would hide both for a menu-bar-only release.
-
             Ok(())
         })
         // Closing the window hides to tray; the app keeps running.
