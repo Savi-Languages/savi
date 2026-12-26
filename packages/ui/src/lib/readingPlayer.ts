@@ -291,16 +291,22 @@ export class ReadingPlayer {
     // Set the browser's default start before an early tap can play from
     // zero. Seeking again on loadedmetadata can stall an active WebKit
     // range request. Keep native and blob EOF handling in seek().
-    if (stream && a.readyState === 0 && ms > 0) {
+    const loading = stream && a.readyState === 0;
+    let primed = loading && ms === 0;
+    if (loading && ms > 0) {
       try {
         a.currentTime = ms / 1000;
+        primed = true;
       } catch {
         // Some media elements only accept a seek after metadata arrives.
       }
     }
     const resume = () => {
-      // Allow one player tick for the clock to advance during loading.
-      if (!stream || Math.abs(a.currentTime * 1000 - ms) > 50) this.seek(ms);
+      // Metadata events can run late on a busy main thread. A primed
+      // stream already playing past the target must not be rewound.
+      const offset = a.currentTime * 1000 - ms;
+      const advancing = primed && !a.paused && offset >= 0;
+      if (!stream || (!advancing && Math.abs(offset) > 50)) this.seek(ms);
       else {
         this.armIntensive();
         this.tick();

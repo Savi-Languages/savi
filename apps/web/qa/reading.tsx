@@ -1,6 +1,7 @@
 // Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
 import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
+import { readingWavBytes } from "./readingWav";
 import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
@@ -432,33 +433,7 @@ api.setFetchFn(sampleFetch);
 daemonApi.setBaseUrl(location.origin);
 daemonApi.setFetchFn(sampleFetch);
 function wav() {
-  const rate = 16000,
-    length = 12 * rate,
-    buffer = new ArrayBuffer(44 + length * 2),
-    v = new DataView(buffer),
-    write = (offset: number, text: string) => {
-      for (let i = 0; i < text.length; i++)
-        v.setUint8(offset + i, text.charCodeAt(i));
-    };
-  write(0, "RIFF");
-  v.setUint32(4, 36 + length * 2, true);
-  write(8, "WAVEfmt ");
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);
-  v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true);
-  v.setUint32(28, rate * 2, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  write(36, "data");
-  v.setUint32(40, length * 2, true);
-  for (let i = 0; i < length; i++)
-    v.setInt16(
-      44 + i * 2,
-      Math.sin((i / rate) * Math.PI * 2 * 440) * 1000,
-      true,
-    );
-  return new Blob([buffer], { type: "audio/wav" });
+  return new Blob([readingWavBytes()], { type: "audio/wav" });
 }
 // The shared router writes production URLs. Keep this standalone fixture's
 // address and scenario flags across book navigation so reload stays in QA.

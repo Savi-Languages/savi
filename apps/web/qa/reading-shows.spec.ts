@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test, expect, type Page } from "@playwright/test";
+import { readingWavBytes } from "./readingWav";
 import { wavResponse } from "./playerAudio";
 const heading = /S01E01/;
 async function openFirst(page: import("@playwright/test").Page, query = "") {
@@ -132,18 +133,25 @@ test("resume previews include a show opened in another language", async ({
   ).toContainText("S01E01");
 });
 
-type AudioWindow = Window & { qaAudio?: Promise<string> };
-
-// Use a real HTTP response for byte-range seeks. WebKit can stall after
-// receiving a complete 206 via route.fulfill during a slow resume.
+// Keep the original WAV on the server. Repeatedly copying the entire
+// file through page.evaluate blocks real WebKit range requests on busy
+// runners. Delay each new load once, sharing the delay across its ranges.
 async function serveSlowAudio(page: Page) {
+  const bytes = Buffer.from(readingWavBytes());
+  const loads = new Map<string, Promise<void>>();
   const server = createServer(async (req, res) => {
-    if (req.url !== "/slow-reader.wav") return res.writeHead(404).end();
+    const key = req.url;
+    if (!key?.startsWith("/slow-reader.wav?load=")) {
+      res.writeHead(404).end();
+      return;
+    }
     try {
-      const data = await page.evaluate(() => (window as AudioWindow).qaAudio);
+      if (!loads.has(key)) {
+        loads.set(key, new Promise<void>((done) => setTimeout(done, 1100)));
+      }
+      await loads.get(key);
       if (res.destroyed) return;
-      if (!data) throw new Error("Missing slow-reader audio");
-      const wav = wavResponse(req.headers.range, Buffer.from(data, "base64"));
+      const wav = wavResponse(req.headers.range, bytes);
       res.writeHead(wav.status, {
         ...wav.headers,
         "Content-Length": wav.body.length,
@@ -169,18 +177,7 @@ async function serveSlowAudio(page: Page) {
       if (!(blob instanceof Blob && blob.type.startsWith("audio/"))) {
         return original(blob);
       }
-      // Delay this media load once. WebKit requests several byte ranges
-      // for one file, and every range must see the same original bytes.
-      (window as AudioWindow).qaAudio = new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(reader.error);
-        reader.onload = () => {
-          const data = String(reader.result).split(",")[1];
-          setTimeout(() => resolve(data), 1100);
-        };
-        reader.readAsDataURL(blob);
-      });
-      return url;
+      return url + "?load=" + crypto.randomUUID();
     };
   }, url);
 }
