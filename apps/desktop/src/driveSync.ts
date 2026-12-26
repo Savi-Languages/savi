@@ -354,6 +354,7 @@ export async function driveSyncCycle(
   }
   const daemonBase = daemon.url.replace(/\/+$/, "");
   const daemonAuth = { authorization: `Bearer ${daemon.token}` };
+  const manifestAuth = { ...daemonAuth, "x-savi-account": token };
 
   // The vault being trashed hides the whole library on other devices — surface
   // it instead of silently re-creating folders next to the trashed ones.
@@ -416,12 +417,19 @@ export async function driveSyncCycle(
       const res = await deps.fetchFn(
         `${daemonBase}/v2/episodes/${id}/sync-manifest`,
         {
-          headers: daemonAuth,
+          headers: manifestAuth,
         },
       );
       if (!res.ok) continue;
       manifest = (await res.json()) as SyncManifest;
     } catch {
+      continue;
+    }
+
+    if (manifest.driveSyncEligible !== true) {
+      result.keptLocal += 1;
+      result.note ??=
+        "Some recordings are kept on this device because their sync account could not be verified.";
       continue;
     }
 
@@ -541,13 +549,17 @@ export async function driveSyncCycle(
           if (!current()) return result;
           const again = await deps.fetchFn(
             `${daemonBase}/v2/episodes/${epId}/sync-manifest`,
-            { headers: daemonAuth },
+            { headers: manifestAuth },
           );
           if (!again.ok) {
             result.failed += 1;
             continue;
           }
           manifest = (await again.json()) as SyncManifest;
+          if (manifest.driveSyncEligible !== true) {
+            result.keptLocal += 1;
+            continue;
+          }
         }
       }
 
