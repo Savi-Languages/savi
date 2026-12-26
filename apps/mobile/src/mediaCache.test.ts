@@ -22,9 +22,10 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({
     inspectFile: async ({ url }: { url: string }) => ({
       bytes: m.files.get(url.replace("file:///", ""))?.length ?? 0,
-      md5: m.files.get(url.replace("file:///", "")) === "new recording"
-        ? "b".repeat(32)
-        : "a".repeat(32),
+      md5:
+        m.files.get(url.replace("file:///", "")) === "new recording"
+          ? "b".repeat(32)
+          : "a".repeat(32),
     }),
   }),
 }));
@@ -90,8 +91,7 @@ vi.mock("@capacitor/filesystem", () => ({
   },
 }));
 import { mobileAudio, mobileDownloads, libraryCache } from "./mediaCache";
-import { preserveDriveEpisodes } from
-  "../../../packages/ui/src/lib/episodeDownloads";
+import { preserveDriveEpisodes } from "@ui/lib/episodeDownloads";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 const ep = {
   id: "ep",
@@ -364,11 +364,6 @@ it("keeps pinned Reading audio when a later transfer fails", async () => {
   disconnect.mockImplementation(async () => {
     expect(await mobileDownloads.list()).toEqual([updated]);
   });
-  await preserveDriveEpisodes(
-    [updated],
-    mobileDownloads,
-    disconnect,
-    () => {},
-  );
+  await preserveDriveEpisodes([updated], mobileDownloads, disconnect, () => {});
   expect(disconnect).toHaveBeenCalledOnce();
 });
