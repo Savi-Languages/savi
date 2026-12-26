@@ -746,6 +746,8 @@ describe("driveSyncCycle upload", () => {
     const existing = syncedFiles();
     const drive = new FakeDrive({ list: existing });
     const { fetchFn, calls } = daemonFetch({
+      // The listing and the later manifest refer to different captures.
+      manifests: { "Show/Ep1": manifest({ captureId: "netflix_81" }) },
       episodes: [
         {
           id: "Show/Ep1",
@@ -757,7 +759,9 @@ describe("driveSyncCycle upload", () => {
         },
       ],
     });
-    await driveSyncCycle(deps({ drive, fetchFn }));
+    const result = await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(result.waiting).toBe(1);
+    expect(drive.created).toHaveLength(0);
     expect(drive.metadataUpdates).toHaveLength(0);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
