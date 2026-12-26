@@ -85,7 +85,7 @@ certificate, suitable for development installs rather than a store release.
   plugin requirements. Store privacy disclosures still require release review.
 
 See the [2026-10-02 PR reconciliation](../../docs/mobile/PR-RECONCILIATION-2026-10-02.md)
-for fresh emulator evidence and draft blockers. See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
+for fresh emulator evidence and draft blockers. See [acceptance criteria](../../docs/mobile/ACCEPTANCE.md) and [QA report](../../docs/mobile/QA.md)
 for exact tested and remaining boundaries. Additive cloud study endpoints
 include dictionary/card support deployed with Reading on September 14. The
 `POST /v2/study/episode` rollout is verified in [cloud rollout](../../docs/mobile/CLOUD-ROLLOUT.md).

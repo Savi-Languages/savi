@@ -1,4 +1,4 @@
-# Native mobile implementation acceptance plan
+# Native mobile acceptance criteria
 
 Baseline: origin/main 63c144ec (PRs 56 and 57). Isolated codex/native-mobile worktree.
 

@@ -32,3 +32,9 @@ apps/desktop/src-tauri/binaries/
 /artifacts/mobile/
 /apps/mobile/ios/SaviTranscription/.build/
 /apps/mobile/native/vendor/
+
+# Local build and test output
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo

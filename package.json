@@ -33,6 +33,7 @@
     "test:desktop-shell": "node scripts/ensure-ffmpeg.mjs && cargo test --locked -p savi --lib",
     "lint:architecture": "node scripts/lint-architecture.mjs",
     "lint:ui": "node scripts/lint-ui.mjs",
+    "lint:hygiene": "node scripts/lint-hygiene.mjs && pnpm lint:comments",
     "lint:comments": "node scripts/lint-comments.mjs"
   },
   "devDependencies": {

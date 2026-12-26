@@ -1,3 +1,5 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
 # Regional database latency — October 11, 2026
 
 ## Environment and scope

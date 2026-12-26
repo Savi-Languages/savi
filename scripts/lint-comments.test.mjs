@@ -47,3 +47,23 @@ test("include native and QA code but leave generated builds alone", () => {
   assert.deepEqual(seen, files.slice(0, 6));
   assert.equal(errors.length, 6);
 });
+
+test("remove fix logs and compact code, keep constraints and docs", () => {
+  const sample = [
+    "//retry();",
+    "/* const stale = read(); */",
+    "// return false;",
+    "// Fixed in PR #104.",
+    "// Fix: removed retry",
+    "// Retry only after commit to avoid duplicate writes.",
+    "/// retry();",
+    "//! retry();",
+    "// Example: retry();",
+    "// Fixed cost is independent of the number of languages.",
+    "const link = 'https://example.org';",
+  ];
+  assert.deepEqual(
+    check(sample.join("\n")).map(([n]) => n),
+    [1, 2, 3, 4, 5],
+  );
+});

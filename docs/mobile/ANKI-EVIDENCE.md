@@ -1,4 +1,4 @@
-# Mobile Anki evidence plan
+# Anki vocabulary evidence on mobile
 
 Status: Android provider reading is implemented in 0.68.0; iOS full-collection
 export import is implemented in 0.69.0. Neither operation marks vocabulary known

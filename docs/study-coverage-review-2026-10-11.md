@@ -1,3 +1,5 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
 # Study coverage review, October 11
 
 This is the historical report for the original branch. The 0.86.7

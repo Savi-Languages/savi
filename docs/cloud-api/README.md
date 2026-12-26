@@ -6,10 +6,16 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 ## Endpoints
 
+See [background vocabulary preparation](./review-preparation.md) for the worker lifecycle.
+
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
 | `POST` | `/v2/study/episode` | Annotate a transcript. | [Episode analysis](./post-study-episode.md) |
 | `POST` | `/v2/study/coverage` | Refresh vocabulary labels for saved terms. | [Conditional coverage](./post-study-coverage.md) |
+| `GET` | `/v2/watch-review` | Read sentence reviews and decisions. | [get-watch-review.md](./get-watch-review.md) |
+| `POST` | `/v2/watch-review/scene` | Search scenes or request speaking feedback. | [post-watch-review-scene.md](./post-watch-review-scene.md) |
+| `POST` | `/v2/watch-review` | Save a sentence for review. | [post-watch-review.md](./post-watch-review.md) |
+| `PUT` | `/v2/watch-review/{id}` | Update a sentence review. | [put-watch-review-id.md](./put-watch-review-id.md) |
 | `POST` | `/v2/targets/check` | Fresh account-scoped mining eligibility. | [post-targets-check.md](./post-targets-check.md) |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
@@ -52,6 +58,16 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
 | `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |
+| `GET` | `/v2/review-worker/health` | Read the review worker status. | [get-review-worker-health.md](./get-review-worker-health.md) |
+| `GET` | `/v2/watch-review/content` | Read a source manifest. | [get-watch-review-content.md](./get-watch-review-content.md) |
+| `PUT` | `/v2/watch-review/content` | Update the content manifest. | [put-watch-review-content.md](./put-watch-review-content.md) |
+| `GET` | `/v2/watch-review/vocabulary` | Read vocabulary evidence. | [get-watch-review-vocabulary.md](./get-watch-review-vocabulary.md) |
+| `PUT` | `/v2/watch-review/baseline` | Import a one-time vocabulary baseline. | [put-watch-review-baseline.md](./put-watch-review-baseline.md) |
+| `POST` | `/v2/watch-review/prepare` | Queue background preparation. | [post-watch-review-prepare.md](./post-watch-review-prepare.md) |
+| `GET` | `/v2/watch-review/analysis/{id}` | Check an analysis job. | [get-watch-review-analysis-id.md](./get-watch-review-analysis-id.md) |
+| `POST` | `/v2/watch-review/analysis/{id}` | Retry an eligible analysis job. | [post-watch-review-analysis-id.md](./post-watch-review-analysis-id.md) |
+| `POST` | `/v2/watch-review/retry` | Retry eligible work. | [post-watch-review-retry.md](./post-watch-review-retry.md) |
+| `POST` | `/v2/watch-review/reconcile` | Reconcile historical sources. | [post-watch-review-reconcile.md](./post-watch-review-reconcile.md) |
 | `GET` | `/v2/watch-review/episodes` | Page the account's episode summaries or practice items. | [get-watch-review-episodes.md](./get-watch-review-episodes.md) |
 | `GET` | `/v2/watch-review/activity` | Read recent review decisions. | [get-watch-review-activity.md](./get-watch-review-activity.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |

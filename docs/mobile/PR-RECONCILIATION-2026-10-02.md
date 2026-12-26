@@ -1,3 +1,5 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
 # Reader/playback PR reconciliation — 2026-10-02
 
 This is fresh branch evidence, not a production release or a claim that the
