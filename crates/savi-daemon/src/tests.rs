@@ -4847,14 +4847,18 @@ async fn sync_provenance_live_capture_rejects_foreign_split_writes() {
     env.state.outbox.bind(base, "alice");
     provision_owner(&env, "alice").await;
     let alice = auth_jwt::test_keys::token("alice");
-    let start = send(&env, post_json_split(
-        "/v2/capture/start",
-        &alice,
-        serde_json::json!({
-            "episodeId": "writer-scope-fixture",
-            "audio": false,
-        }),
-    )).await;
+    let start = send(
+        &env,
+        post_json_split(
+            "/v2/capture/start",
+            &alice,
+            serde_json::json!({
+                "episodeId": "writer-scope-fixture",
+                "audio": false,
+            }),
+        ),
+    )
+    .await;
     assert_eq!(start.0, StatusCode::OK);
     let id = start.1["captureId"].as_str().unwrap();
     let track = |jwt, text| {
@@ -4913,14 +4917,18 @@ async fn sync_provenance_offline_live_write_cannot_inherit_capture_owner() {
     env.state.outbox.bind(&env.state.config.cloud_url, "alice");
     provision_owner(&env, "alice").await;
     let alice = auth_jwt::test_keys::token("alice");
-    let start = send(&env, post_json_split(
-        "/v2/capture/start",
-        &alice,
-        serde_json::json!({
-            "episodeId": "offline-scope-fixture",
-            "audio": false,
-        }),
-    )).await;
+    let start = send(
+        &env,
+        post_json_split(
+            "/v2/capture/start",
+            &alice,
+            serde_json::json!({
+                "episodeId": "offline-scope-fixture",
+                "audio": false,
+            }),
+        ),
+    )
+    .await;
     assert_eq!(start.0, StatusCode::OK);
     let id = start.1["captureId"].as_str().unwrap();
     for req in [
