@@ -6337,9 +6337,10 @@ mod pg {
                         let mut stored: serde_json::Value =
                             serde_json::from_str(&raw)?;
                         let patch = source_patch(&j);
-                        let fields = stored.as_object_mut().ok_or_else(|| {
-                            anyhow::anyhow!("invalid stored review item")
-                        })?;
+                        let fields =
+                            stored.as_object_mut().ok_or_else(|| {
+                                anyhow::anyhow!("invalid stored review item")
+                            })?;
                         for (key, value) in patch.as_object().unwrap() {
                             fields.insert(key.clone(), value.clone());
                         }

@@ -1465,8 +1465,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 </strong>
                 <span className="text-xs text-muted">
                   Analyze synced Japanese transcripts and Reading documents,
-                  including ones you already synced. This can use
-                  your own AI keys and incur charges while the app is closed.
+                  including ones you already synced. This can use your own AI
+                  keys and incur charges while the app is closed.
                 </span>
                 {workerHealth === "unscheduled" && !backgroundReview && (
                   <span className="block text-xs text-muted">

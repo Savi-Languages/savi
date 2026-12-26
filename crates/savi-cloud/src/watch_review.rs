@@ -676,7 +676,8 @@ pub fn apply_action(
     Ok(())
 }
 
-const SELECTED_REASON: &str = "You selected this as another unfamiliar word or \
+const SELECTED_REASON: &str =
+    "You selected this as another unfamiliar word or \
                                expression in the sentence.";
 
 pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
