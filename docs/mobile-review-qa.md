@@ -51,49 +51,13 @@ events. Each also exercises larger text with a 20px root font.
 - Editable controls use at least 16px text on touch devices. Phone navigation
   remains separate from the scrolling review content.
 
-The `mobile review (Chromium + WebKit)` job in `.github/workflows/test.yml` runs on
-every pull request, main push, and manual test-workflow run. Screenshots and failure
-traces are uploaded as `mobile-review-screenshots-and-traces` for seven days.
-Repository branch protection is not configured by this change; the job must be
-required there if merges should be blocked by it.
+The [full browser job](../.github/workflows/test.yml) runs on pushes to
+`main` and manual dispatch. Its screenshot and trace artifact is
+`mobile-review-screenshots-and-traces` and expires after seven days.
+Check the [CI guide](ci-cd.md) for PR coverage.
 
 For future UI work, include the new view/state in these scenarios, inspect at least
 one narrow phone screenshot and its desktop counterpart, and keep data-changing
 QA isolated from the learner's records. Auth, syncing, capture and real audio still
 need device/integration validation. Browser emulation is not a physical iPhone or
 Android check (virtual keyboard, safe-area hardware and audio routing differ).
-
-## Verified 2026-09-13
-
-Found and fixed:
-
-1. Netflix's intrinsic fieldset/file-input widths pushed the form off a 320px
-   viewport. Form children now shrink within the available width.
-2. Expanded Netflix rows use stacked episode/match fields on phones and retain
-   table columns on larger screens. Phone lists use page scrolling.
-3. Small review actions, disclosure controls, checkbox hit areas and the target
-   list's Change episode action were enlarged for touch.
-4. Review/prompt inputs have readable sizing; nested card padding is reduced at
-   phone widths; Japanese lines and long titles wrap within the card.
-5. Prompt regeneration and target-add buttons now use the defined accent-ink color
-   instead of the nonexistent background token. Touch devices hide the S-key hint.
-
-Evidence: `.test-runtime/mobile-review/before/`, `before-import/`, and `results/`.
-The importer overflow and undersized controls failed the browser assertions before
-the fixes. Afterward all **24 browser scenarios** passed, as did **33 focused UI
-tests**, UI/web typechecks, and the production web build. Screenshots were inspected
-from both Chromium and WebKit, with additional manual Codex-browser inspection of
-the 390px review and the 320px expanded importer. No real learner ratings were sent.
-
-Loading-state follow-up: all **30 browser scenarios** and **7 focused component
-tests** passed. Phone and desktop loading screenshots were visually inspected;
-the smallest phone exposed a cramped prompt disclosure label, which was fixed.
-
-### Due-date regression
-
-Episode sessions now include new items and scheduled items whose due time has
-arrived. Saved future items remain listed in episode totals with the next review
-time, but cannot start another session early. Regression coverage checks rating,
-returning to the episode, sync, remount, elapsed due time, and stale refresh races.
-All 18 focused session tests and 36 browser scenarios passed; phone and desktop
-waiting-state screenshots were inspected. QA ratings use sample data only.

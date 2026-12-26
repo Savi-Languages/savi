@@ -15,7 +15,7 @@
 |---|---|---|---|
 | `id` | TEXT | no | PRIMARY KEY. Client-generated UUIDv4 — the idempotency key. |
 | `user_id` | TEXT | no | **Cloud-only.** Owner of the event; not present locally and not part of the wire payload. |
-| `seq` | BIGINT | no | **Cloud-only.** The `seq` cursor: a number the cloud stamps on each event as it arrives, always increasing, defining one global pull order. `DEFAULT nextval('events_seq')`. Not present locally. |
+| `seq` | BIGINT | no | Cloud only. Assigned by the shared [Postgres sequence](./events_seq.md). |
 | `lang` | TEXT | no | BCP-47-ish code, e.g. `ja`, `es`. |
 | `surface` | TEXT | no | The word exactly as captured — its **surface** form (e.g. `話した`), not the dictionary **lemma**. Reducing surface → lemma is a Level-2 step done at read time, never stored here. |
 | `reading` | TEXT | yes | Optional analyzer hint captured at Level 1 (e.g. a JP reading). Never authoritative. |
@@ -36,22 +36,19 @@
   - `idx_token_encounters_lang (lang, occurred_at_ms)` — serves the Level-2 projection read (`EventLog::encounters`, language-scoped, time-ordered).
   - `idx_token_encounters_outbox (sync_status, created_at_ms)` — serves the outbox drain (`pending` rows oldest-first).
 - **Cloud Postgres**
-  - `idx_enc_user_seq (user_id, seq)` — serves the pull stream (`GET /v2/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
+  - `idx_enc_user_seq (user_id, seq)`
   - `idx_enc_user_lang (user_id, lang, occurred_at_ms)` — serves the per-user, per-language Level-2 projection (`streams`).
 
 ## Semantics
 
-- **Idempotency:** inserts are `INSERT OR IGNORE` (SQLite) / `ON CONFLICT (id) DO NOTHING` (Postgres) on the client UUID, so replaying a synced or pulled encounter is a no-op. This is what makes push/pull sync conflict-free.
+- **Idempotency:** inserts are `INSERT OR IGNORE` (SQLite) / `ON CONFLICT (id) DO NOTHING` (Postgres) on the client UUID, so replaying a synced encounter is a no-op.
 - **Outbox (local only):** every locally-authored row starts `sync_status = 'pending'` and is flipped to `'synced'` (with `synced_at_ms`) once the cloud acknowledges. "Cloud off" simply means the outbox never drains — same code path as offline.
 - **This is a Level-1 source stream.** It is never lemmatized at rest; the lemmas, and the word-state *buckets* a word lands in (New → WordBox → Known — see the [primer](../README.md)), are all **derived at read time** (Level 2) via savi-core's `report_over` / `classify`, identically on daemon and cloud.
 - **Local ↔ cloud differences:** the cloud row adds `user_id` and the server-assigned `seq`; the local row adds the outbox columns (`sync_status`, `sync_attempts`, `synced_at_ms`). The portable wire payload (the `TokenEncounter` struct) contains neither set — it is exactly the language/surface/reading/pos/source/timestamp fields plus `id`.
-- **`seq` (cloud):** assigned from the shared `events_seq` SEQUENCE on insert, giving a single global order across both event tables for the `GET /v2/events?since=<seq>` pull cursor.
 
 ## Related
 
 - Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
-- Cloud pull: [`GET /v2/events`](../cloud-api/get-events.md)
 - Cloud Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
-- Daemon Level-2 read: [`GET /v2/words/{lang}/report`](../daemon-api/get-words-lang-report.md)
-- Companion streams: [`learning_actions`](./learning_actions.md), [`review_events`](./review_events.md); ingest order: [`events_seq`](./events_seq.md)
+- Companion streams: [`learning_actions`](./learning_actions.md), [`review_events`](./review_events.md); sequence: [`events_seq`](./events_seq.md)
 - Reviewer replay over this stream: [docs/review-algorithm.md](../review-algorithm.md) — including how `hover_dwell_ms` turns a reveal into a partial "Again".

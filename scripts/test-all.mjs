@@ -1,45 +1,4 @@
 #!/usr/bin/env node
-// `pnpm test` — everything at once, with one summary at the end.
-//
-// Before this, verifying a change meant remembering several commands
-// (`test:ts`, `test:scripts`, four `cargo test`s, `typecheck`) plus the two
-// checks nobody ran by hand (`version:check`, `lint:width`) and the two that
-// only became meaningful once the repo was formatted (`cargo fmt --check`,
-// `prettier --check`). Missing one is how a broken `.mjs` reached a commit
-// during the 80-column sweep: the script suite was the one I had not run.
-//
-// ## What it runs, and what it deliberately does not
-//
-// Everything, including `test:mobile` — the Playwright run over real
-// Chromium and WebKit. It was opt-in at first, on the theory that a real
-// browser is too heavy for the default; it is 45 seconds, and while it sat
-// behind a flag it went red unnoticed on a stale assertion (SV-10 added a
-// fourth review-menu card and nothing told the spec). A check nobody runs
-// is not a check. `--no-mobile` opts out — explicitly, which is the point:
-// a missing browser install FAILS the run and names both ways out, rather
-// than skipping itself quietly.
-//
-// `cargo test -p savi-daemon` is included even though it is the slowest
-// thing here, because it is the crate with the most surface. `--quick` skips
-// the four cargo suites for a fast loop on a TypeScript-only change.
-//
-// ## How it reports
-//
-// Each step's output is streamed through LIVE, under a header naming it, and
-// the summary comes after. It used to capture everything and print only what
-// failed, which was wrong twice over: a `savi-cloud` run is three minutes of
-// apparent silence, and when the TypeScript step failed the vitest output
-// that said WHY had been swallowed — the summary could only report "1
-// FAILED".
-//
-// The pass/fail counts are parsed from that same output as it goes by —
-// vitest's "Tests  N passed", node:test's "# pass N", cargo's "test result:"
-// lines — and totalled at the end. A step with no countable tests (a
-// typecheck, a format check) reports as a single check. Every step runs even
-// when an earlier one fails, because "what else is broken?" is the question
-// you actually have after the first red line; the exit code is non-zero if
-// any step failed.
-//
 //   pnpm test               everything
 //   pnpm test --quick       skip the cargo suites
 //   pnpm test --no-mobile   skip the Playwright run
