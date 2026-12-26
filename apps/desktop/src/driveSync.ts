@@ -33,6 +33,7 @@ import {
 } from "@savi/ui";
 import type { AudioSyncSettings } from "@savi/ui";
 import type { DriveClient, DriveFile, SaviAppProperties } from "@savi/ui";
+import { md5Hex } from "./driveChecksum";
 
 const POLL_MS = 60_000;
 /** Upload order — audio LAST so half-synced episodes stay invisible. */
@@ -357,6 +358,15 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     return { ...empty, note: "couldn't list Google Drive" };
   }
   const index = buildIndex(remote);
+  // The primary index picks one file. A duplicate can hold another track.
+  const subtitleCopies = new Map<string, DriveFile[]>();
+  for (const file of remote) {
+    const captureKey = file.appProperties?.saviCaptureId;
+    if (!captureKey || file.appProperties?.saviType !== "subtitles") continue;
+    const copies = subtitleCopies.get(captureKey);
+    if (copies) copies.push(file);
+    else subtitleCopies.set(captureKey, [file]);
+  }
 
   // ── Per-episode upload → verify → delete ──────────────────────────────────
   const folderCache = new Map<string, Promise<string>>();
@@ -368,7 +378,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     note: "Account changed during sync. Local files were kept.",
   });
 
-  for (let episode of episodes) {
+  syncEpisode: for (let episode of episodes) {
     if (!currentAccount()) return accountChanged();
     let manifest: SyncManifest;
     try {
@@ -405,6 +415,23 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     const { show, ep } = splitLibraryId(manifest.episodeId);
     const folderPath = show ? `${lang}/${show}` : lang;
     const folderKey = folderPath;
+
+    const subtitlesConflict = () => {
+      const track = manifest.files.find((file) => file.kind === "subtitles");
+      return subtitleCopies.get(captureKey)?.some((copy) =>
+        !track || copy.md5Checksum !== track.md5 ||
+        (copy.size != null && copy.size !== track.size),
+      );
+    };
+    const keepConflictingTracks = () => {
+      result.keptLocal += 1;
+      result.note ??=
+        "Drive has a different or unverified subtitle track. Copies were kept.";
+    };
+    if (subtitlesConflict()) {
+      keepConflictingTracks();
+      continue;
+    }
 
     try {
       let imported = false;
@@ -516,6 +543,10 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             result.waiting += 1;
             continue;
           }
+          if (subtitlesConflict()) {
+            keepConflictingTracks();
+            continue;
+          }
           imported = true;
         }
       }
@@ -569,12 +600,6 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         episode = merged;
       }
 
-      if (!currentAccount()) return accountChanged();
-      if (!folderCache.has(folderKey)) {
-        folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
-      }
-      const parentId = await folderCache.get(folderKey)!;
-
       let allVerified = true;
       const description = identityDescription(captureId, manifest.episodeId);
       for (const kind of UPLOAD_ORDER) {
@@ -608,6 +633,12 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
         const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
         if (!currentAccount()) return accountChanged();
+        if (bytes.byteLength !== entry.size || md5Hex(bytes) !== entry.md5) {
+          result.waiting += 1;
+          result.note ??=
+            "Local files changed during sync. The upload will be retried.";
+          continue syncEpisode;
+        }
         const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
 
@@ -618,6 +649,11 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             description,
           });
         } else {
+          if (!folderCache.has(folderKey)) {
+            folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
+          }
+          const parentId = await folderCache.get(folderKey)!;
+          if (!currentAccount()) return accountChanged();
           stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
             name,
             parents: [parentId],
@@ -642,6 +678,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           }
           break;
         }
+        if (kind === "subtitles") subtitleCopies.set(captureKey, [stored]);
         result.uploaded += 1;
       }
 
