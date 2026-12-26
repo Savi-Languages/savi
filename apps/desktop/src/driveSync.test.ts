@@ -1187,9 +1187,11 @@ describe("review preparation before Drive reclamation", () => {
     expect(result.deleted).toBe(1);
   });
   it("retains files when account changes during preparation", async () => {
+    const { fetchFn, calls } = daemonFetch({});
     let token = "first";
     const result = await driveSyncCycle(
       deps({
+        fetchFn,
         cloudToken: () => token,
         beforeReclaim: async () => {
           token = "second";
@@ -1197,6 +1199,25 @@ describe("review preparation before Drive reclamation", () => {
         },
       }),
     );
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(result.deleted).toBe(0);
+    expect(result.keptLocal).toBe(1);
+  });
+
+  it("keeps an episode opened during preparation", async () => {
+    const { fetchFn, calls } = daemonFetch({});
+    const open: string[] = [];
+    const result = await driveSyncCycle(
+      deps({
+        fetchFn,
+        openEpisodes: () => open,
+        beforeReclaim: async (episode) => {
+          open.push(episode.id);
+          return true;
+        },
+      }),
+    );
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     expect(result.deleted).toBe(0);
     expect(result.keptLocal).toBe(1);
   });
