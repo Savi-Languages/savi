@@ -14,9 +14,10 @@ The desktop shell sends its current in-memory `X-Savi-Outbox` handle in
 addition to the LAN credential. Every session change rotates the handle.
 A missing or stale handle returns 403, including during sign-out or startup.
 During startup recovery the daemon can queue verified extension writes once
-the desktop supplies its exact sync URL. Watch and session writes with verified
-account credentials receive 503 until that URL is available. The shell drains
-those rows after matching sign-in. Standalone daemons expose their local, unowned rows,
+the desktop supplies its exact sync URL. Verified watch and session requests
+wait up to 20 seconds for that URL, then receive 503 if it is still unavailable.
+The daemon checks the original account again before accepting a waiting write.
+The shell drains those rows after matching sign-in. Standalone daemons expose their local, unowned rows,
 including pending rows written by a rollback.
 
 | Query | Type | Required | Notes |

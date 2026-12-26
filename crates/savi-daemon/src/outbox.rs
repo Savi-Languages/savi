@@ -2,7 +2,9 @@
 //! per-session drain capability. Never persist a bearer or reassign old rows.
 
 use axum::http::{HeaderMap, StatusCode};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+use tokio::sync::watch;
 
 use crate::ApiError;
 
@@ -24,7 +26,7 @@ enum Mode {
 }
 
 #[derive(Default, Clone)]
-pub struct OutboxSession(Arc<RwLock<Mode>>, Arc<OnceLock<String>>);
+pub struct OutboxSession(Arc<RwLock<Mode>>, watch::Sender<Option<String>>);
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct EventOwner(pub Option<String>);
@@ -99,13 +101,27 @@ impl OutboxSession {
 
     pub fn configure_cloud_base(&self, base: &str) -> bool {
         let base = base.trim_end_matches('/');
-        !base.is_empty() && self.1.get_or_init(|| base.to_owned()) == base
+        if base.is_empty() {
+            return false;
+        }
+        self.1.send_if_modified(|configured| {
+            if configured.is_some() {
+                return false;
+            }
+            *configured = Some(base.to_owned());
+            true
+        });
+        self.matches_cloud_base(base)
     }
 
     pub fn matches_cloud_base(&self, base: &str) -> bool {
-        self.1
-            .get()
-            .is_some_and(|configured| configured == base.trim_end_matches('/'))
+        self.1.borrow().as_deref() == Some(base.trim_end_matches('/'))
+    }
+
+    pub(crate) async fn wait_for_cloud_base(&self, limit: Duration) {
+        let mut base = self.1.subscribe();
+        let _ =
+            tokio::time::timeout(limit, base.wait_for(Option::is_some)).await;
     }
 
     // Verified extension writes can queue once the shell supplies its
@@ -117,7 +133,8 @@ impl OutboxSession {
         let mode = self.0.read().unwrap();
         let from_configured_base = || {
             self.1
-                .get()
+                .borrow()
+                .as_deref()
                 .map(|base| EventOwner(Some(Self::owner(base, subject))))
                 .ok_or_else(|| {
                     ApiError::of(
