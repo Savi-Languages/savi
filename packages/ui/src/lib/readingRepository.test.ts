@@ -3,6 +3,7 @@ import * as settings from "./audioSyncSettings";
 import { loadReadingAudio, uploadReadingAudio } from "./readingAudio";
 import { api, drive } from "./instances";
 import { readingAccountScope } from "./readingRepository";
+import { DriveClient } from "./drive";
 import { ApiError } from "./api";
 import { ReadingRepository, type ReadingCache } from "./readingRepository";
 import {
@@ -604,3 +605,64 @@ it("honors Drive opt-out while resolving a recording", async () => {
     vi.restoreAllMocks();
   }
 });
+
+it.each([false, true])(
+  "honors opt-out during the Drive handshake (disabled: %s)",
+  async (disable) => {
+    api.setToken("dev:handshake");
+    const repo = new ReadingRepository(readingAccountScope(), new Cache());
+    await repo.setAudio(doc.id, new Blob(["fixture audio"]));
+    const enabled = {
+      ...settings.getAudioSync(),
+      enabled: true,
+      vaultFolderId: "fixture-folder",
+    };
+    const setting = vi.spyOn(settings, "getAudioSync").mockReturnValue(enabled);
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let finish!: (response: Response) => void;
+    const session = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const put = vi.fn(() => Response.json({ id: "fixture-file" }));
+    const client = new DriveClient({
+      mintToken: async () => ({
+        accessToken: "fixture",
+        expiresAtMs: Date.now() + 3600_000,
+      }),
+      fetchFn: async (_, init) => {
+        if (init?.method === "PUT") return put();
+        start();
+        return session;
+      },
+    });
+    vi.spyOn(drive, "listSaviFiles").mockResolvedValue([]);
+    vi.spyOn(drive, "resumableCreate").mockImplementation(
+      client.resumableCreate.bind(client),
+    );
+    try {
+      const result = uploadReadingAudio(repo, {
+        document: doc,
+        version: 1,
+        updatedAtMs: 1,
+        progress: emptyReadingProgress(),
+      });
+      const assertion = disable
+        ? expect(result).rejects.toThrow("Audio sync changed")
+        : expect(result).resolves.toBe("fixture-file");
+      await started;
+      if (disable) setting.mockReturnValue({ ...enabled, enabled: false });
+      finish(
+        new Response(null, {
+          headers: { location: "https://drive.invalid/session" },
+        }),
+      );
+      await assertion;
+      expect(put).toHaveBeenCalledTimes(disable ? 0 : 1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  },
+);

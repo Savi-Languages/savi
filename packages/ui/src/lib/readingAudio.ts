@@ -87,6 +87,7 @@ export async function uploadReadingAudio(
         saviLang: record.document.lang,
       },
     },
+    () => checkSync(repository, setting),
   );
   checkSync(repository, setting);
   return confirm(result.id);

@@ -420,6 +420,7 @@ export class DriveClient {
       appProperties: SaviAppProperties;
       description?: string;
     },
+    checkPermission?: () => void,
   ): Promise<DriveFile> {
     return this.upload(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -427,6 +428,7 @@ export class DriveClient {
       metadata,
       body,
       mimeType,
+      checkPermission,
     );
   }
 
@@ -460,8 +462,10 @@ export class DriveClient {
     metadata: unknown,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
+    checkPermission?: () => void,
   ): Promise<DriveFile> {
     const start = this.generation;
+    checkPermission?.();
     const fast = this.uploadFetchFn;
     if (fast) {
       let session: string | null = null;
@@ -472,6 +476,7 @@ export class DriveClient {
           throw e;
       }
       this.checkGeneration(start);
+      checkPermission?.();
       if (session !== null)
         return this.uploadBytes(session, body, mimeType, fast);
     }
@@ -482,6 +487,7 @@ export class DriveClient {
       this.fetchFn,
     );
     this.checkGeneration(start);
+    checkPermission?.();
     return this.uploadBytes(session, body, mimeType, this.fetchFn);
   }
 
