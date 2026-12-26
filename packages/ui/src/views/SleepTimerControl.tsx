@@ -13,14 +13,19 @@ import Icon from "./Icon";
 
 const DURATIONS = [5, 15, 30, 45, 60, 90];
 
+export type SleepTimerPlayback = Pick<
+  ReturnType<typeof useSleepTimer>,
+  "beforePlay" | "expireIfDue"
+>;
+
 export default function SleepTimerControl({
   audioRef,
-  beforePlay,
+  playback,
   playButton,
   onExpire,
 }: {
   playButton?: RefObject<HTMLButtonElement | null>;
-  beforePlay?: RefObject<(() => void) | null>;
+  playback?: RefObject<SleepTimerPlayback | null>;
   onExpire?: () => void;
   audioRef: RefObject<HTMLAudioElement | null>;
 }) {
@@ -34,7 +39,11 @@ export default function SleepTimerControl({
     };
   }, []);
   const timer = useSleepTimer(audioRef, onExpire);
-  useImperativeHandle(beforePlay, () => timer.beforePlay, [timer.beforePlay]);
+  const { beforePlay, expireIfDue } = timer;
+  useImperativeHandle(playback, () => ({ beforePlay, expireIfDue }), [
+    beforePlay,
+    expireIfDue,
+  ]);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();

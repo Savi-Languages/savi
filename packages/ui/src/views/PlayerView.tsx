@@ -52,7 +52,9 @@ import type {
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
-import SleepTimerControl from "./SleepTimerControl";
+import SleepTimerControl, {
+  type SleepTimerPlayback,
+} from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -61,16 +63,23 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
-export function blocksPlayerShortcut(target: EventTarget | null) {
-  return (
-    target instanceof Element &&
-    Boolean(
-      target.closest(
-        ".sleep-timer, input, select, textarea, " +
-          '[contenteditable]:not([contenteditable="false"])',
-      ),
+export function blocksPlayerShortcut(
+  target: EventTarget | null,
+  unmodifiedKey?: string,
+) {
+  if (!(target instanceof Element)) return false;
+  if (
+    target.closest(
+      'input, select, textarea, [contenteditable]:not([contenteditable="false"])',
     )
-  );
+  )
+    return true;
+  if (
+    (unmodifiedKey === "ArrowLeft" || unmodifiedKey === "ArrowRight") &&
+    target.closest('.sleep-timer-trigger[aria-expanded="false"]')
+  )
+    return false;
+  return Boolean(target.closest(".sleep-timer"));
 }
 
 function storedSpeed(): number {
@@ -319,7 +328,7 @@ export default function PlayerView({
     setPlaying(play);
     return true;
   }, []);
-  const beforePlay = useRef<(() => void) | null>(null);
+  const sleepTimer = useRef<SleepTimerPlayback>(null);
   const stopGeneration = useRef(0);
   const stopPendingPlayback = useCallback(() => {
     stopGeneration.current++;
@@ -1171,6 +1180,7 @@ export default function PlayerView({
     // await would `load()` again and abort the first `play()`.
     if (recoveringRef.current) return;
     recoveringRef.current = true;
+    wantPlayRef.current = andPlay;
     let reloaded = false;
     try {
       // Where the listener was. The element reads 0 after an early failure;
@@ -1209,7 +1219,7 @@ export default function PlayerView({
       // Retry and Play for the rest of the mount.
       recoveringRef.current = false;
     }
-    if (reloaded && andPlay && wantPlayRef.current) {
+    if (reloaded && wantPlayRef.current && !sleepTimer.current?.expireIfDue()) {
       await audio.play().catch((e: unknown) => {
         if (audio.error) return; // onError reports it
         // A newer load() superseding this one is not a failure to show.
@@ -1228,11 +1238,11 @@ export default function PlayerView({
     const audio = audioRef.current;
     if (!audio) return;
     if (playAfterFallbackRef.current !== null) {
-      if (!playAfterFallbackRef.current) beforePlay.current?.();
+      if (!playAfterFallbackRef.current) sleepTimer.current?.beforePlay();
       updateFallback(!playAfterFallbackRef.current);
       return;
     }
-    if (audio.error || audio.paused) beforePlay.current?.();
+    if (audio.error || audio.paused) sleepTimer.current?.beforePlay();
     if (audio.error) {
       // An errored element can never play; reload it (a user gesture, so no
       // rate limit) instead of surfacing "no supported sources".
@@ -1289,7 +1299,10 @@ export default function PlayerView({
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
+      const unmodifiedKey =
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? undefined : e.key;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target, unmodifiedKey))
+        return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -1313,7 +1326,7 @@ export default function PlayerView({
       artist: "savi",
     });
     navigator.mediaSession.setActionHandler("play", () => {
-      beforePlay.current?.();
+      sleepTimer.current?.beforePlay();
       if (updateFallback(true)) return;
       // Resuming from the lock screen after a long pause is exactly when the
       // element is likeliest to have errored (worker killed, token expired).
@@ -1325,7 +1338,9 @@ export default function PlayerView({
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => {
-      if (!updateFallback(false)) audioRef.current?.pause();
+      if (updateFallback(false)) return;
+      wantPlayRef.current = false;
+      audioRef.current?.pause();
     });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
     navigator.mediaSession.setActionHandler("previoustrack", goPrev);
@@ -1683,7 +1698,7 @@ export default function PlayerView({
           </button>
           <SleepTimerControl
             audioRef={audioRef}
-            beforePlay={beforePlay}
+            playback={sleepTimer}
             playButton={playButton}
             onExpire={stopPendingPlayback}
           />
@@ -1768,7 +1783,9 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           if (!event.currentTarget.paused) return;
           // A pause from the outgoing stream must not undo a queued Play.
           if (playAfterFallbackRef.current === null) {
-            wantPlayRef.current = false;
+            // During recovery a queued pause can arrive after a new Play
+            // request, while the element is still waiting for its reload.
+            if (!recoveringRef.current) wantPlayRef.current = false;
             setPlaying(false);
           }
           stopClock();
@@ -1887,6 +1904,7 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
           };
           updatePositionState();
           applyCloudOnce();
+          if (playAfterFallbackRef.current) sleepTimer.current?.expireIfDue();
           const resume = playAfterFallbackRef.current;
           playAfterFallbackRef.current = null;
           if (resume) {
