@@ -148,7 +148,9 @@ export function watchCaptureConsent(
       clearTimeout(timer);
       checking = true;
       try {
-        const result = await api.getSettings("captureConsent", { retry });
+        const result = await api.getSettings("captureConsent", {
+          retry: retry ? "immediate" : undefined,
+        });
         if (active()) resolve(result);
       } catch {
         if (!active()) return;

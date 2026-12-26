@@ -1623,8 +1623,31 @@ async fn postgres_cold_shelf_reuses_projections_between_private_pages() {
         .unwrap();
     assert!(before > 0);
     let path = "/v2/watch-review/episodes?lang=ja&q=cold&limit=1";
+    let mut blocker = fixture.begin().await.unwrap();
+    sqlx::query("LOCK TABLE watch_review IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let (status, blocked) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        req(&app, &auth, "GET", path, Value::Null),
+    )
+    .await
+    .expect("shelf page waited for the table lock");
+    assert_eq!(status, StatusCode::OK, "{blocked}");
+    assert_eq!(blocked["episodes"][0]["title"], "Cold A 000");
+    assert!(blocked["next"].is_string());
+    let blocked_bytes: i64 = sqlx::query_scalar(LEGACY_BYTES)
+        .bind(&owner)
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    assert_eq!(blocked_bytes, before);
+    blocker.rollback().await.unwrap();
+
     let (status, first) =
         req(&app, &auth, "GET", path, Value::Null).await;
+    assert_eq!(blocked["next"], first["next"]);
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["episodes"][0]["title"], "Cold A 000");
     assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
