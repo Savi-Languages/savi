@@ -261,25 +261,28 @@ it("shares a native pause between sign-out and host cleanup", async () => {
   expect(await cleanup).toBe(true);
 });
 
-it("blocks a replacement handoff after both native clear attempts fail", async () => {
-  ipc
-    .mockReset()
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValue(true);
-  try {
-    const clearing = clearShellSession();
-    const replacement = pushSessionToShell(session);
-    expect(await clearing).toBe(false);
-    expect(await replacement).toBe(false);
-    expect(ipc.mock.calls.map(([name]) => name)).toEqual([
-      "sync_clear_session",
-      "sync_clear_session",
-    ]);
-    expect(await clearShellSession()).toBe(true);
-    expect(await pushSessionToShell(session)).toBe(true);
-  } finally {
-    ipc.mockResolvedValue(true);
-    await clearShellSession();
-  }
-});
+it(
+  "blocks a replacement handoff " + "after both native clear attempts fail",
+  async () => {
+    ipc
+      .mockReset()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(true);
+    try {
+      const clearing = clearShellSession();
+      const replacement = pushSessionToShell(session);
+      expect(await clearing).toBe(false);
+      expect(await replacement).toBe(false);
+      expect(ipc.mock.calls.map(([name]) => name)).toEqual([
+        "sync_clear_session",
+        "sync_clear_session",
+      ]);
+      expect(await clearShellSession()).toBe(true);
+      expect(await pushSessionToShell(session)).toBe(true);
+    } finally {
+      ipc.mockResolvedValue(true);
+      await clearShellSession();
+    }
+  },
+);
