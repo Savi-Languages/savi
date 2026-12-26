@@ -3627,6 +3627,7 @@ mod pg {
             .bind(user)
             .bind(r"\u0000")
             .bind(identity)
+            .persistent(false)
             .fetch_all(&self.pool)
             .await?;
             rows.iter()
@@ -6192,6 +6193,11 @@ mod pg {
                 .total_rows,
             0
         );
+        assert!(store
+            .watch_review_untimed_candidates(&user, "ja", "fixture")
+            .await
+            .unwrap()
+            .is_empty());
         let count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
                 .persistent(false)
@@ -6200,7 +6206,7 @@ mod pg {
                 .unwrap();
         assert_eq!(
             count, 4096,
-            "snapshot operations must not create or clear named statements"
+            "snapshot and Watch Review must preserve named statements"
         );
     }
 

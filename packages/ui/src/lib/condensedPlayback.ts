@@ -85,6 +85,12 @@ export function getCondensedPlayback(): CondensedPlaybackSettings {
   return current;
 }
 
+export function resetCondensedPlayback(): void {
+  revision++;
+  current = { ...DEFAULT_CONDENSED_PLAYBACK };
+  emit();
+}
+
 function normalize(value: unknown): CondensedPlaybackSettings {
   const v = (value ?? {}) as Partial<CondensedPlaybackSettings>;
   return { enabled: v.enabled === true };

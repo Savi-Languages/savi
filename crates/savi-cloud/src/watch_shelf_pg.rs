@@ -81,24 +81,44 @@ async fn persist(
     tx: &mut Transaction<'_, Postgres>,
     user: &str,
     batch: &[Pending],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<u64> {
     if batch.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
-    // The grading trigger always updates the capture row, even if it was
-    // already dirty. Its new xmin prevents this snapshot overwriting a grade.
-    sqlx::query(
-        "UPDATE watch_review w SET shelf=p.shelf
-         FROM jsonb_to_recordset($2::text::jsonb)
-              AS p(id text, version text, shelf jsonb)
-         WHERE w.user_id=$1 AND w.id=p.id AND w.xmin::text=p.version
-           AND (w.shelf->'lineStartMs') IS NULL",
+    // xmin guards against intervening grades. Skip active writers so reads
+    // can still return the snapshot they already built.
+    let result = sqlx::query(
+        r#"WITH locked AS (
+             SELECT w.id, p.shelf FROM watch_review w
+             JOIN jsonb_to_recordset($2::text::jsonb)
+               AS p(id text, version text, shelf jsonb) ON w.id=p.id
+             WHERE w.user_id=$1 AND w.xmin::text=p.version
+               AND (w.shelf->'lineStartMs') IS NULL
+             ORDER BY w.id COLLATE "C" FOR UPDATE OF w SKIP LOCKED
+           )
+           UPDATE watch_review w SET shelf=locked.shelf FROM locked
+           WHERE w.user_id=$1 AND w.id=locked.id"#,
     )
+    .persistent(false)
     .bind(user)
     .bind(serde_json::to_string(batch)?)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(result.rows_affected())
+}
+
+async fn persist_pending(
+    pool: &PgPool,
+    user: &str,
+    pending: &[Pending],
+) -> anyhow::Result<usize> {
+    let mut tx = pool.begin().await?;
+    let mut saved = 0;
+    for batch in pending.chunks(BATCH) {
+        saved += persist(&mut tx, user, batch).await? as usize;
+    }
+    tx.commit().await?;
+    Ok(saved)
 }
 
 // Start before the service accepts requests and resume on any later cache
@@ -150,9 +170,9 @@ async fn backfill_batch(pool: &PgPool) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let batch = missing_batch(&mut tx, &user, None).await?;
-    persist(&mut tx, &user, &batch).await?;
+    let saved = persist(&mut tx, &user, &batch).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(saved > 0)
 }
 
 pub(super) async fn browse(
@@ -269,7 +289,16 @@ pub(super) async fn browse(
     page.finish(q.limit);
     tx.commit().await?;
     if !pending.is_empty() {
-        start_backfill(store.pool.clone());
+        // Reuse this request's work on the next page even when the background
+        // backfill is busy. Rows skipped here can still be filled later.
+        match persist_pending(&store.pool, user, &pending).await {
+            Ok(saved) if saved == pending.len() => {}
+            Ok(_) => start_backfill(store.pool.clone()),
+            Err(error) => {
+                crate::savi_warn!("Shelf projection write failed: {error}");
+                start_backfill(store.pool.clone());
+            }
+        }
     }
     Ok(page)
 }

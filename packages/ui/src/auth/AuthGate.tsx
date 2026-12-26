@@ -6,8 +6,11 @@ import {
   resetCaptureConsent,
   useConsentState,
 } from "../lib/captureConsent";
-import { loadCondensedPlayback } from "../lib/condensedPlayback";
-import { loadAppLang } from "../lib/appLang";
+import {
+  loadCondensedPlayback,
+  resetCondensedPlayback,
+} from "../lib/condensedPlayback";
+import { loadAppLang, setAppLangAccount } from "../lib/appLang";
 import { api, positions } from "../lib/instances";
 import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
@@ -44,8 +47,10 @@ export default function AuthGate({ client, signedIn }: Props) {
     setOwner(account);
     if (!token || account !== owner) {
       resetAudioSync();
+      resetCondensedPlayback();
       resetCaptureConsent();
     }
+    setAppLangAccount(token ? account : undefined);
     if (!token) {
       // Here and not in <App>'s unmount: App also unmounts for a consent
       // re-check or a StrictMode remount, and resetting there threw away
@@ -88,9 +93,20 @@ export default function AuthGate({ client, signedIn }: Props) {
   // Showing the loading state through it is what stops the disclosure flashing
   // at somebody who accepted long ago on another device.
   if (owner !== session.user.id || consent.status === "unknown") {
+    const retry =
+      owner === session.user.id && consent.status === "unknown"
+        ? consent.retry
+        : undefined;
     return (
       <div className="auth">
-        <p className="auth-sub">Loading…</p>
+        <p className="auth-sub">
+          {retry ? "Could not load account settings." : "Loading…"}
+        </p>
+        {retry && (
+          <button className="auth-button" type="button" onClick={retry}>
+            Retry
+          </button>
+        )}
       </div>
     );
   }

@@ -5,14 +5,14 @@
 // mirrored to the cloud settings table under the key "targetLanguage" — the
 // SAME key the browser extension reads to auto-load subtitles (SV-8) — so the
 // choice is one system-wide mode shared across desktop, web, and the extension.
-// localStorage ("savi.lang", the key WordsView's old local picker used) stays
-// the fast, offline cache; the cloud is the source of truth, loaded on sign-in
-// (<AuthGate>) and written through (LWW) on change.
+// The per-account localStorage entry is the offline cache. AuthGate loads
+// the cloud setting on sign-in, and local edits write through (LWW).
 
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api";
 
 const LANG_KEY = "savi.lang";
+const LANG_MIGRATED = "savi.lang.migrated";
 // Cloud KV key — MUST match the browser extension's roaming key so the two
 // share one value (see asbplayer extension/src/savi/cloud-settings.ts).
 const CLOUD_KEY = "targetLanguage";
@@ -43,14 +43,15 @@ export function langName(code: string): string {
   return LANG_NAMES[code] ?? code;
 }
 
-function readStored(): string {
+function readStored(key = LANG_KEY): string {
   try {
-    return localStorage.getItem(LANG_KEY)?.trim() || "ja";
+    return localStorage.getItem(key)?.trim() || "ja";
   } catch {
     return "ja";
   }
 }
 
+let account: string | undefined;
 let revision = 0;
 let current = readStored();
 const listeners = new Set<() => void>();
@@ -59,17 +60,47 @@ export function getAppLang(): string {
   return current;
 }
 
-/** Update the in-memory value + localStorage cache and notify subscribers,
- *  WITHOUT touching the cloud (used both by local edits and by cloud loads). */
-function setLocal(lang: string): void {
+function updateCurrent(lang: string): void {
   if (lang === current) return;
   current = lang;
-  try {
-    localStorage.setItem(LANG_KEY, lang);
-  } catch {
-    // private-mode storage failure is fine — the choice just won't persist
-  }
   for (const l of listeners) l();
+}
+
+function cacheKey(owner: string | undefined): string {
+  return owner === undefined ? LANG_KEY : LANG_KEY + ":" + owner;
+}
+
+function setLocal(lang: string): void {
+  try {
+    localStorage.setItem(cacheKey(account), lang);
+  } catch {
+    // Keep the in-memory preference when storage is unavailable.
+  }
+  updateCurrent(lang);
+}
+
+/** Select the signed-in account's offline language before loading its row. */
+export function setAppLangAccount(owner: string | undefined): void {
+  if (owner === account) return;
+  revision++;
+  account = owner;
+  if (owner === undefined) {
+    updateCurrent("ja");
+    return;
+  }
+  const key = cacheKey(owner);
+  try {
+    if (!localStorage.getItem(LANG_MIGRATED)) {
+      const legacy = localStorage.getItem(LANG_KEY)?.trim();
+      if (legacy && !localStorage.getItem(key)) {
+        localStorage.setItem(key, legacy);
+      }
+      localStorage.setItem(LANG_MIGRATED, "1");
+    }
+  } catch {
+    // Storage may be unavailable on this host.
+  }
+  updateCurrent(readStored(key));
 }
 
 /** Set the target language. Pass `api` (the signed-in hosts do) to write it

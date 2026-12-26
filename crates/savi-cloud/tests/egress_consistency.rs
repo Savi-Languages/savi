@@ -86,19 +86,37 @@ async fn snapshot_restores_every_component_nulls_and_form_order() {
     empty.lemma = "null-fields".into();
     p.rows.insert(0, empty);
     store.lemma_state_save(&user, "ja", &p, v).await.unwrap();
-    let restored = store
-        .lemma_state_load(&user, "ja", v)
+    let other_user = uuid::Uuid::new_v4().to_string();
+    let mut other = snapshot(40, 400);
+    other.rows[0].lemma = p.rows[1].lemma.clone();
+    other.max_occurred_at_ms = 4000;
+    store
+        .lemma_state_save(&other_user, "ja", &other, v)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(&restored.rows).unwrap(),
-        serde_json::to_value(&p.rows).unwrap()
-    );
-    assert_eq!(
-        restored.rows[1].scene_lapses,
-        vec!["scene-a".to_string(), "scene-b".to_string()]
-    );
+    for (owner, expected) in [(&user, &p), (&other_user, &other)] {
+        let actual = store
+            .lemma_state_load(owner, "ja", v)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                actual.folded_rows,
+                actual.folded_through_seq,
+                actual.max_occurred_at_ms,
+            ),
+            (
+                expected.folded_rows,
+                expected.folded_through_seq,
+                expected.max_occurred_at_ms,
+            )
+        );
+        assert_eq!(
+            serde_json::to_value(&actual.rows).unwrap(),
+            serde_json::to_value(&expected.rows).unwrap()
+        );
+    }
     assert!(store
         .lemma_state_load(&user, "ja", v + 1)
         .await
