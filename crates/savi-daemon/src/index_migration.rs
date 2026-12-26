@@ -165,7 +165,7 @@ fn index_one(root: &Path, path: &Path) -> Result<(), String> {
     };
     let capture = find_capture()?;
     let lock =
-        crate::episode_store::store_lock(capture.as_deref().unwrap_or(id));
+        crate::episode_store::recording_lock(root, id, capture.as_deref());
     let _serialized = lock.lock();
     if find_capture()? != capture {
         return Err("recording changed during conversion".into());

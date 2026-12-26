@@ -365,6 +365,16 @@ pub(crate) mod test_keys {
         aud: &str,
         sub: &str,
     ) -> String {
+        token_with_expiry(pk8_pem, kid, aud, sub, 9_999_999_999)
+    }
+
+    fn token_with_expiry(
+        pk8_pem: &str,
+        kid: &str,
+        aud: &str,
+        sub: &str,
+        exp: usize,
+    ) -> String {
         use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
         #[derive(serde::Serialize)]
         struct C {
@@ -379,11 +389,15 @@ pub(crate) mod test_keys {
             &C {
                 sub: sub.into(),
                 aud: aud.into(),
-                exp: 9_999_999_999,
+                exp,
             },
             &EncodingKey::from_ec_pem(pk8_pem.as_bytes()).unwrap(),
         )
         .unwrap()
+    }
+
+    pub fn renewed_token(sub: &str) -> String {
+        token_with_expiry(EC_PK8, KID, "authenticated", sub, 9_999_999_998)
     }
 
     /// The common case: a well-formed token under the trusted test key.
