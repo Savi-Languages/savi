@@ -32,11 +32,19 @@ function md5For(kind: SyncFileKind): string {
   return `content-${kind}`;
 }
 
+const sha256For: Record<SyncFileKind, string> = {
+  audio: "da6a5775e1ada612db290b40fdedb29ff498a381f6167a4b775004f0cd21d01e",
+  sidecar: "a1b326100ad069ea54432fd5481ba710916d7c5d9684645eb9bace879abb740d",
+  subtitles: "d5d5813b7b465b21ae2a6f0c19e23db38a59d3e193d29576c06210fd58edb9a0",
+  recap: "8742ec965829dd070c0a28685580d76c26058b5f2ac9ad8213c33a7e4348e3ce",
+};
+
 function manifest(over: Partial<SyncManifest> = {}): SyncManifest {
   return {
     episodeId: "Show/Ep1",
     captureId: "netflix_81",
     driveSyncEligible: true,
+    syncVersion: "verified-snapshot",
     lang: "ja",
     title: "Ep 1",
     capturing: false,
@@ -46,6 +54,7 @@ function manifest(over: Partial<SyncManifest> = {}): SyncManifest {
       kind,
       size: bytesFor(kind).byteLength,
       md5: md5For(kind),
+      sha256: sha256For[kind],
     })),
     ...over,
   };
@@ -295,6 +304,39 @@ it("keeps a previous account's recording and legacy recordings out of a fresh cy
   expect(alice.created).toHaveLength(4);
 });
 
+it("checks same-size recaptured bytes before updating an existing Drive file", async () => {
+  const drive = new FakeDrive({
+    list: [
+      {
+        id: "existing",
+        name: "episode",
+        md5Checksum: "old",
+        appProperties: {
+          saviCaptureId: "netflix_81",
+          saviType: "audio",
+        },
+      },
+    ],
+  });
+  const { fetchFn, calls } = daemonFetch({});
+  const recaptured: typeof fetch = async (input, init) => {
+    if (
+      String(input).endsWith("/audio") &&
+      !String(input).endsWith("/recap/audio")
+    ) {
+      return bytesRes(new Uint8Array(bytesFor("audio").length).fill(7));
+    }
+    return fetchFn(input, init);
+  };
+  const result = await driveSyncCycle(deps({ drive, fetchFn: recaptured }));
+  expect(result.failed).toBe(1);
+  expect(drive.updated).not.toContain("existing");
+  expect(drive.created.some((file) => file.props.saviType === "audio")).toBe(
+    false,
+  );
+  expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
 it.each(["permissions", "verification"])(
   "keeps failed recordings but continues after %s errors",
   async (failure) => {
@@ -330,7 +372,9 @@ it.each(["permissions", "verification"])(
     );
     expect(
       calls.filter((c) => c.method === "DELETE").map((c) => c.url),
-    ).toEqual(["http://localhost:4670/v2/episodes/Good%2FEp1"]);
+    ).toEqual([
+      "http://localhost:4670/v2/episodes/Good%2FEp1?syncVersion=verified-snapshot",
+    ]);
   },
 );
 
@@ -648,14 +692,32 @@ describe("driveSyncCycle merge-back", () => {
     JSON.stringify({ spans });
   /** A manifest whose sidecar CONTENT is `json`, so the fake's
    *  content-echoed-as-md5 upload verification still holds. */
-  const manifestWithSidecar = (json: string): SyncManifest =>
-    manifest({
+  const manifestWithSidecar = async (json: string): Promise<SyncManifest> => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(json),
+    );
+    const sha256 = Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    return manifest({
       files: KINDS.map((kind) =>
         kind === "sidecar"
-          ? { kind, size: json.length, md5: json }
-          : { kind, size: bytesFor(kind).byteLength, md5: md5For(kind) },
+          ? {
+              kind,
+              size: json.length,
+              md5: json,
+              sha256: sha256,
+            }
+          : {
+              kind,
+              size: bytesFor(kind).byteLength,
+              md5: md5For(kind),
+              sha256: sha256For[kind],
+            },
       ),
     });
+  };
 
   it(
     "does NOT re-import our own stale " + "upload as a duplicate take",
@@ -673,7 +735,7 @@ describe("driveSyncCycle merge-back", () => {
       });
       const { fetchFn, importBodies } = daemonFetch({
         localSidecarJson: local,
-        manifests: { "Show/Ep1": manifestWithSidecar(local) },
+        manifests: { "Show/Ep1": await manifestWithSidecar(local) },
       });
       const r = await driveSyncCycle(deps({ drive, fetchFn }));
 
@@ -699,7 +761,7 @@ describe("driveSyncCycle merge-back", () => {
       });
       const { fetchFn, importBodies } = daemonFetch({
         localSidecarJson: local,
-        manifests: { "Show/Ep1": manifestWithSidecar(local) },
+        manifests: { "Show/Ep1": await manifestWithSidecar(local) },
       });
       await driveSyncCycle(deps({ drive, fetchFn }));
 

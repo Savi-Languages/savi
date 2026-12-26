@@ -214,6 +214,33 @@ describe("episodeRangeFetcher", () => {
     }
   });
 
+  it("tries the same scoped worker again after a slow handshake", async () => {
+    const postMessage = vi
+      .fn(acknowledgeScope)
+      .mockImplementationOnce((_, [port]) => port.close());
+    vi.stubGlobal("navigator", {
+      serviceWorker: { controller: { postMessage }, addEventListener: vi.fn() },
+    });
+    getMedia.mockClear();
+    getMedia.mockResolvedValueOnce(
+      response(new Uint8Array([1]), 206, "bytes 0-0/50"),
+    );
+    const pageFetch = vi.fn(async () =>
+      response(new Uint8Array([2]), 206, "bytes 0-0/50"),
+    );
+    vi.stubGlobal("fetch", pageFetch);
+    try {
+      const read = episodeRangeFetcher(driveEpisode);
+      expect(Array.from((await read(0, 0)).bytes)).toEqual([1]);
+      expect(Array.from((await read(0, 0)).bytes)).toEqual([2]);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(getMedia).toHaveBeenCalledOnce();
+      expect(pageFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("gives a new Drive player its own token-free media URL", async () => {
     vi.stubGlobal("navigator", {
       serviceWorker: {

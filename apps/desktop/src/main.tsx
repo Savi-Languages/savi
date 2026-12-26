@@ -58,6 +58,11 @@ async function boot(): Promise<void> {
     // permanently — <audio> ?token= URLs accept only the LAN token.
     daemonApi.setToken(info.token);
     daemonApi.setMediaToken(info.token);
+    const configured = await invoke<boolean>("sync_configure_cloud_base", {
+      cloudBase: api.baseUrl,
+    });
+    if (!configured)
+      console.warn("[savi] desktop sync destination was not registered");
   } catch (e) {
     console.warn("[savi] embedded daemon not reachable at startup", e);
   }

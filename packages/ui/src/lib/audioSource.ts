@@ -34,7 +34,10 @@ export async function primeServiceWorkerToken(): Promise<boolean> {
   if (!controller) return false;
   let verified = scopedWorkers.get(controller);
   if (!verified) {
-    verified = supportsScopedDriveAudio(controller);
+    verified = supportsScopedDriveAudio(controller).then((supported) => {
+      if (!supported) scopedWorkers.delete(controller);
+      return supported;
+    });
     scopedWorkers.set(controller, verified);
   }
   if (!(await verified) || serviceWorker.controller !== controller)

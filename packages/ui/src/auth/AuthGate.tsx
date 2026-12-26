@@ -201,17 +201,16 @@ export default function AuthGate({
       </div>
     );
   }
-  if (!session) {
-    return signInPaused ? (
+  if (signInPaused) {
+    return (
       <div className="auth">
         <p className="auth-sub" role="status">
           Stopping desktop sync…
         </p>
       </div>
-    ) : (
-      <LoginForm client={client} />
     );
   }
+  if (!session) return <LoginForm client={client} />;
   // Unmount the signed-in host immediately. In particular, a slow or failed
   // sign-out must not let a token refresh restart desktop uploads.
   if (exit?.account === account) {

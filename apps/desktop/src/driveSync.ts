@@ -441,6 +441,7 @@ export async function driveSyncCycle(
       result.waiting += 1;
       continue;
     }
+    if (!manifest.syncVersion) continue;
     const kinds = new Set(manifest.files.map((f) => f.kind));
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
@@ -529,8 +530,9 @@ export async function driveSyncCycle(
             `${daemonBase}/v2/episodes/${epId}/takes/import`,
             {
               method: "POST",
-              headers: { ...daemonAuth, "content-type": "application/json" },
+              headers: { ...manifestAuth, "content-type": "application/json" },
               body: JSON.stringify({
+                syncVersion: manifest.syncVersion,
                 sidecarJson,
                 audioBase64,
                 sourceMd5: cloudAudio!.md5Checksum,
@@ -556,7 +558,7 @@ export async function driveSyncCycle(
             continue;
           }
           manifest = (await again.json()) as SyncManifest;
-          if (manifest.driveSyncEligible !== true) {
+          if (manifest.driveSyncEligible !== true || !manifest.syncVersion) {
             result.keptLocal += 1;
             continue;
           }
@@ -606,6 +608,8 @@ export async function driveSyncCycle(
           daemonAuth,
           manifest.episodeId,
           kind,
+          entry.size,
+          entry.sha256,
         );
         const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
@@ -665,10 +669,10 @@ export async function driveSyncCycle(
         // Every artifact is verified in Drive → drop all local copies.
         if (!current()) return result;
         const del = await deps.fetchFn(
-          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`,
+          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}?syncVersion=${encodeURIComponent(manifest.syncVersion)}`,
           {
             method: "DELETE",
-            headers: daemonAuth,
+            headers: manifestAuth,
           },
         );
         if (del.ok) {
@@ -763,12 +767,23 @@ async function fetchBytes(
   daemonAuth: Record<string, string>,
   episodeId: string,
   kind: SyncFileKind,
+  expectedSize: number,
+  expectedSha256?: string,
 ): Promise<Uint8Array> {
   const res = await deps.fetchFn(`${daemonBase}${bytesPath(episodeId, kind)}`, {
     headers: daemonAuth,
   });
   if (!res.ok) throw new Error(`daemon ${kind} bytes ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
+  const buffer = await res.arrayBuffer();
+  if (buffer.byteLength !== expectedSize || !expectedSha256)
+    throw new Error("Recording changed during sync");
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+  const sha256 = Array.from(hash, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  if (sha256 !== expectedSha256)
+    throw new Error("Recording changed during sync");
+  return new Uint8Array(buffer);
 }
 
 function isRateLimit(e: unknown): boolean {

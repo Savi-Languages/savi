@@ -356,6 +356,21 @@ it("holds the login form while desktop sync is stopping after sign-out", async (
   expect(screen.getByText("Sign in")).toBeTruthy();
 });
 
+it("holds a direct replacement account until desktop sync has stopped", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  const view = await mount();
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  mocks.session = { access_token: "second", user: { id: "bob" } };
+  view.rerender(<AuthGate {...props} signInPaused />);
+  await act(async () => {});
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  expect(screen.getByRole("status").textContent).toMatch(
+    /stopping desktop sync/i,
+  );
+  view.rerender(<AuthGate {...props} />);
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
 it("waits for desktop sync to stop before signing out and can retry", async () => {
   mocks.settings.mockResolvedValue(accepted);
   let finish!: (cleared: boolean) => void;
