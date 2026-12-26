@@ -24,6 +24,10 @@ interface SavedFile {
   type: string;
   bytes: ArrayBuffer;
 }
+interface SavedDraftLocation {
+  key: string;
+  savedAt: number;
+}
 interface Draft {
   text: SavedFile | null;
   audio: SavedFile | null;
@@ -56,9 +60,11 @@ export default function ReadingImport({
   initialAudio?: File;
   draftId?: string;
 }) {
-  const key =
+  const legacyKey =
     `account:${repository.scope}:import-draft` +
     (draftId ? ":" + encodeURIComponent(draftId) : "");
+  const draftPrefix = `account:${repository.scope}:imports:${lang}:`;
+  const draftKey = useRef<string | null>(null);
   const [text, setText] = useState<File | null>(null),
     [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
@@ -74,10 +80,28 @@ export default function ReadingImport({
     busy = !!phase;
   useEffect(() => {
     let alive = true;
-    void repository.cache
-      .get<Draft | null>(key)
-      .then((saved) => {
+    async function recover() {
+      if (!draftId) {
+        // Enumerate small pointers so opening the dialog does not load every
+        // saved audiobook from IndexedDB.
+        const locations = await repository.cache.all<SavedDraftLocation>(
+          draftPrefix + "index:",
+        );
+        locations.sort((a, b) => b.savedAt - a.savedAt);
+        for (const { key } of locations) {
+          const saved = await repository.cache.get<Draft | null>(key);
+          if (saved) return { key, saved };
+        }
+      }
+      return {
+        key: legacyKey,
+        saved: await repository.cache.get<Draft | null>(legacyKey),
+      };
+    }
+    void recover()
+      .then(({ key, saved }) => {
         if (alive && saved) {
+          draftKey.current = key;
           setDraft(saved);
           setText(unpack(saved.text));
           setAudio(unpack(saved.audio));
@@ -106,9 +130,10 @@ export default function ReadingImport({
       alive = false;
       abort.current?.abort();
     };
-  }, [repository, key]);
+  }, [repository, draftId, draftPrefix, legacyKey]);
   function choose(files: FileList | null) {
-    if (busy) return;
+    if (busy || restoring || !files?.length) return;
+    if (!draftId) draftKey.current = null;
     setDraft(null);
     setError("");
     for (const f of Array.from(files ?? [])) {
@@ -130,6 +155,12 @@ export default function ReadingImport({
       if (audio && audio.size > 64 * 1024 * 1024)
         throw Error("Audio file must be smaller than 64 MB.");
       setPhase("Saving import files on this device…");
+      const key = (draftKey.current ??= draftId
+        ? legacyKey
+        : draftPrefix + "draft:" + crypto.randomUUID());
+      const indexKey = key.startsWith(draftPrefix + "draft:")
+        ? draftPrefix + "index:" + key.slice((draftPrefix + "draft:").length)
+        : null;
       let saved: Draft = draft ?? {
         text: await pack(text),
         audio: await pack(audio),
@@ -139,6 +170,8 @@ export default function ReadingImport({
         align,
       };
       saved = { ...saved, title, author, model, align };
+      if (indexKey)
+        await repository.cache.put(indexKey, { key, savedAt: Date.now() });
       await repository.cache.put(key, saved);
       setDraft(saved);
       let doc =
@@ -236,6 +269,7 @@ export default function ReadingImport({
           : undefined,
       );
       await repository.cache.put(key, null);
+      if (indexKey) await repository.cache.delete?.(indexKey).catch(() => {});
       if (!controller.signal.aborted) onAdded(doc.id);
     } catch (e) {
       setError(
@@ -386,6 +420,8 @@ export default function ReadingImport({
                       ),
                     },
                   };
+                  const key = draftKey.current;
+                  if (!key) return;
                   setDraft(next);
                   void repository.cache
                     .put(key, next)
