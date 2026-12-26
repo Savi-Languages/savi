@@ -1,5 +1,6 @@
 import { readingExpression } from "./readingExpression";
-import type { ReadingToken } from "./readingStudy";
+import type { ReadingWord } from "./reading";
+import { readingTokens, type ReadingToken } from "./readingStudy";
 
 /**
  * Character indexes are code points; source offsets remain UTF-16 for exact
@@ -10,6 +11,7 @@ export function readingSelectedText(
   start: number,
   end: number,
   tokens: ReadingToken[],
+  words?: ReadingWord[],
 ): ReadingToken | null {
   const chars = [...text];
   if (
@@ -30,8 +32,22 @@ export function readingSelectedText(
     cursor += token.text.length;
     return at === offset && token.text === selected;
   });
+  const result = original ?? readingExpression(selected, offset, tokens);
+  // Dictionary analysis can split an imported word while the selected text
+  // still matches its complete original range.
+  const source =
+    result.startMs === undefined && words?.length
+      ? readingExpression(
+          selected,
+          offset,
+          readingTokens(text, words, undefined),
+        )
+      : undefined;
   return {
-    ...(original ?? readingExpression(selected, offset, tokens)),
+    ...result,
+    ...(source?.startMs !== undefined
+      ? { startMs: source.startMs, endMs: source.endMs }
+      : {}),
     textOffset: offset,
     exactLookup: true,
   };

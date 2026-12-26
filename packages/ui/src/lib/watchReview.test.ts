@@ -11,6 +11,16 @@ import type { Sidecar } from "./types";
 const episodes = vi.hoisted(() =>
   vi.fn(async () => ({ episodes: [{ id: "episode" }] })),
 );
+const { openBook, loadReadingAudio } = vi.hoisted(() => ({
+  openBook: vi.fn(),
+  loadReadingAudio: vi.fn(),
+}));
+vi.mock("./readingRepository", () => ({
+  ReadingRepository: class {
+    open = openBook;
+  },
+}));
+vi.mock("./readingAudio", () => ({ loadReadingAudio }));
 vi.mock("./instances", () => ({ daemonApi: { getEpisodes: episodes } }));
 vi.mock("./audioSource", () => ({
   resolveSidecar: async () => ({
@@ -95,4 +105,36 @@ it("requires actual playback before rating a timed reading as heard", () => {
   expect(canRateListening(cue, "a")).toBe(true);
   expect(canRateListening({ ...cue, textTiming: "untimed" }, "a")).toBe(false);
   expect(canRateListening({ ...cue, episodeId: "episode" }, null)).toBe(true);
+});
+
+it("replays only the matching Reading passage from local audio", async () => {
+  const document = {
+    sentences: [{ text: "fixture.", startMs: 1200, endMs: 1650 }],
+  };
+  const id = "11111111-1111-4111-8111-111111111111";
+  openBook.mockResolvedValue({ record: { document } });
+  loadReadingAudio
+    .mockResolvedValueOnce(new Blob(["synthetic audio"]))
+    .mockResolvedValueOnce(undefined);
+  const cue = {
+    episodeId: `reading:${id}:0`,
+    lineText: "fixture.",
+    textTiming: "timed",
+  } as WatchReviewItem;
+  const clip = await reviewAudio(cue);
+  try {
+    expect(openBook).toHaveBeenCalledWith(id);
+    expect(clip).toMatchObject({
+      url: expect.stringMatching(/^blob:/),
+      startMs: 1200,
+      endMs: 1650,
+    });
+    await expect(reviewAudio(cue)).resolves.toBeNull();
+    await expect(
+      reviewAudio({ ...cue, lineText: "changed." }),
+    ).resolves.toBeNull();
+    expect(loadReadingAudio).toHaveBeenCalledTimes(2);
+  } finally {
+    clip?.revoke?.();
+  }
 });

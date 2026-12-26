@@ -330,3 +330,137 @@ it.each([
   );
   player.dispose();
 });
+
+it("keeps the last displayed passage through silence with no active cue", async () => {
+  const audio = new AudioStub();
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    sentences,
+  );
+  try {
+    await player.play();
+    audio.currentTime = 2;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: 0, displayActive: 0 });
+    audio.currentTime = 3.5;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: -1, displayActive: 0 });
+    audio.currentTime = 4.1;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: 1, displayActive: 1 });
+  } finally {
+    player.dispose();
+  }
+});
+
+it("does not play the beginning for a clip beyond a short local file", async () => {
+  const audio = Object.assign(new AudioStub(), {
+    src: "blob:short",
+    duration: 5,
+    readyState: 1,
+  });
+  const play = vi.spyOn(audio, "play");
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    sentences,
+  );
+  try {
+    await expect(player.clip(8000, 9000)).rejects.toThrow(
+      "outside this audiobook",
+    );
+    expect(() => player.seekToAudio(8000)).toThrow("outside this audiobook");
+    expect(play).not.toHaveBeenCalled();
+    await player.clip(2000, 3000);
+    expect(audio.currentTime).toBe(2);
+    audio.currentTime = 3.1;
+    player.tick();
+    expect(audio.paused).toBe(true);
+    expect(audio.currentTime).toBe(3);
+  } finally {
+    player.dispose();
+  }
+});
+
+it("finishes intensive listening without rewinding into an unreachable cue", async () => {
+  const audio = Object.assign(new AudioStub(), {
+    src: "blob:short",
+    duration: 5,
+    readyState: 1,
+  });
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "First", startMs: 1000, endMs: 5000 },
+    { text: "Beyond EOF", startMs: 8000, endMs: 9000 },
+  ]);
+  try {
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = 5;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ waiting: true, timeMs: 5000 });
+    await player.play();
+    expect(player.snapshot()).toMatchObject({
+      waiting: false,
+      timeMs: 5000,
+      playing: false,
+    });
+    await player.play();
+    expect(player.snapshot()).toMatchObject({ timeMs: 0, playing: true });
+  } finally {
+    player.dispose();
+  }
+});
+
+it.each([2, 8])(
+  "rechecks a clip requested before metadata at %ss",
+  async (start) => {
+    const audio = Object.assign(new AudioStub(), {
+      src: "blob:metadata",
+      duration: NaN,
+      readyState: 0,
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      await player.clip(start * 1000, (start + 1) * 1000);
+      audio.duration = 5;
+      audio.readyState = 1;
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      if (start < audio.duration) {
+        expect(audio.currentTime).toBe(start);
+        expect(player.snapshot().playing).toBe(true);
+      } else {
+        expect(audio.paused).toBe(true);
+        expect(player.snapshot().error).toContain("outside this audiobook");
+      }
+    } finally {
+      player.dispose();
+    }
+  },
+);
+
+it("continues the audio tail after studying the last overlapping cue", async () => {
+  const audio = new AudioStub();
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "Long cue", startMs: 0, endMs: 10000 },
+    { text: "Nested cue", startMs: 2000, endMs: 4000 },
+  ]);
+  try {
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = 10;
+    player.tick();
+    expect(player.snapshot().active).toBe(0);
+    await player.play();
+    audio.currentTime = 4;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: 1, waiting: true });
+    await player.play();
+    audio.currentTime = 10.1;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ playing: true, waiting: false });
+  } finally {
+    player.dispose();
+  }
+});
