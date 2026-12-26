@@ -41,8 +41,7 @@ impl OutboxSession {
         now: i64,
     ) -> String {
         let handle = crate::generate_token();
-        let base = base.trim_end_matches('/');
-        let owner = serde_json::json!([base, subject]).to_string();
+        let owner = Self::owner(base, subject);
         let mut mode = self.0.write().unwrap();
         let since_ms = match &*mode {
             Mode::Active(b) if b.owner == owner => b.since_ms,
@@ -92,6 +91,29 @@ impl OutboxSession {
             }
             _ => EventOwner(None),
         }
+    }
+
+    fn owner(base: &str, subject: &str) -> String {
+        serde_json::json!([base.trim_end_matches('/'), subject]).to_string()
+    }
+
+    // Verified extension writes can queue before the desktop admits sync.
+    // The daemon already has the extension's cloud destination in its config.
+    pub(crate) fn extension_producer(
+        &self,
+        base: &str,
+        subject: &str,
+    ) -> EventOwner {
+        let mode = self.0.read().unwrap();
+        let owner = match &*mode {
+            Mode::Active(b) if b.subject == subject => Some(b.owner.clone()),
+            Mode::SignedOut => Some(Self::owner(base, subject)),
+            Mode::Provisioning(expected) if expected == subject => {
+                Some(Self::owner(base, subject))
+            }
+            _ => None,
+        };
+        EventOwner(owner)
     }
 
     pub(crate) fn embedded(&self) -> bool {

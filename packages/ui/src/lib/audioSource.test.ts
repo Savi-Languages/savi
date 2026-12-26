@@ -10,12 +10,18 @@ vi.mock("./instances", () => ({
   drive: {
     getMedia: (...a: unknown[]) => getMedia(...a),
     accessToken: async () => "tok",
-    clearToken: () => {},
+    renewAccessToken: async () => "new",
   },
 }));
 import { episodeRangeFetcher, resolveAudioUrl } from "./audioSource";
 import { driveAudioFileId } from "./driveAudioPath";
+import { DRIVE_AUDIO_SCOPE } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
+
+function acknowledgeScope(_: unknown, [port]: [MessagePort]) {
+  port.postMessage(DRIVE_AUDIO_SCOPE);
+  port.close();
+}
 
 const driveEpisode = {
   id: "Show/Ep",
@@ -143,7 +149,7 @@ describe("episodeRangeFetcher", () => {
       // Tauri's Rust-issued fetch is exempt. The same-origin proxy is exempt
       // too, and it GUARANTEES a Content-Range on every 206.
       getMedia.mockClear();
-      const postMessage = vi.fn();
+      const postMessage = vi.fn(acknowledgeScope);
       const addEventListener = vi.fn();
       vi.stubGlobal("navigator", {
         serviceWorker: { controller: { postMessage }, addEventListener },
@@ -166,16 +172,13 @@ describe("episodeRangeFetcher", () => {
         expect((init.headers as Record<string, string>).Range).toBe(
           "bytes=0-1",
         );
-        // The proxy authenticates with the token the page hands it — which must
-        // arrive BEFORE the request it is meant to authenticate.
-        expect(postMessage).toHaveBeenCalledWith({
-          type: "DRIVE_TOKEN",
-          token: "tok",
-        });
+        expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+          { type: DRIVE_AUDIO_SCOPE },
+          [expect.anything()],
+        );
         expect(postMessage.mock.invocationCallOrder[0]).toBeLessThan(
           pageFetch.mock.invocationCallOrder[0],
         );
-        // …and the page stands ready to answer a RESTARTED worker that lost it.
         expect(addEventListener).toHaveBeenCalledWith(
           "message",
           expect.any(Function),
@@ -186,10 +189,35 @@ describe("episodeRangeFetcher", () => {
     },
   );
 
+  it("keeps a pre-upgrade worker out of new playback and range requests", async () => {
+    const postMessage = vi.fn((_: unknown, [port]: [MessagePort]) =>
+      port.close(),
+    );
+    vi.stubGlobal("navigator", {
+      serviceWorker: { controller: { postMessage }, addEventListener: vi.fn() },
+    });
+    getMedia.mockClear();
+    getMedia.mockResolvedValueOnce(
+      response(new Uint8Array([1]), 206, "bytes 5-5/50"),
+    );
+    try {
+      expect((await episodeRangeFetcher(driveEpisode)(5, 5)).totalSize).toBe(
+        50,
+      );
+      expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+        { type: DRIVE_AUDIO_SCOPE },
+        [expect.anything()],
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("gives a new Drive player its own token-free media URL", async () => {
     vi.stubGlobal("navigator", {
       serviceWorker: {
-        controller: { postMessage: vi.fn() },
+        controller: { postMessage: vi.fn(acknowledgeScope) },
         addEventListener: vi.fn(),
       },
     });

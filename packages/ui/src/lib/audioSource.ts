@@ -10,7 +10,10 @@
 
 import { daemonApi, drive } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
-import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
+import {
+  answerDriveTokenRequests,
+  supportsScopedDriveAudio,
+} from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 import type { RangeFetcher } from "./clipPlayback";
@@ -21,50 +24,31 @@ export interface ResolvedAudio {
   revoke?: () => void;
 }
 
-function hasServiceWorker(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    Boolean(navigator.serviceWorker?.controller)
-  );
-}
-
 let answering = false;
+const scopedWorkers = new WeakMap<ServiceWorker, Promise<boolean>>();
 
-/** Mint a Drive access token and hand it to the service worker, so its
- *  /drive-audio proxy can authenticate. Must complete before the <audio>
- *  element issues the request. No-op when there's no controlling SW.
- *
- *  Also (once per page) starts answering the worker's token REQUESTS: the
- *  pushed token dies with the worker, which mobile browsers kill freely, and
- *  a restarted worker pulls a fresh one instead of failing the media request
- *  (see swDriveToken.ts). */
-export async function primeServiceWorkerToken(): Promise<void> {
-  if (!hasServiceWorker()) return;
+/** Enable proxy playback only after the controller confirms per-page tokens. */
+export async function primeServiceWorkerToken(): Promise<boolean> {
+  const serviceWorker = globalThis.navigator?.serviceWorker;
+  const controller = serviceWorker?.controller;
+  if (!controller) return false;
+  let verified = scopedWorkers.get(controller);
+  if (!verified) {
+    verified = supportsScopedDriveAudio(controller);
+    scopedWorkers.set(controller, verified);
+  }
+  if (!(await verified) || serviceWorker.controller !== controller)
+    return false;
   if (!answering) {
     answering = true;
-    answerDriveTokenRequests(navigator.serviceWorker, async (force) => {
-      if (force) drive.clearToken();
-      return (await daemonApiDriveToken()).accessToken;
-    });
+    answerDriveTokenRequests(serviceWorker, (force) =>
+      force ? drive.renewAccessToken() : drive.accessToken(),
+    );
   }
-  const { accessToken } = await daemonApiDriveToken();
-  navigator.serviceWorker.controller?.postMessage({
-    type: DRIVE_TOKEN,
-    token: accessToken,
-  });
+  return true;
 }
 
-// The Drive token is minted by the CLOUD client (`api`), not the daemon — but
-// audioSource only imports the daemon/drive singletons. Reach the cloud client
-// through the drive singleton's minter to avoid a wider import cycle.
-async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
-  // DriveClient.accessToken mints (and caches) via the cloud broker.
-  return { accessToken: await drive.accessToken() };
-}
-
-/** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
- *  first; for drive-blob, fetches the file and returns an object URL + revoke.
- */
+/** Resolve an audio source using the scoped proxy or an owned blob URL. */
 export async function resolveAudioUrl(
   episode: LibraryEpisode,
 ): Promise<ResolvedAudio> {
@@ -72,8 +56,7 @@ export async function resolveAudioUrl(
     return { url: daemonApi.audioUrl(episode.id) };
   }
   const fileId = episode.drive!.audioFileId;
-  if (hasServiceWorker()) {
-    await primeServiceWorkerToken();
+  if (await primeServiceWorkerToken()) {
     // Chromium can reuse buffered media across account changes without
     // asking the worker. Keep one opaque URL per player, stable for seeks.
     const playback = crypto.getRandomValues(new Uint32Array(3)).join("-");
@@ -123,10 +106,9 @@ async function driveRangeResponse(
   range: string,
   signal?: AbortSignal,
 ): Promise<Response> {
-  if (!hasServiceWorker()) {
+  if (!(await primeServiceWorkerToken())) {
     return drive.getMedia(fileId, range, signal);
   }
-  await primeServiceWorkerToken();
   // Deliberately the PAGE fetch: the request must pass through the service
   // worker to be proxied, which is also why it needs no bearer of its own.
   return fetch(driveAudioUrl(fileId), {

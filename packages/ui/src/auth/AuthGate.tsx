@@ -20,6 +20,8 @@ import LoginForm from "./LoginForm";
 
 interface Props {
   client: SupabaseClient;
+  beforeSignOut?: () => Promise<boolean>;
+  signInPaused?: boolean;
   /** Rendered once signed in, given the session + a sign-out callback. */
   signedIn: (session: Session, signOut: () => void) => ReactNode;
 }
@@ -31,7 +33,12 @@ interface Props {
  * what to render when authed (their own views) — the gate itself is identical
  * across hosts, so the auth structure is never duplicated per platform.
  */
-export default function AuthGate({ client, signedIn }: Props) {
+export default function AuthGate({
+  client,
+  beforeSignOut,
+  signInPaused,
+  signedIn,
+}: Props) {
   const { session, ready } = useSession(client);
   const consent = useConsentState();
   const [configuredAccount, setConfiguredAccount] = useState<string | null>(
@@ -169,6 +176,9 @@ export default function AuthGate({ client, signedIn }: Props) {
     const attempt = { account, failed: false };
     setExit(attempt);
     try {
+      if (beforeSignOut && !(await beforeSignOut()))
+        throw new Error("Desktop sync did not stop");
+      if (previous.current !== account) return;
       const result = await client.auth.signOut();
       // A successful logout publishes SIGNED_OUT through useSession.
       if (!result?.error) return;
@@ -191,7 +201,17 @@ export default function AuthGate({ client, signedIn }: Props) {
       </div>
     );
   }
-  if (!session) return <LoginForm client={client} />;
+  if (!session) {
+    return signInPaused ? (
+      <div className="auth">
+        <p className="auth-sub" role="status">
+          Stopping desktop sync…
+        </p>
+      </div>
+    ) : (
+      <LoginForm client={client} />
+    );
+  }
   // Unmount the signed-in host immediately. In particular, a slow or failed
   // sign-out must not let a token refresh restart desktop uploads.
   if (exit?.account === account) {

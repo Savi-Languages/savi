@@ -3,9 +3,29 @@
 //
 // Keep credentials in the requesting document. A restarted worker asks
 // that page on demand and never borrows the login from a different tab.
-// The page still primes older workers while an upgrade is waiting.
 
-export const DRIVE_TOKEN = "DRIVE_TOKEN";
+export const DRIVE_AUDIO_SCOPE = "DRIVE_AUDIO_SCOPE";
+export function supportsScopedDriveAudio(
+  worker: TokenClient,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const finish = (supported: boolean) => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(supported);
+    };
+    const timer = setTimeout(() => finish(false), 1_000);
+    channel.port1.onmessage = (event) =>
+      finish(event.data === DRIVE_AUDIO_SCOPE);
+    try {
+      worker.postMessage({ type: DRIVE_AUDIO_SCOPE }, [channel.port2]);
+    } catch {
+      channel.port2.close();
+      finish(false);
+    }
+  });
+}
 export const DRIVE_TOKEN_REQUEST = "DRIVE_TOKEN_REQUEST";
 
 /** How long the worker waits for a page to answer. A frozen background page

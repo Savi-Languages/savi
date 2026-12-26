@@ -162,6 +162,7 @@ export class DriveClient {
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
   private generation = 0;
+  private pendingToken: Promise<string> | null = null;
 
   private checkGeneration(start: number): void {
     if (start !== this.generation) throw new Error("Drive session changed.");
@@ -194,6 +195,7 @@ export class DriveClient {
   clearToken(): void {
     this.generation++;
     this.cached = null;
+    this.pendingToken = null;
   }
 
   /** A valid access token, minting (or re-minting near expiry) as needed. */
@@ -202,14 +204,23 @@ export class DriveClient {
       return this.cached.accessToken;
     }
     const start = this.generation;
-    const token = await this.mintToken();
-    this.checkGeneration(start);
-    this.cached = token;
-    return this.cached.accessToken;
+    this.pendingToken ??= this.mintToken()
+      .then((token) => {
+        this.checkGeneration(start);
+        this.cached = token;
+        return token.accessToken;
+      })
+      .finally(() => {
+        if (start === this.generation) this.pendingToken = null;
+      });
+    return this.pendingToken;
   }
 
-  private async authHeader(): Promise<Record<string, string>> {
-    return { authorization: `Bearer ${await this.accessToken()}` };
+  /** A 401 invalidates the token, while the account stays signed in. */
+  renewAccessToken(rejectedToken?: string): Promise<string> {
+    if (!rejectedToken || this.cached?.accessToken === rejectedToken)
+      this.cached = null;
+    return this.accessToken();
   }
 
   /** One Drive request with a single auto-remint-on-401 retry. */
@@ -220,15 +231,17 @@ export class DriveClient {
     fetchFn: typeof fetch = this.fetchFn,
   ): Promise<Response> {
     const start = this.generation;
+    const token = await this.accessToken();
     const headers = {
       ...(init.headers as Record<string, string>),
-      ...(await this.authHeader()),
+      authorization: `Bearer ${token}`,
     };
     this.checkGeneration(start);
     const res = await fetchFn(url, { ...init, headers });
     this.checkGeneration(start);
     if (res.status === 401 && retryOn401) {
-      this.cached = null; // force a re-mint, then retry once
+      await this.renewAccessToken(token);
+      this.checkGeneration(start);
       return this.driveFetch(url, init, false, fetchFn);
     }
     return res;

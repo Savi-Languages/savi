@@ -13,7 +13,10 @@
 The desktop shell sends its current in-memory `X-Savi-Outbox` handle in
 addition to the LAN credential. Every session change rotates the handle.
 A missing or stale handle returns 403, including during sign-out or startup.
-Standalone daemons without a shell expose only their local, unowned rows.
+During startup recovery the daemon can queue new extension writes for a
+verified account and the configured cloud server. The shell drains them only
+after matching sign-in. Standalone daemons expose their local, unowned rows,
+including pending rows written by a rollback.
 
 | Query | Type | Required | Notes |
 | --- | --- | --- | --- |

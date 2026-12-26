@@ -608,6 +608,7 @@ export interface SyncFileEntry {
 }
 
 export interface SyncManifest {
+  driveSyncEligible?: boolean;
   episodeId: string;
   /** Durable identity Drive files key on; null for legacy flat ingests. */
   captureId: string | null;
