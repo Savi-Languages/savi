@@ -1945,6 +1945,96 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
     );
 }
 
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires explicit isolated PostgreSQL"]
+async fn postgres_untimed_duplicate_keeps_legacy_schedule() {
+    use serde_json::json;
+    use sqlx::Connection;
+
+    let url = std::env::var("SAVI_WATCH_REVIEW_TEST_DATABASE_URL")
+        .expect("isolated database required");
+    let parsed = url::Url::parse(&url).unwrap();
+    assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+    assert_eq!(parsed.path(), "/postgres");
+    let store = savi_cloud::store::PgStore::connect_for_tests(&url)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let app = app_with_store(Arc::new(store), None);
+    let owner = format!("untimed-{}", uuid::Uuid::new_v4());
+    let auth = format!("Bearer dev:{owner}");
+    let path = "/v2/watch-review";
+    let mut capture = item();
+    capture["textTiming"] = json!("untimed");
+    capture["lineStartMs"] = json!(0);
+    capture["lineEndMs"] = json!(0);
+    let (status, mut legacy) =
+        req(&app, &auth, "POST", path, capture.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
+    legacy["id"] = json!("older-id");
+    legacy["lineText"] = json!("\u{3000}準備に手間取った\t");
+    legacy["focus"] = json!(" 手間取る ");
+    let unrelated_payload = legacy.to_string();
+    legacy["meaning"] = json!("Legacy\0meaning");
+    let due = legacy["dueAtMs"].as_i64().unwrap();
+    sqlx::query(
+        "UPDATE watch_review SET id='older-id', payload=$2 \
+         WHERE user_id=$1",
+    )
+    .bind(&owner)
+    .bind(legacy.to_string())
+    .execute(&mut db)
+    .await
+    .unwrap();
+
+    let (status, rated) = req(
+        &app,
+        &auth,
+        "PUT",
+        &format!("{path}/older-id"),
+        json!({"rating":"good"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rated}");
+    let (status, duplicate) =
+        req(&app, &auth, "POST", path, capture.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{duplicate}");
+    assert_eq!(duplicate["id"], "older-id");
+    assert!(duplicate["schedule"].is_object());
+    assert_eq!(duplicate["meaning"], "Legacy\0meaning");
+
+    sqlx::query(
+        "INSERT INTO watch_review(user_id,id,payload,due_at_ms) \
+         SELECT $1, 'other-' || i, ($2::jsonb || jsonb_build_object( \
+           'id','other-' || i,'episodeId','other-' || i))::text, $3 \
+         FROM generate_series(1,128) i",
+    )
+    .bind(&owner)
+    .bind(unrelated_payload)
+    .bind(due)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    // An undecodable action on another item trips account-wide replay.
+    sqlx::query(
+        "INSERT INTO watch_review_actions(user_id,id,item_id,payload) \
+         SELECT $1, id::text, 'other-' || i, CASE WHEN i=128 THEN '{}' \
+           ELSE jsonb_build_object('id', id, 'itemId', 'other-' || i, \
+             'action', 'dismiss', 'atMs', 1)::text END \
+         FROM (SELECT i, gen_random_uuid() AS id \
+               FROM generate_series(1,128) i) AS history",
+    )
+    .bind(&owner)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let (status, after_growth) = req(&app, &auth, "POST", path, capture).await;
+    assert_eq!(status, StatusCode::OK, "{after_growth}");
+    assert_eq!(after_growth, duplicate);
+}
+
 #[tokio::test]
 async fn untimed_targets_share_direct_and_legacy_schedules_across_parents() {
     use savi_cloud::{store::Store, watch_review::WatchItem};
