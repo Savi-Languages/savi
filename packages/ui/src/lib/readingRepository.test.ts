@@ -9,6 +9,7 @@ import { ReadingRepository, type ReadingCache } from "./readingRepository";
 import {
   emptyReadingProgress,
   parseReadingImport,
+  readingSummary,
   type ReadingDocument,
   type ReadingRecord,
 } from "./reading";
@@ -666,3 +667,68 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([4999, 5000])(
+  "keeps sync working at the bookmark limit (%s)",
+  async (count) => {
+    const cache = new Cache();
+    const s = server();
+    const repo = new ReadingRepository("bookmark-fixture", cache, s.request);
+    const longBook = {
+      ...doc,
+      sentences: Array.from({ length: 5001 }, () => ({ text: "猫。" })),
+    };
+    await repo.add(longBook);
+    const initial = {
+      ...emptyReadingProgress(),
+      bookmarks: Array.from({ length: count }, (_, i) => i),
+    };
+    await repo.save(doc.id, initial);
+    s.calls.length = 0;
+    const attempt = repo.save(doc.id, {
+      ...initial,
+      bookmarks: [...initial.bookmarks, count],
+    });
+    if (count === 5000) {
+      await expect(attempt).rejects.toThrow("5,000 bookmarks");
+      expect(s.calls).toEqual([]);
+    } else await expect(attempt).resolves.toMatchObject({ pending: false });
+    const after = await repo.open(doc.id);
+    expect(after.record.progress.bookmarks).toHaveLength(5000);
+    await repo.save(doc.id, { ...after.record.progress, audioMs: 6750 });
+    expect(s.remote?.progress.audioMs).toBe(6750);
+    expect(s.remote?.progress.bookmarks).toHaveLength(5000);
+  },
+);
+
+it("lists only downloadable text already saved on this device during an outage", async () => {
+  const cache = new Cache();
+  let offline = false;
+  const local: ReadingRecord = {
+    document: doc,
+    progress: emptyReadingProgress(),
+    version: 1,
+    updatedAtMs: 1,
+  };
+  const other = {
+    ...local,
+    document: { ...doc, id: "22222222-2222-4222-8222-222222222222" },
+  };
+  const repo = new ReadingRepository(
+    "offline-index",
+    cache,
+    async <T>(path: string) => {
+      if (offline) throw new ApiError(0, "offline");
+      return (
+        path ? local : { books: [readingSummary(local), readingSummary(other)] }
+      ) as T;
+    },
+  );
+  expect((await repo.list()).books).toHaveLength(2);
+  await repo.open(doc.id);
+  offline = true;
+  expect((await repo.list()).books.map(({ id }) => id)).toEqual([doc.id]);
+  expect((await repo.open(doc.id)).record.document).toEqual(doc);
+  offline = false;
+  expect((await repo.list()).books).toHaveLength(2);
+});

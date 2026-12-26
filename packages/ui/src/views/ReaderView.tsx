@@ -27,6 +27,7 @@ import { readingExpression } from "../lib/readingExpression";
 import { hiraganaReading } from "../lib/readingFurigana";
 import {
   activeReadingIndex,
+  checkReadingBookmarkCount,
   type ReadingProgress,
   type ReadingRecord,
   portableReadingJson,
@@ -247,6 +248,17 @@ export function ReaderSession({
     progress.current = { ...progress.current, ...patch };
     setRecord((r) => ({ ...r, progress: progress.current }));
     setPending(true);
+    if (patch.bookmarks) {
+      try {
+        checkReadingBookmarkCount(
+          progress.current.bookmarks.length,
+          patch.bookmarks.length,
+        );
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(
       () =>
@@ -1004,9 +1016,11 @@ export function ReaderSession({
           bookmarked={record.progress.bookmarks.includes(selection.index)}
           onBookmark={() =>
             changeProgress({
-              bookmarks: record.progress.bookmarks.includes(selection.index)
-                ? record.progress.bookmarks.filter((i) => i !== selection.index)
-                : [...record.progress.bookmarks, selection.index],
+              bookmarks: progress.current.bookmarks.includes(selection.index)
+                ? progress.current.bookmarks.filter(
+                    (i) => i !== selection.index,
+                  )
+                : [...progress.current.bookmarks, selection.index],
             })
           }
           player={controller.current}
