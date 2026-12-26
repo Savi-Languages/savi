@@ -986,9 +986,10 @@ impl CaptureManager {
 /// Marker file dropped into a working dir whose finish failed. Its presence
 /// keeps [`CaptureManager::reload`] from resurrecting the session on every
 /// daemon start (each resurrection re-runs the same failing finish and re-shows
-/// the fault dialog); [`CaptureManager::start_scoped`] deletes it, so re-watching the
-/// episode — the recovery the fault dialog promises — re-arms finishing.
-/// Human-readable: it holds the failure text, for anyone inspecting the dir.
+/// the fault dialog); [`CaptureManager::start_scoped`] deletes it, so
+/// re-watching the episode — the recovery the fault dialog promises — re-arms
+/// finishing. Human-readable: it holds the failure text, for anyone inspecting
+/// the dir.
 pub const FINISH_FAILED_MARKER: &str = "finish-failed.txt";
 
 /// Record a failed finish in the session's working dir (see

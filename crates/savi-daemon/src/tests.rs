@@ -4848,7 +4848,12 @@ async fn sync_provenance_live_capture_rejects_foreign_split_writes() {
     provision_owner(&env, "alice").await;
     let alice = auth_jwt::test_keys::token("alice");
     let start = send(&env, post_json_split(
-        "/v2/capture/start", &alice, serde_json::json!({"episodeId": "writer-scope-fixture", "audio": false}),
+        "/v2/capture/start",
+        &alice,
+        serde_json::json!({
+            "episodeId": "writer-scope-fixture",
+            "audio": false,
+        }),
     )).await;
     assert_eq!(start.0, StatusCode::OK);
     let id = start.1["captureId"].as_str().unwrap();
@@ -4909,7 +4914,12 @@ async fn sync_provenance_offline_live_write_cannot_inherit_capture_owner() {
     provision_owner(&env, "alice").await;
     let alice = auth_jwt::test_keys::token("alice");
     let start = send(&env, post_json_split(
-        "/v2/capture/start", &alice, serde_json::json!({"episodeId": "offline-scope-fixture", "audio": false}),
+        "/v2/capture/start",
+        &alice,
+        serde_json::json!({
+            "episodeId": "offline-scope-fixture",
+            "audio": false,
+        }),
     )).await;
     assert_eq!(start.0, StatusCode::OK);
     let id = start.1["captureId"].as_str().unwrap();
@@ -4924,7 +4934,9 @@ async fn sync_provenance_offline_live_write_cannot_inherit_capture_owner() {
             "/v2/capture/subtitles",
             &alice,
             serde_json::json!({
-                "captureId": id, "content": "still kept locally", "format": "srt",
+                "captureId": id,
+                "content": "still kept locally",
+                "format": "srt",
             }),
         ),
     ] {
@@ -5218,7 +5230,8 @@ async fn sync_manifest_refuses_automatic_delete_after_recapture() {
         StatusCode::CONFLICT
     );
     std::fs::write(&audio_path, b"original").unwrap();
-    // A new take with the same deliverable bytes is still another capture version.
+    // A new take with the same deliverable bytes is still another capture
+    // version.
     store
         .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
         .unwrap();

@@ -344,58 +344,67 @@ it.each(["lang", "condensed", "audio"] as const)(
   },
 );
 
-it("holds the login form while desktop sync is stopping after sign-out", async () => {
-  mocks.session = null;
-  const view = render(<AuthGate {...props} signInPaused />);
-  await act(async () => {});
-  expect(screen.getByRole("status").textContent).toMatch(
-    /stopping desktop sync/i,
-  );
-  expect(screen.queryByText("Sign in")).toBeNull();
-  view.rerender(<AuthGate {...props} />);
-  expect(screen.getByText("Sign in")).toBeTruthy();
-});
+it(
+  "holds the login form while " + "desktop sync is stopping after sign-out",
+  async () => {
+    mocks.session = null;
+    const view = render(<AuthGate {...props} signInPaused />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toMatch(
+      /stopping desktop sync/i,
+    );
+    expect(screen.queryByText("Sign in")).toBeNull();
+    view.rerender(<AuthGate {...props} />);
+    expect(screen.getByText("Sign in")).toBeTruthy();
+  },
+);
 
-it("holds a direct replacement account until desktop sync has stopped", async () => {
-  mocks.settings.mockResolvedValue(accepted);
-  const view = await mount();
-  expect(screen.getByText("Library and upload loop")).toBeTruthy();
-  mocks.session = { access_token: "second", user: { id: "bob" } };
-  view.rerender(<AuthGate {...props} signInPaused />);
-  await act(async () => {});
-  expect(screen.queryByText("Library and upload loop")).toBeNull();
-  expect(screen.getByRole("status").textContent).toMatch(
-    /stopping desktop sync/i,
-  );
-  view.rerender(<AuthGate {...props} />);
-  expect(screen.getByText("Library and upload loop")).toBeTruthy();
-});
+it(
+  "holds a direct replacement " + "account until desktop sync has stopped",
+  async () => {
+    mocks.settings.mockResolvedValue(accepted);
+    const view = await mount();
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+    mocks.session = { access_token: "second", user: { id: "bob" } };
+    view.rerender(<AuthGate {...props} signInPaused />);
+    await act(async () => {});
+    expect(screen.queryByText("Library and upload loop")).toBeNull();
+    expect(screen.getByRole("status").textContent).toMatch(
+      /stopping desktop sync/i,
+    );
+    view.rerender(<AuthGate {...props} />);
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  },
+);
 
-it("waits for desktop sync to stop before signing out and can retry", async () => {
-  mocks.settings.mockResolvedValue(accepted);
-  let finish!: (cleared: boolean) => void;
-  const beforeSignOut = vi
-    .fn()
-    .mockImplementationOnce(
-      () =>
-        new Promise<boolean>((resolve) => {
-          finish = resolve;
-        }),
-    )
-    .mockResolvedValueOnce(true);
-  render(<AuthGate {...props} beforeSignOut={beforeSignOut} />);
-  await act(async () => {});
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" })),
-  );
-  expect(mocks.signOut).not.toHaveBeenCalled();
-  await act(async () => finish(false));
-  expect(mocks.signOut).not.toHaveBeenCalled();
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Retry sign out" })),
-  );
-  expect(mocks.signOut).toHaveBeenCalledOnce();
-});
+it(
+  "waits for desktop sync to stop " + "before signing out and can retry",
+  async () => {
+    mocks.settings.mockResolvedValue(accepted);
+    let finish!: (cleared: boolean) => void;
+    const beforeSignOut = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(true);
+    render(<AuthGate {...props} beforeSignOut={beforeSignOut} />);
+    await act(async () => {});
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" })),
+    );
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    await act(async () => finish(false));
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Retry sign out" })),
+    );
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+  },
+);
 
 it("shows a failed sign-out instead of silently ignoring it", async () => {
   await mount();
