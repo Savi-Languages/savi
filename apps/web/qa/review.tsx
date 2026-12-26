@@ -10,6 +10,8 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
+import SynthesisView from "../../../packages/ui/src/views/SynthesisView";
+import { PlaybackHandoff } from "../../../packages/ui/src/lib/playbackHandoff";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import SaviApp from "../../../packages/ui/src/App";
 import {
@@ -321,9 +323,25 @@ const sampleFetch: typeof fetch = async (input, init) => {
     });
   if (path === "/v2/episodes/sample-ep2/synthesis")
     return respond({ new: [], wordBox: [] });
-  if (path === "/v2/episodes/sample-ep2")
+  if (path === "/v2/episodes/sample-preview/annotated")
+    return respond({ lang: "ja", lines: [] });
+  if (path === "/v2/episodes/sample-preview/synthesis")
     return respond({
-      title: "S01E02 Episode 2",
+      episodeId: "sample-preview",
+      lang: "ja",
+      knownTokens: 0,
+      reportableTokens: 0,
+      new: [],
+      wordBox: [],
+    });
+  if (
+    path === "/v2/episodes/sample-ep2" ||
+    path === "/v2/episodes/sample-preview"
+  )
+    return respond({
+      title: path.endsWith("sample-preview")
+        ? "Synthetic preview"
+        : "S01E02 Episode 2",
       source: "sample",
       lang: "ja",
       show: "Antihero",
@@ -644,7 +662,11 @@ configureHostAudio({
                 text: line,
               },
             ]
-          : playerLines(timerFixture && episode.id === "sample-ep2"),
+          : playerLines(
+              timerFixture &&
+                (episode.id === "sample-ep2" ||
+                  episode.id === "sample-preview"),
+            ),
   }),
 });
 function ImportPreviewSample() {
@@ -794,6 +816,59 @@ function ReaderPlayerOwnershipSample() {
     </div>
   );
 }
+
+const previewEpisode = {
+  ...playerEpisode,
+  id: "sample-preview",
+  title: "Synthetic preview",
+};
+
+function TakeoverSample() {
+  const [handoff] = useState(() => new PlaybackHandoff());
+  const [view, setView] = useState<"first" | "preview" | "report" | "second">(
+    "first",
+  );
+  return (
+    <div className="app">
+      {view === "first" && (
+        <button onClick={() => setView("preview")}>Open preview</button>
+      )}
+      {view !== "second" && (
+        <PlayerView
+          key="first"
+          episode={playerEpisode}
+          minimized={view !== "first"}
+          handoff={handoff}
+          onBack={() => {}}
+          onExpand={() => setView("first")}
+          onSynthesis={() => {}}
+        />
+      )}
+      {view !== "first" && (
+        <PlayerView
+          key="second"
+          episode={previewEpisode}
+          preview={view !== "second"}
+          covered={view === "report"}
+          footerInset={view === "preview"}
+          handoff={handoff}
+          onBack={() => setView("first")}
+          onSynthesis={() => setView("report")}
+          onPlayRequest={() => setView("second")}
+        />
+      )}
+      {view === "report" && (
+        <SynthesisView
+          episode={previewEpisode}
+          onBack={() => setView("preview")}
+          playerMinimized
+          handoff={handoff}
+        />
+      )}
+    </div>
+  );
+}
+
 const currentEpisode: LibraryEpisode = {
   ...playerEpisode,
   id: "sample-current",
@@ -847,7 +922,11 @@ createRoot(document.getElementById("root")!).render(
   ) : surface === "reader-player-ownership" ? (
     <ReaderPlayerOwnershipSample />
   ) : surface === "player" ? (
-    <PlayerSample />
+    params.has("takeover") ? (
+      <TakeoverSample />
+    ) : (
+      <PlayerSample />
+    )
   ) : (
     <AppShell route={{ page: surface === "import" ? "settings" : "review" }}>
       {surface === "menu" ? (

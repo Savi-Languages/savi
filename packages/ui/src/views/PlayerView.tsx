@@ -7,6 +7,11 @@ import {
   playbackHeardCues,
   setPlaybackMediaInfo,
 } from "../lib/playbackElement";
+import {
+  playbackErrorName,
+  wasInterrupted,
+  type PlaybackHandoff,
+} from "../lib/playbackHandoff";
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import { prepareEpisodeVocabulary } from "../lib/reviewPreparation";
 import type { TargetWord } from "../lib/targets";
@@ -173,6 +178,11 @@ interface Props {
   accountId?: string;
   /** Start immediately when this screen was reached by episode completion. */
   autoPlay?: boolean;
+  preview?: boolean;
+  covered?: boolean;
+  footerInset?: boolean;
+  handoff?: PlaybackHandoff;
+  onPlayRequest?(): void;
   /**
    * Keep the real player mounted but render its compact control above the app
    * shell.
@@ -210,6 +220,11 @@ export default function PlayerView({
   showKey,
   accountId,
   autoPlay = false,
+  preview = false,
+  covered = false,
+  footerInset = false,
+  handoff,
+  onPlayRequest,
   minimized = false,
   competingAudio = false,
   takeRevision = 0,
@@ -246,8 +261,16 @@ export default function PlayerView({
   const [playing, setPlaying] = useState(false);
   const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
-  const [currentMs, setCurrentMs] = useState(0);
-  const currentMsRef = useRef(0);
+  const [currentMs, setCurrentMs] = useState(() =>
+    preview
+      ? resumePositionMs(
+          positions.loadLocal(episodeKey(episode), episode.id)?.positionMs ??
+            null,
+          episode.durationMs,
+        )
+      : 0,
+  );
+  const currentMsRef = useRef(currentMs);
   currentMsRef.current = currentMs;
   const [durationMs, setDurationMs] = useState(episode.durationMs);
   const transcriptDurationMs = useMemo(
@@ -341,7 +364,7 @@ export default function PlayerView({
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
-    enabled: !audioBlocked && !hasNativeListeningTime(),
+    enabled: !preview && !audioBlocked && !hasNativeListeningTime(),
     kind: "relisten",
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
@@ -519,6 +542,18 @@ export default function PlayerView({
   // URL, or (no SW) a blob URL that must be revoked on unmount.
   // `<audio src>` — only when the episode can't be streamed (see below).
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  const openedAsPreview = useRef(preview).current;
+  const native = hasNativePlayback();
+  const nativeTakeover = useRef(false);
+  const revokePreview = useRef<(() => void) | undefined>(undefined);
+  const cancelPreview = useRef<(() => void) | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (!preview || covered) return;
+    return () => cancelPreview.current?.();
+  }, [preview, covered]);
+  useEffect(() => () => revokePreview.current?.(), []);
   // The streaming player feeding the element, when there is one. It sets the
   // element's src itself (a MediaSource URL), so `audioSrc` stays null.
   const streamRef = useRef<StreamingAudio | null>(null);
@@ -537,6 +572,7 @@ export default function PlayerView({
   const stopGeneration = useRef(0);
   const stopPendingPlayback = useCallback(() => {
     stopGeneration.current++;
+    nativeTakeover.current = false;
     wantPlayRef.current = false;
     if (!updateFallback(false)) setPlaying(false);
   }, [updateFallback]);
@@ -620,6 +656,7 @@ export default function PlayerView({
   // — a plain MP4, no MSE, a stream that can't start — `<audio src>` exactly
   // as before: the daemon URL, the SW-proxied Drive URL, or a blob URL.
   useEffect(() => {
+    if (openedAsPreview && audioUrlNonce === 0) return;
     let revoke: (() => void) | undefined;
     let cancelled = false;
     const audio = audioRef.current;
@@ -675,7 +712,7 @@ export default function PlayerView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fallBackToSrc
     // reads refs + episode
-  }, [audioKey, audioUrlNonce]);
+  }, [audioKey, audioUrlNonce, openedAsPreview]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -736,6 +773,7 @@ export default function PlayerView({
   // ── Playback clock (rAF-driven) + MediaSession position ────────────────
   const updatePositionState = useCallback(() => {
     if (
+      preview ||
       competing.current ||
       !("mediaSession" in navigator) ||
       typeof navigator.mediaSession.setPositionState !== "function"
@@ -754,7 +792,7 @@ export default function PlayerView({
     } catch {
       // Browsers throw on inconsistent state mid-load — safe to skip a frame.
     }
-  }, []);
+  }, [preview]);
 
   // Where the bar should show while a seek is in flight. Some engines (seen on
   // a phone, over the stream) keep reporting the OLD position — 0:00 right
@@ -1183,6 +1221,7 @@ export default function PlayerView({
   // screen-off phone also keeps saving from the timeupdate-driven sample loop
   // while audio plays, so an abrupt kill loses at most one tick.
   useEffect(() => {
+    if (preview) return;
     const persist = (keepalive: boolean, closing = false) => {
       const audio = audioRef.current;
       const previousMs = lastSampleMsRef.current ?? restoreAnchorRef.current;
@@ -1236,7 +1275,7 @@ export default function PlayerView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable
     // store
-  }, [posKey]);
+  }, [preview, posKey]);
 
   // ── Cross-device resume ────────────────────────────────────────────────
   // Move the playhead to a cloud position. Only while the listener isn't
@@ -1388,9 +1427,19 @@ export default function PlayerView({
     return positions.readUntilAnswered(posKey, (cloud) => {
       cloudRef.current = cloud;
       cloudSettledRef.current = true;
-      applyCloudOnce();
+      if (preview && !userSeekedRef.current && !cancelPreview.current) {
+        const saved = openingPosition(localAtOpenRef.current, cloud);
+        const ms = resumePositionMs(
+          saved?.positionMs ?? null,
+          episode.durationMs,
+        );
+        currentMsRef.current = ms;
+        setCurrentMs(ms);
+        setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      }
+      if (!preview) applyCloudOnce();
     });
-  }, [posKey, episode.id, applyCloudOnce]);
+  }, [posKey, episode.id, episode.durationMs, applyCloudOnce, preview]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   // The seek bar SCRUBS while a finger or the mouse button is down: it shows
@@ -1444,10 +1493,10 @@ export default function PlayerView({
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
-      if (!audio) return;
       userSeekedRef.current = true;
       seekCountRef.current += 1;
-      dirtyRef.current = true;
+      currentMsRef.current = ms;
+      if (!preview) dirtyRef.current = true;
       showSeekTarget(ms);
       movedAtRef.current = Date.now();
       subtitleBoundaryRef.current.clear(audio);
@@ -1464,7 +1513,7 @@ export default function PlayerView({
       requestAnimationFrame(() => scrollToLine(index));
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
-      if (reachable(audio, ms)) {
+      if (audio && reachable(audio, ms)) {
         // Never measured as listening — in either direction, and even when a
         // stall follows (the seek's own timeupdate waits for data).
         pendingSeekRef.current = null;
@@ -1477,24 +1526,28 @@ export default function PlayerView({
         heldRestoreRef.current = false;
       }
     },
-    [scrollToLine, updatePositionState],
+    [preview, scrollToLine, updatePositionState],
   );
 
   const goPrev = useCallback(() => {
     const t = prevLineStart(
       linesRef.current,
-      (audioRef.current?.currentTime ?? 0) * 1000,
+      preview
+        ? currentMsRef.current
+        : (audioRef.current?.currentTime ?? 0) * 1000,
     );
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [preview, seekToMs]);
 
   const goNext = useCallback(() => {
     const t = nextLineStart(
       linesRef.current,
-      (audioRef.current?.currentTime ?? 0) * 1000,
+      preview
+        ? currentMsRef.current
+        : (audioRef.current?.currentTime ?? 0) * 1000,
     );
     if (t !== null) seekToMs(t);
-  }, [seekToMs]);
+  }, [preview, seekToMs]);
 
   // Reload a failed <audio> element in place: re-hand the service worker its
   // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
@@ -1551,7 +1604,7 @@ export default function PlayerView({
       await audio.play().catch((e: unknown) => {
         if (audio.error) return; // onError reports it
         // A newer load() superseding this one is not a failure to show.
-        if (e instanceof DOMException && e.name === "AbortError") return;
+        if (wasInterrupted(e)) return;
         setAudioError(
           toSaviError(e, {
             component: "ui.playerView",
@@ -1570,77 +1623,207 @@ export default function PlayerView({
     if (audio && (pending || !audio.paused)) audio.pause();
   }, [stopPendingPlayback]);
 
-  useLayoutEffect(() => registerRelistenStop(pausePlayback), [pausePlayback]);
+  useLayoutEffect(() => {
+    if (preview) return;
+    const stop = () => {
+      handoff?.cancel();
+      persistBeforeClose.current();
+      pausePlayback();
+    };
+    const unregister = registerRelistenStop(stop);
+    const unregisterOwner = handoff?.registerOwner(stop);
+    return () => {
+      unregister();
+      unregisterOwner?.();
+    };
+  }, [handoff, pausePlayback, preview]);
 
   useLayoutEffect(() => {
     competing.current = audioBlocked;
     if (audioBlocked) {
+      if (!preview) handoff?.cancel();
       if (autoPlay) autoStartedRef.current = true;
       pausePlayback();
     }
     engagement.sample();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- latest inputs
-  }, [audioBlocked, autoPlay, minimized, pausePlayback]);
+  }, [audioBlocked, autoPlay, handoff, minimized, pausePlayback, preview]);
 
-  const playAudio = useCallback(() => {
-    if (competing.current) return;
+  const reportPlayFailure = useCallback((reason: unknown) => {
+    if (wasInterrupted(reason)) return;
+    setPlaybackNotice(
+      playbackErrorName(reason) === "NotAllowedError"
+        ? "Tap Play to start this episode."
+        : "Playback failed. Check the audio and try again.",
+    );
+  }, []);
+
+  const playOwner = useCallback(
+    (audio: HTMLAudioElement) => {
+      if (competing.current) return;
+      nativeTakeover.current = false;
+      handoff?.playEpisode();
+      sentencePreviewRef.current?.cancel();
+      sleepTimer.current?.beforePlay();
+      if (updateFallback(true)) return;
+      if (audio.error) {
+        wantPlayRef.current = true;
+        void recoverAudio(true);
+        return;
+      }
+      setPlaybackNotice(null);
+      wantPlayRef.current = true;
+      const generation = ++stopGeneration.current;
+      void audio.play().catch((reason: unknown) => {
+        if (generation !== stopGeneration.current || audio !== audioRef.current)
+          return;
+        wantPlayRef.current = false;
+        if (audio.error || wasInterrupted(reason)) return;
+        setAudioError(
+          toSaviError(reason, {
+            component: "ui.playerView",
+            code: "playback_failed",
+          }),
+        );
+      });
+    },
+    [handoff, recoverAudio, updateFallback],
+  );
+
+  const playPreview = useCallback(() => {
+    if (!handoff || covered || competing.current) return;
+    if (cancelPreview.current) {
+      cancelPreview.current();
+      return;
+    }
+    const audio = audioRef.current;
+    setPlaybackNotice(null);
+    if (!audioSrc && (!audio || episode.source !== "daemon")) {
+      // Drive token minting and downloads may outlast a browser gesture.
+      const controller = new AbortController();
+      const cancel = () => {
+        controller.abort();
+        cancelPreview.current = null;
+        setPreviewBusy(false);
+        setPlaybackNotice(null);
+      };
+      const finish = handoff.track(cancel);
+      cancelPreview.current = () => {
+        if (finish()) cancel();
+      };
+      setPreviewBusy(true);
+      setPlaybackNotice("Preparing audio…");
+      void resolveAudioUrl(episode, controller.signal).then(
+        (resolved) => {
+          if (!finish()) {
+            resolved.revoke?.();
+            return;
+          }
+          cancelPreview.current = null;
+          setPreviewBusy(false);
+          revokePreview.current = resolved.revoke;
+          setAudioSrc(resolved.url);
+          setPlaybackNotice("Audio is ready. Tap Play to listen.");
+        },
+        (reason: unknown) => {
+          if (!finish()) return;
+          cancelPreview.current = null;
+          setPreviewBusy(false);
+          reportPlayFailure(reason);
+        },
+      );
+      return;
+    }
+
+    const ms = currentMsRef.current;
+    pendingSeekRef.current = ms;
+    heldRestoreRef.current = false;
+    handoff.playEpisode();
+    if (native) {
+      // The native bridge has one active episode. Only load it after the
+      // source is ready and the learner chooses Play.
+      nativeTakeover.current = true;
+      userSeekedRef.current = true;
+      handoff.pauseOwner();
+      onPlayRequest?.();
+      return;
+    }
+    if (!audio) return;
+    if (!audioSrc && !audio.hasAttribute("src"))
+      audio.src = daemonApi.audioUrl(episode.id);
+    if (audio.error) audio.load();
+    setPreviewBusy(true);
+    const cancel = () => {
+      audio.pause();
+      cancelPreview.current = null;
+      setPreviewBusy(false);
+    };
+    const finish = handoff.track(cancel);
+    cancelPreview.current = () => {
+      if (finish()) cancel();
+    };
+    if (reachable(audio, ms)) {
+      audio.currentTime = ms / 1000;
+      pendingSeekRef.current = null;
+      restoredRef.current = true;
+      restoreAnchorRef.current = ms;
+    }
+    // Call play in the gesture, on the element that will own playback.
+    void audio.play().then(
+      () => {
+        if (!finish()) return;
+        cancelPreview.current = null;
+        setPreviewBusy(false);
+        if (audio.paused || audio.ended) return;
+        userSeekedRef.current = true;
+        handoff.pauseOwner();
+        onPlayRequest?.();
+      },
+      (reason: unknown) => {
+        if (!finish()) return;
+        cancelPreview.current = null;
+        setPreviewBusy(false);
+        reportPlayFailure(reason);
+      },
+    );
+  }, [
+    audioSrc,
+    covered,
+    episode,
+    handoff,
+    native,
+    onPlayRequest,
+    reportPlayFailure,
+  ]);
+
+  const togglePlay = useCallback(() => {
+    if (covered || competing.current) return;
+    if (preview) {
+      playPreview();
+      return;
+    }
     const audio = audioRef.current;
     if (!audio) return;
-    sentencePreviewRef.current?.cancel();
-    sleepTimer.current?.beforePlay();
-    if (updateFallback(true)) return;
-    wantPlayRef.current = true;
-    if (audio.error) {
-      // An errored element can never play; reload it (a user gesture, so no
-      // rate limit) instead of surfacing "no supported sources".
-      void recoverAudio(true);
-      return;
-    }
-    const generation = stopGeneration.current;
-    void audio.play().catch((e: unknown) => {
-      // Expiry can interrupt a pending play(). Its rejection may
-      // arrive after a fresh user request has already started.
-      if (
-        generation !== stopGeneration.current &&
-        e instanceof DOMException &&
-        e.name === "AbortError"
-      )
-        return;
-      // A load failure surfaces through onError (which may recover it);
-      // don't overwrite that with play()'s generic echo of it.
-      if (audio.error) return;
-      // Surface the REAL failure — a DOMException name like
-      // NotAllowedError (autoplay policy) points straight at the cause.
-      setAudioError(
-        toSaviError(e, {
-          component: "ui.playerView",
-          code: "playback_failed",
-        }),
-      );
-    });
-  }, [recoverAudio, updateFallback]);
-
-  const showPause = playing && audioError === null;
-  const togglePlay = useCallback(() => {
-    if (!showPause) {
-      playAudio();
-      return;
-    }
-    const audio = audioRef.current;
-    if (!audio || updateFallback(false)) return;
-    wantPlayRef.current = false;
-    setPlaying(false);
-    audio.pause();
-  }, [playAudio, showPause, updateFallback]);
+    if (playAfterFallbackRef.current === true || !audio.paused) {
+      handoff?.cancel();
+      pausePlayback();
+    } else playOwner(audio);
+  }, [covered, handoff, playOwner, playPreview, preview, pausePlayback]);
 
   const playFromLine = useCallback(
     (line: SidecarLine) => {
       seekToMs(line.startMs);
-      playAudio();
+      if (preview) {
+        if (!cancelPreview.current) playPreview();
+        return;
+      }
+      const audio = audioRef.current;
+      if (audio && audio.paused) playOwner(audio);
     },
-    [seekToMs, playAudio],
+    [playOwner, playPreview, preview, seekToMs],
   );
 
+  const showPause = (playing && audioError === null) || previewBusy;
   const playSentencePreview = useCallback(
     (line: SidecarLine) => {
       const audio = audioRef.current;
@@ -1683,7 +1866,7 @@ export default function PlayerView({
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
-    if (minimized) return;
+    if (minimized || covered) return;
     const onKey = (e: KeyboardEvent) => {
       const unmodifiedKey =
         e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? undefined : e.key;
@@ -1702,9 +1885,10 @@ export default function PlayerView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPrev, goNext, togglePlay, minimized]);
+  }, [goPrev, goNext, togglePlay, minimized, covered]);
 
   useEffect(() => {
+    if (preview) return;
     setPlaybackMediaInfo(audioRef.current, {
       title: sidecar?.title ?? episode.title,
       artist: showLabel ?? undefined,
@@ -1719,6 +1903,7 @@ export default function PlayerView({
           : undefined,
     });
   }, [
+    preview,
     audioSrc,
     sidecar,
     episode.title,
@@ -1730,7 +1915,7 @@ export default function PlayerView({
   ]);
 
   useEffect(() => {
-    if (!hasNativePlayback()) return;
+    if (preview || !hasNativePlayback()) return;
     const audio = audioRef.current as
       (HTMLAudioElement & { clearNext?: () => Promise<void> }) | null;
     // Invalidate before resolving a replacement, including repeat-current.
@@ -1795,6 +1980,7 @@ export default function PlayerView({
       cancel();
     };
   }, [
+    preview,
     audioSrc,
     nextEpisode?.id,
     nextEpisode?.source,
@@ -1803,7 +1989,7 @@ export default function PlayerView({
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
-    if (audioBlocked || !("mediaSession" in navigator)) return;
+    if (preview || audioBlocked || !("mediaSession" in navigator)) return;
     const metadata = new MediaMetadata(
       nowPlayingMeta({
         episodeTitle: episode.title,
@@ -1823,28 +2009,24 @@ export default function PlayerView({
     ) => {
       // The OS can deliver queued actions after a playback handoff.
       session.setActionHandler(action, (details) => {
-        if (session.metadata === metadata && !competing.current) {
+        if (
+          session.metadata === metadata &&
+          audioRef.current &&
+          !competing.current
+        ) {
           handler(details);
         }
       });
       actions.push(action);
     };
     bind("play", () => {
-      sentencePreviewRef.current?.cancel();
-      sleepTimer.current?.beforePlay();
-      if (updateFallback(true)) return;
-      // Resuming from the lock screen after a long pause is exactly when the
-      // element is likeliest to have errored (worker killed, token expired).
-      if (audioRef.current?.error) {
-        wantPlayRef.current = true;
-        void recoverAudio(true);
-        return;
-      }
-      void audioRef.current?.play().catch(() => {});
+      const audio = audioRef.current;
+      if (audio) playOwner(audio);
     });
     bind("pause", () => {
+      handoff?.cancel();
       if (updateFallback(false)) return;
-      wantPlayRef.current = false;
+      stopPendingPlayback();
       audioRef.current?.pause();
     });
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
@@ -1875,6 +2057,7 @@ export default function PlayerView({
       for (const action of actions) session.setActionHandler(action, null);
     };
   }, [
+    preview,
     audioBlocked,
     sidecar?.title,
     episode.title,
@@ -1886,7 +2069,9 @@ export default function PlayerView({
     goNext,
     seekToMs,
     updatePositionState,
-    recoverAudio,
+    handoff,
+    playOwner,
+    stopPendingPlayback,
     updateFallback,
   ]);
 
@@ -2013,6 +2198,39 @@ export default function PlayerView({
   };
 
   const shownError = error ?? audioError;
+  function playbackStarted(audio: HTMLAudioElement) {
+    if (preview || audio.paused) return;
+    if (competing.current) {
+      audio.pause();
+      return;
+    }
+    pauseTakePreviews(audio);
+    setPlaybackNotice(null);
+    setAudioError(null);
+    sentencePreviewRef.current?.observePlay();
+    subtitleBoundaryRef.current.observePlay();
+    wantPlayRef.current = true;
+    // No `dirtyRef` here: pressing Play doesn't move the position.
+    // Dirty is set by the sample loop once it actually advances.
+    setPlaying(true);
+    // Anchor the clock where playback (re)started. A lock-screen resume
+    // never runs the rAF loop, so without this the next screen-off tick
+    // would find no anchor and credit nothing for the whole gap.
+    engagement.sample();
+    startClock();
+    holdAudible();
+    if ("mediaSession" in navigator)
+      navigator.mediaSession.playbackState = "playing";
+  }
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!native && openedAsPreview && audio && !audio.ended)
+      playbackStarted(audio);
+    // Sample only when the preview becomes the owner.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview, openedAsPreview, native]);
+
   const transcriptGroups = useMemo(
     () => groupTranscriptLines(sidecar?.lines ?? []),
     [sidecar],
@@ -2077,7 +2295,7 @@ export default function PlayerView({
   // One playback element for both the full transcript and compact player.
   // Keeping it at the same child position prevents React (and Android's
   // foreground service bridge) from restarting audio when navigation changes.
-  const playbackElement = (
+  const playbackElement = (!preview || !native) && (
     <PlaybackElement
       ref={audioRef}
       src={audioSrc ?? undefined}
@@ -2086,6 +2304,7 @@ export default function PlayerView({
       resumeEpisodeId={episode.id}
       preload="metadata"
       onError={() => {
+        if (preview) return;
         playAfterFallbackRef.current = null;
         // An errored element fires no pause, so the rAF loop would keep
         // sampling a dead element — stop it here.
@@ -2137,6 +2356,7 @@ export default function PlayerView({
         );
       }}
       onTimeUpdate={(event) => {
+        if (preview) return;
         const audio = event.currentTarget;
         if (
           hasNativePlayback() &&
@@ -2174,32 +2394,11 @@ export default function PlayerView({
         }
         handleTimeUpdate();
       }}
-      onPlay={({ currentTarget: audio }) => {
-        if (audio.paused) return;
-        if (competing.current) {
-          audio.pause();
-          return;
-        }
-        pauseTakePreviews(audio);
-        setAudioError(null);
-        sentencePreviewRef.current?.observePlay();
-        subtitleBoundaryRef.current.observePlay();
-        wantPlayRef.current = true;
-        // No `dirtyRef` here: pressing Play doesn't move the position.
-        // Dirty is set by the sample loop once it actually advances.
-        setPlaying(true);
-        // Anchor the clock where playback (re)started. A lock-screen resume
-        // never runs the rAF loop, so without this the next screen-off tick
-        // would find no anchor and credit nothing for the whole gap.
-        engagement.sample();
-        startClock();
-        holdAudible();
-        if ("mediaSession" in navigator)
-          navigator.mediaSession.playbackState = "playing";
-      }}
+      onPlay={({ currentTarget }) => playbackStarted(currentTarget)}
       onPause={(event) => {
         // Ignore stale events from a replaced stream or a rapid resume.
-        if (!event.currentTarget.paused) return;
+        if (preview || !event.currentTarget.paused) return;
+        handoff?.cancel();
         if (playAfterFallbackRef.current === null) {
           // An errored browser element can deliver a queued pause while
           // recovery is waiting for a token. Explicit Pause clears intent
@@ -2250,6 +2449,7 @@ export default function PlayerView({
         }
       }}
       onEnded={() => {
+        if (preview) return;
         stopPendingPlayback();
         stopClock();
         releaseAudible();
@@ -2329,6 +2529,7 @@ export default function PlayerView({
       }}
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
+        if (preview && !cancelPreview.current) return;
         setAudioError(null);
         const reported = audio.duration * 1000;
         const durMs = playbackDisplayDurationMs(
@@ -2351,6 +2552,8 @@ export default function PlayerView({
           }
           if (!restoredRef.current) restoreAnchorRef.current = to;
           restoredRef.current = true;
+        } else if (preview) {
+          return;
         } else if (autoPlay && !competing.current && !autoStartedRef.current) {
           // Reached from the previous episode: start this one at its
           // beginning, never at a stale saved resume point — nor at one the
@@ -2435,6 +2638,8 @@ export default function PlayerView({
             checkpointReadyRef.current = true;
           }
         }
+        if (preview) return;
+        if (nativeTakeover.current) playOwner(audio);
         lastSampleMsRef.current = audio.currentTime * 1000;
         lastGoodRef.current = {
           posMs: audio.currentTime * 1000,
@@ -2459,7 +2664,7 @@ export default function PlayerView({
               return;
             wantPlayRef.current = false;
             setPlaying(false);
-            if (e instanceof DOMException && e.name === "AbortError") return;
+            if (wasInterrupted(e)) return;
             setAudioError(
               toSaviError(e, {
                 component: "ui.playerView",
@@ -2477,7 +2682,10 @@ export default function PlayerView({
           applyHeldSeek(event.currentTarget);
         }
       }}
-      onProgress={(event) => applyHeldSeek(event.currentTarget)}
+      onProgress={(event) => {
+        if (!preview || cancelPreview.current)
+          applyHeldSeek(event.currentTarget);
+      }}
       onNativeAdopt={(audio) => {
         // Native already crossed the episode boundary (or retained this
         // recording while its view was away). Never restart a playing track,
@@ -2500,7 +2708,9 @@ export default function PlayerView({
     />
   );
 
-  if (minimized && hideCompactControls) return playbackElement;
+  if (covered || (minimized && hideCompactControls)) {
+    return <>{playbackElement}</>;
+  }
 
   if (minimized) {
     return (
@@ -2593,7 +2803,7 @@ export default function PlayerView({
   return (
     <>
       {playbackElement}
-      <div className="screen">
+      <div className={footerInset ? "screen with-mini-player" : "screen"}>
         <header className="topbar">
           <button className="icon-btn" aria-label="Back" onClick={onBack}>
             ‹
@@ -3018,7 +3228,7 @@ export default function PlayerView({
               episodeWordReviewItem(episode, doc, index, token)
             }
             player={
-              audioSrc
+              audioSrc && !preview
                 ? {
                     clip: (startMs, endMs) =>
                       playSentencePreview({
@@ -3057,6 +3267,11 @@ export default function PlayerView({
         )}
 
         <footer className="controls">
+          {playbackNotice && (
+            <p className="playback-notice" role="status">
+              {playbackNotice}
+            </p>
+          )}
           <div className="seek-row">
             <span>{formatDuration(scrubMs ?? currentMs)}</span>
             <input
@@ -3100,19 +3315,30 @@ export default function PlayerView({
               ref={playButton}
               className="ctl-btn play-btn"
               onClick={togglePlay}
-              aria-label={showPause ? "Pause" : "Play"}
+              aria-label={
+                previewBusy
+                  ? "Cancel playback request"
+                  : showPause
+                    ? "Pause"
+                    : "Play"
+              }
             >
               <Icon name={showPause ? "pause" : "play"} size={28} />
             </button>
             <button className="ctl-btn" onClick={goNext} aria-label="Next line">
               <Icon name="skip-forward" size={22} />
             </button>
-            <SleepTimerControl
-              audioRef={audioRef}
-              playback={sleepTimer}
-              playButton={playButton}
-              onExpire={stopPendingPlayback}
-            />
+            {!preview && (
+              <SleepTimerControl
+                audioRef={audioRef}
+                playback={sleepTimer}
+                playButton={playButton}
+                onExpire={() => {
+                  handoff?.cancel();
+                  stopPendingPlayback();
+                }}
+              />
+            )}
           </div>
         </footer>
       </div>

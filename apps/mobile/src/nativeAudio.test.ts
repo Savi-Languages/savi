@@ -575,7 +575,10 @@ it(
       }),
     );
     const resumed = audio.play();
-    const rejected = expect(resumed).rejects.toThrow("Playback was cancelled");
+    const rejected = expect(resumed).rejects.toMatchObject({
+      name: "AbortError",
+      message: "Playback was cancelled",
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     audio.pause();
     const newId = mock.load.mock.calls.at(-1)![0].id;

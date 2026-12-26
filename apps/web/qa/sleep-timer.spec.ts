@@ -233,3 +233,48 @@ test("expiry keeps keyboard focus when Cancel vanishes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });
+
+test("a preview stays silent until a real playback gesture", async ({
+  page,
+}, info) => {
+  const url = new URL(page.url());
+  url.searchParams.set("takeover", "1");
+  await page.goto(url.href);
+  const activate = (target: Locator) =>
+    info.project.use.hasTouch ? target.tap() : target.click();
+
+  await activate(page.locator(".play-btn"));
+  const audio = page.locator("audio");
+  await expect
+    .poll(() => audio.evaluate((a) => a.currentTime))
+    .toBeGreaterThan(0);
+  await activate(page.getByRole("button", { name: "Open preview" }));
+  await expect(audio).toHaveCount(2);
+  const owner = audio.first();
+  const preview = audio.last();
+  expect(await owner.evaluate((a) => a.paused)).toBe(false);
+  await expect(preview).not.toHaveAttribute("src", /.+/);
+
+  await activate(page.getByRole("button", { name: "Player settings" }));
+  await activate(page.getByRole("button", { name: "Study report" }));
+  const report = page.locator(".overlay.above-player");
+  await expect(report.locator(".overlay-body")).toBeVisible();
+  const mini = page.getByRole("button", { name: /Open the player/ });
+  const reportBounds = (await report.boundingBox())!;
+  const miniBounds = (await mini.boundingBox())!;
+  expect(reportBounds.y + reportBounds.height).toBeLessThan(miniBounds.y);
+  await activate(page.getByRole("button", { name: "Back to player" }));
+
+  await activate(page.getByRole("button", { name: "Next line" }));
+  await expect(page.getByRole("slider", { name: "Seek" })).toHaveValue("8000");
+  const promoted = await preview.elementHandle();
+  await activate(page.locator(".play-btn"));
+  await expect(audio).toHaveCount(1);
+  expect(
+    await audio.evaluate((node, original) => node === original, promoted),
+  ).toBe(true);
+  await expect
+    .poll(() => audio.evaluate((a) => a.currentTime))
+    .toBeGreaterThanOrEqual(8);
+  expect(await audio.evaluate((a) => a.paused)).toBe(false);
+});
