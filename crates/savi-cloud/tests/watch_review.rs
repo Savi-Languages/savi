@@ -259,6 +259,7 @@ async fn migrated_test_store(url: &str) -> savi_cloud::store::PgStore {
     let parsed = url::Url::parse(url).unwrap();
     assert_eq!(parsed.host_str(), Some("127.0.0.1"));
     assert_eq!(parsed.path(), "/savi_feature_test");
+    assert!(parsed.query().is_none());
     let store = savi_cloud::store::PgStore::connect_for_tests(url)
         .await
         .unwrap();

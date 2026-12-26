@@ -22,10 +22,7 @@ fn snapshot(count: i64, seq: i64) -> PersistedProjection {
 async fn store() -> PgStore {
     let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
         .expect("isolated database required");
-    assert!(
-        url.starts_with("postgres://savi_egress@127.0.0.1:55441/"),
-        "never run against production"
-    );
+    assert!(url == "postgres://savi_egress@127.0.0.1:55441/postgres");
     let store = PgStore::connect_for_tests(&url).await.unwrap();
     store.migrate().await.unwrap();
     store
@@ -292,7 +289,7 @@ async fn concurrent_ingestion_reads_events_and_count_from_one_snapshot() {
 #[ignore = "explicit isolated PostgreSQL benchmark"]
 async fn bounded_pool_workload() {
     let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").unwrap();
-    assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+    assert!(url == "postgres://savi_egress@127.0.0.1:55441/postgres");
     let store = std::sync::Arc::new(PgStore::connect(&url).await.unwrap());
     store.migrate().await.unwrap();
     let user = uuid::Uuid::new_v4().to_string();

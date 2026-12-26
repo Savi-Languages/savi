@@ -2837,23 +2837,41 @@ mod pg {
         /// makes one instance migrate while the others wait, then find nothing
         /// to do. The constant is arbitrary but must never change.
         pub async fn migrate(&self) -> anyhow::Result<()> {
+            use sqlx::Executor;
+            use std::time::Duration;
+            use tokio::time::{sleep, Instant};
+
             // "SAVI MIGR" + version
             const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001;
 
             let mut conn = self.pool.acquire().await?;
-            sqlx::query("SELECT pg_advisory_lock($1)")
-                .bind(MIGRATION_LOCK)
-                .execute(&mut *conn)
-                .await?;
+            // A blocking lock holds a snapshot that CREATE INDEX CONCURRENTLY
+            // may need to drain. Finish each attempt in its own transaction.
+            let until = Instant::now() + Duration::from_secs(120);
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT pg_try_advisory_lock($1)",
+            )
+            .bind(MIGRATION_LOCK)
+            .persistent(false)
+            .fetch_one(&mut *conn)
+            .await?
+            {
+                anyhow::ensure!(
+                    Instant::now() < until,
+                    "timed out waiting for the migration lock"
+                );
+                sleep(Duration::from_millis(250)).await;
+            }
 
             let result = async {
-                sqlx::raw_sql(
+                // Executor returns a boxed Send future, including for DDL
+                // batches that must use PostgreSQL's simple query protocol.
+                conn.execute(sqlx::raw_sql(
                     "CREATE TABLE IF NOT EXISTS schema_migrations (
                          name          TEXT PRIMARY KEY,
                          applied_at_ms BIGINT NOT NULL
                      )",
-                )
-                .execute(&mut *conn)
+                ))
                 .await?;
 
                 let applied: std::collections::HashSet<String> =
@@ -2888,21 +2906,18 @@ mod pg {
                         .fetch_one(&mut *conn)
                         .await?;
                         if invalid {
-                            sqlx::raw_sql(&format!(
+                            conn.execute(sqlx::raw_sql(&format!(
                                 "DROP INDEX CONCURRENTLY {index}"
-                            ))
-                            .execute(&mut *conn)
+                            )))
                             .await?;
                         }
                     }
-                    sqlx::raw_sql(sql).execute(&mut *conn).await.map_err(
-                        |e| {
-                            anyhow::anyhow!(
-                                "migration {name} failed: \
+                    conn.execute(sqlx::raw_sql(sql)).await.map_err(|e| {
+                        anyhow::anyhow!(
+                            "migration {name} failed: \
                              {e}"
-                            )
-                        },
-                    )?;
+                        )
+                    })?;
                     // Recorded only after it succeeded, so a failure part-way
                     // through leaves it un-recorded and it is retried next
                     // start rather than silently skipped.
@@ -6151,6 +6166,7 @@ mod pg {
         let mut isolated = url::Url::parse(&url).unwrap();
         assert_eq!(isolated.host_str(), Some("127.0.0.1"));
         assert_eq!(isolated.path(), "/savi_feature_test");
+        assert!(isolated.query().is_none());
 
         let schema = format!("migration_{}", uuid::Uuid::new_v4().simple());
         let mut db = sqlx::postgres::PgConnection::connect(&url).await.unwrap();
@@ -6162,6 +6178,8 @@ mod pg {
             .query_pairs_mut()
             .append_pair("options[search_path]", &schema);
 
+        let mut observer =
+            sqlx::postgres::PgConnection::connect(&url).await.unwrap();
         let mut blocker = db.begin().await.unwrap();
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(0x5A56_4D49_4752_0001_i64)
@@ -6187,12 +6205,14 @@ mod pg {
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let waiters: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_locks
-                     WHERE pid=ANY($1) AND locktype='advisory' AND NOT granted",
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE pid=ANY($1) AND state='idle'
+                     AND backend_xmin IS NULL
+                     AND query LIKE 'SELECT pg_try_advisory_lock%'",
                 )
                 .persistent(false)
                 .bind(&pids)
-                .fetch_one(&mut *blocker)
+                .fetch_one(&mut observer)
                 .await
                 .unwrap();
                 if waiters == 2 || one.is_finished() || two.is_finished() {
@@ -6212,8 +6232,12 @@ mod pg {
                 .unwrap();
         blocker.rollback().await.unwrap();
 
-        one.await.unwrap().unwrap();
-        two.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            one.await.unwrap().unwrap();
+            two.await.unwrap().unwrap();
+        })
+        .await
+        .expect("concurrent migrations did not finish");
         let count_sql = format!("SELECT count(*) FROM {ledger}");
         let applied: i64 = sqlx::query_scalar(&count_sql)
             .fetch_one(&mut db)
@@ -6228,7 +6252,7 @@ mod pg {
             early.is_none(),
             "the ledger appeared before taking the lock"
         );
-        assert!(applied > 0);
+        assert_eq!(applied, super::MIGRATIONS.len() as i64);
     }
 
     #[tokio::test]
@@ -6236,7 +6260,7 @@ mod pg {
     async fn snapshot_transactions_tolerate_existing_pooler_statement_names() {
         let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
             .expect("isolated database required");
-        assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+        assert!(url == "postgres://savi_egress@127.0.0.1:55441/postgres");
         let store = PgStore::connect_for_tests(&url).await.unwrap();
         store.migrate().await.unwrap();
         // Reproduce a pooled backend carrying statements from another client.
@@ -6309,6 +6333,7 @@ mod pg {
         let parsed = url::Url::parse(&url).unwrap();
         assert_eq!(parsed.host_str(), Some("127.0.0.1"));
         assert_eq!(parsed.path(), "/postgres");
+        assert!(parsed.query().is_none());
         assert!(matches!(
             (parsed.username(), parsed.password(), parsed.port()),
             ("savi_egress", None, Some(55441))
