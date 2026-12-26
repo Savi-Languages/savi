@@ -22,14 +22,71 @@ export function authCode(url: string): string | null {
   }
 }
 
-export function createAuthCallback(exchange: (code: string) => void) {
+export function createAuthCallback<Result>(
+  exchange: (code: string) => Promise<void>,
+  signOut: () => Promise<Result>,
+  onError: () => void,
+) {
   const exchanged = new Set<string>();
-  return (url: string) => {
-    const code = authCode(url);
-    if (!code || exchanged.has(code)) return;
-    // Capacitor can deliver the same one-time code through both URL sources.
-    exchanged.add(code);
-    exchange(code);
+  const pending = new Set<Promise<void>>();
+  let signingOut: Promise<Result> | undefined;
+
+  return {
+    handle(url: string) {
+      const code = authCode(url);
+      if (!code || signingOut || exchanged.has(code)) return;
+      // Capacitor can deliver the same one-time code through both URL sources.
+      exchanged.add(code);
+      const task = Promise.resolve()
+        .then(() => exchange(code))
+        .catch(() => {
+          if (!signingOut) onError();
+        })
+        .finally(() => {
+          pending.delete(task);
+        });
+      pending.add(task);
+      return task;
+    },
+    signOut() {
+      // The SDK can persist a session when an exchange resolves.
+      signingOut ??= Promise.allSettled(pending)
+        .then(signOut)
+        .finally(() => {
+          signingOut = undefined;
+        });
+      return signingOut;
+    },
+  };
+}
+
+interface AppUrlSource {
+  addListener(
+    event: "appUrlOpen",
+    listener: (event: { url: string }) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+  getLaunchUrl(): Promise<{ url: string } | undefined>;
+}
+
+export function listenForAppUrls(
+  source: AppUrlSource,
+  handle: (url: string) => void,
+) {
+  let active = true;
+  const receive = ({ url }: { url: string }) => {
+    if (active) handle(url);
+  };
+  const listener = source.addListener("appUrlOpen", receive).catch(() => null);
+  // Some webviews reject the optional launch lookup. The live listener stays.
+  void source
+    .getLaunchUrl()
+    .catch(() => undefined)
+    .then((launch) => {
+      if (launch?.url) receive(launch);
+    });
+  return () => {
+    active = false;
+    void listener.then((handle) => handle?.remove()).catch(() => {});
   };
 }
 
