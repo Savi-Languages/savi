@@ -88,7 +88,16 @@ function SignedIn({
     () => (supabase ? watchForStaleToken(supabase) : undefined),
     [],
   );
-  useLayoutEffect(() => () => stopShell(), [stopShell]);
+  const mounted = useRef(0);
+  useLayoutEffect(() => {
+    const version = ++mounted.current;
+    return () => {
+      // A layout-effect replay leaves the same signed-in host mounted.
+      queueMicrotask(() => {
+        if (mounted.current === version) stopShell();
+      });
+    };
+  }, [stopShell]);
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);

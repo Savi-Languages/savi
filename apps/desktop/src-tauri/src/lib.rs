@@ -349,6 +349,23 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
 // writes the token anywhere.
 
 #[tauri::command]
+fn sync_configure_cloud_base(
+    daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
+    cloud_base: String,
+) -> bool {
+    let Ok(url) = reqwest::Url::parse(&cloud_base) else {
+        return false;
+    };
+    url.host().is_some()
+        && matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && daemon.outbox.configure_cloud_base(&cloud_base)
+}
+
+#[tauri::command]
 fn sync_set_session(
     state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
     daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
@@ -357,6 +374,10 @@ fn sync_set_session(
     cloud_base: String,
     user_id: String,
 ) -> bool {
+    if !daemon.outbox.matches_cloud_base(&cloud_base) {
+        state.clear();
+        return false;
+    }
     if !daemon.trust.matches_account(&access_token, &user_id) {
         state.clear();
         daemon.outbox.provisioning(user_id);
@@ -535,6 +556,7 @@ pub fn run() {
             record_system_audio,
             get_server_info,
             take_previous_unclean_exit,
+            sync_configure_cloud_base,
             sync_set_session,
             sync_clear_session,
             log_drive_cycle

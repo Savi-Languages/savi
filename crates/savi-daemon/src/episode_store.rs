@@ -331,6 +331,8 @@ struct EpisodeRecord {
     take_order: Vec<String>,
     #[serde(default)]
     sync_owner: Option<String>,
+    #[serde(default)]
+    sync_generation: Option<String>,
     #[serde(default = "one")]
     next_take_seq: u64,
 }
@@ -417,6 +419,7 @@ impl EpisodeStore {
             library_id,
             take_order: Vec::new(),
             sync_owner: None,
+            sync_generation: Some(uuid::Uuid::new_v4().to_string()),
             next_take_seq: 1,
         };
         let store = EpisodeStore {
@@ -589,6 +592,13 @@ impl EpisodeStore {
         std::fs::create_dir_all(&self.dir)?;
         std::fs::write(self.dir.join(format!("subtitles.{format}")), content)?;
         Ok(())
+    }
+
+    pub(crate) fn sync_revision(&self) -> (Option<&str>, u64) {
+        (
+            self.record.sync_generation.as_deref(),
+            self.record.next_take_seq,
+        )
     }
 
     pub(crate) fn may_sync_to(&self, owner: &str) -> bool {

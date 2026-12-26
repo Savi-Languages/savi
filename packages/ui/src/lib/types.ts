@@ -605,10 +605,12 @@ export interface SyncFileEntry {
   size: number;
   /** Lowercase hex MD5 — matches Drive's md5Checksum for verification. */
   md5: string;
+  sha256?: string;
 }
 
 export interface SyncManifest {
   driveSyncEligible?: boolean;
+  syncVersion?: string | null;
   episodeId: string;
   /** Durable identity Drive files key on; null for legacy flat ingests. */
   captureId: string | null;
