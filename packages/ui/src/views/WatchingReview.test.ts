@@ -332,9 +332,7 @@ async function selectExtraTarget() {
   fireEvent.click(
     screen.getByRole("button", { name: "Other words I don’t know" }),
   );
-  fireEvent.click(
-    await screen.findByRole("checkbox", { name: "こんにちは" }),
-  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: "こんにちは" }));
 }
 
 it.each(["one target", "duplicate IDs", "an older refresh"])(
@@ -365,9 +363,7 @@ it.each(["one target", "duplicate IDs", "an older refresh"])(
       fireEvent.focus(window);
       expect(mocks.request).toHaveBeenLastCalledWith("");
     }
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save 1 target" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
     await screen.findByText(/Saved to this episode/);
     if (scenario === "an older refresh") {
       await act(async () =>
@@ -464,9 +460,7 @@ it("keeps a late target save out of a new session", async () => {
   });
   await enter();
   await selectExtraTarget();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Save 1 target" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
   expect(mocks.request).toHaveBeenLastCalledWith(
     "/first/targets",
     "POST",
@@ -760,8 +754,9 @@ it("counts known, recalled, and skipped cards separately", async () => {
   await screen.findByRole("heading", { name: "Third moment" });
   fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
   await screen.findByRole("heading", { name: "Episode complete" });
-  expect(screen.getByText("1 reviewed · 1 already known · 1 skipped"))
-    .toBeTruthy();
+  expect(
+    screen.getByText("1 reviewed · 1 already known · 1 skipped"),
+  ).toBeTruthy();
 });
 
 it("returns only the latest known card to the session", async () => {
@@ -774,12 +769,15 @@ it("returns only the latest known card to the session", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await screen.findByRole("heading", { name: "Second moment" });
   expect(mocks.request).toHaveBeenLastCalledWith(
-    "/second", "PUT", expect.objectContaining({ rating: "undo_known" }),
+    "/second",
+    "PUT",
+    expect.objectContaining({ rating: "undo_known" }),
   );
   await grade();
   await screen.findByRole("heading", { name: "Episode complete" });
-  expect(screen.getByText("1 reviewed · 1 already known · 0 skipped"))
-    .toBeTruthy();
+  expect(
+    screen.getByText("1 reviewed · 1 already known · 0 skipped"),
+  ).toBeTruthy();
 });
 
 it("keeps a failed correction available to retry", async () => {
@@ -790,8 +788,9 @@ it("keeps a failed correction available to retry", async () => {
   mocks.request.mockRejectedValueOnce(Error("Correction failed"));
   fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await screen.findByRole("alert");
-  expect(screen.getByRole("heading", { name: "Episode complete" }))
-    .toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "Episode complete" }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await screen.findByRole("heading", { name: "First moment" });
   const writes = mocks.request.mock.calls.filter(
@@ -809,8 +808,9 @@ it("leaves a corrected card out of practice when it is not ready", async () => {
   mocks.request.mockResolvedValueOnce({ ...first, state: "candidate" });
   fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await screen.findByText("0 reviewed · 0 skipped");
-  expect(screen.getByRole("heading", { name: "Episode complete" }))
-    .toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "Episode complete" }),
+  ).toBeTruthy();
 });
 
 it("keeps a correction out of a new session for the same episode", async () => {
@@ -822,8 +822,9 @@ it("keeps a correction out of a new session for the same episode", async () => {
   await enter();
   fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
   await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Return to learning" }))
-      .toBeNull(),
+    expect(
+      screen.queryByRole("button", { name: "Return to learning" }),
+    ).toBeNull(),
   );
   expect(screen.getByText("Item 1 of 1")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Second moment" })).toBeTruthy();
@@ -892,34 +893,33 @@ it.each([false, true])(
   },
 );
 
-it(
-  "discloses AI key use and treats an idle service as normal",
-  async () => {
-    mocks.request.mockResolvedValue({
-      items: [],
-      savePausedHovers: false,
-      knowledgeRevision: 1,
-      backgroundAnalysis: [],
-      contentProgress: [],
-      workerHealth: "idle",
-    });
-    mocks.putSetting.mockResolvedValue({ value: true });
-    render(createElement(WatchingReview, { onBack: () => {} }));
-    await screen.findByText("No saved episodes yet");
-    fireEvent.click(screen.getByText("Review preferences"));
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: /Prepare vocabulary in the background/,
-      }),
-    );
-    expect(await screen.findByRole("checkbox", {
+it("discloses AI key use and treats an idle service as normal", async () => {
+  mocks.request.mockResolvedValue({
+    items: [],
+    savePausedHovers: false,
+    knowledgeRevision: 1,
+    backgroundAnalysis: [],
+    contentProgress: [],
+    workerHealth: "idle",
+  });
+  mocks.putSetting.mockResolvedValue({ value: true });
+  render(createElement(WatchingReview, { onBack: () => {} }));
+  await screen.findByText("No saved episodes yet");
+  fireEvent.click(screen.getByText("Review preferences"));
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: /Prepare vocabulary in the background/,
+    }),
+  );
+  expect(
+    await screen.findByRole("checkbox", {
       name: /Prepare vocabulary in the background/,
       checked: true,
-    })).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/your own AI keys/i)).toBeTruthy();
-  },
-);
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/your own AI keys/i)).toBeTruthy();
+});
 
 it(
   "distinguishes a stopped background " + "service from retryable analysis",

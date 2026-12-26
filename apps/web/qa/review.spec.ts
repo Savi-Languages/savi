@@ -141,10 +141,7 @@ test(
       .getByRole("button", { name: "Save 1 target" })
       .scrollIntoViewIfNeeded();
     await checkLayout(page, info, "unknown-words");
-    await activate(
-      page.getByRole("button", { name: "Save 1 target" }),
-      info,
-    );
+    await activate(page.getByRole("button", { name: "Save 1 target" }), info);
     await expect(page.getByText(/Saved to this episode/)).toBeVisible();
     await activate(page.getByText("Card display", { exact: true }), info);
     await page.getByLabel("Kanji and mnemonics", { exact: true }).check();

@@ -1964,8 +1964,8 @@ async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
     assert_eq!(status, StatusCode::OK, "{rated}");
     assert_eq!(rated["focus"], "本\0");
     assert_eq!(rated["feedback"], "already_known");
-    let (_, list) = req(&app, &auth, "GET", "/v2/watch-review", json!(null))
-        .await;
+    let (_, list) =
+        req(&app, &auth, "GET", "/v2/watch-review", json!(null)).await;
     assert_eq!(list["items"][0], rated);
     let actions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM learning_actions WHERE user_id=$1",
