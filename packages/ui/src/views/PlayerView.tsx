@@ -333,7 +333,7 @@ export default function PlayerView({
   const stopPendingPlayback = useCallback(() => {
     stopGeneration.current++;
     wantPlayRef.current = false;
-    updateFallback(false);
+    if (!updateFallback(false)) setPlaying(false);
   }, [updateFallback]);
   // The fallback's own source release: without a service worker (the desktop
   // included) its URL is a blob of the WHOLE episode. Released when the
@@ -1181,6 +1181,7 @@ export default function PlayerView({
     if (recoveringRef.current) return;
     recoveringRef.current = true;
     wantPlayRef.current = andPlay;
+    if (!andPlay) setPlaying(false);
     let reloaded = false;
     try {
       // Where the listener was. The element reads 0 after an early failure;
@@ -1234,51 +1235,48 @@ export default function PlayerView({
     }
   }, []);
 
+  const showPause = playing && audioError === null;
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (playAfterFallbackRef.current !== null) {
-      if (!playAfterFallbackRef.current) sleepTimer.current?.beforePlay();
-      updateFallback(!playAfterFallbackRef.current);
+    if (!showPause) sleepTimer.current?.beforePlay();
+    if (updateFallback(!showPause)) return;
+    if (showPause) {
+      wantPlayRef.current = false;
+      setPlaying(false);
+      audio.pause();
       return;
     }
-    if (audio.error || audio.paused) sleepTimer.current?.beforePlay();
+    wantPlayRef.current = true;
     if (audio.error) {
       // An errored element can never play; reload it (a user gesture, so no
       // rate limit) instead of surfacing "no supported sources".
-      wantPlayRef.current = true;
       void recoverAudio(true);
       return;
     }
-    if (audio.paused) {
-      wantPlayRef.current = true;
-      const generation = stopGeneration.current;
-      void audio.play().catch((e: unknown) => {
-        // Expiry can interrupt a pending play(). Its rejection may
-        // arrive after a fresh user request has already started.
-        if (
-          generation !== stopGeneration.current &&
-          e instanceof DOMException &&
-          e.name === "AbortError"
-        )
-          return;
-        // A load failure surfaces through onError (which may recover it);
-        // don't overwrite that with play()'s generic echo of it.
-        if (audio.error) return;
-        // Surface the REAL failure — a DOMException name like
-        // NotAllowedError (autoplay policy) points straight at the cause.
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "playback_failed",
-          }),
-        );
-      });
-    } else {
-      wantPlayRef.current = false;
-      audio.pause();
-    }
-  }, [recoverAudio, updateFallback]);
+    const generation = stopGeneration.current;
+    void audio.play().catch((e: unknown) => {
+      // Expiry can interrupt a pending play(). Its rejection may
+      // arrive after a fresh user request has already started.
+      if (
+        generation !== stopGeneration.current &&
+        e instanceof DOMException &&
+        e.name === "AbortError"
+      )
+        return;
+      // A load failure surfaces through onError (which may recover it);
+      // don't overwrite that with play()'s generic echo of it.
+      if (audio.error) return;
+      // Surface the REAL failure — a DOMException name like
+      // NotAllowedError (autoplay policy) points straight at the cause.
+      setAudioError(
+        toSaviError(e, {
+          component: "ui.playerView",
+          code: "playback_failed",
+        }),
+      );
+    });
+  }, [recoverAudio, showPause, updateFallback]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -1692,9 +1690,9 @@ export default function PlayerView({
             ref={playButton}
             className="ctl-btn play-btn"
             onClick={togglePlay}
-            aria-label={playing ? "Pause" : "Play"}
+            aria-label={showPause ? "Pause" : "Play"}
           >
-            <Icon name={playing ? "pause" : "play"} size={28} />
+            <Icon name={showPause ? "pause" : "play"} size={28} />
           </button>
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
@@ -1816,7 +1814,6 @@ ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
         }}
         onEnded={() => {
           stopPendingPlayback();
-          setPlaying(false);
           stopClock();
           releaseAudible();
           if ("mediaSession" in navigator)
