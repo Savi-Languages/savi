@@ -228,7 +228,9 @@ async fn save_inner(
         let existing = if b.kind == "hover" {
             Vec::new()
         } else {
-            s.store.watch_review_list(&user).await?
+            s.store
+                .watch_review_untimed_candidates(&user, &b.lang, &b.episode_id)
+                .await?
         };
         untimed_target_id(
             &existing,

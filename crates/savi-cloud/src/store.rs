@@ -615,6 +615,12 @@ pub trait Store: Send + Sync {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_untimed_candidates(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
     async fn watch_review_save(
         &self,
         user: &str,
@@ -1407,6 +1413,25 @@ impl Store for InMemoryStore {
         );
         rows.sort_by_key(|r| r.due_at_ms);
         Ok(rows)
+    }
+    async fn watch_review_untimed_candidates(
+        &self,
+        user: &str,
+        lang: &str,
+        episode: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .watch_review
+            .iter()
+            .filter(|((owner, _), item)| {
+                owner == user
+                    && item.text_timing == "untimed"
+                    && item.lang == lang
+                    && item.episode_id == episode
+            })
+            .map(|(_, item)| item.clone())
+            .collect())
     }
     async fn watch_review_save(
         &self,
@@ -3491,6 +3516,37 @@ mod pg {
                 .collect::<Result<Vec<_>, _>>()?;
             crate::watch_review::fold_actions(&mut items, &actions);
             Ok(items)
+        }
+        async fn watch_review_untimed_candidates(
+            &self,
+            user: &str,
+            lang: &str,
+            episode: &str,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            // NUL can round-trip in the original JSON text but not in jsonb.
+            // Leave those rows for Rust's exact identity check.
+            let identity = (!lang.contains('\0') && !episode.contains('\0'))
+                .then(|| {
+                    serde_json::json!({
+                        "textTiming": "untimed",
+                        "lang": lang,
+                        "episodeId": episode,
+                    })
+                    .to_string()
+                });
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM watch_review WHERE user_id=$1 AND \
+                 CASE WHEN strpos(payload, $2) > 0 THEN TRUE \
+                 ELSE payload::jsonb @> $3::text::jsonb END",
+            )
+            .bind(user)
+            .bind(r"\u0000")
+            .bind(identity)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter()
+                .map(|row| Ok(serde_json::from_str(row)?))
+                .collect()
         }
         async fn watch_review_save(
             &self,
