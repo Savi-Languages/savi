@@ -99,7 +99,9 @@ export default function WordStudyDialog({
       </>
     );
   };
-  const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
+  const [wantsAudio, setWantsAudio] = useState(true);
+  const availableCardAudio = player ? cardAudio : null;
+  const clipToExport = wantsAudio ? availableCardAudio : null;
   const studyCache = useMemo(
     () => new ReadingStudyCache(repository),
     [repository],
@@ -616,9 +618,9 @@ export default function WordStudyDialog({
               <label className="reading-inline-label">
                 <input
                   type="checkbox"
-                  checked={includeAudio && !!cardAudio}
-                  disabled={!player || !cardAudio}
-                  onChange={(e) => setIncludeAudio(e.target.checked)}
+                  checked={!!clipToExport}
+                  disabled={!availableCardAudio}
+                  onChange={(e) => setWantsAudio(e.target.checked)}
                 />
                 <span>
                   Original {cardAudio?.kind ?? "sentence"} audio on the back
@@ -638,7 +640,7 @@ export default function WordStudyDialog({
                 onClick={() =>
                   void run(async () => {
                     let clip: string | undefined;
-                    if (includeAudio && cardAudio) {
+                    if (clipToExport) {
                       const blob = loadAudio
                         ? await loadAudio()
                         : await loadReadingAudio(
@@ -651,8 +653,8 @@ export default function WordStudyDialog({
                         );
                       clip = await readingClip(
                         blob,
-                        cardAudio.startMs,
-                        cardAudio.endMs,
+                        clipToExport.startMs,
+                        clipToExport.endMs,
                       );
                     }
                     const message = await exportReadingAnki({
