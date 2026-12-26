@@ -134,6 +134,8 @@ struct StoreLockState {
     holder: Option<std::thread::ThreadId>,
     depth: usize,
     pending_finishes: usize,
+    finished_generation: Option<u32>,
+    published_capture_subtitles: Option<(u32, String)>,
 }
 
 impl StoreLock {
@@ -143,6 +145,8 @@ impl StoreLock {
                 holder: None,
                 depth: 0,
                 pending_finishes: 0,
+                finished_generation: None,
+                published_capture_subtitles: None,
             }),
             free: Condvar::new(),
         }
@@ -158,7 +162,7 @@ impl StoreLock {
             .unwrap_or_else(|e| e.into_inner())
             .pending_finishes += 1;
         PendingFinish {
-            lock: Arc::clone(self),
+            lock: Some(Arc::clone(self)),
         }
     }
 
@@ -167,6 +171,40 @@ impl StoreLock {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pending_finishes
+    }
+
+    /// These two methods are called while holding the episode store guard.
+    /// The watermark only describes overlapping capture finishes.
+    pub(crate) fn newer_capture_subtitle_format(
+        &self,
+        generation: u32,
+    ) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .published_capture_subtitles
+            .as_ref()
+            .filter(|(published, _)| *published > generation)
+            .map(|(_, format)| format.clone())
+    }
+
+    pub(crate) fn note_capture_subtitles(&self, generation: u32, format: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending_finishes != 0 {
+            state.published_capture_subtitles =
+                Some((generation, format.into()));
+        }
+    }
+
+    fn release_finish(&self, success: Option<u32>) -> Option<u32> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.finished_generation = state.finished_generation.max(success);
+        state.pending_finishes -= 1;
+        if state.pending_finishes != 0 {
+            return None;
+        }
+        state.published_capture_subtitles = None;
+        state.finished_generation.take()
     }
 
     #[cfg(test)]
@@ -196,14 +234,20 @@ impl StoreLock {
 /// panic unwind) makes cleanup accounting fail-safe without conflating other
 /// store-lock users with queued finishes.
 pub struct PendingFinish {
-    lock: Arc<StoreLock>,
+    lock: Option<Arc<StoreLock>>,
+}
+
+impl PendingFinish {
+    pub(crate) fn complete(mut self, success: Option<u32>) -> Option<u32> {
+        self.lock.take().unwrap().release_finish(success)
+    }
 }
 
 impl Drop for PendingFinish {
     fn drop(&mut self) {
-        let mut state =
-            self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.pending_finishes = state.pending_finishes.saturating_sub(1);
+        if let Some(lock) = self.lock.take() {
+            lock.release_finish(None);
+        }
     }
 }
 
@@ -669,6 +713,21 @@ impl EpisodeStore {
             self.record.sync_owner = None;
         }
         self.add_take_inner(audio_src, covered, created_at_ms, None)
+    }
+
+    /// Publish the file before switching readers to its format.
+    /// The caller holds the episode store lock.
+    pub(crate) fn publish_subtitles(
+        &mut self,
+        content: &str,
+        format: &str,
+    ) -> Result<(), CaptureError> {
+        self.write_subtitles(content, format)?;
+        if self.record.subtitles_format != format {
+            self.record.subtitles_format = format.to_owned();
+            self.persist()?;
+        }
+        Ok(())
     }
 
     /// Append a new take: copy its media-time-true audio into the store, write

@@ -15,6 +15,7 @@ JSON body (`PlaybackStateBody`):
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `captureId` | string | Yes | From [`capture/start`](./post-capture-start.md). |
+| `playbackGeneration` | string | When opted in | Value returned by the start that issued this batch. Keep this value fixed through retries and worker restarts. |
 | `seq` | number | Yes | Strictly-increasing per-capture batch counter (the extension persists it across service-worker restarts). Guards HTTP reordering/retries: a batch with `seq <= last applied` is dropped WHOLE. |
 | `ops` | array | Yes | The extension's `SaviSegmentOp` wire shape, verbatim: `{"op": "segment-start", "segment": {"segmentId", "mediaTimeMs", "rate"}}` \| `{"op": "segment-end"}`. |
 
@@ -40,8 +41,10 @@ JSON body (`PlaybackStateBody`):
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `ok` | bool | False when the batch was dropped as stale — or the session is gone. |
+| `ok` | bool | False when the sequence or generation was stale, or the session is gone. |
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
+| `staleGeneration` | bool | True when the generation differs or is missing for a capture that opted in. The batch has no effect on the tap, manifest, or sequence cursor. |
+| `lastSeq` | number | **0.86.10.** The engine's last accepted sequence, captured atomically with this batch's accept/reject decision. Absent for audio-off, generation rejection, missing sessions and older daemons. A stale client can reserve a cursor above this value without resetting the engine or deleting audio. Clients must validate it as a nonnegative safe integer and bound recovery attempts. |
 | `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
 | `audioRequested` | bool | **New.** Whether this session asked to record (`capture/start` with `audio: true`). Only meaningful alongside `audio: "off"`, where it separates the two cases that string cannot: `false` = a subtitles-only session, working as intended; `true` = **the daemon is discarding every segment op while the client believes it is recording**. The daemon also reports that case once per session through the warning channel (`audio_requested_but_off`) — see Behaviour. Absent on daemons older than 0.51.4. |
@@ -50,7 +53,6 @@ JSON body (`PlaybackStateBody`):
 ## Behaviour
 
 Verified writes must match the live capture's account and sync server. A token refresh for the same account keeps ownership. If an offline or LAN-only write arrives without verified ownership, the capture can continue locally and becomes ineligible for automatic Drive sync.
-
 
 **When `audio` is `off`.** The ops are accepted as a no-op — deliberately, so
 the extension's send loop needs no special-casing and no phantom segments enter
@@ -75,7 +77,7 @@ the tap records at all and noise once it does. The once-per-capture lines
 outcome) are always on, so the default log still answers whether a capture
 worked.
 
-Each `segment-start` registers a segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
+Each accepted `segment-start` registers a segment in the session manifest (`CaptureManager::prepare_playback` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 
 The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
 
@@ -108,8 +110,8 @@ promising audio that did not exist. MV3 suspends the extension's service worker
 routinely and `sendMessage` rejects while it tears down — which is exactly when
 a pause op is likely to be sent.
 
-Re-applying a batch is safe: `begin_local_segment` is idempotent on
-`segmentId`, and an end with nothing open is a no-op.
+The sequence check drops re-sent batches. Segment registration is idempotent
+on `segmentId`, and an end with nothing open is a no-op.
 
 **Still true, and worth fixing separately:** the daemon cannot self-heal an
 abandoned segment. It has no liveness signal for an open one, and closing it
@@ -175,18 +177,10 @@ recording, and off what?", in the place that survives a restart.
 
 ## A closed segment is never re-opened (0.44.4)
 
-`WavWriter::create` is `File::create`, which **truncates**. When the liveness
-timeout above called a merely-slow client "gone" and its next 5 s keepalive
-re-asserted the same `segmentId`, the engine had nothing open, treated it as a
-fresh start, and wiped every sample the segment had already recorded —
-3.0 MB in the regression test. The segment kept its original `mediaTimeMs`, so
-the take lost the audio *and* mis-timed what survived, with coverage
-(`media_start + audio_ms * rate`) silently under-claiming by the destroyed span.
-
-The engine now retires a segment id on close and refuses any later `Begin` for
-it. The retired set lives on the engine's `Active` record, not in the run loop,
-so it **survives a watchdog re-arm** — a fresh thread that had forgotten which
-segments were closed would re-open (and truncate) them all over again.
+The recorder refuses starts for retired segment ids and initializes only a
+missing or empty WAV. The file also protects banked audio after a daemon
+restart or tap takeover, when the previous recorder's retired set is gone.
+To resume recording, the client starts a fresh segment at the current playhead.
 
 ## `openSegment`: the client can see what is really being recorded (0.44.4)
 
@@ -222,7 +216,7 @@ re-anchors. That bounds what any *undetected* divergence can cost, and stops
 
 The client builds a fresh segmenter on every [`capture/start`](./post-capture-start.md),
 numbering from `s0`. The captureId is deterministic, so re-entering an episode
-**resumes the same session** — and `begin_local_segment` is idempotent on
+**resumes the same session** — and segment registration is idempotent on
 `segmentId`, so the new run's `s0` used to *be* the old run's `s0`: same wav
 file (truncated away by `WavWriter::create`) and, worse, the old run's
 `mediaTimeMs`.
@@ -247,3 +241,35 @@ fragments. There is a test that fails on exactly that leak.
 
 Applies to [`capture/chunk`](./post-capture-chunk.md) too, which has the same
 collision on its append path.
+
+## Bind batches to the start that produced them
+
+Clients that opt in must attach the returned generation to every playback
+batch, including keepalives and retries. Each opted-in start issues a fresh
+value, even when the capture id stays the same. The current value persists in
+the capture manifest so a daemon restart can accept the same client's batches.
+
+On `staleGeneration`, discard the rejected boundaries. If the user explicitly
+resumes the capture, build new boundaries from the live playhead and the
+generation that start returns. Keep using `lastSeq` for sequence recovery.
+Legacy starts keep accepting untagged playback batches and cannot distinguish
+a delayed untagged batch from one produced by the current start. Older
+daemons omit the generation even when requested.
+
+## Recovering a counter from another browser profile (0.86.10)
+
+If a second capture takes the tap before a batch is admitted, the displaced
+session receives the ordinary audio-off response with `staleSeq: false` and
+no `lastSeq`. There is no cursor to recover in that case.
+
+The engine retains its accepted sequence across a same-capture start/re-arm.
+A profile-local counter alone cannot recover after reinstall, cleared storage,
+or a switch to a profile with a lower counter. `lastSeq` lets that client learn
+the floor from a stale response. It does not reset the cursor, retired segment
+ids or existing files. Gaps in sequence numbers are valid, so clients may
+reserve durable blocks and skip unused numbers after worker restarts.
+
+A stale response to a timed-out request does not prove the first request was
+unapplied. Recovery must not blindly replay historical segment boundaries;
+reconcile at the live playhead, and visibly stop/retry rather than loop forever
+if the server is too old or another client keeps winning the sequence race.

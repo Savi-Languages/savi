@@ -28,7 +28,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Filesystem-safe, **deterministic** key for an episode id. The SAME
 /// `episode_id` always maps to the SAME key (and thus the same working dir),
@@ -147,6 +147,7 @@ pub struct CaptureSession {
     /// time, so the new audio is filed under minutes that were already
     /// covered while the minutes actually watched land nowhere.
     pub segment_generation: u32,
+    pub playback_generation: Option<String>,
 }
 
 /// The manifest key for a client-supplied `segment_id` in a given generation.
@@ -189,6 +190,10 @@ pub enum CaptureError {
     UnknownSession,
     #[error("capture belongs to another sync account")]
     WriterChanged,
+    #[error("stale capture generation")]
+    StaleGeneration,
+    #[error("capture does not accept legacy audio chunks")]
+    ChunkModeRequired,
     #[error("capture has no subtitles. POST /v2/capture/subtitles first")]
     NoSubtitles,
     #[error("capture has no audio segments")]
@@ -313,6 +318,8 @@ struct Manifest {
     /// segment ids.
     #[serde(default)]
     segment_generation: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playback_generation: Option<String>,
 }
 
 impl Manifest {
@@ -331,6 +338,7 @@ impl Manifest {
             audio: session.audio,
             browser: session.browser.clone(),
             segment_generation: session.segment_generation,
+            playback_generation: session.playback_generation.clone(),
             subtitles: session.subtitles.as_ref().map(|(content, format)| {
                 ManifestSubtitles {
                     content: content.clone(),
@@ -385,6 +393,7 @@ impl Manifest {
             audio: self.audio,
             browser: self.browser,
             segment_generation: self.segment_generation,
+            playback_generation: self.playback_generation,
         }
     }
 }
@@ -427,10 +436,18 @@ fn authorize_writer(
     }
 }
 
+pub(crate) enum FinishRequest {
+    Client(Option<String>),
+    Idle(std::time::Duration),
+}
+
 /// In-memory session registry. Daemon-scale (one user, a handful of
 /// concurrent captures); sessions die with the process — the extension
 /// restarts a capture if the daemon restarted mid-episode.
 pub struct CaptureManager {
+    // Lock order: sessions before activity whenever both guards are held.
+    // Segment-close callbacks and persistence stamp activity under sessions;
+    // taking activity first would deadlock the recorder against the idle sweep.
     sessions: Mutex<HashMap<String, CaptureSession>>,
     /// Last time anything touched each session (ops, chunks, subtitles,
     /// watched lines). In-memory only — the orphan sweeper reaps sessions
@@ -440,7 +457,23 @@ pub struct CaptureManager {
     root: PathBuf,
 }
 
-static MANAGER: OnceLock<CaptureManager> = OnceLock::new();
+// Serialize client writes, recorder shutdown and directory cleanup for one
+// capture. The recorder close callback only takes the session lock, so it
+// can report the final WAV size while finish holds this lifecycle lock.
+pub(crate) fn lifecycle_lock(capture_id: &str) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> =
+        OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Mutex::default).lock().unwrap();
+    if let Some(lock) = locks.get(capture_id).and_then(Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(capture_id.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
+static MANAGER: OnceLock<Arc<CaptureManager>> = OnceLock::new();
 
 impl CaptureManager {
     /// Global accessor; `root` is only used on first call (library/.capture).
@@ -448,17 +481,25 @@ impl CaptureManager {
     /// (`.capture/*/manifest.json`) so a daemon restart/crash/sleep doesn't
     /// orphan an in-flight capture.
     pub fn global(root: &Path) -> &'static CaptureManager {
+        Self::shared(root)
+    }
+
+    pub(crate) fn shared(root: &Path) -> &'static Arc<Self> {
         MANAGER.get_or_init(|| {
-            let manager = CaptureManager {
-                sessions: Mutex::new(HashMap::new()),
-                activity: Mutex::new(HashMap::new()),
-                root: root.join(".capture"),
-            };
+            let manager = Self::new(root);
             if let Err(e) = manager.reload() {
                 eprintln!("savi: capture session reload failed: {e}");
             }
-            manager
+            Arc::new(manager)
         })
+    }
+
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.join(".capture"),
+        }
     }
 
     /// Record activity for a session (no-op for unknown ids). Routes call this
@@ -466,7 +507,8 @@ impl CaptureManager {
     /// flow steadily during real watching even for audio-less captures — so
     /// the orphan sweeper only ever reaps sessions nobody is feeding.
     pub fn touch(&self, capture_id: &str) {
-        if self.sessions.lock().unwrap().contains_key(capture_id) {
+        let sessions = self.sessions.lock().unwrap();
+        if sessions.contains_key(capture_id) {
             self.stamp(capture_id);
         }
     }
@@ -503,10 +545,11 @@ impl CaptureManager {
     /// sweep. A session with no recorded activity (shouldn't happen — start
     /// and reload both stamp) counts as idle.
     pub fn idle_ids(&self, idle_for: std::time::Duration) -> Vec<String> {
+        // Session writers stamp activity while holding sessions. Use the same
+        // order so a sweep cannot deadlock a segment close or subtitle save.
+        let sessions = self.sessions.lock().unwrap();
         let activity = self.activity.lock().unwrap();
-        self.sessions
-            .lock()
-            .unwrap()
+        sessions
             .keys()
             .filter(|id| {
                 activity
@@ -524,7 +567,7 @@ impl CaptureManager {
     /// so calling it twice just overwrites with the same data. A working dir
     /// without a readable/parseable manifest is skipped, not fatal.
     ///
-    /// A dir carrying a [`FINISH_FAILED_MARKER`] is also skipped: its session
+    /// A manifest matching a [`FINISH_FAILED_MARKER`] is skipped: its session
     /// already ran to a finish that FAILED, and reloading it would retry that
     /// same doomed finish 90 idle minutes after every daemon start, forever —
     /// one dead placeholder session produced six identical silent takes and six
@@ -543,9 +586,6 @@ impl CaptureManager {
             if !dir.is_dir() {
                 continue;
             }
-            if dir.join(FINISH_FAILED_MARKER).exists() {
-                continue; // failed terminally before — wait for a re-watch
-            }
             let manifest_path = dir.join(Manifest::FILE);
             let raw = match std::fs::read_to_string(&manifest_path) {
                 Ok(raw) => raw,
@@ -553,6 +593,10 @@ impl CaptureManager {
             };
             match serde_json::from_str::<Manifest>(&raw) {
                 Ok(manifest) => {
+                    if manifest_finish_failed(&dir, manifest.segment_generation)
+                    {
+                        continue;
+                    }
                     let session = manifest.into_session(dir);
                     // Fresh activity stamp: a recovered session gets a full
                     // idle window before the orphan sweeper may reap it.
@@ -587,10 +631,11 @@ impl CaptureManager {
         browser: Option<String>,
     ) -> Result<String, CaptureError> {
         self.start_scoped(
-            episode_id, show, show_id, title, lang, audio, browser, None,
+            episode_id, show, show_id, title, lang, audio, browser, None, None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_scoped(
         &self,
         episode_id: String,
@@ -601,6 +646,7 @@ impl CaptureManager {
         audio: Option<bool>,
         browser: Option<String>,
         sync_owner: Option<String>,
+        playback_generation: Option<String>,
     ) -> Result<String, CaptureError> {
         let capture_id = safe(&episode_id);
         self.stamp(&capture_id);
@@ -613,11 +659,6 @@ impl CaptureManager {
         // the dir is already present, so true resumes are unaffected.
         std::fs::create_dir_all(&dir)?;
 
-        // A fresh start is new data: whatever made the last finish fail no
-        // longer describes this session, so it earns finishing (and, if it
-        // comes to that, failing loudly) again.
-        let _ = std::fs::remove_file(dir.join(FINISH_FAILED_MARKER));
-
         let mut sessions = self.sessions.lock().unwrap();
 
         // Already live in memory → resume as-is (keep its segments/subtitles),
@@ -625,16 +666,30 @@ impl CaptureManager {
         // recording between the two starts, and a stale intent would either
         // strand the tap or arm it against the user's setting.
         if let Some(session) = sessions.get_mut(&capture_id) {
+            let previous_owner = session.sync_owner.clone();
             if session.sync_owner != sync_owner {
                 session.sync_owner = None;
             }
-            session.audio = audio;
-            session.browser = browser;
+            let previous_audio = std::mem::replace(&mut session.audio, audio);
+            let previous_browser =
+                std::mem::replace(&mut session.browser, browser);
+            let previous_generation = std::mem::replace(
+                &mut session.playback_generation,
+                playback_generation,
+            );
             // A new `start` means a new segmenter on the client, numbering from
             // s0 again. Bump the generation so those ids cannot land on the
             // previous run's segments.
             session.segment_generation += 1;
-            write_manifest(session)?;
+            if let Err(error) = write_manifest(session) {
+                session.sync_owner = previous_owner;
+                session.audio = previous_audio;
+                session.browser = previous_browser;
+                session.playback_generation = previous_generation;
+                session.segment_generation -= 1;
+                return Err(error);
+            }
+            let _ = std::fs::remove_file(dir.join(FINISH_FAILED_MARKER));
             return Ok(capture_id);
         }
 
@@ -649,8 +704,12 @@ impl CaptureManager {
                     }
                     session.audio = audio;
                     session.browser = browser;
+                    session.playback_generation = playback_generation;
                     session.segment_generation += 1; // see the in-memory branch
                     write_manifest(&session)?;
+                    let _ = std::fs::remove_file(
+                        session.dir.join(FINISH_FAILED_MARKER),
+                    );
                     sessions.insert(capture_id.clone(), session);
                     return Ok(capture_id);
                 }
@@ -674,8 +733,10 @@ impl CaptureManager {
             audio,
             browser,
             segment_generation: 0,
+            playback_generation,
         };
         write_manifest(&session)?;
+        let _ = std::fs::remove_file(session.dir.join(FINISH_FAILED_MARKER));
         sessions.insert(capture_id.clone(), session);
         Ok(capture_id)
     }
@@ -694,6 +755,23 @@ impl CaptureManager {
         (session.audio == Some(true)).then(|| session.browser.clone())
     }
 
+    /// Check the generation before touching the session or accessing the tap.
+    /// The caller holds the capture's lifecycle lock across this check and
+    /// playback admission so a same-ID start cannot replace the generation.
+    pub(crate) fn accepts_playback_generation(
+        &self,
+        capture_id: &str,
+        generation: Option<&str>,
+    ) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(capture_id)
+            .is_some_and(|session| {
+                session.playback_generation.as_deref() == generation
+            })
+    }
+
     /// This session's resume counter, for [`segment_key`] /
     /// [`client_segment_id`]. `0` for an unknown session, which is also the
     /// identity transform — an unknown id is about to 404 anyway.
@@ -709,6 +787,7 @@ impl CaptureManager {
     /// later chunks with the same segment_id append bytes. The manifest is
     /// rewritten after every chunk so a restart recovers the exact byte/rate
     /// state.
+    #[cfg(test)]
     pub fn append_chunk(
         &self,
         capture_id: &str,
@@ -727,6 +806,7 @@ impl CaptureManager {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_chunk_from(
         &self,
         capture_id: &str,
@@ -736,11 +816,16 @@ impl CaptureManager {
         bytes: &[u8],
         writer: CaptureWriter<'_>,
     ) -> Result<u64, CaptureError> {
+        let lifecycle = lifecycle_lock(capture_id);
+        let _guard = lifecycle.lock().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
 
+        if session.audio.is_some() || session.playback_generation.is_some() {
+            return Err(CaptureError::ChunkModeRequired);
+        }
         authorize_writer(session, writer)?;
 
         // Namespaced like `begin_local_segment`: a resumed session's `s0` must
@@ -750,6 +835,11 @@ impl CaptureManager {
             session.segments.iter_mut().find(|s| s.segment_id == key);
         let path = match existing {
             Some(meta) => {
+                if meta.path.extension().and_then(|ext| ext.to_str())
+                    != Some("webm")
+                {
+                    return Err(CaptureError::ChunkModeRequired);
+                }
                 meta.bytes += bytes.len() as u64;
                 meta.path.clone()
             }
@@ -775,6 +865,85 @@ impl CaptureManager {
         Ok(bytes.len() as u64)
     }
 
+    /// The engine admits the sequence before calling this. Stage every
+    /// new entry under one session lock, then publish a single manifest.
+    /// On failure discard the staged suffix. Empty placeholders are safe
+    /// to reuse; never unlink a file that might contain banked audio.
+    pub fn prepare_playback(
+        &self,
+        capture_id: &str,
+        ops: &[crate::capture_audio::WireSegmentOp],
+    ) -> Result<Vec<crate::capture_audio::EngineOp>, CaptureError> {
+        use crate::capture_audio::{EngineOp, WireSegmentOp};
+
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .get_mut(capture_id)
+            .ok_or(CaptureError::UnknownSession)?;
+        let original = session.segments.len();
+        let result = (|| {
+            let mut commands = Vec::with_capacity(ops.len());
+            for op in ops {
+                match op {
+                    WireSegmentOp::Start { segment } => {
+                        let (key, path) = Self::register_segment(
+                            session,
+                            &segment.segment_id,
+                            segment.media_time_ms,
+                            segment.rate,
+                        )?;
+                        if crate::verbose_logging() {
+                            eprintln!(
+                                "savi: capture {capture_id} opening segment \
+                                 {key} at {}ms",
+                                segment.media_time_ms
+                            );
+                        }
+                        commands.push(EngineOp::Begin {
+                            segment_id: key,
+                            path,
+                        });
+                    }
+                    WireSegmentOp::End => commands.push(EngineOp::End),
+                }
+            }
+            if session.segments.len() != original {
+                write_manifest(session)?;
+            }
+            Ok(commands)
+        })();
+        if result.is_err() {
+            session.segments.truncate(original);
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn begin_local_segment(
+        &self,
+        capture_id: &str,
+        segment_id: &str,
+        media_time_ms: i64,
+        rate: f32,
+    ) -> Result<(String, PathBuf), CaptureError> {
+        use crate::capture_audio::{EngineOp, WireSegmentMeta, WireSegmentOp};
+        let segment = WireSegmentMeta {
+            segment_id: segment_id.into(),
+            media_time_ms,
+            rate,
+        };
+        let mut ops = self.prepare_playback(
+            capture_id,
+            &[WireSegmentOp::Start { segment }],
+        )?;
+        match ops.pop() {
+            Some(EngineOp::Begin { segment_id, path }) => {
+                Ok((segment_id, path))
+            }
+            _ => unreachable!("one start yields one begin"),
+        }
+    }
+
     /// Register a daemon-recorded segment (SV-18): the counterpart of
     /// `append_chunk`'s first-chunk branch for segments whose audio the
     /// daemon's own tap writes (wav, via the capture-audio engine) instead of
@@ -786,18 +955,12 @@ impl CaptureManager {
     /// and the engine use. Namespacing happens HERE rather than at the call
     /// site, so a caller cannot forget it and silently reopen the previous
     /// run's segment.
-    pub fn begin_local_segment(
-        &self,
-        capture_id: &str,
+    fn register_segment(
+        session: &mut CaptureSession,
         segment_id: &str,
         media_time_ms: i64,
         rate: f32,
     ) -> Result<(String, PathBuf), CaptureError> {
-        let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions
-            .get_mut(capture_id)
-            .ok_or(CaptureError::UnknownSession)?;
-        self.stamp(capture_id);
         let key = segment_key(session.segment_generation, segment_id);
         if let Some(meta) =
             session.segments.iter().find(|s| s.segment_id == key)
@@ -805,27 +968,18 @@ impl CaptureManager {
             return Ok((key, meta.path.clone()));
         }
         let path = session.dir.join(format!("{key}.wav"));
-        // Create the file NOW, in the same step that records it in the
-        // manifest, so manifest and disk can never disagree about whether this
-        // segment exists. Before this, the entry landed in the manifest here
-        // but the file only appeared when the engine's first audio chunk
-        // arrived (`WavWriter::create`) — a window of seconds during tap
-        // warm-up, or forever if the daemon died first. A restart then resumed
-        // the session from a manifest listing files that were never written,
-        // and `finish_session` tripped over every one (ffmpeg exit 254 = ENOENT
-        // — 419 times in one dogfood log; captures lost ALL their audio and
-        // finished `transcriptOnly` with nothing said). Empty is right: the
-        // engine's `WavWriter::create` truncates and writes the real header on
-        // the first chunk, and an empty file that never got one measures as
-        // nothing — which is what it is. `create_new` so a resumed session
-        // re-announcing a segment that already has audio can't wipe it.
+        // Publish a real path even if the tap has not delivered samples yet.
+        // The recorder initializes this empty file on its first audio chunk.
+        // Both registration and the recorder preserve any audio already there.
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
         {
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && path.is_file() => {}
             Err(e) => return Err(CaptureError::Io(e)),
         }
         session.segments.push(SegmentMeta {
@@ -835,7 +989,6 @@ impl CaptureManager {
             path: path.clone(),
             bytes: 0,
         });
-        write_manifest(session)?;
         Ok((key, path))
     }
 
@@ -878,6 +1031,7 @@ impl CaptureManager {
     ) -> Result<(), CaptureError> {
         self.set_subtitles_from(
             capture_id,
+            None,
             content,
             format,
             CaptureWriter::Offline,
@@ -887,14 +1041,20 @@ impl CaptureManager {
     pub(crate) fn set_subtitles_from(
         &self,
         capture_id: &str,
+        generation: Option<&str>,
         content: String,
         format: String,
         writer: CaptureWriter<'_>,
     ) -> Result<(), CaptureError> {
+        let lifecycle = lifecycle_lock(capture_id);
+        let _guard = lifecycle.lock().unwrap();
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get_mut(capture_id)
             .ok_or(CaptureError::UnknownSession)?;
+        if session.playback_generation.as_deref() != generation {
+            return Err(CaptureError::StaleGeneration);
+        }
         authorize_writer(session, writer)?;
         session.subtitles = Some((content, format));
         write_manifest(session)?;
@@ -937,22 +1097,52 @@ impl CaptureManager {
     /// Atomically remove a session for finishing and register that its working
     /// directory is still in use. The permit must live through audio fallback
     /// and cleanup; its drop makes every exit path release the count.
-    pub fn take_for_finish(
+    pub(crate) fn take_for_finish(
         &self,
         capture_id: &str,
+        request: FinishRequest,
+        stop: impl FnOnce(),
     ) -> Result<
-        (CaptureSession, crate::episode_store::PendingFinish),
+        Option<(CaptureSession, crate::episode_store::PendingFinish)>,
         CaptureError,
     > {
-        self.activity.lock().unwrap().remove(capture_id);
+        let lifecycle = lifecycle_lock(capture_id);
+        let _guard = lifecycle.lock().unwrap();
+        {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(session) = sessions.get(capture_id) else {
+                return Ok(None);
+            };
+            match request {
+                FinishRequest::Client(generation) => {
+                    if session.playback_generation != generation {
+                        return Err(CaptureError::StaleGeneration);
+                    }
+                }
+                FinishRequest::Idle(limit) => {
+                    let activity = self.activity.lock().unwrap();
+                    if activity
+                        .get(capture_id)
+                        .is_some_and(|at| at.elapsed() < limit)
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        // Release both inner locks before the segment-close callback.
+        stop();
+        // Transfer the active session to its finish permit under the same
+        // store lock that guards sync validation and recording deletion.
+        let lock = crate::episode_store::store_lock(capture_id);
+        let _serialized = lock.lock();
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions
-            .remove(capture_id)
-            .ok_or(CaptureError::UnknownSession)?;
-        let permit =
-            crate::episode_store::store_lock(capture_id).register_finish();
-        drop(sessions);
-        Ok((session, permit))
+        let Some(session) = sessions.remove(capture_id) else {
+            return Ok(None);
+        };
+        self.activity.lock().unwrap().remove(capture_id);
+        let permit = lock.register_finish();
+        Ok(Some((session, permit)))
     }
 
     /// Whether a capture session is currently open for `capture_id`. Guards
@@ -983,63 +1173,93 @@ impl CaptureManager {
     }
 }
 
-/// Marker file dropped into a working dir whose finish failed. Its presence
-/// keeps [`CaptureManager::reload`] from resurrecting the session on every
-/// daemon start (each resurrection re-runs the same failing finish and re-shows
-/// the fault dialog); [`CaptureManager::start_scoped`] deletes it, so
-/// re-watching the episode — the recovery the fault dialog promises — re-arms
-/// finishing. Human-readable: it holds the failure text, for anyone inspecting
-/// the dir.
+/// A terminal failure leaves a diagnostic and suppresses automatic retries
+/// for that manifest generation. A successful start rearms recovery.
 pub const FINISH_FAILED_MARKER: &str = "finish-failed.txt";
+const FAILED_GENERATION_PREFIX: &str = "Capture manifest generation: ";
 
-/// Record a failed finish in the session's working dir (see
-/// [`FINISH_FAILED_MARKER`]). Best-effort — a dir that can't take the marker
-/// (already deleted, disk full) just stays on the old retry-forever behaviour.
-pub fn record_finish_failure(dir: &Path, why: &str) {
+fn manifest_finish_failed(dir: &Path, generation: u32) -> bool {
+    let path = dir.join(FINISH_FAILED_MARKER);
+    let Ok(note) = std::fs::read_to_string(&path) else {
+        return path.exists();
+    };
+    match note
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix(FAILED_GENERATION_PREFIX))
+    {
+        Some(saved) => saved.parse::<u32>() == Ok(generation),
+        None => true, // Older daemons wrote an unversioned marker.
+    }
+}
+
+pub(crate) fn record_finish_failure(
+    manager: &CaptureManager,
+    capture_id: &str,
+    generation: u32,
+    why: &str,
+) {
+    let lifecycle = lifecycle_lock(capture_id);
+    let _guard = lifecycle.lock().unwrap();
+    if manager.is_active(capture_id) {
+        return;
+    }
+    let dir = manager.root().join(capture_id);
+    let Ok(raw) = std::fs::read_to_string(dir.join(Manifest::FILE)) else {
+        return;
+    };
+    let Ok(manifest) = serde_json::from_str::<Manifest>(&raw) else {
+        return;
+    };
+    // The replacement may have started and been claimed for finish already.
+    // Check the durable generation even when there is no in-memory session.
+    if manifest.segment_generation != generation {
+        return;
+    }
+    write_finish_failure(&dir, generation, why);
+}
+
+fn write_finish_failure(dir: &Path, generation: u32, why: &str) {
     let note = format!(
-        "This capture could not be written to the library:\n\n{why}\n\n\
-         Savi will not retry on its own — watching the episode again resumes \
+        "{FAILED_GENERATION_PREFIX}{generation}\n\n\
+         This capture could not be written to the library:\n\n{why}\n\n\
+         Savi will not retry on its own. Watching the episode again resumes \
          this folder and tries once more. Deleting the folder is safe if the \
          recording is not worth keeping.\n",
     );
     let _ = std::fs::write(dir.join(FINISH_FAILED_MARKER), note);
 }
 
-/// Delete a finished session's working directory — but ONLY if no live
-/// session has reclaimed that capture id in the meantime.
-///
-/// Finishing runs on a blocking task and spends seconds inside ffmpeg. An
-/// episode that is still playing gets restarted by the extension inside that
-/// window: `start` recreates `.capture/<id>` and hands it to a fresh session
-/// with a live recorder attached. Deleting unconditionally at the end of the
-/// finish then pulls the directory out from under that recorder — and nothing
-/// recreates it, because the extension believes capture is running. Every
-/// later segment fails with ENOENT ("wav create failed … No such file or
-/// directory"), once per audio chunk, until the tab closes.
-///
-/// That failure is quiet in the worst way: the finished episode still lands in
-/// the library, so it reads as log noise rather than what it is — the restart
-/// recording nothing at all.
-pub fn reclaim_working_dir(
+/// The last finish releases its permit under the capture lifecycle lock.
+/// Only a successful finish for the manifest still on disk may delete it.
+pub(crate) fn complete_finish(
     manager: &CaptureManager,
     capture_id: &str,
-    dir: &Path,
+    permit: crate::episode_store::PendingFinish,
+    success: Option<u32>,
 ) {
-    let lock = crate::episode_store::store_lock(capture_id);
-    // `pending_finishes` includes the caller's permit. More than one means a
-    // queued finish still needs these source files. Ordinary edit/delete/import
-    // waiters do not count and therefore cannot create a future zombie finish.
-    if manager.is_active(capture_id) || lock.pending_finishes() > 1 {
+    let lifecycle = lifecycle_lock(capture_id);
+    let _guard = lifecycle.lock().unwrap();
+    let Some(generation) = permit.complete(success) else {
+        return;
+    };
+    if manager.is_active(capture_id) {
         return;
     }
-    if let Err(e) = std::fs::remove_dir_all(dir) {
+    let dir = manager.root().join(capture_id);
+    let Ok(raw) = std::fs::read_to_string(dir.join(Manifest::FILE)) else {
+        return;
+    };
+    let Ok(manifest) = serde_json::from_str::<Manifest>(&raw) else {
+        return;
+    };
+    if manifest.segment_generation != generation
+        || manifest_finish_failed(&dir, generation)
+    {
+        return;
+    }
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            // A survivor here is a future zombie: reload() resurrects it on
-            // the next daemon start and the sweeper re-finishes it 90 idle
-            // minutes later. For a SUCCEEDED finish that only rebuilds the
-            // same episode — recoverable, but it must not be invisible (a
-            // fully-finished dir survived exactly this way and nothing said
-            // so).
             eprintln!(
                 "savi: could not remove finished capture dir {}: {e}",
                 dir.display()
@@ -1048,28 +1268,14 @@ pub fn reclaim_working_dir(
     }
 }
 
-/// Finish and reclaim as one serialized operation.
-///
-/// Taking the episode lock before segment measurement closes the old gap where
-/// one finish released the store lock, a second finish queued against the same
-/// working directory, and the first finish deleted that directory before the
-/// second could stitch it. `reclaim_working_dir` observes queued owners and
-/// leaves cleanup to the last one.
-pub fn finish_session_and_reclaim(
+pub(crate) fn finish_session_serialized(
     session: CaptureSession,
     library_dir: &Path,
-    manager: &CaptureManager,
 ) -> Result<FinishOutput, CaptureError> {
-    let capture_id = session.capture_id.clone();
-    let dir = session.dir.clone();
-    let lock = crate::episode_store::store_lock(&capture_id);
+    let lock = crate::episode_store::store_lock(&session.capture_id);
     let result = {
         let _serialized = lock.lock();
-        let result = finish_session(session, library_dir);
-        if result.is_ok() {
-            reclaim_working_dir(manager, &capture_id, &dir);
-        }
-        result
+        finish_session(session, library_dir)
     };
     // Never acquire a sibling episode's lock while this episode is held. Two
     // same-show finishes otherwise take A->B and B->A while propagating their
@@ -1514,9 +1720,8 @@ pub fn suspicious_condense(
 /// new take (this watch session's audio + the media ranges it covers) to
 /// `<library>/.episodes/<captureId>/`, then [`rebuild_deliverable`] re-cuts
 /// `<library>/<safeShow>/<safeEpisode>.m4a` + `.sidecar.json` from the current
-/// selection (first take wins overlaps by default). The `.capture/<id>`
-/// working dir is removed at the end — its raw segments are temporaries; the
-/// take audio now lives in the store.
+/// selection (first take wins overlaps by default). The caller manages the
+/// capture working directory and any other finishes still using it.
 pub fn finish_session(
     session: CaptureSession,
     library_dir: &Path,
@@ -1646,6 +1851,9 @@ pub fn finish_session(
         );
         let covered_ms: i64 =
             covered.iter().map(|(start, end)| end - start).sum();
+        let newer_format =
+            lock.newer_capture_subtitle_format(session.segment_generation);
+        let subtitle_format = newer_format.as_deref().unwrap_or(&format);
         let mut store = EpisodeStore::open_or_create(
             library_dir,
             &session.episode_id,
@@ -1654,7 +1862,7 @@ pub fn finish_session(
             session.show_id.clone(),
             session.title.clone(),
             session.lang.clone(),
-            &format,
+            subtitle_format,
         )?;
         store.add_captured_take(
             &take_audio,
@@ -1662,7 +1870,10 @@ pub fn finish_session(
             now_ms(),
             session.sync_owner.as_deref(),
         )?;
-        store.write_subtitles(&content, &format)?;
+        if newer_format.is_none() {
+            store.publish_subtitles(&content, &format)?;
+            lock.note_capture_subtitles(session.segment_generation, &format);
+        }
         let output = rebuild_deliverable(&store, library_dir)?;
         (output, store.library_id().to_string(), steps, covered_ms)
     };
@@ -1673,9 +1884,6 @@ pub fn finish_session(
         .map(|s| &s.input)
         .collect::<std::collections::HashSet<_>>()
         .len();
-    // NOTE: the working directory is deliberately NOT deleted here. Only the
-    // caller knows whether a restarted capture has since reclaimed it — see
-    // `reclaim_working_dir`.
     Ok(FinishOutput {
         condense: output,
         segments_stitched,
@@ -1689,6 +1897,47 @@ pub fn finish_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_sweep_does_not_block_activity_while_a_segment_is_closing() {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: dir.path().join(".capture"),
+        });
+        // Hold the SECOND lock. A correctly ordered sweep must visibly own
+        // sessions while waiting here. We require that positive observation,
+        // rather than passing because a starved worker did nothing for 200 ms.
+        let activity = manager.activity.lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let sweep_manager = Arc::clone(&manager);
+        let sweep = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            sweep_manager.idle_ids(Duration::from_secs(90 * 60))
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut sessions_owned = false;
+        while Instant::now() < until {
+            if manager.sessions.try_lock().is_err() {
+                sessions_owned = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+        // Clean up even on a regression, so a reversed order fails instead
+        // of hanging the suite. Scheduler starvation can fail, never pass.
+        drop(activity);
+        assert!(sweep.join().unwrap().is_empty());
+        assert!(
+            sessions_owned,
+            "idle sweep must acquire sessions before waiting for activity"
+        );
+    }
 
     fn meta(id: &str, at_ms: i64, rate: f32) -> SegmentMeta {
         SegmentMeta {
@@ -1995,6 +2244,7 @@ mod tests {
             segments: vec![],
             subtitles: subs.clone(),
             segment_generation: 0,
+            playback_generation: None,
             audio: None,
             browser: None,
         };
@@ -2048,6 +2298,7 @@ mod tests {
             ],
             subtitles: subs,
             segment_generation: 0,
+            playback_generation: None,
             audio: None,
             browser: None,
         };
@@ -2185,8 +2436,11 @@ mod tests {
         let healthy = mgr
             .start("live-ep".into(), None, None, None, None, None, None)
             .unwrap();
+        let claimed = mgr.take(&failed).unwrap();
         record_finish_failure(
-            &root.join(&failed),
+            &mgr,
+            &failed,
+            claimed.segment_generation,
             "condense: nothing audible was captured",
         );
 
@@ -2207,6 +2461,120 @@ mod tests {
     }
 
     #[test]
+    fn capture_legacy_chunk_cannot_append_to_a_restarted_wav() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = CaptureManager::new(tmp.path());
+        let id = manager
+            .start("chunk-and-tap".into(), None, None, None, None, None, None)
+            .unwrap();
+        manager
+            .append_chunk(&id, "s0", 0, 1.0, b"old-webm")
+            .unwrap();
+        let dir = manager.root().join(&id);
+        assert_eq!(std::fs::read(dir.join("s0.webm")).unwrap(), b"old-webm");
+
+        manager
+            .start_scoped(
+                "chunk-and-tap".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+                None,
+                Some("new-generation".into()),
+            )
+            .unwrap();
+        let (key, wav) =
+            manager.begin_local_segment(&id, "s0", 12000, 1.0).unwrap();
+        let mut writer =
+            crate::capture_audio::WavWriter::create(&wav, 16000).unwrap();
+        writer.append(&[0.25; 400]).unwrap();
+        manager
+            .finish_local_segment(&id, &key, writer.finalize().unwrap())
+            .unwrap();
+        let manifest = dir.join(Manifest::FILE);
+        let banked = std::fs::read(&wav).unwrap();
+        let metadata = std::fs::read(&manifest).unwrap();
+
+        assert!(matches!(
+            manager.append_chunk(&id, "s0", 0, 1.0, b"delayed-webm"),
+            Err(CaptureError::ChunkModeRequired)
+        ));
+        assert_eq!(std::fs::read(&wav).unwrap(), banked);
+        assert_eq!(std::fs::read(&manifest).unwrap(), metadata);
+    }
+
+    #[test]
+    fn capture_reload_ignores_a_superseded_finish_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = manager_at(tmp.path());
+        let start = || {
+            manager
+                .start(
+                    "same-episode".into(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+        };
+        let id = start();
+        let (old, _old_permit) = manager
+            .take_for_finish(&id, FinishRequest::Client(None), || {})
+            .unwrap()
+            .unwrap();
+        start();
+
+        let (key, wav) =
+            manager.begin_local_segment(&id, "s0", 24000, 1.25).unwrap();
+        let mut writer =
+            crate::capture_audio::WavWriter::create(&wav, 16000).unwrap();
+        writer.append(&[0.25; 400]).unwrap();
+        let bytes = writer.finalize().unwrap();
+        manager.finish_local_segment(&id, &key, bytes).unwrap();
+
+        record_finish_failure(
+            &manager,
+            &id,
+            old.segment_generation,
+            "old error",
+        );
+        let marker = wav.parent().unwrap().join(FINISH_FAILED_MARKER);
+        assert!(!marker.exists());
+        let (_new, _new_permit) = manager
+            .take_for_finish(&id, FinishRequest::Client(None), || {})
+            .unwrap()
+            .unwrap();
+        record_finish_failure(
+            &manager,
+            &id,
+            old.segment_generation,
+            "late error",
+        );
+        assert!(!marker.exists());
+
+        // Even if an old generation marker is left on disk, reload keys it
+        // to the manifest it describes.
+        write_finish_failure(
+            wav.parent().unwrap(),
+            old.segment_generation,
+            "stale",
+        );
+        let reloaded = manager_at(tmp.path());
+        reloaded.reload().unwrap();
+        let recovered = reloaded.take(&id).unwrap();
+        assert_ne!(recovered.segment_generation, old.segment_generation);
+        assert_eq!(recovered.segments[0].path, wav);
+        assert_eq!(recovered.segments[0].media_time_ms, 24000);
+        assert_eq!(std::fs::metadata(wav).unwrap().len(), bytes);
+    }
+
+    #[test]
     fn re_watching_clears_the_finish_failure_and_rearms_recovery() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join(".capture");
@@ -2219,8 +2587,13 @@ mod tests {
             .start("ep1".into(), None, None, None, None, None, None)
             .unwrap();
         let dir = root.join(&id);
-        mgr.take(&id).unwrap(); // a finish consumes the session…
-        record_finish_failure(&dir, "disk full");
+        let claimed = mgr.take(&id).unwrap();
+        record_finish_failure(
+            &mgr,
+            &id,
+            claimed.segment_generation,
+            "disk full",
+        );
         let marker = dir.join(FINISH_FAILED_MARKER);
         assert!(marker.exists());
         assert!(
@@ -2276,12 +2649,11 @@ mod tests {
             .unwrap();
         let dir = mgr.root().join(&id);
 
-        // Finish takes the session; the directory is now unowned.
-        let session = mgr.take(&id).unwrap();
-        assert!(dir.exists());
+        let (old, permit) = mgr
+            .take_for_finish(&id, FinishRequest::Client(None), || {})
+            .unwrap()
+            .unwrap();
 
-        // Playback continued, so the extension restarted the capture — same
-        // deterministic capture id, freshly recreated directory.
         mgr.start(
             "netflix:80220493".into(),
             None,
@@ -2292,48 +2664,74 @@ mod tests {
             None,
         )
         .unwrap();
+        complete_finish(&mgr, &id, permit, Some(old.segment_generation));
+        assert!(dir.join(Manifest::FILE).exists());
+        let (_, path) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        assert!(path.exists(), "the restart can open its first WAV");
 
-        // The slow finish finally completes and tries to clean up.
-        reclaim_working_dir(&mgr, &id, &session.dir);
-        assert!(
-            dir.exists(),
-            "a reclaimed working dir must survive the older finish"
-        );
-
-        // Once the restarted session is itself finished, cleanup proceeds.
-        let session = mgr.take(&id).unwrap();
-        reclaim_working_dir(&mgr, &id, &session.dir);
-        assert!(
-            !dir.exists(),
-            "an unowned working dir must still be reclaimed"
-        );
+        let (new, permit) = mgr
+            .take_for_finish(&id, FinishRequest::Client(None), || {})
+            .unwrap()
+            .unwrap();
+        complete_finish(&mgr, &id, permit, Some(new.segment_generation));
+        assert!(!dir.exists(), "the completed restart can be reclaimed");
     }
 
     #[test]
-    fn finishing_leaves_working_files_for_an_already_queued_finish() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mgr = CaptureManager {
-            sessions: Mutex::new(HashMap::new()),
-            activity: Mutex::new(HashMap::new()),
-            root: tmp.path().join(".capture"),
-        };
-        let capture_id = "queued-finish";
-        let dir = mgr.root().join(capture_id);
-        std::fs::create_dir_all(&dir).unwrap();
-        let lock = crate::episode_store::store_lock(capture_id);
-        let first = lock.register_finish();
-        let final_finish = lock.register_finish();
-
-        reclaim_working_dir(&mgr, capture_id, &dir);
-        assert!(
-            dir.exists(),
-            "the queued finish still needs its source files"
-        );
-
-        drop(first);
-        reclaim_working_dir(&mgr, capture_id, &dir);
-        assert!(!dir.exists(), "the final finish owns cleanup");
-        drop(final_finish);
+    fn capture_overlapping_finish_releases_reclaim_only_a_successful_manifest()
+    {
+        for (id, newer_first, newer_succeeded) in [
+            ("queued-older-first", false, true),
+            ("queued-newer-first", true, true),
+            ("queued-newer-failed", false, false),
+            ("queued-failure-released-first", true, false),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let manager = CaptureManager::new(tmp.path());
+            let start = || {
+                manager
+                    .start(id.into(), None, None, None, None, None, None)
+                    .unwrap()
+            };
+            start();
+            let take = || {
+                manager
+                    .take_for_finish(id, FinishRequest::Client(None), || {})
+                    .unwrap()
+                    .unwrap()
+            };
+            let (old, old_permit) = take();
+            start();
+            let (new, new_permit) = take();
+            let dir = new.dir.clone();
+            let old = (old_permit, Some(old.segment_generation));
+            let generation = new.segment_generation;
+            let new = (new_permit, newer_succeeded.then_some(generation));
+            let terminal_failure = !newer_succeeded && newer_first;
+            if terminal_failure {
+                record_finish_failure(
+                    &manager,
+                    id,
+                    generation,
+                    "new finish failed",
+                );
+            }
+            let (first, last) =
+                if newer_first { (new, old) } else { (old, new) };
+            complete_finish(&manager, id, first.0, first.1);
+            assert!(
+                dir.exists(),
+                "the overlapping finish still needs its files"
+            );
+            complete_finish(&manager, id, last.0, last.1);
+            assert_eq!(dir.exists(), !newer_succeeded, "{id}");
+            if !newer_succeeded {
+                assert!(dir.join(Manifest::FILE).exists());
+                let reloaded = CaptureManager::new(tmp.path());
+                reloaded.reload().unwrap();
+                assert_eq!(reloaded.is_active(id), !terminal_failure);
+            }
+        }
     }
 
     fn ffmpeg_available() -> bool {
@@ -2428,18 +2826,15 @@ mod tests {
                 audio: None,
                 browser: None,
                 segment_generation: 0,
+                playback_generation: None,
             };
-            let manager = Arc::clone(&manager);
             let library = library.clone();
             let barrier = Arc::clone(&barrier);
             let done_tx = done_tx.clone();
             std::thread::spawn(move || {
                 barrier.wait();
                 done_tx
-                    .send(
-                        finish_session_and_reclaim(session, &library, &manager)
-                            .is_ok(),
-                    )
+                    .send(finish_session_serialized(session, &library).is_ok())
                     .unwrap();
             });
         }
@@ -2468,7 +2863,7 @@ mod tests {
         assert!(!message.contains("234"));
         assert!(message.contains("finish-failed.txt"));
         let tmp = tempfile::tempdir().unwrap();
-        record_finish_failure(tmp.path(), &error.to_string());
+        write_finish_failure(tmp.path(), 0, &error.to_string());
         let log =
             std::fs::read_to_string(tmp.path().join(FINISH_FAILED_MARKER))
                 .unwrap();
@@ -2960,10 +3355,67 @@ mod tests {
     // ── Manifest persistence + reload + resume ──────────────────────────────
 
     fn manager_at(root: &Path) -> CaptureManager {
-        CaptureManager {
-            sessions: Mutex::new(HashMap::new()),
-            activity: Mutex::new(HashMap::new()),
-            root: root.join(".capture"),
+        CaptureManager::new(root)
+    }
+
+    #[test]
+    fn failed_playback_registration_retries_cleanly_after_reload() {
+        use crate::capture_audio::{
+            AudioEngine, WireSegmentMeta, WireSegmentOp,
+        };
+
+        let start = |id: &str, media_time_ms, rate| WireSegmentOp::Start {
+            segment: WireSegmentMeta {
+                segment_id: id.into(),
+                media_time_ms,
+                rate,
+            },
+        };
+        for fail_manifest in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let manager = manager_at(tmp.path());
+            let id = manager
+                .start("batch".into(), None, None, None, None, None, None)
+                .unwrap();
+            let dir = manager.root.join(&id);
+            let engine = AudioEngine::new();
+            engine
+                .start(
+                    &id,
+                    Box::new(crate::tap::FakeCaptureSource::new(3)),
+                    std::sync::Arc::new(|_, _| {}),
+                )
+                .unwrap();
+            let submit = |ops: &[WireSegmentOp]| {
+                engine.try_apply_ops(&id, 51, || {
+                    manager.prepare_playback(&id, ops)
+                })
+            };
+            let mut batch = vec![start("s0", 10_000, 1.0)];
+            let blocker = if fail_manifest {
+                dir.join("manifest.json.tmp")
+            } else {
+                batch.push(start("s1", 20_000, 1.0));
+                dir.join("s1.wav")
+            };
+            let path = dir.join(Manifest::FILE);
+            let before = std::fs::read(&path).unwrap();
+            std::fs::create_dir(&blocker).unwrap();
+            assert!(submit(&batch).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(manager.sessions.lock().unwrap()[&id].segments.is_empty());
+            std::fs::remove_dir(blocker).unwrap();
+
+            let retry = submit(&[start("s0", 60_000, 1.5)]).unwrap();
+            assert!(retry.applied);
+            assert_eq!(retry.last_seq, Some(51));
+            engine.stop(&id);
+            let restarted = manager_at(tmp.path());
+            restarted.reload().unwrap();
+            let saved = restarted.take(&id).unwrap();
+            assert_eq!(saved.segments.len(), 1);
+            let seg = &saved.segments[0];
+            assert_eq!((seg.media_time_ms, seg.rate), (60_000, 1.5));
         }
     }
 
@@ -3006,7 +3458,7 @@ mod tests {
         );
         // It finishes when the user backs out. The working dir survives,
         // because the extension restarted the capture while the (slow) finish
-        // was still running — see `reclaim_working_dir`.
+        // was still running — see `complete_finish`.
         let _ = mgr.take(&id).unwrap();
 
         // Session 2: re-entering resumes the SAME capture, and the extension's

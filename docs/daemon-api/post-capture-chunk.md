@@ -35,6 +35,7 @@ Query params (`CaptureChunkQuery`):
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
 | `409 Conflict` | The request identifies a different account from the live capture owner. |
+| `409 Conflict` | This capture does not accept legacy audio chunks. Start in legacy chunk mode by omitting both `audio` and `requirePlaybackGeneration`. |
 | `500 Internal Server Error` | Disk write / manifest write failure. |
 
 ```json
