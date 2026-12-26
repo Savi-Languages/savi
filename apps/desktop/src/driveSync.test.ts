@@ -36,6 +36,7 @@ function manifest(over: Partial<SyncManifest> = {}): SyncManifest {
   return {
     episodeId: "Show/Ep1",
     captureId: "netflix_81",
+    driveSyncEligible: true,
     lang: "ja",
     title: "Ep 1",
     capturing: false,
@@ -261,6 +262,38 @@ it(
       }
   },
 );
+
+it("keeps a previous account's recording and legacy recordings out of a fresh cycle", async () => {
+  const alice = new FakeDrive();
+  const bob = new FakeDrive();
+  const { fetchFn, calls } = daemonFetch({});
+  let owner: string | null = "alice";
+  const readManifest: typeof fetch = async (input, init) => {
+    if (!String(input).endsWith("/sync-manifest")) return fetchFn(input, init);
+    const account = new Headers(init?.headers).get("x-savi-account");
+    return res({
+      ...manifest(),
+      driveSyncEligible: !!owner && account === owner,
+    });
+  };
+  await driveSyncCycle(
+    deps({ drive: bob, fetchFn: readManifest, cloudToken: () => "bob" }),
+  );
+  expect(bob.created).toEqual([]);
+  expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
+  owner = null;
+  await driveSyncCycle(
+    deps({ drive: bob, fetchFn: readManifest, cloudToken: () => "bob" }),
+  );
+  expect(bob.created).toEqual([]);
+  expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
+  owner = "alice";
+  const result = await driveSyncCycle(
+    deps({ drive: alice, fetchFn: readManifest, cloudToken: () => "alice" }),
+  );
+  expect(result.deleted).toBe(1);
+  expect(alice.created).toHaveLength(4);
+});
 
 it.each(["permissions", "verification"])(
   "keeps failed recordings but continues after %s errors",

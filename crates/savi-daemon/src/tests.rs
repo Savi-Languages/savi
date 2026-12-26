@@ -2390,6 +2390,37 @@ async fn outbox_keeps_verified_events_with_their_original_account() {
 }
 
 #[tokio::test]
+async fn outbox_queues_verified_extension_events_during_startup_recovery() {
+    let env = test_env();
+    provision_owner(&env, "alice").await;
+    env.state.outbox.clear();
+    let jwt = auth_jwt::test_keys::token("alice");
+    let session = "/v2/events/session";
+    for req in [
+        post_json_split(session, &jwt, session_body("verified", 90_000)),
+        post_json(session, session_body("unverified", 90_000)),
+        post_json_split(
+            "/v2/events/watched",
+            &jwt,
+            serde_json::json!({
+                "lang": "xx", "text": "mokuhi", "source": "watch:fixture:1",
+            }),
+        ),
+    ] {
+        assert_eq!(send(&env, req).await.0, StatusCode::OK);
+    }
+    assert_eq!(send(&env, get("/v2/outbox")).await.0, StatusCode::FORBIDDEN);
+    let other = env.state.outbox.bind("https://other.invalid", "alice");
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &other)).await;
+    assert_eq!(batch["sessions"], serde_json::json!([]));
+    let alice = env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &alice)).await;
+    assert_eq!(batch["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["sessions"][0]["id"], "verified");
+    assert_eq!(batch["encounters"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn outbox_delayed_trust_cannot_replace_the_current_account() {
     let env = test_env();
     env.state.outbox.provisioning("bob".into());
@@ -4702,6 +4733,71 @@ fn seed_synced_episode(
     std::fs::write(env.state.audio_path(&id), b"hello world").unwrap();
     std::fs::write(env.state.recap_audio_path(&id), b"recap-bytes").unwrap();
     id
+}
+
+#[tokio::test]
+async fn sync_manifest_allows_only_the_verified_capture_owner() {
+    let env = test_env();
+    let lib = &env.state.config.library_dir;
+    let audio = lib.join("test-take.m4a");
+    std::fs::write(&audio, b"synthetic audio").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "capture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        Some("xx".into()),
+        "srt",
+    )
+    .unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    let uri = format!("/v2/episodes/{}/sync-manifest", id.replace('/', "%2F"));
+    let base = &env.state.config.cloud_url;
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let owner = env.state.outbox.producer("alice");
+    let alice_manifest = || get_split(&uri, &alice);
+
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+    store
+        .add_captured_take(&audio, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        true
+    );
+    assert_eq!(send(&env, get(&uri)).await.1["driveSyncEligible"], false);
+
+    env.state.outbox.bind(base, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    let bob_manifest = || get_split(&uri, &bob);
+    assert_eq!(
+        send(&env, bob_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+    let owner = env.state.outbox.producer("bob");
+    store
+        .add_captured_take(&audio, vec![(1000, 2000)], 2000, owner.0.as_deref())
+        .unwrap();
+    assert_eq!(
+        send(&env, bob_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        false
+    );
 }
 
 #[tokio::test]

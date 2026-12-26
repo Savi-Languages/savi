@@ -329,6 +329,8 @@ struct EpisodeRecord {
     /// drifts, so the episode file never moves out from under the user.
     library_id: String,
     take_order: Vec<String>,
+    #[serde(default)]
+    sync_owner: Option<String>,
     #[serde(default = "one")]
     next_take_seq: u64,
 }
@@ -414,6 +416,7 @@ impl EpisodeStore {
             subtitles_format: subtitles_format.to_string(),
             library_id,
             take_order: Vec::new(),
+            sync_owner: None,
             next_take_seq: 1,
         };
         let store = EpisodeStore {
@@ -586,6 +589,27 @@ impl EpisodeStore {
         std::fs::create_dir_all(&self.dir)?;
         std::fs::write(self.dir.join(format!("subtitles.{format}")), content)?;
         Ok(())
+    }
+
+    pub(crate) fn may_sync_to(&self, owner: &str) -> bool {
+        self.record.sync_owner.as_deref() == Some(owner)
+    }
+
+    pub(crate) fn add_captured_take(
+        &mut self,
+        audio_src: &Path,
+        covered: Vec<(i64, i64)>,
+        created_at_ms: i64,
+        owner: Option<&str>,
+    ) -> Result<String, CaptureError> {
+        // Existing unidentified audio, or a mix of recordings from different
+        // accounts, stays local. Never adopt it on a new capture or sync.
+        if self.record.next_take_seq == 1 && self.record.take_order.is_empty() {
+            self.record.sync_owner = owner.map(str::to_owned);
+        } else if self.record.sync_owner.as_deref() != owner {
+            self.record.sync_owner = None;
+        }
+        self.add_take_inner(audio_src, covered, created_at_ms, None)
     }
 
     /// Append a new take: copy its media-time-true audio into the store, write

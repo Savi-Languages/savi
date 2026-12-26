@@ -35,7 +35,12 @@ import {
   sidecarPath,
 } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
-import { requestDriveToken, type TokenClients } from "./lib/swDriveToken";
+import {
+  DRIVE_AUDIO_SCOPE,
+  requestDriveToken,
+  supportsScopedDriveAudio,
+  type TokenClients,
+} from "./lib/swDriveToken";
 
 // Injected by vite.sw.config.ts `define`.
 declare const __PRECACHE_MANIFEST__: string[];
@@ -61,6 +66,7 @@ interface SwGlobal {
   skipWaiting(): Promise<void>;
   clients: TokenClients & { claim(): Promise<void> };
   caches: CacheStorage;
+  registration: Pick<ServiceWorkerRegistration, "active">;
   location: { origin: string };
 }
 
@@ -76,17 +82,19 @@ const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
 
 sw.addEventListener("install", (event) => {
   event.waitUntil(
-    sw.caches.open(SHELL_CACHE).then((cache) =>
-      // cache:"reload" bypasses the HTTP cache so the precache is fresh.
-      cache.addAll(
+    (async () => {
+      const cache = await sw.caches.open(SHELL_CACHE);
+      await cache.addAll(
         __PRECACHE_MANIFEST__.map(
           (url) => new Request(url, { cache: "reload" }),
         ),
-      ),
-    ),
+      );
+      // Replace controllers that can retain and share a Drive bearer.
+      const active = sw.registration.active;
+      if (active && !(await supportsScopedDriveAudio(active)))
+        await sw.skipWaiting();
+    })(),
   );
-  // No skipWaiting() here: updates wait until the page applies them
-  // (SKIP_WAITING message) or all clients close — the update-prompt pattern.
 });
 
 sw.addEventListener("activate", (event) => {
@@ -107,8 +115,10 @@ sw.addEventListener("activate", (event) => {
 sw.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
-  const msg = data as { type?: unknown; token?: unknown };
-  if (msg.type === "SKIP_WAITING") {
+  const msg = data as { type?: unknown };
+  if (msg.type === DRIVE_AUDIO_SCOPE) {
+    event.ports[0]?.postMessage(DRIVE_AUDIO_SCOPE);
+  } else if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
   }
 });

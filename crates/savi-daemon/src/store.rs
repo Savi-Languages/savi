@@ -559,7 +559,8 @@ impl Outbox<'_> {
              encounter_context, gloss, hover_dwell_ms, occurred_at_ms, \
              created_at_ms
              FROM token_encounters
-             WHERE sync_status = 'queued' AND outbox_owner IS ?2
+             WHERE outbox_owner IS ?2 AND (sync_status = 'queued'
+                 OR (outbox_owner IS NULL AND sync_status = 'pending'))
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
@@ -577,7 +578,8 @@ impl Outbox<'_> {
             "SELECT id, kind, lang, lemma, pos, source, interval_days, \
              occurred_at_ms, created_at_ms
              FROM learning_actions
-             WHERE sync_status = 'queued' AND outbox_owner IS ?2
+             WHERE outbox_owner IS ?2 AND (sync_status = 'queued'
+                 OR (outbox_owner IS NULL AND sync_status = 'pending'))
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
@@ -626,7 +628,8 @@ impl Outbox<'_> {
              ended_at_ms, tz_offset_min,
                     speaking_ms, spoken_token_count, gloss_mode, created_at_ms
              FROM engagement_sessions
-             WHERE sync_status = 'queued' AND outbox_owner IS ?2
+             WHERE outbox_owner IS ?2 AND (sync_status = 'queued'
+                 OR (outbox_owner IS NULL AND sync_status = 'pending'))
              ORDER BY created_at_ms ASC
              LIMIT ?1",
         )?;
@@ -1490,6 +1493,32 @@ mod tests {
         let local = store.outbox(None).pending_sessions(1).unwrap();
         assert_eq!(local[0].id, "local");
         assert_eq!(a.pending_sessions(1).unwrap()[0].id, "a");
+    }
+
+    #[test]
+    fn standalone_outbox_drains_rollback_writes_after_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollback.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            store.conn.execute(
+                "INSERT INTO engagement_sessions
+                 (id, kind, lang, engaged_ms, started_at_ms, ended_at_ms,
+                  tz_offset_min, created_at_ms, sync_status)
+                 VALUES ('rollback', 'watch', 'es', 1000, 0, 1000, 0, 1000, 'pending')",
+                [],
+            ).unwrap();
+        }
+        let store = EventStore::open(&path).unwrap();
+        assert!(store
+            .outbox(Some("alice"))
+            .pending_sessions(10)
+            .unwrap()
+            .is_empty());
+        let local = store.outbox(None);
+        assert_eq!(local.pending_sessions(10).unwrap()[0].id, "rollback");
+        local.mark_sessions_synced(&["rollback".into()]).unwrap();
+        assert!(local.pending_sessions(10).unwrap().is_empty());
     }
 
     #[test]

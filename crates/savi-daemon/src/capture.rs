@@ -115,6 +115,7 @@ pub struct SegmentMeta {
 #[derive(Debug)]
 pub struct CaptureSession {
     pub capture_id: String,
+    sync_owner: Option<String>,
     pub episode_id: String,
     pub show: Option<String>,
     /// Stable platform show id ("netflix:80209013") for library grouping.
@@ -280,6 +281,8 @@ struct ManifestSubtitles {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
+    #[serde(default)]
+    sync_owner: Option<String>,
     episode_id: String,
     capture_id: String,
     show: Option<String>,
@@ -309,6 +312,7 @@ impl Manifest {
     /// Snapshot a live session into its serializable manifest form.
     fn from_session(session: &CaptureSession) -> Self {
         Manifest {
+            sync_owner: session.sync_owner.clone(),
             episode_id: session.episode_id.clone(),
             capture_id: session.capture_id.clone(),
             show: session.show.clone(),
@@ -360,6 +364,7 @@ impl Manifest {
             .collect();
         CaptureSession {
             capture_id: self.capture_id,
+            sync_owner: self.sync_owner,
             episode_id: self.episode_id,
             show: self.show,
             show_id: self.show_id,
@@ -537,6 +542,7 @@ impl CaptureManager {
     /// appending) instead of recreated; new segments append (fresh
     /// segmentIds) and overlaps resolve via first-listen-wins at finish.
     /// Returns the (stable) capture id.
+    #[cfg(test)]
     pub fn start(
         &self,
         episode_id: String,
@@ -546,6 +552,22 @@ impl CaptureManager {
         lang: Option<String>,
         audio: Option<bool>,
         browser: Option<String>,
+    ) -> Result<String, CaptureError> {
+        self.start_scoped(
+            episode_id, show, show_id, title, lang, audio, browser, None,
+        )
+    }
+
+    pub(crate) fn start_scoped(
+        &self,
+        episode_id: String,
+        show: Option<String>,
+        show_id: Option<String>,
+        title: Option<String>,
+        lang: Option<String>,
+        audio: Option<bool>,
+        browser: Option<String>,
+        sync_owner: Option<String>,
     ) -> Result<String, CaptureError> {
         let capture_id = safe(&episode_id);
         self.stamp(&capture_id);
@@ -570,6 +592,9 @@ impl CaptureManager {
         // recording between the two starts, and a stale intent would either
         // strand the tap or arm it against the user's setting.
         if let Some(session) = sessions.get_mut(&capture_id) {
+            if session.sync_owner != sync_owner {
+                session.sync_owner = None;
+            }
             session.audio = audio;
             session.browser = browser;
             // A new `start` means a new segmenter on the client, numbering from
@@ -586,6 +611,9 @@ impl CaptureManager {
             if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
                 if let Ok(manifest) = serde_json::from_str::<Manifest>(&raw) {
                     let mut session = manifest.into_session(dir);
+                    if session.sync_owner != sync_owner {
+                        session.sync_owner = None;
+                    }
                     session.audio = audio;
                     session.browser = browser;
                     session.segment_generation += 1; // see the in-memory branch
@@ -601,6 +629,7 @@ impl CaptureManager {
 
         let session = CaptureSession {
             capture_id: capture_id.clone(),
+            sync_owner,
             episode_id,
             show,
             show_id,
@@ -875,7 +904,7 @@ impl CaptureManager {
 /// Marker file dropped into a working dir whose finish failed. Its presence
 /// keeps [`CaptureManager::reload`] from resurrecting the session on every
 /// daemon start (each resurrection re-runs the same failing finish and re-shows
-/// the fault dialog); [`CaptureManager::start`] deletes it, so re-watching the
+/// the fault dialog); [`CaptureManager::start_scoped`] deletes it, so re-watching the
 /// episode — the recovery the fault dialog promises — re-arms finishing.
 /// Human-readable: it holds the failure text, for anyone inspecting the dir.
 pub const FINISH_FAILED_MARKER: &str = "finish-failed.txt";
@@ -1544,8 +1573,13 @@ pub fn finish_session(
             session.lang.clone(),
             &format,
         )?;
+        store.add_captured_take(
+            &take_audio,
+            covered,
+            now_ms(),
+            session.sync_owner.as_deref(),
+        )?;
         store.write_subtitles(&content, &format)?;
-        store.add_take(&take_audio, covered, now_ms())?;
         let output = rebuild_deliverable(&store, library_dir)?;
         (output, store.library_id().to_string(), steps, covered_ms)
     };
@@ -1868,6 +1902,7 @@ mod tests {
         // No segments at all → NoSegments, as before.
         let empty = CaptureSession {
             capture_id: "cap-empty".into(),
+            sync_owner: None,
             episode_id: "ep".into(),
             show: None,
             show_id: None,
@@ -1898,6 +1933,7 @@ mod tests {
         std::fs::write(&unreadable, vec![0xABu8; 512]).unwrap();
         let lost = CaptureSession {
             capture_id: "cap-lost".into(),
+            sync_owner: None,
             episode_id: "ep".into(),
             show: None,
             show_id: None,
@@ -2288,6 +2324,7 @@ mod tests {
             std::fs::copy(&tone, &input).unwrap();
             let session = CaptureSession {
                 capture_id: capture_id.into(),
+                sync_owner: None,
                 episode_id: capture_id.into(),
                 show: Some(show.into()),
                 show_id: Some("shared-show".into()),

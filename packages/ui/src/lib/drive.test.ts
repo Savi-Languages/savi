@@ -525,3 +525,26 @@ it("does not reuse a late token minted before sign-out", async () => {
   expect(await drive.accessToken()).toBe("bob");
   expect(mintToken).toHaveBeenCalledTimes(2);
 });
+
+it("shares a forced token renewal without invalidating parallel media requests", async () => {
+  let finish!: (token: MintedToken) => void;
+  const mintToken = vi
+    .fn<() => Promise<MintedToken>>()
+    .mockResolvedValueOnce({
+      accessToken: "initial",
+      expiresAtMs: Date.now() + 900_000,
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const drive = new DriveClient({ mintToken });
+  expect(await drive.accessToken()).toBe("initial");
+  const first = drive.renewAccessToken();
+  const second = drive.renewAccessToken();
+  finish({ accessToken: "renewed", expiresAtMs: Date.now() + 900_000 });
+  expect(await Promise.all([first, second])).toEqual(["renewed", "renewed"]);
+  expect(mintToken).toHaveBeenCalledTimes(2);
+});

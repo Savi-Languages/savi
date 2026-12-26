@@ -28,6 +28,8 @@ export interface SessionRefresher {
 // Invalidate refreshes immediately, before waiting for the previous IPC.
 let generation = 0;
 let pending = Promise.resolve(false);
+let clearFailed = false;
+let clearing: { version: number; result: Promise<boolean> } | null = null;
 
 export function pushSessionToShell(session: Session): Promise<boolean> {
   const version = ++generation;
@@ -38,7 +40,7 @@ export function pushSessionToShell(session: Session): Promise<boolean> {
     cloudBase: api.baseUrl,
   };
   pending = pending.then(async () => {
-    if (version !== generation) return false;
+    if (version !== generation || clearFailed) return false;
     try {
       const verified = await invoke<boolean>("sync_set_session", data);
       return version === generation && verified === true;
@@ -50,7 +52,8 @@ export function pushSessionToShell(session: Session): Promise<boolean> {
 }
 
 export function clearShellSession(): Promise<boolean> {
-  ++generation;
+  if (clearing?.version === generation) return clearing.result;
+  const version = ++generation;
   // A newer set may fail. Never skip the clear that stops the old user.
   // Both attempts share one queue slot so a retry cannot clear a new login.
   pending = pending.then(async () => {
@@ -58,12 +61,18 @@ export function clearShellSession(): Promise<boolean> {
       try {
         // The native clear returns unit. Resolution confirms it.
         await invoke<void>("sync_clear_session");
+        clearFailed = false;
         return true;
       } catch {
         // Retry once, then tell the host that the old token may remain.
       }
     }
+    clearFailed = true;
     return false;
+  });
+  clearing = { version, result: pending };
+  void pending.then(() => {
+    if (clearing?.version === version) clearing = null;
   });
   return pending;
 }

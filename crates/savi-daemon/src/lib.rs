@@ -1322,7 +1322,9 @@ async fn auth(
     } else if let Some(header_jwt) = account_header {
         match state.trust.verified_subject(&header_jwt) {
             Ok(sub) => {
-                owner = state.outbox.producer(&sub);
+                owner = state
+                    .outbox
+                    .extension_producer(&state.config.cloud_url, &sub);
                 state.trust.log_recovered();
                 (header_jwt, AccountStatus::Verified)
             }
@@ -1772,6 +1774,7 @@ struct SyncManifest {
     /// the episode id). `None` for legacy flat ingests without a take store —
     /// the client substitutes `ingest:<episodeId>`.
     capture_id: Option<String>,
+    drive_sync_eligible: bool,
     lang: Option<String>,
     title: Option<String>,
     /// A capture session is open right now — don't sync.
@@ -1788,8 +1791,9 @@ struct SyncManifest {
 /// signals.
 async fn get_sync_manifest(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Path(id): Path<String>,
-) -> Result<Json<SyncManifest>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let sidecar = state.load_sidecar(&id)?; // includes the valid_id guard
     let store = episode_store::EpisodeStore::find_by_library_id(
         &state.config.library_dir,
@@ -1840,16 +1844,24 @@ async fn get_sync_manifest(
     .map_err(|e| ApiError::internal(format!("manifest task: {e}")))?
     .map_err(|e| ApiError::internal(format!("manifest hash: {e}")))?;
 
-    Ok(Json(SyncManifest {
-        episode_id: id,
-        capture_id,
-        lang: sidecar.lang.clone(),
-        title: sidecar.title.clone(),
-        capturing,
-        last_take_at_ms,
-        subtitles_format,
-        files,
-    }))
+    let drive_sync_eligible = owner
+        .as_deref()
+        .zip(store.as_ref())
+        .is_some_and(|(owner, store)| store.may_sync_to(owner));
+    Ok((
+        [("cache-control", "private, no-store")],
+        Json(SyncManifest {
+            episode_id: id,
+            capture_id,
+            drive_sync_eligible,
+            lang: sidecar.lang.clone(),
+            title: sidecar.title.clone(),
+            capturing,
+            last_take_at_ms,
+            subtitles_format,
+            files,
+        }),
+    ))
 }
 
 /// Streaming MD5 + size of one file (blocking; call under `spawn_blocking`).
@@ -3505,13 +3517,14 @@ async fn get_capture_state(
 
 async fn post_capture_start(
     State(state): State<Arc<AppState>>,
+    Extension(EventOwner(owner)): Extension<EventOwner>,
     Json(body): Json<CaptureStartBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if body.episode_id.trim().is_empty() {
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(
+    let capture_id = manager.start_scoped(
         body.episode_id,
         body.show,
         body.show_id,
@@ -3519,6 +3532,7 @@ async fn post_capture_start(
         body.lang,
         body.audio,
         body.browser.clone(),
+        owner,
     )?;
 
     // SV-18: arm the daemon's own audio recording when the extension asked
