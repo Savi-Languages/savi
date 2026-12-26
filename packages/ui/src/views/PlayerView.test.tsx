@@ -111,6 +111,7 @@ vi.mock("../lib/instances", async () => {
       baseUrl: "",
       token: "",
       getAnnotated: () => Promise.reject(new Error("no daemon")),
+      getSynthesis: () => Promise.resolve(null),
     },
     drainSoon: () => {},
     queue: {
@@ -1160,6 +1161,10 @@ describe(
 );
 
 describe("PlayerView Drive length", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("extends a stale duration from the opened Drive sidecar", async () => {
     const selected = { ...episode, durationMs: 10_000 };
     const source = await import("../lib/audioSource");
@@ -1422,13 +1427,31 @@ describe("PlayerView Drive length", () => {
     expect(media.m.currentTime).toBe(0);
   });
 
-  it("keeps the library estimate for a local episode", async () => {
+  it("keeps a local estimate longer than the transcript", async () => {
+    const selected = {
+      ...episode,
+      source: "daemon" as const,
+      durationMs: 10_000,
+    };
+    const source = await import("../lib/audioSource");
+    const sidecar = await source.resolveSidecar(selected);
+    vi.spyOn(source, "resolveSidecar").mockResolvedValueOnce({
+      ...sidecar,
+      lines: sidecar.lines.slice(0, 1),
+    });
+    await mount({ selected });
+    expect(
+      screen.getByRole("slider", { name: "Seek" }).getAttribute("max"),
+    ).toBe("10000");
+  });
+
+  it("extends a short local estimate to the transcript end", async () => {
     await mount({
       selected: { ...episode, source: "daemon", durationMs: 10_000 },
     });
     expect(
       screen.getByRole("slider", { name: "Seek" }).getAttribute("max"),
-    ).toBe("10000");
+    ).toBe("1195000");
   });
 });
 
