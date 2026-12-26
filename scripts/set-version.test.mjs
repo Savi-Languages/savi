@@ -128,7 +128,7 @@ test("prereleases retain their name and share the numeric build", (t) => {
   assert.match(read(android), /versionName "1\.2\.3-rc\.1"/);
 });
 
-test("ignores commented and misplaced Gradle settings", (t) => {
+test("requires live Gradle settings in defaultConfig", (t) => {
   const { read, reject } = fixture(t);
   const gradle = read(android);
   const key = "versionCode";
@@ -176,4 +176,47 @@ test("an unsupported build expression cannot trigger a partial bump", (t) => {
   assert.equal(read("package.json"), before);
   assert.equal(read(android), custom);
   assert.equal(read(ios), project);
+});
+
+test("rejects Android output and flavor version overrides", (t) => {
+  const { read, reject } = fixture(t);
+  const gradle = read(android);
+  for (const [key, block] of [
+    [
+      "versionCode",
+      `androidComponents.onVariants { variant ->
+      variant.outputs.each { output -> output.versionCode.set(42) }
+    }`,
+    ],
+    [
+      "versionNameOverride",
+      `android.applicationVariants.all { variant ->
+      variant.outputs.each { output -> output.versionNameOverride = '9.0.0' }
+    }`,
+    ],
+    [
+      "versionNameSuffix",
+      `android.buildTypes.debug {
+      versionNameSuffix '.debug'
+    }`,
+    ],
+    [
+      "versionCode",
+      `android.productFlavors {
+      demo { versionCode 42 }
+    }`,
+    ],
+  ]) {
+    reject(android, `${gradle}\n${block}\n`, key);
+  }
+});
+
+test("rejects iOS device SDK overrides of either version field", (t) => {
+  const { read, reject } = fixture(t);
+  const text = read(ios);
+  for (const key of ["MARKETING_VERSION", "CURRENT_PROJECT_VERSION"]) {
+    const field = new RegExp(key + " = [^;]+;");
+    const setting = `"${key}[sdk=iphoneos*]" = 42;`;
+    reject(ios, text.replace(field, `$& ${setting}`), key);
+  }
 });

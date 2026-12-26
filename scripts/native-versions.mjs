@@ -37,6 +37,14 @@ function patch(text, entries) {
 // stores everything on one line, so match assignments between semicolons.
 export function iosVersions(project, version) {
   const src = maskComments(project);
+  const conditionalVersion = new RegExp(
+    String.raw`(?:^|[;{])\s*"?((?:MARKETING_VERSION|CURRENT_PROJECT_VERSION)` +
+      String.raw`(?:\[[^\]\r\n]+\])+)"?\s*=`,
+  );
+  const override = src.match(conditionalVersion);
+  if (override) {
+    throw new Error("iOS version override is unsupported: " + override[1]);
+  }
   const targets = [...src.matchAll(/isa = PBXNativeTarget;([^{}]*)\}/g)];
   const config = new RegExp(
     "(\\w+)\\s*=\\s*\\{\\s*isa = XCBuildConfiguration;[^{}]*" +
@@ -96,19 +104,24 @@ export function iosVersions(project, version) {
   return patch(project, entries);
 }
 
-// A commented example or a declaration in a sibling block cannot supply
-// defaultConfig. Ignore quoted braces and count nested blocks such as ndk.
+// Manage the literal defaultConfig declarations. Flavor and output overrides
+// could replace those values in the APK, so reject them before editing.
 function gradleFields(src) {
   const stack = [];
   const fields = { versionName: [], versionCode: [] };
   const tokens = new RegExp(
     String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(\w+)?\s*\{|}|` +
-      String.raw`^[ \t]*(versionCode|versionName)[ \t]+(.+?)[ \t]*;?[ \t]*$`,
+      String.raw`^[ \t]*(versionCode|versionName)[ \t]+(.+?)[ \t]*;?[ \t]*$|` +
+      String.raw`\b((?:version|setVersion)(?:Code|Name)` +
+      String.raw`(?:Override|Suffix)?)\b`,
     "gmd",
   );
   for (const m of src.matchAll(tokens)) {
+    if (m[4]) throw new Error("Unsupported Android version setting: " + m[4]);
     if (m[2]) {
-      if (stack.join(".") !== "android.defaultConfig") continue;
+      if (stack.join(".") !== "android.defaultConfig") {
+        throw new Error("Unsupported Android version setting: " + m[2]);
+      }
       const literal = m[2] === "versionCode" ? /^\d+$/ : /^"[\d.]+[-\w.]*"$/;
       if (!literal.test(m[3])) throw new Error(m[2] + " must be a literal");
       fields[m[2]].push({ value: m[3], range: m.indices[3] });
