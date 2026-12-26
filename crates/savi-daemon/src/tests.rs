@@ -5586,6 +5586,7 @@ async fn sync_provenance_offline_live_write_cannot_inherit_capture_owner() {
             &alice,
             serde_json::json!({
                 "captureId": id,
+                "playbackGeneration": generation,
                 "content": "still kept locally",
                 "format": "srt",
             }),
