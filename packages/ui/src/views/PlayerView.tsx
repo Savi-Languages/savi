@@ -385,13 +385,30 @@ export default function PlayerView({
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
   const [studyRevision, setStudyRevision] = useState(0);
-  const { annotated, studyError, flagLemmas } = useEpisodeStudy(
+  const {
+    annotated: received,
+    studyError,
+    flagLemmas,
+  } = useEpisodeStudy(
     episode,
     sidecar,
     wordTools.enabled,
     studyRevision,
     !minimized,
   );
+  // An older analysis can reuse the same cue numbers after a transcript
+  // edit. Never let it replace the displayed sentence or supply its flags.
+  const annotated = useMemo(() => {
+    const matched = new Map<number, AnnotatedToken[]>();
+    const compact = (text: string) => text.replace(/\s+/gu, "");
+    for (const line of sidecar?.lines ?? []) {
+      const tokens = received.get(line.index);
+      if (!tokens?.length) continue;
+      const text = tokens.map((token) => token.text).join("");
+      if (compact(text) === compact(line.text)) matched.set(line.index, tokens);
+    }
+    return matched;
+  }, [received, sidecar]);
   const localWords = useMemo(() => {
     const words = new Map<number, AnnotatedToken[]>();
     if (matchesLanguage(episodeLang, "ja") && wordTools.enabled && sidecar) {
@@ -1678,35 +1695,41 @@ export default function PlayerView({
   // playing position kept rewriting the knob mid-drag.
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const seekBarPositionMs = boundDriveScrub(scrubMs ?? currentMs);
-  const scrubbingRef = useRef(false);
+  const scrubPointer = useRef<number | null>(null);
   const scrubMsRef = useRef<number | null>(null);
-  // One stable function for the window listeners (added and removed across
-  // renders), reading the latest commit through a ref.
-  const commitScrubRef = useRef<() => void>(() => {});
-  const [commitScrub] = useState(() => (): void => commitScrubRef.current());
-  commitScrubRef.current = () => {
-    if (!scrubbingRef.current) return;
-    scrubbingRef.current = false;
-    window.removeEventListener("pointerup", commitScrub);
-    window.removeEventListener("pointercancel", commitScrub);
-    const ms = scrubMsRef.current;
+  const seekAfterScrub = useRef<(ms: number) => void>(() => {});
+  const finishScrub = useCallback(function finish(event: Event) {
+    if (scrubPointer.current === null) return;
+    if ("pointerId" in event && event.pointerId !== scrubPointer.current)
+      return;
+    scrubPointer.current = null;
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    window.removeEventListener("blur", finish);
+    const target = scrubMsRef.current;
     scrubMsRef.current = null;
     setScrubMs(null);
-    if (ms !== null) seekToMs(ms);
-  };
-  const startScrub = (): void => {
-    scrubbingRef.current = true;
+    if (event.type === "pointerup" && target !== null)
+      seekAfterScrub.current(target);
+  }, []);
+  const startScrub = (event: React.PointerEvent<HTMLInputElement>) => {
+    if (scrubPointer.current !== null || event.button !== 0) {
+      event.preventDefault();
+      return;
+    }
+    scrubPointer.current = event.pointerId;
     scrubMsRef.current = null;
-    // Released outside the bar still ends the scrub.
-    window.addEventListener("pointerup", commitScrub);
-    window.addEventListener("pointercancel", commitScrub);
+    window.addEventListener("pointerup", finishScrub);
+    window.addEventListener("pointercancel", finishScrub);
+    window.addEventListener("blur", finishScrub);
   };
   useEffect(
     () => () => {
-      window.removeEventListener("pointerup", commitScrub);
-      window.removeEventListener("pointercancel", commitScrub);
+      window.removeEventListener("pointerup", finishScrub);
+      window.removeEventListener("pointercancel", finishScrub);
+      window.removeEventListener("blur", finishScrub);
     },
-    [commitScrub],
+    [finishScrub],
   );
 
   const scrollToLine = useCallback(
@@ -1767,6 +1790,8 @@ export default function PlayerView({
       updatePositionState,
     ],
   );
+
+  seekAfterScrub.current = seekToMs;
 
   const goPrev = useCallback(() => {
     const t = prevLineStart(
@@ -2426,7 +2451,7 @@ export default function PlayerView({
       episode,
       transcript,
       line.index,
-      flagLemmas.get(line.index),
+      annotated.has(line.index) ? flagLemmas.get(line.index) : undefined,
     );
     setSessionFlags((prev) => ({
       transcript,
@@ -3787,13 +3812,11 @@ export default function PlayerView({
               onPointerDown={startScrub}
               onChange={(e) => {
                 const ms = Number(e.currentTarget.value);
-                if (scrubbingRef.current) {
+                if (scrubPointer.current !== null) {
                   scrubMsRef.current = ms;
                   setScrubMs(ms);
                 } else seekToMs(ms); // keyboard: no pointer, seek at once
               }}
-              onPointerUp={commitScrub}
-              onPointerCancel={commitScrub}
               aria-label="Seek"
             />
             <span>{formatDuration(displayedDurationMs)}</span>
@@ -3810,6 +3833,7 @@ export default function PlayerView({
               className="ctl-btn"
               onClick={goPrev}
               aria-label="Previous line"
+              disabled={prevLineStart(transportLines, currentMs) === null}
             >
               <Icon name="skip-back" size={22} />
             </button>
@@ -3829,7 +3853,12 @@ export default function PlayerView({
                 <Icon name={showPause ? "pause" : "play"} size={28} />
               </button>
             )}
-            <button className="ctl-btn" onClick={goNext} aria-label="Next line">
+            <button
+              className="ctl-btn"
+              onClick={goNext}
+              aria-label="Next line"
+              disabled={nextLineStart(transportLines, currentMs) === null}
+            >
               <Icon name="skip-forward" size={22} />
             </button>
             {!preview && (

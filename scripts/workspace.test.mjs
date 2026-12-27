@@ -19,12 +19,14 @@ import { once } from "node:events";
 test(
   "concurrent claims, release, " + "grace period and safe retirement",
   async (t) => {
-    const home = mkdtempSync(join(tmpdir(), "workspace-test-"));
+    const home = mkdtempSync(
+      join(realpathSync.native(tmpdir()), "workspace-test-"),
+    );
     t.after(() => {
-      assert.equal(resolve(home, ".."), resolve(tmpdir()));
+      assert.equal(resolve(home, ".."), realpathSync.native(tmpdir()));
       assert.equal(
-        realpathSync(home),
-        join(realpathSync(tmpdir()), basename(home)),
+        realpathSync.native(home),
+        join(realpathSync.native(tmpdir()), basename(home)),
       );
       rmSync(home, { recursive: true });
     });
@@ -63,9 +65,9 @@ test(
     const jobs = await Promise.all([parallel("one"), parallel("two")]);
     const main = jobs.find((job) => !job.temporary);
     const other = jobs.find((job) => job.temporary);
-    assert.equal(realpathSync(main.path), realpathSync(cwd));
-    const expectedRoot = join(realpathSync(home), ".codex", "worktrees");
-    assert.ok(realpathSync(other.path).startsWith(expectedRoot));
+    assert.equal(realpathSync.native(main.path), realpathSync.native(cwd));
+    const expectedRoot = join(realpathSync.native(home), ".codex", "worktrees");
+    assert.ok(realpathSync.native(other.path).startsWith(expectedRoot));
     assert.equal(other.parent, main.parent);
     const clean = () => cli("cleanup", "--apply");
     const review = cli("start", "readonly", "--parallel");

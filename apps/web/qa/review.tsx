@@ -1246,7 +1246,6 @@ const passageFixture = ["cueEffects", "cueGaps", "grouped", "longPlayer"].some(
   (key) => params.has(key),
 );
 if (surface === "player") {
-  positions.setUser("mobile-qa");
   if (timerFixture) {
     daemonApi.audioUrl = () => `http://127.0.0.1:${port}/timer.wav`;
   } else {

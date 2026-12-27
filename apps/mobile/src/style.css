@@ -25,6 +25,27 @@ body,
   min-height: 0;
   height: auto;
 }
+/* App keeps this wrapper as display: contents so its shell participates in
+   the root flex layout. Target the nested shell explicitly; otherwise its
+   web 100dvh starts below Android's status inset and clips the bottom nav. */
+#root > .app-shell-host > div.h-\[100dvh\] {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+/* Full-screen readers and episode players already live inside the native
+   root's safe-area box. Reusing their web 100dvh height here adds the status
+   bar inset a second time and pushes the transport controls below the
+   screen. */
+#root > .app {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  /* Auto inline margins prevent flex stretching. Give the shell a bounded
+     width so a nowrap episode title truncates instead of widening the page. */
+  width: 100%;
+  min-width: 0;
+}
 .coast-connection-status:empty {
   display: none;
 }
@@ -118,7 +139,7 @@ summary {
 /* Centered native dialogs reserve system bars. The shared bottom sheet
    owns its bottom inset and follows the keyboard's viewport. */
 @media (min-width: 768px) {
-  html .reading-dialog {
+  html .reading-dialog:not(.reading-dialog-sheet) {
     inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
     max-height: calc(
       100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px
