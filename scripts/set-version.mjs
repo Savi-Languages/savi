@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The GLOBAL semver, fanned out from the root package.json to every component
-// (except the asbplayer fork, which versions independently):
+// including the browser extension consumed by WXT.
 //
 //   node scripts/set-version.mjs 0.2.0 # set everywhere node
 //   scripts/set-version.mjs --check # verify everything matches (exit 1 if not)
@@ -30,6 +30,7 @@ const PACKAGE_JSONS = [
   "package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
+  "asbplayer/extension/package.json",
   "apps/mobile/package.json",
   "packages/ui/package.json",
   "packages/shared/package.json",

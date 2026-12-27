@@ -1,3 +1,6 @@
+**Savi maintainers** — Start with the [browser extension guide](../docs/browser-extension.md).
+Run the commands there from the Savi repository root. The upstream reference follows.
+
 <p align="center">
     <img src="https://raw.githubusercontent.com/asbplayer/asbplayer/main/extension/public/icon/icon128.png" width="75" height="75" style="border-radius: 16px" alt="asbplayer" />
 </p>
@@ -164,7 +167,7 @@ asbplayer's complete user guide is [here](https://docs.asbplayer.dev/docs/intro)
 
 ## Getting Started
 
-> [!NOTE]  
+> [!NOTE]
 > asbplayer is both a subtitle control and flashcard creation tool. If you are not interested in flashcards, and only want to use asbplayer's subtitle features, just follow step 5.
 
 1. Install and set up a dictionary tool for your target language that allows you to do instant lookups. Popular ones are [Yomitan](https://chromewebstore.google.com/detail/yomitan/likgccmbimhjbgkjambclfkhldnlhbnn) (see [supported languages](https://yomitan.wiki/other/supported-languages/)) and [VocabSieve](https://github.com/FreeLanguageTools/vocabsieve) (tuned for European languages. Works with Asian languages too but doesn't automatically detect word boundaries).

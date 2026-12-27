@@ -8,4 +8,3 @@ fi
 node loc-xliff.js
 crowdin --verbose pull -T $CROWDIN_API_TOKEN
 node xliff-loc.js
-

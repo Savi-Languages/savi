@@ -14,6 +14,9 @@ The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports
 - `apps/mobile` — Capacitor iOS/Android hosts: the shared UI plus native session, media, storage, transcription, capture, and sharing bridges
 - `apps/web` — browser client: the shared UI pointed at the cloud
 - `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; all three app hosts render it)
+- [`asbplayer/`](docs/browser-extension.md) — browser extension, shared
+  controls and standalone player. Run `pnpm extension install --immutable`
+  and `pnpm extension dev:extension` from the root.
 - `packages/shared` — TS mirrors of Rust event/stats types
 
 See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restructure.

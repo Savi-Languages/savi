@@ -1,5 +1,8 @@
 # Savi docs
 
+[Browser extension](browser-extension.md) covers development, tests,
+packaging and release coordination for `asbplayer/`.
+
 For historical plans and one-off QA reports, search Git history with
 `git log --all -- docs/`. To read a deleted file, use
 `git show <deletion-commit>^:<path>`. Check [design decisions](superpowers/specs/)

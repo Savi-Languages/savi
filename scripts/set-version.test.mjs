@@ -35,6 +35,7 @@ function fixture(t) {
     "apps/desktop/src-tauri/tauri.conf.json",
     "apps/mobile/package.json",
     "apps/web/package.json",
+    "asbplayer/extension/package.json",
     "packages/ui/package.json",
     "packages/shared/package.json",
     "Cargo.toml",
@@ -245,4 +246,17 @@ test("rejects iOS device SDK overrides of either version field", (t) => {
     const setting = `"${key}[sdk=iphoneos*]" = 42;`;
     reject(ios, text.replace(field, `$& ${setting}`), key);
   }
+});
+
+test("extension manifest follows the global version", (t) => {
+  const { ok, read, reject } = fixture(t);
+  const path = "asbplayer/extension/package.json";
+  const version = () => JSON.parse(read(path)).version;
+  ok("1.2.3-rc.1");
+  assert.equal(version(), "1.2.3-rc.1");
+  ok();
+  ok("2.4.6");
+  assert.equal(version(), "2.4.6");
+  ok();
+  reject(path, read(path).replace("2.4.6", "2.4.5"), path);
 });
