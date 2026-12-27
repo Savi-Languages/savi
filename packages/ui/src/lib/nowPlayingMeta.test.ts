@@ -15,16 +15,16 @@ describe("nowPlayingMeta", () => {
   });
 
   it("puts the show on the artist line, the app name only as fallback", () => {
-    expect(
-      nowPlayingMeta({ episodeTitle: "e", show: "Letters" }).artist,
-    ).toBe("Letters");
-    expect(
-      nowPlayingMeta({ episodeTitle: "e", show: null }).artist,
-    ).toBe("savi");
+    expect(nowPlayingMeta({ episodeTitle: "e", show: "Letters" }).artist).toBe(
+      "Letters",
+    );
+    expect(nowPlayingMeta({ episodeTitle: "e", show: null }).artist).toBe(
+      "savi",
+    );
     // A whitespace-only show name is no show name.
-    expect(
-      nowPlayingMeta({ episodeTitle: "e", show: "  " }).artist,
-    ).toBe("savi");
+    expect(nowPlayingMeta({ episodeTitle: "e", show: "  " }).artist).toBe(
+      "savi",
+    );
   });
 
   it("prefers the episode's own thumbnail over show-level TMDB art", () => {
