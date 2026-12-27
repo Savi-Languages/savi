@@ -27,11 +27,12 @@ export interface SpeechHost {
   voices(): VoiceLike[];
   prime(): void;
   subscribe(cb: () => void): () => void;
-  speak(text: string, lang: string): Promise<void>;
+  speak(text: string, lang: string, onStart?: () => void): Promise<void>;
   cancel(): void;
 }
 let host: SpeechHost | null = null;
-let hostGeneration = 0;
+let speechGeneration = 0;
+let finishCurrent: (() => void) | null = null;
 export function configureSpeechHost(next: SpeechHost | null): void {
   stopSpeaking();
   host = next;
@@ -197,42 +198,44 @@ export function speak(
   lang: string,
   options?: SpeakOptions,
 ): void {
-  // At most once, from whichever path gets there first: `end` after `error`
-  // is a real sequence in some engines, and a caller waiting on this must not
-  // be told twice.
-  let signalled = false;
-  const done = () => {
-    if (signalled) return;
-    signalled = true;
+  stopSpeaking();
+  const generation = speechGeneration;
+  let finished = false;
+  let started = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (generation === speechGeneration) {
+      finishCurrent = null;
+      endHold();
+    }
     options?.onDone?.();
   };
-
-  if (host) {
-    stopSpeaking();
-    if (!text.trim() || !host.available() || voiceStatus(lang) === "missing") {
-      done();
+  const start = () => {
+    if (started || finished || generation !== speechGeneration) return;
+    started = true;
+    options?.onStart?.();
+  };
+  finishCurrent = finish;
+  try {
+    if (host) {
+      if (
+        !text.trim() ||
+        !host.available() ||
+        voiceStatus(lang) === "missing"
+      ) {
+        finish();
+        return;
+      }
+      releaseHold = holdSelfAudio();
+      void host.speak(text, lang, start).then(finish, finish);
       return;
     }
-    const generation = hostGeneration;
-    releaseHold = holdSelfAudio();
-    options?.onStart?.();
-    void host
-      .speak(text, lang)
-      .catch(() => {})
-      .finally(() => {
-        if (generation === hostGeneration) endHold();
-        done();
-      });
-    return;
-  }
-  const s = speech();
-  if (!s || !text.trim() || !speechAvailable()) {
-    done();
-    return;
-  }
-  try {
-    s.cancel();
-    endHold(); // the cancel above silenced whatever was sounding
+    const s = speech();
+    if (!s || !text.trim() || !speechAvailable()) {
+      finish();
+      return;
+    }
     // Refuse rather than mispronounce. With no voice for the target language
     // the platform falls back to its DEFAULT one — on a stock Windows install
     // that is US English, which then reads Spanish with English phonics. For a
@@ -240,7 +243,7 @@ export function speak(
     // wrong pronunciation, confidently. `voiceStatus` distinguishes this from a
     // list that has merely not loaded yet, which must still be attempted.
     if (voiceStatus(lang) === "missing") {
-      done();
+      finish();
       return;
     }
     const utterance = new SpeechSynthesisUtterance(text);
@@ -265,28 +268,23 @@ export function speak(
     // Held from `speak` rather than from `onstart`: the gap before speech
     // actually begins is when the tap is listening and we are about to talk.
     releaseHold = holdSelfAudio();
-    utterance.onstart = () => options?.onStart?.();
-    utterance.onend = () => {
-      endHold();
-      done();
-    };
-    utterance.onerror = () => {
-      endHold();
-      done();
-    };
+    utterance.onstart = start;
+    utterance.onend = finish;
+    utterance.onerror = finish;
     s.speak(utterance);
   } catch {
     // A webview with a hostile/partial implementation must not break the card.
-    endHold();
-    done();
+    finish();
   }
 }
 
 /** Stop any in-flight speech (leaving the reviewer, unmount). */
 export function stopSpeaking(): void {
-  hostGeneration++;
-  host?.cancel();
+  speechGeneration++;
+  const finish = finishCurrent;
+  finishCurrent = null;
   try {
+    host?.cancel();
     speech()?.cancel();
   } catch {
     /* nothing to stop */
@@ -294,5 +292,6 @@ export function stopSpeaking(): void {
     // Unconditional: a webview that threw on cancel still owes the release,
     // and a stuck hold would suppress ambient for its full 15 s.
     endHold();
+    finish?.();
   }
 }

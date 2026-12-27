@@ -1,3 +1,8 @@
+import ChoiceGroup from "../coast/ChoiceGroup";
+import Icon from "./Icon";
+import ReadingDialog from "./ReadingDialog";
+import "../coast/viewing.css";
+import LoadingLabel from "./LoadingLabel";
 import { useState } from "react";
 import { api } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
@@ -100,132 +105,130 @@ export default function MediaIdentityPicker({
   const input =
     "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-text";
   return (
-    <section
-      aria-label="Match movie or episode"
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-      }
-    >
-      <div className="flex items-center justify-between">
-        <h3 className="font-medium">Match movie or episode</h3>
-        <button type="button" disabled={busy} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-      <label className="flex flex-col gap-1 text-sm">
-        Title
-        <input
-          disabled={busy}
-          className={input}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <div className="flex flex-wrap gap-2">
+    <ReadingDialog title="Match a title" onClose={onCancel}>
+      <section aria-label="Match movie or episode" className="history-match">
         <label className="flex flex-col gap-1 text-sm">
-          Type
-          <select
+          Title
+          <input
             disabled={busy}
-            className={`savi-select ${input}`}
-            value={mediaType}
-            onChange={(e) => {
-              setMediaType(e.target.value as "tv" | "movie");
-              setHits([]);
-              setEpisodes([]);
-              setSelected(null);
-            }}
-          >
-            <option value="tv">TV show</option>
-            {!tvOnly && <option value="movie">Movie</option>}
-          </select>
+            className={input}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </label>
-        {mediaType === "tv" && (
-          <label className="flex flex-col gap-1 text-sm">
-            Season
-            <input
-              disabled={busy}
-              className={`${input} w-24`}
-              type="number"
-              min={0}
-              max={100}
-              value={season}
-              onChange={(e) => {
-                setSeason(Number(e.target.value));
+        {!tvOnly && (
+          <fieldset disabled={busy}>
+            <legend>Type</legend>
+            <ChoiceGroup
+              kind="filter"
+              label="Type"
+              value={mediaType}
+              options={[
+                { value: "tv", label: "TV show" },
+                { value: "movie", label: "Movie" },
+              ]}
+              onChange={(type) => {
+                setMediaType(type);
+                setHits([]);
                 setEpisodes([]);
+                setSelected(null);
+                setError(null);
               }}
             />
-          </label>
+          </fieldset>
         )}
-        <button
-          type="button"
-          className={`${input} self-end`}
-          disabled={busy || !query.trim()}
-          onClick={() => void search()}
-        >
-          Search
-        </button>
-      </div>
-      {error && (
-        <p role="alert" className="text-sm text-muted">
-          <FaultNotice fault={error} />
-        </p>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-muted">
-          Looking up metadata…
-        </p>
-      )}
-      <ul className="flex max-h-52 flex-col gap-1 overflow-y-auto">
-        {hits.map((hit) => (
-          <li key={hit.tmdbId}>
-            <button
-              type="button"
-              disabled={busy}
-              className="min-h-10 text-left text-sm text-accent"
-              onClick={() => void chooseHit(hit)}
-            >
-              {hit.title}
-              {hit.year ? ` (${hit.year})` : ""}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {selected && mediaType === "tv" && (
-        <>
+        <div className="match-search">
+          {mediaType === "tv" && (
+            <label className="flex flex-col gap-1 text-sm">
+              Season
+              <input
+                disabled={busy}
+                className={`${input} w-24`}
+                type="number"
+                min={0}
+                max={100}
+                value={season}
+                onChange={(e) => {
+                  setSeason(Number(e.target.value));
+                  setEpisodes([]);
+                }}
+              />
+            </label>
+          )}
           <button
             type="button"
-            className={input}
-            disabled={busy}
-            onClick={() => void chooseHit(selected)}
+            className={`${input} self-end`}
+            disabled={busy || !query.trim()}
+            onClick={() => void search()}
           >
-            Load season {season}
+            <Icon name="search" /> Search
           </button>
-          <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto">
-            {episodes.map((ep) => (
-              <li key={ep.episodeNumber}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="min-h-10 text-left text-sm text-accent"
-                  onClick={() =>
-                    onChoose({
-                      mediaType: "tv",
-                      tmdbId: selected.tmdbId,
-                      title: selected.title,
-                      season,
-                      episode: ep.episodeNumber,
-                      runtimeMinutes: ep.runtimeMinutes,
-                    })
-                  }
-                >
-                  Episode {ep.episodeNumber}
-                  {ep.name ? `: ${ep.name}` : ""}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-muted">
+            <FaultNotice fault={error} />
+          </p>
+        )}
+        {busy && (
+          <p role="status" className="text-sm text-muted">
+            <LoadingLabel>Looking up metadata…</LoadingLabel>
+          </p>
+        )}
+        <ul
+          hidden={!hits.length}
+          className="flex max-h-52 flex-col gap-1 overflow-y-auto"
+        >
+          {hits.map((hit) => (
+            <li key={hit.tmdbId}>
+              <button
+                type="button"
+                disabled={busy}
+                className="min-h-10 text-left text-sm text-accent"
+                onClick={() => void chooseHit(hit)}
+              >
+                {hit.title}
+                {hit.year ? ` (${hit.year})` : ""}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {selected && mediaType === "tv" && (
+          <>
+            <button
+              type="button"
+              className={input}
+              disabled={busy}
+              onClick={() => void chooseHit(selected)}
+            >
+              Load season {season}
+            </button>
+            <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto">
+              {episodes.map((ep) => (
+                <li key={ep.episodeNumber}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="min-h-10 text-left text-sm text-accent"
+                    onClick={() =>
+                      onChoose({
+                        mediaType: "tv",
+                        tmdbId: selected.tmdbId,
+                        title: selected.title,
+                        season,
+                        episode: ep.episodeNumber,
+                        runtimeMinutes: ep.runtimeMinutes,
+                      })
+                    }
+                  >
+                    Episode {ep.episodeNumber}
+                    {ep.name ? `: ${ep.name}` : ""}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    </ReadingDialog>
   );
 }

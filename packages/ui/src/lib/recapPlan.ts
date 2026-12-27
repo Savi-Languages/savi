@@ -29,3 +29,23 @@ export function recapPlan(
   if (!words.length) throw Error("No words with recorded lines to recap yet.");
   return { segments, words };
 }
+
+export function recapCues(
+  words: string[],
+  report: SynthesisReport | null,
+  sidecar: Sidecar | null,
+) {
+  let start: number | null = 0;
+  const rows = report ? [...report.wordBox, ...report.new] : [];
+  return words.map((word) => {
+    const item = rows.find((row) => row.lemma === word);
+    const line = sidecar?.lines.find((l) => l.index === item?.lineIndexes[0]);
+    const at: number | null = line && line.endMs > line.startMs ? start : null;
+    // Both recap planners play the clip twice with 400 ms between plays
+    // and a 900 ms pause before the next word.
+    if (line && line.endMs > line.startMs && start !== null)
+      start += (line.endMs - line.startMs) * 2 + 1300;
+    else start = null;
+    return { word, reading: item?.reading, line, at };
+  });
+}

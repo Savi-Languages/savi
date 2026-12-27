@@ -1,3 +1,4 @@
+import LoadingLabel from "../LoadingLabel";
 // Shown once, before the first scene (SV-10).
 //
 // Scene practice does two things the rest of Savi deliberately does not: it
@@ -14,9 +15,8 @@
 // audio endpoints may keep inputs up to 30 days for reliability and abuse
 // monitoring unless the account has zero data retention. Which settings a
 // given account has (a learner's own key included) is not something this
-// screen can know, so it says "may", and verifies nothing. Changing what this
-// says means bumping CHAT_CONSENT_VERSION, so it is shown again (3 was this
-// correction).
+// screen can know, so it says "may". Bump CHAT_CONSENT_VERSION when the
+// disclosed data use changes, as it did for the version 3 correction.
 
 import { useState } from "react";
 import { acceptChatConsent } from "../../lib/chat/chatConsent";
@@ -24,8 +24,16 @@ import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import FaultNotice from "../FaultNotice";
+import Icon from "../Icon";
+import "../../coast/practice.css";
 
-export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
+export default function ChatDisclosure({
+  onAccepted,
+  onBack,
+}: {
+  onAccepted(): void;
+  onBack(): void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
 
@@ -46,67 +54,76 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
   };
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-5 p-4 md:p-6">
-      <div>
-        <h1 className="text-xl font-medium text-text">
-          Before your first scene
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          Scene practice works differently from the rest of Savi.
-        </p>
-      </div>
-
-      <section
-        className={
-          "flex flex-col gap-4 rounded-card border border-border bg-surface " +
-          "p-4 text-sm"
-        }
-      >
+    <div className="coast-practice scene-setup">
+      <button className="scene-back" aria-label="Back" onClick={onBack}>
+        <Icon name="back" />
+      </button>
+      <h1>Before your first scene</h1>
+      <section className="scene-consent">
         <div>
-          <h2 className="font-medium text-text">
-            Your conversations are saved in the cloud
-          </h2>
+          <span>
+            <Icon name="speech" size={18} />
+          </span>
+          <h2>Scene transcripts</h2>
           <p className="mt-1 text-muted">
-            What you and the characters say is stored in your Savi account, so
-            you can continue a scene on a different device. You can delete any
-            scene, and deleting it removes the transcript too.
+            Soak saves conversations to your account so you can continue on
+            another device. Deleting a scene removes its transcript.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">
-            Speaking sends audio to a transcription service
-          </h2>
+          <span>
+            <Icon name="waveform" size={18} />
+          </span>
+          <h2>Speech is optional</h2>
           <p className="mt-1 text-muted">
-            If you choose to speak your turn, that recording is sent to a
-            speech-to-text provider and comes back as text: Groq first, then
-            OpenAI if Groq cannot answer, or whichever of the two you have added
-            your own key for. Savi never writes the audio anywhere; it is not
-            saved by Savi.
-          </p>
-          <p className="mt-2 text-muted">
-            Each provider handles it under its own terms, which depend on the
-            account it is sent with. Groq may keep transcription audio for up to
-            30 days for reliability and abuse monitoring, unless that account
-            has zero data retention turned on. OpenAI says its transcription
-            endpoint keeps nothing for abuse monitoring. If that is not
-            acceptable to you, type instead; you always can.
+            Soak sends spoken turns to a speech-to-text provider and keeps the
+            text. Your key takes priority, followed by Groq and OpenAI.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">
-            This changes nothing about background listening
-          </h2>
+          <span>
+            <Icon name="privacy" size={18} />
+          </span>
+          <h2>Provider retention</h2>
           <p className="mt-1 text-muted">
-            Audio Savi picks up around you is still transcribed on this device
-            and still never leaves it. That promise is unchanged. This is only
-            about speech you deliberately record, in a feature whose whole point
-            is speaking.
+            Audio retention depends on the account used.
+          </p>
+          <details>
+            <summary>Review provider terms</summary>
+            <ul className="mt-2 list-disc space-y-2 pl-5 text-muted">
+              <li>
+                <strong className="font-medium text-text">Groq</strong> may keep
+                transcription audio for up to 30 days for reliability and abuse
+                monitoring, unless the account has zero data retention enabled.
+              </li>
+              <li>
+                <strong className="font-medium text-text">OpenAI</strong> lists
+                no abuse-monitoring retention for audio transcriptions.
+              </li>
+            </ul>
+          </details>
+        </div>
+
+        <div>
+          <span>
+            <Icon name="headphones" size={18} />
+          </span>
+          <h2>Background listening</h2>
+          <p className="mt-1 text-muted">
+            Background audio is transcribed on this device and stays here.
           </p>
         </div>
       </section>
 
+      <aside className="scene-privacy-note">
+        <Icon name="privacy" size={18} />
+        <span>
+          You can type instead of speaking. Review provider retention before
+          using speech.
+        </span>
+      </aside>
       {error !== null && <FaultNotice fault={error} />}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -114,17 +131,16 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
           type="button"
           onClick={accept}
           disabled={busy}
-          className={
-            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
-            "text-accent-ink transition-opacity hover:opacity-90 " +
-            "disabled:opacity-50"
-          }
+          className="practice-primary"
         >
-          {busy ? "Saving…" : "Got it"}
+          {busy ? (
+            <LoadingLabel>Saving…</LoadingLabel>
+          ) : (
+            <>
+              <Icon name="check" size={18} /> Got it
+            </>
+          )}
         </button>
-        <span className="text-xs text-muted">
-          You'll only see this once, unless what it says changes.
-        </span>
       </div>
     </div>
   );

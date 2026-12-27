@@ -15,7 +15,11 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.ForwardingRenderer;
+import androidx.media3.exoplayer.PlayerMessage;
+import androidx.media3.exoplayer.Renderer;
 import com.getcapacitor.*;
 import java.util.function.Consumer;
 import android.graphics.Bitmap;
@@ -27,9 +31,11 @@ public class PlaybackService extends MediaBrowserService {
   public static Consumer<JSObject> events;
   public String id = "";
   private ExoPlayer player;
+  private PlayerMessage boundaryMessage;
   private MediaSession session;
   private boolean ready = false, ended = false;
-  private long endMs = -1, sleepDeadline = -1;
+  private volatile long endMs = -1;
+  private long sleepDeadline = -1;
   private long lastCheckpointAt = -1;
   private float speed = 1;
   private String owner="";
@@ -81,8 +87,8 @@ public class PlaybackService extends MediaBrowserService {
       journal.sample(SystemClock.elapsedRealtime(),System.currentTimeMillis(),
           player.getCurrentPosition(),player.isPlaying(),speed);
   }
-  private String title="Savi";
-  private String artist="Savi";
+  private String title="Soak";
+  private String artist="Soak";
   /** The library route to restore when the learner taps Android's Now Playing
    * notification. This is deliberately the episode id, not the random native
    * player id that changes every time a source is loaded. */
@@ -95,6 +101,29 @@ public class PlaybackService extends MediaBrowserService {
    *  thread. `artUri` records which URI `art` belongs to, so a stale fetch
    *  landing after the user opened another episode is discarded. */
   private Bitmap art;
+  private Bitmap coastCover;
+
+  private Bitmap currentCover() {
+    if (art != null && artUri.equals(artworkUri)) return art;
+    return episodeId.isEmpty() ? null : coastCover;
+  }
+
+  private void loadCoastCover() {
+    ARTWORK.execute(() -> {
+      Bitmap image = BitmapFactory.decodeResource(
+          getResources(), R.drawable.coast_harbor);
+      if (image == null) return;
+      timer.post(() -> {
+        if (instance != this) return;
+        coastCover = image;
+        if (session != null && currentCover() == image && ready) {
+          metadata();
+          updateNotification();
+        }
+      });
+    });
+  }
+
   private String artUri="";
   private static final java.util.concurrent.ExecutorService ARTWORK =
       java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -260,6 +289,7 @@ public class PlaybackService extends MediaBrowserService {
   public void onCreate() {
     super.onCreate();
     instance = this;
+    loadCoastCover();
     androidx.core.content.ContextCompat.registerReceiver(
         this,
         noisy,
@@ -268,8 +298,8 @@ public class PlaybackService extends MediaBrowserService {
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
         new NotificationChannel(
-            "savi-playback", "Savi playback", NotificationManager.IMPORTANCE_LOW));
-    session = new MediaSession(this, "Savi");
+            "savi-playback", "Soak playback", NotificationManager.IMPORTANCE_LOW));
+    session = new MediaSession(this, "Soak");
     session.setCallback(
         new MediaSession.Callback() {
           @Override public void onSeekTo(long position){seek(position);}
@@ -338,14 +368,21 @@ public class PlaybackService extends MediaBrowserService {
         // The show, not the generic "Episode playback" — this line is the only
         // place the notification could say what is actually playing.
         .setContentText(artist)
-        .setSmallIcon(android.R.drawable.ic_media_play);
-    if(art!=null&&artUri.equals(artworkUri))note.setLargeIcon(art);
+        .setSmallIcon(R.drawable.ic_soak_notification);
+    Bitmap cover = currentCover();
+    if (cover != null) note.setLargeIcon(cover);
     return note
         .setContentIntent(open)
         .setOngoing(player != null && ready && player.isPlaying())
         .addAction(
             new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing?"Pause":"Play", toggle)
                 .build())
+        .addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_rew, "Back 10 seconds",
+            command(4,"rewind")).build())
+        .addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_ff, "Forward 10 seconds",
+            command(5,"forward")).build())
         .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous line",command(2,"previous")).build())
         .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next line",command(3,"next")).build())
         .setStyle(
@@ -398,10 +435,11 @@ public class PlaybackService extends MediaBrowserService {
     if(!artworkUri.isEmpty()) {
       meta.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI,artworkUri)
         .putString(MediaMetadata.METADATA_KEY_ART_URI,artworkUri);
-      if(art!=null&&artUri.equals(artworkUri))
-        meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art);
-      else fetchArtwork(artworkUri);
+      fetchArtwork(artworkUri);
     }
+    Bitmap cover = currentCover();
+    if (cover != null)
+      meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
     session.setMetadata(meta.build());
   }
   /** Resolve a poster URL to a Bitmap once, off the main thread. Artwork is
@@ -409,6 +447,7 @@ public class PlaybackService extends MediaBrowserService {
    *  draws none, so nothing here can interrupt playback. */
   private void fetchArtwork(final String uri) {
     if(uri.equals(artUri))return; // Already fetched, or already in flight.
+    art = null;
     artUri=uri;
     ARTWORK.execute(() -> {
       Bitmap loaded=null;
@@ -426,7 +465,7 @@ public class PlaybackService extends MediaBrowserService {
       if(result==null)return;
       timer.post(() -> {
         // Discard a fetch the user has already navigated away from.
-        if(!uri.equals(artworkUri))return;
+        if (instance != this || !uri.equals(artworkUri)) return;
         art=result;
         metadata();
         updateNotification();
@@ -444,12 +483,8 @@ public class PlaybackService extends MediaBrowserService {
               sleepDeadline = -1;
               pause();
             }
-            if (endMs >= 0 && player.isPlaying() && player.getCurrentPosition() >= endMs) {
-              // A sentence boundary is a pause, not EOF. Repeated state events
-              // must never make the WebView's next Play seek to episode zero.
-              ended = false;
-              player.pause();
-            }
+            if (endMs >= 0 && wasPlaying && player.getCurrentPosition() >= endMs)
+              finishBoundary(player, endMs);
             // Paused positions do not change. Keep the native deadline check,
             // but do not force the WebView/React tree to update 20 times/sec.
             if (wasPlaying) {
@@ -488,7 +523,7 @@ public class PlaybackService extends MediaBrowserService {
     timer.removeCallbacks(tick);
     timer.post(tick);
     currentUri=uri;
-    final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
+    final ExoPlayer candidate = createPlayer();
     player = candidate;
     candidate.setWakeMode(C.WAKE_MODE_LOCAL);
     candidate.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
@@ -537,6 +572,7 @@ public class PlaybackService extends MediaBrowserService {
     // Preparing at the initial position keeps ready=false until that seek
     // has resolved, so an early Play cannot leak audio from the beginning.
     candidate.setMediaItem(MediaItem.fromUri(uri), Math.max(0, start));
+    setBoundary(endMs);
     candidate.setPlaybackSpeed(speed);
     candidate.prepare();
     if(autoPlay)candidate.play();
@@ -578,6 +614,56 @@ public class PlaybackService extends MediaBrowserService {
     saveResume();
   }
 
+  private void setBoundary(long position) {
+    if (boundaryMessage != null) {
+      boundaryMessage.cancel();
+      boundaryMessage = null;
+    }
+    endMs = position;
+    final ExoPlayer source = player;
+    if (source == null || position < 0) return;
+    // Fragmented captures on older devices can report the same UI position
+    // for several ticks. Schedule the stop on the player's media timeline.
+    boundaryMessage = source.createMessage(
+            (type, payload) -> finishBoundary(source, position))
+        .setLooper(source.getApplicationLooper())
+        .setPosition(position)
+        .setDeleteAfterDelivery(false)
+        .send();
+  }
+
+  private void finishBoundary(ExoPlayer source, long position) {
+    if (player != source || endMs != position || ended
+        || !source.getPlayWhenReady()) return;
+    source.pause();
+    // Leave both the decoder and the visible playhead at the clip end.
+    source.seekTo(position);
+    // A clip preview ends at its boundary. An episode is paused there.
+    ended = episodeId.isEmpty();
+    publish(null);
+  }
+
+  private ExoPlayer createPlayer() {
+    DefaultRenderersFactory defaults = new DefaultRenderersFactory(this);
+    return new ExoPlayer.Builder(this, (handler, video, audio, text, metadata) -> {
+      Renderer[] renderers = defaults.createRenderers(handler, video, audio, text, metadata);
+      for (int i = 0; i < renderers.length; i++) {
+        if (renderers[i].getTrackType() != C.TRACK_TYPE_AUDIO) continue;
+        renderers[i] = new ForwardingRenderer(renderers[i]) {
+          @Override public long getDurationToProgressUs(long pos, long elapsed) {
+            long delay = super.getDurationToProgressUs(pos, elapsed);
+            // Media3 checks positioned messages when a renderer next wakes.
+            // Its audio-only sleep reached 270 ms on the Redmi. Keep normal
+            // scheduling for continuous playback and the 10 ms cadence for
+            // clips whose endpoint the playback thread must observe.
+            return endMs < 0 ? delay : Math.min(delay, DEFAULT_DURATION_TO_PROGRESS_US);
+          }
+        };
+      }
+      return renderers;
+    }).build();
+  }
+
   public void load(PluginCall call) {
     try {
       String raw = call.getString("url"), next = call.getString("id");
@@ -604,7 +690,7 @@ public class PlaybackService extends MediaBrowserService {
       if(owner==null)owner="";
       if(episodeId==null)episodeId="";
       lastCheckpointAt=-1;
-      title="Savi";artist="Savi";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
+      title="Soak";artist="Soak";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -674,11 +760,11 @@ public class PlaybackService extends MediaBrowserService {
               !episodeId.equals(call.getString("episodeId", ""))) break;
           sampleListening();
           lang=call.getString("lang","");
-          title=call.getString("title","Savi");
+          title=call.getString("title","Soak");
           String episode=call.getString("episodeId","");
           episodeId=episode==null?"":episode;
           String show=call.getString("artist","");
-          artist=show==null||show.isEmpty()?"Savi":show;
+          artist=show==null||show.isEmpty()?"Soak":show;
           String art=call.getString("artworkUrl","");
           artworkUri=art==null?"":art;
           Double known=call.getDouble("durationMs",0d);
@@ -711,8 +797,8 @@ public class PlaybackService extends MediaBrowserService {
             }
             break;
           }
-          String queuedTitle=call.getString("title","Savi");
-          String queuedArtist=call.getString("artist","Savi");
+          String queuedTitle=call.getString("title","Soak");
+          String queuedArtist=call.getString("artist","Soak");
           String queuedEpisode=call.getString("episodeId","");
           String queuedArtwork=call.getString("artworkUrl","");
           Double queuedDuration=call.getDouble("durationMs",0d);
@@ -754,7 +840,7 @@ public class PlaybackService extends MediaBrowserService {
           saveResume();
           break;
         case "boundary":
-          endMs = call.getDouble("endMs", -1d).longValue();
+          setBoundary(call.getDouble("endMs", -1d).longValue());
           break;
         case "sleep":
           // JSON epoch milliseconds arrive as Long. Capacitor getDouble only
@@ -823,6 +909,7 @@ public class PlaybackService extends MediaBrowserService {
   private void releasePlayer() {
     sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
+    setBoundary(-1);
     ready = false;
     sleepDeadline = -1;
     if (player != null) {
@@ -838,6 +925,10 @@ public class PlaybackService extends MediaBrowserService {
       String action=intent.getAction();
       if (action == null || "resume".equals(action)) ensureForeground();
       if("pause".equals(action))pause();else if("play".equals(action))play();
+      else if(ready && player!=null && "rewind".equals(action))
+        seek(player.getCurrentPosition()-10000);
+      else if(ready && player!=null && "forward".equals(action))
+        seek(player.getCurrentPosition()+10000);
       else if("next".equals(action))navigate(true);else if("previous".equals(action))navigate(false);
     }
     return START_NOT_STICKY;

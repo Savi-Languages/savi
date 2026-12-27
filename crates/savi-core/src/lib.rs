@@ -9,6 +9,7 @@ pub mod encounter;
 pub mod engagement;
 pub mod event;
 pub mod frequency;
+pub mod language_packs;
 pub mod review;
 pub mod simulate;
 pub mod subtitle;

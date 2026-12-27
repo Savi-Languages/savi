@@ -15,7 +15,10 @@ export interface TranscriptGroup {
   endMs: number;
 }
 
-const TERMINAL = /[.?!。！？…]$/u;
+const TERMINAL = /[.?!。！？…][\p{Pe}\p{Pf}"']*$/u;
+const SPEAKER_CUE = /^(?:[-–—－―]\s+|[-－―]?\s*[（(][^（）()\n]{1,35}[）)])/u;
+const POLITE_ENDING = /(?:ます|ました|ません|です|でした)$/u;
+const JAPANESE_NOUN_START = /^[\p{Script=Han}\p{Script=Katakana}]/u;
 const MAX_GAP_MS = 2_500;
 const MAX_LINES = 3;
 const MAX_CHARS = 96;
@@ -26,7 +29,12 @@ function canContinue(
   next: SidecarLine,
   group: TranscriptGroup,
 ): boolean {
-  if (TERMINAL.test(previous.text.trim())) return false;
+  const end = previous.text.trimEnd();
+  const start = next.text.trimStart();
+  if (TERMINAL.test(end) || SPEAKER_CUE.test(start)) return false;
+  // Japanese subtitles often omit the full stop. Preserve two distinct cues
+  // after a polite ending, while still joining continuations such as ますが.
+  if (POLITE_ENDING.test(end) && JAPANESE_NOUN_START.test(start)) return false;
   if (next.startMs - previous.endMs > MAX_GAP_MS) return false;
   if (group.lines.length >= MAX_LINES) return false;
   if (next.endMs - group.startMs > MAX_SPAN_MS) return false;
@@ -42,12 +50,23 @@ function canContinue(
  */
 export function groupTranscriptLines(
   lines: readonly SidecarLine[],
+  dialogue?: readonly number[] | null,
 ): TranscriptGroup[] {
   const groups: TranscriptGroup[] = [];
   for (const [position, line] of lines.entries()) {
     const previous = groups[groups.length - 1];
     const previousLine = previous?.lines[previous.lines.length - 1];
-    if (previous && previousLine && canContinue(previousLine, line, previous)) {
+    // Sound descriptions keep their own timestamp and bookmark target.
+    const spoken =
+      !dialogue ||
+      (dialogue[position] === position &&
+        dialogue[position - 1] === position - 1);
+    if (
+      spoken &&
+      previous &&
+      previousLine &&
+      canContinue(previousLine, line, previous)
+    ) {
       previous.positions.push(position);
       previous.lines.push(line);
       previous.endMs = line.endMs;
@@ -63,13 +82,13 @@ export function groupTranscriptLines(
   return groups;
 }
 
-/** Separator for two visible captions; Japanese text stays contiguous. */
+// A cue can end in a comma or a decomposed accent. Keep French elisions
+// and split hyphenated words attached, as well as Japanese and Chinese text.
+const SPACED_END =
+  /[\p{Script=Latin}\p{Script=Hangul}\p{N}]\p{M}*[,;:)\]”"]*$/u;
+const SPACED_START = /^[("“¿¡\[]*[\p{Script=Latin}\p{Script=Hangul}\p{N}]/u;
 export function transcriptJoiner(previous: string, next: string): string {
-  if (/\s$/u.test(previous) || /^\s/u.test(next)) return "";
-  return /[\p{Script=Latin}\p{Number}]$/u.test(previous) &&
-    /^[\p{Script=Latin}\p{Number}]/u.test(next)
-    ? " "
-    : "";
+  return SPACED_END.test(previous) && SPACED_START.test(next) ? " " : "";
 }
 
 /** Join the visible captions without introducing spaces into Japanese text. */

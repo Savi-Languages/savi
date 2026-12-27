@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
@@ -77,9 +78,11 @@ export default function ReadingExportQueue({
   return (
     <section className="reading-export-queue" aria-label="Anki export queue">
       <p role="status">
-        {loaded
-          ? `${pending.length} pending · ${completed.length} exported`
-          : "Loading exports…"}
+        {loaded ? (
+          `${pending.length} pending · ${completed.length} exported`
+        ) : (
+          <LoadingLabel>Loading exports…</LoadingLabel>
+        )}
       </p>
       {!daemonApi.hasBaseUrl && (
         <p className="reading-small">
@@ -90,7 +93,7 @@ export default function ReadingExportQueue({
         disabled={busy || !pending.length || !daemonApi.hasBaseUrl}
         onClick={() => void run(() => queue.retryAll())}
       >
-        {busy ? "Working…" : "Retry pending exports"}
+        {busy ? <LoadingLabel>Working…</LoadingLabel> : "Retry pending exports"}
       </button>
       {(error || loadError) && (
         <p role="alert" className="reading-error">

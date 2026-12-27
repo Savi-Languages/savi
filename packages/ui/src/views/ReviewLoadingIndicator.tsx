@@ -1,3 +1,4 @@
+import LoadingLabel from "./LoadingLabel";
 export default function ReviewLoadingIndicator({ label }: { label: string }) {
   return (
     <div
@@ -9,14 +10,7 @@ export default function ReviewLoadingIndicator({ label }: { label: string }) {
         "text-accent"
       }
     >
-      <span
-        aria-hidden="true"
-        className={
-          "h-4 w-4 shrink-0 animate-spin rounded-full border-2 " +
-          "border-accent/30 border-t-accent motion-reduce:animate-none"
-        }
-      />
-      <span>{label}</span>
+      <LoadingLabel>{label}</LoadingLabel>
     </div>
   );
 }

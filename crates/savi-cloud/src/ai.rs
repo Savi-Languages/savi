@@ -310,9 +310,19 @@ fn openai_usage(resp: &serde_json::Value) -> Option<Usage> {
     })
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum TranslationMode {
+    #[default]
+    Gloss,
+    Sentence,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslateRequest {
+    #[serde(default)]
+    mode: TranslationMode,
     text: String,
     /// e.g. "en", "es", "ja" — mapped to DeepL's uppercase codes.
     target_lang: String,
@@ -1477,6 +1487,7 @@ fn run_translate(
     // LLM fallback — translation is short + interactive, so prefer fast
     // providers.
     let messages = translate_messages(
+        req.mode,
         &req.text,
         &req.target_lang,
         req.source_lang.as_deref(),
@@ -1486,12 +1497,18 @@ fn run_translate(
         ai.transport.as_ref(),
         &ai.ordered_with(user, Profile::Fast),
         &messages,
-        TRANSLATE_MAX_TOKENS,
+        match req.mode {
+            TranslationMode::Gloss => TRANSLATE_MAX_TOKENS,
+            TranslationMode::Sentence => 1024,
+        },
     )
     // A translation that cannot be produced is a missing LABEL, never
     // an error — the gloss decision still stands and the word renders
     // plain. The chain's reasons are already in the log.
     .ok()?;
+    if req.mode == TranslationMode::Sentence && chat.truncated {
+        return None;
+    }
     Some(TranslateResponse {
         text: chat.text,
         provider: format!("llm:{}", chat.provider),
@@ -1511,6 +1528,7 @@ pub fn gloss_word(
     word: &str,
 ) -> Option<String> {
     let req = TranslateRequest {
+        mode: TranslationMode::Gloss,
         text: word.to_string(),
         target_lang: "en".to_string(),
         source_lang: Some(source_lang.to_string()),
@@ -1522,6 +1540,7 @@ pub fn gloss_word(
 }
 
 fn translate_messages(
+    mode: TranslationMode,
     text: &str,
     target_lang: &str,
     source_lang: Option<&str>,
@@ -1548,8 +1567,10 @@ fn translate_messages(
     vec![
         ChatMessage {
             role: "system".into(),
-            content: "You are a professional translator producing a SHORT \
-             gloss label. Reply with \
+            content: match mode {
+                TranslationMode::Gloss => {
+                    "You are a professional translator \
+                    producing a SHORT gloss label. Reply with \
                       ONLY the translation of the target text — the single \
                        word or short phrase \
                       itself, nothing else. No explanation, no alternatives, \
@@ -1557,7 +1578,17 @@ fn translate_messages(
                       If several senses exist, pick the one that best fits the \
                        context and give \
                       just that. Never write a sentence about the word."
-                .into(),
+                }
+                TranslationMode::Sentence => {
+                    "Translate the entire target \
+                    sentence naturally. Use the surrounding dialogue to \
+                    resolve speakers, omitted subjects, \
+                    tone, and ambiguous words. Translate only the target. \
+                    Preserve a fragment when the speaker trails off. Return \
+                    only the translation."
+                }
+            }
+            .into(),
             cache: false,
         },
         ChatMessage {
@@ -1897,6 +1928,7 @@ pub fn translate_in_context(
     run_translate(
         ai,
         &TranslateRequest {
+            mode: TranslationMode::Gloss,
             text: text.to_string(),
             target_lang: target_lang.to_string(),
             source_lang: Some(source_lang.to_string()),
@@ -2937,6 +2969,7 @@ mod tests {
             Arc::new(FakeLlm::new().with_deepl("k1", Ok(("hola", Some("EN"))))),
         );
         let req = TranslateRequest {
+            mode: TranslationMode::Gloss,
             text: "hi".into(),
             target_lang: "es".into(),
             source_lang: None,
@@ -2954,6 +2987,7 @@ mod tests {
             Arc::new(FakeLlm::new().with_deepl("k1", Ok(("banco", None))));
         let ai = AiState::from_parts(vec![], vec!["k1".into()], fake.clone());
         let req = TranslateRequest {
+            mode: TranslationMode::Gloss,
             text: "bank".into(),
             target_lang: "es".into(),
             source_lang: None,
@@ -2971,6 +3005,7 @@ mod tests {
     #[test]
     fn translate_messages_weaves_in_context_without_translating_it() {
         let with = translate_messages(
+            TranslationMode::Gloss,
             "banco",
             "en",
             Some("es"),
@@ -2986,8 +3021,45 @@ mod tests {
             "instructs not to translate the context"
         );
         // No context → the original one-line form (no "Context:" scaffold).
-        let without = translate_messages("banco", "en", Some("es"), None);
+        let without = translate_messages(
+            TranslationMode::Gloss,
+            "banco",
+            "en",
+            Some("es"),
+            None,
+        );
         assert!(!without.last().unwrap().content.contains("Context:"));
+    }
+
+    #[test]
+    fn sentence_translation_preserves_the_dialogue_and_rejects_partial_answers()
+    {
+        let wire = serde_json::json!({
+            "mode": "sentence", "text": "そうですか。", "targetLang": "en",
+            "sourceLang": "ja", "context": "雨でした。\nそうですか。\n傘は？",
+        });
+        let req: TranslateRequest =
+            serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(req.mode, TranslationMode::Sentence);
+        let messages = translate_messages(
+            req.mode,
+            &req.text,
+            &req.target_lang,
+            req.source_lang.as_deref(),
+            req.context.as_deref(),
+        );
+        assert!(messages[0].content.contains("entire target sentence"));
+        assert!(messages[1]
+            .content
+            .contains(req.context.as_deref().unwrap()));
+
+        let mut legacy = wire;
+        legacy.as_object_mut().unwrap().remove("mode");
+        let old: TranslateRequest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(old.mode, TranslationMode::Gloss);
+        let fake = FakeLlm::new().with_truncated_chat("openrouter", "Is that");
+        let ai = AiState::from_parts(chain(), vec![], Arc::new(fake));
+        assert!(run_translate(&ai, &req, &UserAi::default()).is_none());
     }
 
     #[test]
@@ -3004,6 +3076,7 @@ mod tests {
             Arc::new(fake),
         );
         let req = TranslateRequest {
+            mode: TranslationMode::Gloss,
             text: "hi".into(),
             target_lang: "es".into(),
             source_lang: None,
@@ -3032,6 +3105,7 @@ mod tests {
             fake.clone(),
         );
         let req = TranslateRequest {
+            mode: TranslationMode::Gloss,
             text: "hi".into(),
             target_lang: "ES".into(),
             source_lang: None,

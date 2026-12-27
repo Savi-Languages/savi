@@ -738,6 +738,11 @@ pub trait Store: Send + Sync {
         previous: Option<&str>,
         payload: &str,
     ) -> anyhow::Result<bool>;
+    async fn watch_context_existing_keys(
+        &self,
+        user: &str,
+        keys: &[String],
+    ) -> anyhow::Result<HashSet<String>>;
     async fn watch_context_recent(
         &self,
         user: &str,
@@ -753,6 +758,11 @@ pub trait Store: Send + Sync {
     async fn watch_review_list(
         &self,
         user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_scoped(
+        &self,
+        user: &str,
+        scope: crate::watch_review::ReviewScope<'_>,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
     async fn watch_review_is_bookmark(
         &self,
@@ -1502,6 +1512,44 @@ impl InMemoryStore {
     fn count_served(&self, rows: usize) {
         self.session_rows_served
             .fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl InMemoryStore {
+    fn watch_review_snapshot(
+        &self,
+        user: &str,
+        scope: Option<crate::watch_review::ReviewScope<'_>>,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_review
+            .iter()
+            .filter(|((u, _), i)| {
+                u == user && scope.is_none_or(|s| s.matches(i))
+            })
+            .map(|(_, v)| v.clone())
+            .collect();
+        crate::watch_review::fold_actions(
+            &mut rows,
+            inner
+                .watch_actions
+                .get(user)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        let known = memory_knowledge(&inner, user, &[]);
+        let retired = memory_retired(&inner, user);
+        rows.retain(|item| {
+            !retired.contains(
+                &crate::review_pipeline::content::item_source_key(item),
+            )
+        });
+        crate::review_pipeline::filter_known(&mut rows, &known);
+        rows.sort_by(|a, b| {
+            a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(rows)
     }
 }
 
@@ -2530,6 +2578,23 @@ impl Store for InMemoryStore {
         );
         Ok(())
     }
+    async fn watch_context_existing_keys(
+        &self,
+        user: &str,
+        keys: &[String],
+    ) -> anyhow::Result<HashSet<String>> {
+        let inner = self.inner.lock().unwrap();
+        let owner = user.to_owned();
+        Ok(keys
+            .iter()
+            .filter(|key| {
+                inner
+                    .watch_context
+                    .contains_key(&(owner.clone(), (*key).clone()))
+            })
+            .cloned()
+            .collect())
+    }
     async fn watch_context_recent(
         &self,
         user: &str,
@@ -2550,31 +2615,14 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
         self.review_snapshot_reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let inner = self.inner.lock().unwrap();
-        let mut rows: Vec<_> = inner
-            .watch_review
-            .iter()
-            .filter(|((u, _), _)| u == user)
-            .map(|(_, v)| v.clone())
-            .collect();
-        crate::watch_review::fold_actions(
-            &mut rows,
-            inner
-                .watch_actions
-                .get(user)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        );
-        let known = memory_knowledge(&inner, user, &[]);
-        let retired = memory_retired(&inner, user);
-        rows.retain(|item| {
-            !retired.contains(
-                &crate::review_pipeline::content::item_source_key(item),
-            )
-        });
-        crate::review_pipeline::filter_known(&mut rows, &known);
-        rows.sort_by_key(|r| r.due_at_ms);
-        Ok(rows)
+        self.watch_review_snapshot(user, None)
+    }
+    async fn watch_review_scoped(
+        &self,
+        user: &str,
+        scope: crate::watch_review::ReviewScope<'_>,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        self.watch_review_snapshot(user, Some(scope))
     }
     async fn watch_review_is_bookmark(
         &self,
@@ -3981,6 +4029,7 @@ mod pg {
     async fn retired_ids(
         conn: &mut sqlx::PgConnection,
         user: &str,
+        ids: Option<&[String]>,
     ) -> anyhow::Result<HashSet<String>> {
         let match_cue = "replace(j.payload::jsonb->'line'->>'episodeId',':',\
             '_')=replace(public.review_job_label(w.cue->>'episodeId'),':','_') \
@@ -3998,8 +4047,8 @@ mod pg {
         let query = format!(
             "SELECT w.id FROM (SELECT id,user_id, \
              public.review_index_json(payload) AS cue FROM watch_review \
-             WHERE user_id=$1) w WHERE \
-             EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
+             WHERE user_id=$1 AND ($2::text[] IS NULL OR id=ANY($2))) w \
+             WHERE EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
              j.user_id=w.user_id AND j.status='superseded' AND {match_cue}) \
              AND NOT EXISTS(SELECT 1 FROM review_analysis_jobs j WHERE \
              j.user_id=w.user_id AND j.status NOT IN ('staged','superseded') \
@@ -4007,6 +4056,7 @@ mod pg {
         );
         Ok(sqlx::query_scalar::<_, String>(&query)
             .bind(user)
+            .bind(ids)
             .fetch_all(conn)
             .await?
             .into_iter()
@@ -6491,6 +6541,21 @@ mod pg {
             .await?;
             Ok(())
         }
+        async fn watch_context_existing_keys(
+            &self,
+            user: &str,
+            keys: &[String],
+        ) -> anyhow::Result<HashSet<String>> {
+            let keys: Vec<String> = sqlx::query_scalar(
+                "SELECT key FROM watch_review_context \
+                 WHERE user_id=$1 AND key=ANY($2)",
+            )
+            .bind(user)
+            .bind(keys)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(keys.into_iter().collect())
+        }
         async fn watch_context_recent(
             &self,
             user: &str,
@@ -6554,9 +6619,68 @@ mod pg {
                 .collect::<Vec<_>>();
             let known = self.review_knowledge(user, &forms).await?;
             let retired =
-                retired_ids(&mut *self.pool.acquire().await?, user).await?;
+                retired_ids(&mut *self.pool.acquire().await?, user, None)
+                    .await?;
             items.retain(|item| !retired.contains(&item.id));
             crate::review_pipeline::filter_known(&mut items, &known);
+            Ok(items)
+        }
+        async fn watch_review_scoped(
+            &self,
+            user: &str,
+            scope: crate::watch_review::ReviewScope<'_>,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let (id, fields) = scope.prefilter();
+            let rows = sqlx::query(include_str!("watch_review_scoped.sql"))
+                .bind(user)
+                .bind(id)
+                .bind(r"\u0000")
+                .bind(fields)
+                .persistent(false)
+                .fetch_all(&self.pool)
+                .await?;
+            let mut items = Vec::new();
+            for row in rows {
+                let mut item: crate::watch_review::WatchItem =
+                    serde_json::from_str(row.get("payload"))?;
+                if !scope.matches(&item) {
+                    continue;
+                }
+                item.due_at_ms = row.get("due_at_ms");
+                item.dismissed = row.get("dismissed");
+                let raw: Vec<String> = row.get("actions");
+                let actions = raw
+                    .iter()
+                    .map(|r| serde_json::from_str(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::watch_review::fold_actions(
+                    std::slice::from_mut(&mut item),
+                    &actions,
+                );
+                items.push(item);
+            }
+            if items.is_empty() {
+                return Ok(items);
+            }
+            let forms: Vec<_> = items
+                .iter()
+                .filter_map(|i| i.learning_point.as_ref())
+                .flat_map(|p| p.forms.clone())
+                .collect();
+            let known = if forms.is_empty() {
+                Vec::new()
+            } else {
+                self.review_knowledge(user, &forms).await?
+            };
+            let ids: Vec<_> = items.iter().map(|i| i.id.clone()).collect();
+            let retired =
+                retired_ids(&mut *self.pool.acquire().await?, user, Some(&ids))
+                    .await?;
+            items.retain(|item| !retired.contains(&item.id));
+            crate::review_pipeline::filter_known(&mut items, &known);
+            items.sort_by(|a, b| {
+                a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))
+            });
             Ok(items)
         }
         async fn watch_review_is_bookmark(

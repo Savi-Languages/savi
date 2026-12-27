@@ -1,0 +1,122 @@
+.discover-page {
+  max-width: 758px;
+  padding: 6px 24px 36px;
+  margin: auto;
+  font-family: DM, system-ui, sans-serif;
+}
+.discover-page > button {
+  min-height: 44px;
+  color: var(--coast-ink);
+  text-align: left;
+  min-width: 44px;
+}
+.discover-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.discover-heading button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--coast-soft);
+}
+.discover-heading h1 {
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+.discover-page h2 {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.discover-page header,
+.discover-page footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.discover-page > header {
+  margin: 16px 0;
+}
+.discover-page select {
+  background: var(--coast-canvas);
+  color: var(--coast-focus);
+  font-size: 14px;
+  min-height: 44px;
+}
+.discover-page > article {
+  overflow: hidden;
+  background: var(--coast-soft);
+  border-radius: 22px;
+  margin-bottom: 24px;
+}
+.discover-page > article > div {
+  padding: 20px;
+}
+.discover-page > article > svg {
+  width: 100%;
+  height: clamp(148px, 28vw, 246px);
+  object-fit: cover;
+}
+.discover-page > article p,
+.pick-row small {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.discover-page > article h2 {
+  font-size: 24px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.discover-page footer {
+  margin-top: 18px;
+}
+.discover-page footer button {
+  min-height: 48px;
+  font-weight: 600;
+}
+.discover-page footer button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 28px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  padding: 0 20px;
+}
+.pick-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 20px;
+  text-align: left;
+  color: var(--coast-ink);
+  align-items: center;
+  gap: 14px;
+  padding: 15px 0;
+  width: 100%;
+  border-bottom: 1px solid var(--coast-line);
+  overflow-wrap: anywhere;
+}
+.pick-row > svg:first-child {
+  width: 80px;
+  height: 80px;
+  border-radius: 14px;
+}
+.pick-row small {
+  display: block;
+  margin-top: 6px;
+}
+
+.discover-page > article p.coast-pick-preview {
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discover-page > header {
+  margin: 10px 0;
+}

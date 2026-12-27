@@ -23,14 +23,23 @@ vi.mock("./readingRepository", () => ({
 }));
 vi.mock("./readingAudio", () => ({ loadReadingAudio }));
 const daemon = vi.hoisted(() => ({ hasBaseUrl: true, getEpisodes: episodes }));
-const library = vi.hoisted(() =>
-  vi.fn(async () => ({
-    episodes: [{ id: "episode", source: "drive" }],
-    warnings: [],
-  })),
+const driveFiles = vi.hoisted(() =>
+  vi.fn(async () =>
+    ["audio", "sidecar"].map((saviType) => ({
+      id: saviType,
+      name: saviType,
+      appProperties: { saviType, saviCaptureId: "episode" },
+    })),
+  ),
 );
-vi.mock("./instances", () => ({ daemonApi: daemon }));
-vi.mock("./immersion", () => ({ immersionLibrary: library }));
+vi.mock("./instances", () => ({
+  api: { baseUrl: "http://cloud", token: "dev:review" },
+  daemonApi: daemon,
+  drive: { listReviewEpisodeFiles: driveFiles },
+}));
+vi.mock("./audioSyncSettings", () => ({
+  getAudioSync: () => ({ enabled: true }),
+}));
 vi.mock("./audioSource", () => ({
   resolveSidecar: vi.fn(async () => ({
     lines: [{ sourceStartMs: 0, startMs: 100, endMs: 1800 }],
@@ -56,10 +65,10 @@ describe("watching review", () => {
       id: "episode",
       source: "daemon",
     });
-    expect(library).not.toHaveBeenCalled();
+    expect(driveFiles).not.toHaveBeenCalled();
   });
 
-  it("finds a zero cue in the library on hosts without a daemon", async () => {
+  it("finds a zero cue in Drive on hosts without a daemon", async () => {
     daemon.hasBaseUrl = false;
     const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
     expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
@@ -68,11 +77,11 @@ describe("watching review", () => {
       endMs: 1800,
     });
     expect(episodes).not.toHaveBeenCalled();
-    expect(library).toHaveBeenCalledTimes(1);
-    expect(resolveSidecar).toHaveBeenCalledWith({
-      id: "episode",
-      source: "drive",
-    });
+    expect(driveFiles).toHaveBeenCalledTimes(1);
+    expect(driveFiles).toHaveBeenCalledWith("episode");
+    expect(resolveSidecar).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "episode", source: "drive" }),
+    );
   });
 
   it("never looks up the zero cue for untimed text", async () => {
@@ -83,7 +92,7 @@ describe("watching review", () => {
       textTiming: "untimed",
     } as WatchReviewItem;
     expect(await reviewAudio(cue)).toBeNull();
-    expect(library).not.toHaveBeenCalled();
+    expect(driveFiles).not.toHaveBeenCalled();
     expect(episodes).not.toHaveBeenCalled();
   });
   it(
@@ -109,9 +118,23 @@ describe("watching review", () => {
     },
   );
   it(
-    "keeps later, " +
-      "dismissed and other-language items out of today's " +
-      "queue",
+    "uses the bookmarked text when two " + "subtitle lines share a timestamp",
+    () => {
+      const sidecar = {
+        lines: [
+          { text: "甲", sourceStartMs: 500, startMs: 100, endMs: 250 },
+          { text: "乙", sourceStartMs: 500, startMs: 250, endMs: 500 },
+        ],
+      } as Sidecar;
+      expect(locateReviewAudio(sidecar, 500, "乙")).toEqual({
+        startMs: 250,
+        endMs: 500,
+      });
+      expect(locateReviewAudio(sidecar, 500, "丙")).toBeNull();
+    },
+  );
+  it(
+    "keeps later, " + "dismissed and other-language items out of today's queue",
     () => {
       const base = {
         id: "a",

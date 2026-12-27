@@ -1,0 +1,310 @@
+.book-overview {
+  margin-top: -15px;
+}
+.book-landscape {
+  aspect-ratio: 2;
+  background-image: url("./harbor.svg");
+  background-size: cover;
+  background-position: center;
+  border-radius: 18px;
+}
+.book-overview h1 {
+  font-size: 26px;
+  font-weight: 650;
+  margin: 14px 0 9px;
+}
+dialog.coast-dialog[open] .book-overview p {
+  margin: 0 0 20px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--coast-muted);
+}
+.book-meter {
+  background: var(--coast-wash);
+  padding: 18px;
+  border-radius: 18px;
+  margin: 24px 0 12px;
+}
+.book-meter strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 18px;
+}
+.book-meter strong span {
+  background: var(--coast-canvas);
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 4px 8px;
+}
+.book-meter progress {
+  display: block;
+  margin: 14px 0;
+  width: 100%;
+  height: 7px;
+  accent-color: var(--coast-accent);
+  appearance: none;
+}
+.book-meter progress::-webkit-progress-bar {
+  background: var(--coast-canvas);
+  border-radius: 10px;
+}
+.book-meter progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 10px;
+}
+dialog.coast-dialog[open] .book-overview .book-meter p {
+  margin: 0;
+}
+dialog.coast-dialog[open] .book-overview > p:last-child {
+  margin-top: 18px;
+}
+
+.shelf-empty {
+  text-align: center;
+  padding: 36px 15px 20px;
+}
+.shelf-empty h2 {
+  font-weight: 650;
+  font-size: 20px;
+  margin: 18px 0 12px;
+}
+.shelf-empty p {
+  color: var(--coast-muted);
+  line-height: 1.55;
+  font-size: 15px;
+  margin-bottom: 20px;
+}
+.book-shelf .shelf-empty button {
+  display: block;
+  margin: 10px auto;
+  min-width: 202px;
+  min-height: 48px;
+  font-weight: 600;
+  border-radius: 28px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.book-shelf .shelf-empty button:first-of-type {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.book-shelf .shelf-empty button:last-of-type {
+  background: transparent;
+  font-size: 14px;
+}
+
+.coast-shell:has(.shelf-empty) > nav[aria-label="Main"].grid {
+  display: none;
+}
+.book-shelf .shelf-empty p {
+  margin-bottom: 27px;
+}
+.book-shelf .shelf-empty button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+}
+.book-shelf .shelf-empty button:last-of-type {
+  margin-top: 0;
+  min-height: 44px;
+}
+.book-shelf .shelf-empty {
+  padding-top: 42px;
+}
+
+.reading-credits > div,
+.audio-cover {
+  display: flex;
+  gap: 12px;
+  min-height: 69px;
+  align-items: center;
+}
+.reading-credits > div + div {
+  border-top: 1px solid var(--coast-line);
+}
+.reading-credits > div svg {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 12px;
+}
+.reading-credits > div strong,
+.audio-cover strong {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.audio-cover .book-landscape {
+  width: 58px;
+  aspect-ratio: 1;
+  border-radius: 13px;
+}
+dialog.coast-dialog[open] :is(.reading-credits, .audio-cover) strong small {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+  font-weight: 400;
+  color: var(--coast-muted);
+}
+.reading-credits aside {
+  padding: 15px;
+  border-radius: 16px;
+  background: var(--coast-soft);
+  margin: 16px 0;
+  font-size: 14px;
+}
+dialog.coast-dialog[open] .book-audio > p {
+  font-size: 14px;
+  color: var(--coast-muted);
+  margin: 14px 0 28px;
+}
+dialog.coast-dialog[open] .book-audio .book-meter p {
+  margin: 0;
+}
+dialog.coast-dialog[open] .book-audio input[hidden] {
+  display: none;
+}
+
+dialog.coast-dialog[open] .reader-study-prefs > label {
+  display: grid;
+  grid-template-columns: 1fr 45px;
+  text-align: left;
+  color: var(--coast-ink);
+  align-items: center;
+  gap: 18px;
+  padding: 12px 0;
+  margin: 0;
+  line-height: 22px;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 600;
+}
+.reader-study-prefs > label + label {
+  border-top: 1px solid var(--coast-line);
+}
+dialog.coast-dialog[open] .reader-study-prefs > label small {
+  display: block;
+  line-height: 19px;
+  margin: 5px 0 0;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .reader-study-prefs aside {
+  font-weight: 400;
+  display: flex;
+  gap: 10px;
+  padding: 16px;
+  background: var(--coast-wash);
+  border-radius: 16px;
+  font-size: 14px;
+  margin-block: 12px;
+}
+.reader-study-prefs aside svg {
+  flex: none;
+  color: var(--coast-focus);
+}
+dialog.coast-dialog[open] .reader-study-prefs aside button {
+  display: block;
+  padding: 0;
+  background: none;
+  color: var(--coast-focus);
+}
+dialog.coast-dialog[open] .reader-study-prefs label input[type="checkbox"] {
+  order: 2;
+  grid-column: 2;
+  grid-row: 1;
+  flex: none;
+  appearance: none;
+  padding: 3px;
+  width: 45px;
+  height: 26px;
+  min-height: 0;
+  border-radius: 20px;
+  background: var(--coast-switch);
+  border: none;
+}
+.reader-study-prefs input::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--coast-on-accent);
+  display: block;
+}
+dialog.coast-dialog[open]
+  .reader-study-prefs
+  label
+  input[type="checkbox"]:checked {
+  background: var(--coast-accent);
+}
+.reader-study-prefs input:checked::before {
+  transform: translateX(19px);
+}
+@media (forced-colors: active) {
+  dialog.coast-dialog[open] .reader-study-prefs label input[type="checkbox"] {
+    appearance: auto;
+  }
+}
+.finish-book h3 {
+  margin: 22px 0 10px;
+}
+.finish-book p {
+  margin-bottom: 22px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .coast-sheet-done {
+  gap: 8px;
+}
+
+.finish-next h3 {
+  margin: 0 0 8px;
+  font-weight: 650;
+  font-size: 16px;
+}
+dialog.coast-dialog[open] .finish-next button .finish-cover {
+  flex: 0 0 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.finish-cover svg {
+  width: 100%;
+  height: 100%;
+}
+dialog.coast-dialog[open] .finish-next button.coast-sheet-row {
+  border: 0;
+  padding: 6px 0;
+}
+
+dialog.coast-dialog[open]:has(.book-audio) > div > .reading-dialog-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+dialog.coast-dialog[open] .book-audio .reader-study-prefs label {
+  padding-block: 10px;
+}
+dialog.coast-dialog[open] .book-audio .coast-tool-row {
+  min-height: 60px;
+  padding-block: 8px;
+}
+
+.reading-credits aside {
+  display: flex;
+  gap: 10px;
+}
+.reading-credits aside svg {
+  flex: none;
+}
+.reading-credits summary {
+  cursor: pointer;
+  color: var(--coast-focus);
+  font-size: 14px;
+  padding-block: 14px;
+}

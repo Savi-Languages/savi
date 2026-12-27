@@ -38,6 +38,7 @@ interface Player {
   seek(options: { id: string; position: number }): Promise<void>;
   rate(options: { id: string; value: number }): Promise<void>;
   stop(options: { id: string; keepService?: boolean }): Promise<void>;
+  stopCurrent(): Promise<void>;
   boundary(options: { id: string; endMs: number }): Promise<void>;
   sleep(options: { id: string; deadline: number }): Promise<void>;
   status(options: { id: string }): Promise<State>;
@@ -50,6 +51,10 @@ const player = registerPlugin<Player>("SaviPlayback");
 // The episode player can leave the transcript page while Android's foreground
 // service keeps speaking. Hold its bridge object here so a later visit to the
 // same (or another) player can adopt it instead of tearing the service down.
+function playbackAbort(message = "Playback was cancelled") {
+  return new DOMException(message, "AbortError");
+}
+
 let retainedEpisodeAudio: NativeAudio | null = null;
 let suspendedEpisode: {
   audio: NativeAudio;
@@ -114,19 +119,22 @@ class NativeAudio extends EventTarget {
   private position = 0;
   private loadedCheckpointMs: number | null = null;
   private speed = 1;
-  private boundary: number | null = null;
+  private boundary: number | undefined;
   private sleepDeadline: number | null = null;
   duration = 0;
   paused = true;
   ended = false;
+  private lastNativeEnded = false;
   readyState = 0;
   error: { code: number; message: string } | null = null;
   diagnostic = "";
   private everPlayed = false;
   private listener: Promise<PluginListenerHandle>;
   private generation = 0;
+  private disposed = false;
   private loading = Promise.resolve();
   private readiness = Promise.resolve();
+  private lastSeek = Promise.resolve();
   private resolveReady: (() => void) | null = null;
   private rejectReady: ((error: Error) => void) | null = null;
   private playIntent = 0;
@@ -144,6 +152,7 @@ class NativeAudio extends EventTarget {
     super();
     this.src = src;
     this.options = options;
+    this.boundary = options.endMs;
     this.listener = player.addListener("state", (s) => this.update(s));
   }
   setResumeIdentity(owner?: string, episodeId?: string) {
@@ -172,7 +181,8 @@ class NativeAudio extends EventTarget {
   set currentTime(value: number) {
     this.position = value;
     this.ended = false;
-    void player.seek({ id: this.id, position: value }).catch(() => {});
+    this.lastSeek = player.seek({ id: this.id, position: value });
+    void this.lastSeek.catch(() => {});
   }
   get playbackRate() {
     return this.speed;
@@ -222,10 +232,19 @@ class NativeAudio extends EventTarget {
       void previous?.dispose();
       adoptedTrack = true;
     }
+    if (
+      !adoptedTrack &&
+      s.ended &&
+      this.lastNativeEnded &&
+      !this.ended &&
+      !s.error
+    )
+      return;
     const previousPosition = this.position;
     const wasReady = this.readyState > 0;
     const wasPaused = this.paused;
-    const wasEnded = this.ended;
+    const wasEnded = this.lastNativeEnded && !adoptedTrack;
+    this.lastNativeEnded = s.ended;
     this.position = s.position;
     this.duration = s.duration;
     this.paused = !s.playing;
@@ -263,6 +282,7 @@ class NativeAudio extends EventTarget {
    * React view.  Events are lossy across a WebView remount, so this makes the
    * central control reflect the audio that is actually audible right now. */
   async refresh() {
+    if (!this.src || this.disposed) return;
     const episode = this.options.resumeEpisodeId;
     const generation = this.generation;
     const state = await player
@@ -284,6 +304,8 @@ class NativeAudio extends EventTarget {
   }
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number, preserveQueue = false) {
+    if (this.disposed) return;
+    this.lastSeek = Promise.resolve();
     const gen = ++this.generation;
     const episode = this.options.resumeEpisodeId;
     const owner = this.options.resumeOwner;
@@ -296,7 +318,7 @@ class NativeAudio extends EventTarget {
     const oldQueued = preserveQueue ? null : this.queued;
     if (!preserveQueue) this.queued = null;
     void oldQueued?.source.dispose();
-    this.rejectReady?.(new Error("Playback source changed"));
+    this.rejectReady?.(playbackAbort("Playback source changed"));
     this.readiness = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
@@ -312,6 +334,7 @@ class NativeAudio extends EventTarget {
     }
     this.id = crypto.randomUUID();
     this.ended = false;
+    this.lastNativeEnded = false;
     this.readyState = 0;
     this.error = null;
     this.loadedCheckpointMs = null;
@@ -346,11 +369,12 @@ class NativeAudio extends EventTarget {
           return;
         }
         this.materialized = source;
+        const id = this.id;
         await player.load({
-          id: this.id,
+          id,
           url: source.url,
           startMs: initialMs,
-          endMs: this.boundary ?? this.options.endMs,
+          endMs: this.boundary,
           ...(this.options.resumeOwner
             ? { owner: this.options.resumeOwner }
             : {}),
@@ -364,10 +388,12 @@ class NativeAudio extends EventTarget {
         // Keep the old materialized file alive until native playback has let
         // it go, then reclaim it after the replacement is accepted.
         await oldFile?.dispose();
-        if (!current()) return;
+        if (!current()) {
+          if (this.disposed) await player.stop({ id }).catch(() => {});
+          return;
+        }
         this.acceptedGeneration = gen;
         const info = this.currentInfo();
-        const id = this.id;
         if (info) await player.info({ id, ...info });
         if (!current()) return;
         if (preserveQueue && this.clearing) await this.clearing;
@@ -398,25 +424,68 @@ class NativeAudio extends EventTarget {
   async play() {
     return this.playNative(true);
   }
+  async prepareClipSeek(seek: () => void, allowRecovery = true): Promise<void> {
+    if (this.disposed) throw playbackAbort("Playback was closed");
+    if (!this.generation) this.load();
+    const id = this.id;
+    const intent = this.playIntent;
+    const check = () => {
+      if (this.id !== id || this.disposed || this.playIntent !== intent)
+        throw playbackAbort();
+    };
+    await this.loading;
+    await this.readiness;
+    check();
+    // Restore-on-open and earlier pause snapshots must finish before the
+    // controller arms a boundary against the newly selected position.
+    seek();
+    try {
+      await this.lastSeek;
+      const state = await player.status({ id });
+      check();
+      this.update(state);
+    } catch (error) {
+      check();
+      if (
+        !allowRecovery ||
+        (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE"
+      )
+        throw error;
+      // Another screen may have replaced the retained episode player.
+      // This explicit replay owns the service again at the selected line.
+      this.load(this.currentTime * 1000, true);
+      await this.prepareClipSeek(seek, false);
+    }
+  }
   private async playNative(allowRecovery: boolean): Promise<void> {
+    if (this.disposed) throw playbackAbort("Playback was closed");
     if (this.generation === 0 && this.src) this.load();
     const generation = this.generation,
       intent = this.playIntent;
+    const ready = this.readiness;
     await this.loading;
-    if (this.error) throw Error(this.error.message);
-    await this.readiness;
     if (generation !== this.generation || intent !== this.playIntent)
-      throw new DOMException("Playback was cancelled", "AbortError");
-    if (this.ended) {
-      await player.seek({
-        id: this.id,
-        position: (this.options.startMs ?? 0) / 1000,
-      });
-      if (generation !== this.generation || intent !== this.playIntent)
-        throw new DOMException("Playback was cancelled", "AbortError");
-      this.ended = false;
-    }
+      throw playbackAbort();
+    if (this.error) throw Error(this.error.message);
+    await ready;
     try {
+      const seek = this.lastSeek;
+      try {
+        await seek;
+      } finally {
+        if (this.lastSeek === seek) this.lastSeek = Promise.resolve();
+      }
+      if (generation !== this.generation || intent !== this.playIntent)
+        throw playbackAbort();
+      if (this.ended) {
+        await player.seek({
+          id: this.id,
+          position: (this.options.startMs ?? 0) / 1000,
+        });
+        if (generation !== this.generation || intent !== this.playIntent)
+          throw playbackAbort();
+        this.ended = false;
+      }
       await player.play({ id: this.id });
     } catch (error) {
       // Android may retire a paused service while the WebView stays alive.
@@ -428,7 +497,7 @@ class NativeAudio extends EventTarget {
       )
         throw error;
       if (generation !== this.generation || intent !== this.playIntent)
-        throw new DOMException("Playback was cancelled", "AbortError");
+        throw playbackAbort();
       this.load(this.currentTime * 1000, true);
       await this.playNative(false);
     }
@@ -495,20 +564,24 @@ class NativeAudio extends EventTarget {
       throw error;
     }
   }
-  dispose() {
+  dispose(stopped?: Promise<void>) {
+    if (this.disposed) return;
+    this.disposed = true;
     this.generation++;
     this.playIntent++;
     this.queueIntent++;
-    this.rejectReady?.(new Error("Playback was closed"));
+    this.rejectReady?.(playbackAbort("Playback was closed"));
     const file = this.materialized;
     this.materialized = null;
     const queued = this.queued;
     this.queued = null;
-    void player
-      .stop({
+    void (
+      stopped ??
+      player.stop({
         id: this.id,
         ...(!this.options.keepAlive ? { keepService: true } : {}),
       })
+    )
       .then(async () => {
         await file?.dispose();
         await queued?.source.dispose();
@@ -530,7 +603,7 @@ class NativeAudio extends EventTarget {
     this.load(positionMs, true);
   }
   setPlaybackBoundary(endMs: number | null) {
-    this.boundary = endMs;
+    this.boundary = endMs ?? undefined;
     void player.boundary({ id: this.id, endMs: endMs ?? -1 }).catch(() => {});
   }
   setSleepDeadline(epochMs: number | null) {
@@ -542,7 +615,11 @@ class NativeAudio extends EventTarget {
   }
   pause() {
     this.playIntent++;
-    void player.pause({ id: this.id }).catch(() => {});
+    if (!this.paused) {
+      this.paused = true;
+      this.dispatchEvent(new Event("pause"));
+    }
+    void player.pause({ id: this.id }).catch(() => this.refresh());
   }
   removeAttribute(name: string) {
     if (name === "src") this.src = "";
@@ -553,6 +630,14 @@ class NativeAudio extends EventTarget {
 }
 export function releaseEpisodeAudio() {
   retainedEpisodeAudio?.dispose();
+}
+
+export function stopAccountPlayback() {
+  suspendedEpisode = null;
+  const stopped = player.stopCurrent();
+  retainedEpisodeAudio?.dispose(stopped);
+  for (const audio of transientAudios) audio.dispose(stopped);
+  void stopped.catch(() => {});
 }
 
 export function nativeAudio(

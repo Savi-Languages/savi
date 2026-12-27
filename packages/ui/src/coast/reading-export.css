@@ -1,0 +1,47 @@
+dialog.coast-dialog .reading-export label.subtitle-pref {
+  display: flex;
+  flex-direction: row;
+  margin: 0;
+  min-height: 56px;
+  padding: 8px 0;
+  font:
+    620 16px/1.4 DM,
+    system-ui,
+    sans-serif;
+}
+dialog.coast-dialog .reading-export .subtitle-pref select {
+  min-width: 144px;
+  background-color: var(--coast-surface);
+  border: 1px solid var(--coast-line);
+  appearance: auto;
+}
+.reading-export p {
+  margin: 16px 0 8px;
+  color: var(--coast-muted);
+}
+
+dialog.coast-dialog .reading-export .audio-cover {
+  margin: 6px 0 12px;
+}
+dialog.coast-dialog .reading-export .audio-cover strong span {
+  font-size: 17px;
+}
+.coast-dialog .export-book {
+  min-height: 110px;
+}
+.coast-dialog .export-book > svg {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--coast-surface);
+  color: var(--coast-accent);
+}
+.coast-dialog .export-book strong {
+  font-size: 17px;
+}
+.coast-dialog .export-book small {
+  font-size: 14px;
+  margin-top: 4px;
+}

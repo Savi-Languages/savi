@@ -4,11 +4,12 @@ import { blocksPlayerShortcut } from "./PlayerView";
 
 describe("player keyboard shortcut target guard", () => {
   it(
-    "keeps arrows and Space active after ordinary player buttons are " +
-      "clicked",
+    "keeps arrow navigation after " +
+      "clicking a button and lets Space press it",
     () => {
       const button = document.createElement("button");
-      expect(blocksPlayerShortcut(button)).toBe(false);
+      expect(blocksPlayerShortcut(button, "ArrowRight")).toBe(false);
+      expect(blocksPlayerShortcut(button, " ")).toBe(true);
     },
   );
 

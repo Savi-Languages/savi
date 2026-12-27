@@ -1,7 +1,18 @@
+import BackgroundListening from "./BackgroundListening";
+import ConnectionHelp from "./ConnectionHelp";
+import AccountSettings from "./AccountSettings";
+import ReaderAppearance from "./ReaderAppearance";
+import LearningLanguage from "./LearningLanguage";
+import Icon from "./Icon";
+import { changeAppearance, changeMotion } from "../lib/appearance";
+import { goBack, navigate } from "../lib/navigation";
+import Appearance from "./Appearance";
+import VocabularySetup from "./VocabularySetup";
+import LoadingLabel from "./LoadingLabel";
 import { accountSubject } from "../lib/accountSubject";
 import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
-import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
+import { langName, useAppLang } from "../lib/appLang";
 import {
   setCondensedPlayback,
   useCondensedPlayback,
@@ -10,8 +21,9 @@ import {
   setWordToolsPreference,
   useWordToolsPreference,
 } from "../lib/wordToolsPreference";
-import { api, daemonApi, queue } from "../lib/instances";
-import { describeQueueDrain } from "../lib/offlineQueue";
+import { api, queue } from "../lib/instances";
+import { syncAccountProgress } from "../lib/accountProgress";
+import ProgressSyncPanel from "./ProgressSyncPanel";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
 import ScenePracticeSection from "./ScenePracticeSection";
@@ -19,16 +31,26 @@ import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 import {
+  PreferencePage as SettingsGroup,
+  PreferenceFilter,
+} from "./SettingsGroup";
+import {
   updateTranscriptSync,
   useTranscriptSync,
 } from "../lib/transcriptSyncSettings";
 
 interface Props {
+  background?: boolean;
+  privacyOnly?: boolean;
+  drive?: boolean;
+  languagePack?: import("react").ReactNode;
+  listening?: import("./BackgroundListening").ListeningControl;
   mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
   /**
    * When provided (the web/desktop hosts pass it), render a sign-out action.
    */
+  email?: string;
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
    *  Tauri opener; defaults to window.open. */
@@ -49,15 +71,20 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 // token was a foot-gun. DriveSyncSection is reused verbatim; it brings its own
 // styles.css classes.
 export default function SettingsPage({
+  background,
+  privacyOnly,
+  drive,
+  email,
   onSignOut,
   openExternal,
   mobile,
+  listening,
   mobileCapture,
+  languagePack,
 }: Props) {
-  const [queued, setQueued] = useState(0);
+  const [sceneRevision, updateScenes] = useState(0);
   const [retained, setRetained] = useState(0);
   const [recoverable, setRecoverable] = useState(0);
-  const [ownsLegacy, setOwnsLegacy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [recoveryOwner] = useState(() => {
     try {
@@ -67,6 +94,8 @@ export default function SettingsPage({
     }
   });
   const [status, setStatus] = useState<string | null>(null);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [privacyStatus, setPrivacyStatus] = useState("");
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
@@ -76,10 +105,9 @@ export default function SettingsPage({
   const transcriptSync = useTranscriptSync();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
   // selectable instead of silently snapping to another language.
-  const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
+  const [choosing, setChoosing] = useState(false);
 
   useEffect(() => {
-    void queue.count().then(setQueued);
     void queue.retainedCount().then(setRetained);
     void queue.recoverableCount().then(setRecoverable);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
@@ -108,132 +136,122 @@ export default function SettingsPage({
       .catch(() => {});
   };
 
-  const syncNow = async () => {
-    setStatus("Syncing…");
+  async function savePrivacy(enabled: boolean) {
+    setSavingPrivacy(true);
+    setPrivacyStatus("");
     try {
-      const result = await queue.drain(api, daemonApi);
-      setQueued(result.remaining);
-      setStatus(describeQueueDrain(result));
+      const saved = await updateTranscriptSync(api, enabled);
+      if (saved.enabled) void syncAccountProgress().catch(() => {});
+      setPrivacyStatus(
+        saved.enabled
+          ? "Captured transcripts can sync across devices."
+          : "Captured transcripts stay on this device.",
+      );
     } catch {
-      setStatus("Sync failed — a backend is unreachable.");
+      setPrivacyStatus(
+        enabled
+          ? "Sync could not be enabled. Try again when connected."
+          : "Sync is off here. Your account still needs updating.",
+      );
+    } finally {
+      setSavingPrivacy(false);
     }
-  };
+  }
 
-  return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader title="Settings" />
-      <NetflixImportSection />
-
-      <section className="flex flex-col gap-2">
-        <label htmlFor="savi-lang" className="text-sm font-medium text-muted">
-          Learning language
-        </label>
-        <select
-          id="savi-lang"
-          className={
-            "min-h-11 w-full max-w-56 rounded-[10px] border border-border " +
-            "bg-surface-2 px-3 text-text"
-          }
-          value={lang}
-          onChange={(e) => setAppLang(e.target.value, api)}
-        >
-          {langOptions.map((code) => (
-            <option key={code} value={code}>
-              {langName(code)}
-            </option>
-          ))}
-        </select>
-        <p className="text-sm text-muted">
-          Spanish, French, German, Japanese and English are analyzed in full —
-          words fold onto their dictionary form and the coverage chart works.
-          Korean and Chinese record what you meet, but nothing lemmatizes them
-          yet.
-        </p>
-      </section>
-
-      <section
-        className={
-          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
-        }
-      >
-        <label htmlFor="savi-gloss-threshold" className="text-sm font-medium">
-          Gloss words below {Math.round(glossThreshold * 100)}% recall
-        </label>
+  const [query, setQuery] = useState("");
+  const [night, setNight] = useState(
+    () => document.documentElement.dataset.coast === "dark",
+  );
+  const [motion, setMotion] = useState(() =>
+    document.documentElement.hasAttribute("data-reduce-motion"),
+  );
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      setNight(document.documentElement.dataset.coast === "dark"),
+    );
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-coast"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  const filter = query.trim().toLowerCase();
+  const transcriptControl = (descriptionId: string) => (
+    <section className="settings-item">
+      <label className="settings-toggle">
+        <span>Sync captured transcripts</span>
         <input
-          id="savi-gloss-threshold"
-          type="range"
-          min={0.5}
-          max={0.95}
-          step={0.05}
-          value={glossThreshold}
-          onChange={(e) => saveGlossThreshold(Number(e.target.value))}
-          aria-label="Gloss threshold"
-          className="w-full max-w-sm accent-[var(--color-accent)]"
+          type="checkbox"
+          className="h-5 w-5 accent-[var(--color-accent)]"
+          aria-describedby={descriptionId}
+          checked={transcriptSync.enabled}
+          disabled={savingPrivacy}
+          onChange={(event) => void savePrivacy(event.target.checked)}
         />
-        <p className="text-sm text-muted">
-          Subtitles show a translation label for words the reviewer estimates
-          you'd recall less confidently than this. Lower = fewer labels, more
-          retrieval practice.
-        </p>
-      </section>
+      </label>
+      <p id={descriptionId} className="text-sm text-muted">
+        Bookmarks and positions sync automatically when signed in. Turn this on
+        to also upload transcript text. Turning it off leaves existing cloud
+        copies in place. Translation and study can send selected passages.
+      </p>
+      <p role="status" className="empty:hidden text-sm text-muted">
+        {savingPrivacy ? (
+          <LoadingLabel>Saving…</LoadingLabel>
+        ) : (
+          privacyStatus ||
+          (transcriptSync.pendingOptOut &&
+            "Sync is off here. Your account still needs updating.")
+        )}
+      </p>
+      {transcriptSync.pendingOptOut && !savingPrivacy && (
+        <button
+          type="button"
+          className="settings-key-trigger justify-self-start"
+          onClick={() => void savePrivacy(false)}
+        >
+          Retry account update
+        </button>
+      )}
+    </section>
+  );
+  const privacy = transcriptControl("savi-transcript-privacy");
+  const recovery = (
+    <>
+      {recoverable > 0 && (
+        <RecoveryConfirmation
+          key={recoverable}
+          recoverable={recoverable}
+          recovering={recovering}
+          confirm={() => {
+            setRecovering(true);
 
-      <section
-        className={
-          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
-        }
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label htmlFor="savi-word-tools" className="text-sm font-medium">
-            Word help while listening
-          </label>
-          <input
-            id="savi-word-tools"
-            type="checkbox"
-            checked={wordTools.enabled}
-            onChange={(e) => setWordToolsPreference(api, e.target.checked)}
-            className="h-5 w-5 accent-[var(--color-accent)]"
-          />
-        </div>
-        <p className="text-sm text-muted">
-          Show furigana, word-status colors, and tap-for-definition help in
-          episode transcripts. Turn this off when you want a plain transcript.
-        </p>
-      </section>
-
-      <section
-        className={
-          "flex flex-col gap-2 rounded-card border border-border bg-surface " +
-          "p-4"
-        }
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label
-            htmlFor="savi-condensed-playback"
-            className="text-sm font-medium"
-          >
-            Default to dialogue only
-          </label>
-          <input
-            id="savi-condensed-playback"
-            type="checkbox"
-            checked={condensedPlayback.enabled}
-            onChange={(e) => setCondensedPlayback(api, e.target.checked)}
-            className="h-5 w-5 accent-[var(--color-accent)]"
-          />
-        </div>
-        <p className="text-sm text-muted">
-          Skip the long gaps between dialogue lines while re-listening. Leave
-          this off to play the full episode, including music, ambience, and
-          scene context. You can also change this directly in the player at any
-          time.
-        </p>
-      </section>
-
-      <section
-        className={
-          "flex flex-col gap-2 rounded-card border border-border bg-surface p-4"
-        }
-      >
+            void queue
+              .recoverLegacy(recoveryOwner)
+              .then(async (count) => {
+                setRetained(await queue.retainedCount());
+                setRecoverable(await queue.recoverableCount());
+                setStatus(`Recovered ${count} events for this account.`);
+                void syncAccountProgress().catch(() => {});
+              })
+              .catch((e) =>
+                setStatus(
+                  e instanceof Error
+                    ? e.message
+                    : "Recovery failed. Your activity is still stored.",
+                ),
+              )
+              .finally(() => setRecovering(false));
+          }}
+        />
+      )}
+    </>
+  );
+  const practice = (
+    <BackgroundListening
+      control={listening}
+      count={deliberateApps.split(",").filter((v) => v.trim()).length}
+    >
+      <section className="settings-item">
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
         </label>
@@ -260,16 +278,10 @@ export default function SettingsPage({
           }
         />
         <p className="text-sm text-muted">
-          Comma-separated app ids. Audio Savi hears from these counts as focused
-          practice rather than background listening — the system tap can't tell
-          a drill from a playlist, so you name the difference. Matching is a
-          case-insensitive prefix, so{" "}
-          <code className="text-text">com.rosettastone</code> covers every app
-          they ship. Applies to past sessions too.
+          Enter app IDs separated by commas. Matching prefixes count toward
+          focused practice, including past sessions.
         </p>
-        {/* Nobody knows their apps' bundle ids, and guessing one silently does
-            nothing. The daemon already reports which apps it has heard from —
-            offering those as one tap turns a guess into a choice. */}
+        {/* Suggest the app IDs already present in listening history. */}
         <HeardApps
           selected={deliberateApps}
           onAdd={(id) => {
@@ -287,177 +299,320 @@ export default function SettingsPage({
           }}
         />
       </section>
-      {mobile && (
-        <section
-          className={
-            "rounded-card border border-border bg-surface p-4 " + "space-y-2"
-          }
-        >
-          <h2 className="font-medium">Savi on your phone</h2>
-          <p>
-            Your account, knowledge, history, and synced recordings are shared
-            with desktop Savi.
-          </p>
-          <p>
-            Anki evidence refresh options appear in Watch & Review. Sync
-            recordings in desktop settings to listen here. Recording options
-            available on this phone appear below.
-          </p>
-          <p>
-            Played recordings are cached on this device. Use Download for
-            offline on an episode to keep a copy until you remove it.
-          </p>
-        </section>
-      )}
-      {/* Below the card that says "Recording options … appear below". */}
-      {mobileCapture}
-
-      <section
+    </BackgroundListening>
+  );
+  if (background && listening)
+    return (
+      <div className="settings-page background-page">
+        <button className="back-settings" onClick={goBack}>
+          <Icon name="back" size={16} />
+          Settings
+        </button>
+        <h1>Background listening</h1>
+        {practice}
+      </div>
+    );
+  const audioSettings = (
+    <DriveSyncSection
+      openExternal={openExternal ?? defaultOpenExternal}
+      transcriptState={
+        transcriptSync.pendingOptOut
+          ? "Opt-out pending"
+          : transcriptSync.enabled
+            ? "Account"
+            : "Local"
+      }
+      privacy={transcriptControl("drive-transcript-privacy")}
+    />
+  );
+  if (drive)
+    return (
+      <div
         className={
-          "rounded-card border border-border bg-surface p-4 " + "space-y-2"
+          "settings-page coast-drive " + "mx-auto flex max-w-2xl flex-col p-6"
         }
       >
-        <h2 className="font-medium">Transcript privacy</h2>
-        <label className="flex items-start gap-3 text-sm">
+        <button className="preferences-back" aria-label="Back" onClick={goBack}>
+          <Icon name="back" size={20} />
+        </button>
+        <PageHeader title="Google Drive audio" />
+        {audioSettings}
+      </div>
+    );
+  return (
+    <div className="settings-page mx-auto flex max-w-2xl flex-col p-4 md:p-6">
+      <button className="preferences-back" aria-label="Back" onClick={goBack}>
+        <Icon name="back" size={20} />
+      </button>
+      <PageHeader title="Settings" />
+      {choosing && <LearningLanguage close={() => setChoosing(false)} />}
+      <div className="pref-find">
+        <Icon name="search" size={18} />
+        <input
+          type="search"
+          className="settings-search"
+          placeholder="Find a preference"
+          aria-label="Find a preference"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <PreferenceFilter.Provider value={filter}>
+        <AccountSettings
+          privacyOnly={privacyOnly}
+          email={email}
+          filter={filter}
+          privacy={privacy}
+          practice={practice}
+          audio={audioSettings}
+          providers={
+            <AiProvidersSection
+              onSceneChange={() => updateScenes((v) => v + 1)}
+            />
+          }
+          recovery={recovery}
+          earlier={recoverable}
+          status={status}
+          signOut={onSignOut}
+        />
+        <div hidden={!"learning language".includes(filter)}>
+          <section className="settings-group">
+            <button className="pref-row" onClick={() => setChoosing(true)}>
+              <Icon name="globe" size={20} />
+              <span>
+                Learning language
+                <small className="block text-muted">{langName(lang)}</small>
+              </span>
+            </button>
+
+            {(lang === "ko" || lang === "zh") && (
+              <p className="text-sm text-muted">
+                Encounters are recorded. Word coverage is unavailable in this
+                language.
+              </p>
+            )}
+          </section>
+          {languagePack}
+        </div>
+        <label className="pref-toggle" hidden={!"night mode".includes(filter)}>
+          <Icon name="moon" size={20} />
+          Night mode
           <input
             type="checkbox"
-            className="mt-1"
-            checked={transcriptSync.enabled}
-            onChange={(event) => {
-              const enabled = event.currentTarget.checked;
-              setStatus("Saving transcript sync preference…");
-              void updateTranscriptSync(api, enabled)
-                .then((saved) =>
-                  setStatus(
-                    saved.enabled
-                      ? "Captured transcripts can sync across devices."
-                      : "Captured transcripts stay on this device.",
-                  ),
-                )
-                .catch(() =>
-                  setStatus(
-                    "Transcript sync preference could not be saved. " +
-                      "Captured transcripts remain local.",
-                  ),
-                );
+            role="switch"
+            checked={night}
+            onChange={(e) =>
+              changeAppearance(e.target.checked ? "dark" : "light")
+            }
+          />
+        </label>
+        <label
+          className="pref-toggle"
+          hidden={!"reduce motion".includes(filter)}
+        >
+          <Icon name="sliders" size={20} />
+          Reduce motion
+          <input
+            type="checkbox"
+            role="switch"
+            checked={motion}
+            onChange={(e) => {
+              setMotion(e.target.checked);
+              changeMotion(e.target.checked);
             }}
           />
-          <span>
-            <span className="block text-text">
-              Sync captured transcript text
-            </span>
-            Off by default. When off—or while Savi is offline—new captured show
-            and device-audio readings and their progress are saved locally.
-            Turning this off does not delete previously synced copies.
-            Translations you enable and explicit study actions may send selected
-            passages.
-          </span>
         </label>
-      </section>
+        {!filter && <h2 className="pref-subtitle">Study</h2>}
 
-      <section
-        className={
-          "flex flex-wrap items-center justify-between gap-3 rounded-card " +
-          "border border-border bg-surface p-4"
-        }
-      >
-        <span className="text-[15px]">
-          {retained > 0 && (
-            <span className="block text-sm">
-              {retained} older or other-account events remain safely stored on
-              this device. Their ownership must be established before syncing.
-            </span>
-          )}
-          {queued} event{queued === 1 ? "" : "s"} queued offline
-        </span>
-        <button
-          className={
-            "min-h-11 rounded-[10px] border border-border px-4 text-accent " +
-            "hover:bg-surface-2"
-          }
-          onClick={() => void syncNow()}
+        <SettingsGroup
+          title="Playback and subtitles"
+          keywords="dialogue gloss furigana threshold"
+          icon="captions"
         >
-          Sync now
-        </button>
-        {status && <p className="w-full text-sm text-muted">{status}</p>}
-      </section>
-
-      {recoverable > 0 && (
-        <section
-          className={
-            "rounded-card border border-border bg-surface p-4 " + "space-y-2"
-          }
-        >
-          <h2 className="font-medium">Recover older offline activity</h2>
-          <p>
-            {recoverable} older events on this device have no account recorded.
-            Recover them only if they belong to you. Recovery adds them to this
-            account’s sync queue.
-          </p>
-          <label className="flex items-start gap-3">
+          <div className="settings-group">
+            <button className="pref-row" onClick={() => setChoosing(true)}>
+              <Icon name="globe" />
+              <span>
+                Learning language
+                <small className="block text-muted">{langName(lang)}</small>
+              </span>
+            </button>
+          </div>
+          <section className="settings-item">
+            <label className="settings-toggle">
+              <span>Word help while listening</span>
+              <input
+                id="savi-word-tools"
+                type="checkbox"
+                checked={wordTools.enabled}
+                onChange={(e) => setWordToolsPreference(api, e.target.checked)}
+                className="h-5 w-5 accent-[var(--color-accent)]"
+              />
+            </label>
+            <p className="text-sm text-muted">
+              Show furigana, vocabulary colors, and word lookups in episode
+              transcripts.
+            </p>
+          </section>
+          <section className="settings-item">
+            <label className="settings-toggle">
+              <span>Default to dialogue only</span>
+              <input
+                id="savi-condensed-playback"
+                type="checkbox"
+                checked={condensedPlayback.enabled}
+                onChange={(e) => setCondensedPlayback(api, e.target.checked)}
+                className="h-5 w-5 accent-[var(--color-accent)]"
+              />
+            </label>
+            <p className="text-sm text-muted">
+              Skip gaps between lines. You can change this in the player.
+            </p>
+          </section>
+          <section className="settings-item">
+            <label
+              htmlFor="savi-gloss-threshold"
+              className="text-sm font-medium"
+            >
+              Gloss words below{" "}
+              <output>{Math.round(glossThreshold * 100)}% recall</output>
+            </label>
             <input
-              type="checkbox"
-              checked={ownsLegacy}
-              onChange={(event) => setOwnsLegacy(event.target.checked)}
+              id="savi-gloss-threshold"
+              type="range"
+              min={0.5}
+              max={0.95}
+              step={0.05}
+              value={glossThreshold}
+              onChange={(e) => saveGlossThreshold(Number(e.target.value))}
+              aria-label="Gloss threshold"
+              className="w-full max-w-sm accent-[var(--color-accent)]"
             />
-            This older activity belongs to me.
-          </label>
-          <button
-            type="button"
-            disabled={!ownsLegacy || recovering}
-            className={
-              "min-h-11 rounded-[10px] border border-border px-4 " +
-              "text-accent"
-            }
-            onClick={() => {
-              setRecovering(true);
-              void queue
-                .recoverLegacy(recoveryOwner)
-                .then(async (count) => {
-                  setQueued(await queue.count());
-                  setRetained(await queue.retainedCount());
-                  setRecoverable(await queue.recoverableCount());
-                  setStatus(
-                    `Recovered ${count} events. Choose Sync now to send them.`,
-                  );
-                })
-                .catch((e) =>
-                  setStatus(
-                    e instanceof Error
-                      ? e.message
-                      : "Recovery failed. Your activity is still stored.",
-                  ),
-                )
-                .finally(() => setRecovering(false));
-            }}
-          >
-            Recover my activity
-          </button>
-        </section>
-      )}
-
-      <TargetSettingsSection />
-      <ScenePracticeSection />
-
-      <AiProvidersSection />
-
-      <ApiKeysSection />
-
-      <section className="rounded-card border border-border bg-surface p-4">
-        <DriveSyncSection openExternal={openExternal ?? defaultOpenExternal} />
-      </section>
-
-      {onSignOut && (
-        <button
-          className={
-            "min-h-11 self-start rounded-[10px] border border-border px-4 " +
-            "text-danger hover:bg-surface-2"
-          }
-          onClick={onSignOut}
+            <p className="text-sm text-muted">
+              Lower the threshold to see fewer subtitle hints.
+            </p>
+          </section>
+        </SettingsGroup>
+        <SettingsGroup
+          title="Reader appearance"
+          icon="book"
+          keywords="furigana size night font text spacing"
         >
-          Sign out
-        </button>
-      )}
+          <ReaderAppearance />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Study and vocabulary"
+          keywords="targets words anki import"
+          icon="globe"
+        >
+          {lang === "ja" && <VocabularySetup />}
+          <TargetSettingsSection />
+        </SettingsGroup>
+        <SettingsGroup title="Situation practice" icon="speech">
+          <ScenePracticeSection key={sceneRevision} />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Review settings"
+          keywords="appearance flashcard ratings"
+          icon="review"
+        >
+          <Appearance key={String(night)} />
+        </SettingsGroup>
+        {!filter && <h2 className="pref-subtitle">Your data</h2>}
+        <SettingsGroup title="Progress sync" icon="cloud">
+          <ProgressSyncPanel key={String(transcriptSync.enabled)} />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Privacy and sync"
+          keywords="transcript recover offline activity"
+          icon="settings"
+        >
+          {privacy}
+          {(retained > 0 || status) && (
+            <section
+              className={
+                "flex flex-wrap items-center justify-between gap-3 " +
+                "rounded-card border border-border bg-surface p-4"
+              }
+            >
+              <span className="text-[15px]">
+                {retained > 0 && (
+                  <span className="block text-sm">
+                    {retained} older or other-account events remain safely
+                    stored on this device. Their ownership must be established
+                    before syncing.
+                  </span>
+                )}
+              </span>
+              {status && (
+                <p role="status" className="w-full text-sm text-muted">
+                  {status}
+                </p>
+              )}
+            </section>
+          )}
+          {recovery}
+        </SettingsGroup>
+        <SettingsGroup
+          title="Google Drive audio"
+          keywords="audio sync google drive"
+          icon="cloud"
+        >
+          {audioSettings}
+        </SettingsGroup>
+        <SettingsGroup
+          title="Import viewing history"
+          keywords="netflix"
+          icon="stats"
+        >
+          <NetflixImportSection />
+        </SettingsGroup>
+        {listening ? (
+          <div
+            className="settings-group"
+            hidden={
+              !(
+                "background listening practice apps deliberate " +
+                "activity recording tray consent"
+              ).includes(filter)
+            }
+          >
+            <button
+              className="pref-row"
+              onClick={() => navigate({ page: "settings", background: true })}
+            >
+              <Icon name="headphones" />
+              <span>Background listening</span>
+            </button>
+          </div>
+        ) : (
+          practice
+        )}
+        <SettingsGroup
+          title="AI providers"
+          keywords="models keys"
+          icon="sparkles"
+        >
+          <AiProvidersSection
+            onSceneChange={() => updateScenes((v) => v + 1)}
+          />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Subtitle keys"
+          keywords="opensubtitles"
+          icon="captions"
+        >
+          <ApiKeysSection />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Connection help"
+          keywords="diagnostics troubleshooting network"
+          icon="cloud"
+        >
+          <ConnectionHelp drive />
+        </SettingsGroup>
+      </PreferenceFilter.Provider>
+      {mobile && mobileCapture}
     </div>
   );
 }
@@ -511,7 +666,7 @@ function HeardApps({
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-xs text-muted">
-        Apps Savi has heard, tap to add:
+        Apps Soak has heard, tap to add:
       </span>
       <div className="flex flex-wrap gap-2">
         {suggestions.map((app) => (
@@ -529,5 +684,48 @@ function HeardApps({
         ))}
       </div>
     </div>
+  );
+}
+
+function RecoveryConfirmation({
+  recoverable,
+  recovering,
+  confirm,
+}: {
+  recoverable: number;
+  recovering: boolean;
+  confirm: () => void;
+}) {
+  const [ownsLegacy, setOwnsLegacy] = useState(false);
+  return (
+    <section className="account-recovery">
+      <p>
+        You have {recoverable} {recoverable === 1 ? "event" : "events"} without
+        an account. Recover only the activity that belongs to you.
+      </p>
+      <p className="coast-recovery-help">
+        Recovered events will join the queue for this account. Other accounts’
+        records stay separate.
+      </p>
+      <label className="account-owner">
+        <input
+          type="checkbox"
+          checked={ownsLegacy}
+          onChange={(event) => setOwnsLegacy(event.target.checked)}
+        />
+        This older activity belongs to me.
+      </label>
+      <button
+        type="button"
+        disabled={!ownsLegacy || recovering}
+        className="coast-sheet-done"
+        onClick={() => {
+          setOwnsLegacy(false);
+          confirm();
+        }}
+      >
+        <Icon name="refresh" size={17} /> Recover my activity
+      </button>
+    </section>
   );
 }

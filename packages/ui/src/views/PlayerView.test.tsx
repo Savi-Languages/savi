@@ -14,8 +14,11 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AnnotatedResponse } from "../lib/types";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type {
   PositionStore,
@@ -44,6 +47,8 @@ const h = vi.hoisted(() => {
     gate: null as Promise<void> | null,
     /** Cloud reads fail (offline, a 5xx) while writes still go through. */
     getFails: false,
+    annotations: null as AnnotatedResponse | null,
+    firstLine: "hola",
     remote: null as unknown,
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
@@ -115,7 +120,10 @@ vi.mock("../lib/instances", async () => {
     daemonApi: {
       baseUrl: "",
       token: "",
-      getAnnotated: () => Promise.reject(new Error("no daemon")),
+      async getAnnotated() {
+        if (!h.state.annotations) throw new Error("no daemon");
+        return h.state.annotations;
+      },
       audioUrl: () => "/synthetic-preview.m4a",
       getSynthesis: () => Promise.resolve(null),
     },
@@ -141,7 +149,7 @@ vi.mock("../lib/audioSource", () => ({
       // tracker wrongly treats as listening fires lines.
       lines: Array.from({ length: h.state.lineCount }, (_, i) => ({
         index: i,
-        text: i === 0 ? "hola" : `line ${i}`,
+        text: i === 0 ? h.state.firstLine : `line ${i}`,
         startMs: i * 10_000 + h.state.introMs,
         endMs: i * 10_000 + h.state.introMs + 4_000,
         sourceStartMs: i * 10_000 + h.state.introMs,
@@ -392,6 +400,8 @@ beforeEach(() => {
   h.state.enqueued.length = 0;
   h.state.introMs = 1_000;
   h.state.lineCount = 120;
+  h.state.annotations = null;
+  h.state.firstLine = "hola";
   h.state.stream.supported = false;
   h.state.stream.legacyDuration = false;
   h.state.stream.declaredDurationMs = null;
@@ -412,6 +422,197 @@ afterEach(() => {
   h.showPoster.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("PlayerView transcript tools", () => {
+  beforeEach(() => {
+    h.state.lineCount = 3;
+  });
+
+  it(
+    "attributes heard lines to the " +
+      "transcript language on older " +
+      "recordings",
+    async () => {
+      const { media } = await mount({ selected: { ...episode, lang: null } });
+      media.metadata();
+      play();
+      for (const second of [1, 2, 3, 4, 5, 6]) media.at(second);
+      await flush();
+      expect(h.state.enqueued).toContainEqual({
+        kind: "heardText",
+        payload: expect.objectContaining({ lang: "es", text: "hola" }),
+      });
+    },
+  );
+
+  it("excludes sound labels from synced listening history", async () => {
+    h.state.firstLine = "（エンジン音）";
+    const { media } = await mount({ selected: { ...episode, lang: "ja" } });
+    media.metadata();
+    play();
+    for (let second = 1; second <= 16; second++) media.at(second);
+    await flush();
+    const lines = h.state.enqueued
+      .filter((e) => e.kind === "heardText")
+      .map((e) => (e.payload as { text: string }).text);
+    expect(lines).toEqual(["line 1"]);
+  });
+
+  it("defines Japanese words without episode analysis", async () => {
+    const { offlineReadingDictionary } =
+      await import("../lib/offlineReadingDictionary");
+    const watch = await import("../lib/watchReview");
+    const send = vi
+      .spyOn(watch, "watchReviewRequest")
+      .mockImplementation(async (_path, method, body) => {
+        if (method === "GET") return { items: [] };
+        if (method === "POST") return { ...(body as object), id: "first" };
+        return { id: "first", state: "scheduled" };
+      });
+    const lookup = vi.spyOn(offlineReadingDictionary, "lookup");
+    lookup.mockResolvedValue({
+      lang: "ja",
+      term: "少佐",
+      entries: [
+        {
+          kanji: ["少佐"],
+          readings: ["しょうさ"],
+          senses: [{ pos: ["noun"], glosses: ["major"] }],
+        },
+      ],
+    });
+    try {
+      vi.spyOn(offlineReadingDictionary, "longest").mockResolvedValue(null);
+      h.state.firstLine = "少佐の許可。";
+      const { container } = await mount({
+        selected: { ...episode, source: "daemon", lang: "ja" },
+      });
+      const word = screen.getByRole("button", { name: "少佐" });
+      expect(word.classList.contains("w-new")).toBe(false);
+      expect(container.querySelector(".line-text")?.textContent).toContain(
+        h.state.firstLine,
+      );
+      fireEvent.click(word);
+      await waitFor(
+        () => {
+          const sheet = screen.getByRole("dialog", { name: "少佐" });
+          expect(sheet.textContent).toContain("major");
+        },
+        { timeout: 8000 },
+      );
+      expect(lookup).toHaveBeenCalledWith("ja", "少佐");
+      const dialog = screen.getByRole("dialog", { name: "少佐" });
+      expect(dialog.textContent).not.toContain("Export to Anki");
+      expect(dialog.textContent).toContain("Choose a word or phrase");
+      expect(dialog.textContent).toContain("Ask a follow-up");
+      expect(dialog.textContent).toContain("Show examples and AI explanation");
+      expect(dialog.textContent).toContain("Learn this word");
+      fireEvent.click(screen.getByRole("button", { name: "Save word" }));
+      expect(
+        (await screen.findByRole("button", { name: "Saved" })).hasAttribute(
+          "disabled",
+        ),
+      ).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Learn this word" }));
+      expect(
+        (await screen.findByRole("button", { name: "In review" })).hasAttribute(
+          "disabled",
+        ),
+      ).toBe(true);
+      expect(
+        send.mock.calls.filter((c) => c[1] !== "GET").map((c) => c[1]),
+      ).toEqual(["POST", "PUT"]);
+      expect(h.state.enqueued).toEqual([]);
+    } finally {
+      send.mockRestore();
+      lookup.mockRestore();
+      vi.mocked(offlineReadingDictionary.longest).mockRestore();
+    }
+  });
+
+  it("retries an unavailable analyzer from Player settings", async () => {
+    await mount({ selected: { ...episode, source: "daemon" } });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    const settings = within(
+      screen.getByRole("dialog", { name: "Player settings" }),
+    );
+    fireEvent.click(settings.getByText("Transcript display"));
+    expect(settings.queryByRole("button", { name: "Colors" })).toBeNull();
+    const retry = await settings.findByRole("button", {
+      name: "Retry word tools",
+    });
+    h.state.annotations = {
+      lang: "es",
+      lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
+    };
+    fireEvent.click(retry);
+    const colors = await settings.findByRole("button", { name: "Colors" });
+    expect(colors).toBeTruthy();
+    expect(
+      settings.queryByRole("button", { name: "Retry word tools" }),
+    ).toBeNull();
+  });
+
+  it("offers colors for Spanish annotations without readings", async () => {
+    h.state.annotations = {
+      lang: "es",
+      lines: [{ index: 0, tokens: [{ text: "hola", lemma: "hola" }] }],
+    };
+    await mount({ selected: { ...episode, source: "daemon" } });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    fireEvent.click(screen.getByText("Transcript display"));
+    expect(await screen.findByRole("button", { name: "Colors" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Furigana" })).toBeNull();
+  });
+
+  it("reuses annotated words while the player controls change", async () => {
+    const annotation = await import("../lib/annotation");
+    const colors = vi.spyOn(annotation, "wordClass");
+    try {
+      h.state.annotations = {
+        lang: "es",
+        lines: Array.from({ length: 3 }, (_, index) => ({
+          index,
+          tokens: [{ text: "hola", lemma: "hola" }],
+        })),
+      };
+      await mount({ selected: { ...episode, source: "daemon" } });
+      expect(colors.mock.calls.length).toBeGreaterThanOrEqual(3);
+      colors.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+      fireEvent.click(screen.getByText("Transcript display"));
+      const toggle = await screen.findByRole("button", { name: "Colors" });
+      expect(colors).not.toHaveBeenCalled();
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
+      expect(colors.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      colors.mockRestore();
+    }
+  });
+
+  it("toggles readings when a later line contains kanji", async () => {
+    h.state.annotations = {
+      lang: "ja",
+      lines: [
+        { index: 0, tokens: [{ text: "あ" }] },
+        { index: 1, tokens: [{ text: "猫", reading: "ねこ", lemma: "猫" }] },
+      ],
+    };
+    const { container } = await mount({
+      selected: { ...episode, source: "daemon", lang: "ja" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+    fireEvent.click(screen.getByText("Transcript display"));
+    const toggle = await screen.findByRole("button", { name: "Furigana" });
+    expect(container.querySelector("rt")?.textContent).toBe("ねこ");
+    fireEvent.click(toggle);
+    expect(container.querySelector("rt")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(container.querySelector("rt")?.textContent).toBe("ねこ");
+  });
 });
 
 describe("PlayerView resume points", () => {

@@ -215,7 +215,10 @@ export class StreamingAudio {
     this.destroyed = true;
     for (const off of this.unlisten.splice(0)) off();
     if (this.tick !== null) clearInterval(this.tick);
+    // A failed probe can leave the existing fallback URL in use.
+    const ownsSource = this.url !== null && this.audio.src === this.url;
     this.detach();
+    if (!ownsSource) return;
     this.audio.removeAttribute("src");
     try {
       this.audio.load();

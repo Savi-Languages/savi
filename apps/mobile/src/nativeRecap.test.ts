@@ -5,6 +5,8 @@ const m = vi.hoisted(() => ({
   get: vi.fn(),
   set: vi.fn(),
   remove: vi.fn(),
+  read: vi.fn(),
+  decode: vi.fn(),
 }));
 vi.mock("@savi/ui", () => ({
   api: {
@@ -22,6 +24,7 @@ vi.mock("@capacitor/core", () => ({
 }));
 vi.mock("@capacitor/filesystem", () => ({
   Filesystem: {
+    readFile: (...a: unknown[]) => m.read(...a),
     deleteFile: (...a: unknown[]) => m.remove(...a),
     stat: async () => ({ size: 1 }),
   },
@@ -36,13 +39,31 @@ vi.mock("./mediaCache", () => ({
   mobileAudio: async () => ({ url: "file:///source.m4a" }),
   savedOrCached: async () => "",
 }));
-import { nativeRecap } from "./nativeRecap";
+vi.mock("@ui/lib/readingLocalTools", () => ({
+  readingClip: (...a: unknown[]) => m.decode(...a),
+}));
+import { nativeRecap, nativeStudyClip } from "./nativeRecap";
 beforeEach(() => {
   vi.resetAllMocks();
   m.owner = "alice";
   m.get.mockResolvedValue({ value: null });
   m.set.mockResolvedValue(undefined);
   m.remove.mockResolvedValue(undefined);
+});
+it("decodes only the selected excerpt for Anki and releases it", async () => {
+  const url = "file:///episode.m4a";
+  const excerpt = "file:///short.m4a";
+  m.build.mockResolvedValue({ url: excerpt });
+  m.read.mockResolvedValue({ data: btoa("clip") });
+  m.decode.mockResolvedValue("wav");
+  await expect(nativeStudyClip(url, 23851, 26186)).resolves.toBe("wav");
+  expect(m.build).toHaveBeenCalledWith({
+    url,
+    segments: [{ startMs: 23601, endMs: 26436 }],
+  });
+  expect(m.read).toHaveBeenCalledWith({ path: excerpt });
+  expect(m.decode).toHaveBeenCalledWith(expect.any(Blob), 250, 2585);
+  expect(m.remove).toHaveBeenCalledWith({ path: excerpt });
 });
 it("cleans exported audio if preferences cannot persist it", async () => {
   m.build.mockResolvedValue({ url: "file:///new.m4a" });

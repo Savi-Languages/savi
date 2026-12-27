@@ -103,7 +103,7 @@ function Beat({
         <p className="px-1 text-sm italic text-muted">{line.did}</p>
       ) : null;
     return (
-      <li className="flex flex-col items-end gap-0.5">
+      <li className="scene-player flex flex-col items-end gap-0.5">
         {line.didFirst && accompanying}
         <span
           className={
@@ -124,7 +124,7 @@ function Beat({
     ) : null;
 
   return (
-    <li className="flex flex-col gap-1">
+    <li className="scene-other flex flex-col gap-1">
       <div className="flex items-baseline gap-2">
         <span
           className={"text-xs font-medium uppercase tracking-wide text-muted"}

@@ -8,6 +8,7 @@
 // supports CORS); the desktop host injects the Tauri HTTP-plugin fetch so the
 // call is made Rust-side against the googleapis.com allowlist.
 
+import { fitId } from "./driveProperties";
 import type { AudioSyncSettings, SyncFileKind } from "./types";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -293,22 +294,54 @@ export class DriveClient {
     return parent;
   }
 
-  private async findOrCreateFolder(
-    name: string,
-    parentId: string,
-  ): Promise<string> {
+  private async findFolder(name: string, parentId: string) {
     const q =
       `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
       `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
     const query = encodeURIComponent(q);
-    const url = `${DRIVE_API}/files?q=${query}&fields=files(id)&pageSize=1`;
-    const start = this.generation;
-    const found = await this.json<{ files: { id: string }[] }>(url, {
+    const url =
+      `${DRIVE_API}/files?q=${query}` +
+      "&fields=files(id,capabilities(canAddChildren))&pageSize=1";
+    const found = await this.json<{
+      files: { id: string; capabilities?: { canAddChildren?: boolean } }[];
+    }>(url, {
       method: "GET",
     });
-    if (found.files.length > 0) return found.files[0].id;
+    return found.files[0];
+  }
 
+  // A preview must never create folders. Missing also includes folders
+  // outside Soak's Drive scope, so do not claim the path is unused.
+  async checkFolderPath(
+    path: string,
+  ): Promise<"available" | "missing" | "readonly" | "unknown"> {
+    const start = this.generation;
+    const segments = vaultSegments(path);
+    if (!segments.length) throw Error("Enter a folder name.");
+    let parent = "root";
+    let writable: boolean | undefined;
+    for (const segment of segments) {
+      const folder = await this.findFolder(segment, parent);
+      this.checkGeneration(start);
+      if (!folder) return writable === false ? "readonly" : "missing";
+      parent = folder.id;
+      writable = folder.capabilities?.canAddChildren;
+    }
+    return writable === undefined
+      ? "unknown"
+      : writable
+        ? "available"
+        : "readonly";
+  }
+
+  private async findOrCreateFolder(
+    name: string,
+    parentId: string,
+  ): Promise<string> {
+    const start = this.generation;
+    const found = await this.findFolder(name, parentId);
     this.checkGeneration(start);
+    if (found) return found.id;
     const created = await this.json<{ id: string }>(
       `${DRIVE_API}/files?fields=id`,
       {
@@ -335,6 +368,71 @@ export class DriveClient {
     );
   }
 
+  /** One page of recording metadata. Resolve playback and accompanying
+   * subtitles only after a recording is selected. */
+  async recentRecordingAudio(lang: string, limit: number, after?: string) {
+    const params = new URLSearchParams({
+      q:
+        `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
+        "appProperties has { key='saviType' and value='audio' } and " +
+        `appProperties has { key='saviLang' and ` +
+        `value='${escapeQueryValue(lang)}' } and trashed = false`,
+      fields:
+        "nextPageToken,files(id,name,description,appProperties," +
+        "createdTime,parents)",
+      pageSize: String(Math.min(24, Math.max(1, limit))),
+      orderBy: "createdTime desc",
+      spaces: "drive",
+    });
+    if (after) params.set("pageToken", after);
+    return this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
+      `${DRIVE_API}/files?${params}`,
+      { method: "GET" },
+    );
+  }
+
+  /** Only the selected series. Older sidecars lack show properties, so
+   * include its folder and explicitly resolve any missing companions. */
+  async listShowFiles(
+    key: string,
+    label: string,
+    folders: string[],
+    captures: string[],
+  ): Promise<DriveFile[]> {
+    const prop = (name: string, value: string) =>
+      `appProperties has { key='${name}' and ` +
+      `value='${escapeQueryValue(value)}' }`;
+    const query = (filters: string[]) =>
+      this.listWhere(
+        prop("saviV", SAVI_SCHEMA) +
+          " and trashed = false and (" +
+          filters.join(" or ") +
+          ")",
+      );
+    const files = await query([
+      prop("saviShowId", fitId("saviShowId", key)),
+      prop("saviShow", label),
+      ...folders
+        .slice(0, 6)
+        .map((id) => `'${escapeQueryValue(id)}' in parents`),
+    ]);
+    const missing = new Set(captures);
+    for (const { appProperties: p } of files)
+      if (p?.saviCaptureId && p.saviType === "audio")
+        missing.add(p.saviCaptureId);
+    for (const { appProperties: p } of files)
+      if (p?.saviCaptureId && p.saviType === "sidecar")
+        missing.delete(p.saviCaptureId);
+    const ids = [...missing];
+    for (let i = 0; i < ids.length; i += 8)
+      files.push(
+        ...(await query(
+          ids.slice(i, i + 8).map((id) => prop("saviCaptureId", id)),
+        )),
+      );
+    return files;
+  }
+
   /** One episode's files — everything sharing its durable identity. What a
    *  restored episode link needs, instead of the whole library. */
   async listCaptureFiles(captureId: string): Promise<DriveFile[]> {
@@ -344,6 +442,31 @@ export class DriveClient {
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and ` +
         `appProperties has { key='saviCaptureId' and value='${value}' } and ` +
         `trashed = false`,
+    );
+  }
+
+  /** Reviews can originate in the player (display path) or the extension
+   * (platform ID). Query only the stamps that can identify that episode. */
+  async listReviewEpisodeFiles(
+    episodeId: string,
+    captureId?: string,
+  ): Promise<DriveFile[]> {
+    const stamp = (key: string, value: string) => {
+      const fitted = escapeQueryValue(fitId(key, value));
+      return `appProperties has { key='${key}' and value='${fitted}' }`;
+    };
+    const capture = episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const ids = [
+      stamp("saviEpisodeId", episodeId),
+      stamp("saviCaptureId", episodeId),
+    ];
+    if (capture !== episodeId) ids.push(stamp("saviCaptureId", capture));
+    if (captureId && captureId !== episodeId && captureId !== capture)
+      ids.push(stamp("saviCaptureId", captureId));
+    return this.listWhere(
+      `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and (` +
+        ids.join(" or ") +
+        ") and trashed = false",
     );
   }
 

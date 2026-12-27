@@ -1,3 +1,4 @@
+import { readingContext } from "./readerAssistant";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "./instances";
 import {
@@ -75,6 +76,9 @@ it(
       await study.saveDictionary("ja", String(n), result as never);
     expect(await study.dictionary("ja", "0")).toBeUndefined();
     expect(await study.dictionary("ja", "204")).toEqual(result);
+    await study.removeDictionary("ja", "204");
+    expect(await study.dictionary("ja", "204")).toBeUndefined();
+    expect(await study.dictionary("ja", "203")).toEqual(result);
   },
 );
 
@@ -162,4 +166,55 @@ it("rechecks misses after a separate tab saves a translation", async () => {
   const writer = new OtherCache(repository(cache));
   expect(await writer.saveTranslation("ja", "en", "ame", "rain")).toBe(true);
   expect(await reader.translation("ja", "en", "ame")).toBe("rain");
+});
+
+it("reuses successful selections and never caches a failed retry", async () => {
+  const cache = new Cache();
+  const saved = new ReadingStudyCache(repository(cache));
+  const load = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({ text: "two", words: [] });
+  await expect(saved.selection("first", load)).rejects.toThrow("offline");
+  await saved.selection("first", load);
+  const again = new ReadingStudyCache(repository(cache));
+  await again.selection("first", load);
+  expect(load).toHaveBeenCalledTimes(2);
+  await again.selection("other context", load);
+  expect(load).toHaveBeenCalledTimes(3);
+  api.setToken("dev:other");
+  await expect(saved.selection("first", load)).rejects.toThrow("Account");
+  await new ReadingStudyCache(repository(cache)).selection("first", load);
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
+it("matches saved English lines to the current book", async () => {
+  const study = new ReadingStudyCache(repository(new Cache()));
+  const doc = {
+    id: "book",
+    lang: "ja",
+    title: "海",
+    author: "",
+    sentences: [{ text: "波。" }],
+  };
+  const input = {
+    lang: "ja",
+    sentence: "波。",
+    context: readingContext(doc.sentences, 0, false),
+  };
+  const key = JSON.stringify([
+    "contextual-translation-v4",
+    "reading:book:0",
+    0,
+    input,
+  ]);
+  await study.saveTranslation("ja", "en", key, "Waves.");
+  expect((await study.bookTranslations(doc)).get(0)).toBe("Waves.");
+  expect((await study.bookTranslations({ ...doc, id: "other" })).size).toBe(0);
+  expect(
+    (await study.bookTranslations({ ...doc, sentences: [{ text: "雨。" }] }))
+      .size,
+  ).toBe(0);
+  api.setToken("dev:bob");
+  await expect(study.bookTranslations(doc)).rejects.toThrow("Account changed");
 });

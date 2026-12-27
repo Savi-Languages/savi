@@ -3,6 +3,10 @@ import {
   type DriveEpisode,
   type LibraryEpisode,
 } from "./driveLibrary";
+export interface DownloadCursor {
+  createdAtMs: number;
+  captureId: string;
+}
 export interface EpisodeDownloads {
   /** Publish a verified batch in one index update. */
   preserve?(
@@ -10,7 +14,18 @@ export interface EpisodeDownloads {
     progress: (value: { done: number; total: number }) => void,
     check: () => void,
   ): Promise<void>;
-  list?(): Promise<DriveEpisode[]>;
+  recent?(
+    lang: string,
+    limit: number,
+    after?: DownloadCursor,
+  ): Promise<{
+    episodes: DriveEpisode[];
+    next?: DownloadCursor;
+  }>;
+  find?(
+    matches: (episode: LibraryEpisode) => boolean,
+  ): Promise<LibraryEpisode | null>;
+  list?(matches?: (episode: DriveEpisode) => boolean): Promise<DriveEpisode[]>;
   verify?(episode: LibraryEpisode): Promise<boolean>;
   has(episode: LibraryEpisode): Promise<boolean>;
   download(episode: LibraryEpisode): Promise<void>;

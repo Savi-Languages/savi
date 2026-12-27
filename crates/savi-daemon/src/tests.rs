@@ -798,6 +798,28 @@ async fn episodes_lists_library_with_metadata() {
     assert_eq!(eps[0]["lineCount"], 2);
     assert_eq!(eps[0]["durationMs"], 3000);
     assert_eq!(eps[1]["lang"], serde_json::Value::Null);
+    let (_, selected) = send(&env, get("/v2/episodes?id=ep2")).await;
+    assert_eq!(selected["episodes"], serde_json::json!([eps[1]]));
+    let (_, missing) = send(&env, get("/v2/episodes?id=absent")).await;
+    assert_eq!(missing["episodes"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn recent_recordings_page_by_language_without_repeating_a_cue() {
+    let env = test_env();
+    for (id, lang) in [("A/one", "ja"), ("two", "ja"), ("three", "es")] {
+        write_sidecar(&env, id, Some(lang), &[(0, "line", 0, 1000)]);
+    }
+    let route = "/v2/library/recent-episodes?lang=ja&limit=1";
+    let (status, first) = send(&env, get(route)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["episodes"].as_array().unwrap().len(), 1);
+    let after = first["next"].as_str().unwrap();
+    let cursor: String = after.bytes().map(|b| format!("%{b:02X}")).collect();
+    let (_, second) = send(&env, get(&format!("{route}&after={cursor}"))).await;
+    assert_ne!(first["episodes"][0]["id"], second["episodes"][0]["id"]);
+    assert_eq!(second["episodes"][0]["lang"], "ja");
+    assert!(second["next"].is_null());
 }
 
 #[tokio::test]
@@ -1461,7 +1483,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
         &env,
         "ep1",
         Some("xx"),
-        &[(0, "shitteru shiranai", 0, 2000)],
+        &[(0, "shitteru shiranai shiranai", 0, 2000)],
     );
     {
         let store = env.state.store.lock().unwrap();
@@ -1486,6 +1508,8 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     assert_eq!(flagged[0]["reading"], "yomi-shiranai");
 
     let store = env.state.store.lock().unwrap();
+    let actions = store.pending_actions(10).unwrap();
+    assert_eq!(actions.iter().filter(|a| a.lemma == "shiranai").count(), 1);
     // Lemma-only actions (flag/mark-known) — no encounters, so the lemmatizer
     // is never consulted; `|_| None` is fine here.
     let buckets = savi_core::vocab::buckets(&*store, "xx", |_| None).unwrap();

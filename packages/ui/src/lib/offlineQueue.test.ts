@@ -319,7 +319,16 @@ describe("OfflineQueue.drain", () => {
 
       expect(result).toEqual({ posted: 3, remaining: 0 });
       expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
-      expect(posted[0].payload).toEqual(heard(0));
+      expect(posted[0].payload).toEqual({
+        ...heard(0),
+        queueId: "a",
+        occurredAtMs: 10,
+      });
+      expect(posted[1].payload).toEqual({
+        ...flag(1),
+        queueId: "b",
+        occurredAtMs: 20,
+      });
       expect(await queue.count()).toBe(0);
     },
   );
@@ -426,6 +435,33 @@ describe("OfflineQueue.drain", () => {
     },
   );
 
+  it("delivers new events requested during a post", async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const { poster, posted } = stubPoster();
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const post = poster.postHeard;
+    poster.postHeard = async (payload) => {
+      entered();
+      await gate;
+      return post(payload);
+    };
+    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+    const first = queue.drain(poster, poster);
+    await started;
+    await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
+    expect((await queue.drain(poster, poster)).posted).toBe(0);
+    release();
+    expect(await first).toEqual({ posted: 2, remaining: 0 });
+    expect(posted.map((row) => row.kind)).toEqual(["heard", "flag"]);
+  });
+
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster, posted } = stubPoster();
@@ -434,6 +470,27 @@ describe("OfflineQueue.drain", () => {
       remaining: 0,
     });
     expect(posted).toHaveLength(0);
+  });
+
+  it("stops on failure despite a second sync request", async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const { poster } = stubPoster();
+    let complete!: () => void;
+    let attempts = 0;
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    poster.postHeard = async () => {
+      attempts++;
+      await pending;
+      throw Error("offline");
+    };
+    await queue.enqueue("heard", heard(0));
+    const first = queue.drain(poster, poster);
+    await queue.drain(poster, poster);
+    complete();
+    expect(await first).toEqual({ posted: 0, remaining: 1 });
+    expect(attempts).toBe(1);
   });
 });
 
@@ -477,6 +534,86 @@ describe("engagement sessions route to the cloud", () => {
     expect((cloud.posted[0].payload as EventBatchPayload).sessions).toEqual([
       session("s1"),
     ]);
+  });
+
+  it("keeps offline study time with the account that recorded it", async () => {
+    let owner = "first";
+    const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+    await queue.enqueue("session", session("first-session"));
+    owner = "second";
+    await queue.enqueue("session", session("second-session"));
+    const second = stubPoster();
+    const signedIn = { ...second.poster, token: "dev:second" };
+    await queue.drain(signedIn, signedIn);
+    expect(second.posted.map((e) => e.payload)).toEqual([
+      { sessions: [session("second-session")] },
+    ]);
+    owner = "first";
+    const first = stubPoster();
+    const returned = { ...first.poster, token: "dev:first" };
+    await queue.drain(returned, returned);
+    expect(first.posted.map((e) => e.payload)).toEqual([
+      { sessions: [session("first-session")] },
+    ]);
+  });
+
+  it(
+    "keeps a late clock flush bound " + "to the original server and account",
+    async () => {
+      let user = "second";
+      let server = "https://other.example";
+      const scope = () => JSON.stringify([server, user]);
+      const queue = new OfflineQueue(new MemoryQueueStore(), () => user, scope);
+      const original = JSON.stringify(["https://first.example", "first"]);
+      await queue.enqueue("session", session("clock"), {
+        owner: "first",
+        scope: original,
+      });
+      expect(await queue.count()).toBe(0);
+      user = "first";
+      expect(await queue.count()).toBe(0);
+      server = "https://first.example";
+      expect(await queue.count()).toBe(1);
+    },
+  );
+
+  it("flushes an open clock to the account that started it", async () => {
+    const store = new MemoryQueueStore();
+    let owner = "first";
+    const queue = new OfflineQueue(store, () => owner);
+    owner = "second";
+    const second = stubPoster();
+    const api = { ...second.poster, token: "dev:second" };
+    // An open clock can flush after the next account has signed in.
+    await queue.enqueue("session", session("first-clock"), { owner: "first" });
+    expect(await queue.count()).toBe(0);
+    expect(await queue.drain(api, api)).toEqual({ posted: 0, remaining: 0 });
+    owner = "first";
+    expect(await queue.count()).toBe(1);
+    expect((await store.getAll())[0].account).toBe(owner);
+  });
+
+  it("stops when the account changes during a post", async () => {
+    let owner = "first";
+    const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+    await queue.enqueue("session", session("a"), { ts: 1 });
+    await queue.enqueue("session", session("b"), { ts: 2 });
+    const cloud = stubPoster();
+    const api = {
+      ...cloud.poster,
+      get token() {
+        return "dev:" + owner;
+      },
+      async postEvents(batch: EventBatchPayload) {
+        owner = "second";
+        return cloud.poster.postEvents(batch);
+      },
+    };
+    expect(await queue.drain(api, api)).toEqual({ posted: 1, remaining: 0 });
+    expect(cloud.posted[0].payload).toEqual({ sessions: [session("a")] });
+    expect(await queue.count()).toBe(0);
+    owner = "first";
+    expect(await queue.count()).toBe(1);
   });
 
   it(
@@ -543,6 +680,11 @@ describe("Netflix import delivery", () => {
       );
       const other = { ...stubPoster().poster, token: "dev:leon" };
       expect((await queue.drain(other, other)).remaining).toBe(1);
+      await queue.enqueue(
+        "netflixImport",
+        { account: "ishaq", sessions: [] },
+        { id: "record-1" },
+      );
       const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
       expect((await queue.drain(failed, failed)).remaining).toBe(1);
       const accepted = stubPoster();
@@ -565,15 +707,18 @@ it(
   "retains another account import " + "without blocking this account's queue",
   async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue(
+    const previous = await queue.enqueue(
       "netflixImport",
       { account: "old", sessions: [] },
       { ts: 1 },
     );
-    await queue.enqueue(
+    const accepted = await queue.enqueue(
       "netflixImport",
       { account: "current", sessions: [] },
       { ts: 2 },
+    );
+    expect(await queue.pendingNetflixImports("current")).toEqual(
+      new Set([accepted.id]),
     );
     const current = { ...stubPoster().poster, token: "dev:current" };
     expect(await queue.drain(current, current)).toEqual({
@@ -581,9 +726,45 @@ it(
       remaining: 1,
     });
     const old = { ...stubPoster().poster, token: "dev:old" };
+    expect(await queue.pendingNetflixImports("current")).toEqual(new Set());
+    expect(await queue.pendingNetflixImports("old")).toEqual(
+      new Set([previous.id]),
+    );
     expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
   },
 );
+
+it("retries vocabulary for its owner using the original event ID", async () => {
+  let owner = "alice";
+  let offline = true;
+  const queue = new OfflineQueue(new MemoryQueueStore(), () => owner);
+  const { posted, poster } = stubPoster(() => offline);
+  Object.assign(poster, { token: "dev:alice" });
+  const encounters = [
+    {
+      id: "contact-id",
+      lang: "ja",
+      surface: "学校",
+      source: "reader:read",
+      encounterContext: "line_incidental" as const,
+      occurredAtMs: 1,
+      createdAtMs: 1,
+    },
+  ];
+  await queue.enqueue("vocabulary", { account: owner, encounters });
+  await queue.drain(poster, poster);
+  expect(await queue.count()).toBe(1);
+  offline = false;
+  owner = "bob";
+  Object.assign(poster, { token: "dev:bob" });
+  await queue.drain(poster, poster);
+  expect(posted).toHaveLength(0);
+  owner = "alice";
+  Object.assign(poster, { token: "dev:alice" });
+  await queue.drain(poster, poster);
+  expect(posted[0].payload).toEqual({ encounters });
+  expect(await queue.count()).toBe(0);
+});
 
 it(
   "keeps target feedback attached to its account across retries and " +
@@ -851,3 +1032,32 @@ it("matches regional tags for current and legacy dismissals", async () => {
     new Set(),
   );
 });
+
+it(
+  "retries the original desktop " + "line and keeps later plays distinct",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heard", heard(0), { id: "first", ts: 10 });
+    await queue.enqueue("heard", heard(0), { id: "later", ts: 20 });
+    const { poster, posted } = stubPoster();
+    const post = poster.postHeard;
+    poster.postHeard = async (payload) => {
+      await post(payload);
+      throw new TypeError("Response lost");
+    };
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 2,
+    });
+    poster.postHeard = post;
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 2,
+      remaining: 0,
+    });
+    expect(posted.map(({ payload }) => payload)).toEqual([
+      { ...heard(0), queueId: "first", occurredAtMs: 10 },
+      { ...heard(0), queueId: "first", occurredAtMs: 10 },
+      { ...heard(0), queueId: "later", occurredAtMs: 20 },
+    ]);
+  },
+);

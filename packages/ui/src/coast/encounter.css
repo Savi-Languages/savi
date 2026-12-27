@@ -1,0 +1,97 @@
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open]:has(.encounter) {
+    height: min(74dvh, 620px);
+  }
+}
+.encounter header,
+.encounter dl div,
+.encounter article div,
+.encounter > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.encounter header {
+  padding: 0;
+  margin: 12px 0 18px;
+}
+.encounter header strong {
+  font: 42px/1.4 serif;
+}
+.encounter header span,
+.encounter dt,
+.encounter small {
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .encounter header button {
+  margin-left: auto;
+  border-radius: 50%;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  width: 48px;
+  height: 48px;
+}
+.encounter dl div {
+  justify-content: space-between;
+  min-height: 46px;
+  border-bottom: 1px solid var(--coast-line);
+  font-size: 14px;
+}
+.encounter dd {
+  font-weight: 550;
+}
+.encounter h3 {
+  margin: 24px 0 14px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.encounter article {
+  padding: 18px 18px 10px;
+  border: 1px solid var(--coast-line);
+  border-radius: 18px;
+  margin-bottom: 6px;
+}
+.encounter article strong {
+  display: block;
+  font-size: 17px;
+  line-height: 1.85;
+}
+.encounter article small {
+  display: block;
+  margin: 10px 0;
+}
+.encounter article div {
+  justify-content: space-between;
+}
+dialog.coast-dialog[open] .encounter article button {
+  color: var(--coast-focus);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 44px;
+  padding: 0;
+}
+dialog.coast-dialog[open] .encounter > button {
+  width: 100%;
+  min-height: 66px;
+  font-weight: 550;
+  background: transparent;
+  color: var(--coast-ink);
+  padding: 0;
+}
+.encounter > button svg:first-child {
+  border-radius: 12px;
+  padding: 10px;
+  width: 40px;
+  height: 40px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.encounter > button svg:last-child {
+  margin-left: auto;
+  width: 16px;
+}
+.encounter li {
+  padding: 12px 0;
+  font-size: 14px;
+}

@@ -38,7 +38,9 @@ export async function loadReadingAudio(
   checkSync(repository, setting);
   if (blob.size > 500 * 1024 * 1024)
     throw Error("Audiobook exceeds this device’s 500 MB import limit.");
-  return repository.restoreAudio(record.document.id, blob);
+  return repository.restoreAudio(record.document.id, blob, () =>
+    checkSync(repository, setting),
+  );
 }
 export async function uploadReadingAudio(
   repository: ReadingRepository,

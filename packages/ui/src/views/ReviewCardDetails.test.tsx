@@ -6,10 +6,57 @@ import {
   readCardDisplay,
   saveCardDisplay,
 } from "../lib/reviewCard";
+import CardPreferences, { playAfterReveal } from "./CardPreferences";
 import { safeCardNode, CardDisplayOptions } from "./ReviewCardDetails";
+it("keeps question and reveal audio independent across openings", () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, v),
+  });
+  const close = vi.fn();
+  const sheet = () =>
+    render(
+      <CardPreferences
+        value={readCardDisplay()}
+        onChange={saveCardDisplay}
+        close={close}
+      />,
+    );
+  const toggle = (name: string) =>
+    screen.getByRole("checkbox", { name }) as HTMLInputElement;
+  const first = sheet();
+  expect(playAfterReveal()).toBe(false);
+  fireEvent.click(toggle("Word audio"));
+  fireEvent.click(toggle("Play the line after reveal"));
+  fireEvent.click(toggle("Pitch accent"));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(close).toHaveBeenCalledOnce();
+  first.unmount();
+  sheet();
+  expect(playAfterReveal()).toBe(true);
+  expect(toggle("Word audio").checked).toBe(false);
+  expect(toggle("Pitch accent").checked).toBe(false);
+  expect(toggle("Word reading").checked).toBe(true);
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+it("renders saved JMdict labels while preserving authored grammar tags", () => {
+  const sections = splitCardSections(
+    '<div class="section"><div class="section-title">Meanings</div>' +
+      '<div class="sense"><span class="pos">CommonNoun</span></div>' +
+      '<div class="sense"><span class="pos">GodanVerb</span></div>' +
+      '<div class="sense"><span class="pos">JLPT N4</span></div></div>',
+  );
+  const tags = sections.meaning?.[0]?.querySelectorAll(".pos");
+  expect(Array.from(tags ?? [], (tag) => tag.textContent)).toEqual([
+    "noun",
+    "godan verb",
+    "JLPT N4",
+  ]);
 });
 it(
   "renders rich Anki markup without scripts, event handlers or external " +
@@ -55,11 +102,13 @@ it("lets readers choose and persist each card section", () => {
   const value = readCardDisplay();
   const onChange = vi.fn();
   render(<CardDisplayOptions value={value} onChange={onChange} />);
+  fireEvent.click(screen.getByRole("button", { name: "Card display" }));
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Kanji and mnemonics" }),
   );
   saveCardDisplay(onChange.mock.calls[0][0]);
-  expect(readCardDisplay().kanji).toBe(true);
+  expect(value.kanji).toBe(true);
+  expect(readCardDisplay().kanji).toBe(false);
   expect(readCardDisplay().screenshot).toBe(true);
 });
 

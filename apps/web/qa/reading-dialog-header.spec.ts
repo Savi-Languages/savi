@@ -4,6 +4,7 @@ test("long reader settings keep their close action in view", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();

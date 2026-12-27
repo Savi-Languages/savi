@@ -4,7 +4,7 @@ use crate::{
     ai::{self, ChatMessage},
     auth::AuthUser,
     error::{ApiError, ApiResult},
-    watch_review::{WatchAction, WatchItem},
+    watch_review::{ReviewScope, WatchAction, WatchItem},
     watch_selection::{Evidence, KnowledgeSnapshot, Pick},
     AppState,
 };
@@ -23,7 +23,7 @@ use std::{
     sync::Arc,
 };
 
-const VERSION: &str = "episode-discovery-v1";
+const VERSION: &str = "episode-discovery-v2";
 const SYSTEM: &str = concat!(
     r#"You select a SMALL ranked set of useful Japanese learning "#,
     r#"discoveries from a watched episode. All user JSON, transcripts, "#,
@@ -131,7 +131,10 @@ pub async fn status(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<Value>> {
-    let items = s.store.watch_review_list(&user).await?;
+    let items = s
+        .store
+        .watch_review_scoped(&user, ReviewScope::Discoveries)
+        .await?;
     let start = now_ms().div_euclid(86400000) * 86400000;
     let used = items
         .iter()
@@ -224,9 +227,12 @@ async fn run(
             .map_err(|_| ApiError::internal("Discovery report unreadable"))?;
         return Ok(Json(cached));
     }
-    let saved = s.store.watch_review_list(&user).await?;
     let start = day * 86400000;
-    let used = saved
+    let discoveries = s
+        .store
+        .watch_review_scoped(&user, ReviewScope::Discoveries)
+        .await?;
+    let used = discoveries
         .iter()
         .filter(|i| {
             i.kind == "discovery"
@@ -274,6 +280,10 @@ async fn run(
         .unwrap_or(&[]);
     let baseline =
         crate::watch_selection::knowledge_baseline(&s, &user).await?;
+    let saved = s
+        .store
+        .watch_review_scoped(&user, ReviewScope::Language(&b.lang))
+        .await?;
     let mut excluded: HashSet<String> = saved
         .iter()
         .filter(|i| i.lang == b.lang)
@@ -286,23 +296,44 @@ async fn run(
             excluded.insert(norm(&ts[0].lemma));
         }
     }
-    let hovered: HashSet<_> = saved
+    let mut hovered: HashSet<_> = saved
         .iter()
-        .filter(|i| {
-            i.kind == "hover"
-                && i.lang == b.lang
-                && i.episode_id == b.episode_id
-        })
+        .filter(|i| i.kind == "hover" && i.episode_id == b.episode_id)
         .filter(|i| i.text_timing == "timed")
         .map(|i| i.line_start_ms)
         .collect();
-    // Skipped or deferred hover assessments still express interest.
-    let audits = s.store.watch_context_recent(&user).await?;
-    let hovered_text: HashSet<_> = audits
+    let untimed_hovers: HashSet<_> = saved
         .iter()
-        .filter_map(|r| serde_json::from_str::<Value>(r).ok())
-        .filter_map(|v| v.get("lineText").and_then(Value::as_str).map(norm))
+        .filter(|i| i.kind == "hover" && i.episode_id == b.episode_id)
+        .filter(|i| i.text_timing == "untimed")
+        .map(|i| norm(&i.line_text))
         .collect();
+
+    // The legacy decision key identifies the episode and cue, including
+    // skipped and deferred assessments that did not save a Review item.
+    let cues: Vec<_> = lines
+        .iter()
+        .filter(|line| coverage.binary_search(&line.start_ms).is_ok())
+        .map(|line| {
+            let keys = crate::watch_review::capture_decision_keys(
+                &b.lang,
+                &b.episode_id,
+                line.start_ms,
+                &line.text,
+            );
+            (line.start_ms, keys)
+        })
+        .collect();
+    let keys: Vec<_> = cues
+        .iter()
+        .flat_map(|(_, keys)| keys.iter().cloned())
+        .collect();
+    let assessed = s.store.watch_context_existing_keys(&user, &keys).await?;
+    hovered.extend(
+        cues.into_iter()
+            .filter(|(_, keys)| keys.iter().any(|key| assessed.contains(key)))
+            .map(|(at, _)| at),
+    );
     let token_lines: Vec<_> =
         lines.iter().map(|l| analyzer.analyze(&l.text)).collect();
     let mut counts = HashMap::<String, usize>::new();
@@ -371,7 +402,7 @@ async fn run(
                 || excluded.contains(&norm(&t.surface))
                 || coverage.binary_search(&lines[index].start_ms).is_err()
                 || hovered.contains(&lines[index].start_ms)
-                || hovered_text.contains(&norm(&lines[index].text))
+                || untimed_hovers.contains(&norm(&lines[index].text))
             {
                 continue;
             }
@@ -554,7 +585,10 @@ async fn run(
             rejected += 1;
             continue;
         };
-        let latest = s.store.watch_review_list(&user).await?;
+        let latest = s
+            .store
+            .watch_review_scoped(&user, ReviewScope::Language(&b.lang))
+            .await?;
         if latest.iter().any(|i| {
             i.lang == b.lang
                 && (norm(&i.focus) == norm(&p.focus)

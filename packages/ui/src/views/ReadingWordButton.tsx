@@ -56,6 +56,7 @@ export default function ReadingWordButton({
           e.preventDefault();
           return;
         }
+        e.currentTarget.focus({ preventScroll: true });
         props.onClick?.(e);
       }}
     />

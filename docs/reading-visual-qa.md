@@ -1,5 +1,7 @@
 # Reading visual QA — September 14, 2026
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 The shared reader was exercised in the local QA app, with the public Ondoku reader used as a live visual reference. This report covers the reading feature set, not a production deployment or a native-device acceptance sign-off.
 
 ## Fixes from the visual audit
@@ -76,7 +78,7 @@ pnpm --filter @savi/web typecheck
 pnpm --filter @savi/web build
 ```
 
-The transcription and replacement-audio checks require the original local speech fixture and `RUN_READING_MODEL_QA=1`. They are opt-in so ordinary CI does not depend on a model download or a private workstation path.
+Set `RUN_READING_MODEL_QA=1` to test on-device transcription with the Japanese speech clip bundled in the mobile QA app. The first run downloads the Tiny model.
 
 Run the decoded-signal regression against local episode files (paths must be absolute):
 
@@ -119,7 +121,7 @@ The user screenshot exposed two issues: the inline Anki checkbox class had no la
 
 The shared reader now keeps checkbox and caption in one touch-sized row, groups the Anki fields, makes disclosure controls consistent, places meanings before frequency/JLPT metadata, and presents readable part-of-speech labels. Dictionary failures retain an explanation and Retry, distinct from a successful lookup with no match.
 
-For interactive testing, run `pnpm --filter @savi/web dev:reading` and open `http://127.0.0.1:5297/qa/reading.html`. This enables a local stdin/stdout worker using Savi's actual dictionary, tokenizer and review-card handlers. It has no database, provider credentials, listening socket or account write routes. Reading/account changes still use the isolated preview cache. The first lookup may compile/initialize the worker; subsequent requests reuse it. AI generation remains unavailable. Ordinary test-mode fixtures stay deterministic; an unprovided sample now reports preview limitations instead of pretending the real dictionary has no entry.
+For interactive testing, run `pnpm --filter @savi/web dev:reading` and open `http://127.0.0.1:5297/qa/reading.html`. This enables a local stdin/stdout worker using Savi's actual dictionary, tokenizer and review-card handlers. It has no database, provider credentials, listening socket or account write routes. Reading/account changes still use the isolated preview cache. The launcher builds the worker before accepting lookups. The first lookup initializes the dictionary and subsequent requests reuse it. AI generation remains unavailable. Ordinary test-mode fixtures stay deterministic; an unprovided sample now reports preview limitations instead of pretending the real dictionary has no entry.
 
 Verification: the checkbox regression first failed on its horizontal position and then passed across all six viewports. Final 24 layout/retry/empty-state checks and 12 real-dictionary/worker-isolation checks passed. The real test resolves 旅行 (りょこう, travel/trip/journey), resolves inflected 思い through its dictionary form, checks a genuine missing entry, rejects account-write requests, and does not fabricate AI enrichment. UI/web type checks, the new Vite helper type check and Rust worker build passed. Live browser inspection verified the definition and inline checkbox at normal and390px widths, including a toggle and fixed footer/close controls.
 

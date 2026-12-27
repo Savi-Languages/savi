@@ -72,11 +72,7 @@ function ImportDialog({ id }: { id: string }) {
         </button>
       }
     >
-      <p>
-        In AnkiMobile, use Add/Export to share your full collection, then save
-        it to Files. Choose the collection export here. Leave media out when
-        that option is available.
-      </p>
+      <p>Choose a full Anki collection export. You can leave out media.</p>
       <label className="block">
         Anki collection file
         <input
@@ -107,7 +103,7 @@ function ImportDialog({ id }: { id: string }) {
             This uses the last recorded collection change, which can be older
             than the export.
           </p>
-          <label className="flex items-start gap-3">
+          <label className="reading-inline-label">
             <input
               type="checkbox"
               checked={complete}
@@ -122,10 +118,7 @@ function ImportDialog({ id }: { id: string }) {
         Card answers, media and the collection file stay on this device. Cards
         and scheduling are not changed.
       </p>
-      <p>
-        This is an export snapshot. It does not keep a live connection to
-        AnkiMobile. Import a new export after studying there.
-      </p>
+      <p>Import a fresh export to include later reviews.</p>
     </ReadingDialog>
   );
 }

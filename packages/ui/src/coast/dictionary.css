@@ -1,0 +1,213 @@
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open]:has(
+      > div > .reading-dialog-body > .dict-view
+    ) {
+    max-height: 100dvh;
+    height: min(96dvh, 803px);
+  }
+  dialog.reading-dialog.coast-dialog[open]:has(
+      > div > .reading-dialog-body > .kanji-sheet
+    ) {
+    max-height: 100dvh;
+    height: min(91dvh, 758px);
+  }
+  dialog.reading-dialog.coast-dialog[open]:has(
+      > div > .reading-dialog-body > .reader-dictionary-download
+    ) {
+    height: min(58dvh, 481px);
+  }
+}
+.dict-view,
+.kanji-sheet {
+  color: var(--coast-ink);
+  font-size: 14px;
+}
+.dict-term,
+.dict-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dict-term strong {
+  font: 42px/1.4 serif;
+}
+.dict-term span {
+  color: var(--coast-muted);
+  font-size: 17px;
+}
+dialog.coast-dialog[open] .dict-term button {
+  margin-left: auto;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+}
+.dict-view > h3 {
+  margin: 24px 0 12px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.dict-view .reader-definitions {
+  margin-bottom: 24px;
+}
+dialog.coast-dialog[open] .dict-row {
+  width: 100%;
+  min-height: 67px;
+  border-bottom: 1px solid var(--coast-line);
+  font-size: 16px;
+  font-weight: 550;
+  color: var(--coast-ink);
+  text-decoration: none;
+  background: transparent;
+}
+.dict-row svg:first-child {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.dict-row svg:last-child {
+  margin-left: auto;
+  width: 16px;
+}
+dialog.coast-dialog[open] .dict-save {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font-weight: 650;
+  width: 100%;
+  min-height: 48px;
+  border-radius: 26px;
+}
+dialog.coast-dialog[open] .dict-link {
+  font-size: 14px;
+  color: var(--coast-focus);
+  min-height: 44px;
+}
+.kanji-sheet .coast-kanji-card {
+  margin-block: 16px;
+}
+dialog.coast-dialog[open] .kanji-sheet button {
+  border-radius: 22px;
+  min-height: 40px;
+  min-width: 42px;
+  margin-right: 8px;
+}
+dialog.coast-dialog[open] .kanji-sheet button[aria-pressed="true"] {
+  background: var(--coast-ink);
+  color: var(--coast-canvas);
+}
+.kanji-sheet a {
+  color: var(--coast-focus);
+}
+
+.dict-status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: var(--coast-wash);
+  padding: 18px;
+  border-radius: 18px;
+  margin-bottom: 16px;
+  color: var(--coast-ink);
+}
+.dict-status strong,
+.dict-status small {
+  display: block;
+}
+.dict-status strong {
+  font-size: 17px;
+  font-weight: 650;
+}
+.dict-status svg {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  padding: 16px;
+  background: var(--coast-canvas);
+  color: var(--coast-focus);
+}
+dialog.reading-dialog[open] .reader-dictionary-download button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 26px;
+  color: var(--coast-focus);
+  font-weight: 600;
+}
+dialog.reading-dialog[open] .reader-dictionary-download button.dict-remove {
+  color: var(--coast-danger);
+}
+dialog.coast-dialog[open] .dict-view .reader-meanings > div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+dialog.coast-dialog[open] .dict-view .reader-meanings ol {
+  list-style: decimal inside;
+  display: block;
+}
+dialog.coast-dialog[open] .dict-view .reader-meanings li {
+  display: list-item;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--coast-line);
+}
+.dict-view li::marker {
+  color: var(--coast-focus);
+}
+
+dialog.coast-dialog[open]:has(dialog[open] .kanji-sheet),
+dialog.coast-dialog[open]:has(dialog[open] .dict-view),
+dialog.coast-dialog[open]:has(dialog[open] .reader-dictionary-download) {
+  opacity: 0;
+}
+dialog.coast-dialog[open]:has(dialog[open] .kanji-sheet)::backdrop,
+dialog.coast-dialog[open]:has(dialog[open] .dict-view)::backdrop,
+dialog.coast-dialog[open]:has(
+    dialog[open] .reader-dictionary-download
+  )::backdrop {
+  background: transparent;
+}
+dialog.coast-dialog[open] .dict-view .reader-meanings h3 {
+  background: transparent;
+  width: fit-content;
+  font-size: 14px;
+  font-weight: 400;
+  padding: 0;
+}
+dialog.coast-dialog[open] .dict-view .reader-meanings li {
+  font-size: 16px;
+  font-weight: 550;
+}
+
+.coast-offline-shortcut .coast-sheet-row {
+  gap: 12px;
+  text-align: start;
+  justify-content: start;
+}
+.coast-offline-shortcut .coast-sheet-row small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.reader-dictionary-download progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  margin-block: 12px;
+  height: 7px;
+  border: none;
+  accent-color: var(--coast-accent);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--coast-soft);
+}
+.reader-dictionary-download progress::-webkit-progress-bar {
+  background: var(--coast-soft);
+}
+.reader-dictionary-download progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 8px;
+}

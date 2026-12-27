@@ -171,7 +171,7 @@ describe("EpisodeResolver — episode links carrying a Drive file id", () => {
       await flush();
       expect(h.listed).toBe(1);
       expect(
-        screen.getByText("That episode isn't in your library."),
+        screen.getByText("This episode isn’t in your library"),
       ).toBeTruthy();
     },
   );

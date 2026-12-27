@@ -2,6 +2,8 @@
 
 # Reading on the physical Pixel — 2026-09-22
 
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
+
 Savi 0.75.2 was installed over the normal `com.savilanguages.mobile` app on the physical Pixel 8, preserving sign-in, shows, and saved data. The source includes the newer reader playback/dictionary work (`1c283496f`) as well as the show-reading feature, merged into a feature branch based on main. No main merge or production deployment was performed.
 
 ## Bugs reproduced and fixed

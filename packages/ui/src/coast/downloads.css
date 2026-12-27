@@ -1,0 +1,113 @@
+.download-page {
+  max-width: 720px;
+  margin: auto;
+  padding: 0 24px 40px;
+  font:
+    510 15px/1.5 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-ink);
+}
+.download-page button {
+  min-height: 44px;
+  color: var(--coast-focus);
+  font-weight: 640;
+}
+.download-page > button:first-child {
+  width: 44px;
+  margin-left: -13px;
+  color: inherit;
+}
+.download-page h1 {
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+  margin: 10px 0 20px;
+}
+.download-info {
+  background: var(--coast-wash);
+  padding: 20px;
+  border-radius: 18px;
+}
+.download-info strong {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+.download-info span {
+  float: right;
+  background: var(--coast-surface);
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.download-info p,
+.download-page > p {
+  margin-top: 12px;
+  color: var(--coast-muted);
+  line-height: 1.65;
+}
+.download-page > [role="group"] {
+  background: var(--coast-soft);
+  border-radius: 30px;
+  display: flex;
+  padding: 4px;
+  margin: 18px 0 10px;
+}
+.download-page [aria-pressed] {
+  flex: 1;
+  color: var(--coast-muted);
+  font-size: 14px;
+  min-height: 36px;
+  border-radius: 26px;
+}
+.download-page [aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+}
+.download-page article {
+  border-bottom: 1px solid var(--coast-line);
+  padding: 12px 0;
+}
+.download-page .download-main,
+.download-page .download-remove {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  grid-template-columns: 64px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  min-height: 70px;
+}
+.download-main [data-coast-art] svg {
+  width: 64px;
+  height: 56px;
+  border-radius: 12px;
+}
+.download-page small {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+  font-weight: 510;
+  margin-top: 4px;
+}
+.download-page .download-remove {
+  grid-template-columns: 42px minmax(0, 1fr) 22px;
+  margin-top: 6px;
+  border-top: 1px solid var(--coast-line);
+}
+.download-remove > svg:first-child {
+  padding: 10px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--coast-soft);
+  color: var(--coast-focus);
+}
+.download-page article > button > svg:last-child {
+  width: 18px;
+  height: 18px;
+  color: var(--coast-muted);
+}

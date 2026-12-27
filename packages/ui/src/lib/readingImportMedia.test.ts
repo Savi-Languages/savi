@@ -41,10 +41,24 @@ import { afterEach, vi } from "vitest";
 import {
   configureReadingTranscription,
   transcribeReadingAudio,
+  transcriptionWorkerError,
   readingDefaultModel,
   READING_MODELS,
 } from "./readingImportMedia";
 afterEach(() => configureReadingTranscription(null));
+it("explains a failed model runtime download and preserves its cause", () => {
+  const detail =
+    "no available backend found. ERR: [wasm] TypeError: Failed to fetch " +
+    "dynamically imported module: https://example.test/runtime.mjs";
+  const error = transcriptionWorkerError(detail);
+  expect(error.message).toBe(
+    "Transcription files couldn’t download. Check your connection and retry.",
+  );
+  expect(error.cause).toEqual(new Error(detail));
+  expect(transcriptionWorkerError("out of memory").message).toContain(
+    "smaller model",
+  );
+});
 it(
   "delegates transcription to the native host without creating a browser " +
     "worker",

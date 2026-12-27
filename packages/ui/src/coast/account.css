@@ -1,0 +1,210 @@
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-id b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  background: var(--coast-ink);
+  color: var(--coast-surface);
+  font-size: 15px;
+}
+.account-id small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 14px;
+  font-weight: 510;
+  margin-top: 3px;
+}
+.account-card {
+  padding: 20px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+  margin-bottom: 16px;
+}
+.account-card dl {
+  margin-top: 20px;
+}
+.account-card dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 15px;
+}
+.account-card dt,
+.account-note {
+  color: var(--coast-muted);
+}
+.account-card dd {
+  font-weight: 630;
+  text-align: right;
+}
+.account-actions {
+  display: flex;
+  gap: 10px;
+}
+.account-actions button {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 24px;
+  background: var(--coast-soft);
+  font-weight: 670;
+}
+dialog.coast-dialog[open] .account-actions button:last-child {
+  background: var(--coast-destructive-fill);
+  color: var(--coast-on-accent);
+}
+dialog.reading-dialog.coast-dialog[open] button.account-exit {
+  color: var(--coast-danger);
+}
+.account-note {
+  margin: 14px 0;
+  line-height: 1.6;
+}
+
+.settings-page .settings-group button.profile-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.settings-page .settings-group button.profile-row > .account-id {
+  display: flex;
+}
+dialog.reading-dialog.coast-dialog[open] button.account-exit svg {
+  color: var(--coast-danger);
+  background: color-mix(in srgb, var(--coast-danger) 8%, transparent);
+}
+
+.account-recovery {
+  display: grid;
+  gap: 16px;
+}
+.account-recovery .account-owner {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+}
+.account-recovery .account-owner input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--coast-focus);
+}
+.account-recovery button:disabled {
+  opacity: 0.48;
+}
+
+.account-actions button:last-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+dialog.coast-dialog[open] button.coast-pending-progress {
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  text-align: left;
+  align-items: flex-start;
+  padding: 14px 16px;
+  background: var(--coast-warning-surface);
+  color: var(--coast-warning);
+  border-radius: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.coast-pending-progress small {
+  display: block;
+  margin-top: 5px;
+  color: var(--coast-focus);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.coast-account-section {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+  margin: 24px 0 8px;
+}
+.coast-progress-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+}
+.coast-progress-card [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.coast-progress-card [role="status"] svg {
+  width: 48px;
+  height: 48px;
+  padding: 12px;
+  flex: none;
+  background: var(--coast-surface);
+  color: var(--coast-focus);
+  border-radius: 15px;
+}
+.coast-progress-card strong,
+.coast-progress-card small {
+  display: block;
+}
+.coast-progress-card small,
+.coast-progress .account-note {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.coast-progress-card button.coast-sheet-done {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  font-weight: 650;
+}
+dialog.reading-dialog.coast-dialog[open]
+  button.coast-sheet-row.coast-privacy-note {
+  background: var(--coast-wash);
+  padding: 16px;
+  border-radius: 14px;
+  color: var(--coast-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-privacy-note small {
+  color: var(--coast-focus);
+  margin-top: 6px;
+  font-weight: 650;
+}
+
+.account-recovery .coast-recovery-help {
+  color: var(--coast-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.account-recovery .account-owner {
+  font-weight: 650;
+}
+.account-recovery button.coast-sheet-done {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+}

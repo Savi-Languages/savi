@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import { webcrypto } from "node:crypto";
 import {
   buildEpisodeReading,
+  episodeRevisionProgress,
   parseEpisodeSubtitles,
   orderedReadingEpisodes,
   nextReadingEpisode,
   readingEpisodeKey,
 } from "./episodeReading";
 import type { LibraryEpisode } from "./driveLibrary";
+import { emptyReadingProgress } from "./reading";
 import type { Sidecar } from "./types";
 Object.defineProperty(globalThis, "crypto", { value: webcrypto });
 const ep = (title = "S01E02 Episode 2", id = "Show/two"): LibraryEpisode => ({
@@ -36,6 +38,80 @@ const sidecar: Sidecar = {
   ],
 };
 describe("episodes as readings", () => {
+  it("keeps ruby guides separate and preserves verified audio", async () => {
+    const track =
+      "WEBVTT\n\n00:05.000 --> 00:06.000\n" +
+      "<ruby>雨<rt>あめ</rt></ruby> &amp; 雪。";
+    const line = {
+      ...sidecar.lines[0],
+      index: 0,
+      text: "雨あめ &amp; 雪。",
+    };
+    const build = (text: string, sourceStartMs = 5000) =>
+      buildEpisodeReading(
+        ep(),
+        {
+          ...sidecar,
+          lines: [{ ...line, text, sourceStartMs }],
+        },
+        track,
+        "a".repeat(32),
+      );
+    for (const captured of [line.text, "雨 & 雪。"]) {
+      const doc = await build(captured);
+      expect(doc.sentences).toEqual([
+        {
+          text: "雨 & 雪。",
+          furigana: [{ word: "雨", reading: "あめ" }],
+          sourceCue: { index: 0, startMs: 5000, endMs: 6000 },
+          startMs: 100,
+          endMs: 1100,
+        },
+      ]);
+      expect(doc.source?.audioCoverage).toBe("complete");
+    }
+    expect((await build("雨あめの日。")).source?.audioCoverage).toBe("none");
+    expect((await build(line.text, 4000)).source?.audioCoverage).toBe("none");
+  });
+  it("maps bookmarks when a revised track drops the current cue", async () => {
+    const document = await buildEpisodeReading(
+      ep(),
+      sidecar,
+      raw,
+      "a".repeat(32),
+    );
+    const old = {
+      document,
+      version: 3,
+      updatedAtMs: 20,
+      progress: {
+        ...emptyReadingProgress(),
+        sentence: 1,
+        audioMs: 750,
+        bookmarks: [0, 1, 2],
+        startedAtMs: 10,
+        lastReadAtMs: 20,
+      },
+    };
+    const [first, second, third] = document.sentences;
+    const next = { ...document, sentences: [first, third] };
+    expect(episodeRevisionProgress(old, next)).toEqual({
+      ...old.progress,
+      sentence: 0,
+      audioMs: 0,
+      bookmarks: [0, 1],
+    });
+    // Both cat passages have identical text but distinct source times.
+    const edited = { ...third, text: "猫です。" };
+    const moved = { ...document, sentences: [first, edited, second] };
+    expect(episodeRevisionProgress(old, moved)).toMatchObject({
+      sentence: 2,
+      audioMs: 750,
+      bookmarks: [0, 1, 2],
+    });
+    const ambiguous = { ...document, sentences: [edited, edited, second] };
+    expect(episodeRevisionProgress(old, ambiguous).bookmarks).toEqual([2]);
+  });
   it(
     "keeps full raw text, repeated dialogue and sparse source indexes " +
       "while mapping only verified audio",

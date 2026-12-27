@@ -20,6 +20,34 @@ function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
 }
 
 describe("buildShowLibrary", () => {
+  it("groups legacy episode filenames and preserves ambiguous titles", () => {
+    const first = ep({ id: "flat-1", title: "Spider-Man-S01E01-Netflix-ja" });
+    const fourth = ep({
+      id: "Unknown Show/flat-4",
+      title: "Spider-Man-S01E04-Japanese-Netflix.srt",
+    });
+    const other = ep({ id: "Spider-Man-S01E05-NetFlix-and-Chill" });
+    const film = ep({ id: "Spider-Man - Netflix" });
+    const { shows } = buildShowLibrary([first, fourth, other, film]);
+    expect(shows.map((s) => [s.label, s.episodeCount])).toEqual([
+      ["Spider-Man", 2],
+      ["Spider-Man - Netflix", 1],
+      ["Spider-Man-S01E05-NetFlix-and-Chill", 1],
+    ]);
+  });
+
+  it("prefers identified shows and keeps ambiguous adaptations apart", () => {
+    const legacy = ep({ id: "x", title: "Series_S01E01_Netflix_en" });
+    const series = ep({ id: "y", showId: "platform:A", show: "Series" });
+    const another = ep({ id: "z", showId: "platform:B", show: "Series" });
+    expect(buildShowLibrary([legacy, series]).shows).toMatchObject([
+      { key: "platform:A", label: "Series", episodeCount: 2 },
+    ]);
+    expect(buildShowLibrary([legacy, series, another]).shows).toHaveLength(3);
+    const titled = { ...legacy, show: "Original Title" };
+    expect(buildShowLibrary([titled]).shows[0].label).toBe("Original Title");
+  });
+
   it("groups series episodes into one card, as before", () => {
     const { shows } = buildShowLibrary([
       ep({

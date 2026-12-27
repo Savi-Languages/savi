@@ -1,58 +1,227 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranscriptSync } from "../lib/transcriptSyncSettings";
-import { useAppLang } from "../lib/appLang";
-import { ReadingRepository } from "../lib/readingRepository";
-import { type ReadingSummary } from "../lib/reading";
-import { navigate } from "../lib/navigation";
-import "../reading.css";
+import { usePageSnapshot } from "../lib/usePageSnapshot";
+import BookCover from "./BookCover";
+import { readingPercent } from "../lib/reading";
+import Downloads from "./Downloads";
+import BookDisplay, { sortShelf, type Order } from "./BookDisplay";
 import ReadingImport from "./ReadingImport";
-import ReadingAudioStatus from "./ReadingAudioStatus";
+import LoadingLabel from "./LoadingLabel";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { langName, useAppLang } from "../lib/appLang";
+import { matchesLanguage } from "../lib/languageTag";
+import { librarySearchKey } from "../lib/librarySearch";
+import {
+  readingAccountScope,
+  ReadingRepository,
+  readingAccessDenied,
+} from "../lib/readingRepository";
+import { type ReadingSummary } from "../lib/reading";
+import { navigate, routeToPath } from "../lib/navigation";
+import "../reading.css";
+
+import CoastPage from "./CoastPage";
+import { Shows } from "../coast/studio/Shows";
+import "../coast/shelves.css";
+import "../coast/book-details.css";
+import Icon from "./Icon";
+import ReadingAudioStatus, {
+  type LocalReadingAudio,
+} from "./ReadingAudioStatus";
 import { latestEpisodeReadings } from "../lib/episodeReading";
-import { readingSample } from "../lib/readingSample";
-export default function ReadingPage() {
+import { READING_SAMPLE_ID, readingSample } from "../lib/readingSample";
+
+function started({ progress }: ReadingSummary) {
+  return (
+    progress.startedAtMs !== undefined ||
+    progress.sentence > 0 ||
+    progress.audioMs > 0
+  );
+}
+export function inProgress(book: ReadingSummary) {
+  return !book.progress.finished && !book.progress.archived && started(book);
+}
+export function shelfProgress(book: ReadingSummary) {
+  const { progress, sentenceCount } = book;
+  const total = sentenceCount.toLocaleString();
+  const length = total + (sentenceCount === 1 ? " passage" : " passages");
+  if (progress.finished) return "Finished · " + length;
+  if (!sentenceCount || !started(book)) return length;
+  const current = Math.min(sentenceCount, Math.max(1, progress.sentence + 1));
+  return `Passage ${current.toLocaleString()} of ${total}`;
+}
+export function useReadingLibraryState(active: boolean) {
+  const scope = readingAccountScope();
+  const group = true;
+  const [order, sort] = useState<Order>("Recently opened");
+  const [filter, setFilter] = useState("all");
+  const [details, setDetails] = useState(false);
+  const [owner, setOwner] = useState<string>();
+  useEffect(() => {
+    let prefs: Partial<{ group: boolean; details: boolean; order: Order }> = {};
+    try {
+      prefs =
+        JSON.parse(localStorage.getItem("soak.shelf." + scope) || "{}") || {};
+    } catch {}
+
+    setDetails(prefs.details === true);
+    sort(
+      prefs.order && ["Title", "Progress", "Level"].includes(prefs.order)
+        ? prefs.order
+        : "Recently opened",
+    );
+    setOwner(scope);
+  }, [scope]);
+  useEffect(() => {
+    if (owner !== scope) return;
+    try {
+      localStorage.setItem(
+        "soak.shelf." + scope,
+        JSON.stringify({ group, details, order }),
+      );
+    } catch {}
+  }, [owner, scope, group, details, order]);
+  const [expandedShow, setExpandedShow] = useState<string>();
+  const [query, setQuery] = useState("");
+  const returnTarget = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active) {
+      returnTarget.current = null;
+      setExpandedShow(undefined);
+    }
+  }, [active]);
+  return {
+    group,
+    order,
+    sort,
+    expandedShow,
+    setExpandedShow,
+    filter,
+    setFilter,
+    query,
+    setQuery,
+    returnTarget,
+    details,
+    setDetails,
+  };
+}
+export default function ReadingPage({
+  // The full shell also exposes import through the library toolbar.
+  downloads = false,
+  allowBookImport = false,
+  group,
+  order,
+  sort,
+  expandedShow,
+  setExpandedShow,
+  filter,
+  setFilter,
+  query,
+  setQuery,
+  returnTarget,
+  details,
+  setDetails,
+}: ReturnType<typeof useReadingLibraryState> & {
+  allowBookImport?: boolean;
+  downloads?: boolean;
+}) {
+  const [display, openDisplay] = useState(false);
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
-  const [books, setBooks] = useState<ReadingSummary[]>([]),
-    [filter, setFilter] = useState("all"),
-    [query, setQuery] = useState(""),
+  const [books, setBooks] = usePageSnapshot<ReadingSummary[]>("books", []),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true),
-    [status, setStatus] = useState("Loading your reading library…"),
+    [serviceMissing, setServiceMissing] = useState(false),
+    [status, setStatus] = useState(
+      books.length ? "" : "Loading your reading library…",
+    ),
     [adding, setAdding] = useState(false);
   const loadInFlight = useRef(false);
   const syncQueued = useRef(false);
   const { enabled } = useTranscriptSync();
   const wasEnabled = useRef(enabled);
+  const initialLoad = useRef(true);
+  const [localAudio, setLocalAudio] = usePageSnapshot<LocalReadingAudio>(
+    "audio-ids",
+    "checking",
+  );
+  useEffect(() => {
+    if (!details && !downloads) return;
+    const ids = books.filter((book) => !book.source).map((book) => book.id);
+    if (!ids.length) {
+      setLocalAudio(new Set());
+      return;
+    }
+    let active = true;
+    void repository.localAudioIds(ids).then(
+      (local) => {
+        if (active) setLocalAudio(local);
+      },
+      () => {
+        if (active) setLocalAudio("error");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [books, repository, details, downloads]);
+  function shelfLink(destination: { bookId: string }) {
+    const route = { page: "reading" as const, ...destination };
+    const path = routeToPath(route);
+    return {
+      "data-scroll-anchor": "",
+      onClick() {
+        returnTarget.current = path;
+        navigate(route);
+      },
+      ref(button: HTMLButtonElement | null) {
+        if (!button || returnTarget.current !== path) return;
+        returnTarget.current = null;
+        if (document.activeElement === document.body)
+          button.focus({ preventScroll: true });
+      },
+    };
+  }
   async function load(sync = false) {
     if (loadInFlight.current) {
       if (sync) syncQueued.current = true;
       return;
     }
     loadInFlight.current = true;
+    const first = initialLoad.current;
+    initialLoad.current = false;
+    let showingPreview = false;
     setLoading(true);
-    setStatus(
-      sync ? "Syncing your reading library…" : "Loading your reading library…",
-    );
+    if (sync) setStatus("Syncing your reading library…");
     setError("");
     try {
-      if (!sync) {
-        await repository.listCached().then(
-          ({ books: cached }) => {
-            if (!cached.length) return;
-            setBooks(latestEpisodeReadings(cached));
-            setLoading(false);
-            setStatus("Refreshing your reading library…");
-          },
-          () => {},
-        );
-      }
+      const showCached = (cached: ReadingSummary[]) => {
+        showingPreview = true;
+        setBooks(latestEpisodeReadings(cached));
+        setStatus("");
+      };
       if (sync) await repository.syncAll();
-      const r = await repository.list();
+      let r = await repository.list(first ? showCached : undefined);
+      showingPreview = false;
       setBooks(latestEpisodeReadings(r.books));
-      // Local progress and background synchronization are normal reader
-      // behavior, not a status task the learner needs to manage.
-      setStatus(r.offline ? "Offline" : "");
+      if (
+        !sync &&
+        !r.offline &&
+        r.pending &&
+        (await repository.syncAll(r.candidates))
+      ) {
+        r = await repository.list();
+        setBooks(latestEpisodeReadings(r.books));
+      }
+      setServiceMissing(!!r.serviceMissing);
+      setStatus(
+        r.serviceMissing
+          ? "Cloud sync is unavailable. Progress is saved on this device."
+          : r.offline
+            ? "Offline"
+            : "",
+      );
     } catch (e) {
+      if (showingPreview || readingAccessDenied(e)) setBooks([]);
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
       );
@@ -68,14 +237,18 @@ export default function ReadingPage() {
   useEffect(() => {
     void load();
     const online = () => void load(true);
+    const resume = () => {
+      if (document.visibilityState === "visible") void load();
+    };
     window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       syncQueued.current = false;
       window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, [repository]);
   useEffect(() => {
-    // An online event can arrive before live consent has been checked.
     if (enabled && !wasEnabled.current) void load(true);
     wasEnabled.current = enabled;
   }, [enabled]);
@@ -91,221 +264,415 @@ export default function ReadingPage() {
       setError(String(e));
     }
   }
-  const visible = books.filter(
+  const needle = librarySearchKey(query);
+  const matching = needle
+    ? books.filter((b) =>
+        librarySearchKey(
+          `${b.title} ${b.author} ${b.source?.showTitle ?? ""}`,
+        ).includes(needle),
+      )
+    : books;
+  const shelf = matching.filter(
+    (b) => matchesLanguage(b.lang, lang) || inProgress(b),
+  );
+  const visible = shelf.filter(
     (b) =>
-      b.lang === lang &&
       b.progress.archived === (filter === "archived") &&
       (filter !== "reading" || !b.progress.finished) &&
-      (filter !== "finished" || b.progress.finished) &&
-      `${b.title} ${b.author}`
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase()),
+      (filter !== "finished" || b.progress.finished),
   );
-  const continuing = books.filter(
-    (b) =>
-      !b.progress.finished &&
-      !b.progress.archived &&
-      `${b.title} ${b.author}`
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase()) &&
-      (b.progress.startedAtMs !== undefined ||
-        b.progress.sentence > 0 ||
-        b.progress.audioMs > 0),
-  );
-  return (
-    <section className="reading-library">
-      <header className="reading-library-head">
-        <div>
-          <p className="reading-eyebrow">YOUR WORDS, IN CONTEXT</p>
-          <h1>Reading</h1>
-          <p>Read at your pace. Listen a little closer.</p>
-        </div>
-        <button className="reading-primary" onClick={() => setAdding(true)}>
-          ＋ Add a book
-        </button>
-      </header>
-      {continuing.length > 0 &&
-        filter !== "finished" &&
-        filter !== "archived" && (
-          <section aria-label="Continue reading" className="reading-continue">
-            <h2>Continue reading</h2>
-            <div className="reading-continue-grid">
-              {continuing.map((book) => (
-                <button
-                  className="reading-resume-card"
-                  key={book.id}
-                  onClick={() => navigate({ page: "reading", bookId: book.id })}
-                >
-                  <strong>{book.title}</strong>
-                  <small>
-                    {book.author && book.author + " · "}
-                    {Math.round(
-                      (book.progress.sentence / book.sentenceCount) * 100,
-                    )}
-                    % read
-                  </small>
-                  {!book.source && (
-                    <ReadingAudioStatus repository={repository} book={book} />
-                  )}
-                  {book.preview && <p>{book.preview}</p>}
-                  <span className="reading-resume-action">
-                    Continue reading →
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+  sortShelf(visible, order);
+  const titles = new Set<string>();
+  const duplicateTitles = new Set<string>();
+  for (const book of visible) {
+    if (titles.has(book.title)) duplicateTitles.add(book.title);
+    titles.add(book.title);
+  }
+  function bookLabel(book: ReadingSummary, title = book.title) {
+    return (
+      <>
+        <strong>{title}</strong>
+        {!details && (
+          <small>
+            {inProgress(book) && readingPercent(book) > 0
+              ? readingPercent(book) + "% read"
+              : shelfProgress(book)}
+          </small>
         )}
-      <button
-        className="reading-from-shows"
-        onClick={() => navigate({ page: "reading", shows: true })}
-      >
-        <span>
-          <strong>Read from your shows</strong>
-          <small>Your saved shows and episodes, ready to read.</small>
-        </span>
-        <span aria-hidden="true">→</span>
-      </button>
-      <h2>Your library</h2>
-      <div className="reading-toolbar">
-        <div className="reading-tabs" role="group" aria-label="Reading status">
-          {["all", "reading", "finished", "archived"].map((f) => (
-            <button
-              key={f}
-              aria-pressed={filter === f}
-              onClick={() => setFilter(f)}
-            >
-              {f[0].toUpperCase() + f.slice(1)}
-            </button>
-          ))}
-        </div>
-        <input
-          aria-label="Search reading library"
-          placeholder="Find a title or author"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      {lang === "ja" && (
+        {(details || duplicateTitles.has(book.title)) && book.author && (
+          <small>{book.author}</small>
+        )}
+        {!matchesLanguage(book.lang, lang) && (
+          <small>{langName(book.lang)}</small>
+        )}
+        {details && (
+          <>
+            <small>{shelfProgress(book)}</small>
+            <ReadingAudioStatus localAudio={localAudio} book={book} />
+          </>
+        )}
+      </>
+    );
+  }
+  const shows = new Map<string, ReadingSummary[]>();
+  for (const book of visible) {
+    if (!group || !book.source) continue;
+    const key = book.source.showKey;
+    const series = shows.get(key);
+    if (series) series.push(book);
+    else shows.set(key, [book]);
+  }
+  const continuing: ReadingSummary[] = [];
+  const continuingShows = new Set<string>();
+  for (const book of order === "Recently opened"
+    ? visible.filter(inProgress)
+    : []) {
+    if (group && book.source && continuingShows.has(book.source.showKey))
+      continue;
+    continuing.push(book);
+    if (group && book.source) continuingShows.add(book.source.showKey);
+    if (continuing.length === 3) break;
+  }
+  function bookRow(book: ReadingSummary, title = book.title) {
+    return (
+      <article key={book.id} className="reading-book">
         <button
-          className="reading-sample"
-          onClick={() =>
-            void (async () => {
-              try {
-                const sample = readingSample();
-                await repository.add(sample);
-                navigate({ page: "reading", bookId: sample.id });
-              } catch (e) {
-                setError(String(e));
-              }
-            })()
-          }
+          className="reading-book-open"
+          {...shelfLink({ bookId: book.id })}
         >
-          Read an original Savi short story
+          <span className="library-spine">
+            <BookCover {...book} />
+          </span>
+          <div className="reading-book-info">
+            {bookLabel(book, title)}
+            {details && inProgress(book) && book.preview && (
+              <p lang={book.lang}>{book.preview}</p>
+            )}
+          </div>
         </button>
-      )}
-      {!error && status && (
-        <div className="reading-sync">
-          <span role="status">{status}</span>
-        </div>
-      )}
-      {error && (
-        <div role="alert" className="reading-error reading-library-error">
-          <p>{error}</p>
-          <button disabled={loading} onClick={() => void load(true)}>
-            Retry
+        {filter !== "archived" && (
+          <button
+            type="button"
+            className="shelf-book-tools"
+            aria-label="Book options"
+            aria-description={title}
+            onClick={() =>
+              navigate({ page: "reading", bookId: book.id, bookOptions: true })
+            }
+          >
+            <span aria-hidden="true">•••</span>
           </button>
-        </div>
-      )}
-      <div className="reading-grid">
-        {visible
-          .filter((book) => !continuing.some((c) => c.id === book.id))
-          .map((book) => (
-            <article key={book.id} className="reading-book">
-              <button
-                className="reading-book-open"
-                onClick={() => navigate({ page: "reading", bookId: book.id })}
+        )}
+        {filter === "archived" && (
+          <button
+            className="reading-restore"
+            onClick={() => void restore(book)}
+          >
+            Restore to library
+          </button>
+        )}
+      </article>
+    );
+  }
+  function showRow(key: string, episodes: ReadingSummary[]) {
+    const title = episodes[0].source!.showTitle;
+    const expanded = expandedShow === key;
+    const last = episodes
+      .filter(inProgress)
+      .sort(
+        (a, b) =>
+          (b.progress.lastReadAtMs ?? 0) - (a.progress.lastReadAtMs ?? 0),
+      )[0];
+    return (
+      <section key={key} className="reading-show-group">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="reading-show-toggle"
+          onClick={() => setExpandedShow(expanded ? undefined : key)}
+        >
+          <span className="library-spine">
+            <BookCover {...episodes[0]} />
+          </span>
+          <span>
+            <strong>{title}</strong>
+            <small>
+              {episodes.length} {episodes.length === 1 ? "episode" : "episodes"}
+              {last &&
+                " · Continue " + last.title + " · " + shelfProgress(last)}
+            </small>
+          </span>
+          <Icon name="forward" size={17} />
+        </button>
+        {expanded &&
+          [...episodes]
+            .sort((a, b) =>
+              a.title.localeCompare(b.title, undefined, { numeric: true }),
+            )
+            .map((book) =>
+              bookRow(
+                book,
+                book.title.startsWith(title + " ")
+                  ? book.title.slice(title.length + 1)
+                  : book.title,
+              ),
+            )}
+      </section>
+    );
+  }
+  const shelfSize = shows.size + visible.filter((book) => !book.source).length;
+  const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
+  const emptyShelf = onlyArchived
+    ? "Your books are archived"
+    : books.length
+      ? "No books in this language"
+      : serviceMissing
+        ? "No books saved on this device"
+        : "No books yet";
+  const firstBook =
+    !downloads &&
+    !serviceMissing &&
+    !error &&
+    !loading &&
+    !books.length &&
+    !needle &&
+    filter === "all";
+  const offerSample =
+    !downloads &&
+    !error &&
+    matchesLanguage(lang, "ja") &&
+    filter === "all" &&
+    !needle &&
+    (books.length > 0 || !loading) &&
+    !books.some((book) => book.id === READING_SAMPLE_ID);
+  async function addSample() {
+    try {
+      const sample = readingSample();
+      await repository.add(sample);
+      navigate({ page: "reading", bookId: sample.id });
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  if (downloads)
+    return (
+      <Downloads
+        books={books}
+        repository={repository}
+        local={localAudio}
+        problem={error}
+        loading={loading}
+      />
+    );
+  return (
+    <CoastPage
+      page="shows"
+      onCommand={(cmd) => {
+        if (cmd === "clear:$showSearch") setQuery("");
+        if (cmd === "empty-home") navigate({ page: "home" }, { replace: true });
+        if (cmd === "bookOptions") openDisplay(true);
+      }}
+      content={
+        <section className="book-shelf" data-coast-studio="">
+          {display && (
+            <BookDisplay
+              order={order}
+              sort={sort}
+
+              details={details}
+              show={setDetails}
+              close={() => openDisplay(false)}
+            />
+          )}
+
+          {!firstBook && (
+            <div className="reading-toolbar">
+              <div
+                className="reading-tabs"
+                role="group"
+                aria-label="Reading status"
               >
-                <div className="reading-cover" aria-hidden="true">
-                  <span>{book.lang.toUpperCase()}</span>
-                  <strong>{book.title}</strong>
-                  <span>READ</span>
-                </div>
-                <div className="reading-book-info">
-                  <h2>{book.title}</h2>
-                  <p>{book.author || "Your library"}</p>
-                  <ReadingAudioStatus repository={repository} book={book} />
-                  <progress
-                    aria-label={`Reading progress for ${book.title}`}
-                    value={
-                      book.progress.finished
-                        ? book.sentenceCount
-                        : book.progress.sentence
-                    }
-                    max={book.sentenceCount}
-                  />
-                  <small>
-                    {book.progress.finished
-                      ? "Finished"
-                      : Math.round(
-                          (book.progress.sentence / book.sentenceCount) * 100,
-                        ) + "% read"}{" "}
-                    · {book.sentenceCount.toLocaleString()}{" "}
-                    {book.sentenceCount === 1 ? "passage" : "passages"}
-                  </small>
-                </div>
+                {[
+                  ["all", "reading"],
+                  ["finished", "archived"],
+                ].map((pair) => (
+                  <div className="reading-filter-pair" key={pair[0]}>
+                    {pair.map((f) => (
+                      <button
+                        key={f}
+                        aria-pressed={filter === f}
+                        onClick={() => setFilter(f)}
+                      >
+                        {f[0].toUpperCase() + f.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {continuing.length > 0 && (
+            <section aria-label="Continue reading" className="reading-continue">
+              <h2>Continue</h2>
+              <div className="reading-continue-grid">
+                {continuing.map((book) =>
+                  group && book.source ? (
+                    showRow(
+                      book.source.showKey,
+                      shows.get(book.source.showKey)!,
+                    )
+                  ) : (
+                    <button
+                      className="reading-resume-card"
+                      key={book.id}
+                      {...shelfLink({ bookId: book.id })}
+                    >
+                      <span className="library-spine">
+                        <BookCover {...book} />
+                      </span>
+                      <div className="reading-book-info">
+                        {bookLabel(book)}
+                        {details && book.preview && (
+                          <p lang={book.lang}>{book.preview}</p>
+                        )}
+                      </div>
+                      <Icon name="forward" size={17} />
+                    </button>
+                  ),
+                )}
+              </div>
+            </section>
+          )}
+          {!error && status && (
+            <div className="reading-sync">
+              <span role="status">
+                {loading ? <LoadingLabel>{status}</LoadingLabel> : status}
+              </span>
+              {serviceMissing && !loading && (
+                <button onClick={() => void load(true)}>Retry sync</button>
+              )}
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="reading-error reading-library-error">
+              <p>{error}</p>
+              <button disabled={loading} onClick={() => void load(true)}>
+                Retry
               </button>
-              {filter === "archived" && (
-                <button
-                  className="reading-restore"
-                  onClick={() => void restore(book)}
-                >
-                  Restore to library
+            </div>
+          )}
+          {continuing.length > 0 && shelfSize > continuing.length && (
+            <h2 className="more-books">
+              More books
+              <span>{shelfSize - continuing.length}</span>
+            </h2>
+          )}
+          <div className="reading-grid">
+            {[...shows]
+              .filter(([key]) => !continuingShows.has(key))
+              .map(([key, episodes]) => showRow(key, episodes))}
+            {visible
+              .filter(
+                (book) =>
+                  (!group || !book.source) &&
+                  !continuing.some((c) => c.id === book.id),
+              )
+              .map((book) => bookRow(book))}
+          </div>
+          {firstBook ? (
+            <section className="shelf-empty">
+              <div className="book-landscape" />
+              <h2>Your first book</h2>
+              <p>Add a text, an audiobook, or a recording with a transcript.</p>
+              <button onClick={() => setAdding(true)}>
+                {allowBookImport ? "Add your first book" : "＋ Add a book"}
+              </button>
+              {offerSample && (
+                <button onClick={addSample}>
+                  <Icon name="book" size={18} /> Read a Soak story
                 </button>
               )}
-            </article>
-          ))}
-      </div>
-      {!visible.length && !continuing.length && !loading && !error && (
-        <div className="reading-empty">
-          <span aria-hidden="true">本</span>
-          <h2>
-            {query
-              ? "No matching books"
-              : filter === "all"
-                ? "A place for your next good read"
-                : "Nothing here yet"}
-          </h2>
-          <p>
-            {query
-              ? "Try a different title or author, or clear your search."
-              : "Add text and its audiobook, or start with a transcript. " +
-                "Your place follows your Savi account."}
-          </p>
-          {query ? (
-            <button className="reading-primary" onClick={() => setQuery("")}>
-              Clear search
-            </button>
-          ) : (
-            filter === "all" && (
               <button
-                className="reading-primary"
-                onClick={() => setAdding(true)}
+                onClick={() => navigate({ page: "settings", drive: true })}
               >
-                Add your first book
+                Connect Drive <Icon name="cloud" size={16} />
               </button>
+            </section>
+          ) : (
+            !visible.length &&
+            !continuing.length &&
+            !loading &&
+            !error && (
+              <div className="reading-empty">
+                <span aria-hidden="true">本</span>
+                <h2>
+                  {needle
+                    ? "No matching books"
+                    : filter === "all"
+                      ? emptyShelf
+                      : filter === "reading"
+                        ? "No books to read"
+                        : `No ${filter} books`}
+                </h2>
+                {allowBookImport &&
+                  !needle &&
+                  filter === "all" &&
+                  !books.length && (
+                    <p>Add a text, an audiobook, or an aligned transcript.</p>
+                  )}
+                {needle ? (
+                  <button
+                    className="reading-primary"
+                    onClick={() => setQuery("")}
+                  >
+                    Clear search
+                  </button>
+                ) : onlyArchived ? (
+                  <button
+                    className="reading-primary"
+                    onClick={() => setFilter("archived")}
+                  >
+                    View archived books
+                  </button>
+                ) : (
+                  allowBookImport &&
+                  filter === "all" &&
+                  !books.length && (
+                    <button
+                      className="reading-primary"
+                      onClick={() => setAdding(true)}
+                    >
+                      {serviceMissing ? "Add a book" : "Add your first book"}
+                    </button>
+                  )
+                )}
+              </div>
             )
           )}
-        </div>
-      )}
-      {adding && (
-        <ReadingImport
-          lang={lang}
-          repository={repository}
-          onClose={() => setAdding(false)}
-          onAdded={(id) => navigate({ page: "reading", bookId: id })}
-        />
-      )}
-    </section>
+          {offerSample && !firstBook && (
+            <button className="reading-sample" onClick={addSample}>
+              Read an original Soak short story
+            </button>
+          )}
+          {(allowBookImport || firstBook) && adding && (
+            <ReadingImport
+              lang={lang}
+              repository={repository}
+              onClose={() => setAdding(false)}
+              onAdded={(bookId) => navigate({ page: "reading", bookId })}
+            />
+          )}
+        </section>
+      }
+    >
+      <Shows
+        books
+        empty={firstBook}
+        details={display}
+        data={{ shows: [] }}
+        query={query}
+        onQuery={setQuery}
+      />
+    </CoastPage>
   );
 }

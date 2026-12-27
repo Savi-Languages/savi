@@ -106,6 +106,26 @@ it("rejects model corruption before inference", async () => {
   ).rejects.toThrow(/verification/);
   expect(m.transcribe).not.toHaveBeenCalled();
 });
+it("downloads and verifies compact Tiny in a separate cache file", async () => {
+  const modelId = "native-tiny-q5";
+  m.verify.mockResolvedValueOnce({ valid: false });
+  await nativeTranscription.transcribe(
+    audio(),
+    "ja",
+    modelId,
+    () => {},
+    new AbortController().signal,
+  );
+  const filename = "ggml-tiny-q5_1.bin";
+  const modelUrl = "file:///models/" + filename;
+  expect(m.download).toHaveBeenCalledWith(
+    expect.objectContaining({ url: expect.stringContaining("/" + filename) }),
+  );
+  expect(m.verify).toHaveBeenCalledWith({ modelId, modelUrl });
+  expect(m.transcribe).toHaveBeenCalledWith(
+    expect.objectContaining({ modelId, modelUrl }),
+  );
+});
 it("discards completion after account switch", async () => {
   m.transcribe.mockImplementation(async () => {
     m.owner = "bob";

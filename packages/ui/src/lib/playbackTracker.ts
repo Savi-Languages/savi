@@ -76,47 +76,42 @@ export class PlaybackTracker {
     const prevWall = this.lastWallMs;
     const prevIndex = this.currentIndex;
     const index = this.containingLineIndex(tMs);
-    let firedPrev = false;
-
-    // 1. Credit the span since the previous tick to the line we were in.
-    if (prevTick !== null) {
-      const delta = tMs - prevTick;
-      if (delta > 0 && delta <= this.maxTickDeltaMs) {
-        if (prevIndex >= 0) this.credit(prevIndex, prevTick, tMs);
-      } else if (
-        delta > 0 &&
-        clock &&
-        prevWall !== null &&
-        this.wallCovers(delta, clock.wallMs - prevWall, clock.rate)
-      ) {
-        // A long but REAL stretch of playback (screen off): credit every line
-        // it crossed, and fire the ones it played through — the transition
-        // below only ever looks at the line the gap started in.
-        // Fire in listening order: the line the gap started in first.
-        if (prevIndex >= 0) this.credit(prevIndex, prevTick, tMs);
-        if (prevIndex >= 0 && index !== prevIndex) {
-          this.maybeFire(prevIndex, Math.min(this.lines[prevIndex].endMs, tMs));
-          firedPrev = true;
-        }
-        for (let i = 0; i < this.lines.length; i++) {
-          const line = this.lines[i];
-          if (i === prevIndex || line.endMs <= prevTick || line.startMs >= tMs)
-            continue;
-          this.credit(i, prevTick, tMs);
-          if (i !== index) this.maybeFire(i, Math.min(line.endMs, tMs));
-        }
+    const delta = prevTick === null ? 0 : tMs - prevTick;
+    const continuous =
+      delta > 0 &&
+      (delta <= this.maxTickDeltaMs ||
+        (clock &&
+          prevWall !== null &&
+          this.wallCovers(delta, clock.wallMs - prevWall, clock.rate)));
+    if (continuous && prevTick !== null) {
+      // A whole short utterance can fall between two normal media ticks.
+      // Start at the first affected cue, including when playback left a gap.
+      const first =
+        prevIndex >= 0
+          ? prevIndex
+          : lastLineStartingAtOrBefore(this.lines, prevTick) + 1;
+      for (let i = first; i < this.lines.length; i++) {
+        const line = this.lines[i];
+        if (line.startMs >= tMs) break;
+        this.credit(i, prevTick, tMs);
+        if (i !== index) this.maybeFire(i, Math.min(line.endMs, tMs));
       }
+    } else if (prevIndex !== index) {
+      this.maybeFire(prevIndex, tMs);
     }
-
-    // 2. Line-transition check (strict containment — lingering would delay
-    //    the emission past the gap for no benefit).
-    if (index !== prevIndex) {
-      if (!firedPrev) this.maybeFire(prevIndex, tMs);
-      this.currentIndex = index;
-    }
-
+    this.currentIndex = index;
     this.lastTickMs = tMs;
     this.lastWallMs = clock ? clock.wallMs : null;
+  }
+
+  /** Re-anchor after an explicit seek, even a short jump inside one cue. */
+  seek(tMs: number, wallMs: number): void {
+    const next = this.containingLineIndex(tMs);
+    if (next !== this.currentIndex && this.lastTickMs !== null)
+      this.maybeFire(this.currentIndex, this.lastTickMs);
+    this.currentIndex = next;
+    this.lastTickMs = tMs;
+    this.lastWallMs = wallMs;
   }
 
   /** Did enough wall time pass to have PLAYED `mediaDeltaMs` at `rate`? A
@@ -159,11 +154,15 @@ export class PlaybackTracker {
     const line = this.lines[index];
     const duration = Math.max(0, line.endMs - line.startMs);
     const played = this.playedMs.get(index) ?? 0;
-    if (played >= duration * this.minPlayedFraction) {
+    if (
+      duration > 0 &&
+      played > 0 &&
+      played >= duration * this.minPlayedFraction
+    ) {
       // Spend the credit: the next emission has to be earned by playing the
       // line again, not by re-entering it with the last pass's total still
       // banked.
-      this.playedMs.set(index, 0);
+      this.playedMs.delete(index);
       this.onHeard(index, atMs);
     }
   }

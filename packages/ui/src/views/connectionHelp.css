@@ -1,0 +1,52 @@
+.connection-help > p {
+  background: var(--color-surface-2);
+  color: var(--color-muted);
+  padding: 16px;
+  font-size: 14px;
+  border-radius: 16px;
+  margin-bottom: 12px;
+}
+.connection-help details {
+  border-bottom: 1px solid var(--color-border);
+}
+.connection-help details p {
+  padding: 0 12px 14px;
+}
+.connection-help summary {
+  grid-template-columns: 40px 1fr auto;
+  padding: 12px 0;
+}
+.connection-help .settings-entry svg {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--color-surface-2);
+}
+.connection-help [data-connected="true"] svg {
+  color: var(--color-success, var(--color-accent));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.connection-help small {
+  display: block;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.connection-help button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  width: 100%;
+  margin: 24px 0;
+  border-radius: 30px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.connection-help h2 {
+  font-weight: 650;
+  font-size: 20px;
+  margin-bottom: 12px;
+}

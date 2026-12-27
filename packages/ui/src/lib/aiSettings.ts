@@ -8,7 +8,7 @@
 // The cloud reads the same place (`ai::chosen_models`) and falls back to
 // whatever the key row still carries, so keys stored before this keep working.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "./api";
 
 /** provider id → model id. */
@@ -64,42 +64,68 @@ export function withModel(
   return next;
 }
 
-export function useModelChoices(api: ApiClient) {
-  const [all, setAll] = useState<AiModelSettings>({
-    model: {},
-    learningModel: {},
-  });
-
+export function useModelChoices(api: ApiClient, onSceneChange?: () => void) {
+  const [all, setAll] = useState<AiModelSettings>();
+  const [scenes, setScenes] = useState<ModelChoices>({});
+  const [error, fail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, retry] = useState(0);
+  const saving = useRef(false);
   useEffect(() => {
-    api
-      .getSettings()
-      .then((res) => setAll(readAiModelSettings(res.settings?.[KEY]?.value)))
-      .catch(() => {});
-  }, [api]);
-
-  const write = useCallback(
-    (field: keyof AiModelSettings, provider: string, model: string) => {
-      setAll((prev) => {
-        const next = {
-          ...prev,
-          [field]: withModel(prev[field], provider, model),
-        };
-        // Optimistic: the dropdown should not wait on a round trip, and a
-        // failed write leaves the previous choice in force server-side. The
-        // WHOLE setting goes back, both maps, or the other would be cleared.
-        void api.putSetting(KEY, next, Date.now()).catch(() => {});
-        return next;
-      });
-    },
-    [api],
-  );
-
+    let active = true;
+    fail("");
+    api.getSettings().then(
+      (res) => {
+        if (!active) return;
+        setAll(readAiModelSettings(res.settings?.[KEY]?.value));
+        setScenes(readMap(res.settings?.chat?.value, "model"));
+      },
+      () => {
+        if (active) fail("Could not load your model choices.");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, revision]);
+  async function choose(
+    field: "model" | "learningModel" | "scenes",
+    provider: string,
+    model: string,
+  ) {
+    if (saving.current || !all) return;
+    const owner = api.token;
+    saving.current = true;
+    setBusy(true);
+    fail("");
+    try {
+      const key = field === "scenes" ? "chat" : KEY;
+      const source = (await api.getSettings()).settings?.[key]?.value;
+      if (api.token !== owner) throw Error();
+      const previous = source && typeof source === "object" ? source : {};
+      const name = field === "scenes" ? "model" : field;
+      const value = {
+        ...previous,
+        [name]: withModel(readMap(source, name), provider, model),
+      };
+      const saved = await api.putSetting(key, value, Date.now());
+      if (key === "chat") {
+        setScenes(readMap(saved.value, "model"));
+        onSceneChange?.();
+      } else setAll(readAiModelSettings(saved.value));
+    } catch {
+      fail("Could not save this model. Check your connection and retry.");
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
   return {
-    choices: all.model,
-    choose: (provider: string, model: string) =>
-      write("model", provider, model),
-    learning: all.learningModel,
-    chooseLearning: (provider: string, model: string) =>
-      write("learningModel", provider, model),
+    all,
+    scenes,
+    error,
+    busy,
+    choose,
+    reload: () => retry((n) => n + 1),
   };
 }

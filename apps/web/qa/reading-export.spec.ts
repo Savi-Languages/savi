@@ -1,14 +1,16 @@
 import { test, expect } from "@playwright/test";
-import path from "node:path";
+import { sampleAudio } from "./sampleAudio";
 
 test("exports the original text and alignment as valid JSON", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Manage book", { exact: true }).click();
   const downloadEvent = page.waitForEvent("download");
   await page
     .getByRole("button", { name: "Export text and alignment", exact: true })
@@ -26,18 +28,20 @@ test("exports the original text and alignment as valid JSON", async ({
 });
 
 test("replacement audio persists on the current device", async ({ page }) => {
-  test.skip(
-    !process.env.RUN_READING_MODEL_QA,
-    "Requires the local original speech QA fixture",
-  );
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Audiobook", { exact: true }).click();
   await page
     .getByLabel("Replace audio on this device", { exact: true })
-    .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
+    .setInputFiles({
+      name: "replacement.wav",
+      mimeType: "audio/wav",
+      buffer: Buffer.from(await sampleAudio(3).arrayBuffer()),
+    });
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
@@ -45,18 +49,14 @@ test("replacement audio persists on the current device", async ({ page }) => {
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.duration),
     )
-    .toBeGreaterThan(1);
-  const duration = await page
-    .locator("audio")
-    .evaluate((a: HTMLAudioElement) => a.duration);
-  expect(duration).not.toBe(12);
+    .toBeCloseTo(3, 2);
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.duration),
     )
-    .toBeCloseTo(duration, 2);
+    .toBeCloseTo(3, 2);
 });
 
 test("a host file-export failure is visible and the reader can retry", async ({
@@ -64,9 +64,11 @@ test("a host file-export failure is visible and the reader can retry", async ({
 }) => {
   await page.goto("/qa/reading.html?failFileExport=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Manage book", { exact: true }).click();
   await page
     .getByRole("button", { name: "Export text and alignment", exact: true })
     .click();
@@ -81,4 +83,34 @@ test("a host file-export failure is visible and the reader can retry", async ({
     "雨上がりの散歩.json",
   );
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
+});
+
+test("export options produce text without requesting translations", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Book options").click();
+  await button("Export text").click();
+  await expect(page.getByLabel("Format", { exact: true })).toHaveValue("text");
+  const english = page.getByRole("switch", {
+    name: "Include English translations",
+  });
+  await english.check();
+  await button("Save or share").click();
+  await expect(page.getByText(/No English translations saved/)).toBeVisible();
+  await english.uncheck();
+  await button("Save or share").click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Download a copy/ }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe("雨上がりの散歩.txt");
+  const stream = await file.createReadStream();
+  const parts: Buffer[] = [];
+  for await (const chunk of stream!) parts.push(Buffer.from(chunk));
+  const lines = Buffer.concat(parts).toString("utf8").split("\n");
+  expect(lines[0]).toBe("雨が止んだ。");
+  expect(lines).toHaveLength(60);
 });

@@ -1,11 +1,50 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 // Private episode media is supplied locally, never bundled into the repository.
 const audioFile = process.env.SAVI_READING_EPISODE_AUDIO;
 const transcriptFile = process.env.SAVI_READING_EPISODE_TRANSCRIPT;
+
+// Some WebKit ports can play media without exposing a Web Audio decoder.
+// Verify the exact bytes delivered to the player before decoding on the host.
+function hostSignal(file: string, digest: string) {
+  expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex")).toBe(
+    digest,
+  );
+  const result = spawnSync(
+    process.env.SAVI_QA_FFMPEG || "ffmpeg",
+    [
+      "-nostdin",
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      file,
+      "-map",
+      "0:a:0",
+      "-af",
+      "astats=metadata=0:reset=0",
+      "-f",
+      "null",
+      "-",
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
+  if (result.error) throw result.error;
+  expect(result.status, result.stderr).toBe(0);
+  const overall = result.stderr.split("Overall").at(-1) ?? "";
+  const peak = /Peak level dB: (-?[\d.]+|-inf)/.exec(overall);
+  const rms = /RMS level dB: (-?[\d.]+|-inf)/.exec(overall);
+  expect(peak).toBeTruthy();
+  expect(rms).toBeTruthy();
+  return {
+    peak: 10 ** (Number(peak![1]) / 20),
+    rms: 10 ** (Number(rms![1]) / 20),
+  };
+}
 
 test(
   "episode example contains decoded sound and pauses at its sentence " +
@@ -24,7 +63,7 @@ test(
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await openReadingImport(page);
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles(path.resolve(transcriptFile!));
@@ -46,12 +85,19 @@ test(
     // A valid duration and advancing currentTime also occur for digital
     // silence. Decode the file the reader actually loaded and measure its PCM
     // signal.
-    const signal = await page
+    const decoded = await page
       .locator("audio")
       .evaluate(async (a: HTMLAudioElement) => {
+        const data = await (await fetch(a.currentSrc)).arrayBuffer();
+        if (typeof AudioContext === "undefined") {
+          const hash = await crypto.subtle.digest("SHA-256", data);
+          const digest = Array.from(new Uint8Array(hash), (b) =>
+            b.toString(16).padStart(2, "0"),
+          ).join("");
+          return { digest, duration: a.duration };
+        }
         const context = new AudioContext();
         try {
-          const data = await (await fetch(a.currentSrc)).arrayBuffer();
           const decoded = await context.decodeAudioData(data);
           let peak = 0;
           let sum = 0;
@@ -72,6 +118,9 @@ test(
           await context.close();
         }
       });
+    const signal = decoded.digest
+      ? hostSignal(path.resolve(audioFile!), decoded.digest)
+      : decoded;
     expect(
       signal.peak,
       "Episode fixture is silent or too quiet for playback QA",
@@ -80,17 +129,11 @@ test(
       signal.rms,
       "Episode fixture must contain sustained audio, not just a click",
     ).toBeGreaterThan(0.001);
-    expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
+    expect(decoded.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
-    await page
-      .getByRole("button", { name: "Replay options", exact: true })
-      .click();
-    await page
-      .getByRole("switch", { name: "Pause after each sentence", exact: true })
-      .check();
-    await page
-      .getByRole("button", { name: "Close Replay options", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Playback options" }).click();
+    await page.getByLabel("Pause after each passage", { exact: true }).check();
+    await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
       .poll(
@@ -161,31 +204,12 @@ test(
         page.getByRole("group", { name: "Sentence study" }),
       ).toBeVisible();
     }
-    // A recording can continue after the last cue, e.g. during credits.
-    // Require the correct action for the supplied file in both cases.
-    const audio = page.locator("audio");
-    const durationMs = await audio.evaluate((a: HTMLAudioElement) =>
-      Math.round(a.duration * 1000),
-    );
-    const lastEndMs = transcript.sentences.at(-1).endMs;
-    const hasTail = durationMs > lastEndMs;
-    const name = hasTail ? "Continue audio" : "Finish listening";
-    await page.getByRole("button", { name, exact: true }).click();
+    await page
+      .getByRole("button", { name: "Finish listening", exact: true })
+      .click();
     await expect(
       page.getByRole("group", { name: "Sentence study" }),
     ).toHaveCount(0);
-    if (hasTail) {
-      await expect
-        .poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime))
-        .toBeGreaterThan(lastEndMs / 1000);
-      if (durationMs - lastEndMs > 3000) {
-        await page.getByRole("button", { name: "Pause", exact: true }).click();
-      } else {
-        await expect
-          .poll(() => audio.evaluate((a: HTMLAudioElement) => a.ended))
-          .toBe(true);
-      }
-    }
     expect(
       await page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
     ).toBe(true);

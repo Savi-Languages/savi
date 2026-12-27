@@ -6,6 +6,7 @@ const mock = vi.hoisted(() => ({
   pause: vi.fn().mockResolvedValue(undefined),
   seek: vi.fn().mockResolvedValue(undefined),
   rate: vi.fn().mockResolvedValue(undefined),
+  stopCurrent: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue(undefined),
   boundary: vi.fn().mockResolvedValue(undefined),
   info: vi.fn().mockResolvedValue(undefined),
@@ -24,8 +25,11 @@ vi.mock("@capacitor/core", () => ({
     },
   }),
 }));
-import { nativeAudio } from "./nativeAudio";
-beforeEach(() => vi.clearAllMocks());
+import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
+beforeEach(() => {
+  vi.clearAllMocks();
+  mock.status.mockReset();
+});
 
 it(
   "claims word accounting only after " +
@@ -846,4 +850,173 @@ it("does not reapply an expired timer after a service reload", async () => {
   } finally {
     audio.dispose();
   }
+});
+
+it("waits for native readiness and the study clip seek", async () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  const sought = vi.fn(() => {
+    audio.currentTime = 23.851;
+  });
+  const prepared = audio.prepareClipSeek(sought);
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  expect(sought).not.toHaveBeenCalled();
+  const state = {
+    id: audio.id,
+    position: 120,
+    duration: 300,
+    ready: true,
+    ended: false,
+    playing: false,
+  };
+  mock.status.mockResolvedValueOnce({ ...state, position: 23.851 });
+  mock.callback!(state);
+  await prepared;
+  expect(mock.seek).toHaveBeenCalledWith({ id: audio.id, position: 23.851 });
+  expect(audio.currentTime).toBe(23.851);
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
+
+it("ends native playback even when a new WebView has no player", () => {
+  stopAccountPlayback();
+  expect(mock.stopCurrent).toHaveBeenCalledOnce();
+  expect(mock.load).not.toHaveBeenCalled();
+});
+
+it("recovers a replaced episode player when replaying a clip", async () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  mock.status.mockRejectedValueOnce(
+    Object.assign(Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }),
+  );
+  const clip = audio.prepareClipSeek(() => {
+    audio.currentTime = 23.851;
+  });
+  const ready = (position: number) => ({
+    id: audio.id,
+    position,
+    duration: 300,
+    ready: true,
+    ended: false,
+    playing: false,
+  });
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(1));
+  mock.callback!(ready(100));
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledTimes(2));
+  expect(mock.load.mock.calls[1][0].startMs).toBe(23851);
+  mock.status.mockResolvedValueOnce(ready(23.851));
+  mock.callback!(ready(23.851));
+  await clip;
+  expect(audio.currentTime).toBe(23.851);
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
+
+it("releases a retained player that loads after sign-out", async () => {
+  let finishLoad!: () => void;
+  mock.load.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (finishLoad = resolve)),
+  );
+  const first = nativeAudio("file:///first.m4a", { keepAlive: true });
+  first.load();
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  const { id } = mock.load.mock.calls[0][0];
+  stopAccountPlayback();
+  expect(mock.stopCurrent).toHaveBeenCalledOnce();
+  const next = nativeAudio("file:///next.m4a", { keepAlive: true });
+  expect(next).not.toBe(first);
+
+  finishLoad();
+  await vi.waitFor(() => expect(mock.stop).toHaveBeenCalledWith({ id }));
+  expect(mock.rate).not.toHaveBeenCalled();
+  expect(mock.remove).toHaveBeenCalledOnce();
+  await expect(first.play()).rejects.toThrow("Playback was closed");
+  first.load();
+  expect(mock.load).toHaveBeenCalledOnce();
+  stopAccountPlayback();
+});
+
+it("mounts an empty player without querying a playback session", async () => {
+  const audio = nativeAudio("") as any;
+  await audio.refresh();
+  expect(mock.status).not.toHaveBeenCalled();
+  expect(audio.paused).toBe(true);
+  audio.dispose();
+});
+
+it("preserves the paused position when a service retires", async () => {
+  const audio = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
+  mock.callback!({
+    id: audio.id,
+    position: 47,
+    duration: 300,
+    ready: true,
+    playing: true,
+    ended: false,
+  });
+  const pause = vi.fn();
+  audio.addEventListener("pause", pause);
+  mock.status.mockRejectedValueOnce(
+    Object.assign(new Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }),
+  );
+  await audio.refresh();
+  expect(audio.paused).toBe(true);
+  expect(audio.currentTime).toBe(47);
+  expect(pause).toHaveBeenCalledOnce();
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
+});
+
+it("keeps a seek from an ended handler across duplicate native reports", () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  const state = {
+    id: audio.id,
+    position: 14.6,
+    duration: 30,
+    ready: true,
+    playing: false,
+    ended: true,
+  };
+  const end = vi.fn(() => {
+    audio.currentTime = 21.5;
+  });
+  audio.addEventListener("ended", end);
+  mock.callback!(state);
+  mock.callback!(state);
+  expect(end).toHaveBeenCalledTimes(1);
+  expect(audio.currentTime).toBe(21.5);
+  expect(audio.ended).toBe(false);
+  mock.callback!({ ...state, playing: true, ended: false, position: 21.5 });
+  mock.callback!({ ...state, position: 23.5 });
+  expect(end).toHaveBeenCalledTimes(2);
+  audio.dispose();
+});
+
+it("holds play for an outstanding seek and cancels it on pause", async () => {
+  const audio = nativeAudio("file:///episode.m4a") as any;
+  audio.load();
+  await vi.waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  mock.callback!({
+    id: audio.id,
+    position: 0,
+    duration: 200,
+    ready: true,
+    playing: false,
+    ended: false,
+  });
+  let release!: () => void;
+  mock.seek.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  audio.currentTime = 23;
+  const pending = audio.play();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.pause();
+  release();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(mock.play).not.toHaveBeenCalled();
+  audio.dispose();
 });

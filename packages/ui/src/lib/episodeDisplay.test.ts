@@ -62,6 +62,12 @@ describe("cleanTitle", () => {
 });
 
 describe("displayTitle", () => {
+  it("formats a legacy subtitle filename without its capture tags", () => {
+    const ep = { id: "flat", title: "Spider-Man_S01E04_Japanese_Netflix" };
+    expect(displayTitle(ep)).toBe("Spider-Man S01E04");
+    expect(episodeLabel(ep)).toBe("S01E04");
+    expect(displayTitle({ ...ep, show: "Different" })).toBe("Different S01E04");
+  });
   it("prefers '<Show> SxxEyy' when both are known", () => {
     expect(
       displayTitle({

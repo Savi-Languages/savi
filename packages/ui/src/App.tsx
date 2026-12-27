@@ -1,3 +1,12 @@
+import { PlaybackDock } from "./coast/MiniPlayer";
+import { clearPageSnapshots } from "./lib/usePageSnapshot";
+import { DeviceCapture, type CaptureRenderer } from "./views/AddToSoak";
+import MorePage from "./views/MorePage";
+import "./lib/appearance";
+import { clearRelistenCatalog } from "./lib/relistenCatalog";
+import { startProgressSync } from "./lib/accountProgress";
+import HomePage from "./views/HomePage";
+import LanguagePack, { type LanguagePackClient } from "./views/LanguagePack";
 import { drainVocabularyRetirements } from "./lib/reviewRetirement";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -36,12 +45,11 @@ import { PlaybackHandoff } from "./lib/playbackHandoff";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import EpisodeResolver from "./views/EpisodeResolver";
-import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
 import ReadingShowsPage from "./views/ReadingShowsPage";
-import ReadingPage from "./views/ReadingPage";
+import ReadingPage, { useReadingLibraryState } from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
 import StatsPage from "./views/StatsPage";
@@ -51,7 +59,10 @@ import TakesView from "./views/TakesView";
 interface Props {
   /** Stable Supabase user id used to isolate current audio on this device. */
   accountId: string;
-  mobileCapture?: import("react").ReactNode;
+  mobileCapture?: CaptureRenderer;
+  languagePacks?: LanguagePackClient;
+  listening?: import("./views/BackgroundListening").ListeningControl;
+  email?: string;
   mobile?: boolean;
   onSignOut?(): void;
   openExternal?(url: string): void;
@@ -59,6 +70,9 @@ interface Props {
 
 function AppContent({
   accountId,
+  email,
+  languagePacks,
+  listening,
   onSignOut,
   openExternal,
   mobile,
@@ -66,6 +80,17 @@ function AppContent({
 }: Props) {
   const route = useRoute();
   const lang = useAppLang();
+  useEffect(() => {
+    if (route.page === "media") navigate({ page: "home" }, { replace: true });
+  }, [route.page]);
+  const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
+  const showSearch = useState("");
+  const readingLibrary = useReadingLibraryState(
+    route.page === "reading" || route.page === "relisten",
+  );
+
+  useEffect(startProgressSync, []);
+
   const persistedOwner = useNowPlaying(accountId);
   const signedIn = useRef(false);
   useLayoutEffect(() => {
@@ -95,7 +120,14 @@ function AppContent({
   useEffect(() => startAnkiKnowledgeSync(lang), [lang]);
 
   // AuthGate owns Drive and audio settings across StrictMode remounts.
-  useEffect(() => () => resetAnkiKnowledgeStatus(), []);
+  useEffect(
+    () => () => {
+      resetAnkiKnowledgeStatus();
+      clearRelistenCatalog();
+      clearPageSnapshots();
+    },
+    [],
+  );
 
   const routeEpisode = isEpisodeView(route) ? route : null;
   const [handoff] = useState(() => new PlaybackHandoff());
@@ -145,6 +177,20 @@ function AppContent({
   const readingDocumentOnScreen = isReadingDocument(route);
   const fullBleed = routeEpisode !== null || readingDocumentOnScreen;
   const shellVisible = routeEpisode === null && !readingDocumentOnScreen;
+
+  const [host, mountHost] = useState<HTMLDivElement | null>(null);
+  const [retained, retain] = useState<{
+    route: Extract<typeof route, { page: "reading" }> & { bookId: string };
+    lang: string;
+  }>();
+  const reader = isReadingDocument(route)
+    ? route
+    : !fullBleed && retained?.lang === lang
+      ? retained.route
+      : undefined;
+  useEffect(() => {
+    if (fullBleed || retained?.lang !== lang) retain(undefined);
+  }, [fullBleed, lang, retained]);
 
   const libraryContainsOwner =
     owner !== null &&
@@ -242,9 +288,9 @@ function AppContent({
       takeRevision={takeRevision}
       handoff={handoff}
       covered={ownerOnScreen && routeEpisode?.view === "synthesis"}
-      competingAudio={route.page === "review"}
+      competingAudio={route.page === "review" || !!reader}
       minimized={!ownerOnScreen}
-      hideCompactControls={readingDocumentOnScreen}
+      hideCompactControls={!!reader}
       withSidebar={shellVisible}
       onBack={goBack}
       onExpand={() =>
@@ -289,12 +335,7 @@ function AppContent({
       onEnded={
         nextEpisode && !repeatsCurrent
           ? () => {
-              if (
-                handoff.busy ||
-                readingDocumentOnScreen ||
-                route.page === "review"
-              )
-                return;
+              if (handoff.busy || reader || route.page === "review") return;
               const options = {
                 showKey: nextShowKey,
                 episodeQueue: ownerQueue,
@@ -350,83 +391,121 @@ function AppContent({
     />
   );
 
+  const pack = languagePacks && (
+    <LanguagePack
+      client={languagePacks}
+      openExternal={openExternal}
+      lang={lang}
+      settings={route.page === "settings"}
+    />
+  );
   return (
     <div
       className={fullBleed ? "app" : "app-shell-host"}
       style={fullBleed ? undefined : { display: "contents" }}
     >
-      <AppShell
-        route={route}
-        fullBleed={!shellVisible}
-        nowPlaying={
-          player || previewPlayer ? (
-            <>
-              {player}
-              {previewPlayer}
-            </>
-          ) : null
-        }
-      >
-        {/* A show or episode URL whose data isn't loaded yet (a reload /
+      {player}
+      {previewPlayer}
+      {shellVisible && (
+        <DeviceCapture.Provider value={mobileCapture}>
+          <AppShell
+            key={route.page}
+            route={route}
+            mountHost={mountHost}
+            scrollPositions={scrollPositions}
+          >
+            {route.page === "home" && <HomePage />}
+            {/* A show or episode URL whose data isn't loaded yet (a reload /
             restored tab). Keyed by the URL, so a pending "missing" fallback
             timer for one can never fire against another after a quick
             popstate. Rendered in place, not returned early: the persistent
             player must stay mounted. */}
-        {route.page === "relisten" &&
-          ("pendingEpisode" in route || "pendingShow" in route) && (
-            <EpisodeResolver key={routeToPath(route)} pending={route} />
-          )}
-        {route.page === "relisten" &&
-          !("pendingEpisode" in route || "pendingShow" in route) &&
-          ("showKey" in route ? (
-            <EpisodeList
-              showKey={route.showKey}
-              onBack={goBack}
-              onOpen={(episode, episodeQueue) =>
-                navigate({
-                  page: "relisten",
-                  episode,
-                  view: "player",
-                  showKey: route.showKey,
-                  episodeQueue,
-                })
-              }
-              onOpenTakes={(episode) =>
-                navigate({
-                  page: "relisten",
-                  episode,
-                  view: "takes",
-                  showKey: route.showKey,
-                })
-              }
-            />
-          ) : (
-            <RelistenPage
-              onOpenShow={(showKey) => navigate({ page: "relisten", showKey })}
-            />
-          ))}
+            {route.page === "relisten" &&
+              ("pendingEpisode" in route || "pendingShow" in route) && (
+                <EpisodeResolver key={routeToPath(route)} pending={route} />
+              )}
+            {route.page === "relisten" &&
+              !("pendingEpisode" in route || "pendingShow" in route) &&
+              ("showKey" in route ? (
+                <EpisodeList
+                  showKey={route.showKey}
+                  onBack={goBack}
+                  onOpen={(episode, episodeQueue) =>
+                    navigate({
+                      page: "relisten",
+                      episode,
+                      view: "player",
+                      showKey: route.showKey,
+                      episodeQueue,
+                    })
+                  }
+                  onOpenTakes={(episode) =>
+                    navigate({
+                      page: "relisten",
+                      episode,
+                      view: "takes",
+                      showKey: route.showKey,
+                    })
+                  }
+                />
+              ) : (
+                <RelistenPage
+                  search={showSearch}
+                  onOpenShow={(showKey) =>
+                    navigate({ page: "relisten", showKey })
+                  }
+                />
+              ))}
 
-        {route.page === "reading" &&
-          (route.shows ? (
-            <ReadingShowsPage showKey={route.showKey} />
-          ) : (
-            <ReadingPage />
-          ))}
-        {route.page === "review" && <ReviewPage />}
-        {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-        {route.page === "stats" && (
-          <StatsPage tab={route.tab ?? "time"} browse={route.browse} />
-        )}
-        {route.page === "settings" && (
-          <SettingsPage
-            mobileCapture={mobileCapture}
-            mobile={mobile}
-            onSignOut={onSignOut}
-            openExternal={openExternal}
-          />
-        )}
-      </AppShell>
+            {route.page === "reading" &&
+              (route.shows ? (
+                <ReadingShowsPage
+                  showKey={route.showKey}
+                  pendingShow={route.pendingShow}
+                  search={showSearch}
+                />
+              ) : (
+                <ReadingPage
+                  {...readingLibrary}
+                  downloads={route.downloads}
+                  details={route.downloads || readingLibrary.details}
+                  setDetails={(next) => {
+                    if (route.downloads)
+                      navigate({ page: "reading" }, { replace: true });
+                    readingLibrary.setDetails(next);
+                  }}
+                />
+              ))}
+            {route.page === "review" && <ReviewPage />}
 
+            {route.page === "stats" && (
+              <StatsPage
+                tab={route.tab ?? "time"}
+                browse={route.browse}
+                bucket={route.bucket}
+              />
+            )}
+            {route.page === "settings" && route.more && (
+              <MorePage email={email} />
+            )}
+            {route.page === "settings" && !route.more && (
+              <SettingsPage
+                email={email}
+                privacyOnly={route.privacy}
+                drive={route.drive}
+                background={route.background}
+                languagePack={pack}
+                listening={listening}
+                mobileCapture={mobileCapture?.()}
+                mobile={mobile}
+                onSignOut={onSignOut}
+                openExternal={openExternal}
+              />
+            )}
+          </AppShell>
+        </DeviceCapture.Provider>
+      )}
+      {shellVisible && route.page !== "settings" && pack}
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView
           episode={routeEpisode.episode}
@@ -448,8 +527,35 @@ function AppContent({
           }}
         />
       )}
-      {route.page === "reading" && route.bookId && (
-        <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
+      {reader && (
+        <PlaybackDock.Provider
+          value={{
+            host,
+            hidden: !readingDocumentOnScreen,
+            expand() {
+              navigate(reader);
+            },
+            dismiss() {
+              retain(undefined);
+            },
+            minimize() {
+              retain({ route: reader, lang });
+              goBack();
+            },
+          }}
+        >
+          <div
+            hidden={!readingDocumentOnScreen}
+            className="coast-playback-host"
+          >
+            <ReaderView
+              key={reader.bookId}
+              id={reader.bookId}
+              fromShow={!!(reader.showKey || reader.pendingShow)}
+              onBack={goBack}
+            />
+          </div>
+        </PlaybackDock.Provider>
       )}
     </div>
   );
@@ -457,7 +563,7 @@ function AppContent({
 
 export default function App(props: Props) {
   return (
-    <ShowLibraryProvider>
+    <ShowLibraryProvider key={props.accountId}>
       <AppContent key={props.accountId} {...props} />
     </ShowLibraryProvider>
   );

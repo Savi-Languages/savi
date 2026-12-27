@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Savi</string>
-    <string name="title_activity_main">Savi</string>
+    <string name="app_name">Soak</string>
+    <string name="title_activity_main">Soak</string>
     <string name="package_name">com.savilanguages.mobile</string>
     <string name="custom_url_scheme">com.savilanguages.mobile</string>
 </resources>

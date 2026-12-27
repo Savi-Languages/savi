@@ -2,21 +2,26 @@
 import { render, fireEvent, cleanup, screen } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import ReadingDialog from "./ReadingDialog";
-Object.defineProperties(HTMLDialogElement.prototype, {
-  showModal: {
-    configurable: true,
-    value: function () {
-      this.open = true;
-    },
-  },
-  close: {
-    configurable: true,
-    value: function () {
-      this.open = false;
-    },
-  },
-});
 afterEach(cleanup);
+it("Android Back dismisses only the most recently opened dialog", () => {
+  const outer = vi.fn();
+  const inner = vi.fn();
+  render(
+    <>
+      <ReadingDialog title="Settings" onClose={outer}>
+        Settings
+      </ReadingDialog>
+      <ReadingDialog title="Import" onClose={inner}>
+        Import
+      </ReadingDialog>
+    </>,
+  );
+  const back = new Event("savi:native-back", { cancelable: true });
+  window.dispatchEvent(back);
+  expect(back.defaultPrevented).toBe(true);
+  expect(inner).toHaveBeenCalledOnce();
+  expect(outer).not.toHaveBeenCalled();
+});
 it(
   "keeps the dialog open when its file chooser emits a bubbling cancel " +
     "event",
@@ -46,6 +51,19 @@ it("closes when the user taps the dialog backdrop", () => {
       <p>Word</p>
     </ReadingDialog>,
   );
-  fireEvent.click(screen.getByRole("dialog"));
+  const dialog = screen.getByRole("dialog");
+  vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(20, 50, 200, 180),
+  );
+  const point = { bubbles: true, clientX: 10, clientY: 20, button: 0 };
+  // jsdom does not supply the primary pointer flag on a mouse event.
+  fireEvent(
+    dialog,
+    Object.assign(new MouseEvent("pointerdown", point), {
+      isPrimary: true,
+    }),
+  );
+  fireEvent.pointerUp(dialog, point);
+  fireEvent.click(dialog, point);
   expect(close).toHaveBeenCalledTimes(1);
 });

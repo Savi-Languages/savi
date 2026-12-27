@@ -24,9 +24,6 @@ use super::AnalyzedToken;
 /// Everything that differs between the dictionary-backed languages.
 pub(super) struct Spec {
     pub lang: &'static str,
-    /// The vendored `lemma<TAB>form` table, `include_str!`-ed by the language
-    /// module so the data stays next to its attribution file.
-    pub data: &'static str,
     /// Lowercase the table before parsing it.
     ///
     /// German capitalizes every noun, so ~22% of its table reads `Aal<TAB>Aale`
@@ -202,15 +199,12 @@ fn is_numeric(s: &str) -> bool {
 ///
 /// Called once per language, behind the language module's `OnceLock`.
 pub(super) fn load(spec: &Spec) -> LemmaTable {
-    // Case folding allocates one lowercased copy of the table and leaks it.
-    // That is not a leak in any meaningful sense: the table lives for the
-    // process either way (it is `include_str!` data behind a `OnceLock`), and
-    // leaking is what lets every entry below stay a zero-copy `&'static str`
-    // slice instead of an owned String per form.
+    // One process-lifetime buffer lets every entry borrow its form.
+    let data = crate::language_packs::table(spec.lang);
     let raw: &'static str = if spec.fold_case {
-        Box::leak(spec.data.to_lowercase().into_boxed_str())
+        Box::leak(data.to_lowercase().into_boxed_str())
     } else {
-        spec.data
+        data
     };
 
     let mut by_form: HashMap<&'static str, &'static str> =

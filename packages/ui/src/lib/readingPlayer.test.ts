@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { captionDialoguePositions } from "./captionDialogue";
 import { ReadingPlayer } from "./readingPlayer";
 class AudioStub extends EventTarget {
   currentTime = 0;
@@ -351,6 +352,84 @@ describe("local audiobook end", () => {
     }
   });
 });
+it("rewinds from the decoder between timeupdate events", () => {
+  const audio = new AudioStub();
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, []);
+  try {
+    audio.currentTime = 13.5;
+    expect(player.snapshot().timeMs).toBe(0);
+    player.seekBy(-10000);
+    expect(audio.currentTime).toBe(3.5);
+    player.seekBy(-10000);
+    expect(audio.currentTime).toBe(0);
+  } finally {
+    player.dispose();
+  }
+});
+it("studies the last cue when audio ends between milliseconds", async () => {
+  const audio = new AudioStub();
+  audio.duration = 3.71575;
+  const player = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "Last sentence", startMs: 0, endMs: 3716 },
+  ]);
+  try {
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = audio.duration;
+    audio.paused = audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(player.snapshot()).toMatchObject({ active: 0, waiting: true });
+    expect(audio.currentTime).toBe(audio.duration);
+    await player.play();
+    expect(player.snapshot().waiting).toBe(false);
+    expect(audio.paused).toBe(true);
+  } finally {
+    player.dispose();
+  }
+});
+it("studies dialogue through sound-only episode cues", async () => {
+  const audio = new AudioStub();
+  const lines = [
+    { text: "♪〜", startMs: 0, endMs: 800 },
+    { text: "行こう", startMs: 1000, endMs: 2400 },
+    { text: "（エンジン音）", startMs: 2000, endMs: 3000 },
+    { text: "読める字幕" },
+    { text: "待って", startMs: 4000, endMs: 5000 },
+  ];
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    lines,
+    undefined,
+    0,
+    undefined,
+    captionDialoguePositions(lines, "ja"),
+  );
+  try {
+    expect(player.recentPassage(500)).toBe(-1);
+    expect(player.recentPassage(2300)).toBe(1);
+    expect(player.recentPassage(3700)).toBe(1);
+    expect(player.recentPassage(4100)).toBe(4);
+    player.setIntensive(true);
+    await player.play();
+    audio.currentTime = 0.9;
+    player.tick();
+    expect(player.snapshot().playing).toBe(true);
+    audio.currentTime = 2.4;
+    player.tick();
+    expect(player.snapshot()).toMatchObject({ active: 1, waiting: true });
+    await player.play();
+    expect(audio.currentTime).toBe(4);
+    player.seek(2800);
+    await player.replay();
+    expect(audio.currentTime).toBe(1);
+    player.seek(4200);
+    await player.replay(false, true);
+    expect(audio.currentTime).toBe(1);
+  } finally {
+    player.dispose();
+  }
+});
+
 describe("reading audio", () => {
   it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
     "keeps the known transcript duration when native duration is %s",
@@ -369,6 +448,244 @@ describe("reading audio", () => {
     },
   );
 
+  it("settles a clip if WebKit lands late after pausing", async () => {
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      await player.clip(1000, 1500);
+      audio.currentTime = 1.6;
+      player.tick();
+      expect(audio.paused).toBe(true);
+      expect(audio.currentTime).toBe(1.5);
+      // The setter reports success before the decoder finishes seeking.
+      audio.currentTime = 1.86;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.snapshot().timeMs).toBe(1500);
+      // A manual seek supersedes the previous clip's landing position.
+      player.seek(5000);
+      audio.dispatchEvent(new Event("seeked"));
+      expect(audio.currentTime).toBe(5);
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("publishes the restored time at a passage boundary", async () => {
+    const audio = Object.assign(new AudioStub(), { readyState: 4 });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.setIntensive(true);
+      await player.play();
+      audio.currentTime = 3;
+      player.tick();
+      expect(player.snapshot().waiting).toBe(true);
+      const resumed: number[] = [];
+      player.subscribe(() => {
+        const state = player.snapshot();
+        if (player.positionRestored && !state.waiting)
+          resumed.push(state.timeMs);
+      });
+      player.restorePosition(5500);
+      expect(new Set(resumed)).toEqual(new Set([5500]));
+    } finally {
+      player.dispose();
+    }
+  });
+  it("keeps the saved time until that range becomes seekable", () => {
+    let end = 1;
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 1,
+      seekable: { length: 1, start: () => 0, end: () => end },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      expect(player.positionRestored).toBe(false);
+      expect(audio.currentTime).toBe(0);
+      end = 8;
+      audio.dispatchEvent(new Event("progress"));
+      expect(player.positionRestored).toBe(true);
+      expect(player.snapshot().timeMs).toBe(5000);
+      player.restorePosition(15_000);
+      expect(player.positionRestored).toBe(false);
+      player.seek(2000);
+      end = 18;
+      audio.dispatchEvent(new Event("canplay"));
+      expect(player.snapshot().timeMs).toBe(2000);
+    } finally {
+      player.dispose();
+    }
+  });
+  it("keeps the resume target through an optimistic browser seek", () => {
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      seeking: false,
+    });
+    const attempts: number[] = [];
+    let clock = 0;
+    Object.defineProperty(audio, "currentTime", {
+      get: () => clock,
+      set: (target: number) => {
+        clock = target;
+        audio.seeking = true;
+        attempts.push(target);
+      },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      audio.dispatchEvent(new Event("canplay"));
+      expect(player.positionRestored).toBe(false);
+      expect(attempts).toEqual([5]);
+      clock = 0.01;
+      audio.seeking = false;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(attempts).toEqual([5, 5]);
+      expect(player.positionRestored).toBe(false);
+      clock = 5.013;
+      audio.seeking = false;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.positionRestored).toBe(true);
+      expect(player.snapshot().timeMs).toBe(5013);
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it("accepts a resume that advanced before the seek event arrived", () => {
+    vi.useFakeTimers();
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      seeking: false,
+      paused: false,
+    });
+    let time = 0;
+    const seeks: number[] = [];
+    Object.defineProperty(audio, "currentTime", {
+      get: () => time,
+      set: (value) => {
+        seeks.push(value);
+        audio.seeking = true;
+      },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      vi.advanceTimersByTime(400);
+      audio.seeking = false;
+      time = 5.36;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(player.positionRestored).toBe(true);
+      expect(seeks).toEqual([5]);
+      expect(player.snapshot().timeMs).toBe(5360);
+    } finally {
+      player.dispose();
+    }
+  });
+
+  it(
+    "bounds rejected resume seeks and " +
+      "lets the listener choose a new " +
+      "time",
+    () => {
+      const audio = Object.assign(new AudioStub(), { readyState: 4 });
+      const attempts: number[] = [];
+      let clock = 0;
+      Object.defineProperty(audio, "currentTime", {
+        get: () => clock,
+        set: (target: number) => {
+          attempts.push(target);
+          if (target < 3) clock = target;
+        },
+      });
+      const player = new ReadingPlayer(
+        audio as unknown as HTMLAudioElement,
+        sentences,
+      );
+      try {
+        player.restorePosition(5000);
+        for (let i = 0; i < 10; i++)
+          audio.dispatchEvent(new Event("timeupdate"));
+        expect(attempts).toEqual([5, 5, 5]);
+        expect(player.positionRestored).toBe(false);
+        expect(player.snapshot().error).toContain("choose a time");
+        player.seek(2000);
+        expect(player.positionRestored).toBe(true);
+        expect(player.snapshot().timeMs).toBe(2000);
+        expect(player.snapshot().error).toBe("");
+      } finally {
+        player.dispose();
+      }
+    },
+  );
+
+  it("clamps an old bookmark once a shorter replacement has loaded", () => {
+    const audio = Object.assign(new AudioStub(), {
+      readyState: 4,
+      duration: 0,
+      seekable: { length: 1, start: () => 0, end: () => 3 },
+      buffered: { length: 1, start: () => 0, end: () => 3 },
+    });
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.restorePosition(5000);
+      expect(player.positionRestored).toBe(false);
+      audio.duration = 3;
+      audio.dispatchEvent(new Event("durationchange"));
+      expect(player.snapshot().timeMs).toBe(3000);
+      expect(player.positionRestored).toBe(true);
+    } finally {
+      player.dispose();
+    }
+  });
+  it("runs a clock only during playback or a sleep timer", async () => {
+    vi.useFakeTimers();
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      expect(vi.getTimerCount()).toBe(0);
+      await player.play();
+      audio.dispatchEvent(new Event("playing"));
+      expect(vi.getTimerCount()).toBe(1);
+      player.pause();
+      expect(vi.getTimerCount()).toBe(0);
+      player.setSleep(1);
+      player.setSleep(2);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.setSystemTime(Date.now() - 60_000);
+      vi.advanceTimersByTime(120_000);
+      expect(player.snapshot().sleepUntil).not.toBeNull();
+      vi.advanceTimersByTime(60_000);
+      expect(player.snapshot().sleepUntil).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      await player.play();
+      audio.dispatchEvent(new Event("error"));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      player.dispose();
+    }
+  });
   it(
     "replays the current sentence, restores slow replay speed, and honors " +
       "silence",
@@ -603,15 +920,91 @@ describe("reading audio", () => {
   it("does not leave a playing state after autoplay rejection", async () => {
     const audio = new AudioStub();
     audio.play = async () => {
-      throw Error("gesture required");
+      throw new DOMException("gesture required", "NotAllowedError");
     };
     const p = new ReadingPlayer(
       audio as unknown as HTMLAudioElement,
       sentences,
     );
-    await expect(p.play()).rejects.toThrow("gesture required");
+    await expect(p.play()).rejects.toThrow("Tap Play to start the audio.");
+    expect(p.snapshot().error).toBe("Tap Play to start the audio.");
     expect(p.snapshot().playing).toBe(false);
     p.dispose();
+  });
+  it("ignores an old play rejection after starting newer audio", async () => {
+    const audio = new AudioStub();
+    const player = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      let reject!: (reason: Error) => void;
+      vi.spyOn(audio, "play").mockImplementationOnce(
+        () => new Promise<void>((_, fail) => (reject = fail)),
+      );
+      const first = player.play();
+      player.pause();
+      await player.play();
+      reject(new DOMException("interrupted", "AbortError"));
+      await first;
+      expect(player.snapshot()).toMatchObject({ playing: true, error: "" });
+    } finally {
+      player.dispose();
+    }
+  });
+  it("keeps cancelled clips from seeking or playing later", async () => {
+    const audio = new AudioStub();
+    let prepared!: () => void;
+    const native = Object.assign(audio, {
+      prepareClipSeek: (seek: () => void) =>
+        new Promise<void>((resolve) => {
+          prepared = () => {
+            seek();
+            resolve();
+          };
+        }),
+    });
+    const player = new ReadingPlayer(
+      native as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      const first = player.clip(1000, 3000);
+      player.pause();
+      prepared();
+      await first;
+      expect(audio.currentTime).toBe(0);
+      expect(audio.paused).toBe(true);
+    } finally {
+      player.dispose();
+    }
+  });
+  it("arms intensive mode after the backward clip seek", async () => {
+    const audio = new AudioStub();
+    const boundaries: (number | null)[] = [];
+    const native = Object.assign(audio, {
+      setPlaybackBoundary: (ms: number | null) => boundaries.push(ms),
+      prepareClipSeek: async (seek: () => void) => {
+        seek();
+        expect(boundaries.at(-1)).toBeNull();
+        audio.currentTime = 3;
+        audio.dispatchEvent(new Event("timeupdate"));
+        audio.currentTime = 1;
+      },
+    });
+    const player = new ReadingPlayer(
+      native as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      player.setIntensive(true);
+      await player.clip(1000, 3000);
+      expect(boundaries.at(-1)).toBe(3000);
+      expect(audio.paused).toBe(false);
+      expect(audio.currentTime).toBe(1);
+    } finally {
+      player.dispose();
+    }
   });
 });
 it(
@@ -1010,5 +1403,86 @@ it.each([true, false])(
     audio.dispatchEvent(new Event("ended"));
     expect(finished).toHaveBeenCalledTimes(1);
     p.dispose();
+  },
+);
+
+it("repeats the current passage until disabled without advancing", async () => {
+  const audio = new AudioStub();
+  const player = new ReadingPlayer(
+    audio as unknown as HTMLAudioElement,
+    sentences,
+  );
+  try {
+    player.seek(4500);
+    player.setRepeat(true);
+    await player.play();
+    audio.currentTime = 7;
+    player.tick();
+    expect(audio.currentTime).toBe(4);
+    expect(audio.paused).toBe(false);
+    player.setRepeat(false);
+    audio.currentTime = 7.1;
+    player.tick();
+    expect(audio.currentTime).toBe(7.1);
+    player.setRepeat(true);
+    player.pause();
+    expect(audio.paused).toBe(true);
+  } finally {
+    player.dispose();
+  }
+});
+
+it.each([2, 5] as const)(
+  "plays each passage %i times including the first play",
+  async (count) => {
+    const audio = new AudioStub();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      p.seek(1000);
+      p.setRepeat(count);
+      await p.play();
+      for (const [start, end, next] of [
+        [1, 3, 4],
+        [4, 7, 7],
+      ]) {
+        for (let i = 1; i <= count; i++) {
+          audio.currentTime = end;
+          p.tick();
+          expect(audio.currentTime).toBe(i < count ? start : next);
+        }
+      }
+      expect(p.snapshot().playing).toBe(true);
+    } finally {
+      p.dispose();
+    }
+  },
+);
+it(
+  "handles a native pause at the clip " +
+    "end and cancels repeats on a manual pause",
+  async () => {
+    const audio = new AudioStub();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+    );
+    try {
+      p.seek(1000);
+      p.setRepeat(2);
+      await p.play();
+      audio.currentTime = 3;
+      audio.paused = true;
+      audio.ended = true;
+      audio.dispatchEvent(new Event("pause"));
+      expect(audio.currentTime).toBe(1);
+      audio.ended = false;
+      p.pause();
+      expect(audio.paused).toBe(true);
+    } finally {
+      p.dispose();
+    }
   },
 );

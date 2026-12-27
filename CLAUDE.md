@@ -1,4 +1,7 @@
-# Savi (working codename — final product name is undecided; don't hardcode branding deeply)
+# Soak
+
+Use Soak for new product copy. Keep existing Savi identifiers stable.
+See the [docs guide](docs/README.md#which-docs-to-use) for reference material and historical records.
 
 Language-learning app for self-directed adult learners. Thesis: effectiveness = enjoyment × efficiency, and every design decision must be grounded in learning-science evidence (a research report exists as a separate artifact). The core differentiator: passively intercept system audio, transcribe it ON DEVICE, and turn what the user actually listens to into learning data — vocabulary tracking, spaced retrieval, and AI-generated personalized content.
 
@@ -127,51 +130,30 @@ When planning to perform changes to the database structure or the API endpoints,
 `.claude/settings.local.json` and `.claude/settings.json` pre-approves a specific set of bash patterns. **Always shape your commands to match an allowlisted pattern when one exists** — every prompt interrupts the user, and most prompts are caused by avoidable formatting (extra flags, redirects, pipes) rather than by the underlying command being unsafe. Before running a non-trivial bash command, mentally check it against the allowlist and rewrite if needed. The currently allowed forms (check the file for the authoritative list) include:
 
 - Read-only inspection: `ls …`, `tail …`, `grep …`, `tree …`, `echo …`, plus any `<cmd> --version` and `<cmd> --help …`
-- Git (only these subcommands): `git add …`, `git status …`, `git log …`, `git diff …`, `git fetch …`, `git worktree add …`, `git worktree list …`, `git branch --show-current …`
+- Git (only these subcommands): `git add …`, `git status …`, `git log …`, `git diff …`, `git fetch …`, `git worktree list …`, `git branch --show-current …`
 
 Guidelines to stay inside the allowlist:
 - **Never combine `cd` with `git` in one compound command.** Per Claude Code's documented permission rules, a compound that contains both `cd` and a `git` subcommand *always* prompts — even when both pieces have explicit `allow` rules. Run the `cd` as one Bash call and the `git` command as the next. (Other compounds, e.g. `cd … && ls`, are fine when each piece matches an allow rule.)
 - **Don't insert options between `git` and the subcommand.** The allowlist matches `git <sub>` as a literal prefix, so any pre-subcommand flag (`--no-pager`, `-C <path>`, `-c <k=v>`, `--git-dir=…`) breaks the match and triggers a prompt. These flags are also rarely necessary — the pager doesn't auto-open in non-TTY bash, and you can `cd` into the worktree (in a separate Bash call, per the rule above) instead of using `-C`.
 - **Drop other shell noise that breaks pattern matching**: avoid `2>&1` and pipes when an allowed command would otherwise match cleanly. If you need to chain inspection commands, prefer separate Bash tool calls over piping.
-- **Stay inside the working directory.** Bash commands that touch paths outside the repo directory (`savi/`) trigger a separate filesystem-scope check and will prompt regardless of the bash allowlist.
+- **Stay inside your assigned Savi checkout.** Bash commands that touch paths outside the repo directory (`savi/`) trigger a separate filesystem-scope check and will prompt regardless of the bash allowlist.
 - **Prefer the dedicated tool over Bash** for file I/O — Read/Edit/Write don't hit the bash allowlist at all.
 - **Use the user-allowed git subcommands.** For anything not in the list above (`git rebase`, `git commit`, `git push`, etc.) you'll be prompted; that's fine, just don't be surprised.
 - **Leave the permissions (`.claude/settings.local.json`) untouched** — if a command is being prompted, run it and let the user approve, or ask them to widen the rule.
 
-## Parallel Development Workflow (Worktrees)
+## Savi workspace rules
 
-Feature work in this repo runs in parallel across multiple agents, so **every feature lives on its own git worktree branched from `main`**. Do not implement feature changes directly on `main`, or on an unrelated feature branch.
-
-### Rules
-- **One feature = one worktree = one branch off `main`.** Never mix changes for two different features in the same worktree.
-- **Before editing any code, confirm which worktree the work belongs to.** If the user's request does not clearly map to the current worktree's feature, **stop and ask**:
-  - "Which existing worktree should this go on?", or
-  - "What should the new worktree's branch name be?" (suggest a name like `feature/<short-description>` if helpful)
-- **Create new worktrees from `main`**, not from the current branch:
-  ```bash
-  git fetch origin
-  git worktree add ../savi-<feature-slug> -b <branch-name> origin/main
-  ```
-- **Immediately set the new branch's upstream to a same-named remote branch.** `git worktree add ... origin/main` sets the new branch's upstream to `origin/main`, which means a bare `git push` will try to push *to main*. Always re-point it before doing any push:
-  ```bash
-  git push -u origin <branch-name>
-  ```
-  This creates `origin/<branch-name>` and switches the upstream to it, so future `git push` / `git pull` operate on the feature branch, not `main`.
-- **When work is complete: commit, do not merge.** The user handles all merging into `main`. Never run `git merge` into `main` or `gh pr merge`. Opening a PR is fine only if the user explicitly asks.
-- **Rebasing the feature branch onto updated `main` is allowed and encouraged** to keep the feature branch current. This only rewrites history on the feature branch — `main` itself stays untouched:
-  ```bash
-  git fetch origin
-  git rebase origin/main
-  ```
-  Resolve conflicts on the feature branch; never push or force-push to `main` to "fix" them.
-- **Do not delete worktrees or branches** after committing — the user may still need them for review or merge.
-
-### When in doubt
-If you cannot tell whether a request belongs to the current worktree, a different existing worktree, or a brand-new one, **ask before touching files**. It is always cheaper to confirm than to commit feature work to the wrong branch.
-
-### Commit cadence
-
-Always commit (and push) at natural milestones — when a feature is done, a fix is verified, or a coherent chunk of work is complete. Don't leave finished work uncommitted across turns.
+Read and follow @AGENTS.md before writing. Use the shared workspace tool for
+every writer. You may create temporary worktrees without confirmation through
+that tool. Use read-only Git commands for inspection when possible. Reuse
+your lease and only write in your assigned path. Stop your processes before
+running `node scripts/workspace.mjs finish ID` from the permanent checkout.
+Use `--park` only for completed branches that no longer need their folders.
+Unchanged or integrated work can retire on finish. Parked work gets 12 hours.
+Daily cleanup rechecks released work only. Report low disk space below 15 GB.
+Share pnpm's store only. Never link dependencies across worktrees.
+Never release another agent's lease or force removal. Keep publication and
+merges under user control. See docs/workspaces.md.
 
 ## Testing
 **Always** test your implementations. This includes unit tests and integration tests when applicable. Blackbox testing is preferred. For visual integration tests, please make sure to always verify visual layout, even taking screenshots sparingly if necessary.

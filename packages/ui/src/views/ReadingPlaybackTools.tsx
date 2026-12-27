@@ -1,22 +1,40 @@
-import { useState } from "react";
+import ChoiceGroup from "../coast/ChoiceGroup";
+import { ToolRow } from "../coast/ToolRow";
+import Icon from "./Icon";
+
 import ReadingDialog from "./ReadingDialog";
 
 export default function ReadingPlaybackTools({
+  rate,
+  onRate,
+  intensive,
+  onIntensive,
+  repeating,
+  onRepeat,
+  next,
+  onNext,
   remaining,
-  pauseAfterSentence,
   onSleep,
   onReplay,
   onBack,
-  onPauseAfterSentence,
+  panel,
+  setPanel,
 }: {
+  rate: number;
+  onRate: (rate: number) => void;
+  intensive: boolean;
+  repeating: 1 | 2 | 5 | "infinite";
+  onRepeat: (on: 1 | 2 | 5 | "infinite") => void;
+  next?: boolean;
+  onNext: (on: boolean) => void;
+  onIntensive: (on: boolean) => void;
   remaining: string | null;
-  pauseAfterSentence: boolean;
   onSleep: (minutes: number | null) => void;
   onReplay: (slow?: boolean, previous?: boolean) => void;
   onBack: () => void;
-  onPauseAfterSentence: (enabled: boolean) => void;
+  panel: "replay" | "sleep" | null;
+  setPanel: (panel: "replay" | "sleep" | null) => void;
 }) {
-  const [panel, setPanel] = useState<"replay" | "sleep" | null>(null);
   function choose(action: () => void) {
     setPanel(null);
     action();
@@ -24,81 +42,138 @@ export default function ReadingPlaybackTools({
   return (
     <>
       <button
-        aria-label="Replay options"
+        onClick={() => setPanel("replay")}
         aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setPanel("replay");
-        }}
+        aria-label="Playback options"
+        title="Playback options"
+        className="reader-playback-menu"
       >
-        Replay options
-      </button>
-      <button
-        className={remaining ? "reading-timer-active" : ""}
-        aria-label={
-          remaining ? `Sleep timer, ${remaining} remaining` : "Sleep timer"
-        }
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setPanel("sleep");
-        }}
-      >
-        {remaining ? `◷ ${remaining}` : "◷ Sleep"}
+        <strong>{rate}×</strong>
+        {remaining && <small>{remaining}</small>}
       </button>
       {panel === "replay" && (
-        <ReadingDialog title="Replay options" onClose={() => setPanel(null)}>
-          <div className="reading-playback-options">
-            <button onClick={() => choose(() => onReplay())}>
-              Replay sentence
-            </button>
-            <button onClick={() => choose(() => onReplay(false, true))}>
-              Replay previous sentence
-            </button>
-            <button onClick={() => choose(onBack)}>Back 10 seconds</button>
-            <button onClick={() => choose(() => onReplay(true))}>
-              Replay sentence at half speed
-            </button>
-          </div>
-          <label className="reading-playback-setting">
-            <span>
-              <strong>Pause after each sentence</strong>
-              <small>
-                Wait for Continue before moving to the next sentence.
-              </small>
-            </span>
-            <input
-              aria-label="Pause after each sentence"
-              role="switch"
-              type="checkbox"
-              checked={pauseAfterSentence}
-              onChange={(event) => onPauseAfterSentence(event.target.checked)}
+        <ReadingDialog
+          title="Playback options"
+          heading="Playback"
+          onClose={() => setPanel(null)}
+        >
+          <div className="coast-tools">
+            <h3>Playback speed</h3>
+            <ChoiceGroup
+              kind="filter"
+              label="Playback speed"
+              className="coast-speed"
+              value={String(rate)}
+              options={[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => ({
+                value: String(n),
+                label: n + "×",
+              }))}
+              onChange={(v) => onRate(Number(v))}
             />
-          </label>
-          <p className="reading-small">
-            Replay starts the original audio. Half-speed replay returns to your
-            chosen speed when the sentence ends.
-          </p>
+            <label className="coast-after">
+              Pause after each passage
+              <input
+                type="checkbox"
+                checked={intensive}
+                onChange={(e) => onIntensive(e.target.checked)}
+              />
+            </label>
+
+            <h3>Plays per passage</h3>
+            <ChoiceGroup
+              kind="filter"
+              label="Plays per passage"
+              value={String(repeating) as "1" | "2" | "5" | "infinite"}
+              options={[
+                { value: "1", label: "Once" },
+                { value: "2", label: "2×" },
+                { value: "5", label: "5×" },
+                { value: "infinite", label: "∞" },
+              ]}
+              onChange={(v) =>
+                onRepeat(
+                  v === "infinite" ? v : v === "2" ? 2 : v === "5" ? 5 : 1,
+                )
+              }
+            />
+            <small>
+              {repeating === "infinite"
+                ? "Loop this passage until you switch back."
+                : repeating === 1
+                  ? "Play each passage once."
+                  : "Play each passage " + repeating + " times, then move on."}
+            </small>
+            {next !== undefined && (
+              <label className="coast-after">
+                <span>
+                  Play next episode
+                  <small>Stay in the same language and series.</small>
+                </span>
+                <input
+                  aria-label="Play next episode"
+                  type="checkbox"
+                  checked={next}
+                  onChange={(e) => onNext(e.target.checked)}
+                />
+              </label>
+            )}
+            <ToolRow
+              title="Sleep timer"
+              detail={remaining ?? "Off"}
+              icon="moon"
+              select={() => setPanel("sleep")}
+            />
+            <h3>Replay</h3>
+            <ToolRow
+              title="This sentence"
+              label="Replay sentence"
+              icon="refresh"
+              select={() => choose(() => onReplay())}
+            />
+            <ToolRow
+              title="Previous sentence"
+              label="Replay previous sentence"
+              icon="skip-back"
+              select={() => choose(() => onReplay(false, true))}
+            />
+            <ToolRow
+              title="This sentence at half speed"
+              label="Replay sentence at half speed"
+              icon="clock"
+              select={() => choose(() => onReplay(true))}
+            />
+            <ToolRow
+              title="Back 10 seconds"
+              icon="refresh"
+              select={() => choose(onBack)}
+            />
+          </div>
         </ReadingDialog>
       )}
       {panel === "sleep" && (
         <ReadingDialog title="Sleep timer" onClose={() => setPanel(null)}>
-          <p className="reading-small">
+          <p className="coast-timer-lead">
             {remaining
               ? `Audio stops in ${remaining}. Choose a new duration to ` +
                 `restart the timer.`
-              : "Stop audio automatically after:"}
+              : "Pause playback after"}
           </p>
-          <div className="reading-playback-options">
+          <div className="coast-tools">
             {[5, 10, 15, 30, 45, 60].map((minutes) => (
               <button
+                className="coast-minute"
                 key={minutes}
                 onClick={() => choose(() => onSleep(minutes))}
               >
-                {minutes === 60 ? "1 hour" : `${minutes} minutes`}
+                {minutes === 60 ? "1 hour" : `${minutes} minutes`}{" "}
+                <Icon name="clock" size={18} />
               </button>
             ))}
           </div>
+          <p className="coast-timer-note">
+            The countdown continues while paused and clears when you leave the
+            book or episode. A new timer replaces it.
+          </p>
           {remaining && (
             <button
               className="reading-timer-cancel"

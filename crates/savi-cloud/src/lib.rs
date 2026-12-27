@@ -211,7 +211,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/watch-review/{id}", put(watch_review::rate))
         .route(
             "/v2/watch-review/{id}/targets",
-            post(watch_review::add_targets),
+            get(watch_review::saved_targets).post(watch_review::add_targets),
         )
         .route(
             "/v2/watch-review/{id}/screenshot",

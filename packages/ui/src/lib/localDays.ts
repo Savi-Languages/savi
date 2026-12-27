@@ -133,15 +133,23 @@ export function localDayOf(instantMs: number, timeZone: string): string {
 }
 
 /** Local midnight (as a UTC instant) starting the day `instantMs` falls in. */
-export function startOfLocalDay(instantMs: number, timeZone: string): number {
+export function startOfLocalDay(
+  instantMs: number,
+  timeZone: string,
+  calendarDayOffset = 0,
+): number {
   const day = localDayOf(instantMs, timeZone);
+  // Offset the calendar date before applying the zone's offset. Subtracting
+  // 24h from a local midnight after a short DST day skips a date.
+  const midnight =
+    Date.parse(`${day}T00:00:00Z`) + calendarDayOffset * 86400000;
   // Walk back from a UTC-midnight guess by the zone's offset AT that moment,
   // then correct — offsets change (DST), so a single arithmetic guess is not
   // enough. Two passes converge for every real zone.
-  let guess = Date.parse(`${day}T00:00:00Z`);
+  let guess = midnight;
   for (let i = 0; i < 2; i++) {
     const offsetMs = offsetAt(guess, timeZone);
-    guess = Date.parse(`${day}T00:00:00Z`) - offsetMs;
+    guess = midnight - offsetMs;
   }
   return guess;
 }

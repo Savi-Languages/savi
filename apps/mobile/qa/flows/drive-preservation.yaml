@@ -15,6 +15,10 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Download & disconnect"
 - extendedWaitUntil:
+    visible: "That change could not be saved."
+    timeout: 30000
+- tapOn: "Details(.*ui[.]driveSyncSection/save_failed)?"
+- extendedWaitUntil:
     visible: ".*Fixture interrupted transcript download.*"
     timeout: 30000
 - takeScreenshot: drive-interrupted
@@ -56,11 +60,11 @@ appId: com.savilanguages.mobile.qa
       isolation; connected false.*
     timeout: 30000
 - scrollUntilVisible:
-    element: "(?s).*Original downloaded recording.*"
+    element: "(?s)^Original downloaded recording.*"
     direction: DOWN
     centerElement: true
 - takeScreenshot: drive-disconnected-library
-- tapOn: "(?s).*Original downloaded recording.*"
+- tapOn: "(?s)^Original downloaded recording.*"
 - scrollUntilVisible:
     element: "Stop playback"
     direction: DOWN

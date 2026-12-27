@@ -4,8 +4,10 @@
 // Save locally first. Delay ordinary writes during the initial cloud read
 // so a stale checkpoint cannot overwrite newer progress on another device.
 // Once playback or seeking begins, a late read must not move the listener.
+// Retain unsent checkpoints across restarts until the server acknowledges.
 
 import { sha256Hex } from "./sha256";
+import { withRequestTimeout } from "./requestTimeout";
 
 /** Rows written before 0.76.12, or with no account set: no known owner. */
 const KEY_PREFIX = "savi.pos:";
@@ -91,6 +93,8 @@ export const REMOTE_HOLD_MAX_MS = 20_000;
 export const LATE_ANSWER_WINDOW_MS = 10_000;
 
 export interface PositionStore {
+  readonly length?: number;
+  key?(index: number): string | null;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
@@ -336,6 +340,8 @@ export class PlaybackPositions {
   >();
   /** The signed-in account whose local rows these are (null: unscoped). */
   private user: string | null = null;
+  private session = 0;
+  private retrying?: Promise<void>;
 
   // Pass `null` storage to disable persistence; omit to use localStorage.
   constructor(
@@ -354,18 +360,20 @@ export class PlaybackPositions {
 
   /** Attach (or detach) the cloud half after construction. */
   setRemote(remote: RemotePositions | null): void {
+    this.session++;
+    this.retrying = undefined;
     this.remote = remote;
     this.lastRemoteAt.clear();
     this.held.clear();
   }
 
   /** Whose local rows to read and write — the auth gate sets it on sign-in
-   *  (null on sign-out). Each account sees only its own rows, plus legacy
-   *  unscoped ones, which the first account to open them adopts
-   *  ({@link loadLocal}). */
+   *  (null on sign-out). Only explicitly recovered rows change ownership. */
   setUser(userId: string | null): void {
     const user = userId || null;
     if (user === this.user) return;
+    this.session++;
+    this.retrying = undefined;
     this.user = user;
     this.lastRemoteAt.clear();
     this.held.clear();
@@ -460,6 +468,15 @@ export class PlaybackPositions {
       }
     }
     if (!this.remote || !toCloud) return;
+    // Only deliberate, cloud-eligible saves reach this point. Never infer
+    // ownership or intent from old local, near-zero, or provisional rows.
+    if (this.user && this.storage) {
+      try {
+        this.storage.setItem(this.outbox() + episodeKey, JSON.stringify(row));
+      } catch {
+        // The immediate cloud write can still succeed on a full device.
+      }
+    }
     const last = this.lastRemoteAt.get(episodeKey);
     if (
       !opts.flush &&
@@ -479,36 +496,96 @@ export class PlaybackPositions {
     // page may be discarded before the read settles, and the hold's cap
     // timer never fires on a dead page. It also supersedes anything held.
     if (hold) hold.row = null;
-    this.sendRemote(episodeKey, row, keepalive);
+    void this.sendRemote(episodeKey, row, keepalive);
   }
 
-  private sendRemote(
+  private outbox() {
+    return "savi.pos.pending:" + encodeURIComponent(this.user ?? "") + ":";
+  }
+
+  private pendingKeys(): string[] {
+    const storage = this.storage;
+    if (!this.user || !storage?.key) return [];
+    const prefix = this.outbox();
+    const keys: string[] = [];
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  }
+
+  pendingCount() {
+    return this.pendingKeys().length;
+  }
+
+  retryPending(): Promise<void> {
+    if (this.retrying) return this.retrying;
+    const session = this.session;
+    const retry = async () => {
+      const prefix = this.outbox();
+      for (const key of this.pendingKeys()) {
+        if (session !== this.session || !this.remote) return;
+        const episode = key.slice(prefix.length);
+        if (this.held.has(episode)) continue;
+        const row = parseStored(this.storage?.getItem(key) ?? null);
+        if (!row || row.provisional) continue;
+        // Retain the original clock. Retrying an old phone's last save
+        // must not beat a newer position already in the account.
+        if (!(await this.sendRemote(episode, row, false))) break;
+      }
+    };
+    this.retrying = retry().finally(() => {
+      if (session === this.session) this.retrying = undefined;
+    });
+    return this.retrying;
+  }
+
+  private async sendRemote(
     episodeKey: string,
     stored: StoredPosition,
     keepalive: boolean,
-  ): void {
+  ): Promise<boolean> {
     const remote = this.remote;
-    if (!remote) return;
+    if (!remote) return false;
+    const session = this.session;
     // The wire row: `provisional` is this device's bookkeeping only.
     const row: StoredPosition = {
       positionMs: stored.positionMs,
       durationMs: stored.durationMs,
       updatedAtMs: stored.updatedAtMs,
     };
-    const swallow = () => {
-      // offline / signed out / cloud down — the local copy still resumes this
-      // device, and the next save supersedes this one anyway
-    };
-    const cached = this.hashes.get(episodeKey);
-    if (cached !== undefined) {
-      // Synchronous on purpose: see `hashes`.
-      if (cached !== null)
-        void remote.put(cached, row, { keepalive }).catch(swallow);
-      return;
+    try {
+      // A cached hash keeps the pagehide/freeze send synchronous.
+      const cached = this.hashes.get(episodeKey);
+      const hash =
+        cached === undefined ? await this.hashOf(episodeKey) : cached;
+      if (hash === null || session !== this.session) return false;
+      const reply = await withRequestTimeout(() =>
+        remote.put(hash, row, { keepalive }),
+      );
+      if (this.user && session === this.session && this.storage) {
+        const key = this.outbox() + episodeKey;
+        // A late acknowledgement must not remove a newer checkpoint.
+        const sent = JSON.stringify(row);
+        if (this.storage.getItem(key) === sent) {
+          // The API returns the winning position even for a stale write.
+          // Keep it for the next offline open if nobody has moved since.
+          const winner = parseStored(JSON.stringify(reply) ?? null);
+          const local = this.key(episodeKey);
+          if (
+            winner &&
+            winner.updatedAtMs > row.updatedAtMs &&
+            this.storage.getItem(local) === sent
+          )
+            this.storage.setItem(local, JSON.stringify(winner));
+          this.storage.removeItem(key);
+        }
+      }
+      return true;
+    } catch {
+      return false;
     }
-    void this.hashOf(episodeKey)
-      .then((h) => (h === null ? undefined : remote.put(h, row, { keepalive })))
-      .catch(swallow);
   }
 
   /** An unscoped resume point on a shared device has no known owner.
@@ -544,22 +621,25 @@ export class PlaybackPositions {
   readRemote(episodeKey: string): Promise<StoredPosition | null | undefined> {
     const remote = this.remote;
     if (!remote) return Promise.resolve(undefined);
+    const session = this.session;
     if (!this.held.has(episodeKey))
       this.held.set(episodeKey, { row: null, keepalive: false });
     let released = false;
     const release = () => {
-      if (released) return;
+      if (released || session !== this.session) return;
       released = true;
       const hold = this.held.get(episodeKey);
       this.held.delete(episodeKey);
-      if (hold?.row) this.sendRemote(episodeKey, hold.row, hold.keepalive);
+      if (hold?.row) void this.sendRemote(episodeKey, hold.row, hold.keepalive);
     };
     const cap = setTimeout(release, REMOTE_HOLD_MAX_MS);
     return this.hashOf(episodeKey)
-      .then((h) => (h === null ? undefined : remote.get(h)))
+      .then((h) =>
+        h === null || session !== this.session ? undefined : remote.get(h),
+      )
       .then(
         (row) =>
-          row === undefined
+          session !== this.session || row === undefined
             ? undefined
             : row === null
               ? null
@@ -585,13 +665,14 @@ export class PlaybackPositions {
     episodeKey: string,
     onAnswer: (row: StoredPosition | null) => void,
   ): () => void {
+    const session = this.session;
     let done = false;
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     // At most one read is unanswered-and-not-yet-retried at a time.
     let hangTimer: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
-      if (done || !this.remote) return;
+      if (done || !this.remote || session !== this.session) return;
       let retried = false;
       const retry = () => {
         if (done || retried) return;
@@ -606,7 +687,7 @@ export class PlaybackPositions {
       hangTimer = hang;
       void this.readRemote(episodeKey).then((row) => {
         clearTimeout(hang);
-        if (done) return;
+        if (done || session !== this.session) return;
         if (row === undefined) {
           retry();
           return;
@@ -624,7 +705,7 @@ export class PlaybackPositions {
     };
   }
 
-  /** A position available for recovery, in milliseconds. */
+  /** An earlier session offered for explicit recovery, in ms. */
   legacyPosition(episodeKey: string, legacyId?: string): number | null {
     if (!this.storage || this.user === null) return null;
     try {
@@ -638,7 +719,7 @@ export class PlaybackPositions {
     return null;
   }
 
-  /** Move an unscoped row under the account that claimed it. Like an adopted
+  /** Move an unscoped row under the account that claimed it. Like a legacy
    *  row it has no known write time, so it can't overwrite the account's own
    *  cloud position. Throws if the account changed since the offer was made. */
   recoverLegacy(

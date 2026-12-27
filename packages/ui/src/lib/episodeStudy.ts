@@ -3,9 +3,10 @@ import {
   refreshKnownVocabulary,
 } from "./knownVocabulary";
 import { accountScope } from "./accountSubject";
-import { ApiError } from "./api";
 import { knowledgeRevision } from "./knowledgeChanges";
 import { api, daemonApi } from "./instances";
+import { ApiError } from "./api";
+import { toSaviError } from "./saviError";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 import type {
@@ -22,6 +23,30 @@ export interface EpisodeStudy {
   annotated: AnnotatedResponse;
   synthesis: SynthesisReport;
 }
+
+function missingStudyRoute(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    [404, 405].includes(error.status) &&
+    error.url?.endsWith("/v2/study/episode") === true &&
+    !error.code
+  );
+}
+export function hasTranscriptFallback(error: unknown): boolean {
+  return (
+    missingStudyRoute(error) ||
+    (error instanceof ApiError &&
+      ([0, 408, 429].includes(error.status) || error.status >= 500))
+  );
+}
+
+export function episodeStudyFault(error: unknown, component: string) {
+  const missing = missingStudyRoute(error);
+  return toSaviError(error, {
+    component,
+    code: missing ? "episode_study_unavailable" : "synthesis_unloadable",
+  });
+}
 // Only share in-flight work; knowledge can change between visits.
 const pending = new Map<string, Promise<EpisodeStudy>>();
 export type StudyEpisodeIdentity = Pick<
@@ -31,6 +56,14 @@ export type StudyEpisodeIdentity = Pick<
 export type StudyTranscript = Pick<Sidecar, "lang"> & {
   lines: Array<Pick<Sidecar["lines"][number], "index" | "text">>;
 };
+let unavailable:
+  | {
+      server: string;
+      account: string;
+      until: number;
+      error: ApiError;
+    }
+  | undefined;
 export function studyEpisode(episode: LibraryEpisode): Promise<EpisodeStudy>;
 export function studyEpisode(
   episode: StudyEpisodeIdentity,
@@ -49,6 +82,13 @@ export async function studyEpisode(
     return { annotated: applyKnownVocabulary(annotated), synthesis };
   }
   const account = studyAccountScope();
+  if (
+    unavailable &&
+    unavailable.account === account &&
+    unavailable.server === api.baseUrl &&
+    unavailable.until > Date.now()
+  )
+    throw unavailable.error;
   const transcript =
     sidecar ?? (await resolveSidecar(episode as LibraryEpisode));
   if (account !== studyAccountScope())
@@ -73,6 +113,22 @@ export async function studyEpisode(
       )
         throw Error("Account changed while analyzing the episode");
       return result;
+    })
+    .catch((error: unknown) => {
+      // Older deployments lack this route. Avoid uploading the same
+      // transcript on every flag while allowing a later release to recover.
+      if (
+        studyAccountScope() === account &&
+        api.baseUrl === base &&
+        missingStudyRoute(error)
+      )
+        unavailable = {
+          server: base,
+          account,
+          until: Date.now() + 120_000,
+          error,
+        };
+      throw error;
     })
     .finally(() => pending.delete(key));
   pending.set(key, task);
@@ -254,7 +310,7 @@ export function flaggedActions(
   lemmas: readonly string[],
   now = Date.now(),
 ) {
-  return lemmas.map((lemma) => ({
+  return Array.from(new Set(lemmas), (lemma) => ({
     id: crypto.randomUUID(),
     kind: "flagged",
     lang,

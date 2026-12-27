@@ -460,12 +460,35 @@ pub async fn activity(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<Value>> {
-    let events: Vec<Value> = s
-        .store
-        .watch_context_recent(&user)
-        .await?
-        .iter()
-        .filter_map(|v| serde_json::from_str(v).ok())
-        .collect();
-    Ok(Json(json!({"aiDecisions":events})))
+    let settings = s.store.settings(&user).await?;
+    let vocabulary_owned = settings
+        .get("saviVocabularyBootstrapped")
+        .is_some_and(|r| r.value == true);
+    let events: Vec<Value> = if vocabulary_owned {
+        Vec::new()
+    } else {
+        s.store
+            .watch_context_recent(&user)
+            .await?
+            .iter()
+            .filter_map(|v| serde_json::from_str(v).ok())
+            .collect()
+    };
+    let now = savi_core::event::now_ms();
+    let last_batch = s.store.review_worker_seen().await?;
+    Ok(Json(json!({
+        "aiDecisions": events,
+        "backgroundEnabled": settings
+            .get("saviBackgroundReview")
+            .is_some_and(|r| r.value == true),
+        "dailyLimit": settings
+            .get("saviDailyAdmissions")
+            .and_then(|r| r.value.as_u64())
+            .unwrap_or(3)
+            .min(20),
+        "vocabularyOwned": vocabulary_owned,
+        "contentProgress": s.store.review_progress(&user).await?,
+        "workerHealth": crate::review_pipeline::worker_status(last_batch, now),
+        "workerReady": crate::review_pipeline::worker_ready(last_batch, now)
+    })))
 }

@@ -1,0 +1,33 @@
+@font-face {
+  font-family: DM;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url("./dm-sans.woff2");
+}
+@font-face {
+  font-family: News;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url("./newsreader.woff2");
+}
+.coast-studio {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  isolation: isolate;
+}
+
+.flashcard-view:has(.live-session) {
+  height: 100%;
+}
+.review-stage.live-session {
+  min-height: 0;
+  padding: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
+
+.coast-shell:has(.live-session) > nav.grid {
+  display: none;
+}

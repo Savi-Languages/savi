@@ -1,6 +1,6 @@
-> Historical verification record. For current release order and final checks, see `docs/egress-final-readiness-2026-10-11.md`.
-
 # Reading backend release checklist
+
+> **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)
 
 ## Release boundary
 

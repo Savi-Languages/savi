@@ -13,8 +13,8 @@ test("passage actions and playback position stay clear in Read mode", async ({
   });
   await expect(playPassage.locator("svg")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Study passage 1", exact: true }),
-  ).toHaveCount(0);
+    page.getByRole("button", { name: "Open passage 1", exact: true }),
+  ).toBeVisible();
 
   await playPassage.click();
   await expect(firstPassage).toHaveAttribute("aria-current", "true");
@@ -29,12 +29,13 @@ test("untimed passages open study in a partially voiced book", async ({
   await expect(
     page.getByRole("button", { name: "Play passage 1", exact: true }),
   ).toBeVisible();
-  const tools = page.locator('[data-sentence="2"] .reading-line-tools');
-  await expect(tools.getByRole("button")).toHaveCount(1);
-  await expect(tools.getByRole("button")).toHaveAccessibleName(
-    "Study passage 3",
-  );
-  await tools.getByRole("button").click();
+  const tools = page.locator('[data-sentence="2"]');
+  await expect(
+    tools.getByRole("button", { name: "Play passage 3", exact: true }),
+  ).toHaveCount(0);
+  await tools
+    .getByRole("button", { name: "Open passage 3", exact: true })
+    .click();
   const study = page.getByRole("dialog", { name: "Passage 3", exact: true });
   await expect(study).toContainText("木の葉");
   await expect(
@@ -47,13 +48,13 @@ test("sentence pausing lives with the replay controls", async ({ page }) => {
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
 
   const footer = page.locator(".reading-audio-bar");
-  await expect(footer.getByLabel("Pause after each sentence")).toHaveCount(0);
+  await expect(footer.getByLabel("Pause after each passage")).toHaveCount(0);
 
   await page
-    .getByRole("button", { name: "Replay options", exact: true })
+    .getByRole("button", { name: "Playback options", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
-  const sentencePause = dialog.getByLabel("Pause after each sentence", {
+  const sentencePause = dialog.getByLabel("Pause after each passage", {
     exact: true,
   });
   await expect(sentencePause).toBeVisible();

@@ -39,6 +39,7 @@ pub mod outbox;
 pub mod proc;
 pub mod reading_tools;
 pub mod recap;
+mod recent_episodes;
 mod review_prompt;
 pub mod silence_watch;
 pub mod stats;
@@ -70,6 +71,7 @@ use crate::store::EventStore;
 use crate::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
 use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
 use savi_core::encounter::{LearningAction, TokenEncounter};
+pub use savi_core::language_packs;
 use savi_core::vocab::{Bucket, BucketReport};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
@@ -544,6 +546,9 @@ impl AppState {
         bundle_id: &str,
         owner: tap::ProcessOwner,
     ) -> bool {
+        if !self.tap_hub.ambient_enabled() {
+            return true;
+        }
         // Our own sound is out loud right now: record nothing, from anyone.
         // The tap hears whatever is in the room, and on a platform that cannot
         // name the process behind a stream, "ours" is not a decidable
@@ -658,6 +663,11 @@ impl AppState {
 
     fn analyzer(&self, lang: &str) -> Result<Arc<dyn Analyzer>, ApiError> {
         self.analyzers.get(lang).ok_or_else(|| {
+            if language_packs::required(lang).is_some() {
+                return ApiError::bad_request(format!(
+                    "Download the {lang} word forms pack in desktop Settings"
+                ));
+            }
             ApiError::bad_request(format!(
                 "no analyzer registered for language '{lang}'"
             ))
@@ -933,6 +943,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/config/ambient-langs", post(post_config_ambient_langs))
         .route("/v2/episodes", get(list_episodes))
+        .route("/v2/library/recent-episodes", get(recent_episodes::recent))
         // DELETE is the audio-sync ack: the client confirmed the upload
         // (checksums matched in Drive), so every local artifact goes.
         .route("/v2/episodes/{id}", get(get_episode).delete(delete_episode))
@@ -1519,60 +1530,55 @@ pub struct EpisodeSummary {
     pub created_at_ms: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeSelection {
+    id: Option<String>,
+    capture_id: Option<String>,
+}
+
 async fn list_episodes(
     State(state): State<Arc<AppState>>,
+    Query(selection): Query<EpisodeSelection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut episodes = Vec::new();
     for library in &library_sources::roots(&state.config.library_dir) {
         // takeCount + captureId per deliverable path, scanned once from the
         // stores.
         let counts = episode_store::store_index(library);
-        let entries = match std::fs::read_dir(library) {
-            Ok(entries) => entries,
-            Err(e) if library == &state.config.library_dir => {
-                return Err(ApiError::internal(format!("library dir: {e}")))
-            }
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            // Skip the daemon's own dot-dirs (`.capture` in-flight working
-            // dirs, `.episodes` take stores) — they hold no deliverable
-            // sidecars.
-            if name.starts_with('.') {
-                continue;
-            }
-            if let Some(stem) = name.strip_suffix(".sidecar.json") {
-                // Flat legacy episode: `<library>/<id>.sidecar.json`.
+        if selection.id.is_some() || selection.capture_id.is_some() {
+            if let Some(id) = &selection.id {
                 push_episode(
                     &state,
                     library,
-                    stem.to_string(),
+                    id.clone(),
                     &counts,
                     &mut episodes,
                 );
-            } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one
-                // level deep only — captures live exactly one folder under the
-                // root).
-                let Ok(inner) = std::fs::read_dir(entry.path()) else {
-                    continue;
-                };
-                for sub in inner.flatten() {
-                    let sub_name =
-                        sub.file_name().to_string_lossy().to_string();
-                    let Some(stem) = sub_name.strip_suffix(".sidecar.json")
-                    else {
-                        continue;
-                    };
-                    push_episode(
-                        &state,
-                        library,
-                        format!("{name}/{stem}"),
-                        &counts,
-                        &mut episodes,
-                    );
+            }
+            if let Some(capture) = &selection.capture_id {
+                for (id, meta) in &counts {
+                    if &meta.capture_id == capture {
+                        push_episode(
+                            &state,
+                            library,
+                            id.clone(),
+                            &counts,
+                            &mut episodes,
+                        );
+                    }
                 }
+            }
+            continue;
+        }
+        let result = recent_episodes::visit_sidecars(library, |id, _| {
+            push_episode(&state, library, id, &counts, &mut episodes);
+        });
+        if let Err(error) = result {
+            if library == &state.config.library_dir {
+                return Err(ApiError::internal(format!(
+                    "library dir: {error}"
+                )));
             }
         }
     }
@@ -2978,9 +2984,10 @@ async fn post_flag(
     })?;
     let store = store.outbox(owner.as_deref());
     let mut flagged = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for token in analyzer.reportable_lemmas(&line.text) {
         let bucket = prior.get(&token.lemma).copied();
-        if bucket == Some(Bucket::Known) {
+        if bucket == Some(Bucket::Known) || !seen.insert(token.lemma.clone()) {
             continue;
         }
         store.insert_action(&LearningAction::flagged(

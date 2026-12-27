@@ -1,7 +1,54 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+
+test("a mistaken attachment can be removed before importing", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html");
+  await openBookImport(page);
+  const sheet = page.getByRole("dialog", { name: "Add a book" });
+  const add = sheet.getByRole("button", { name: "Add to my library" });
+  const text = sheet.getByLabel("Text or aligned transcript", { exact: true });
+  const audio = sheet.getByLabel("Audiobook", { exact: true });
+  const title = sheet.getByLabel("Title", { exact: true });
+  await expect(add).toBeDisabled();
+  await expect(title).toHaveCount(0);
+  const file = {
+    name: "Walk.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("雨が止んだ。"),
+  };
+  await text.setInputFiles(file);
+  await title.fill("An evening walk");
+  await audio.setInputFiles({
+    name: "Other.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from([0, 1]),
+  });
+  await expect(
+    sheet.getByLabel("Align audio to this text on my computer"),
+  ).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Remove audiobook" }).click();
+  await expect(audio).toBeFocused();
+  await expect(sheet.getByText("Other.wav")).toHaveCount(0);
+  await expect(sheet.getByText("Walk.txt")).toBeVisible();
+  await sheet
+    .getByRole("button", { name: "Remove text or aligned transcript" })
+    .click();
+  await expect(text).toBeFocused();
+  await expect(add).toBeDisabled();
+  await text.setInputFiles(file);
+  await expect(title).toHaveValue("An evening walk");
+  await add.click();
+  await expect(
+    page.getByRole("heading", { name: "An evening walk" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Add the audiobook on this device to listen."),
+  ).toBeVisible();
+});
 
 const cases = [
   { ext: "md", text: "# Morning\n\n雨が止んだ。\n猫がいます。" },
@@ -33,7 +80,7 @@ for (const sample of cases)
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await openReadingImport(page);
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({

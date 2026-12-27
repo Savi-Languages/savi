@@ -13,6 +13,9 @@
 // line is still a perfectly good card.
 
 import { resolveSidecar } from "./audioSource";
+import { guardAccount } from "./accountSubject";
+import { api } from "./instances";
+import { recordingSources } from "./recordingSources";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
@@ -57,7 +60,9 @@ export function parseLineRef(
     const marker = source.lastIndexOf(":line:");
     if (marker < 0) return null;
     const episodeId = source.slice("episode:".length, marker);
-    const lineIndex = Number(source.slice(marker + ":line:".length));
+    const suffix = source.slice(marker + ":line:".length);
+    if (!/^\d+$/.test(suffix)) return null;
+    const lineIndex = Number(suffix);
     if (!episodeId || !Number.isInteger(lineIndex) || lineIndex < 0)
       return null;
     return { kind: "library", episodeId, lineIndex };
@@ -70,7 +75,9 @@ export function parseLineRef(
     const marker = source.lastIndexOf(":");
     if (marker <= "watch:".length - 1) return null;
     const platformId = source.slice("watch:".length, marker);
-    const lineStartMs = Number(source.slice(marker + 1));
+    const suffix = source.slice(marker + 1);
+    if (!suffix.trim()) return null;
+    const lineStartMs = Number(suffix);
     if (!platformId || !Number.isFinite(lineStartMs) || lineStartMs < 0)
       return null;
     return { kind: "watch", platformId, lineStartMs };
@@ -87,30 +94,60 @@ export function parseLineRef(
  * the same file up to 20 times, over Drive on web. Failures are cached too:
  * a deleted episode must not be retried once per card.
  */
+interface RecordingTranscript {
+  episode: LibraryEpisode;
+  sidecar: Sidecar;
+}
+
 export class SidecarCache {
-  private readonly pending = new Map<string, Promise<Sidecar | null>>();
+  private readonly pending = new Map<
+    string,
+    Promise<RecordingTranscript | null>
+  >();
+  private readonly transcripts = new Map<string, Promise<Sidecar | null>>();
+  private readonly checkAccount = guardAccount(api);
 
-  constructor(private readonly episodes: readonly LibraryEpisode[]) {}
+  constructor(private readonly lang: string) {}
 
-  /** Resolve a ref to its episode: by library id, or by capture id for a
-   *  `watch:` ref, which only knows the platform id. */
-  episodeFor(ref: EncounterRef): LibraryEpisode | undefined {
-    if (ref.kind === "library")
-      return this.episodes.find((e) => e.id === ref.episodeId);
-    const captureId = captureIdOf(ref.platformId);
-    return this.episodes.find((e) => e.captureId === captureId);
+  async get(ref: EncounterRef): Promise<RecordingTranscript | null> {
+    this.checkAccount();
+    const episodeId = ref.kind === "library" ? ref.episodeId : ref.platformId;
+    const captureId =
+      ref.kind === "watch" ? captureIdOf(ref.platformId) : undefined;
+    const key = JSON.stringify([episodeId, captureId]);
+    let pending = this.pending.get(key);
+    if (!pending) {
+      pending = this.load(episodeId, captureId).catch(() => null);
+      this.pending.set(key, pending);
+    }
+    const result = await pending;
+    this.checkAccount();
+    return result;
   }
 
-  get(ref: EncounterRef): Promise<Sidecar | null> {
-    const episode = this.episodeFor(ref);
-    const key = episode?.id ?? `?${JSON.stringify(ref)}`;
-    const hit = this.pending.get(key);
-    if (hit) return hit;
-    const task: Promise<Sidecar | null> = episode
-      ? resolveSidecar(episode).catch(() => null)
-      : Promise.resolve(null);
-    this.pending.set(key, task);
-    return task;
+  private async load(episodeId: string, captureId?: string) {
+    this.checkAccount();
+    const sources = recordingSources(episodeId, captureId, this.lang);
+    for await (const episode of sources) {
+      this.checkAccount();
+      // A library ID and a watching timestamp can refer to the same recording.
+      const key = JSON.stringify([
+        episode.source,
+        episode.id,
+        episode.captureId,
+        episode.drive?.sidecarFileId,
+        episode.drive?.sidecarRevision,
+      ]);
+      let pending = this.transcripts.get(key);
+      if (!pending) {
+        pending = resolveSidecar(episode).catch(() => null);
+        this.transcripts.set(key, pending);
+      }
+      const sidecar = await pending;
+      this.checkAccount();
+      if (sidecar) return { episode, sidecar };
+    }
+    return null;
   }
 }
 
@@ -118,6 +155,7 @@ export class SidecarCache {
  *  for it rather than synthesising speech — the condensed-timeline bounds and
  *  the episode to range-fetch from. */
 export interface ResolvedLine {
+  context?: string[];
   text: string;
   startMs: number;
   endMs: number;
@@ -139,9 +177,10 @@ export async function resolveEncounterLine(
 ): Promise<ResolvedLine | null> {
   const ref = parseLineRef(source);
   if (!ref) return null;
-  const episode = cache.episodeFor(ref);
-  const sidecar = await cache.get(ref);
-  const line = sidecar?.lines?.find((l) =>
+  const recording = await cache.get(ref).catch(() => null);
+  if (!recording) return null;
+  const { episode, sidecar } = recording;
+  const line = sidecar.lines?.find((l) =>
     // Match on `index`, NOT array position. A condensed episode's sidecar
     // holds only the lines that survived the cut, each carrying its ORIGINAL
     // index — which is what the encounter recorded. Using the position would
@@ -151,9 +190,12 @@ export async function resolveEncounterLine(
       : l.sourceStartMs === ref.lineStartMs,
   );
   const text = line?.text;
-  if (!line || !episode || typeof text !== "string" || !text.trim())
-    return null;
-  return { text, startMs: line.startMs, endMs: line.endMs, episode };
+  if (!line || typeof text !== "string" || !text.trim()) return null;
+  const i = sidecar.lines.indexOf(line);
+  const context = sidecar.lines
+    .slice(Math.max(0, i - 3), i + 4)
+    .map((cue) => cue.text);
+  return { text, startMs: line.startMs, endMs: line.endMs, episode, context };
 }
 
 /**

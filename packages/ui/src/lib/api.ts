@@ -194,6 +194,44 @@ export class ApiClient {
   // Account identity stays in memory. Local playback uses the LAN token.
   // Queued, account-bound writes must fail if identity verification fails.
   private accountToken: string | null = null;
+  private readonly studyReads = new Map<
+    string,
+    {
+      until: number;
+      request: Promise<unknown>;
+    }
+  >();
+
+  private studyRead<T>(
+    parts: unknown[],
+    load: () => Promise<T>,
+    valid: (value: T) => boolean,
+  ): Promise<T> {
+    const key = JSON.stringify([this.baseUrl, this.token, parts]);
+    // Full episode transcripts remain in the dedicated reading cache.
+    if (key.length > 24000) return load();
+    const cached = this.studyReads.get(key);
+    if (cached && cached.until > Date.now())
+      return cached.request as Promise<T>;
+    const drop = () => {
+      if (this.studyReads.get(key)?.request === request)
+        this.studyReads.delete(key);
+    };
+    const request: Promise<T> = load()
+      .then((result) => {
+        if (!valid(result)) drop();
+        return result;
+      })
+      .catch((error) => {
+        drop();
+        throw error;
+      });
+    this.studyReads.set(key, { until: Date.now() + 30 * 60_000, request });
+    if (this.studyReads.size > 96)
+      this.studyReads.delete(this.studyReads.keys().next().value!);
+    return request;
+  }
+
   private settingsGeneration = 0;
   private settingsWrites = new Map<string, Set<Promise<void>>>();
   private settingsScope = "";
@@ -262,7 +300,10 @@ export class ApiClient {
     const v = url.trim().replace(/\/+$/, "");
     const changed =
       (v || this.defaultOrigin.replace(/\/+$/, "")) !== this.baseUrl;
-    if (changed) this.invalidateSettings();
+    if (changed) {
+      this.studyReads.clear();
+      this.invalidateSettings();
+    }
     if (v) this.storage.setItem(this.baseUrlKey, v);
     else this.storage.removeItem(this.baseUrlKey);
   }
@@ -275,7 +316,10 @@ export class ApiClient {
     const v = token.trim();
     const accountChanged = accountScope(this.token) !== accountScope(v);
     const changed = (v || null) !== this.token;
-    if (changed) this.invalidateSettings();
+    if (changed) {
+      this.studyReads.clear();
+      this.invalidateSettings();
+    }
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
     if (accountChanged) notifyKnowledgeChanged();
@@ -492,8 +536,24 @@ export class ApiClient {
 
   // ── Typed endpoints ────────────────────────────────────────────────────
 
-  getEpisodes(): Promise<EpisodesResponse> {
-    return this.getJson<EpisodesResponse>("/v2/episodes");
+  getEpisodes(selection?: {
+    id?: string;
+    captureId?: string;
+  }): Promise<EpisodesResponse> {
+    const params = new URLSearchParams();
+    if (selection?.id) params.set("id", selection.id);
+    if (selection?.captureId) params.set("captureId", selection.captureId);
+    return this.getJson<EpisodesResponse>(
+      "/v2/episodes" + (params.size ? "?" + params : ""),
+    );
+  }
+
+  recentRecordings(lang: string, limit: number, after?: string) {
+    const query = new URLSearchParams({ lang, limit: String(limit) });
+    if (after) query.set("after", after);
+    return this.getJson<EpisodesResponse & { next: string | null }>(
+      "/v2/library/recent-episodes?" + query,
+    );
   }
 
   getSidecar(episodeId: string): Promise<Sidecar> {
@@ -519,8 +579,13 @@ export class ApiClient {
   /** JP→EN dictionary lookup for tap-to-define (`entries` empty if no match
    * or no dictionary for the language). */
   getDict(lang: string, term: string): Promise<DictResponse> {
-    return this.getJson<DictResponse>(
-      `/v2/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+    return this.studyRead(
+      ["dictionary", lang, term],
+      () =>
+        this.getJson<DictResponse>(
+          `/v2/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+        ),
+      (result) => !!result?.entries?.length,
     );
   }
 
@@ -568,9 +633,8 @@ export class ApiClient {
     );
   }
 
-  /** Idempotent batch ingest — the whole sync protocol. The UI only ever
-   *  pushes `sessions`; encounters and actions reach the cloud through the
-   *  daemon's outbox, drained by the desktop shell. */
+  /** Shared event ingest for engagement sessions and confirmed word actions.
+   * Replaying the same UUID never stores a duplicate event. */
   postEvents(batch: EventBatchPayload): Promise<PushResponse> {
     return this.postJson<PushResponse>("/v2/events", batch);
   }
@@ -997,13 +1061,20 @@ export class ApiClient {
     targetLang: string,
     sourceLang?: string,
     context?: string,
+    mode?: "sentence",
   ): Promise<TranslateResponse> {
-    return this.postJson<TranslateResponse>("/v2/ai/translate", {
-      text,
-      targetLang,
-      ...(sourceLang ? { sourceLang } : {}),
-      ...(context ? { context } : {}),
-    });
+    return this.studyRead(
+      ["translation", text, targetLang, sourceLang, context, mode],
+      () =>
+        this.postJson<TranslateResponse>("/v2/ai/translate", {
+          text,
+          targetLang,
+          ...(sourceLang ? { sourceLang } : {}),
+          ...(context ? { context } : {}),
+          ...(mode ? { mode } : {}),
+        }),
+      (result) => !!result?.text?.trim(),
+    );
   }
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
@@ -1026,7 +1097,7 @@ export class ApiClient {
    */
   getSettings(
     reason = "unspecified",
-    options: { retry?: "immediate" | "wait" } = {},
+    options: { retry?: "immediate" | "wait"; fresh?: boolean } = {},
   ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
@@ -1073,7 +1144,11 @@ export class ApiClient {
       this.settingsCounters.shared++;
       return this.settingsPending.then(copy).catch(recoverSuperseded);
     }
-    if (this.settingsCached && this.settingsCached.until > Date.now()) {
+    if (
+      !options.fresh &&
+      this.settingsCached &&
+      this.settingsCached.until > Date.now()
+    ) {
       this.settingsCounters.cached++;
       return Promise.resolve(copy(this.settingsCached.value));
     }

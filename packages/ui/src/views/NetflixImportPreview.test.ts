@@ -169,3 +169,24 @@ it(
     expect(onApplySuggestions).not.toHaveBeenCalled();
   },
 );
+
+it("shows the eligible count even when filtering and imports on demand", () => {
+  const onImport = vi.fn();
+  render(
+    createElement(NetflixImportPreview, {
+      ...props(),
+      eligible: 1,
+      onImport,
+      source: "Test · ja · Asia/Tokyo",
+    }),
+  );
+  expect(screen.getByText("Test · ja · Asia/Tokyo")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Needs review only"));
+  expect(onImport).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Import 1 viewing record",
+    }),
+  );
+  expect(onImport).toHaveBeenCalledTimes(1);
+});

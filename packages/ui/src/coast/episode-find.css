@@ -1,0 +1,84 @@
+.coast-episode-find {
+  min-height: min(58dvh, 520px);
+  padding-top: 2px;
+}
+dialog.coast-dialog .coast-episode-find .pref-find {
+  border: none;
+  border-radius: 16px;
+  background: var(--coast-soft);
+}
+dialog.coast-dialog .coast-episode-find .pref-find:focus-within {
+  outline: 2px solid var(--coast-focus);
+}
+.coast-episode-find .coast-choice {
+  margin-top: 4px;
+  border-bottom: 1px solid var(--coast-line);
+  border-radius: 0;
+  padding: 0;
+  gap: 24px;
+  background: transparent;
+}
+dialog.coast-dialog .coast-episode-find .coast-choice > button {
+  flex: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 3px solid transparent;
+}
+dialog.coast-dialog
+  .coast-episode-find
+  .coast-choice
+  > button[aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: transparent;
+  box-shadow: none;
+  border-color: currentColor;
+}
+.coast-episode-find p[role="status"] {
+  font-size: 14px;
+  color: var(--coast-muted);
+  margin: 10px 0 4px;
+}
+dialog.coast-dialog .coast-episode-find button.coast-episode-hit {
+  display: grid;
+  grid-template-columns: minmax(48px, auto) 1fr;
+  align-items: start;
+  gap: 12px;
+  background: transparent;
+  color: var(--coast-ink);
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--coast-line);
+  border-radius: 0;
+  padding: 18px 0;
+  width: 100%;
+  font:
+    600 19px/1.6 "Yu Mincho",
+    "Hiragino Mincho ProN",
+    serif;
+  overflow-wrap: anywhere;
+}
+.coast-episode-hit small {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding-top: 4px;
+  font:
+    600 13px/1.45 DM,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--coast-muted);
+}
+.coast-episode-hit[aria-current] small,
+.coast-episode-hit small > span {
+  color: var(--coast-focus);
+}
+.coast-episode-hit:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: -2px;
+}
+dialog.coast-dialog .coast-episode-find button.coast-episode-hit:hover {
+  background: var(--coast-soft);
+}

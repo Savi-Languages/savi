@@ -1,3 +1,4 @@
+import { usePageSnapshot } from "./usePageSnapshot";
 // The shows grid's view of the library (SV-22).
 //
 // Deliberately a THIN loader, not an extraction of EpisodeList's: that
@@ -27,12 +28,12 @@ import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
 import { displayTitle, showGroups } from "./episodeDisplay";
 import {
-  loadDriveLibrary,
   mergeLibrary,
   type DriveEpisode,
   type LibraryEpisode,
 } from "./driveLibrary";
-import { daemonApi, drive } from "./instances";
+import { daemonApi } from "./instances";
+import { computerLibrary, driveLibrary } from "./libraryReads";
 import { useLibraryRevision } from "./libraryRevision";
 import type { EpisodeSummary } from "./types";
 
@@ -102,11 +103,12 @@ export function needsDesktopForRelisten(
   return unwired && !audioSyncEnabled;
 }
 
-export function buildShowLibrary(inLang: LibraryEpisode[]): {
+export function buildShowLibrary(
+  inLang: LibraryEpisode[],
+  groups = showGroups(inLang),
+): {
   shows: ShowEntry[];
 } {
-  const groups = showGroups(inLang);
-
   const byKey = new Map<string, LibraryEpisode[]>();
   const ungrouped: LibraryEpisode[] = [];
   for (const ep of inLang) {
@@ -176,13 +178,19 @@ function useShowLibrarySource(enabled = true): ShowLibrary {
   const revision = useLibraryRevision();
   const unwired = !daemonApi.hasBaseUrl;
 
-  const [local, setLocal] = useState<EpisodeSummary[] | null>(null);
+  const [local, setLocal] = usePageSnapshot<EpisodeSummary[] | null>(
+    "library-local",
+    null,
+  );
   // `null` = the Drive half hasn't answered yet. Tracked separately from its
   // contents because a Drive-synced library legitimately has NO local
   // episodes: the daemon half resolves to [] almost instantly, and treating
   // that as "loaded" painted "Nothing captured yet" for a second before Drive
   // arrived — the flash the founder reported.
-  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
+  const [driveEps, setDriveEps] = usePageSnapshot<DriveEpisode[] | null>(
+    "library-cloud:" + audioSync.enabled,
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -200,8 +208,7 @@ function useShowLibrarySource(enabled = true): ShowLibrary {
         return;
       }
       if (!silent) setError(null);
-      daemonApi
-        .getEpisodes()
+      computerLibrary()
         .then((r) => {
           if (alive.current) setLocal(r.episodes);
         })
@@ -248,17 +255,17 @@ function useShowLibrarySource(enabled = true): ShowLibrary {
       return;
     }
     let on = true;
-    setDriveEps(null);
+
     let busy = false;
     const refresh = () => {
       if (busy || !on) return;
       busy = true;
-      void loadDriveLibrary(drive)
+      void driveLibrary()
         .then((eps) => {
           if (on) setDriveEps(eps);
         })
         .catch(() => {
-          if (on) setDriveEps((prev) => prev ?? []);
+          if (on && !driveEps) setDriveEps([]);
         })
         .finally(() => {
           busy = false;
@@ -277,7 +284,7 @@ function useShowLibrarySource(enabled = true): ShowLibrary {
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [enabled, audioSync.enabled]);
+  }, [audioSync.enabled, revision]);
 
   return useMemo(() => {
     if (!enabled) return EMPTY_SHOW_LIBRARY;

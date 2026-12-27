@@ -1,0 +1,299 @@
+<svg
+xmlns="http://www.w3.org/2000/svg"
+width="460"
+height="245"
+viewBox="0 0 460 245"
+preserveAspectRatio="xMidYMid slice"
+fill="none">
+<rect
+width="460"
+height="245"
+fill="#b2dfff">
+</rect>
+<circle
+cx="240"
+cy="83"
+r="40"
+fill="#ffcc37">
+</circle>
+<g
+data-scene="cloud">
+<g
+transform="translate(183 47) scale(0.72)">
+<path
+fill="#e5f5ff"
+d="M0 14h18a18 18 0 0 1 29-5Q60-11 80 12L126 16H0Z">
+</path>
+</g>
+</g>
+<path
+fill="#83c1ff"
+d="M0 139L21 104 70 119 134 80 199 123 260 102 282 107 343 73 421 94
+460 60V160H0Z">
+</path>
+<path
+fill="#5ca7f8"
+d="M0 144L68 126 101 128 171 101 225 135 290 122 340 128 362 114 397
+118 460 84V160H0Z">
+</path>
+<rect
+x="0"
+y="145"
+width="460"
+height="100"
+rx="0"
+fill="#3f8cf9">
+</rect>
+<path
+fill="#a8d3ff"
+d="M18 149l32 0 -22 2Z">
+</path>
+<g
+data-scene="water">
+<path
+fill="#7ab7fd"
+d="M79 153l40 0 -30 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M140 157l48 0 -38 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M201 161l56 0 -46 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M262 165l64 0 -54 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M323 169l72 0 -62 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M384 173l32 0 -22 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M445 177l40 0 -30 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M46 181l48 0 -38 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M107 185l56 0 -46 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M168 189l64 0 -54 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M229 193l72 0 -62 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M290 197l32 0 -22 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M351 201l40 0 -30 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M412 205l48 0 -38 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M13 209l56 0 -46 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M74 213l64 0 -54 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M135 217l72 0 -62 2Z">
+</path>
+<path
+fill="#a8d3ff"
+d="M196 221l32 0 -22 2Z">
+</path>
+<path
+fill="#7ab7fd"
+d="M257 225l40 0 -30 2Z">
+</path>
+</g>
+<g
+data-scene="gulls">
+<g
+transform="translate(194 69) scale(0.54)">
+<path
+stroke="#102A5B"
+stroke-width="2.1"
+stroke-linecap="round"
+stroke-linejoin="round"
+d="M0 2 Q7 0 12 7 Q15 0 24 0">
+</path>
+</g>
+<g
+transform="translate(256 55) scale(0.73)">
+<path
+stroke="#102A5B"
+stroke-width="2.1"
+stroke-linecap="round"
+stroke-linejoin="round"
+d="M0 2 Q7 0 12 7 Q15 0 24 0">
+</path>
+</g>
+</g>
+<g
+data-scene="boat">
+<g
+transform="translate(224 164) scale(0.58)">
+<path
+fill="#ffffff"
+d="M0 0L17 -38V0ZM21 -34L31 0H21Z">
+</path>
+<path
+fill="#102A5B"
+d="M-3 3H35L29 9H4ZM18 -40H20V3H18Z">
+</path>
+<path
+fill="#1851bc"
+d="M6 12H38L14 14Z">
+</path>
+</g>
+</g>
+<path
+fill="#eef9ff"
+d="M0 112L133 121 184 170 0 185ZM460 136L326 139L274 171 460
+199Z">
+</path>
+<path
+fill="#f4fbff"
+d="M0 10L156 64V207L0 231Z">
+</path>
+<path
+fill="#89c2ff"
+d="M112 61L156 65V205L112 214Z">
+</path>
+<path
+fill="#ff552a"
+d="M0 6L126 32 176 81 102 68 0 38Z">
+</path>
+<rect
+x="51"
+y="89"
+width="33"
+height="59"
+rx="0"
+fill="#1851bc">
+</rect>
+<rect
+x="57"
+y="94"
+width="8"
+height="49"
+rx="0"
+fill="#a8d3ff">
+</rect>
+<rect
+x="70"
+y="94"
+width="8"
+height="49"
+rx="0"
+fill="#a8d3ff">
+</rect>
+<rect
+x="136"
+y="122"
+width="11"
+height="23"
+rx="0"
+fill="#1851bc">
+</rect>
+<path
+fill="#027766"
+d="M0 177L34 140 84 165 105 157 162 185 0 227Z">
+</path>
+<path
+fill="#102A5B"
+d="M0 245V212L200 171H260L460 201V245Z">
+</path>
+<path
+fill="#6baff8"
+d="M86 245L204 170H264L421 245Z">
+</path>
+<path
+fill="#ffffff"
+d="M96 245L205 171 211 171 119 245ZM349 245L254 172 257 172 383
+245Z">
+</path>
+<path
+fill="#faffff"
+d="M322 71L460 24V215L322 180Z">
+</path>
+<path
+fill="#ff552a"
+d="M310 86L320 64 460 0V32Z">
+</path>
+<rect
+x="350"
+y="96"
+width="38"
+height="92"
+rx="0"
+fill="#1851bc">
+</rect>
+<rect
+x="358"
+y="106"
+width="21"
+height="70"
+rx="0"
+fill="#102A5B">
+</rect>
+<path
+fill="#027766"
+d="M371 0H460V122Q433 128 425 95Q386 94 392 60Q345 54 371
+0Z">
+</path>
+<path
+fill="#064957"
+d="M400 0H460V105L435 80 451 69 421 47 406 78 412 39 374
+31Z">
+</path>
+<path
+stroke="#102A5B"
+stroke-width="3"
+stroke-linecap="round"
+stroke-linejoin="round"
+d="M287 7V194M270 29H305M290 21Q228 50 128 22M291 40Q366 54 461
+0">
+</path>
+<rect
+x="268"
+y="88"
+width="65"
+height="34"
+rx="4"
+fill="#1851bc">
+</rect>
+<path
+stroke="#ffffff"
+stroke-width="4"
+stroke-linecap="round"
+stroke-linejoin="round"
+d="M283 103H317M305 95L317 103 305 112">
+</path>
+<path
+fill="#2a70cf"
+d="M275 204L329 211 360 245H316ZM124 226L230 213 270 223L179
+239Z">
+</path>
+</svg>

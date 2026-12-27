@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   list: vi.fn(),
   desktop: false,
   restore: vi.fn(),
+  saved: vi.fn(),
   download: vi.fn(),
   verify: vi.fn(),
   disconnect: vi.fn(),
@@ -61,12 +62,13 @@ beforeEach(() => {
   m.desktop = false;
   m.restore.mockReset();
   m.list.mockResolvedValue(files);
+  m.saved.mockResolvedValue([]);
   m.download.mockResolvedValue(undefined);
   m.verify.mockResolvedValue(true);
   m.disconnect.mockResolvedValue(undefined);
   m.update.mockResolvedValue(undefined);
   configureEpisodeDownloads({
-    list: async () => [],
+    list: m.saved,
     has: async () => true,
     verify: m.verify,
     download: m.download,
@@ -208,3 +210,38 @@ it("cancels a pending check and ignores its late result", async () => {
   expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   expect(m.disconnect).not.toHaveBeenCalled();
 });
+
+it("counts only saved recordings on this Drive", async () => {
+  m.saved.mockResolvedValue([{ captureId: "other" }, { captureId: "one" }]);
+  await open();
+  await screen.findByText("1 of 1 saved");
+  await screen.findByText("All recordings saved here");
+  expect(m.disconnect).not.toHaveBeenCalled();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Verify & disconnect" }),
+  );
+  await waitFor(() => expect(m.verify).toHaveBeenCalledOnce());
+});
+it("keeps the remote inventory when local storage is unavailable", async () => {
+  m.saved.mockRejectedValue(Error("Storage unavailable"));
+  await open();
+  await screen.findByText("1 synced recording");
+  expect(screen.queryByText(/online only/)).toBeNull();
+  expect(m.disconnect).not.toHaveBeenCalled();
+});
+
+it(
+  "prevents an empty recording " + "path from resolving to Drive root",
+  async () => {
+    render(<DriveSyncSection openExternal={() => {}} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Recording folder/ }),
+    );
+    const path = screen.getByLabelText("Folder name");
+    const save = await screen.findByRole("button", { name: "Save folder" });
+    fireEvent.change(path, { target: { value: "Soak/Lessons" } });
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(path, { target: { value: "/./../" } });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+  },
+);

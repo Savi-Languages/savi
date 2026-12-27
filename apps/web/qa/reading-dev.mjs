@@ -1,4 +1,22 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+
+// The first dictionary build can take minutes. Finish it before Vite accepts
+// lookups, whose shorter timeout allows recovery from a stalled worker.
+const build = spawnSync(
+  "cargo",
+  [
+    "build",
+    "--locked",
+    "-p",
+    "savi-cloud",
+    "--example",
+    "reading-study-preview",
+  ],
+  { cwd: new URL("../../../", import.meta.url), stdio: "inherit" },
+);
+if (build.error) console.error(build.error.message);
+if (build.status !== 0) process.exit(build.status ?? 1);
+
 const child = spawn(
   process.execPath,
   [

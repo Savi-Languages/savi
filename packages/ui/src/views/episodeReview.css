@@ -1,0 +1,381 @@
+.watching-review[data-review-stage] {
+  padding: 8px clamp(20px, 5.83vw, 30px) 36px;
+  color: var(--coast-ink);
+  font-family: DM, system-ui, sans-serif;
+  position: relative;
+  gap: 16px;
+}
+.watching-review[data-review-stage]:not([data-review-stage="session"])
+  > header
+  > div:first-child {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 16px;
+}
+.watching-review[data-review-stage]:not([data-review-stage="session"])
+  > header
+  > div
+  > button {
+  grid-column: 1/-1;
+  justify-self: start;
+  margin-left: -14px;
+}
+.watching-review[data-review-stage="shows"] > header h1 {
+  font-size: clamp(23px, 7.5vw, 32px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+}
+.watching-review[data-review-stage="shows"] > header > div > div {
+  grid-column: 1/-1;
+  padding-right: 88px;
+}
+.watching-review .due-cover svg {
+  width: 92px;
+  height: 92px;
+  border-radius: 18px;
+  display: block;
+}
+.watching-review .review-shelf-tools {
+  display: flex;
+  gap: 4px;
+  justify-content: end;
+}
+.watching-review[data-review-stage="shows"] .review-shelf-tools {
+  position: absolute;
+  right: 20px;
+  top: 58px;
+}
+.watching-review .review-shelf-tools button {
+  width: 42px;
+  min-height: 44px;
+  border-radius: 50%;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.watching-review .review-shelf-tools button[aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+.watching-review .review-episode-shelf .pref-find input {
+  border: 0;
+  border-radius: 13px;
+  font-size: 16px;
+  min-height: 46px;
+}
+.watching-review .review-episode-shelf ul {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+}
+.watching-review .review-episode-shelf li button {
+  min-height: 84px;
+  text-align: left;
+  gap: 13px;
+  padding: 12px 0;
+}
+.watching-review .review-episode-shelf li button strong {
+  font-size: 16px;
+  font-weight: 620;
+  flex: 1;
+}
+.watching-review .review-episode-shelf li button span:not([aria-hidden]) {
+  flex: 1;
+  min-width: 0;
+}
+.watching-review .review-episode-shelf .due-art svg {
+  width: 67px;
+  height: 62px;
+  display: block;
+  border-radius: 14px;
+}
+.watching-review .review-episode-shelf li button .due-action {
+  font-size: 14px;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  font-weight: 600;
+  border-radius: 14px;
+  padding: 10px 16px;
+}
+.watching-review .review-episode-shelf .due-number {
+  font-size: 16px;
+  min-width: 28px;
+  text-align: center;
+}
+.watching-review[data-review-stage="shows"] .review-episode-shelf li + li {
+  border: 0;
+}
+.watching-review[data-review-stage="episodes"]
+  .review-episode-shelf:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.watching-review[data-review-stage="episodes"]
+  .review-episode-shelf
+  > :not(.pref-find, .review-shelf-tools) {
+  grid-column: 1/-1;
+}
+.watching-review[data-review-stage="episodes"] .review-shelf-tools {
+  grid-column: 2;
+  grid-row: 1;
+}
+.watching-review[data-review-stage="episodes"] .pref-find {
+  grid-column: 1;
+  grid-row: 1;
+}
+.watching-review[data-review-stage="session"] > section[data-revealed] {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  overflow: visible;
+}
+.watching-review[data-review-stage="session"] > header h1 {
+  font-size: 17px;
+}
+.watching-review section[data-revealed] > p[role="status"] {
+  text-align: center;
+  border: none;
+  padding: 0 0 8px;
+}
+.watching-review section[data-revealed] > [role="progressbar"] {
+  width: 46%;
+  margin: auto;
+}
+.watching-review section[data-revealed] > article {
+  padding: 16px 0;
+}
+.watching-review section[data-revealed="false"] > article {
+  min-height: calc(100dvh - 220px);
+}
+.watching-review .due-prompt {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--coast-muted);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.watching-review section[data-revealed="false"] .due-face {
+  margin-top: auto;
+}
+.watching-review .due-word {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+}
+.watching-review .due-word h2 {
+  font:
+    640 clamp(36px, 14vw, 64px)/1.3 "Yu Mincho",
+    serif;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.watching-review .due-word h2[data-phrase] {
+  font-size: clamp(25px, 7vw, 38px);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.watching-review .due-word button {
+  margin: auto;
+}
+.watching-review .due-audio {
+  text-align: center;
+  justify-items: center;
+}
+.watching-review .due-audio button {
+  width: auto;
+  min-height: 44px;
+  border-radius: 30px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.watching-review .due-reveal {
+  border-radius: 30px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  min-height: 52px;
+  font-weight: 700;
+}
+.watching-review article > div:has(> .due-reveal) {
+  margin-top: auto;
+  border: none;
+}
+.episode-detail-content > [data-card-section="pitch"] {
+  border-block: 1px solid var(--coast-line);
+  padding-block: 16px;
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.episode-detail-content > [data-card-section="pitch"] h3 {
+  color: var(--coast-ink);
+  font-size: 16px;
+  font-weight: 650;
+}
+.episode-detail-content > p {
+  font-size: 16px;
+  color: var(--coast-ink);
+}
+.watching-review [data-episode-details] .episode-detail-trigger {
+  width: 100%;
+  font-size: 16px;
+  color: var(--coast-focus);
+  font-weight: 600;
+  text-align: center;
+  min-height: 48px;
+  padding: 12px 0;
+}
+.watching-review
+  [data-episode-details]
+  > section:first-child:not([data-card-section="kanji"], .coast-kanji-grid) {
+  text-align: center;
+  font-size: 19px;
+}
+.watching-review
+  [data-episode-details]
+  > section:first-child:not([data-card-section="kanji"], .coast-kanji-grid)
+  h3 {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+
+.watching-review .review-episode-shelf li button .due-count {
+  font-size: 13px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 9px;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+.watching-review .due-reveal {
+  font-size: 16px;
+}
+.watching-review .review-episode-shelf li button span:not([aria-hidden]) {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 370px) {
+  .watching-review .review-episode-shelf .due-art svg {
+    width: 48px;
+    height: 48px;
+  }
+  .watching-review .review-episode-shelf li button {
+    gap: 8px;
+  }
+}
+
+.watching-review [data-revealed="false"] .due-face {
+  display: grid;
+  gap: 16px;
+}
+.watching-review [data-revealed="true"] .due-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: clamp(8px, 6dvh, 64px);
+}
+.watching-review [data-revealed="true"] .review-front {
+  min-width: 0;
+}
+.watching-review [data-revealed="true"] .due-audio button {
+  width: 44px;
+  padding: 0;
+}
+.watching-review [data-revealed="true"] .due-audio p,
+.watching-review [data-episode-details] [data-card-section="reading"] h3,
+.watching-review [data-episode-details] [data-card-section="meaning"] h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.watching-review [data-episode-details] {
+  border-top: none;
+  padding-top: 0;
+}
+.watching-review [data-episode-details] [data-card-section="meaning"] {
+  text-align: center;
+  line-height: 1.55;
+}
+.watching-review [data-episode-details] [data-card-section="kanji"] {
+  border-top: 1px solid var(--coast-line);
+  padding-top: 18px;
+  text-align: start;
+}
+
+.watching-review section:has(> .due-finish) > [role="progressbar"] {
+  display: none;
+}
+.due-finish {
+  max-width: 480px;
+  margin: clamp(16px, 9dvh, 92px) auto 0;
+  text-align: center;
+}
+.flashcard-view .due-finish,
+.screen > .due-finish {
+  width: calc(100% - 48px);
+  margin-top: clamp(16px, 9.5dvh, 90px);
+}
+.due-finish [data-coast-art] {
+  aspect-ratio: 364 / 176;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.due-finish [data-coast-art] svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.due-finish h2 {
+  font-size: 32px;
+  font-weight: 700;
+  margin: 26px 0 10px;
+  line-height: 1.3;
+  letter-spacing: -0.035em;
+}
+.due-finish p,
+.due-finish dt {
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.due-finish dl {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border-radius: 20px;
+  margin: 22px 0;
+  background: var(--coast-wash);
+  padding: 22px 8px;
+  row-gap: 16px;
+}
+.due-finish dl div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.due-finish dd {
+  font-size: 28px;
+  font-weight: 600;
+}
+.due-finish button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 30px;
+}
+.due-finish button + button {
+  margin-top: 8px;
+  background: transparent;
+  color: var(--coast-focus);
+}
+
+.coast-shell:has(.due-finish) > nav[aria-label="Main"] {
+  display: none;
+}
+.watching-review .due-finish {
+  margin-top: clamp(16px, 8.75dvh, 92px);
+}
+.due-finish button.primary-btn {
+  margin-top: 0;
+}

@@ -1,3 +1,5 @@
+import type { ReadingDocument } from "./reading";
+import { readingContext } from "./readerAssistant";
 import {
   readingAccountScope,
   withReadingLock,
@@ -5,7 +7,14 @@ import {
 } from "./readingRepository";
 import type { DictResponse } from "./types";
 
-type Row = { key: string; value: DictResponse | string };
+import type { RangeWord } from "./readerDictionary";
+import type { WordExamples } from "./wordExamples";
+
+type Selection = { text: string; words: RangeWord[] };
+type Row = {
+  key: string;
+  value: DictResponse | string | Selection | WordExamples;
+};
 // Different repository wrappers can address the same IndexedDB account.
 const revisions = new Map<string, number>();
 type Snapshot = {
@@ -95,14 +104,82 @@ export class ReadingStudyCache {
       }
     });
   }
+  async selection(key: string, load: () => Promise<Selection>) {
+    const kind = "selected-kana-v1";
+    const old = await this.read<Selection>(kind, [key]);
+    if (old) return old;
+    const value = await load();
+    if (value.text.trim()) await this.save(kind, [key], value, 64);
+    return value;
+  }
+  async examples(key: string, load: () => Promise<WordExamples>) {
+    const kind = "word-examples-v1";
+    const old = await this.read<WordExamples>(kind, [key]);
+    if (old) return old;
+    const value = await load();
+    if (value.examples.length) await this.save(kind, [key], value, 32);
+    return value;
+  }
   dictionary(lang: string, word: string) {
     return this.read<DictResponse>("dictionary", [lang, word]);
+  }
+  async removeDictionary(lang: string, word: string) {
+    this.checkAccount();
+    const key = this.key("dictionary");
+    return withReadingLock(key, async () => {
+      this.checkAccount();
+      const rows = (await this.repository.cache.get<Row[]>(key)) ?? [];
+      this.checkAccount();
+      const id = JSON.stringify([lang, word]);
+      await this.repository.cache.put(
+        key,
+        rows.filter((row) => row.key !== id),
+      );
+      this.checkAccount();
+    });
   }
   saveDictionary(lang: string, word: string, value: DictResponse) {
     return value.entries.length
       ? this.save("dictionary", [lang, word], value, 200)
       : Promise.resolve(false);
   }
+  // One bounded read even for a book with thousands of passages.
+  async bookTranslations(doc: ReadingDocument) {
+    this.checkAccount();
+    const rows = await this.repository.cache.get<Row[]>(
+      this.key("translations"),
+    );
+    this.checkAccount();
+    const result = new Map<number, string>();
+    for (const row of rows ?? []) {
+      if (typeof row.value !== "string" || !row.value.trim()) continue;
+      try {
+        const [source, target, key] = JSON.parse(row.key);
+        if (source !== doc.lang || target !== "en") continue;
+        const [version, id, index, input] = JSON.parse(key);
+        if (
+          version !== "contextual-translation-v4" ||
+          !Number.isInteger(index) ||
+          id !== "reading:" + doc.id + ":" + index ||
+          input.lang !== doc.lang ||
+          !doc.sentences[index] ||
+          doc.sentences[index].text !== input.sentence
+        )
+          continue;
+        if (
+          [false, true].some(
+            (full) =>
+              readingContext(doc.sentences, index, full) === input.context,
+          )
+        )
+          result.set(index, row.value);
+      } catch {
+        // Older versions also stored plain sentences without a book ID.
+      }
+    }
+    return result;
+  }
+
   translation(source: string, target: string, sentence: string) {
     return this.read<string>("translations", [source, target, sentence]);
   }

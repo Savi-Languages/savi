@@ -8,6 +8,12 @@ export const speechModels = [
     bytes: 77691713,
   },
   {
+    id: "native-tiny-q5",
+    label: "Tiny · Q5 · 31 MiB",
+    filename: "ggml-tiny-q5_1.bin",
+    bytes: 32152673,
+  },
+  {
     id: "native-small",
     label: "Small · Q5 · 181 MiB",
     filename: "ggml-small-q5_1.bin",

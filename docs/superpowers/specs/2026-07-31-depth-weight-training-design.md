@@ -1,5 +1,7 @@
 # SV-23 — Training the review depth weights from our own data
 
+> **Design decision at the time.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../../README.md#which-docs-to-use)
+
 > Design agreed with the founder 2026-07-31. Branch `sv-23`, off `sv-28` (the
 > double-count fix is a hard prerequisite — see §8).
 > Implementation: `crates/savi-cloud/src/train/`, `crates/savi-cloud/src/bin/train_weights.rs`.

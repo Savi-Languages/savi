@@ -13,6 +13,18 @@ vi.mock("./audioSource", () => ({
   resolveSidecar: vi.fn(),
 }));
 import { resolveSidecar } from "./audioSource";
+import { recordingSources } from "./recordingSources";
+vi.mock("./recordingSources", () => ({ recordingSources: vi.fn() }));
+
+function cacheFor(episodes: LibraryEpisode[]) {
+  vi.mocked(recordingSources).mockImplementation(async function* (id, capture) {
+    for (const episode of episodes) {
+      if (capture ? episode.captureId === capture : episode.id === id)
+        yield episode;
+    }
+  });
+  return new SidecarCache("es");
+}
 
 const episode = (id: string): LibraryEpisode =>
   ({
@@ -70,6 +82,9 @@ describe("parseLineRef", () => {
       undefined,
       null,
       "episode:x:line:abc",
+      "episode:x:line:",
+      "episode:x:line: ",
+      "watch:netflix: ",
       "episode::line:1",
       "watch:",
       "watch:netflix:abc",
@@ -97,7 +112,7 @@ describe("resolveEncounterLine", () => {
         { index: 12, text: "Es de mi hermana." },
       ]),
     );
-    const cache = new SidecarCache([episode("Show/Ep")]);
+    const cache = cacheFor([episode("Show/Ep")]);
     expect(
       (await resolveEncounterLine("episode:Show/Ep:line:12", cache))?.text,
     ).toBe("Es de mi hermana.");
@@ -125,7 +140,7 @@ describe("resolveEncounterLine", () => {
         ...episode("Show/Ep"),
         captureId: "netflix_80220493",
       } as LibraryEpisode;
-      const cache = new SidecarCache([ep]);
+      const cache = cacheFor([ep]);
       const clip = await resolveEncounterLine(
         "watch:netflix:80220493:412000",
         cache,
@@ -145,7 +160,7 @@ describe("resolveEncounterLine", () => {
   it("fetches each episode's sidecar once, including failures", async () => {
     vi.mocked(resolveSidecar).mockReset();
     vi.mocked(resolveSidecar).mockRejectedValue(new Error("deleted"));
-    const cache = new SidecarCache([episode("Show/Ep")]);
+    const cache = cacheFor([episode("Show/Ep")]);
     // A deleted episode must not be refetched once per card in the session.
     const lines = await Promise.all([
       resolveEncounterLine("episode:Show/Ep:line:1", cache),
@@ -156,11 +171,42 @@ describe("resolveEncounterLine", () => {
     expect(resolveSidecar).toHaveBeenCalledTimes(1);
   });
 
+  it("shares recordings across watch and library refs", async () => {
+    const ep = { ...episode("Show/Ep"), captureId: "netflix_123" };
+    vi.mocked(resolveSidecar)
+      .mockReset()
+      .mockResolvedValue(
+        sidecar([{ index: 4, text: "Hola", sourceStartMs: 1000 }]),
+      );
+    const cache = cacheFor([ep]);
+    const lines = await Promise.all([
+      resolveEncounterLine("watch:netflix:123:1000", cache),
+      resolveEncounterLine("episode:Show/Ep:line:4", cache),
+    ]);
+    expect(lines.map((l) => l?.text)).toEqual(["Hola", "Hola"]);
+    expect(resolveSidecar).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a synced transcript when the computer copy fails", async () => {
+    const local = episode("Show/Ep");
+    const synced = { ...local, source: "drive" as const };
+    const fetch = vi.mocked(resolveSidecar).mockReset();
+    fetch.mockRejectedValueOnce(new Error("Missing local file"));
+    fetch.mockResolvedValueOnce(sidecar([{ index: 1, text: "Buenos días" }]));
+    const cache = cacheFor([local, synced]);
+    const line = await resolveEncounterLine("episode:Show/Ep:line:1", cache);
+    expect(line).toMatchObject({ text: "Buenos días", episode: synced });
+    expect(fetch.mock.calls.map(([ep]) => ep.source)).toEqual([
+      "daemon",
+      "drive",
+    ]);
+  });
+
   it("resolves to null for an episode the host does not have", async () => {
     vi.mocked(resolveSidecar).mockReset();
     // The web case: an episode never synced to Drive is simply absent, and
     // must not be fetched at all.
-    const cache = new SidecarCache([]);
+    const cache = cacheFor([]);
     expect(
       await resolveEncounterLine("episode:Gone/Ep:line:1", cache),
     ).toBeNull();

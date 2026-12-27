@@ -12,6 +12,7 @@ const group: NetflixShowGroup = {
   mediaType: "tv",
   ready: 0,
   imported: 0,
+  queued: 0,
   skipped: 0,
   needsReview: 1,
   entries: [

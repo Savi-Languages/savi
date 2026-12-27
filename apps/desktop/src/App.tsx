@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useListening } from "./useListening";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -17,7 +18,7 @@ import {
   subscribeToAnalyticsEvents,
   subscribeToAppLang,
 } from "@savi/ui";
-import type { Session } from "@savi/ui";
+import type { LanguagePackClient, Session } from "@savi/ui";
 import { pushAmbientScope } from "./ambientScope";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
@@ -29,12 +30,24 @@ import {
   watchForStaleToken,
 } from "./shellSync";
 
-// Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
-// webviews); the opener plugin is scoped to accounts.google.com in the
-// capability manifest.
 function openExternal(url: string): void {
   void openUrl(url);
 }
+
+const installing = new Map<string, ReturnType<LanguagePackClient>>();
+
+const languagePacks: LanguagePackClient = (lang, download) => {
+  const pending = installing.get(lang);
+  if (pending) return pending;
+  const result = invoke<Awaited<ReturnType<LanguagePackClient>>>(
+    "language_pack",
+    { lang, download },
+  );
+  if (!download) return result;
+  const task = result.finally(() => installing.delete(lang));
+  installing.set(lang, task);
+  return task;
+};
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
 // its local daemon's outbox to the cloud. Supabase config is public — shared
@@ -134,6 +147,7 @@ function SignedIn({
   // Analytics: identify, then pipe the app's events out. Both no-ops when
   // analytics are off, so a dev run costs nothing and needs no keys.
   const userId = session.user.id;
+  const listening = useListening(userId);
   useEffect(() => {
     if (!analyticsOn) return;
     posthog.identify(userId);
@@ -236,6 +250,9 @@ function SignedIn({
       <SaviApp
         key={userId}
         accountId={userId}
+        email={session.user.email}
+        languagePacks={languagePacks}
+        listening={listening}
         onSignOut={onSignOut}
         openExternal={openExternal}
       />

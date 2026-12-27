@@ -1,16 +1,17 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.86.18",
+  "version": "0.87.0",
   "type": "module",
   "scripts": {
     "test": "node --test e2e/native-playback-wait.test.mjs",
     "test:mobile": "playwright test",
+    "test:offline": "pnpm build && node --test qa/offline-shell.test.mjs",
     "dev": "vite",
     "build": "vite build && vite build --config vite.sw.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "dev:reading": "SAVI_READING_DICTIONARY=1 vite --host 127.0.0.1 --port 5297"
+    "dev:reading": "node qa/reading-dev.mjs"
   },
   "dependencies": {
     "@savi/ui": "workspace:*",

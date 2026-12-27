@@ -46,6 +46,8 @@ describe("Spotify review sources", () => {
         }),
       ).toBeNull();
       expect(hasReviewTiming({})).toBe(true);
+      expect(hasReviewTiming({ lineStartMs: 0, lineEndMs: 0 })).toBe(false);
+      expect(hasReviewTiming({ lineStartMs: 0, lineEndMs: 750 })).toBe(true);
       expect(hasReviewTiming({ textTiming: "untimed" })).toBe(false);
     },
   );

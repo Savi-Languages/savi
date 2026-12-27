@@ -16,6 +16,9 @@ import {
   readingAccountScope,
 } from "../lib/readingRepository";
 import { api } from "../lib/instances";
+vi.mock("../lib/studyProgress", () => ({
+  useStudyProgress: () => ({ checking: false, status: () => ({}) }),
+}));
 import {
   episodeWordReviewItem,
   episodeWordStudy,
@@ -47,6 +50,7 @@ vi.mock("../lib/readingAnkiExport", () => ({
 }));
 vi.mock("../lib/ankiFileExport", () => ({ hasAnkiFileExport: () => true }));
 vi.mock("../lib/readingLocalTools", () => ({ readingClip: mocks.clip }));
+vi.mock("./ReadingOfflineDictionary", () => ({ default: () => null }));
 vi.mock("./ReviewCardDetails", () => ({
   default: () => <section>Kanji and mnemonics</section>,
 }));
@@ -111,7 +115,9 @@ function mount(
       },
     ]);
   const props = {
-    doc: study.doc,
+    item: episodeWordReviewItem(episode, study.doc, study.index, study.token),
+    sentence: study.doc.sentences[study.index],
+    passages: study.doc.sentences,
     selection: { index: study.index, token: study.token },
     tokens: study.tokens,
     repository,
@@ -135,20 +141,16 @@ function mount(
       ankiDeck: "savi",
       cardType: "sentence" as const,
     },
-    player: { clip: vi.fn().mockResolvedValue(undefined) },
+    playClip: vi.fn().mockResolvedValue(undefined),
     loadAudio: vi.fn().mockResolvedValue(new Blob(["audio"])),
-    createItem: (
-      doc: typeof study.doc,
-      index: number,
-      token?: typeof study.token,
-    ) => episodeWordReviewItem(episode, doc, index, token),
   };
   const view = render(<WordStudyDialog {...props} {...overrides} />);
   return { ...props, view };
 }
+let accountNumber = 0;
 beforeEach(() => {
   vi.clearAllMocks();
-  api.setToken("dev:word-study-qa");
+  api.setToken("dev:word-study-qa-" + ++accountNumber);
   mocks.longest.mockResolvedValue(null);
   mocks.lookup.mockResolvedValue(null);
   mocks.dict.mockResolvedValue({
@@ -177,7 +179,13 @@ it(
       .mockResolvedValue({ text: "It is raining.", provider: "llm:qa" });
     mount(true);
     await screen.findByText("It is raining.");
-    expect(translate).toHaveBeenCalledExactlyOnceWith("雨です。", "en", "ja");
+    expect(translate).toHaveBeenCalledExactlyOnceWith(
+      "雨です。",
+      "en",
+      "ja",
+      undefined,
+      "sentence",
+    );
     expect(screen.getByLabelText("Sentence translation")).toBeTruthy();
   },
 );
@@ -309,15 +317,15 @@ it(
     );
     fireEvent.click(screen.getByLabelText("Play sentence"));
     await waitFor(() =>
-      expect(props.player.clip).toHaveBeenCalledWith(2000, 5000),
+      expect(props.playClip).toHaveBeenCalledWith(2000, 5000),
     );
     expect(screen.queryByText("Play word")).toBeNull();
     await waitFor(() =>
-      expect(screen.getByText("Mark known").hasAttribute("disabled")).toBe(
+      expect(screen.getByText("Mark as known").hasAttribute("disabled")).toBe(
         false,
       ),
     );
-    fireEvent.click(screen.getByText("Mark known"));
+    fireEvent.click(screen.getByText("Mark as known"));
     await waitFor(() => expect(props.onMarkedKnown).toHaveBeenCalledWith("雨"));
     expect(mocks.known).toHaveBeenCalledWith(
       expect.objectContaining({ episodeId: episode.id }),
@@ -350,28 +358,29 @@ it("exports the timed word when the player arrives after opening", async () => {
     token: { ...study.token, startMs: 2000, endMs: 3000 },
   };
   const { view, ...props } = mount(false, undefined, {
-    player: null,
+    playClip: undefined,
     selection,
   });
   const preferences = { ...props.preferences, cardType: "word" as const };
-  const renderDialog = (player: typeof props.player | null) =>
+  const renderDialog = (playClip: typeof props.playClip | undefined) =>
     view.rerender(
       <WordStudyDialog
         {...props}
-        player={player}
+        playClip={playClip}
         selection={selection}
         preferences={preferences}
       />,
     );
-  renderDialog(null);
+  renderDialog(undefined);
   await screen.findByText("rain");
+  fireEvent.click(screen.getByText("Export to Anki"));
   const audio = screen.getByLabelText<HTMLInputElement>(
     "Original word audio on the back",
   );
   expect(audio.disabled).toBe(true);
   expect(audio.checked).toBe(false);
 
-  renderDialog(props.player);
+  renderDialog(props.playClip);
   expect(audio.disabled).toBe(false);
   expect(audio.checked).toBe(true);
   fireEvent.click(screen.getByText("Create Anki deck file"));
@@ -389,13 +398,12 @@ it("exports the timed word when the player arrives after opening", async () => {
 const audioSources = ["player", "timing"] as const;
 
 function withoutAudioSource(source: (typeof audioSources)[number]) {
-  if (source === "player") return { player: null };
+  if (source === "player") return { playClip: undefined };
   return {
-    doc: {
-      ...study.doc,
-      sentences: [
-        { ...study.doc.sentences[0], startMs: undefined, endMs: undefined },
-      ],
+    sentence: {
+      ...study.doc.sentences[0],
+      startMs: undefined,
+      endMs: undefined,
     },
   };
 }
@@ -405,6 +413,7 @@ it.each(audioSources)(
   async (source) => {
     const { view, ...props } = mount();
     await screen.findByText("rain");
+    fireEvent.click(screen.getByText("Export to Anki"));
     const audio = screen.getByLabelText<HTMLInputElement>(
       "Original sentence audio on the back",
     );
@@ -430,6 +439,7 @@ it.each(audioSources)(
   async (source) => {
     const { view, ...props } = mount();
     await screen.findByText("rain");
+    fireEvent.click(screen.getByText("Export to Anki"));
     const audio = screen.getByLabelText<HTMLInputElement>(
       "Original sentence audio on the back",
     );
@@ -483,7 +493,8 @@ it(
     mount();
     await screen.findByText("rain");
     fireEvent.click(screen.getByText("Create Anki deck file"));
-    await screen.findByText("Audio could not be decoded.");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Audio could not be decoded.");
     expect(mocks.export).not.toHaveBeenCalled();
   },
 );
@@ -508,11 +519,11 @@ it("keeps a selected word separate from the cached sentence", async () => {
   );
   expect(screen.queryByLabelText("Sentence translation")).toBeNull();
   fireEvent.click(reveal);
-  expect(screen.getByText("Cached rain sentence.")).toBeTruthy();
+  expect(await screen.findByText("Cached rain sentence.")).toBeTruthy();
   expect(screen.getByText("Rainfall")).toBeTruthy();
 });
 
-it.each(["Translate selected word or phrase", "Translate sentence"])(
+it.each(["Translate selected word or phrase", "Show translation"])(
   "discards a late manual %s response after an account change",
   async (label) => {
     let finish!: (result: { text: string; provider: string }) => void;

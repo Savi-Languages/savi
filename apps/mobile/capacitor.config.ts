@@ -4,7 +4,7 @@ const config: CapacitorConfig = {
     process.env.VITE_SAVI_MOBILE_QA === "1"
       ? "com.savilanguages.mobile.qa"
       : "com.savilanguages.mobile",
-  appName: process.env.VITE_SAVI_MOBILE_QA === "1" ? "Savi QA" : "Savi",
+  appName: process.env.VITE_SAVI_MOBILE_QA === "1" ? "Soak QA" : "Soak",
   loggingBehavior: "none",
   backgroundColor: "#101318",
   webDir: "dist",

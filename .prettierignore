@@ -3,6 +3,13 @@
 **/dist-probe/
 **/target/
 **/node_modules/
+apps/mobile/android/**/build/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/capacitor-cordova-android-plugins/
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/Pods/
+apps/mobile/native/vendor/
+.test-runtime/
 crates/savi-daemon/src/data/
 pnpm-lock.yaml
 
