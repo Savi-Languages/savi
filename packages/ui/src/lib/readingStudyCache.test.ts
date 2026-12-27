@@ -68,7 +68,9 @@ it(
 it(
   "never caches empty dictionary responses, " + "and bounds saved entries",
   async () => {
-    const study = new ReadingStudyCache(repository(new Cache()));
+    const cache = new Cache();
+    const study = new ReadingStudyCache(repository(cache));
+    const other = new ReadingStudyCache(repository(cache));
     await study.saveDictionary("ja", "unknown", { entries: [] } as never);
     expect(await study.dictionary("ja", "unknown")).toBeUndefined();
     const result = { entries: [{ readings: ["あめ"], senses: [] }] };
@@ -76,8 +78,10 @@ it(
       await study.saveDictionary("ja", String(n), result as never);
     expect(await study.dictionary("ja", "0")).toBeUndefined();
     expect(await study.dictionary("ja", "204")).toEqual(result);
+    expect(await other.dictionary("ja", "204")).toEqual(result);
     await study.removeDictionary("ja", "204");
     expect(await study.dictionary("ja", "204")).toBeUndefined();
+    expect(await other.dictionary("ja", "204")).toBeUndefined();
     expect(await study.dictionary("ja", "203")).toEqual(result);
   },
 );

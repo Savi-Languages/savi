@@ -1,5 +1,5 @@
 import { usePageSnapshot } from "../lib/usePageSnapshot";
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
 import { TimeStats } from "../coast/studio/TimeStats";
 import CoastPage from "./CoastPage";

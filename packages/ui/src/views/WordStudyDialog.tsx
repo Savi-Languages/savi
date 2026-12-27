@@ -1186,7 +1186,7 @@ function WordDetails({
             }}
           />
         )}
-      {repository && token && (
+      {repository && token && preferences.showAnkiExport && (
         <details className="reading-study-disclosure reading-export-bottom">
           <summary>Export to Anki</summary>
           <div className="reading-anki-fields">

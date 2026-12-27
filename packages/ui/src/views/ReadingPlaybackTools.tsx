@@ -1,5 +1,5 @@
 import ChoiceGroup from "../coast/ChoiceGroup";
-import { ToolRow } from "../coast/ToolRow";
+import { ToolRow } from "./ToolRow";
 import Icon from "./Icon";
 
 import ReadingDialog from "./ReadingDialog";

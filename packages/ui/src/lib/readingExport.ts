@@ -28,7 +28,7 @@ export function readingFile(
       )
     : doc.sentences
         .map(({ text }, index) => {
-          const line = (saved.has(index) ? "★ " : "") + text;
+          const line = (saved.has(index) ? "[Saved] " : "") + text;
           const english = translations?.get(index);
           return english ? line + "\n" + english : line;
         })

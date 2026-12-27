@@ -138,6 +138,7 @@ function mount(
       listenSize: 18,
       rate: 1,
       intensive: false,
+      showAnkiExport: true,
       ankiDeck: "savi",
       cardType: "sentence" as const,
     },

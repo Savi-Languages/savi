@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
-import Icon from "../views/Icon";
+import Icon from "./Icon";
 export const PlaybackDock = createContext<{
   host: HTMLElement | null;
   expand(): void;

@@ -1,6 +1,6 @@
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { readingPercent } from "../lib/reading";
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
 import { useAppLang, langName } from "../lib/appLang";
 import { latestEpisodeReadings } from "../lib/episodeReading";
@@ -9,7 +9,7 @@ import { navigate } from "../lib/navigation";
 import type { ReadingSummary } from "../lib/reading";
 import { inProgress, shelfProgress } from "./ReadingPage";
 import { useEffect, useState } from "react";
-import { Home } from "../coast/studio/Home";
+import { Home } from "./studio/Home";
 import { api } from "../lib/instances";
 import LibrarySearch from "./LibrarySearch";
 import ReadingDialog from "./ReadingDialog";

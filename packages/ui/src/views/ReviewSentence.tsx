@@ -1,4 +1,4 @@
-import KanjiCard, { type KanjiData } from "../coast/KanjiCard";
+import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";

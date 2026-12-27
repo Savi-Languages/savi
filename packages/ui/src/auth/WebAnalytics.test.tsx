@@ -381,7 +381,7 @@ it.each(["token refresh", "account switch"])(
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Fixture film"));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Fetch subtitles & simulate" }),
+      await screen.findByRole("button", { name: "Prepare subtitles" }),
     );
     await waitFor(() => expect(simulation.simulate).toHaveBeenCalledOnce());
     sdk.events.length = 0;

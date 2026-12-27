@@ -4,7 +4,7 @@
   "version": "0.87.0",
   "type": "module",
   "scripts": {
-    "test": "node --test e2e/native-playback-wait.test.mjs",
+    "test": "node --test e2e/native-playback-wait.test.mjs e2e/qa-entry.test.mjs",
     "test:mobile": "playwright test",
     "test:offline": "pnpm build && node --test qa/offline-shell.test.mjs",
     "dev": "vite",

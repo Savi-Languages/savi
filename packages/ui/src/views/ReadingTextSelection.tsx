@@ -1,4 +1,4 @@
-import { ToolRow } from "../coast/ToolRow";
+import { ToolRow } from "./ToolRow";
 import ReadingDialog from "./ReadingDialog";
 import "../coast/selection.css";
 import { useMemo, useRef, useState } from "react";

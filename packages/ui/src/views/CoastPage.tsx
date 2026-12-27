@@ -3,7 +3,7 @@ import AddToSoak from "./AddToSoak";
 import Icon from "./Icon";
 import { useEffect, useState, useMemo, type ReactNode } from "react";
 import { Studio } from "./Studio";
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import { useAppLang } from "../lib/appLang";
 
 import { navigate } from "../lib/navigation";

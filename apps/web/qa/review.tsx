@@ -29,12 +29,6 @@ import {
 import { setNowPlaying } from "../../../packages/ui/src/lib/nowPlaying";
 import EpisodeList from "../../../packages/ui/src/views/EpisodeList";
 import ConsentScreen from "../../../packages/ui/src/auth/ConsentScreen";
-import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
-import {
-  api,
-  daemonApi,
-  positions,
-} from "../../../packages/ui/src/lib/instances";
 import { sampleAudio } from "./sampleAudio";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
@@ -589,31 +583,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
           ? [
               {
                 id: "sample-ep2",
-                title: "S01E02 Episode 2",
+                title: coastReview ? "夕暮れの灯台" : "S01E02 Episode 2",
                 lang: "ja",
                 lineCount: 1,
                 durationMs: 5000,
                 takeCount: 1,
-                show: "Antihero",
+                show: coastReview ? "" : "Antihero",
                 createdAtMs: 1,
               },
             ]
           : [],
       next: null,
-      episodes: new URLSearchParams(location.search).has("discover")
-        ? [
-            {
-              id: "sample-ep2",
-              title: coastReview ? "夕暮れの灯台" : "S01E02 Episode 2",
-              lang: "ja",
-              lineCount: 1,
-              durationMs: 5000,
-              takeCount: 1,
-              show: coastReview ? "" : "Antihero",
-              createdAtMs: 1,
-            },
-          ]
-        : [],
     }); // Exercise the honest unavailable-audio state.
   if (path === "/v2/episodes/1/1/2/targets")
     return respond({
@@ -686,7 +666,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       lang: "ja",
       show: "Antihero",
       spans: [],
-      lines: playerLines(timerFixture),
+      lines: playerLines(timerFixture, passageFixture),
     });
   if (/^\/v2\/episodes\/sample-ep[13]$/.test(path)) {
     const number = path.endsWith("1") ? 1 : 3;
@@ -696,64 +676,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       lang: "ja",
       show: "Antihero",
       spans: [],
-      lines: [
-        {
-          index: 0,
-          startMs: 0,
-          endMs: 600,
-          sourceStartMs: 852000,
-          text: "弁護士の信用と秩序を",
-        },
-        {
-          index: 1,
-          startMs: 600,
-          endMs: 1200,
-          sourceStartMs: 852600,
-          text: "著しく低下させたんだぞ。",
-        },
-        ...(new URLSearchParams(location.search).has("cueEffects")
-          ? [
-              {
-                index: 2,
-                startMs: 5200,
-                endMs: 7200,
-                sourceStartMs: 857200,
-                text: "（エンジン音）",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("cueGaps")
-          ? [
-              {
-                index: 1,
-                startMs: 8400,
-                endMs: 11000,
-                sourceStartMs: 860400,
-                text: "本当ですか？",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("grouped")
-          ? [
-              {
-                index: 1,
-                startMs: 5100,
-                endMs: 7000,
-                sourceStartMs: 857100,
-                text: "本当ですか？",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("longPlayer")
-          ? Array.from({ length: 900 }, (_, n) => ({
-              index: 10 + n,
-              startMs: 16000 + 4000 * n,
-              endMs: 19000 + 4000 * n,
-              sourceStartMs: 868000 + 4000 * n,
-              text: `第${n + 1}節。弁護士の信用と秩序を守ります。`,
-            }))
-          : []),
-      ],
+      lines: playerLines(false),
     });
   }
   if (path === "/v2/episodes/sample-current")
@@ -1092,7 +1015,59 @@ const playerAudioUrl = new URL(
   import.meta.url,
 ).href;
 // The API and host sidecar must agree on line starts for keyboard seeks.
-function playerLines(timer: boolean) {
+function playerLines(timer: boolean, passages = false) {
+  if (passages)
+    return [
+      {
+        index: 0,
+        startMs: 0,
+        endMs: 5000,
+        sourceStartMs: 852000,
+        text: line,
+      },
+      ...(params.has("cueEffects")
+        ? [
+            {
+              index: 2,
+              startMs: 5200,
+              endMs: 7200,
+              sourceStartMs: 857200,
+              text: "（エンジン音）",
+            },
+          ]
+        : []),
+      ...(params.has("cueGaps")
+        ? [
+            {
+              index: 1,
+              startMs: 8400,
+              endMs: 11000,
+              sourceStartMs: 860400,
+              text: "本当ですか？",
+            },
+          ]
+        : []),
+      ...(params.has("grouped")
+        ? [
+            {
+              index: 1,
+              startMs: 5100,
+              endMs: 7000,
+              sourceStartMs: 857100,
+              text: "本当ですか？",
+            },
+          ]
+        : []),
+      ...(params.has("longPlayer")
+        ? Array.from({ length: 900 }, (_, n) => ({
+            index: 10 + n,
+            startMs: 16000 + 4000 * n,
+            endMs: 19000 + 4000 * n,
+            sourceStartMs: 868000 + 4000 * n,
+            text: `第${n + 1}節。弁護士の信用と秩序を守ります。`,
+          }))
+        : []),
+    ];
   return [
     {
       index: 0,
@@ -1120,7 +1095,10 @@ function playerLines(timer: boolean) {
 }
 configureHostAudio({
   audio: async (episode) => ({
-    url: `${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`,
+    url:
+      episode.id === "sample-ep2" && (timerFixture || passageFixture)
+        ? daemonApi.audioUrl(episode.id)
+        : `${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`,
   }),
   sidecar: async (episode) => ({
     title: episode.title,
@@ -1150,6 +1128,7 @@ configureHostAudio({
               timerFixture &&
                 (episode.id === "sample-ep2" ||
                   episode.id === "sample-preview"),
+              passageFixture && episode.id === "sample-ep2",
             ),
   }),
 });
@@ -1259,11 +1238,21 @@ function ImportPreviewSample() {
     </ReadingDialog>
   );
 }
-const surface = new URLSearchParams(location.search).get("surface");
+const params = new URLSearchParams(location.search);
+const surface = params.get("surface");
+const port = Number(params.get("timer-fixture"));
+const timerFixture = surface === "player" && port > 0 && port < 65536;
+const passageFixture = ["cueEffects", "cueGaps", "grouped", "longPlayer"].some(
+  (key) => params.has(key),
+);
 if (surface === "player") {
   positions.setUser("mobile-qa");
-  const audio = URL.createObjectURL(sampleAudio(30));
-  daemonApi.audioUrl = () => audio;
+  if (timerFixture) {
+    daemonApi.audioUrl = () => `http://127.0.0.1:${port}/timer.wav`;
+  } else {
+    const audio = URL.createObjectURL(sampleAudio(30));
+    daemonApi.audioUrl = () => audio;
+  }
 }
 
 /** The scene from the bug report: ended, words met, nothing produced. */
@@ -1293,7 +1282,7 @@ const playerEpisode: LibraryEpisode = {
   title: "S01E02 Episode 2",
   lang: "ja",
   lineCount: 2,
-  durationMs: timerFixture ? 30000 : 5000,
+  durationMs: timerFixture || passageFixture ? 30000 : 5000,
   takeCount: 2,
   show: "Antihero",
   createdAtMs: 1,

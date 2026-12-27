@@ -1553,6 +1553,10 @@ if (fixtureOptions.has("coastDrive")) {
     }));
   void loadAudioSync(api);
 }
+// A saved link can still reach Discover while its tab is hidden.
+if (fixtureOptions.has("savedPicks")) {
+  navigate({ page: "media", picks: true }, { replace: true });
+}
 if (fixtureOptions.has("missingEpisode")) {
   void loadAudioSync(api);
   navigate(

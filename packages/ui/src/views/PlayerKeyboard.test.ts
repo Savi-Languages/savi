@@ -9,7 +9,9 @@ describe("player keyboard shortcut target guard", () => {
     () => {
       const button = document.createElement("button");
       expect(blocksPlayerShortcut(button, "ArrowRight")).toBe(false);
-      expect(blocksPlayerShortcut(button, " ")).toBe(true);
+      const icon = document.createElement("span");
+      button.append(icon);
+      expect(blocksPlayerShortcut(icon, " ")).toBe(true);
     },
   );
 

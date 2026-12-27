@@ -1,5 +1,5 @@
 import { studyProgress } from "../lib/studyProgress";
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import type { DiscoveryStatus } from "../lib/episodeDiscovery";
 import SubtitleContext from "./SubtitleContext";
 import { useEffect, useRef, useState } from "react";

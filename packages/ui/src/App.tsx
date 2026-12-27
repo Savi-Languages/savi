@@ -1,6 +1,7 @@
-import { PlaybackDock } from "./coast/MiniPlayer";
+import { PlaybackDock } from "./views/MiniPlayer";
 import { clearPageSnapshots } from "./lib/usePageSnapshot";
 import { DeviceCapture, type CaptureRenderer } from "./views/AddToSoak";
+import DiscoverPage from "./views/DiscoverPage";
 import MorePage from "./views/MorePage";
 import "./lib/appearance";
 import { clearRelistenCatalog } from "./lib/relistenCatalog";
@@ -80,9 +81,6 @@ function AppContent({
 }: Props) {
   const route = useRoute();
   const lang = useAppLang();
-  useEffect(() => {
-    if (route.page === "media") navigate({ page: "home" }, { replace: true });
-  }, [route.page]);
   const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
   const showSearch = useState("");
   const readingLibrary = useReadingLibraryState(
@@ -415,6 +413,9 @@ function AppContent({
             scrollPositions={scrollPositions}
           >
             {route.page === "home" && <HomePage />}
+            {route.page === "media" && (
+              <DiscoverPage picks={route.picks} tab={route.tab} />
+            )}
             {/* A show or episode URL whose data isn't loaded yet (a reload /
             restored tab). Keyed by the URL, so a pending "missing" fallback
             timer for one can never fire against another after a quick

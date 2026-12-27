@@ -21,6 +21,7 @@ import EpisodeFind from "./EpisodeFind";
 import { Glyph } from "../coast/studio/Glyph";
 import "../coast/book.css";
 import ReadingDialog from "./ReadingDialog";
+import { AnkiExportPreference } from "./ReaderStudySettings";
 import { suspendDistantTranscriptRows } from "../lib/studyTranscriptLayout";
 import {
   playbackResumeCheckpoint,
@@ -66,6 +67,7 @@ import { api, daemonApi, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { pauseTakePreviews, registerRelistenStop } from "../lib/nowPlaying";
 import { useEngagementClock } from "../lib/useEngagementClock";
+import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
@@ -121,9 +123,9 @@ import {
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
-import SleepTimerControl, {
-  type SleepTimerPlayback,
-} from "./SleepTimerControl";
+import { TimerButton } from "./SleepTimerControl";
+import { useSleepTimer } from "../lib/useSleepTimer";
+import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { flagEpisodeLine } from "../lib/flagEpisodeLine";
 import LineFlagButton from "./LineFlagButton";
 import LegacyPositionRecovery from "./LegacyPositionRecovery";
@@ -158,7 +160,10 @@ export function blocksPlayerShortcut(
     target.closest('.sleep-timer-trigger[aria-expanded="false"]')
   )
     return false;
-  return Boolean(target.closest(".sleep-timer"));
+  return Boolean(
+    target.closest(".sleep-timer") ||
+    (unmodifiedKey === " " && target.closest('button, [role="button"]')),
+  );
 }
 
 export function playPlayerSentence(
@@ -699,7 +704,6 @@ export default function PlayerView({
     setPlaying(play);
     return true;
   }, []);
-  const sleepTimer = useRef<SleepTimerPlayback>(null);
   const stopGeneration = useRef(0);
   const stopPendingPlayback = useCallback(() => {
     stopGeneration.current++;
@@ -707,6 +711,13 @@ export default function PlayerView({
     wantPlayRef.current = false;
     if (!updateFallback(false)) setPlaying(false);
   }, [updateFallback]);
+  const onSleepExpired = useCallback(() => {
+    handoff?.cancel();
+    stopPendingPlayback();
+  }, [handoff, stopPendingPlayback]);
+  const sleepTimer = useSleepTimer(audioRef, onSleepExpired, !preview);
+  const { beforePlay: beforeSleepPlay, expireIfDue: expireSleepTimer } =
+    sleepTimer;
   // The fallback's own source release: without a service worker (the desktop
   // included) its URL is a blob of the WHOLE episode. Released when the
   // source effect starts over or the player unmounts, like the first source.
@@ -1701,9 +1712,9 @@ export default function PlayerView({
   const scrollToLine = useCallback(
     (index: number, behavior: ScrollBehavior = "smooth") => {
       if (index < 0) return;
-      lineElsRef.current
-        .get(index)
-        ?.scrollIntoView({ block: "center", behavior });
+      const line = lineElsRef.current.get(index);
+      if (behavior === "smooth") scrollToPlaybackLine(line);
+      else line?.scrollIntoView({ block: "center", behavior });
     },
     [],
   );
@@ -1831,11 +1842,7 @@ export default function PlayerView({
         // Retry and Play for the rest of the mount.
         recoveringRef.current = false;
       }
-      if (
-        reloaded &&
-        wantPlayRef.current &&
-        !sleepTimer.current?.expireIfDue()
-      ) {
+      if (reloaded && wantPlayRef.current && !expireSleepTimer()) {
         await audio.play().catch((e: unknown) => {
           if (audio.error) return; // onError reports it
           // A newer load() superseding this one is not a failure to show.
@@ -1849,7 +1856,7 @@ export default function PlayerView({
         });
       }
     },
-    [holdSeek],
+    [expireSleepTimer, holdSeek],
   );
 
   const pausePlayback = useCallback(() => {
@@ -1901,7 +1908,7 @@ export default function PlayerView({
       nativeTakeover.current = false;
       handoff?.playEpisode();
       sentencePreviewRef.current?.cancel();
-      sleepTimer.current?.beforePlay();
+      beforeSleepPlay();
       if (updateFallback(true)) return;
       if (audio.error) {
         wantPlayRef.current = true;
@@ -1924,7 +1931,7 @@ export default function PlayerView({
         );
       });
     },
-    [handoff, recoverAudio, updateFallback],
+    [beforeSleepPlay, handoff, recoverAudio, updateFallback],
   );
 
   const playPreview = useCallback(() => {
@@ -2404,6 +2411,16 @@ export default function PlayerView({
   const titleForView = sidecar?.title ?? episode.title;
   const displayedIndex = dialogue?.[activeIndex] ?? activeIndex;
   const selectedCue = sidecar?.lines[displayedIndex];
+  const lineToReplay = selectedCue ?? sidecar?.lines[0];
+  const closeMoment = () => {
+    sentencePreviewRef.current?.cancel();
+    saveMoment(undefined);
+  };
+  const replayLine = (line: SidecarLine) => {
+    void playSentencePreview(line).catch(() =>
+      setStudyNotice("Could not play this line."),
+    );
+  };
   const markFlag = async (line: SidecarLine, transcript: Sidecar) => {
     const result = await flagEpisodeLine(
       episode,
@@ -2893,7 +2910,7 @@ export default function PlayerView({
         };
         updatePositionState();
         applyCloudOnce();
-        if (playAfterFallbackRef.current) sleepTimer.current?.expireIfDue();
+        if (playAfterFallbackRef.current) expireSleepTimer();
         const resume = playAfterFallbackRef.current;
         playAfterFallbackRef.current = null;
         if (resume) {
@@ -3373,10 +3390,16 @@ export default function PlayerView({
           <ReadingDialog
             title="Save a moment"
             sheet
-            onClose={() => {
-              sentencePreviewRef.current?.cancel();
-              saveMoment(undefined);
-            }}
+            onClose={closeMoment}
+            footer={
+              <button
+                type="button"
+                className="coast-sheet-done"
+                onClick={closeMoment}
+              >
+                <Icon name="play" size={15} /> Return to audio
+              </button>
+            }
           >
             <div className="moment-lines">
               {sidecar.lines[moment] && (
@@ -3385,11 +3408,7 @@ export default function PlayerView({
                   <button
                     type="button"
                     aria-label="Replay this sentence"
-                    onClick={() => {
-                      void playSentencePreview(sidecar.lines[moment]).catch(
-                        () => setStudyNotice("Could not play this line."),
-                      );
-                    }}
+                    onClick={() => replayLine(sidecar.lines[moment])}
                   >
                     <Icon name="volume" size={19} />
                   </button>
@@ -3410,6 +3429,16 @@ export default function PlayerView({
                     />
                   </div>
                 ))}
+              <button
+                type="button"
+                className="coast-sheet-row"
+                onClick={() => {
+                  closeMoment();
+                  setFinding(true);
+                }}
+              >
+                <Icon name="search" /> Find another line
+              </button>
             </div>
           </ReadingDialog>
         )}
@@ -3455,11 +3484,46 @@ export default function PlayerView({
                 </p>
               </section>
 
+              <SettingsGroup title="Speed and repeat" icon="clock">
+                <label className="coast-sheet-row">
+                  Playback speed
+                  <select
+                    value={speed}
+                    onChange={(event) =>
+                      setSpeed(Number(event.currentTarget.value))
+                    }
+                  >
+                    {SPEEDS.map((rate) => (
+                      <option key={rate} value={rate}>
+                        {rate}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!preview && lineToReplay && (
+                  <button
+                    type="button"
+                    className="coast-sheet-row"
+                    onClick={() => {
+                      setPlayerSettingsOpen(false);
+                      replayLine(lineToReplay);
+                    }}
+                  >
+                    <Icon name="refresh" /> Repeat this line
+                  </button>
+                )}
+              </SettingsGroup>
+              {!preview && <TimerButton timer={sleepTimer} row />}
+
               <section
                 className="player-settings-section"
                 aria-label="Transcript display"
               >
                 <SettingsGroup title="Transcript display" icon="captions">
+                  <AnkiExportPreference
+                    prefs={studyPreferences.preferences}
+                    update={studyPreferences.update}
+                  />
                   <label className="player-setting-toggle">
                     <span>Word tools</span>
                     <input
@@ -3573,7 +3637,16 @@ export default function PlayerView({
                 </SettingsGroup>
               </section>
 
+              {matchesLanguage(episodeLang, "ja") && wordTools.enabled && (
+                <SettingsGroup
+                  title="Offline Japanese dictionary"
+                  icon="download"
+                >
+                  <ReadingOfflineDictionary />
+                </SettingsGroup>
+              )}
               <TargetWordsPanel
+                initiallyCollapsed
                 source={`capture:${episode.captureId ?? episode.id}`}
                 title={
                   episode.show ? `${episode.show}/${episode.title}` : episode.id
@@ -3604,10 +3677,14 @@ export default function PlayerView({
                   disabled={!sidecar?.lines.length}
                   onClick={() => {
                     setPlayerSettingsOpen(false);
-                    saveMoment(Math.max(0, activeIndex));
+                    saveMoment(Math.max(0, displayedIndex));
                   }}
                 >
-                  <Icon name="flag" size={18} /> Save a moment
+                  <Icon name="flag" size={18} />
+                  <span>
+                    Save or study this line
+                    <small>{formatDuration(lineToReplay?.startMs ?? 0)}</small>
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -3725,7 +3802,7 @@ export default function PlayerView({
             <button
               className="speed-btn"
               onClick={cycleSpeed}
-              aria-label="Playback speed"
+              aria-label={"Playback speed " + speed + "×"}
             >
               {speed.toFixed(2).replace(/0$/, "")}×
             </button>
@@ -3756,15 +3833,7 @@ export default function PlayerView({
               <Icon name="skip-forward" size={22} />
             </button>
             {!preview && (
-              <SleepTimerControl
-                audioRef={audioRef}
-                playback={sleepTimer}
-                playButton={playButton}
-                onExpire={() => {
-                  handoff?.cancel();
-                  stopPendingPlayback();
-                }}
-              />
+              <TimerButton timer={sleepTimer} playButton={playButton} />
             )}
           </div>
         </footer>

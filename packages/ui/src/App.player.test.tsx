@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { useEffect } from "react";
-import { render, cleanup, fireEvent } from "@testing-library/react";
+import { useEffect, type ComponentProps } from "react";
+import {
+  act,
+  render,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   clearNowPlaying,
@@ -13,6 +19,7 @@ const state = vi.hoisted(() => ({
   mounts: 0,
   unmounts: 0,
   pages: 0,
+  realPlayer: false,
   ep: {
     id: "ep",
     source: "drive",
@@ -31,10 +38,44 @@ vi.mock("./lib/showLibrary", () => ({
   ShowLibraryProvider: ({ children }: any) => children,
   useShowLibrary: () => ({ episodes: [] }),
 }));
-vi.mock("./lib/instances", () => ({
-  api: { token: null },
-  drainSoon: vi.fn(),
-  drive: { clearToken: vi.fn() },
+vi.mock("./lib/instances", async () => {
+  const { PlaybackPositions } = await import("./lib/playbackPosition");
+  return {
+    api: {
+      token: "dev:player-test",
+      baseUrl: "https://player.test.invalid",
+      getSettings: async () => ({ settings: {} }),
+      showPoster: async () => ({ posterUrl: null, backdropUrl: null }),
+    },
+    daemonApi: { hasBaseUrl: false },
+    positions: new PlaybackPositions(null),
+    queue: {
+      currentOwner: () => null,
+      currentScope: () => null,
+      enqueue: vi.fn().mockResolvedValue(undefined),
+    },
+    drainSoon: vi.fn(),
+    drive: { clearToken: vi.fn() },
+  };
+});
+vi.mock("./lib/audioSource", async (original) => ({
+  ...(await original<typeof import("./lib/audioSource")>()),
+  resolveAudioUrl: async () => ({ url: "/synthetic-episode.m4a" }),
+  resolveSidecar: async () => ({
+    title: "Episode",
+    lang: "es",
+    lines: [{ index: 0, text: "Hola", startMs: 1000, endMs: 4000 }],
+  }),
+}));
+vi.mock("./lib/reviewPreparation", () => ({
+  prepareEpisodeVocabulary: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("./lib/useEpisodeStudy", () => ({
+  useEpisodeStudy: () => ({
+    annotated: new Map(),
+    flagLemmas: new Map(),
+    studyError: null,
+  }),
 }));
 vi.mock("./lib/ankiKnowledge", () => ({
   startAnkiKnowledgeSync: () => () => {},
@@ -44,9 +85,20 @@ vi.mock("./lib/audioSyncSettings", () => ({ resetAudioSync: vi.fn() }));
 vi.mock("./lib/transcriptSyncSettings", () => ({
   resetTranscriptSync: vi.fn(),
 }));
-vi.mock("./lib/appLang", () => ({ useAppLang: () => "ja" }));
-vi.mock("./views/PlayerView", () => ({
-  default: ({ episode, minimized, preview, onPlayRequest, onEnded }: any) => {
+vi.mock("./lib/appLang", async (original) => ({
+  ...(await original<typeof import("./lib/appLang")>()),
+  useAppLang: () => "ja",
+}));
+vi.mock("./views/PlayerView", async (original) => {
+  const { default: PlayerView } =
+    await original<typeof import("./views/PlayerView")>();
+  function Stub({
+    episode,
+    minimized,
+    preview,
+    onPlayRequest,
+    onEnded,
+  }: ComponentProps<typeof PlayerView>) {
     useEffect(() => {
       state.mounts++;
       return () => {
@@ -64,8 +116,12 @@ vi.mock("./views/PlayerView", () => ({
         {onEnded && <button onClick={onEnded}>End episode</button>}
       </>
     );
-  },
-}));
+  }
+  return {
+    default: (props: ComponentProps<typeof PlayerView>) =>
+      state.realPlayer ? <PlayerView {...props} /> : <Stub {...props} />,
+  };
+});
 vi.mock("./views/EpisodeList", () => ({
   default: () => {
     state.pages++;
@@ -81,7 +137,10 @@ vi.mock("./views/RelistenPage", () => ({
 }));
 vi.mock("./views/ReviewPage", () => ({ default: () => null }));
 vi.mock("./views/ReadingShowsPage", () => ({ default: () => null }));
-vi.mock("./views/ReadingPage", () => ({ default: () => null }));
+vi.mock("./views/ReadingPage", async (original) => ({
+  ...(await original<typeof import("./views/ReadingPage")>()),
+  default: () => null,
+}));
 vi.mock("./views/ReaderView", () => ({ default: () => null }));
 vi.mock("./views/SettingsPage", () => ({ default: () => null }));
 vi.mock("./views/StatsPage", () => ({ default: () => null }));
@@ -91,6 +150,8 @@ import App from "./App";
 afterEach(() => {
   cleanup();
   clearNowPlaying("a");
+  state.realPlayer = false;
+  vi.restoreAllMocks();
 });
 it(
   "preserves the player and its audio node across full, compact, Reading " +
@@ -115,6 +176,76 @@ it(
     expect(state.unmounts).toBe(0);
   },
 );
+
+it("preserves the audio node and position across routes", async () => {
+  state.realPlayer = true;
+  const episode: LibraryEpisode = {
+    id: "real-playback",
+    source: "daemon",
+    lang: "es",
+    title: "Episode",
+    show: null,
+    durationMs: 90000,
+    lineCount: 1,
+    takeCount: 1,
+  };
+  const fullPlayer = { page: "relisten", episode, view: "player" };
+  state.route = fullPlayer;
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<App accountId="a" />);
+  });
+  const visit = async (route: typeof state.route) => {
+    state.route = route;
+    await act(async () => {
+      view.rerender(<App accountId="a" />);
+    });
+  };
+  const audio = view.container.querySelector("audio")!;
+  expect(audio).toBeInstanceOf(HTMLAudioElement);
+  await waitFor(() =>
+    expect(audio.getAttribute("src")).toBe("/synthetic-episode.m4a"),
+  );
+  let playing = false;
+  Object.defineProperties(audio, {
+    duration: { value: 90 },
+    readyState: { value: 4 },
+    paused: { get: () => !playing },
+  });
+  const play = vi.spyOn(audio, "play").mockImplementation(async () => {
+    playing = true;
+    fireEvent.play(audio);
+  });
+  vi.spyOn(audio, "pause").mockImplementation(() => {
+    playing = false;
+    fireEvent.pause(audio);
+  });
+  fireEvent.loadedMetadata(audio);
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Play" }));
+  });
+  expect(play).toHaveBeenCalledOnce();
+  audio.currentTime = 17.5;
+  fireEvent.timeUpdate(audio);
+
+  for (const route of [{ page: "relisten" }, { page: "settings" }]) {
+    await visit(route);
+    expect(view.container.querySelector("audio")).toBe(audio);
+    expect(audio.currentTime).toBe(17.5);
+    expect(audio.paused).toBe(false);
+  }
+
+  await visit({ page: "reading", bookId: "book" });
+  expect(view.container.querySelector("audio")).toBe(audio);
+  expect(audio.currentTime).toBe(17.5);
+  expect(audio.paused).toBe(true);
+
+  await visit(fullPlayer);
+  expect(view.container.querySelector("audio")).toBe(audio);
+  expect(audio.currentTime).toBe(17.5);
+  expect(audio.paused).toBe(true);
+  expect(play).toHaveBeenCalledOnce();
+});
 
 it(
   "does not mount an episode page behind a full player with an undefined " +

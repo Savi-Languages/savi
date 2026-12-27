@@ -5,7 +5,7 @@ import type { LibraryEpisode } from "../lib/driveLibrary";
 import ReadingDialog from "./ReadingDialog";
 import EpisodeSuggestions from "./EpisodeSuggestions";
 import ShowArtwork from "./ShowArtwork";
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";

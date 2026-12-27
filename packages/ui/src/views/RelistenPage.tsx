@@ -1,11 +1,11 @@
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
 import { latestEpisodeReadings } from "../lib/episodeReading";
 import { readingProgress } from "./useEpisodeReading";
 import { matchesLanguage } from "../lib/languageTag";
 import type { ReadingSummary } from "../lib/reading";
 import CoastPage from "./CoastPage";
-import { Shows } from "../coast/studio/Shows";
+import { Shows } from "./studio/Shows";
 import { useAppLang } from "../lib/appLang";
 import { navigate } from "../lib/navigation";
 import LoadingLabel from "./LoadingLabel";

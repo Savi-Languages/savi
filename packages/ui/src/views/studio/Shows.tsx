@@ -1,6 +1,6 @@
-import Icon from "../../views/Icon";
-import { Glyph } from "./Glyph";
-import type { ScreenData } from "./model";
+import Icon from "../Icon";
+import { Glyph } from "../../coast/studio/Glyph";
+import type { ScreenData } from "../../coast/studio/model";
 export function Shows({
   data,
   tail,

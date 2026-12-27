@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import LoadingLabel from "../views/LoadingLabel";
+import LoadingLabel from "./LoadingLabel";
 // One observation per page. Keep the button usable by keyboard and older
 // WebViews.
 export default function LoadMore({

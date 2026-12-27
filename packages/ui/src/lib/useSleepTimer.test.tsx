@@ -29,6 +29,32 @@ function setup() {
 }
 
 describe("sleep timer", () => {
+  it("adopts a native timer when a preview becomes the playback owner", () => {
+    const ref: { current: HTMLAudioElement | null } = { current: null };
+    const hook = renderHook(
+      ({ ownsPlayback }) => useSleepTimer(ref, undefined, ownsPlayback),
+      { initialProps: { ownsPlayback: false } },
+    );
+    expect(hook.result.current.active).toBe(false);
+
+    const audio = document.createElement("audio");
+    const deadline = Date.now() + 240_000;
+    const setSleepDeadline = vi.fn();
+    const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+    Object.assign(audio, {
+      setSleepDeadline,
+      retainedSleepDeadline: () => deadline,
+    });
+    ref.current = audio;
+    hook.rerender({ ownsPlayback: true });
+
+    expect(hook.result.current.remainingSeconds).toBe(240);
+    expect(setSleepDeadline).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(240_000));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(setSleepDeadline).toHaveBeenCalledWith(null);
+  });
+
   it(
     "hands a retained native deadline to the successor view without " +
       "clearing or extending it",

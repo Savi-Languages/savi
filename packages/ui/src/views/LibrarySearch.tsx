@@ -1,5 +1,5 @@
 import BookCover from "./BookCover";
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import { useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { librarySearchKey } from "../lib/librarySearch";

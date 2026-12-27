@@ -1,4 +1,4 @@
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import { useState, useMemo } from "react";
 import type { ReadingDocument } from "../lib/reading";
 import ChoiceGroup from "../coast/ChoiceGroup";

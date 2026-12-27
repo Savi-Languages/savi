@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { useState, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Home } from "../coast/studio/Home";
-import { Shows } from "../coast/studio/Shows";
+import { Home } from "./studio/Home";
+import { Shows } from "./studio/Shows";
 import { Reader } from "../coast/studio/Reader";
-import { Answer } from "../coast/studio/Answer";
+import { Answer } from "./studio/Answer";
 import { TimeStats } from "../coast/studio/TimeStats";
 import { Glyph } from "../coast/studio/Glyph";
 import type { Screen, ScreenData } from "../coast/studio/model";

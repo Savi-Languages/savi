@@ -1,6 +1,6 @@
 import ReadingDialog from "./ReadingDialog";
 import { useRef, useState } from "react";
-import { ToolRow } from "../coast/ToolRow";
+import { ToolRow } from "./ToolRow";
 import { navigate } from "../lib/navigation";
 import type { ReadingRecord } from "../lib/reading";
 

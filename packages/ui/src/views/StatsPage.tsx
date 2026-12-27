@@ -1,4 +1,4 @@
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import { BrowseWords } from "./WordProgress";
 import SavedPassages from "./SavedPassages";
 import CoastPage from "./CoastPage";

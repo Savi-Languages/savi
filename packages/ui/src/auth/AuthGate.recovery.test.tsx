@@ -183,7 +183,7 @@ it("retries immediately on reconnect and coalesces wake events", async () => {
 it("offers a distinct manual retry without requiring sign-out", async () => {
   await mount();
   mocks.settings.mockResolvedValue(accepted);
-  fireEvent.click(screen.getByRole("button", { name: "Retry sign-in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
   await act(async () => {});
   expect(screen.getByText("Library and upload loop")).toBeTruthy();
   expect(mocks.signOut).not.toHaveBeenCalled();

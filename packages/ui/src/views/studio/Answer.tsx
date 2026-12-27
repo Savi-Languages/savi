@@ -1,6 +1,6 @@
 import KanjiCard from "../KanjiCard";
-import { Glyph } from "./Glyph";
-import type { ScreenData } from "./model";
+import { Glyph } from "../../coast/studio/Glyph";
+import type { ScreenData } from "../../coast/studio/model";
 export function Answer({
   data,
   lang = "ja",

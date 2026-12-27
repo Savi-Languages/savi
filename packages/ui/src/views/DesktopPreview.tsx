@@ -1,11 +1,9 @@
 import { useState } from "react";
-import { Glyph } from "./studio/Glyph";
-import ReadingDialog from "../views/ReadingDialog";
-import ProgressSyncPanel, {
-  usePendingProgress,
-} from "../views/ProgressSyncPanel";
-import Icon from "../views/Icon";
-import "./desktop-preview.css";
+import { Glyph } from "../coast/studio/Glyph";
+import ReadingDialog from "./ReadingDialog";
+import ProgressSyncPanel, { usePendingProgress } from "./ProgressSyncPanel";
+import Icon from "./Icon";
+import "../coast/desktop-preview.css";
 
 export default function DesktopPreview({ close }: { close: () => void }) {
   const [show, menu] = useState(true);

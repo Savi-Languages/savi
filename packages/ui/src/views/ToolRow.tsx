@@ -1,5 +1,5 @@
-import Icon, { type IconName } from "../views/Icon";
-import "./tool-row.css";
+import Icon, { type IconName } from "./Icon";
+import "../coast/tool-row.css";
 
 export function ToolRow({
   title,

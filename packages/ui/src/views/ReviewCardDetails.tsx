@@ -1,4 +1,4 @@
-import KanjiCard from "../coast/KanjiCard";
+import KanjiCard from "./KanjiCard";
 import Icon from "./Icon";
 import ReviewDetailsSheet from "./ReviewDetailsSheet";
 import SubtitleContext from "./SubtitleContext";

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { languageLabel } from "../coast/languageLabel";
+import { languageLabel } from "./languageLabel";
 import { pendingProgress, onProgressSync } from "../lib/accountProgress";
 import { useAppLang } from "../lib/appLang";
 import { goBack, navigate } from "../lib/navigation";

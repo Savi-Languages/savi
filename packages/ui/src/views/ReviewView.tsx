@@ -5,7 +5,7 @@ import CoastPage from "./CoastPage";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import "./episodeReview.css";
 import { Glyph } from "../coast/studio/Glyph";
-import { Answer } from "../coast/studio/Answer";
+import { Answer } from "./studio/Answer";
 import { loadReviewCard, splitCardSections } from "../lib/reviewCard";
 import { visibleGrades } from "../lib/gradeDisplay";
 import "../coast/grades.css";

@@ -23,6 +23,7 @@ async function recording() {
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   catalog: vi.fn(),
+  cachedCatalog: vi.fn(),
   navigate: vi.fn(),
 }));
 vi.mock("../lib/readingRepository", () => ({
@@ -35,6 +36,7 @@ vi.mock("../lib/readingRepository", () => ({
 vi.mock("../lib/episodeReadingLibrary", () => ({
   prepareEpisodeReading: mocks.prepare,
   loadReadingCatalog: mocks.catalog,
+  loadCachedReadingCatalog: mocks.cachedCatalog,
 }));
 vi.mock("../lib/navigation", () => ({
   goBack: vi.fn(),
@@ -57,6 +59,11 @@ const view = (showKey?: string) =>
   createElement(ReadingShowsPage, { showKey, search: ["", vi.fn()] });
 beforeEach(() => {
   mocks.catalog.mockResolvedValue({ episodes: [episode], warnings: [] });
+  mocks.cachedCatalog.mockResolvedValue({
+    episodes: [],
+    warnings: [],
+    remote: [],
+  });
 });
 afterEach(() => {
   cleanup();
@@ -66,9 +73,8 @@ afterEach(() => {
 it("shows the language and both actions without empty progress", async () => {
   render(view(show));
   expect(
-    await screen.findByRole("button", { name: /Open S01E01/ }),
+    await screen.findByRole("button", { name: /Open S01E01.*日本語/ }),
   ).toBeTruthy();
-  expect(screen.getByText("日本語").getAttribute("lang")).toBe("ja");
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByText("Not started")).toBeNull();
   await recording();
@@ -85,9 +91,8 @@ it("distinguishes and filters language versions of a show", async () => {
   });
   render(view(show));
   const select = await screen.findByRole("combobox");
-  expect(
-    screen.getByRole("button", { name: /Open S01E01.*日本語/ }),
-  ).toBeTruthy();
+  const japanese = screen.getByRole("button", { name: /Open S01E01.*日本語/ });
+  expect(within(japanese).getByText("日本語").getAttribute("lang")).toBe("ja");
   expect(
     screen.getByRole("button", { name: /Open S01E01.*français/i }),
   ).toBeTruthy();
@@ -182,4 +187,35 @@ it("keeps capture tools and requires confirmation to delete", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^Delete S01E01/ }));
   expect(screen.getByRole("button", { name: /Confirm deleting/ })).toBeTruthy();
   expect(mocks.prepare).not.toHaveBeenCalled();
+});
+
+it("shows cached episodes while the catalog loads", async () => {
+  let finish!: (catalog: {
+    episodes: LibraryEpisode[];
+    warnings: string[];
+  }) => void;
+  mocks.cachedCatalog.mockResolvedValue({
+    episodes: [episode],
+    warnings: [],
+    remote: [],
+  });
+  mocks.catalog.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(view(show));
+  expect(
+    await screen.findByRole("button", { name: /Open S01E01/ }),
+  ).toBeTruthy();
+
+  await act(async () =>
+    finish({
+      episodes: [{ ...episode, id: "live-episode", title: "S01E02" }],
+      warnings: [],
+    }),
+  );
+  expect(screen.queryByRole("button", { name: /Open S01E01/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Open S01E02/ })).toBeTruthy();
 });

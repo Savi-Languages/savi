@@ -4,18 +4,14 @@ test("Forecasts keeps search steady and returns to the filtered list", async ({
   page,
 }) => {
   await page.goto(
-    "/qa/reading.html?shows&library&coastHome&coastAccount&coastForecast",
+    "/qa/reading.html?shows&library&coastHome&coastAccount&savedPicks" +
+      "&coastForecast",
   );
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const nav = page.getByRole("navigation", { name: "Main" });
-  await nav.waitFor();
-  const more = nav.getByRole("button", { name: /More/ });
-  if (await more.isVisible()) await more.click();
-  await page
-    .getByRole("button", { name: /Discover/ })
-    .first()
-    .click();
+  await expect(page.getByRole("heading", { name: "Discover" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Discover" })).toHaveCount(0);
   await button("Forecasts").click();
   await expect(page.locator(".simulation-summary")).toHaveCount(1);
   await button("Sort and filter").click();

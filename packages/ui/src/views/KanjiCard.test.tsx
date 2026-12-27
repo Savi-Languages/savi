@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import source from "../../../../crates/savi-study/src/data/rtk-kanji.json";
-import sequence from "./rtk-order.txt?raw";
+import sequence from "../coast/rtk-order.txt?raw";
 import KanjiCard from "./KanjiCard";
 
 afterEach(cleanup);
