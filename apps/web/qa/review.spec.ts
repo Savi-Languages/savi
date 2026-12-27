@@ -172,19 +172,22 @@ test(
       info,
     );
     if (!info.project.use.hasTouch) await page.mouse.move(0, 0);
-    await expect(
-      page.getByRole("complementary", { name: "Word definition" }),
-    ).toContainText("discipline");
-    await page
-      .getByRole("complementary", { name: "Word definition" })
-      .scrollIntoViewIfNeeded();
-    await expect(
-      page.getByRole("heading", { name: "Kanji breakdown" }),
-    ).toBeVisible();
-    await activate(page.getByText("RTK story", { exact: true }), info);
-    await expect(
-      page.getByText("A sample RTK memory aid, shown only when expanded."),
-    ).toBeVisible();
+    const definition = page.getByRole("complementary", {
+      name: "Word definition",
+    });
+    await expect(definition).toContainText("discipline");
+    await definition.scrollIntoViewIfNeeded();
+    const breakdown = definition.getByRole("region", {
+      name: "Kanji breakdown",
+    });
+    await expect(breakdown.getByRole("heading")).toHaveText("Kanji breakdown");
+    const order = breakdown.getByRole("article", { name: "秩", exact: true });
+    const memory = order.getByText(
+      "A sample RTK memory aid, shown only when expanded.",
+    );
+    await expect(memory).toBeHidden();
+    await activate(order.getByText("RTK story", { exact: true }), info);
+    await expect(memory).toBeVisible();
     await checkLayout(page, info, "definition");
     await activate(
       page.getByRole("button", { name: "Close word definition" }),
@@ -548,8 +551,13 @@ test("first-run audio terms and both decisions fit the screen", async ({
 }, info) => {
   await page.goto("/qa/?surface=consent");
   await expect(
-    page.getByRole("heading", { name: "How Savi uses audio" }),
+    page.getByRole("heading", { name: "Before you listen" }),
   ).toBeVisible();
+  const allow = page.getByRole("button", {
+    name: "Allow background listening",
+  });
+  await allow.scrollIntoViewIfNeeded();
+  await expect(allow).toBeInViewport();
   const decline = page.getByRole("button", { name: "Decline and sign out" });
   await decline.scrollIntoViewIfNeeded();
   await expect(decline).toBeInViewport();
@@ -789,9 +797,13 @@ test(
     // is refreshed. Wait for that swap, then use the project's real mouse/touch
     // activation so media playback receives a trusted user gesture.
     await expect(dialog.getByText("著しい", { exact: true })).toBeVisible();
-    const reading = dialog.locator(".reading-dict-reading");
-    await expect(reading).toBeVisible();
-    await expect(reading).toHaveText("いちじるしい");
+    const meanings = dialog.getByRole("region", {
+      name: "Dictionary meanings",
+    });
+    await expect(meanings).toContainText("remarkable");
+    await expect(
+      dialog.getByText("いちじるしい", { exact: true }),
+    ).toBeVisible();
     await expect(dialog.getByText("Looking up word…")).toHaveCount(0);
     await activate(playSubtitle, info);
 
@@ -1261,6 +1273,9 @@ test("the mini player leaves the Takes rebuild button clear", async ({
   const reopen = button("Open the player");
   await expect(rebuild).toBeEnabled();
   await expect(reopen).toBeInViewport();
+  // On short landscape screens the capture list scrolls inside its pane.
+  await rebuild.scrollIntoViewIfNeeded();
+  await expect(rebuild).toBeInViewport({ ratio: 1 });
   const action = await rebuild.boundingBox();
   const player = await reopen.boundingBox();
   if (!action || !player) throw Error("Missing Takes controls");

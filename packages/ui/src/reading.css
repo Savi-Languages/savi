@@ -1436,6 +1436,10 @@ button.reading-primary,
   height: 80dvh;
   max-height: 80dvh;
 }
+.reading-dialog-sheet:has(> div > .reading-dialog-body > .reading-dictionary) {
+  height: 70dvh;
+  max-height: 70dvh;
+}
 .reading-dialog-sheet > div {
   display: flex;
   flex-direction: column;

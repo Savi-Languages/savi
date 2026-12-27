@@ -1,3 +1,4 @@
+import { installFixtureVoice } from "./syntheticVoice";
 import ReadingDialog from "@ui/views/ReadingDialog";
 import MediaIdentityPicker from "@ui/views/MediaIdentityPicker";
 // Development-only entry: real shared components, in-memory sample API
@@ -453,6 +454,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
         },
       },
     });
+  if (path === "/v2/ai/translate" && body.text === playerSentence)
+    return respond({ text: playerTranslation, provider: "fixture" });
   // Scene practice: a transcript that takes long enough to SEE the wait,
   // and a debrief reply that is not usable.
   if (
@@ -809,10 +812,15 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (
     path === "/v2/watch-review" &&
     init?.method === "POST" &&
-    body.reason === "Saved while listening"
+    (body.reason === "Saved while listening" ||
+      body.reason === "Generated from episode")
   ) {
-    document.body.dataset.savedSuggestion = JSON.stringify(body);
-    return respond({ ...body, id: "suggestion" });
+    const saved = { ...body, id: "suggestion-" + items.length };
+    items = [...items, saved];
+    const log = document.body.dataset;
+    const prior = JSON.parse(log.savedSuggestions ?? "[]");
+    log.savedSuggestions = JSON.stringify([...prior, body]);
+    return respond(saved);
   }
   if (path === "/v2/watch-review") {
     if (new URLSearchParams(location.search).has("holdSaved"))
@@ -889,10 +897,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       })),
     });
   if (path === "/v2/ai/translate")
-    return respond({
-      text:
-        body.text === playerSentence ? playerTranslation : "Sample translation",
-    });
+    return respond({ text: "Sample translation" });
   if (decodeURIComponent(path) === "/v2/dict/ja/著しい")
     return respond({
       kanji: [],
@@ -1244,27 +1249,7 @@ function ImportPreviewSample() {
 const params = new URLSearchParams(location.search);
 const surface = params.get("surface");
 
-if (surface === "menu" && !params.has("missingVoice")) {
-  const synth = window.speechSynthesis;
-  if (
-    synth &&
-    !synth.getVoices().some((voice) => /^ja(?:-|$)/i.test(voice.lang))
-  ) {
-    const voice = {
-      lang: "ja-JP",
-      name: "Synthetic Japanese",
-      localService: true,
-    };
-    Object.defineProperty(window, "speechSynthesis", {
-      configurable: true,
-      value: Object.assign(new EventTarget(), {
-        getVoices: () => [voice],
-        speak: () => {},
-        cancel: () => {},
-      }),
-    });
-  }
-}
+if (surface === "menu" && !params.has("missingVoice")) installFixtureVoice();
 const port = Number(params.get("timer-fixture"));
 const timerFixture = surface === "player" && port > 0 && port < 65536;
 const passageFixture = ["cueEffects", "cueGaps", "grouped", "longPlayer"].some(
@@ -1465,7 +1450,9 @@ if (surface === "takes") {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  surface === "current-audio" ||
+  surface === "consent" ? (
+    <ConsentScreen onDecline={() => {}} />
+  ) : surface === "current-audio" ||
     surface === "continuous-audio" ||
     surface === "takes" ? (
     <SaviApp accountId="qa-account" />

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,7 +13,9 @@ import {
   readingSummary,
   type ReadingRecord,
 } from "../lib/reading";
+import { routeToPath } from "../lib/navigation";
 import type { ReadingCache, ReadingRepository } from "../lib/readingRepository";
+import { clearPageSnapshots } from "../lib/usePageSnapshot";
 import ReadingPage, { useReadingLibraryState } from "./ReadingPage";
 function Library() {
   const state = useReadingLibraryState(true);
@@ -33,6 +36,58 @@ vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("./ReadingImport", () => ({ default: () => null }));
 vi.mock("./ReadingAudioStatus", () => ({ default: () => null }));
 afterEach(cleanup);
+
+it("keeps focus when a book moves to Continue reading", async () => {
+  clearPageSnapshots();
+  const book = readingSummary({
+    document: {
+      id: "22222222-2222-4222-8222-222222222222",
+      title: "Returning book",
+      author: "",
+      lang: "ja",
+      sentences: [{ text: "雨。" }],
+    },
+    progress: emptyReadingProgress(),
+    version: 1,
+    updatedAtMs: 1,
+  });
+  type Shelf = Awaited<ReturnType<ReadingRepository["list"]>>;
+  let finishRefresh!: (shelf: Shelf) => void;
+  const refreshed = new Promise<Shelf>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const list: ReadingRepository["list"] = (onCached) => {
+    onCached?.([book]);
+    return refreshed;
+  };
+  makeRepository.mockReturnValue({ list } as ReadingRepository);
+  const returnTarget = {
+    current: routeToPath({ page: "reading", bookId: book.id }),
+  };
+  function ReturningLibrary() {
+    const state = useReadingLibraryState(true);
+    return <ReadingPage {...state} returnTarget={returnTarget} />;
+  }
+  render(<ReturningLibrary />);
+  const row = await screen.findByRole("button", { name: /Returning book/ });
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  await act(async () => {
+    finishRefresh({
+      books: [
+        {
+          ...book,
+          progress: { ...book.progress, startedAtMs: 1, lastReadAtMs: 1 },
+        },
+      ],
+      offline: false,
+      pending: 0,
+      candidates: [],
+    });
+  });
+  const continued = screen.getByRole("button", { name: /Returning book/ });
+  expect(continued).not.toBe(row);
+  await waitFor(() => expect(document.activeElement).toBe(continued));
+});
 
 it.each([false, true])(
   "restores archived text and keeps an intervening checkpoint (%s)",

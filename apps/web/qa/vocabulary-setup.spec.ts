@@ -28,26 +28,31 @@ test("preview deduplicates imports and only saves checked targets", async ({
 test("recording suggestions use one episode with its own audio timing", async ({
   page,
 }) => {
-  await page.goto("/qa/?discover");
-  await page.getByText("Find words in a recording").click();
-  const pick = page.getByLabel("Recording for word suggestions");
-  await expect(pick).toBeVisible();
-  await pick.selectOption({ index: 1 });
-  await page.getByRole("button", { name: "Suggest words" }).click();
-  const panel = page.getByRole("dialog", { name: "From a recording" });
-  await expect(panel.locator('p[lang="ja"].text-lg').first()).toBeVisible();
-  const words = await panel.locator('p[lang="ja"].text-lg').allTextContents();
+  await page.goto("/qa/?surface=menu&discover");
+  await page
+    .getByRole("button", { name: /Antihero/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /S01E02/ }).click();
+  const panel = page.getByRole("dialog");
+  await panel.getByRole("button", { name: "Generate cards" }).click();
+  await expect(panel.getByText("Added to review")).toBeVisible();
+  const words = await panel.locator('strong[lang="ja"]').allTextContents();
+  expect(words.length).toBeGreaterThan(0);
   expect(words.length).toBeLessThanOrEqual(10);
   expect(words).not.toContain("信用");
   expect(words).not.toContain("秩序");
-  await panel.getByRole("button", { name: "Save for review" }).first().click();
-  await expect(panel.getByText(/saved for episode review/)).toBeVisible();
   const saved = await page
     .locator("body")
-    .getAttribute("data-saved-suggestion");
-  expect(JSON.parse(saved!)).toMatchObject({
-    episodeId: "sample-ep2",
-    lineStartMs: 852000,
-    kind: "bookmark",
-  });
+    .getAttribute("data-saved-suggestions");
+  const records = JSON.parse(saved!);
+  expect(records).toHaveLength(words.length);
+  for (const [index, word] of words.entries()) {
+    expect(records[index]).toMatchObject({
+      episodeId: "sample-ep2",
+      focus: word,
+      lineStartMs: word === "弁護士" ? 852000 : 852600,
+      kind: "bookmark",
+    });
+  }
 });

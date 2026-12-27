@@ -108,7 +108,9 @@ test("recall estimates are opt-in and only appear on answers", async ({
   });
   await expect(setting).not.toBeChecked();
   await setting.check();
+  await expect(setting).toBeChecked();
   await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   const estimates = page.getByText(/^Estimated recall /);
   await expect(estimates).toHaveCount(0);
