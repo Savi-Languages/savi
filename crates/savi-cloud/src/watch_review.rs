@@ -361,9 +361,9 @@ async fn save_inner(
             .watch_review_list(&user)
             .await?
             .into_iter()
+            .filter(|v| v.kind != "bookmark")
             .find(|v| {
-                v.kind != "bookmark"
-                    && v.lang == b.lang
+                v.lang == b.lang
                     && v.episode_id == b.episode_id
                     && v.line_start_ms == b.line_start_ms
                     && v.text_timing == b.text_timing
