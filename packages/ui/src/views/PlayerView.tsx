@@ -174,7 +174,7 @@ function storedBool(key: string, fallback: boolean): boolean {
 // Drive's stamp can still describe a much shorter capture. The last cue
 // gives a duration floor for the sidecar the player has already loaded.
 function sidecarDurationFloor(lines: Sidecar["lines"]): number {
-  const lastEndMs = lines.at(-1)?.endMs ?? 0;
+  const lastEndMs = lines[lines.length - 1]?.endMs ?? 0;
   if (!Number.isSafeInteger(lastEndMs) || lastEndMs <= 0) return 0;
   return lines.every(
     (line) =>
