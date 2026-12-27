@@ -248,6 +248,7 @@ it("keeps both settings patches when writes overlap", async () => {
   });
   const fetch = cachedNativeFetch(transport);
   await fetch(new Request(url, { headers }));
+  const [key] = data.keys();
   let release!: () => void;
   let begin!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -272,7 +273,10 @@ it("keeps both settings patches when writes overlap", async () => {
   await Promise.all([first, second]);
   transport.mockRejectedValue(Error("offline"));
   const cached = await fetch(new Request(url, { headers }));
-  expect((await cached.json()).settings).toEqual({
+  // Both patches must persist, even though a cached response can never
+  // supply the learner's current transcript consent while offline.
+  expect((await cached.json()).settings).toEqual({ daily: { value: 12 } });
+  expect(JSON.parse(data.get(key)!).settings).toEqual({
     daily: { value: 12 },
     transcriptSync: { value: { enabled: false } },
   });

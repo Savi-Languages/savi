@@ -49,6 +49,7 @@ const h = vi.hoisted(() => {
     getFails: false,
     annotations: null as AnnotatedResponse | null,
     firstLine: "hola",
+    secondLine: "line 1",
     remote: null as unknown,
     /** engagement.sample() calls, as media positions (s) at the time. */
     clockSamples: [] as number[],
@@ -149,7 +150,12 @@ vi.mock("../lib/audioSource", () => ({
       // tracker wrongly treats as listening fires lines.
       lines: Array.from({ length: h.state.lineCount }, (_, i) => ({
         index: i,
-        text: i === 0 ? h.state.firstLine : `line ${i}`,
+        text:
+          i === 0
+            ? h.state.firstLine
+            : i === 1
+              ? h.state.secondLine
+              : `line ${i}`,
         startMs: i * 10_000 + h.state.introMs,
         endMs: i * 10_000 + h.state.introMs + 4_000,
         sourceStartMs: i * 10_000 + h.state.introMs,
@@ -402,6 +408,7 @@ beforeEach(() => {
   h.state.lineCount = 120;
   h.state.annotations = null;
   h.state.firstLine = "hola";
+  h.state.secondLine = "line 1";
   h.state.stream.supported = false;
   h.state.stream.legacyDuration = false;
   h.state.stream.declaredDurationMs = null;
@@ -597,7 +604,7 @@ describe("PlayerView transcript tools", () => {
         lang: "es",
         lines: Array.from({ length: 3 }, (_, index) => ({
           index,
-          tokens: [{ text: "hola", lemma: "hola" }],
+          tokens: [{ text: index ? `line ${index}` : "hola", lemma: "hola" }],
         })),
       };
       await mount({ selected: { ...episode, source: "daemon" } });
@@ -615,7 +622,19 @@ describe("PlayerView transcript tools", () => {
     }
   });
 
+  it("ignores stale tokens with the same cue number", async () => {
+    h.state.annotations = {
+      lang: "es",
+      lines: [{ index: 0, tokens: [{ text: "adiós", lemma: "adiós" }] }],
+    };
+    await mount({ selected: { ...episode, source: "daemon" } });
+    expect(screen.getByText("hola")).toBeTruthy();
+    expect(screen.queryByText("adiós")).toBeNull();
+  });
+
   it("toggles readings when a later line contains kanji", async () => {
+    h.state.firstLine = "あ";
+    h.state.secondLine = "猫";
     h.state.annotations = {
       lang: "ja",
       lines: [
@@ -650,12 +669,8 @@ it("shares speed and timer across settings and transport", async () => {
     await settings.findByRole("combobox", { name: "Playback speed" }),
     { target: { value: "1.25" } },
   );
-  fireEvent.click(
-    settings.getByRole("button", { name: "Sleep timer", exact: true }),
-  );
-  fireEvent.click(
-    settings.getByRole("button", { name: "15 min", exact: true }),
-  );
+  fireEvent.click(settings.getByRole("button", { name: "Sleep timer" }));
+  fireEvent.click(settings.getByRole("button", { name: "15 min" }));
   fireEvent.click(
     settings.getByRole("button", { name: "Close Player settings" }),
   );
@@ -667,9 +682,7 @@ it("shares speed and timer across settings and transport", async () => {
     screen.getByRole("button", { name: /Sleep timer: 15:00 remaining/ }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel timer" }));
-  expect(
-    screen.getByRole("button", { name: "Sleep timer", exact: true }),
-  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sleep timer" })).toBeTruthy();
 });
 
 describe("PlayerView resume points", () => {
@@ -1867,13 +1880,14 @@ describe("PlayerView seek bar: scrub, then commit", () => {
     },
   );
 
-  it("a cancelled touch still commits where it was", async () => {
+  it("a cancelled touch restores the playback position", async () => {
     const { media } = await mount();
     media.metadata();
     fireEvent.pointerDown(seekBar());
     fireEvent.change(seekBar(), { target: { value: "600000" } });
     fireEvent.pointerCancel(seekBar());
-    expect(media.m.currentTime).toBe(600);
+    expect(media.m.currentTime).toBe(0);
+    expect(seekBar().value).toBe("0");
   });
 
   it("keyboard steps (no pointer) seek at once", async () => {

@@ -24,6 +24,7 @@ import {
 import { api, queue } from "../lib/instances";
 import { syncAccountProgress } from "../lib/accountProgress";
 import ProgressSyncPanel from "./ProgressSyncPanel";
+import Recommendations from "./Recommendations";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
 import ScenePracticeSection from "./ScenePracticeSection";
@@ -510,6 +511,13 @@ export default function SettingsPage({
         </SettingsGroup>
         <SettingsGroup title="Situation practice" icon="speech">
           <ScenePracticeSection key={sceneRevision} />
+        </SettingsGroup>
+        <SettingsGroup
+          title="Recommendations"
+          keywords="difficulty format forecasts speed"
+          icon="book"
+        >
+          <Recommendations />
         </SettingsGroup>
         <SettingsGroup
           title="Review settings"
