@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { learnerKey, observe } from "../lib/localEvidence";
 import { passageWords } from "../lib/vocabularyEvidence";
 import LoadingLabel from "./LoadingLabel";
@@ -8,6 +9,10 @@ import {
 import { matchesLanguage } from "../lib/languageTag";
 import EpisodeTranscriptText from "./EpisodeTranscriptText";
 import EpisodeWordStudy from "./EpisodeWordStudy";
+import {
+  episodeWordStudy,
+  type EpisodeStudyGroup,
+} from "../lib/episodeWordStudy";
 import { episodeStudySubtitles } from "../lib/episodeReadingLibrary";
 import type { SubtitleCue } from "../lib/episodeReading";
 import {
@@ -238,6 +243,7 @@ interface Props {
   hideCompactControls?: boolean;
   /** Render the compact control in the app shell's reserved dock. */
   withSidebar?: boolean;
+  dockHost?: HTMLElement | null;
   onBack(): void;
   onExpand?(): void;
   onDismiss?(): void;
@@ -271,6 +277,7 @@ export default function PlayerView({
   takeRevision = 0,
   hideCompactControls = false,
   withSidebar = false,
+  dockHost,
   onBack,
   onExpand,
   onDismiss,
@@ -441,6 +448,7 @@ export default function PlayerView({
     line: SidecarLine;
     token: ReadingToken;
     tokens: ReadingToken[];
+    studyGroup?: EpisodeStudyGroup;
   } | null>(null);
   const [studyNotice, setStudyNotice] = useState("");
   const [knownLemmas, setKnownLemmas] = useState<ReadonlySet<string>>(
@@ -2388,6 +2396,10 @@ export default function PlayerView({
     setDefinition(null);
   };
 
+  const transcriptGroups = useMemo(
+    () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
+    [sidecar, dialogue],
+  );
   const openDefinition = useCallback(
     (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
       const audio = audioRef.current;
@@ -2395,13 +2407,64 @@ export default function PlayerView({
         subtitleBoundaryRef.current.armForDefinition(audio, line.endMs);
       } else pausePlayback();
       setStudyNotice("");
+      const group = transcriptGroups.find((candidate) =>
+        candidate.lines.includes(line),
+      );
+      if (
+        sidecar &&
+        group &&
+        group.lines.length > 1 &&
+        tokens.map((word) => word.text).join("") === line.text
+      ) {
+        let offset = 0;
+        const tokenIndex = tokens.findIndex((word) => {
+          const selected = token.textOffset === offset;
+          offset += word.text.length;
+          return selected;
+        });
+        if (tokenIndex >= 0) {
+          const groupAnnotations = new Map<number, AnnotatedToken[]>();
+          for (const cue of group.lines) {
+            const words =
+              cue === line
+                ? tokens
+                : (localWords.get(cue.index) ?? annotated.get(cue.index));
+            if (words) groupAnnotations.set(cue.index, words);
+          }
+          const study = episodeWordStudy(
+            episode,
+            sourceLang,
+            sidecar.lines,
+            group,
+            groupAnnotations,
+            line.index,
+            tokenIndex,
+          );
+          setDefinition({
+            line,
+            token: study.token,
+            tokens: study.tokens,
+            studyGroup: study.studyGroup,
+          });
+          return;
+        }
+      }
       setDefinition({
         line,
         tokens: readingTokens(line.text, undefined, tokens, episodeLang),
         token,
       });
     },
-    [annotated, episodeLang, pausePlayback],
+    [
+      annotated,
+      episode,
+      episodeLang,
+      localWords,
+      pausePlayback,
+      sidecar,
+      sourceLang,
+      transcriptGroups,
+    ],
   );
   const displayAnnotations = useMemo(() => {
     if (!knownLemmas.size) return annotated;
@@ -2507,10 +2570,6 @@ export default function PlayerView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview, openedAsPreview, native]);
 
-  const transcriptGroups = useMemo(
-    () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
-    [sidecar, dialogue],
-  );
   useEffect(() => {
     if (!showTranslations || !translationTarget || activeIndex < 0) return;
     const activeGroup = transcriptGroups.find((group) =>
@@ -3000,89 +3059,94 @@ export default function PlayerView({
   }
 
   if (minimized) {
+    // Only the compact controls move to the shell. The audio element
+    // retains its identity across navigation, expand and minimize.
+    const controls = (
+      <div
+        className={
+          withSidebar
+            ? "relative z-20 w-full"
+            : // Above the report (20), below modal backdrops (30).
+              "fixed inset-x-2 z-[25] " +
+              "bottom-[calc(8px+env(safe-area-inset-bottom))] " +
+              "md:bottom-3 md:left-2 md:right-3"
+        }
+      >
+        <div
+          className={
+            "relative flex items-center overflow-hidden bg-surface/95 " +
+            "backdrop-blur " +
+            (withSidebar
+              ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
+              : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
+          }
+        >
+          <button
+            type="button"
+            onClick={onExpand}
+            className="flex min-w-0 flex-1 flex-col text-left"
+            aria-label="Open the player"
+          >
+            <span className="truncate text-sm font-medium">
+              {sidecar?.title ?? episode.title}
+            </span>
+            <span className="text-xs tabular-nums text-muted">
+              {formatDuration(currentMs)} / {formatDuration(durationMs)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={competingAudio}
+            className={
+              "flex h-9 w-9 shrink-0 items-center justify-center " +
+              "rounded-full bg-accent text-accent-ink"
+            }
+            aria-label={
+              competingAudio
+                ? "Playback paused during Review"
+                : showPause
+                  ? "Pause"
+                  : "Play"
+            }
+          >
+            <Icon name={showPause ? "pause" : "play"} size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              engagement.sample();
+              persistBeforeClose.current();
+              pausePlayback();
+              onDismiss?.();
+            }}
+            className={
+              "flex h-8 w-8 shrink-0 items-center justify-center " +
+              "rounded-full text-muted hover:bg-surface-2"
+            }
+            aria-label="Close the player"
+          >
+            <Icon name="x" size={18} />
+          </button>
+          <span
+            aria-hidden
+            className={
+              "absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
+            }
+            style={{
+              width:
+                durationMs > 0
+                  ? `${Math.min(100, (currentMs / durationMs) * 100)}%`
+                  : 0,
+            }}
+          />
+        </div>
+      </div>
+    );
     return (
       <>
         {playbackElement}
-        <div
-          className={
-            withSidebar
-              ? "relative z-20 w-full"
-              : // Above the report (20), below modal backdrops (30).
-                "fixed inset-x-2 z-[25] " +
-                "bottom-[calc(8px+env(safe-area-inset-bottom))] " +
-                "md:bottom-3 md:left-2 md:right-3"
-          }
-        >
-          <div
-            className={
-              "relative flex items-center overflow-hidden bg-surface/95 " +
-              "backdrop-blur " +
-              (withSidebar
-                ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
-                : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
-            }
-          >
-            <button
-              type="button"
-              onClick={onExpand}
-              className="flex min-w-0 flex-1 flex-col text-left"
-              aria-label="Open the player"
-            >
-              <span className="truncate text-sm font-medium">
-                {sidecar?.title ?? episode.title}
-              </span>
-              <span className="text-xs tabular-nums text-muted">
-                {formatDuration(currentMs)} / {formatDuration(durationMs)}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={togglePlay}
-              disabled={competingAudio}
-              className={
-                "flex h-9 w-9 shrink-0 items-center justify-center " +
-                "rounded-full bg-accent text-accent-ink"
-              }
-              aria-label={
-                competingAudio
-                  ? "Playback paused during Review"
-                  : showPause
-                    ? "Pause"
-                    : "Play"
-              }
-            >
-              <Icon name={showPause ? "pause" : "play"} size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                engagement.sample();
-                persistBeforeClose.current();
-                pausePlayback();
-                onDismiss?.();
-              }}
-              className={
-                "flex h-8 w-8 shrink-0 items-center justify-center " +
-                "rounded-full text-muted hover:bg-surface-2"
-              }
-              aria-label="Close the player"
-            >
-              <Icon name="x" size={18} />
-            </button>
-            <span
-              aria-hidden
-              className={
-                "absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
-              }
-              style={{
-                width:
-                  durationMs > 0
-                    ? `${Math.min(100, (currentMs / durationMs) * 100)}%`
-                    : 0,
-              }}
-            />
-          </div>
-        </div>
+        {withSidebar && dockHost ? createPortal(controls, dockHost) : controls}
       </>
     );
   }
@@ -3755,6 +3819,7 @@ export default function PlayerView({
             line={definition.line}
             initialToken={definition.token}
             tokens={definition.tokens}
+            studyGroup={definition.studyGroup}
             scope={studyRepository.scope}
             loadTrack={loadStudyTrack}
             preferences={studyPreferences.preferences}

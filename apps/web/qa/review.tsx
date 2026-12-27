@@ -12,6 +12,7 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import * as shelf from "../../../packages/ui/src/lib/reviewEpisodeShelf";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
+import SavedPassages from "../../../packages/ui/src/views/SavedPassages";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
 import SynthesisView from "../../../packages/ui/src/views/SynthesisView";
 import { PlaybackHandoff } from "../../../packages/ui/src/lib/playbackHandoff";
@@ -160,6 +161,22 @@ const flashcardLibrary = new URLSearchParams(location.search).has(
   "flashcardLibrary",
 );
 const meanings = new URLSearchParams(location.search).has("cardMeanings");
+
+function flashcardCue(episode: { id: string; title: string }) {
+  const first = episode.id === "flashcard-1";
+  return {
+    index: 0,
+    startMs: 0,
+    endMs: 1200,
+    sourceStartMs: 0,
+    text:
+      coastMirror && first
+        ? "そこから見える海は、まるで銀色の鏡のようだった。"
+        : meanings && first
+          ? "出かける前に、祖母に電話をかけた。"
+          : episode.title + " example.",
+  };
+}
 if (largeShelf) {
   items = Array.from({ length: 42 }, (_, i) => ({
     ...base,
@@ -485,7 +502,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/settings/saviEpisodeDiscoveries")
     discoveriesEnabled = body.value;
-  if (decisionPreview && path.startsWith("/v2/settings/"))
+  if (path.startsWith("/v2/settings/") && init?.method === "PUT")
     changes[path.split("/").pop()!] = { value: body.value };
   if (path.startsWith("/v2/settings/"))
     return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
@@ -515,20 +532,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
         ...episode,
         source: "sample",
         spans: [],
-        lines: [
-          {
-            index: 0,
-            startMs: 0,
-            endMs: 1200,
-            sourceStartMs: 0,
-            text:
-              coastMirror && episode === episodes[0]
-                ? "そこから見える海は、まるで銀色の鏡のようだった。"
-                : meanings && episode === episodes[0]
-                  ? "出かける前に、祖母に電話をかけた。"
-                  : episode.title + " example.",
-          },
-        ],
+        lines: [flashcardCue(episode)],
       });
     if (/^\/v2\/review\/[^/]+\/session$/.test(path))
       return respond({
@@ -801,7 +805,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       aiDecisions: [],
       backgroundEnabled: false,
       contentProgress: [],
-      dailyLimit: 3,
+      dailyLimit: changes.saviDailyAdmissions?.value ?? 3,
       workerHealth: "healthy",
       workerReady: true,
     });
@@ -1106,30 +1110,32 @@ configureHostAudio({
     lang: "ja",
     spans: [],
     lines:
-      episode.id === "sample-current"
-        ? Array.from({ length: 25 }, (_, index) => ({
-            index,
-            startMs: index * 1200,
-            endMs: (index + 1) * 1200,
-            sourceStartMs: index * 1200,
-            text: index === 10 ? line : `字幕 ${index + 1}`,
-          }))
-        : episode.id.startsWith("continuous-")
-          ? [
-              {
-                index: 0,
-                startMs: 0,
-                endMs: 30000,
-                sourceStartMs: 0,
-                text: line,
-              },
-            ]
-          : playerLines(
-              timerFixture &&
-                (episode.id === "sample-ep2" ||
-                  episode.id === "sample-preview"),
-              passageFixture && episode.id === "sample-ep2",
-            ),
+      flashcardLibrary && episode.id.startsWith("flashcard-")
+        ? [flashcardCue(episode)]
+        : episode.id === "sample-current"
+          ? Array.from({ length: 25 }, (_, index) => ({
+              index,
+              startMs: index * 1200,
+              endMs: (index + 1) * 1200,
+              sourceStartMs: index * 1200,
+              text: index === 10 ? line : `字幕 ${index + 1}`,
+            }))
+          : episode.id.startsWith("continuous-")
+            ? [
+                {
+                  index: 0,
+                  startMs: 0,
+                  endMs: 30000,
+                  sourceStartMs: 0,
+                  text: line,
+                },
+              ]
+            : playerLines(
+                timerFixture &&
+                  (episode.id === "sample-ep2" ||
+                    episode.id === "sample-preview"),
+                passageFixture && episode.id === "sample-ep2",
+              ),
   }),
 });
 function ImportPreviewSample() {
@@ -1239,6 +1245,28 @@ function ImportPreviewSample() {
   );
 }
 const params = new URLSearchParams(location.search);
+
+if (surface === "menu" && !params.has("missingVoice")) {
+  const synth = window.speechSynthesis;
+  if (
+    synth &&
+    !synth.getVoices().some((voice) => /^ja(?:-|$)/i.test(voice.lang))
+  ) {
+    const voice = {
+      lang: "ja-JP",
+      name: "Synthetic Japanese",
+      localService: true,
+    };
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: Object.assign(new EventTarget(), {
+        getVoices: () => [voice],
+        speak: () => {},
+        cancel: () => {},
+      }),
+    });
+  }
+}
 const surface = params.get("surface");
 const port = Number(params.get("timer-fixture"));
 const timerFixture = surface === "player" && port > 0 && port < 65536;
@@ -1467,6 +1495,8 @@ createRoot(document.getElementById("root")!).render(
         <EpisodeList onOpen={() => {}} onOpenTakes={() => {}} />
       ) : surface === "menu" ? (
         <ReviewPage />
+      ) : surface === "savedDetails" ? (
+        <SavedPassages />
       ) : surface === "history" ? (
         <ImportPreviewSample />
       ) : surface === "import" ? (

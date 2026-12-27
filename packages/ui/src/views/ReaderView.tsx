@@ -5,6 +5,7 @@ import { useWarmStudyProgress } from "../lib/studyProgress";
 import { MiniPlayer, useDock } from "./MiniPlayer";
 import BookCover from "./BookCover";
 import ReadingExport from "./ReadingExport";
+import ReadingExportQueue from "./ReadingExportQueue";
 import { readingFile } from "../lib/readingExport";
 import { readingAccountScope } from "../lib/readingRepository";
 import BookAudio from "./BookAudio";
@@ -2166,6 +2167,11 @@ export function ReaderSession({
             <SettingsGroup title="Word study" icon="book">
               {wordStudyBody}
             </SettingsGroup>
+            {prefs.showAnkiExport && (
+              <SettingsGroup title="Anki exports" icon="cards">
+                <ReadingExportQueue repository={repository} />
+              </SettingsGroup>
+            )}
             <SettingsGroup title="Listening" icon="headphones">
               <div className="reading-settings">
                 <label>

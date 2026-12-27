@@ -1,4 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function useManualPaging(page: Page) {
+  // Exercise the same Load more control used on WebViews without observers.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "IntersectionObserver", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+}
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -13,6 +23,7 @@ test.beforeEach(async ({ page }) => {
 test(
   "pages a large shelf and opens only " + "the selected episode's current set",
   async ({ page }, info) => {
+    await useManualPaging(page);
     await page.goto("/qa/?largeShelf");
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
     const rows = shelf.getByRole("button", { name: /^Review / });
@@ -24,12 +35,13 @@ test(
         elements.map((el) => el.getAttribute("data-show")!),
       );
     const first = await names();
-    await shelf.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(shows.first()).not.toHaveAccessibleName(first[0]);
-    expect((await names()).some((row) => first.includes(row))).toBe(false);
-    await expect(shelf.getByRole("heading").first()).toBeFocused();
-    await shelf.getByRole("button", { name: "Previous", exact: true }).click();
-    await expect(shows.first()).toHaveAccessibleName(first[0]);
+    const more = shelf.getByRole("button", { name: "Load more", exact: true });
+    await more.focus();
+    await more.press("Enter");
+    await expect(shows).toHaveCount(20);
+    const next = await names();
+    expect(next.slice(0, first.length)).toEqual(first);
+    expect(new Set(next).size).toBe(next.length);
     const search = page.getByRole("searchbox", {
       name: "Find a show or episode",
     });
@@ -42,6 +54,9 @@ test(
     await expect(rows).toHaveAccessibleName(
       "Review Antihero, S01E02, 56 items ready",
     );
+    await page.getByText("Review preferences", { exact: true }).click();
+    await page.getByRole("button", { name: "24", exact: true }).click();
+    await page.getByText("Review preferences", { exact: true }).click();
     await rows.click();
     await expect(page.getByText("Item 1 of 24", { exact: true })).toBeVisible();
     const requests = () =>
@@ -76,7 +91,9 @@ test(
       queried.filter((q) => q.has("episode")).map((q) => q.has("after")),
     ).toEqual([false, true]);
     expect(await requests()).not.toContain("/v2/watch-review");
-    expect(await requests()).not.toContain("/v2/episodes");
+    expect(
+      (await requests()).filter((path) => path === "/v2/episodes"),
+    ).toHaveLength(1);
     await page.getByRole("button", { name: "Back to episodes" }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toBeFocused();
@@ -106,12 +123,13 @@ test(
   "old servers wait for explicit loading " +
     "and reuse one result across pages",
   async ({ page }) => {
+    await useManualPaging(page);
     await page.goto("/qa/?largeShelf&legacyReview");
     const load = page.getByRole("button", { name: "Download saved reviews" });
     await expect(load).toBeVisible();
     await expect(page.getByRole("searchbox")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "All saved", pressed: false }),
+      page.getByText("This server downloads your saved reviews together."),
     ).toBeVisible();
     const count = () =>
       page.evaluate(
@@ -126,8 +144,10 @@ test(
     const shelf = page.getByRole("region", { name: "Episodes", exact: true });
     await expect(shelf.locator("button[data-show]")).toHaveCount(12);
     await expect(shelf.getByRole("heading").first()).toBeFocused();
-    await shelf.getByRole("button", { name: "Next", exact: true }).click();
-    await shelf.getByRole("button", { name: "Previous", exact: true }).click();
+    await shelf.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect(shelf.locator("button[data-show]")).toHaveCount(20);
+    await shelf.getByRole("searchbox").fill("Antihero");
+    await expect(shelf.locator("button[data-show]")).toHaveCount(1);
     expect(await count()).toBe(1);
   },
 );
@@ -184,7 +204,7 @@ test(
     expect(
       new URL(recordings[0], "http://localhost").searchParams.get("limit"),
     ).toBe("1");
-    expect(requests).not.toContain("/v2/episodes");
+    expect(requests.filter((path) => path === "/v2/episodes")).toHaveLength(1);
     expect(requests).not.toContain("/v2/watch-review");
     const preferences = page
       .locator("details")
@@ -258,6 +278,7 @@ test("pauses episode preparation while the app is in the background", async ({
 test(
   "opens an older collection directly from its labeled " + "Review menu action",
   async ({ page }) => {
+    await useManualPaging(page);
     await page.goto("/qa/?surface=menu&largeShelf&legacyReview");
     const entry = page.getByRole("button", { name: /^Review by episode/ });
     await expect(entry).toContainText("Download saved reviews");

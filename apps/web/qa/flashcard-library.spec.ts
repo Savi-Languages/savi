@@ -19,7 +19,9 @@ test("flashcards fetch recordings only as their examples approach", async ({
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
   const start = page.getByRole("button", { name: "Start review", exact: true });
   await expect(start).toBeVisible();
-  expect(await requests()).toEqual([]);
+  // The By show shelf loads its catalog once. All words uses only the two
+  // recording IDs nearest the current card, with no further catalog loads.
+  await expect.poll(requests).toEqual(["/v2/episodes"]);
   await start.click();
   await expect(
     page.getByText("Recording 1 example.", { exact: true }),
@@ -35,5 +37,7 @@ test("flashcards fetch recordings only as their examples approach", async ({
     page.getByText("Recording 2 example.", { exact: true }),
   ).toBeVisible();
   await expect.poll(ids).toEqual(["flashcard-1", "flashcard-2", "flashcard-3"]);
-  expect(await requests()).not.toContain("/v2/episodes");
+  expect(
+    (await requests()).filter((path) => path === "/v2/episodes"),
+  ).toHaveLength(1);
 });

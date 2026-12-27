@@ -442,16 +442,17 @@ button.coast-load-more {
   color: var(--coast-muted);
 }
 @media (min-width: 768px) {
-  .coast-dock {
-    position: fixed;
-    right: 24px;
-    bottom: 14px;
-    width: min(400px, 45vw);
-    background: transparent;
-    z-index: 10;
+  .coast-shell:has(> .coast-dock:not(:empty)) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
-  main:has(+ .coast-dock:not(:empty)) {
-    padding-bottom: 94px;
+  .coast-shell > nav:first-of-type {
+    grid-row: 1 / -1;
+  }
+  .coast-shell > .coast-dock {
+    min-width: 0;
+    grid-column: 2;
   }
 }
 

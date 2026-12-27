@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { matchesCapturedCue, type SubtitleCue } from "../lib/episodeReading";
+import type { EpisodeStudyGroup } from "../lib/episodeWordStudy";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import { ReadingRepository } from "../lib/readingRepository";
@@ -13,6 +14,7 @@ export default function EpisodeWordStudy({
   line,
   initialToken,
   tokens,
+  studyGroup,
   scope,
   loadTrack,
   preferences,
@@ -28,6 +30,7 @@ export default function EpisodeWordStudy({
   line: SidecarLine;
   initialToken: ReadingToken;
   tokens: ReadingToken[];
+  studyGroup?: EpisodeStudyGroup;
   scope: string;
   loadTrack: () => Promise<SubtitleCue[]>;
   preferences: ReadingPreferences;
@@ -58,23 +61,37 @@ export default function EpisodeWordStudy({
       alive = false;
     };
   }, [loadTrack]);
+  const tokenOffset = token.textOffset ?? 0;
+  const sourceLine =
+    studyGroup?.cues.reduce(
+      (active, cue) => (cue.offset <= tokenOffset ? cue.line : active),
+      line,
+    ) ?? line;
   const original = useMemo(
-    () => track?.findIndex((cue) => matchesCapturedCue(line, cue)) ?? -1,
-    [track, line],
+    () => track?.findIndex((cue) => matchesCapturedCue(sourceLine, cue)) ?? -1,
+    [track, sourceLine],
   );
   const lines = original >= 0 ? track! : sidecar.lines;
-  const index = original >= 0 ? original : sidecar.lines.indexOf(line);
+  const index = original >= 0 ? original : sidecar.lines.indexOf(sourceLine);
   // Review reopens a cue by its original timestamp. The active audio file
   // uses condensed timestamps for replay.
   const item = useMemo(
-    () => listeningReviewItem(episode, sidecar.lang, line, lines, index, token),
-    [episode, sidecar, line, lines, index, token],
+    () =>
+      listeningReviewItem(
+        episode,
+        sidecar.lang,
+        sourceLine,
+        lines,
+        index,
+        token,
+      ),
+    [episode, sidecar.lang, sourceLine, lines, index, token],
   );
   return (
     <WordStudyDialog
       contextReady={track !== undefined}
       item={item}
-      sentence={line}
+      sentence={studyGroup?.sentence ?? line}
       passages={lines}
       selection={{ index, token }}
       tokens={tokens}

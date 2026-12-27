@@ -1,6 +1,6 @@
 import { api } from "./instances";
 import { matchesLanguage } from "./languageTag";
-import { reviewCardPrompt } from "./reviewCard";
+import { MissingCloudCardRoute, reviewCardPrompt } from "./reviewCard";
 import { readingStudyApi, segmentReadingText } from "./readingStudy";
 import type { WatchReviewItem } from "./watchReview";
 import type { DictResponse } from "./types";
@@ -209,7 +209,19 @@ export async function readerDictionary(
   const language = matchesLanguage(item.lang, "ja") ? "ja" : item.lang;
   if (client !== api || language !== "ja")
     return client.getDict(language, term);
-  const card = await reviewCardPrompt({ ...item, focus: term }, true);
+  const { token, baseUrl } = client;
+  let card;
+  try {
+    card = await reviewCardPrompt({ ...item, focus: term }, true);
+  } catch (error) {
+    if (
+      error instanceof MissingCloudCardRoute &&
+      client.token === token &&
+      client.baseUrl === baseUrl
+    )
+      return client.getDict(language, term);
+    throw error;
+  }
   const doc = new DOMParser().parseFromString(card.html, "text/html");
   const senses = Array.from(doc.querySelectorAll(".sense")).flatMap((el) => {
     const gloss = el.querySelector(".gloss")?.textContent?.trim();

@@ -737,6 +737,8 @@ function WordDetails({
   const interacted = useRef(false);
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
+  const [dictionaryCopyBusy, setDictionaryCopyBusy] = useState(false);
+  const [dictionaryCopyError, setDictionaryCopyError] = useState("");
   const [showExamples, setShowExamples] = useState(false);
   const [notes, setNotes] = useState("");
   const [fragment, setFragment] = useState("");
@@ -778,14 +780,13 @@ function WordDetails({
     setDictionaryOffline(false);
     if (token) {
       void (async () => {
-        const cached =
-          definitions.get(word) ??
-          (await studyCache?.dictionary(item.lang, word));
+        const stored = await studyCache?.dictionary(item.lang, word);
+        const cached = stored ?? definitions.get(word);
         if (!alive) return;
         if (cached) {
           definitions.set(word, cached);
           setDictionary(cached);
-          setDictionarySaved(true);
+          setDictionarySaved(!!stored);
         }
         if (
           isJapanese &&
@@ -858,6 +859,26 @@ function WordDetails({
       alive = false;
     };
   }, [item.lang, token, lookupRevision, studyCache]);
+  async function updateDictionaryCopy() {
+    if (!studyCache || !dictionary || dictionaryCopyBusy) return;
+    setDictionaryCopyBusy(true);
+    setDictionaryCopyError("");
+    try {
+      if (dictionarySaved) {
+        await studyCache.removeDictionary(item.lang, word);
+        setDictionarySaved(false);
+      } else if (await studyCache.saveDictionary(item.lang, word, dictionary)) {
+        setDictionarySaved(true);
+      } else {
+        setDictionaryCopyError("Couldn’t save this definition offline.");
+      }
+    } catch {
+      setDictionaryCopyError("Couldn’t change the saved definition.");
+    } finally {
+      setDictionaryCopyBusy(false);
+    }
+  }
+
   const missing = dictionary?.entries.length === 0;
   async function lookupPieces(choice: ReadingToken) {
     const words = await rangeWords(
@@ -1103,6 +1124,23 @@ function WordDetails({
           data={shownDictionary}
           offline={dictionaryOffline}
         />
+      )}
+      {token && (dictionaryError || (shownDictionary && studyCache)) && (
+        <details className="reading-study-disclosure">
+          <summary>Dictionary details</summary>
+          <section aria-label="Dictionary details">
+            {dictionaryError && <p>{dictionaryError}</p>}
+            {shownDictionary && studyCache && (
+              <button
+                disabled={dictionaryCopyBusy}
+                onClick={() => void updateDictionaryCopy()}
+              >
+                {dictionarySaved ? "Remove saved copy" : "Save offline"}
+              </button>
+            )}
+            {dictionaryCopyError && <p role="alert">{dictionaryCopyError}</p>}
+          </section>
+        </details>
       )}
       {token && isJapanese && (
         <OfflineKanjiDetails

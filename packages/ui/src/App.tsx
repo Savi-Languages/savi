@@ -290,6 +290,7 @@ function AppContent({
       minimized={!ownerOnScreen}
       hideCompactControls={!!reader}
       withSidebar={shellVisible}
+      dockHost={host}
       onBack={goBack}
       onExpand={() =>
         navigate({

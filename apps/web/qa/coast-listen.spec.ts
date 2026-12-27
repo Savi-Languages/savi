@@ -103,7 +103,9 @@ test("translate, select a phrase and return to save a passage", async ({
     .click();
   const sheet = page.getByRole("dialog", { name: "Passage 2" });
   await expect(sheet.getByLabel("Sentence translation")).toHaveCount(0);
-  await sheet.getByRole("button", { name: "Translate", exact: true }).click();
+  await sheet
+    .getByRole("button", { name: "Show translation", exact: true })
+    .click();
   await expect(sheet.getByLabel("Sentence translation")).toContainText(
     "silver mirror",
   );

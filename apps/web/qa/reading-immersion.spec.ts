@@ -1,3 +1,4 @@
+import { rainLookup } from "./readingLookups";
 import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
@@ -52,17 +53,13 @@ test(
     const audio = page.locator("audio").first();
     await expect(audio).toHaveJSProperty("paused", true);
     await study.getByRole("button", { name: "Study sentence" }).click();
-    await expect(page.getByRole("dialog", { name: "Passage 1" })).toBeVisible();
-    await page
-      .getByRole("button", { name: "Add bookmark for passage 1" })
-      .click();
+    const passageSheet = page.getByRole("dialog", { name: "Passage 1" });
+    await expect(passageSheet).toBeVisible();
+    await passageSheet.getByRole("button", { name: "Save passage" }).click();
     await expect(
-      page.getByRole("button", { name: "Remove bookmark for passage 1" }),
-    ).toBeVisible();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+      passageSheet.getByRole("button", { name: "Remove saved passage" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await passageSheet.getByRole("button", rainLookup).click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
@@ -72,10 +69,14 @@ test(
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     await button("Dictionary details").click();
-    await button("Remove saved copy").click();
-    await button("Save offline").click();
-    await expect(button("Remove saved copy")).toBeVisible();
-    await button("Close Dictionary").click();
+    const details = page.getByRole("region", { name: "Dictionary details" });
+    await details.getByRole("button", { name: "Remove saved copy" }).click();
+    await details.getByRole("button", { name: "Save offline" }).click();
+    await expect(
+      details.getByRole("button", { name: "Remove saved copy" }),
+    ).toBeVisible();
+    await button("Dictionary details").click();
+    await expect(details).toBeHidden();
     await expect(meanings).toBeVisible();
   },
 );
@@ -120,9 +121,7 @@ test(
 test("dictionary opens first with details on demand", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await expect(
     page.getByRole("region", { name: "Example sentences" }),
   ).toHaveCount(0);

@@ -41,9 +41,24 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
       content.getBoundingClientRect().bottom
     );
   });
-  expect(slack).toBeLessThan(58);
-  await prefs.getByRole("switch").click();
-  await prefs.getByRole("switch").click();
+  if ((p.viewportSize()?.width ?? 0) < 768) {
+    expect(Math.round(fraction * 100)).toBe(70);
+    await expect(
+      prefs.getByRole("button", {
+        name: "Close Immersion preferences",
+      }),
+    ).toBeInViewport();
+  } else {
+    expect(slack).toBeLessThan(58);
+  }
+  const prefAutoplay = prefs.getByRole("switch", {
+    name: "Autoplay next episode",
+  });
+  await expect(prefAutoplay).not.toBeChecked();
+  await prefAutoplay.click();
+  await expect(prefAutoplay).toBeChecked();
+  await prefAutoplay.click();
+  await expect(prefAutoplay).not.toBeChecked();
   await action("Close Immersion preferences");
   await p.locator(".practice-hero").click();
   await p.locator(".practice-transport").waitFor({ timeout: 8000 });
@@ -55,7 +70,10 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
   await action("Pause");
   await action("Next moment");
   await action("Reveal dialogue");
-  await action("Bookmark this moment");
+  await action("Save this moment");
+  await expect(
+    p.getByRole("button", { name: "Moment saved", exact: true }),
+  ).toBeDisabled();
   await action("Back to Practice");
   const jump = async (name: RegExp) =>
     p.getByRole("button", { name }).first().click({ timeout: 6000 });

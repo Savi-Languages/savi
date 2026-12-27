@@ -1,3 +1,4 @@
+import { rainLookup } from "./readingLookups";
 import { test, expect } from "@playwright/test";
 
 test("select a phrase across words, or one character inside a token", async ({
@@ -5,9 +6,7 @@ test("select a phrase across words, or one character inside a token", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await page.getByText("Choose a word or phrase", { exact: true }).click();
   await page
     .getByRole("button", { name: "Character 1: 雨", exact: true })
@@ -73,9 +72,7 @@ test("legacy queued exports stay private while study uses Soak review", async ({
   const book = page.getByRole("button", { name: /雨上がりの散歩/ });
   await book.click();
   await expect(page.getByText(/Anki export/)).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/Anki/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Learn this word" }).click();
