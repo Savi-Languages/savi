@@ -21,9 +21,8 @@ name: Release desktop app (macOS + Windows)
 # they are all in. That way nobody ever sees a release that has macOS but not
 # Windows because the other runner is still linking.
 #
-# The builds are UNSIGNED — Developer ID notarization and Authenticode signing
-# are productization tasks (docs/immersion-loop-design.md). The release body
-# tells the user how to get past Gatekeeper and SmartScreen.
+# macOS uses ad-hoc signing. Neither platform has verified publisher
+# signatures. Leave platform security checks in place.
 #
 # Three architectures, each pinned in the `gate` job's leg list rather than
 # inherited from whatever a `-latest` runner happens to be (Windows on Arm is
@@ -388,16 +387,13 @@ jobs:
           releaseDraft: true
           prerelease: false
           releaseBody: |
-            Desktop builds for macOS (Apple Silicon), Windows x64, and Windows
-            on Arm. Windows x64 ships an `.exe` (NSIS) and an `.msi`; the Arm
-            build is `.exe` only, since the MSI bundler has no Arm support.
+            Desktop builds for macOS (Apple Silicon) and Windows x64.
+            Windows on Arm is optional and available only if an Arm installer
+            appears in the release assets.
 
-            **These builds are unsigned**, so both systems will object the
-            first time:
-
-            - **macOS** — right-click the app → **Open** → **Open**
-              (double-clicking only offers "Move to Trash").
-            - **Windows** — SmartScreen → **More info** → **Run anyway**.
+            macOS uses ad-hoc signing without notarization. Windows builds
+            are unsigned. If verification fails or the OS blocks installation,
+            stop and report the warning to the maintainers.
 
             Ambient capture needs the Screen & System Audio Recording permission
             on macOS 14.4+, and nothing at all on Windows 10 build 20348+
@@ -413,16 +409,7 @@ jobs:
     needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
-      # An `optional` matrix leg fails quietly by design — the proven platforms
-      # must be able to ship without it. The cost is that the release simply
-      # comes out short, and the first person to notice is whoever scrolls the
-      # assets list. v0.49.0 shipped with no Windows-on-Arm bundle and nothing
-      # said so.
-      #
-      # This does not gate the release (that would defeat `optional`); it names
-      # what is missing, in the run summary, where the answer to "what
-      # happened?" belongs.
-      - name: Say which bundles did not make it
+      - name: Verify required installers and report optional Arm status
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.gate.outputs.tag }}
@@ -432,21 +419,18 @@ jobs:
             --json assets --jq '.assets[].name')"
           echo "Assets in $TAG:"
           echo "$assets" | sed 's/^/  /'
-          missing=""
-          # Substring, not exact: the version is in every filename. The Arm
-          # bundle is only expected when its leg was asked for.
-          expected_all="aarch64.dmg x64-setup.exe"
-          [ "$ARM" = "true" ] && expected_all="$expected_all arm64-setup.exe"
-          for expected in $expected_all; do
-            case "$assets" in
-              *"$expected"*) ;;
-              *) missing="$missing $expected" ;;
-            esac
+          # Match complete filenames for this version, never a signature
+          # file or an installer left over from a different version.
+          prefix="Savi_${TAG#v}_"
+          for suffix in aarch64.dmg x64-setup.exe x64_en-US.msi; do
+            if ! grep -Fxq "$prefix$suffix" <<< "$assets"; then
+              echo "::error::Missing required installer $prefix$suffix"
+              exit 1
+            fi
           done
-          if [ -n "$missing" ]; then
-            echo "::warning title=Incomplete release::$TAG is" \
-              "missing:$missing — the matrix leg that builds it failed." \
-              "It is marked optional, so the release still went out."
+          if [ "$ARM" = "true" ] &&
+            ! grep -Fxq "${prefix}arm64-setup.exe" <<< "$assets"; then
+            echo "::warning::Optional Windows Arm installer is missing."
           fi
           if [ "$ARM" != "true" ]; then
             echo "::notice title=No Windows-on-Arm bundle::$TAG was built" \

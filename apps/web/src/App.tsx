@@ -1,12 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect } from "react";
 import {
   AuthGate,
   App as SaviApp,
   createAuthClient,
-  subscribeToAnalyticsEvents,
   type Session,
 } from "@savi/ui";
-import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
+import { startWebAnalytics } from "./posthog";
+
+const analytics = startWebAnalytics(import.meta.env);
 
 // The web app is a CLOUD client, so it must sign in. Supabase config is public
 // (safe in the bundle, like a Firebase web config) — locally from apps/.env
@@ -40,8 +41,13 @@ export default function App() {
   return (
     <AuthGate
       client={supabase}
+      onSignedOut={analytics?.clearIdentity}
       signedIn={(session, signOut) => (
-        <IdentifiedApp session={session} signOut={signOut} />
+        <IdentifiedApp
+          key={session.user.id}
+          session={session}
+          signOut={signOut}
+        />
       )}
     />
   );
@@ -54,37 +60,19 @@ function IdentifiedApp({
   session: Session;
   signOut(): void;
 }) {
-  const previousUserId = useRef<string | null>(null);
   const userId = session.user.id;
 
-  // Identified by account id ONLY.
-  //
-  // The wizard also sent `email`. Dropped deliberately: the id already
-  // correlates a person's sessions, which is all any funnel here needs, and
-  // the address is the one field that turns pseudonymous analytics into
-  // personal data held by a third party — in a product whose pitch is that
-  // what you watch stays yours. Add it back as one argument if you ever want
-  // PostHog to be a support tool, but make that the decision it is.
-  useEffect(() => {
-    if (!analyticsOn) return;
-    if (previousUserId.current === userId) return;
-    if (previousUserId.current) posthog.reset();
-    posthog.identify(userId);
-    markInternalPreRelease();
-    previousUserId.current = userId;
+  // AuthGate unmounts this account before sign-out and keeps it unmounted
+  // during recovery. Only resume attribution if it admits the account again.
+  useLayoutEffect(() => {
+    if (!analytics) return;
+    analytics.identify(userId);
+    const unsubscribe = analytics.subscribe();
+    return () => {
+      unsubscribe();
+      analytics?.releaseIdentity();
+    };
   }, [userId]);
 
-  useEffect(() => {
-    if (!analyticsOn) return;
-    return subscribeToAnalyticsEvents(({ event, properties }) =>
-      posthog.capture(event, properties),
-    );
-  }, []);
-
-  const handleSignOut = () => {
-    if (analyticsOn) posthog.reset();
-    signOut();
-  };
-
-  return <SaviApp key={userId} accountId={userId} onSignOut={handleSignOut} />;
+  return <SaviApp key={userId} accountId={userId} onSignOut={signOut} />;
 }

@@ -116,7 +116,7 @@ First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month 
 - macOS system-audio capture requires the Screen/Audio Recording permission; Core Audio process taps need macOS 14.4+, ScreenCaptureKit audio 13+. **Windows needs no permission at all** for loopback capture, but per-process loopback needs Windows 10 build 20348+ (the whole-endpoint mixdown works everywhere).
 - **Windows subprocesses must not pop a console.** The shipped app is a GUI process, so every console child it starts allocates a visible console window — ffmpeg runs several times per condense. Spawn external tools through `crate::proc::tool` (sets `CREATE_NO_WINDOW`), never `Command::new` directly; a Mac-only developer will not see the regression.
 - **Don't shell out to `date`, `pkill`, or friends.** Windows has none of them. The `/v2/info` build stamp computes its own timestamp for exactly this reason (it silently read `unknown` on Windows before SV-35).
-- Unsigned local builds are fine; Gatekeeper right-click→Open, or `"signingIdentity": "-"`. Signing matters only for distribution.
+- **macOS bundles are ad-hoc signed** (`signingIdentity: "-"`, `hardenedRuntime: false`). Keep OS protections enabled. See [docs/ci-cd.md](docs/ci-cd.md).
 - Root Cargo workspace MUST set `resolver = "2"` (virtual manifests default to 1; breaks Tauri feature unification).
 
 ## Explicit Confirmation

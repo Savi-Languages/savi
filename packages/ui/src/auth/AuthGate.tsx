@@ -31,6 +31,7 @@ interface Props {
   beforeSignOut?: () => Promise<boolean>;
   signOutSession?: SupabaseClient["auth"]["signOut"];
   signInPaused?: boolean;
+  onSignedOut?: () => void;
   /** Rendered once signed in, given the session + a sign-out callback. */
   signedIn: (session: Session, signOut: () => void) => ReactNode;
 }
@@ -47,6 +48,7 @@ export default function AuthGate({
   beforeSignOut,
   signOutSession,
   signInPaused,
+  onSignedOut,
   signedIn,
 }: Props) {
   const { session, ready, error, retry } = useSession(client);
@@ -67,6 +69,10 @@ export default function AuthGate({
   const previous = useRef<string | null>(null);
   const account = session?.user.id ?? "";
   const token = session?.access_token ?? "";
+
+  useEffect(() => {
+    if (ready && !session) onSignedOut?.();
+  }, [ready, session, onSignedOut]);
 
   useEffect(() => {
     if (!ready) return;

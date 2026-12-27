@@ -1,7 +1,7 @@
 {
   "name": "@savi/desktop",
   "private": true,
-  "version": "0.86.17",
+  "version": "0.86.18",
   "type": "module",
   "scripts": {
     "dev": "vite",
