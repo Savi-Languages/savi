@@ -34,8 +34,16 @@ test("card settings, sentence meaning, grading and review navigation", async ({
   await page.screenshot({ path: "../../.test-runtime/mixed-home.png" });
   await page.getByRole("button", { name: "Review options" }).click();
   await page.getByText("Card display", { exact: true }).click();
-  await page.getByLabel("Show play button before the answer").uncheck();
-  await page.keyboard.press("Escape");
+  const display = page.getByRole("dialog", { name: "Card display" });
+  const audio = display.getByRole("checkbox", { name: "Word audio" });
+  await expect(audio).toBeChecked();
+  await audio.uncheck();
+  await expect(audio).not.toBeChecked();
+  await display.getByRole("button", { name: "Done", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Review options" })
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.locator(".review-context-line")).toBeVisible();
   await expect(

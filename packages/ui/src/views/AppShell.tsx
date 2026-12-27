@@ -336,7 +336,11 @@ export default function AppShell({
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
       </main>
-      <div className="coast-dock" ref={mountHost} />
+      <div
+        className="coast-dock"
+        data-testid="now-playing-dock"
+        ref={mountHost}
+      />
 
       {/* Bottom bar — narrow viewports. The safe-area inset matters on iOS,
           where the home indicator would otherwise sit on top of the labels. */}

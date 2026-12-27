@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { rangeWords } from "./readerDictionary";
+import { rangeWords, readerDictionary } from "./readerDictionary";
+import { api } from "./instances";
+import * as card from "./reviewCard";
 import * as readingStudy from "./readingStudy";
 
 describe("dictionary facts for a partial selection", () => {
@@ -243,4 +245,38 @@ it("does not drop middle words from long pronunciation ranges", async () => {
   );
   expect(parts.map((w) => w.selected).join("")).toBe("二人が午後に出勤");
   expect(parts.map((w) => w.reading).join("")).toBe("ふたりがごごにしゅっきん");
+});
+
+it("falls back to the dictionary on older servers", async () => {
+  const dictionary = { lang: "ja", term: "雨", entries: [] };
+  const client = vi.spyOn(readingStudy, "readingStudyApi").mockReturnValue(api);
+  const prompt = vi
+    .spyOn(card, "reviewCardPrompt")
+    .mockRejectedValue(new card.MissingCloudCardRoute("Older server"));
+  const lookup = vi.spyOn(api, "getDict").mockResolvedValue(dictionary);
+  const item = { lang: "ja", focus: "雨" } as Parameters<
+    typeof readerDictionary
+  >[0];
+  const token = api.token;
+  try {
+    await expect(readerDictionary(item, "雨")).resolves.toEqual(dictionary);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith("ja", "雨");
+    lookup.mockClear();
+    prompt.mockRejectedValueOnce(Error("Card service temporarily unavailable"));
+    await expect(readerDictionary(item, "雨")).rejects.toThrow(
+      "temporarily unavailable",
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    prompt.mockImplementationOnce(async () => {
+      api.setToken("dev:different-dictionary-account");
+      throw new card.MissingCloudCardRoute("Older server");
+    });
+    await expect(readerDictionary(item, "雨")).rejects.toThrow("Older server");
+    expect(lookup).not.toHaveBeenCalled();
+  } finally {
+    api.setToken(token ?? "");
+    lookup.mockRestore();
+    prompt.mockRestore();
+    client.mockRestore();
+  }
 });

@@ -71,7 +71,7 @@ export default function ReadingPlaybackTools({
               onChange={(v) => onRate(Number(v))}
             />
             <label className="coast-after">
-              Pause after each passage
+              <span>Pause after each passage</span>
               <input
                 type="checkbox"
                 checked={intensive}

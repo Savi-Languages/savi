@@ -71,7 +71,12 @@ test("returning from a book restores its visible keyboard position", async ({
 test("the empty shelf explains a different learning language", async ({
   page,
 }) => {
-  await page.addInitScript(() => localStorage.setItem("savi.lang", "es"));
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "savi.lang." + JSON.stringify([location.origin, "reading-qa"]),
+      "es",
+    ),
+  );
   await page.goto("/qa/reading.html");
   await expect(
     page.getByRole("heading", {
@@ -235,14 +240,15 @@ test(
       .getByRole("status")
       .filter({ has: page.locator(".savi-loading") })
       .first();
-    const mark = status.locator(".savi-loading-mark");
+    const mark = status.locator(".coast-wave");
+    const pulse = mark.locator("i").first();
     await expect(mark).toBeVisible();
     await expect(mark).toHaveAttribute("aria-hidden", "true");
     const label = await status.innerText();
     expect(label.trim().length).toBeGreaterThan(0);
-    await expect(mark).toHaveCSS("animation-name", "savi-loading-turn");
+    await expect(pulse).toHaveCSS("animation-name", "coast-sound");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(mark).toHaveCSS("animation-name", "none");
+    await expect(pulse).toHaveCSS("animation-name", "none");
     await expect(status).toHaveText(label);
     await expect(page.locator("html")).toHaveAttribute(
       "data-qa-holding-library",

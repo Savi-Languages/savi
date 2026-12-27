@@ -1,3 +1,4 @@
+import { rainLookup } from "./readingLookups";
 import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
@@ -15,7 +16,7 @@ test("a ja-JP book appears on the Japanese shelf with word study", async ({
     page.getByText("Offline Japanese dictionary", { exact: true }),
   ).toBeVisible();
   await button("Close Reader settings").click();
-  await button("雨 (あめ): look up").click();
+  await page.getByRole("button", rainLookup).click();
   const sheet = page.getByRole("dialog", { name: "雨", exact: true });
   await expect(
     sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),

@@ -34,7 +34,12 @@ test("Continue reading identifies books in another language", async ({
   await expect(shelf.getByRole("button", { name: /Lluvia/ })).toContainText(
     "Español",
   );
-  await page.evaluate(() => localStorage.setItem("savi.lang", "es"));
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "savi.lang." + JSON.stringify([location.origin, "reading-qa"]),
+      "es",
+    ),
+  );
   await page.reload();
   await expect(shelf.getByRole("button", { name: /Lluvia/ })).toBeVisible();
   await expect(shelf.getByRole("button", { name: /春の雨/ })).toContainText(

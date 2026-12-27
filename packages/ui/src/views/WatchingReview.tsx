@@ -1,4 +1,5 @@
 import ReviewPreparationOptions from "./ReviewPreparationOptions";
+import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import { studyProgress } from "../lib/studyProgress";
 import { readingAccountScope } from "../lib/readingRepository";
 import ChoiceGroup from "../coast/ChoiceGroup";
@@ -158,6 +159,7 @@ export default function WatchingReview({
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
+  const [sessionKnown, setSessionKnown] = useState(0);
   const [audioState, setAudioState] = useState<
     "idle" | "loading" | "playing" | "paused"
   >("idle");
@@ -341,6 +343,7 @@ export default function WatchingReview({
     setSessionReviewed(0);
     setSessionAgain(0);
     setSessionSkipped(0);
+    setSessionKnown(0);
     setError("");
     setNow(Date.now());
     setItems(batch.items);
@@ -627,10 +630,16 @@ export default function WatchingReview({
         setLastKnown(undefined);
         setCompleted((old) => old.filter((id) => id !== target.id));
         if (session?.ids.includes(target.id))
-          setSessionSkipped((count) => Math.max(0, count - 1));
+          setSessionKnown((count) => Math.max(0, count - 1));
         return;
       }
-      if (rating === "already_known") setLastKnown(updated);
+      if (rating === "already_known") {
+        setLastKnown(updated);
+        finishItem(target.id);
+        setSessionKnown((count) => count + 1);
+        player.current?.pause();
+        return;
+      }
       if (
         [
           "again",
@@ -1124,6 +1133,7 @@ export default function WatchingReview({
               <p>
                 {session.title} · {sessionReviewed}{" "}
                 {sessionReviewed === 1 ? "word" : "words"} reviewed
+                {sessionKnown > 0 && <> · {sessionKnown} already known</>}
                 {sessionSkipped > 0 && <> · {sessionSkipped} skipped</>}
               </p>
               <dl>
@@ -1215,6 +1225,13 @@ export default function WatchingReview({
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-5">
           {preferencesOpen && !session && <ReviewPreparationOptions />}
+          {lang === "ja" && (
+            <EpisodeDiscoveryPanel
+              items={items}
+              onAdded={refreshAfterAdding}
+              expanded={preferencesOpen}
+            />
+          )}
           <h3>Cards per episode set</h3>
           <ChoiceGroup
             kind="filter"

@@ -612,8 +612,8 @@ dialog.coast-dialog[open] .pref-find + p {
   max-width: 720px;
 }
 .reading-reader[data-mode="read"] .reader-transport > button {
-  min-width: 42px;
-  min-height: 42px;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 15px;
   letter-spacing: -0.02em;
   font-weight: 700;
@@ -621,12 +621,16 @@ dialog.coast-dialog[open] .pref-find + p {
 .reading-reader[data-mode="read"] .reader-transport button.reading-play {
   background: var(--coast-accent);
   color: var(--coast-on-accent);
-  width: 44px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+.reading-reader[data-mode="read"] .reader-timeline input {
   height: 44px;
 }
 .reading-reader[data-mode="read"] .reader-timeline {
   line-height: 1.2;
-  grid-template-rows: 26px auto;
+  grid-template-rows: 44px auto;
   color: var(--coast-muted);
   font-size: 13.5px;
   font-weight: 510;

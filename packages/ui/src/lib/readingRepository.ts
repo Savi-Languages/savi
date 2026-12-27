@@ -750,7 +750,9 @@ export class ReadingRepository {
       if (!unavailable(result.error)) throw result.error;
       const serviceMissing = result.error instanceof ReadingServiceMissing;
       return {
-        books: summaries(serviceMissing ? [] : downloaded, true),
+        // Retain the last signed-in shelf when offline. Opening a title
+        // still requires its local text or a successful cloud response.
+        books: summaries(serviceMissing ? [] : index, true),
         offline: true,
         serviceMissing,
         ...queue,

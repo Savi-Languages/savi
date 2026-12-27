@@ -19,6 +19,7 @@ import {
   readingSummary,
   type ReadingRecord,
 } from "../../../packages/ui/src/lib/reading";
+import { resetAppLang } from "@ui/lib/appLang";
 import SaviApp from "@ui/App";
 import { navigate } from "@ui/lib/navigation";
 import ReadingPage, { useReadingLibraryState } from "@ui/views/ReadingPage";
@@ -1212,9 +1213,26 @@ export const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/review/card") {
     if (fixtureOptions.has("legacyCloud")) return respond({}, 404);
-    if (fixtureOptions.has("cardUnavailable")) return respond({}, 404);
+    if (fixtureOptions.has("cardUnavailable")) {
+      return respond({}, body.promptOnly && body.defaultPrompt ? 404 : 503);
+    }
     if (localDictionary) return localStudy(path, body);
     const sample = dictionarySamples[body.term ?? ""];
+    if (body.promptOnly && body.defaultPrompt) {
+      if (failDictionaryOnce) {
+        failDictionaryOnce = false;
+        return respond({ error: "QA dictionary temporarily unavailable" }, 503);
+      }
+      if (fixtureOptions.get("emptyDictionary") === "1") {
+        return respond({ html: "<p>No entries</p>", source: "savi" });
+      }
+      if (!sample) {
+        return respond(
+          { error: "This preview has a limited sample dictionary." },
+          503,
+        );
+      }
+    }
     const detailSample =
       body.term === "雨"
         ? '<div class="section"><div class="section-title">Kanji</div><p>雨 ' +
@@ -1227,7 +1245,8 @@ export const sampleFetch: typeof fetch = async (input, init) => {
       html: sample
         ? `<div class="reading">${sample.reading}</div><div ` +
           `class="section"><div class="section-title">Dictionary</div>` +
-          `<div class="sense"><span class="gloss">${sample.gloss}</span>` +
+          `<div class="sense"><span class="pos">${sample.pos}</span>` +
+          `<span class="gloss">${sample.gloss}</span>` +
           `</div></div>${detailSample}`
         : "<p>QA preview: no dictionary sample or live AI service for this " +
           "word.</p>",
@@ -1433,6 +1452,7 @@ export const sampleFetch: typeof fetch = async (input, init) => {
 };
 api.setBaseUrl(location.origin);
 api.setToken("dev:reading-qa");
+resetAppLang("reading-qa", location.origin);
 if (fixtureOptions.has("legacyPosition")) {
   positions.setUser("reading-qa");
   localStorage.setItem("savi.pos:" + showEpisodes[0].id, "6000");
@@ -1479,6 +1499,7 @@ function App() {
   if (fixtureOptions.has("coastAccount"))
     return (
       <SaviApp
+        accountId="reading-qa"
         listening={
           fixtureOptions.has("coastDesktop")
             ? {
@@ -1495,7 +1516,8 @@ function App() {
         onSignOut={() => sessionStorage.setItem("qa.signedOut", "yes")}
       />
     );
-  if (showFixture || fixtureOptions.has("library")) return <SaviApp />;
+  if (showFixture || fixtureOptions.has("library"))
+    return <SaviApp accountId="reading-qa" />;
   return route.page === "reading" && route.bookId ? (
     <ReaderView
       id={route.bookId}
@@ -1618,6 +1640,7 @@ void repository
       root.render(
         fixtureOptions.has("library") ? (
           <SaviApp
+            accountId="reading-qa"
             mobile
             mobileCapture={(entry) => <Device owner="qa" entry={entry} />}
           />

@@ -1,3 +1,4 @@
+import { rainLookup, roofLookup } from "./readingLookups";
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 // Development serves the source name. Release builds add a content hash.
@@ -42,9 +43,7 @@ test(
     await page.route(packUrl, (route) => route.abort());
     await page.goto("/qa/reading.html?expression=1&studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
-      .click();
+    await page.getByRole("button", roofLookup).click();
     await expect(
       page.getByRole("dialog", { name: "屋根裏", exact: true }),
     ).toBeVisible({ timeout: 30000 });
@@ -152,10 +151,7 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     try {
-      await page
-        .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-        .first()
-        .click();
+      await page.getByRole("button", rainLookup).first().click();
       await expect(
         page.getByRole("dialog", { name: "雨", exact: true }),
       ).toContainText("rain", { timeout: 5000 });
@@ -224,9 +220,7 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
   });
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toContainText("rain");
@@ -295,9 +289,7 @@ test(
       page.getByRole("button", { name: "Remove offline dictionary" }),
     ).toBeVisible({ timeout: 60000 });
     await page.getByRole("button", { name: "Close Reader settings" }).click();
-    await page
-      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
-      .click();
+    await page.getByRole("button", roofLookup).click();
     const dialog = page.getByRole("dialog", { name: "屋根", exact: true });
     await expect(page.locator("html")).toHaveAttribute(
       "data-qa-prefix-pending",

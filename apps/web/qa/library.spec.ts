@@ -17,7 +17,9 @@ test("Home opens one reader and returns to Home", async ({ page }) => {
   await tabs.getByRole("button", { name: "Saved" }).click();
   await expect(page).toHaveURL(/\/stats\/saved$/);
   await page.getByRole("button", { name: "Passages", exact: true }).click();
-  await expect(page.getByText("Bookmarked passages")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Saved passages", exact: true }),
+  ).toBeVisible();
 });
 
 test("one library opens the same episode in either mode", async ({ page }) => {
@@ -26,7 +28,8 @@ test("one library opens the same episode in either mode", async ({ page }) => {
   // The fixture seeds IndexedDB before it mounts the app.
   await nav.waitFor();
   const wide = (page.viewportSize()?.width ?? 0) >= 768;
-  await expect(nav.getByRole("button")).toHaveCount(wide ? 9 : 5);
+  await expect(nav.getByRole("button")).toHaveCount(wide ? 8 : 5);
+  await expect(nav.getByRole("button", { name: "Discover" })).toHaveCount(0);
   const library = nav.getByRole("button", { name: "Library" });
   await expect(library).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: /QA Show/ }).click();

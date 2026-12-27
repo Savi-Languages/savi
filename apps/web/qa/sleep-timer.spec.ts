@@ -258,12 +258,18 @@ test("a preview stays silent until a real playback gesture", async ({
   await activate(page.getByRole("button", { name: "Player settings" }));
   await activate(page.getByRole("button", { name: "Study report" }));
   const report = page.locator(".overlay.above-player");
-  await expect(report.locator(".overlay-body")).toBeVisible();
-  const mini = page.getByRole("button", { name: /Open the player/ });
+  await expect(
+    report.getByRole("heading", { name: "Study report", exact: true }),
+  ).toBeVisible();
+  const mini = page.getByRole("button", { name: "Open the player" });
+  await expect(mini).toBeVisible();
   const reportBounds = (await report.boundingBox())!;
   const miniBounds = (await mini.boundingBox())!;
   expect(reportBounds.y + reportBounds.height).toBeLessThan(miniBounds.y);
-  await activate(page.getByRole("button", { name: "Back to player" }));
+  await expect(audio).toHaveCount(2);
+  expect(await owner.evaluate((a) => a.paused)).toBe(false);
+  await expect(preview).not.toHaveAttribute("src", /.+/);
+  await activate(report.getByRole("button", { name: "Back to player" }));
 
   await activate(page.getByRole("button", { name: "Next line" }));
   await expect(page.getByRole("slider", { name: "Seek" })).toHaveValue("8000");

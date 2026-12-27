@@ -79,12 +79,14 @@ test("a new untimed Spotify target keeps its source and can be rated", async ({
   const button = (name: string | RegExp) => page.getByRole("button", { name });
   const press = (name: string | RegExp) => activate(button(name), info);
   await page.goto("/qa/?surface=spotify");
+  await press("Synthetic artist");
   await press(/Review Synthetic artist, Synthetic song/);
   await press("Show answer");
   await press("Other words I don’t know");
   await activate(page.getByRole("checkbox", { name: "秩序" }), info);
-  await press("Save 1 target");
+  await press("Add 1 to this session");
   await expect(page.getByText("Item 1 of 2", { exact: true })).toBeVisible();
+  await press("Close Other words");
   await press(/Review again soon/);
   await expect(
     page.getByRole("heading", { name: "秩序", exact: true }),
@@ -98,13 +100,14 @@ test("a new untimed Spotify target keeps its source and can be rated", async ({
     "https://open.spotify.com/track/1234567890123456789012",
   );
   await press("I already know this");
-  const done = page.getByRole("heading", { name: "Episode complete" });
+  const done = page.getByRole("heading", { name: "Session complete" });
   await expect(done).toBeVisible();
   await expect(
-    page.getByText("1 reviewed · 1 already known · 0 skipped"),
+    page.getByText(/1 word reviewed · 1 already known/),
   ).toBeVisible();
-  await press("Choose another episode");
-  await expect(page.getByText("2 episodes · 1 item ready")).toBeVisible();
+  await press("Back to episodes");
+  await press("Back to shows");
+  await press("Synthetic podcast");
   await press(/Review Synthetic podcast, Synthetic episode, 1 item ready/);
   await expect(
     page.getByRole("link", { name: "Open episode in Spotify" }),
@@ -114,14 +117,14 @@ test("a new untimed Spotify target keeps its source and can be rated", async ({
   );
   await press("Skip for now");
   await expect(done).toBeVisible();
-  await expect(page.getByText("0 reviewed · 1 skipped")).toBeVisible();
+  await expect(page.getByText(/0 words reviewed · 1 skipped/)).toBeVisible();
 });
 
 test(
   "episode review works with touch, expanded details and saved " +
     "preferences",
   async ({ page }, info) => {
-    test.setTimeout(300_000);
+    test.setTimeout(90_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(() => {
@@ -145,6 +148,10 @@ test(
     await page.getByLabel("Example sentences", { exact: true }).check();
     await page.getByLabel("Meaning and usage", { exact: true }).check();
     await checkLayout(page, info, "display-options");
+    await page
+      .getByRole("dialog", { name: "Card display" })
+      .getByRole("button", { name: "Done", exact: true })
+      .click();
 
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await expect(
@@ -195,12 +202,16 @@ test(
       info,
     );
     await page
-      .getByRole("button", { name: "Save 1 target" })
+      .getByRole("button", { name: "Add 1 to this session" })
       .scrollIntoViewIfNeeded();
     await checkLayout(page, info, "unknown-words");
-    await activate(page.getByRole("button", { name: "Save 1 target" }), info);
+    await activate(
+      page.getByRole("button", { name: "Add 1 to this session" }),
+      info,
+    );
     await expect(page.getByText(/Saved to this episode/)).toBeVisible();
     await page.getByRole("button", { name: "Close Other words" }).click();
+    await activate(page.getByRole("button", { name: "Card details" }), info);
     await page
       .getByRole("heading", { name: "Screenshot", exact: true })
       .scrollIntoViewIfNeeded();
@@ -209,26 +220,16 @@ test(
       .getByRole("heading", { name: "Sentence reading", exact: true })
       .scrollIntoViewIfNeeded();
     await checkLayout(page, info, "sentence-reading");
-    await activate(
-      page.getByRole("button", { name: /AI prompt & teaching preferences/ }),
-      info,
-    );
-    await page
-      .getByRole("textbox", { name: "Teaching preferences", exact: true })
-      .fill("Use concise English.");
-    await activate(
-      page.getByRole("button", { name: "Regenerate explanation" }),
-      info,
-    );
-    await expect(page.getByText(/Explanation updated/)).toBeVisible();
-    await activate(
-      page.getByText("Full AI prompt · read-only", { exact: true }),
-      info,
-    );
-    await expect(
-      page.getByRole("textbox", { name: "Full AI prompt", exact: true }),
-    ).toHaveAttribute("readonly", "");
-    await checkLayout(page, info, "prompt");
+    const details = page.getByRole("dialog", { name: "Card details" });
+    await details.getByRole("button", { name: "Ask a follow-up" }).click();
+    const questions = page.getByRole("dialog", { name: "Ask a follow-up" });
+    await questions.getByRole("button", { name: "How do I read it?" }).click();
+    await expect(questions.getByRole("log")).toContainText("いちじるしい");
+    await checkLayout(page, info, "follow-up");
+    await questions
+      .getByRole("button", { name: "Close Ask a follow-up" })
+      .click();
+    await details.getByRole("button", { name: "Close Card details" }).click();
     await activate(
       page.getByRole("button", { name: "I already know this" }),
       info,
@@ -354,16 +355,9 @@ test("AI generation and regeneration show a visible loading indicator", async ({
   page,
 }, info) => {
   await page.clock.install();
-  await page.goto("/qa/?ai=slow");
-  await activate(
-    page.getByRole("button", { name: "Antihero", exact: true }),
-    info,
-  );
-  await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
-  await activate(
-    page.getByRole("button", { name: "Show answer", exact: true }),
-    info,
-  );
+  await page.goto("/qa/?surface=savedDetails&ai=slow");
+  await activate(page.getByRole("button", { name: /^著しい/ }).first(), info);
+  await activate(page.getByRole("button", { name: "Card details" }), info);
   const progress = page
     .getByRole("status")
     .filter({ hasText: "AI is generating" });
@@ -405,8 +399,11 @@ test("AI generation and regeneration show a visible loading indicator", async ({
     page.getByRole("button", { name: /AI prompt & teaching preferences/ }),
     info,
   );
+  await page
+    .getByRole("textbox", { name: "Teaching preferences", exact: true })
+    .fill("Use concise English.");
   await activate(
-    page.getByRole("button", { name: "Regenerate explanation" }),
+    page.getByRole("button", { name: "Regenerate explanation", exact: true }),
     info,
   );
   const regeneration = page
@@ -418,6 +415,13 @@ test("AI generation and regeneration show a visible loading indicator", async ({
   await page.clock.fastForward(15000);
   await expect(regeneration).toHaveCount(0);
   await expect(page.getByText(/Explanation updated/)).toBeVisible();
+  await activate(
+    page.getByText("Full AI prompt · read-only", { exact: true }),
+    info,
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Full AI prompt", exact: true }),
+  ).toHaveAttribute("readonly", "");
 });
 
 test(
@@ -442,9 +446,8 @@ test(
       page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
-    await expect(
-      page.getByRole("button", { name: /Review Antihero/ }),
-    ).toHaveAccessibleName(/1 item ready/);
+    const episode = page.getByRole("button", { name: /Review Antihero/ });
+    await expect(episode).toHaveAccessibleName(/1 item ready/);
     await activate(page.getByRole("button", { name: "Sync now" }), info);
     await activate(episode, info);
     await expect(
@@ -462,18 +465,13 @@ test(
       page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
-    const episode = page.getByRole("button", { name: /Review Antihero/ });
-    await expect(episode).toHaveCount(0);
-    await activate(page.getByRole("button", { name: "All saved" }), info);
+    await expect(episode).toHaveAccessibleName(/0 items ready/);
     await expect(episode).toBeDisabled();
     await expect(episode).toContainText("Next review");
     await checkLayout(page, info, "waiting-until-due");
-    await activate(
-      page.getByRole("button", { name: "Ready", exact: true }),
-      info,
-    );
     await page.clock.fastForward(615000);
     await expect(episode).toBeEnabled();
+    await expect(episode).toHaveAccessibleName(/2 items ready/);
   },
 );
 
@@ -617,19 +615,28 @@ test("the player draws its controls as icons, not glyphs", async ({
     path: info.outputPath("player.png"),
     fullPage: true,
   });
-  await page.getByRole("button", { name: "Player settings" }).click();
-  const actions = page.getByRole("region", { name: "Episode actions" });
+  await expect(
+    page.getByRole("button", { name: "Play from 0:00" }),
+  ).toBeVisible();
+  const previousLine = page.getByRole("button", { name: "Previous line" });
+  const nextLine = page.getByRole("button", { name: "Next line" });
+  const seek = page.getByRole("slider", { name: "Seek" });
+  await expect(previousLine).toBeDisabled();
+  await expect(nextLine).toBeEnabled();
+  await activate(nextLine, info);
+  await expect(seek).toHaveValue("600");
+  await expect(nextLine).toBeDisabled();
+  await expect(previousLine).toBeEnabled();
+  await activate(previousLine, info);
+  await expect(seek).toHaveValue("0");
+  await activate(page.getByRole("button", { name: "Player settings" }), info);
+  const settings = page.getByRole("dialog", { name: "Player settings" });
+  const actions = settings.getByRole("region", { name: "Episode actions" });
   for (const name of ["Study report", "Choose capture"]) {
     const control = actions.getByRole("button", { name, exact: true });
     await expect(control).toBeVisible();
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
   }
-  // This fixture has one line starting at zero. Neither skip can move
-  // anywhere until playback has advanced enough to restart that line.
-  await expect(page.getByRole("button", { name: "Next line" })).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Previous line" }),
-  ).toBeDisabled();
 });
 
 /** A microphone that always works and always records enough to send. */
@@ -930,11 +937,26 @@ test(
     ).toBeVisible();
     await definition.getByRole("button", { name: "Close 秩序" }).click();
 
-    await activate(page.getByRole("button", { name: "Player settings" }), info);
-    const toggle = page.getByRole("switch", { name: "Show translations" });
+    const openTranscriptDisplay = async () => {
+      await activate(
+        page.getByRole("button", { name: "Player settings" }),
+        info,
+      );
+      const settings = page.getByRole("dialog", { name: "Player settings" });
+      await activate(
+        settings.getByText("Transcript display", { exact: true }),
+        info,
+      );
+      return settings;
+    };
+    const settings = await openTranscriptDisplay();
+    const toggle = settings.getByRole("switch", { name: "Show translations" });
     await expect(toggle).not.toBeChecked();
     await toggle.check();
-    await page.getByRole("button", { name: "Close player settings" }).click();
+    await activate(
+      settings.getByRole("button", { name: "Close Player settings" }),
+      info,
+    );
     await expect(
       page.getByText(
         "You significantly undermined the trust and order of the legal " +
@@ -952,9 +974,9 @@ test(
         .evaluate((main) => main.scrollWidth <= main.clientWidth + 1),
     ).toBe(true);
     await page.reload();
-    await activate(page.getByRole("button", { name: "Player settings" }), info);
+    const restored = await openTranscriptDisplay();
     await expect(
-      page.getByRole("switch", { name: "Show translations" }),
+      restored.getByRole("switch", { name: "Show translations" }),
     ).toBeChecked();
   },
 );
@@ -1246,7 +1268,16 @@ test("the mini player leaves the Takes rebuild button clear", async ({
   const audio = page.locator("audio:not(.take-audio)");
   await audio.evaluate((node) => node.setAttribute("data-before-rebuild", "1"));
   await activate(rebuild, info);
-  await expect(page.getByText("Rebuilt — 2 lines kept.")).toBeVisible();
+  const confirmation = page.getByRole("dialog", { name: "Rebuild episode" });
+  await expect(confirmation).toBeVisible();
+  await expect(audio).toHaveAttribute("data-before-rebuild", "1");
+  await activate(
+    confirmation.getByRole("button", { name: "Rebuild", exact: true }),
+    info,
+  );
+  await expect(
+    page.getByText("Rebuilt with 2 lines.", { exact: true }),
+  ).toBeVisible();
   await expect(page.locator("[data-before-rebuild]")).toHaveCount(0);
   await activate(reopen, info);
   await expect(button("Player settings")).toBeVisible();

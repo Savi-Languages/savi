@@ -7,6 +7,9 @@ test(
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
+      .getByRole("button", { name: "Book options", exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
 
@@ -46,6 +49,9 @@ test(
       .toBeGreaterThanOrEqual(16);
 
     await page
+      .getByRole("button", { name: "Book options", exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
     await colors.uncheck();
@@ -62,6 +68,9 @@ test(
     await page.goto("/qa/reading.html?colorStates=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
 
+    await page
+      .getByRole("button", { name: "Book options", exact: true })
+      .click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();

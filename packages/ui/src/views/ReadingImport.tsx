@@ -448,7 +448,7 @@ export default function ReadingImport({
   }
   const metadata = (
     <>
-      {(!initialAudio || hasFile || title || author) && (
+      {(hasFile || title || author) && (
         <>
           <label className="import-metadata">
             Title

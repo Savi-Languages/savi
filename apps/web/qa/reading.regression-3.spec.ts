@@ -1,3 +1,4 @@
+import { rainLookup } from "./readingLookups";
 import { test, expect } from "@playwright/test";
 
 test("saving a word confirms success inside the open study sheet", async ({
@@ -5,9 +6,7 @@ test("saving a word confirms success inside the open study sheet", async ({
 }) => {
   await page.goto("/qa/reading.html?failBookmarkOnce");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toBeVisible();
   const ratio = await sheet.evaluate(
@@ -25,9 +24,9 @@ test("saving a word confirms success inside the open study sheet", async ({
   await expect(sheet.getByText("Fixture bookmark outage")).toBeHidden();
   await save.click();
   const saved = sheet.getByRole("status").filter({
-    hasText: "Saved to your Soak bookmarks.",
+    hasText: "Saved to Soak.",
   });
-  await expect(saved).toHaveText("Saved to your Soak bookmarks.");
+  await expect(saved).toHaveText("Saved to Soak.");
   await expect(saved).toBeInViewport();
   await expect(failure).toHaveCount(0);
   await sheet.getByRole("button", { name: "Close 雨" }).click();
@@ -35,6 +34,6 @@ test("saving a word confirms success inside the open study sheet", async ({
     .getByRole("button", { name: "Open passage 1", exact: true })
     .click();
   await sheet.getByRole("button", { name: "Save passage" }).click();
-  const passage = sheet.getByText("Passage saved to your Soak bookmarks.");
+  const passage = sheet.getByText("Passage saved.");
   await expect(passage).toBeInViewport();
 });

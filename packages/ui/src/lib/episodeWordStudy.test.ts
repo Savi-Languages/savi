@@ -59,6 +59,10 @@ describe("Re-listen word study context", () => {
         startMs: 1000,
         endMs: 4000,
       });
+      expect(result.studyGroup.cues).toEqual([
+        { line: lines[0], offset: 0 },
+        { line: lines[1], offset: 2 },
+      ]);
       expect(result.token).toMatchObject({ text: "雨", textOffset: 2 });
       expect(result.token.startMs).toBeUndefined();
       expect(result.tokens.map((t) => t.text).join("")).toBe("雨、雨です。");

@@ -155,7 +155,10 @@ export default function ShowArtwork({
     >
       {(!art || loaded !== art) &&
         (coast ? (
-          <span className="coast-cover-placeholder">{tile.initials}</span>
+          <span className="coast-cover-placeholder">
+            <Landscape scene={tile.scene} />
+            <span className="show-initials">{tile.initials}</span>
+          </span>
         ) : (
           <>
             <Landscape scene={tile.scene} />

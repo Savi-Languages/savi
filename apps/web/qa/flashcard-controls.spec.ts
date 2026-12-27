@@ -102,8 +102,10 @@ test("recall estimates are opt-in and only appear on answers", async ({
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
   await page.getByRole("button", { name: "Review options" }).click();
-  await page.getByText("Card display", { exact: true }).click();
-  const setting = page.getByLabel("Show estimated recall on answers");
+  const settings = page.getByRole("dialog", { name: "Review options" });
+  const setting = settings.getByRole("switch", {
+    name: "Show estimated recall on answers",
+  });
   await expect(setting).not.toBeChecked();
   await setting.check();
   await page.keyboard.press("Escape");

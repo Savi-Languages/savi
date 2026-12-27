@@ -86,7 +86,7 @@ test(
         el.dispatchEvent(new Event("change", { bubbles: true }));
       });
     await page
-      .getByRole("button", { name: "Replay options", exact: true })
+      .getByRole("button", { name: "Playback options", exact: true })
       .click();
     // Sample at play, before a busy browser can run past the first second.
     const restart = await page

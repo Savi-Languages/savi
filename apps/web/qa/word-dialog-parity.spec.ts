@@ -1,3 +1,4 @@
+import { rainInPassage } from "./readingLookups";
 import { test, expect, type Page } from "@playwright/test";
 import { waitForAudioProgress } from "./audioProgress";
 
@@ -12,10 +13,7 @@ async function open(page: Page, mode: string, flags = "") {
   );
   if (mode === "reading") {
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨: look up", exact: true })
-      .last()
-      .click();
+    await page.getByRole("button", rainInPassage).last().click();
   } else {
     await page
       .locator(".line-text")
@@ -46,9 +44,7 @@ test("selecting text across the sheet edge keeps the word open", async ({
   await expect(sheet).toBeVisible();
   await page.mouse.click(x, outside);
   await expect(sheet).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "雨: look up" }).last(),
-  ).toBeFocused();
+  await expect(page.getByRole("button", rainInPassage).last()).toBeFocused();
 });
 
 for (const mode of ["reading", "episode"]) {
@@ -308,9 +304,7 @@ for (const mode of ["reading", "episode"]) {
       ).toBeNull();
     }
     await sheet.getByRole("button", { name: "Save word" }).click();
-    await expect(
-      sheet.getByText("Saved to your Soak bookmarks."),
-    ).toBeVisible();
+    await expect(sheet.getByText("Saved to Soak.")).toBeVisible();
     const saved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem("qa.saved-word")!),
     );
@@ -352,9 +346,7 @@ for (const mode of ["reading", "episode"]) {
       range.getByRole("button", { name: "Mark as known" }),
     ).toBeDisabled();
     await range.getByRole("button", { name: "Save selection" }).click();
-    await expect(
-      range.getByText("Saved to your Soak bookmarks."),
-    ).toBeVisible();
+    await expect(range.getByText("Saved to Soak.")).toBeVisible();
     const saved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem("qa.saved-word")!),
     );
@@ -370,7 +362,7 @@ for (const mode of ["reading", "episode"]) {
     const sheet = await open(page, mode);
     const native = await sheet.elementHandle();
     const quote = await sheet.locator(".reading-quote").elementHandle();
-    await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    await sheet.getByRole("button", rainInPassage).first().click();
     expect(await native!.evaluate((el) => el.isConnected)).toBe(true);
     expect(await quote!.evaluate((el) => el.isConnected)).toBe(true);
     await expect(sheet.locator(".reading-selected-word")).toHaveText("雨");
@@ -481,7 +473,7 @@ for (const mode of ["reading", "episode"]) {
       "data-pending-question",
       "yes",
     );
-    await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    await sheet.getByRole("button", rainInPassage).first().click();
     await page.evaluate(() =>
       window.dispatchEvent(new Event("qa:finish-answer")),
     );
