@@ -7,4 +7,3 @@ fi
 
 node loc-xliff.js
 crowdin --verbose push sources -T $CROWDIN_API_TOKEN
-

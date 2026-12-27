@@ -17,7 +17,7 @@ The first step to using asbplayer is to load subtitles onto a video source.
 ### Firefox
 
 :::warning
-asbplayer is missing some features on Firefox. See the [Compatibility](../compatibility#extension) section.  
+asbplayer is missing some features on Firefox. See the [Compatibility](../compatibility#extension) section.\
 :::
 
 1. Install the the Firefox addon from the Mozilla [addon store](https://addons.mozilla.org/en-US/firefox/addon/asbplayer-language-learning/) or from the [GitHub release](https://github.com/asbplayer/asbplayer/releases/latest).

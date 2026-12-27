@@ -14,4 +14,3 @@ LANGUAGE="$1"
 
 node loc-xliff.js
 crowdin --verbose push translations -l "$LANGUAGE" -T "$CROWDIN_API_TOKEN"
-

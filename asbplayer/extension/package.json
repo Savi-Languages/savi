@@ -1,7 +1,7 @@
 {
     "private": true,
     "name": "@project/extension",
-    "version": "0.1.0",
+    "version": "0.86.18",
     "type": "module",
     "scripts": {
         "dev": "wxt",

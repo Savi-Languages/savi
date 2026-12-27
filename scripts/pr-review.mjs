@@ -4,7 +4,6 @@
 //   pnpm pr-review <N>          # = pr-review:setup <N>
 //   pnpm pr-review:clean [N]    # one preview, or every preview
 //
-// (asbplayer runs the same file: `yarn pr-review …`.)
 //
 // GitHub's "mergeable" check only catches LINE conflicts. Branches that
 // diverged from main long ago can merge cleanly and still be wrong — main

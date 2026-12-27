@@ -3,8 +3,8 @@
 This fork adds **savi capture** to asbplayer: while you watch on Netflix/YouTube,
 it records the tab audio in media-time-keyed segments and ships them to the
 savi daemon, which stitches a **condensed, dialogue-only re-listening track**
-per episode and tracks your **known-words buckets**. The daemon + player live
-in the `savi` repo; this doc covers the _watching_ side.
+per episode and tracks your **known-words buckets**. The daemon lives in
+[crates](../crates). This document covers the watching side.
 
 Most of what people want from Language Reactor is already in asbplayer — it's
 just behind keybinds. This is the map.

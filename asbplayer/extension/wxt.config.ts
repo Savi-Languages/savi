@@ -2,6 +2,7 @@ import { defineConfig } from 'wxt';
 import type { ResolvedPublicFile, UserManifest, Wxt } from 'wxt';
 import fs from 'node:fs';
 import path from 'node:path';
+import { version as releaseVersion } from './package.json';
 
 const commonAssets = [
     { srcDir: path.resolve(__dirname, '../common/locales'), destDir: 'asbplayer-locales' },
@@ -77,10 +78,8 @@ export default defineConfig({
         },
     },
     manifest: ({ browser, mode }) => {
-        // Tracks the savi monorepo's GLOBAL semver (root package.json there) —
-        // bump this manually alongside `pnpm version:set` in the savi repo.
-        // (Independent of the upstream asbplayer version this fork came from.)
-        const version = '0.86.17';
+        // Chrome requires numeric components, including for prerelease builds.
+        const version = releaseVersion.split('-')[0];
         const isDev = mode === 'development';
         const devLabel = isDev ? ' (Dev)' : '';
         const title = `${extName}${devLabel}`;

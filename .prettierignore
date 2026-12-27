@@ -14,3 +14,6 @@ pnpm-lock.yaml
 # with JSON.stringify(…, 2). Letting prettier own the same files would have
 # the two fighting on every `pnpm version:set`.
 *.json
+
+# Formatted by the extension workspace in extension.yml.
+asbplayer/

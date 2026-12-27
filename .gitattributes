@@ -45,3 +45,7 @@
 *.wasm binary
 *.bin binary
 *.gguf binary
+
+# Preserve patch context markers and the pinned Yarn executable byte for byte.
+asbplayer/.yarn/patches/*.patch -whitespace
+asbplayer/.yarn/releases/*.cjs -whitespace

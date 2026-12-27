@@ -1,0 +1,57 @@
+name: Submit extension to Firefox
+
+on:
+  workflow_dispatch:
+    inputs:
+      browser:
+        type: choice
+        options:
+          - firefox
+          - firefox-android
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: asbplayer
+    env:
+      TARGET: ${{ inputs.browser }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify release tag
+        run: |
+          node ../scripts/set-version.mjs --check
+          version=$(node -p 'require("./extension/package.json").version')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - run: node ../scripts/extension.mjs install --immutable
+      - name: Package and verify
+        run: |
+          node ../scripts/extension.mjs workspace @project/extension \
+            run "zip:$TARGET"
+      - name: Submit the selected package
+        working-directory: asbplayer/extension
+        env:
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+        run: |
+          case "$TARGET" in
+            firefox) export FIREFOX_EXTENSION_ID=asbplayer-language-learning ;;
+            firefox-android) export FIREFOX_EXTENSION_ID=asbplayer-android ;;
+            *) exit 1 ;;
+          esac
+          node ../.yarn/releases/yarn-3.2.0.cjs run wxt submit \
+            --firefox-zip .output/*-"$TARGET".zip \
+            --firefox-sources-zip .output/*-sources.zip \
+            --firefox-channel listed

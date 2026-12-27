@@ -2,7 +2,6 @@
 //
 // Blackbox: builds a bare "origin" whose refs/pull/N/head refs stand in for
 // GitHub PRs, clones it, and drives the script the way `pnpm pr-review` does.
-// asbplayer carries an identical copy of the script, so this covers it too.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

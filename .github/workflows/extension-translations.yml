@@ -1,0 +1,49 @@
+name: Extension translations
+
+on:
+  workflow_dispatch:
+    inputs:
+      direction:
+        type: choice
+        required: true
+        options:
+          - pull
+          - push
+
+jobs:
+  translations:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: asbplayer/scripts/loc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --workspaces=false
+      - run: npm install --global @crowdin/cli
+      - name: Synchronize extension translations
+        env:
+          CROWDIN_API_TOKEN: ${{ secrets.CROWDIN_API_TOKEN }}
+          DIRECTION: ${{ inputs.direction }}
+        run: |
+          case "$DIRECTION" in
+            pull) ./pull ;;
+            push) ./push-new-source-strings ;;
+            *) exit 1 ;;
+          esac
+      - uses: peter-evans/create-pull-request@v7
+        if: inputs.direction == 'pull'
+        with:
+          branch: extension/translations-${{ github.run_id }}
+          title: Refresh browser extension translations
+          commit-message: Refresh browser extension translations
+          add-paths: asbplayer/
