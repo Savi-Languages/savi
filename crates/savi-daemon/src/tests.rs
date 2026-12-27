@@ -7235,12 +7235,18 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         .unwrap();
     let mut legacy = body.clone();
     legacy.as_object_mut().unwrap().remove("eligible");
-    let (status, _) = send(
-        &env,
-        post_json_split("/v2/targets/mine", &jwt, legacy.clone()),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    let mut no_consent = body.clone();
+    no_consent.as_object_mut().unwrap().remove("autoMineToAnki");
+    for incomplete in [legacy.clone(), no_consent] {
+        let (status, _) =
+            send(&env, post_json_split("/v2/targets/mine", &jwt, incomplete))
+                .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    // A LAN-only client can supply a decision but no verified account.
+    let (status, _) =
+        send(&env, post_json("/v2/targets/mine", body.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     for (request, created) in [(body, true), (legacy, false)] {
         let (status, result) =
             send(&env, post_json_split("/v2/targets/mine", &jwt, request))
