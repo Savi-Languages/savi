@@ -361,10 +361,8 @@ async fn save_inner(
             .watch_review_list(&user)
             .await?
             .into_iter()
+            .filter(|v| v.kind != "bookmark")
             .find(|v| {
-                if v.kind == "bookmark" {
-                    return false;
-                }
                 if b.text_timing == "untimed" {
                     // The stored ID follows the submitted focus, even when
                     // the assessment chooses a different focus for the card.
