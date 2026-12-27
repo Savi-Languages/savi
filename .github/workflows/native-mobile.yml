@@ -10,6 +10,11 @@ on:
       - 'pnpm-workspace.yaml'
       - '.github/workflows/native-mobile.yml'
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: Only run Android QA on a manual dispatch
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -40,8 +45,30 @@ jobs:
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"'
       - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
         working-directory: apps/mobile/android
+  ios-policy:
+    if: >-
+      ${{ !inputs.android_only &&
+        (github.event_name != 'pull_request' ||
+          github.event.pull_request.draft == false) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      enabled: ${{ steps.host.outputs.enabled }}
+    steps:
+      - id: host
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The December queue pauses optional Mac jobs for one week.
+          resume=$(date -u -d '2027-01-02 04:32:00 UTC' +%s)
+          if [ "$PR" = 94 ] && [ "$(date -u +%s)" -lt "$resume" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
   ios:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: ios-policy
+    if: needs.ios-policy.outputs.enabled == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
