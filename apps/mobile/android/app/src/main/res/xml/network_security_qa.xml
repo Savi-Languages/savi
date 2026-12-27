@@ -1,3 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the separately installed QA app can reach an adb-reversed loopback fixture. -->
-<network-security-config><base-config cleartextTrafficPermitted="false" /><domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config></network-security-config>
+<!-- The QA app can reach the adb-reversed loopback fixture only. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
