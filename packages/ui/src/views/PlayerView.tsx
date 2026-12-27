@@ -588,12 +588,12 @@ export default function PlayerView({
         fallbackRevokeRef.current?.();
         fallbackRevokeRef.current = resolved.revoke ?? null;
         if (takeRevision > 0 && latestEpisodeRef.current.source === "daemon") {
-        const src = new URL(resolved.url, location.href);
-        src.searchParams.set("takeRevision", String(takeRevision));
-        setAudioSrc(src.href);
-      } else {
-        setAudioSrc(resolved.url);
-      }
+          const src = new URL(resolved.url, location.href);
+          src.searchParams.set("takeRevision", String(takeRevision));
+          setAudioSrc(src.href);
+        } else {
+          setAudioSrc(resolved.url);
+        }
       })
       .catch((e: unknown) => {
         if (sourceGenRef.current !== gen) return;
@@ -2166,7 +2166,7 @@ export default function PlayerView({
           audio.pause();
           return;
         }
-        pauseTakePreviews();
+        pauseTakePreviews(audio);
         setAudioError(null);
         sentencePreviewRef.current?.observePlay();
         subtitleBoundaryRef.current.observePlay();
@@ -2532,8 +2532,11 @@ export default function PlayerView({
                 "rounded-full bg-accent text-accent-ink"
               }
               aria-label={
-                competingAudio ? "Playback paused during Review"
-                  : showPause ? "Pause" : "Play"
+                competingAudio
+                  ? "Playback paused during Review"
+                  : showPause
+                    ? "Pause"
+                    : "Play"
               }
             >
               <Icon name={showPause ? "pause" : "play"} size={18} />

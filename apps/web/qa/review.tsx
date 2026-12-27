@@ -841,8 +841,8 @@ if (surface === "takes") {
 }
 createRoot(document.getElementById("root")!).render(
   surface === "current-audio" ||
-  surface === "continuous-audio" ||
-  surface === "takes" ? (
+    surface === "continuous-audio" ||
+    surface === "takes" ? (
     <SaviApp accountId="qa-account" />
   ) : surface === "reader-player-ownership" ? (
     <ReaderPlayerOwnershipSample />
