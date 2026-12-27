@@ -5988,7 +5988,11 @@ async fn sync_ack_rechecks_a_finish_claimed_after_verification() {
                 )
                 .unwrap();
             assert_eq!(capture_id, "late_finish");
-            let (_, pending) = manager.take_for_finish(&capture_id).unwrap();
+            let request = capture::FinishRequest::Client(None);
+            let (_, pending) = manager
+                .take_for_finish(&capture_id, request, || {})
+                .unwrap()
+                .expect("the active session must be claimed");
             assert!(!manager.is_active(&capture_id));
             claimed.send(pending).unwrap();
         },
