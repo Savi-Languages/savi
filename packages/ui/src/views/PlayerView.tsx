@@ -2730,8 +2730,9 @@ export default function PlayerView({
           className={
             withSidebar
               ? "relative z-20 w-full"
-              : "fixed inset-x-2 " +
-                "bottom-[calc(8px+env(safe-area-inset-bottom))] z-40 " +
+              : // Above the report (20), below modal backdrops (30).
+                "fixed inset-x-2 z-[25] " +
+                "bottom-[calc(8px+env(safe-area-inset-bottom))] " +
                 "md:bottom-3 md:left-2 md:right-3"
           }
         >
