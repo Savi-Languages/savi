@@ -153,3 +153,24 @@ test("a generic filename can still contain an implementation plan", () => {
   const errors = inspect([moduleFile, guide("capture.md"), page]);
   assert.match(errors.join("\n"), /temporary work/);
 });
+
+test("extension tutorials have individual paths and size limits", () => {
+  const path = "asbplayer/extension/public/assets/tutorial.mp4";
+  assert.deepEqual(inspect([{ path, size: 2 * 1024 ** 2 }]), []);
+  assert.match(inspect([{ path, size: 3 * 1024 ** 2 }])[0], /exceeds/);
+  const extra = { path: "asbplayer/docs/static/video/recording.mp4" };
+  assert.match(inspect([extra])[0], /generated/);
+});
+
+test("Docusaurus routes resolve only to actual pages", () => {
+  const root = "asbplayer/docs/";
+  const index = doc(root + "blog/2025-05-31-news.mdx", "[A](../docs/a)");
+  const page = doc(root + "docs/a.md", "# `[](/pattern)`");
+  assert.deepEqual(inspect([index, page]), []);
+  assert.match(inspect([index])[0], /missing path/);
+  const sample = doc(root + "docs/b.md", "`[x](fake)` [y](real)");
+  const errors = inspect([sample]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /missing path .*real/);
+  assert.match(inspect([doc("asbplayer/notes.md")])[0], /list owner/);
+});

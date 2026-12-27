@@ -291,6 +291,8 @@ cloud's is unauthenticated text.
 | [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](review-knowledge-roadmap.md), [Provider pilot](review-provider-pilot.md) |
 | [Cloud](../crates/savi-cloud/) | Prior review evidence | [Coverage](study-coverage-review-2026-10-11.md), [Findings](review-79-adversarial-review.md), [Acceptance](review-79-completion.md) |
 | [Cloud](../crates/savi-cloud/) | Network and deployment evidence | [Hosting](firebase-egress.md), [Latency](egress-latency-2026-10-11.md), [October 10](egress-verification-2026-10-10.md), [October 11](egress-verification-2026-10-11.md), [Release checks](egress-final-readiness-2026-10-11.md) |
+| [Browser](../asbplayer/extension/) | Development and packaging | [Build guide](browser-extension.md), [Integration](../asbplayer/SAVI.md), [Anki](../asbplayer/plugins/anki/asbplayer-plugin/config.md) |
+| [Browser](../asbplayer/extension/) | Design decisions | [Layout](../asbplayer/docs/design/savi-extension-redesign.md), [Language selection](../asbplayer/docs/superpowers/specs/2026-08-06-language-gate-design.md) |
 | [CI](../.github/workflows/) | Build and release checks | [CI](ci-cd.md), [Windows](windows.md), [Runbook](manual-verification.md), [Phone QA](mobile-review-qa.md) |
 
 The owning module maintains these references. Keep each endpoint or table
