@@ -118,7 +118,11 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   const root = page.locator(".transcript");
   const middle = root.locator(".line").nth(61);
   const word = middle.getByRole("button", { name: "雨", exact: true }).first();
-  await word.scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.fonts.ready);
+  await word.evaluate((button) => {
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  await expect(word).toBeInViewport({ ratio: 1 });
   // As a long transcript scrolls, the browser replaces offscreen row
   // estimates with measured heights. Capture the layout at the actual tap.
   const geometry = () =>
@@ -158,7 +162,13 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   const close = page.getByRole("button", { name: "Close 雨" });
   await close.click();
   await expect(distant).toHaveCount(0);
-  expect(await geometry()).toEqual(original);
+  // Releasing offscreen rows lets the browser refine their estimated
+  // heights. Check that scroll anchoring compensates for those changes
+  // without moving the word by even one visible pixel.
+  const [top, height, y] = await geometry();
+  expect(Math.abs(y - original[2])).toBeLessThan(1);
+  const reflow = height - original[1];
+  expect(Math.abs(top - original[0] - reflow)).toBeLessThanOrEqual(1);
   await expect(word).toBeFocused();
   await word.click();
   await expect(close).toBeVisible();
