@@ -17,7 +17,7 @@
         "yarn-upgrade-all": "^0.7.5"
     },
     "scripts": {
-        "verify": "scripts/loc/loc-keys-match && scripts/loc/loc-codes-in-extension-config && scripts/page-file-references-are-correct && yarn workspace @project/common run test && yarn workspace @project/client run test && yarn workspace @project/extension run test && yarn run eslint common extension/src && yarn run pretty:check",
+        "verify": "node scripts/check-resources.mjs && yarn workspace @project/common run test --runInBand && yarn workspace @project/client run test --runInBand && yarn workspace @project/extension run test --runInBand && yarn run eslint common extension/src && yarn run pretty:check",
         "pretty": "yarn prettier --write './(client|common|extension)/**/*.(js|ts|tsx|css)'",
         "pretty:check": "yarn prettier --check './(client|common|extension)/**/*.(js|ts|tsx|css)'",
         "build:extension": "yarn workspace @project/extension run build",

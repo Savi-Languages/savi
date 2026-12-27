@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkResources } from "../asbplayer/scripts/check-resources.mjs";
 import { isMain } from "./is-main.mjs";
 
 export function verifyManifest(manifest, release) {
@@ -15,6 +17,16 @@ export function verifyManifest(manifest, release) {
 
 if (isMain(import.meta.url)) {
   const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-  const path = "asbplayer/extension/.output/chrome-mv3/manifest.json";
-  verifyManifest(read(path), read("package.json").version);
+  const output = "asbplayer/extension/.output/chrome-mv3";
+  verifyManifest(
+    read(join(output, "manifest.json")),
+    read("package.json").version,
+  );
+  const { scripts } = checkResources("asbplayer");
+  for (const script of scripts) {
+    if (!existsSync(join(output, script))) {
+      throw new Error("Missing packaged page script: " + script);
+    }
+  }
+  console.log("Verified Chrome MV3 and " + scripts.length + " page scripts");
 }
