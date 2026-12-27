@@ -460,8 +460,7 @@ it.each(["permissions", "verification"])(
     expect(
       calls.filter((c) => c.method === "DELETE").map((c) => c.url),
     ).toEqual([
-      "http://localhost:4670/v2/episodes/Good%2FEp1" +
-        "/sync-manifest",
+      "http://localhost:4670/v2/episodes/Good%2FEp1" + "/sync-manifest",
     ]);
   },
 );

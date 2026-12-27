@@ -596,9 +596,8 @@ export default function PlayerView({
   const pendingSeekMs = useCallback(() => {
     const seek = pendingSeekRef.current;
     if (seek?.key !== sidecarKey) return null;
-    const limit = heldRestoreRef.current === null
-      ? getDeclaredDriveDuration()
-      : null;
+    const limit =
+      heldRestoreRef.current === null ? getDeclaredDriveDuration() : null;
     return Math.min(seek.ms, limit ?? seek.ms);
   }, [getDeclaredDriveDuration, sidecarKey]);
   // null outside a source swap. While waiting for metadata, retain the
@@ -966,9 +965,7 @@ export default function PlayerView({
   // seek bar and the resume rules go by; a position past what the element
   // knows yet is HELD (`pendingSeekRef`) and applied when it gets there.
   const indexedDriveDurationMs =
-    indexedDriveRange?.key === audioKey
-      ? indexedDriveRange.durationMs
-      : null;
+    indexedDriveRange?.key === audioKey ? indexedDriveRange.durationMs : null;
   const displayedDurationMs = indexedDriveDurationMs ?? unboundedDurationMs;
   const boundDriveScrub = (ms: number) =>
     Math.min(ms, indexedDriveDurationMs ?? ms);
@@ -1683,69 +1680,76 @@ export default function PlayerView({
   // Drive token (a killed worker forgets it — see swDriveToken.ts), `load()`
   // again, and resume where it was. Without this an errored element stays
   // errored and every play() rejects with NotSupportedError until remount.
-  const recoverAudio = useCallback(async (andPlay: boolean) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    // One at a time: a second tap / lock-screen play / auto-retry during the
-    // await would `load()` again and abort the first `play()`.
-    if (recoveringRef.current) return;
-    recoveringRef.current = true;
-    wantPlayRef.current = andPlay;
-    if (!andPlay) setPlaying(false);
-    const generation = sourceGenRef.current;
-    let reloaded = false;
-    try {
-      // Where the listener was. The element reads 0 after an early failure;
-      // fall back to the last position known to be theirs, then the UI's.
-      const at = recoveryPositionMs(
-        audio.currentTime * 1000,
-        lastGoodRef.current?.posMs ?? currentMsRef.current,
-      );
-      setAudioError(null);
+  const recoverAudio = useCallback(
+    async (andPlay: boolean) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      // One at a time: a second tap / lock-screen play / auto-retry during the
+      // await would `load()` again and abort the first `play()`.
+      if (recoveringRef.current) return;
+      recoveringRef.current = true;
+      wantPlayRef.current = andPlay;
+      if (!andPlay) setPlaying(false);
+      const generation = sourceGenRef.current;
+      let reloaded = false;
       try {
-        await primeServiceWorkerToken();
-      } catch {
-        // The worker can still pull a token itself; let the load decide.
-      }
-      // Left the player during the wait: a detached <audio> with a src
-      // still plays, and nothing on screen could stop it.
-      if (
-        !mountedRef.current ||
-        audioRef.current !== audio ||
-        sourceGenRef.current !== generation ||
-        !audio.isConnected
-      )
-        return;
-      if (at !== null) {
-        holdSeek(at);
-        heldRestoreRef.current = null;
-        showSeekTarget(at); // the reload snaps the element to 0 meanwhile
-      }
-      // A MediaSource URL can't be reloaded: the stream starts a fresh one.
-      if (streamRef.current) streamRef.current.restart();
-      else audio.load();
-      reloaded = true;
-    } finally {
-      // Released as soon as the reload is issued — NOT after `play()`: a
-      // network error after metadata never settles the pending play
-      // promise, and a guard held across it would block every later
-      // Retry and Play for the rest of the mount.
-      recoveringRef.current = false;
-    }
-    if (reloaded && wantPlayRef.current && !sleepTimer.current?.expireIfDue()) {
-      await audio.play().catch((e: unknown) => {
-        if (audio.error) return; // onError reports it
-        // A newer load() superseding this one is not a failure to show.
-        if (wasInterrupted(e)) return;
-        setAudioError(
-          toSaviError(e, {
-            component: "ui.playerView",
-            code: "playback_failed",
-          }),
+        // Where the listener was. The element reads 0 after an early failure;
+        // fall back to the last position known to be theirs, then the UI's.
+        const at = recoveryPositionMs(
+          audio.currentTime * 1000,
+          lastGoodRef.current?.posMs ?? currentMsRef.current,
         );
-      });
-    }
-  }, [holdSeek]);
+        setAudioError(null);
+        try {
+          await primeServiceWorkerToken();
+        } catch {
+          // The worker can still pull a token itself; let the load decide.
+        }
+        // Left the player during the wait: a detached <audio> with a src
+        // still plays, and nothing on screen could stop it.
+        if (
+          !mountedRef.current ||
+          audioRef.current !== audio ||
+          sourceGenRef.current !== generation ||
+          !audio.isConnected
+        )
+          return;
+        if (at !== null) {
+          holdSeek(at);
+          heldRestoreRef.current = null;
+          showSeekTarget(at); // the reload snaps the element to 0 meanwhile
+        }
+        // A MediaSource URL can't be reloaded: the stream starts a fresh one.
+        if (streamRef.current) streamRef.current.restart();
+        else audio.load();
+        reloaded = true;
+      } finally {
+        // Released as soon as the reload is issued — NOT after `play()`: a
+        // network error after metadata never settles the pending play
+        // promise, and a guard held across it would block every later
+        // Retry and Play for the rest of the mount.
+        recoveringRef.current = false;
+      }
+      if (
+        reloaded &&
+        wantPlayRef.current &&
+        !sleepTimer.current?.expireIfDue()
+      ) {
+        await audio.play().catch((e: unknown) => {
+          if (audio.error) return; // onError reports it
+          // A newer load() superseding this one is not a failure to show.
+          if (wasInterrupted(e)) return;
+          setAudioError(
+            toSaviError(e, {
+              component: "ui.playerView",
+              code: "playback_failed",
+            }),
+          );
+        });
+      }
+    },
+    [holdSeek],
+  );
 
   const pausePlayback = useCallback(() => {
     const audio = audioRef.current;
