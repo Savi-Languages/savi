@@ -52,7 +52,7 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
     expect(slack).toBeLessThan(58);
   }
   const prefAutoplay = prefs.getByRole("switch", {
-    name: "Autoplay next episode",
+    name: /^Play the next episode/,
   });
   await expect(prefAutoplay).not.toBeChecked();
   await prefAutoplay.click();

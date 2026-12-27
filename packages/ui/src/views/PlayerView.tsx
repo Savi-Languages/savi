@@ -3231,25 +3231,33 @@ export default function PlayerView({
           </button>
         </header>
 
-        {(error ?? audioError) !== null && (
+        {audioError !== null && (
+          <div className="player-audio-fault">
+            <FaultNotice fault={audioError} />
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                if (audioSrc === null && !streamRef.current) {
+                  setAudioError(null);
+                  setAudioUrlNonce((n) => n + 1);
+                } else void recoverAudio(false);
+              }}
+            >
+              Retry audio
+            </button>
+          </div>
+        )}
+
+        {error !== null && (
           <div className="center-state">
             <div>
               <p>Couldn't load the episode.</p>
-              <FaultNotice fault={(error ?? audioError)!} />
+              <FaultNotice fault={error} />
               <button
+                type="button"
                 className="primary-btn"
-                onClick={() => {
-                  if (error !== null) setReloadNonce((n) => n + 1);
-                  // The transcript retry alone left a failed <audio> failed. If
-                  // the URL itself never resolved there is nothing to reload —
-                  // resolve it again.
-                  if (audioError !== null) {
-                    if (audioSrc === null && !streamRef.current) {
-                      setAudioError(null);
-                      setAudioUrlNonce((n) => n + 1);
-                    } else void recoverAudio(false);
-                  }
-                }}
+                onClick={() => setReloadNonce((n) => n + 1)}
               >
                 Retry
               </button>

@@ -66,16 +66,17 @@ test(
     const meanings = page.getByRole("region", { name: "Dictionary meanings" });
     await expect(meanings.getByRole("heading", { name: "noun" })).toBeVisible();
     await expect(meanings.getByRole("listitem")).toHaveText("rain");
-    const button = (name: string) =>
-      page.getByRole("button", { name, exact: true });
-    await button("Dictionary details").click();
+    const toggle = page
+      .locator("summary")
+      .filter({ hasText: /^Dictionary details$/ });
+    await toggle.click();
     const details = page.getByRole("region", { name: "Dictionary details" });
     await details.getByRole("button", { name: "Remove saved copy" }).click();
     await details.getByRole("button", { name: "Save offline" }).click();
     await expect(
       details.getByRole("button", { name: "Remove saved copy" }),
     ).toBeVisible();
-    await button("Dictionary details").click();
+    await toggle.click();
     await expect(details).toBeHidden();
     await expect(meanings).toBeVisible();
   },

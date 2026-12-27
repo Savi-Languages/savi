@@ -22,6 +22,8 @@ apps/web/public/sw.js
 
 # Isolated mobile browser QA screenshots, traces, and build logs.
 /.test-runtime/mobile-review/
+/.test-runtime/reading/visual/
+/.test-runtime/*.png
 
 # Bundled ffmpeg/ffprobe sidecars — ~70MB, fetched by scripts/fetch-ffmpeg.mjs
 # (LGPL builds; see that script before changing where they come from).

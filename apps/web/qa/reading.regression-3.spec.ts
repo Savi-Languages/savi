@@ -7,12 +7,12 @@ test("saving a word confirms success inside the open study sheet", async ({
   await page.goto("/qa/reading.html?failBookmarkOnce");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page.getByRole("button", rainLookup).click();
-  const sheet = page.getByRole("dialog");
+  const sheet = page.getByRole("dialog", { name: "雨", exact: true });
   await expect(sheet).toBeVisible();
   const ratio = await sheet.evaluate(
     (el) => el.getBoundingClientRect().height / window.innerHeight,
   );
-  expect(ratio).toBeCloseTo(0.8, 1);
+  expect(ratio).toBeCloseTo(0.7, 2);
   await sheet.getByText("Ask a follow-up", { exact: true }).click();
   const body = sheet.locator(".reading-dialog-body");
   await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
@@ -33,7 +33,11 @@ test("saving a word confirms success inside the open study sheet", async ({
   await page
     .getByRole("button", { name: "Open passage 1", exact: true })
     .click();
-  await sheet.getByRole("button", { name: "Save passage" }).click();
-  const passage = sheet.getByText("Passage saved.");
+  const passageSheet = page.getByRole("dialog", {
+    name: "Passage 1",
+    exact: true,
+  });
+  await passageSheet.getByRole("button", { name: "Save passage" }).click();
+  const passage = passageSheet.getByText("Passage saved.");
   await expect(passage).toBeInViewport();
 });

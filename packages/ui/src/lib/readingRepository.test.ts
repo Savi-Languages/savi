@@ -1086,7 +1086,9 @@ it("lists only books with saved text during an outage", async () => {
   expect((await repo.list()).books).toHaveLength(2);
   await repo.open(doc.id);
   offline = true;
-  expect((await repo.list()).books.map(({ id }) => id)).toEqual([doc.id]);
+  const shelf = await repo.list();
+  expect(shelf.books.map(({ id }) => id)).toEqual([doc.id]);
+  expect(shelf.onlineOnly?.map(({ id }) => id)).toEqual([other.document.id]);
   expect((await repo.open(doc.id)).record.document).toEqual(doc);
   offline = false;
   expect((await repo.list()).books).toHaveLength(2);

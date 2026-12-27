@@ -152,6 +152,24 @@ describe("resume before audio metadata", () => {
     }
   });
 
+  it("checkpoints a timeline seek while the audio is still loading", () => {
+    const { audio, player, ready, metadata } = setup();
+    try {
+      player.resumeAt(1000, ready);
+      expect(player.checkpointPositionMs).toBeUndefined();
+      player.seek(5000);
+      expect(player.positionRestored).toBe(false);
+      expect(player.checkpointPositionMs).toBe(5000);
+
+      audio.currentTime = 0;
+      metadata();
+      expect(player.positionRestored).toBe(true);
+      expect(player.checkpointPositionMs).toBe(5000);
+    } finally {
+      player.dispose();
+    }
+  });
+
   it("allows a clip past the last cue when duration is zero", async () => {
     const { audio, player, metadata } = setup();
     try {

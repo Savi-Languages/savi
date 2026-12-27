@@ -252,6 +252,14 @@ export class ReadingPlayer {
   get positionRestored() {
     return this.resumeMs === null && this.pendingSeek === null;
   }
+  get checkpointPositionMs() {
+    // A timeline seek can be saved before the decoder is ready. Preserve
+    // the existing checkpoint while restoring it or validating a passage.
+    if (this.resumeMs !== null || this.pendingStartMs !== null) return;
+    return this.pendingSeek
+      ? Math.round(this.pendingSeek.target)
+      : this.state.timeMs;
+  }
   resumeAt(ms: number, ready: () => void) {
     this.resumeReady = ready;
     this.primedStream = false;

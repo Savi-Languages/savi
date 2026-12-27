@@ -423,10 +423,6 @@ const sampleFetch: typeof fetch = async (input, init) => {
     document.body.dataset.confirmedWord = body.actions[0].lemma;
     return respond({ stored: body.actions.length, maxSeq: 1 });
   }
-  if (path === "/v2/events/heard") {
-    window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
-    return respond({ lemmas: 1 });
-  }
   if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
     const start = Number(url.searchParams.get("reviewedSinceMs"));
     return respond({
@@ -767,7 +763,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
       return respond({ error: "Unauthenticated playback" }, 401);
     }
     qaActivity.heard.push(body);
-    return respond({ ok: true, eventId: body.eventId });
+    window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
+    return respond({ ok: true, eventId: body.eventId, lemmas: 1 });
   }
   if (path === "/v2/events") {
     qaActivity.sessions.push(
@@ -1245,6 +1242,7 @@ function ImportPreviewSample() {
   );
 }
 const params = new URLSearchParams(location.search);
+const surface = params.get("surface");
 
 if (surface === "menu" && !params.has("missingVoice")) {
   const synth = window.speechSynthesis;
@@ -1267,7 +1265,6 @@ if (surface === "menu" && !params.has("missingVoice")) {
     });
   }
 }
-const surface = params.get("surface");
 const port = Number(params.get("timer-fixture"));
 const timerFixture = surface === "player" && port > 0 && port < 65536;
 const passageFixture = ["cueEffects", "cueGaps", "grouped", "longPlayer"].some(

@@ -645,8 +645,13 @@ export class ReadingRepository {
     return { books, pending };
   }
 
-  async list(onCached?: (books: ReadingSummary[]) => void): Promise<{
+  async list(
+    onCached?: (books: ReadingSummary[]) => void,
+    onOnlineTitles?: (books: ReadingSummary[]) => void,
+  ): Promise<{
     books: ReadingSummary[];
+    /** Cached titles without local text. Never expose as readable books. */
+    onlineOnly?: ReadingSummary[];
     offline: boolean;
     serviceMissing?: boolean;
     pending: number;
@@ -713,6 +718,8 @@ export class ReadingRepository {
     };
     const savedIds = new Set(cached.map(({ book }) => book.id));
     const downloaded = index.filter(({ id }) => savedIds.has(id));
+    const onlineOnly = index.filter(({ id }) => !savedIds.has(id));
+    if (!forbidden && onlineOnly.length) onOnlineTitles?.(onlineOnly);
     if (onCached && !forbidden) {
       const preview = summaries(downloaded, true);
       if (preview.length) onCached(preview);
@@ -750,9 +757,8 @@ export class ReadingRepository {
       if (!unavailable(result.error)) throw result.error;
       const serviceMissing = result.error instanceof ReadingServiceMissing;
       return {
-        // Retain the last signed-in shelf when offline. Opening a title
-        // still requires its local text or a successful cloud response.
-        books: summaries(serviceMissing ? [] : index, true),
+        books: summaries(serviceMissing ? [] : downloaded, true),
+        onlineOnly: serviceMissing ? [] : onlineOnly,
         offline: true,
         serviceMissing,
         ...queue,
