@@ -77,8 +77,7 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
 test("a new untimed Spotify target keeps its source and can be rated", async ({
   page,
 }, info) => {
-  const button = (name: string | RegExp) =>
-    page.getByRole("button", { name });
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
   const press = (name: string | RegExp) => activate(button(name), info);
   await page.goto("/qa/?surface=spotify");
   await press(/Review Synthetic artist, Synthetic song/);
