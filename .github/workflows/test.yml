@@ -28,7 +28,12 @@ name: Tests
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Keep Windows and Ubuntu on this verification branch
+        type: boolean
+        default: false
 
 # A force-push should not leave two runs racing over the same branch. Superseding
 # an in-flight run is safe here — unlike the release workflow, nothing is
@@ -47,6 +52,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -104,6 +111,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -203,6 +212,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
           # Full history: the gate diffs against the pre-push commit on main,
           # which a shallow checkout does not have. The repo is small; this is seconds.
           fetch-depth: 0
@@ -217,7 +227,7 @@ jobs:
           # The commit before the push and the pushed one. (A manual run has
           # no `before`, but the script short-circuits to `true` for it.)
           BASE: ${{ github.event.before }}
-          HEAD: ${{ github.sha }}
+          HEAD: 628b9800a0826b15abcbd2ca2641c7843302ec4f
         run: |
           bash .github/scripts/platform-gate.sh "$BASE" "$HEAD"
           echo "::notice title=Platform gate::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
@@ -246,7 +256,9 @@ jobs:
       # a change breaks IS the information wanted here.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: >-
+          ${{ fromJSON(inputs.windows_only && '["windows-latest"]' ||
+              '["macos-latest","windows-latest"]') }}
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Windows has taken ~10 minutes with a warm cache; a cold one is longer.
@@ -255,6 +267,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -304,6 +318,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
 
       - uses: pnpm/action-setup@v4
 

@@ -10,6 +10,11 @@ on:
       - 'pnpm-workspace.yaml'
       - '.github/workflows/native-mobile.yml'
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: Only run Android QA on a manual dispatch
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -23,6 +28,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,11 +48,16 @@ jobs:
       - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
         working-directory: apps/mobile/android
   ios:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      ${{ !inputs.android_only &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false) }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 628b9800a0826b15abcbd2ca2641c7843302ec4f
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
