@@ -1141,7 +1141,7 @@ describe("PlayerView resume points", () => {
       // A user Retry must still be able to reload.
       media.fail(4); // inside the auto-retry window → shown, not auto-recovered
       await flush();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
       await flush();
       expect((el.load as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
         loads + 1,
@@ -1339,10 +1339,10 @@ describe("PlayerView resume points", () => {
       <PlayerView episode={episode} onBack={() => {}} onSynthesis={() => {}} />,
     );
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
     await flush();
     expect(resolve).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
   });
 });
 
@@ -1809,7 +1809,7 @@ describe("PlayerView over the streaming player", () => {
     await flush();
     media.fail(4); // inside the auto-retry window: shown, with Retry
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
     await flush();
     expect(stream.restarts).toBe(2);
   });
@@ -2264,7 +2264,7 @@ it("timer interruption of pending Play is a normal stop", async () => {
   expect(
     screen.getByText("Sleep timer finished. Playback paused."),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
   play();
   expect(media.m.paused).toBe(false);
 });
@@ -2278,7 +2278,7 @@ it("reports a genuine Play failure with an armed timer", async () => {
   );
   play();
   await flush();
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry audio" })).toBeTruthy();
 });
 
 async function queueFallbackPlay(handoff?: PlaybackHandoff) {
@@ -2331,10 +2331,10 @@ it("returns to Play after a blocked fallback resume", async () => {
   );
   act(() => media.metadata());
   await flush();
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry audio" })).toBeTruthy();
   play();
   expect(media.m.paused).toBe(false);
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
 });
 
 it("ignores a queued timer pause after a fresh Play", async () => {
@@ -2514,7 +2514,7 @@ it.each([
       play();
       await flush();
       expect(media.m.error).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry audio" }));
       expect(prime).toHaveBeenCalledOnce();
       expect(audio.load).not.toHaveBeenCalled();
 
@@ -2595,7 +2595,7 @@ it.each([
   },
 );
 
-it.each(["Retry", "Play", "Space"])(
+it.each(["Retry audio", "Play", "Space"])(
   "%s stays available after a visible media failure",
   async (action) => {
     const { media } = await mount();
@@ -2605,15 +2605,15 @@ it.each(["Retry", "Play", "Space"])(
     const audio = h.state.audio!;
     expect(audio.error?.code).toBe(1);
     expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry audio" })).toBeTruthy();
 
     if (action === "Space") fireEvent.keyDown(window, { key: " " });
     else fireEvent.click(screen.getByRole("button", { name: action }));
     await flush();
     expect(audio.load).toHaveBeenCalledOnce();
-    expect(audio.play).toHaveBeenCalledTimes(action === "Retry" ? 1 : 2);
-    expect(media.m.paused).toBe(action === "Retry");
-    if (action === "Retry") play();
+    expect(audio.play).toHaveBeenCalledTimes(action === "Retry audio" ? 1 : 2);
+    expect(media.m.paused).toBe(action === "Retry audio");
+    if (action === "Retry audio") play();
     expect(media.m.paused).toBe(false);
   },
 );
@@ -2878,5 +2878,5 @@ it("keeps the transcript after the lock screen interrupts Play", async () => {
   expect(audio.pause).toHaveBeenCalled();
   expect(screen.getByText("hola")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry audio" })).toBeNull();
 });

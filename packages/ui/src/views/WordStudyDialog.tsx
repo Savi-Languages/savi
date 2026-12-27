@@ -1070,6 +1070,13 @@ function WordDetails({
           )}
         </div>
       )}
+      {token?.lemma &&
+        token.lemma !== token.text &&
+        !!shownDictionary?.entries.length && (
+          <p className="reading-small">
+            Dictionary form <span lang={item.lang}>{token.lemma}</span>
+          </p>
+        )}
       {token?.expressionBase && (
         <p className="reading-small">
           Matched a longer expression.{" "}

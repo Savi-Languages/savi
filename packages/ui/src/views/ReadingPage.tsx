@@ -6,7 +6,7 @@ import Downloads from "./Downloads";
 import BookDisplay, { sortShelf, type Order } from "./BookDisplay";
 import ReadingImport from "./ReadingImport";
 import LoadingLabel from "./LoadingLabel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
 import { librarySearchKey } from "../lib/librarySearch";
@@ -141,6 +141,7 @@ export default function ReadingPage({
   const { enabled } = useTranscriptSync();
   const wasEnabled = useRef(enabled);
   const initialLoad = useRef(true);
+  const shelfElement = useRef<HTMLElement>(null);
   const [localAudio, setLocalAudio] = usePageSnapshot<LocalReadingAudio>(
     "audio-ids",
     "checking",
@@ -165,20 +166,54 @@ export default function ReadingPage({
       active = false;
     };
   }, [books, repository, details, downloads]);
+  useEffect(() => {
+    const cancelReturn = () => {
+      returnTarget.current = null;
+    };
+    const inputs = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+    for (const event of inputs)
+      document.addEventListener(event, cancelReturn, {
+        capture: true,
+        passive: true,
+      });
+    return () => {
+      for (const event of inputs)
+        document.removeEventListener(event, cancelReturn, true);
+    };
+  }, [returnTarget]);
+  useLayoutEffect(() => {
+    if (!returnTarget.current) return;
+    // A cached row can move into Continue reading when progress arrives.
+    // Keep its identity until the next gesture and focus the mounted copy.
+    const frame = requestAnimationFrame(() => {
+      const target = returnTarget.current;
+      if (!target) return;
+      const button = Array.from(
+        shelfElement.current?.querySelectorAll<HTMLButtonElement>(
+          "button[data-scroll-anchor]",
+        ) ?? [],
+      ).find((candidate) => candidate.dataset.scrollAnchor === target);
+      const focused = document.activeElement;
+      if (!button || focused === button) return;
+      if (focused && focused !== document.body && focused.isConnected) return;
+      button.focus({ preventScroll: true });
+      if (document.activeElement === button)
+        button.scrollIntoView?.({
+          block: "nearest",
+          inline: "nearest",
+          behavior: "instant",
+        });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [books, onlineOnly, returnTarget]);
   function shelfLink(destination: { bookId: string }) {
     const route = { page: "reading" as const, ...destination };
     const path = routeToPath(route);
     return {
-      "data-scroll-anchor": "",
+      "data-scroll-anchor": path,
       onClick() {
         returnTarget.current = path;
         navigate(route);
-      },
-      ref(button: HTMLButtonElement | null) {
-        if (!button || returnTarget.current !== path) return;
-        returnTarget.current = null;
-        if (document.activeElement === document.body)
-          button.focus({ preventScroll: true });
       },
     };
   }
@@ -489,7 +524,7 @@ export default function ReadingPage({
         if (cmd === "bookOptions") openDisplay(true);
       }}
       content={
-        <section className="book-shelf" data-coast-studio="">
+        <section ref={shelfElement} className="book-shelf" data-coast-studio="">
           {display && (
             <BookDisplay
               order={order}

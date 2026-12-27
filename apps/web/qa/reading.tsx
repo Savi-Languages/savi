@@ -1,3 +1,4 @@
+import { installFixtureVoice } from "./syntheticVoice";
 import { loadAudioSync } from "@ui/lib/audioSyncSettings";
 import { practiceScene } from "./practiceScene";
 import listenStory from "./studio-android/listen.json";
@@ -31,6 +32,7 @@ import type { TakeSummary } from "@ui/lib/types";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 // SPA navigation changes the address while the fixture is still running.
 const fixtureOptions = new URLSearchParams(location.search);
+if (fixtureOptions.has("vocabulary")) installFixtureVoice();
 if (fixtureOptions.has("httpAudio")) {
   // Let Vite resolve the same clip in development and release QA builds.
   // The speech clip ends before the second passage starts at four seconds.

@@ -1037,8 +1037,11 @@ export default function ReviewView({
                 role="switch"
                 aria-label="Show estimated recall on answers"
                 checked={estimates}
-                disabled={estimateSaving}
+                aria-disabled={estimateSaving}
                 onChange={async (event) => {
+                  // Preserve keyboard focus while saving so Escape and Tab
+                  // still work. React controls the value during repeat taps.
+                  if (estimateSaving) return;
                   const enabled = event.currentTarget.checked;
                   estimatesTouched.current = true;
                   setEstimates(enabled);

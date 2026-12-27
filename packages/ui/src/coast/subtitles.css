@@ -165,9 +165,13 @@ dialog.reading-dialog.coast-dialog
   color: var(--coast-focus);
   border-radius: 6px;
 }
+dialog.reading-dialog.coast-dialog .decision-context button {
+  min-height: 44px;
+}
 dialog.reading-dialog.coast-dialog .decision-context button:first-child {
   float: right;
-  width: 40px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   border-radius: 50%;

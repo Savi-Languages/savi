@@ -19,13 +19,31 @@ export function suspendDistantTranscriptRows(root: HTMLElement) {
     row.dataset.studyOffscreen = "";
   }
   const viewport = window.visualViewport;
-  let resize: ResizeObserver | undefined;
-  if (typeof ResizeObserver !== "undefined") {
-    resize = new ResizeObserver(() => {
-      const { width, height } = root.getBoundingClientRect();
-      if (width !== bounds.width || height !== bounds.height) restore();
-    });
-    resize.observe(root);
+  const width = root.clientWidth;
+  const height = root.clientHeight;
+  const windowWidth = window.innerWidth;
+  const windowHeight = window.innerHeight;
+  const scrollTop = root.scrollTop;
+  const resize =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(checkSize);
+  resize?.observe(root);
+
+  function checkSize() {
+    if (
+      root.clientWidth !== width ||
+      root.clientHeight !== height ||
+      window.innerWidth !== windowWidth ||
+      window.innerHeight !== windowHeight
+    ) {
+      restore();
+    }
+  }
+  function checkScroll() {
+    // Delayed scroll events from the opening gesture can arrive after the
+    // sheet opens. Restore only when the transcript has actually moved.
+    if (Math.abs(root.scrollTop - scrollTop) >= 1) restore();
   }
   function restore() {
     resize?.disconnect();
@@ -34,12 +52,12 @@ export function suspendDistantTranscriptRows(root: HTMLElement) {
       row.style.removeProperty("--study-row-height");
     }
     paused.clear();
-    root.removeEventListener("scroll", restore);
-    window.removeEventListener("resize", restore);
-    viewport?.removeEventListener("resize", restore);
+    root.removeEventListener("scroll", checkScroll);
+    window.removeEventListener("resize", checkSize);
+    viewport?.removeEventListener("resize", checkSize);
   }
-  root.addEventListener("scroll", restore, { passive: true });
-  window.addEventListener("resize", restore);
-  viewport?.addEventListener("resize", restore);
+  root.addEventListener("scroll", checkScroll, { passive: true });
+  window.addEventListener("resize", checkSize);
+  viewport?.addEventListener("resize", checkSize);
   return restore;
 }

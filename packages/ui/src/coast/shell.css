@@ -1,6 +1,7 @@
 .coast-shell {
   background: var(--coast-canvas);
   color: var(--coast-ink);
+  padding-top: var(--shell-safe-area-top, env(safe-area-inset-top));
 }
 
 .coast-brand {
