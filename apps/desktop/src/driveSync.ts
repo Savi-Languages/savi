@@ -727,15 +727,10 @@ export async function driveSyncCycle(
         let stored: DriveFile;
         if (existing) {
           if (!current()) return result;
-          stored = await drive.resumableUpdate(
-            existing.id,
-            bytes,
-            MIME[kind],
-            {
-              appProperties: props,
-              description,
-            },
-          );
+          stored = await drive.resumableUpdate(existing.id, bytes, MIME[kind], {
+            appProperties: props,
+            description,
+          });
         } else {
           if (!current()) return result;
           stored = await drive.resumableCreate(bytes, MIME[kind], {

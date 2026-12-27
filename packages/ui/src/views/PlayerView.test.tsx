@@ -342,13 +342,14 @@ function setVisibility(v: "visible" | "hidden") {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-async function mount(
-  { selected = episode, ...extra }: {
-    autoPlay?: boolean;
-    handoff?: PlaybackHandoff;
-    selected?: LibraryEpisode;
-  } = {},
-) {
+async function mount({
+  selected = episode,
+  ...extra
+}: {
+  autoPlay?: boolean;
+  handoff?: PlaybackHandoff;
+  selected?: LibraryEpisode;
+} = {}) {
   const view = render(
     <PlayerView
       {...extra}
@@ -1273,65 +1274,62 @@ describe("PlayerView Drive length", () => {
       expected: 0,
       sidecarFirst: true,
     },
-  ])("$label", async ({
-    legacy,
-    durationMs,
-    userSeek,
-    expected,
-    sidecarFirst,
-  }) => {
-    h.state.stream.supported = true;
-    h.state.stream.legacyDuration = legacy;
-    h.state.stream.declaredDurationMs = legacy ? null : 20_000;
-    const selected = { ...episode, durationMs: 20_000 };
-    const source = await import("../lib/audioSource");
-    const sidecar = await source.resolveSidecar(selected);
-    let finish!: (value: typeof sidecar) => void;
-    vi.spyOn(source, "resolveSidecar").mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    h.state.storage.setItem(
-      "savi.pos:cap-1",
-      JSON.stringify({
-        positionMs: 19_000,
-        durationMs,
-        updatedAtMs: Date.now() - 1000,
-      }),
-    );
+  ])(
+    "$label",
+    async ({ legacy, durationMs, userSeek, expected, sidecarFirst }) => {
+      h.state.stream.supported = true;
+      h.state.stream.legacyDuration = legacy;
+      h.state.stream.declaredDurationMs = legacy ? null : 20_000;
+      const selected = { ...episode, durationMs: 20_000 };
+      const source = await import("../lib/audioSource");
+      const sidecar = await source.resolveSidecar(selected);
+      let finish!: (value: typeof sidecar) => void;
+      vi.spyOn(source, "resolveSidecar").mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      h.state.storage.setItem(
+        "savi.pos:cap-1",
+        JSON.stringify({
+          positionMs: 19_000,
+          durationMs,
+          updatedAtMs: Date.now() - 1000,
+        }),
+      );
 
-    const deliverSidecar = () =>
-      act(async () => {
-        finish({
-          ...sidecar,
-          lines: [{ ...sidecar.lines[0], endMs: durationMs }],
+      const deliverSidecar = () =>
+        act(async () => {
+          finish({
+            ...sidecar,
+            lines: [{ ...sidecar.lines[0], endMs: durationMs }],
+          });
         });
-      });
-    const { media } = await mount({ selected });
-    if (legacy) h.state.stream.extendDuration = (ms) => media.grow(ms / 1000);
-    if (sidecarFirst) await deliverSidecar();
-    media.m.duration = 20;
-    await act(async () => {
-      media.streamMetadata();
-      media.grow(20);
-    });
-    expect(media.m.currentTime).toBe(0);
-    if (userSeek) {
+      const { media } = await mount({ selected });
+      if (legacy) h.state.stream.extendDuration = (ms) => media.grow(ms / 1000);
+      if (sidecarFirst) await deliverSidecar();
+      media.m.duration = 20;
       await act(async () => {
-        fireEvent.change(screen.getByRole("slider", { name: "Seek" }), {
-          target: { value: "8000" },
-        });
+        media.streamMetadata();
+        media.grow(20);
       });
-      expect(media.m.currentTime).toBe(8);
-    }
+      expect(media.m.currentTime).toBe(0);
+      if (userSeek) {
+        await act(async () => {
+          fireEvent.change(screen.getByRole("slider", { name: "Seek" }), {
+            target: { value: "8000" },
+          });
+        });
+        expect(media.m.currentTime).toBe(8);
+      }
 
-    if (!sidecarFirst) await deliverSidecar();
-    expect(media.m.currentTime).toBe(expected);
-    expect(
-      screen.getByRole("slider", { name: "Seek" }).getAttribute("max"),
-    ).toBe(String(legacy ? durationMs : 20_000));
-  });
+      if (!sidecarFirst) await deliverSidecar();
+      expect(media.m.currentTime).toBe(expected);
+      expect(
+        screen.getByRole("slider", { name: "Seek" }).getAttribute("max"),
+      ).toBe(String(legacy ? durationMs : 20_000));
+    },
+  );
 
   it("bounds an in-flight scrub when the Drive index arrives", async () => {
     h.state.stream.supported = true;
@@ -1386,36 +1384,35 @@ describe("PlayerView Drive length", () => {
       expected: 20,
       readyFirst: true,
     },
-  ])("$label when the Drive index arrives", async ({
-    newerMs,
-    expected,
-    readyFirst,
-  }) => {
-    const { media, releaseIndex } = await mountBeforeDriveIndex();
-    const seek = screen.getByRole("slider", { name: "Seek" });
-    expect(seek.getAttribute("max")).toBe("180000");
-    fireEvent.change(seek, { target: { value: "120000" } });
-    if (newerMs !== null) {
-      fireEvent.change(seek, { target: { value: String(newerMs) } });
-    }
-    media.m.duration = 20;
-    if (readyFirst) {
-      await act(async () => {
-        media.streamMetadata();
-      });
-    }
-    expect(media.m.currentTime).toBe(0);
+  ])(
+    "$label when the Drive index arrives",
+    async ({ newerMs, expected, readyFirst }) => {
+      const { media, releaseIndex } = await mountBeforeDriveIndex();
+      const seek = screen.getByRole("slider", { name: "Seek" });
+      expect(seek.getAttribute("max")).toBe("180000");
+      fireEvent.change(seek, { target: { value: "120000" } });
+      if (newerMs !== null) {
+        fireEvent.change(seek, { target: { value: String(newerMs) } });
+      }
+      media.m.duration = 20;
+      if (readyFirst) {
+        await act(async () => {
+          media.streamMetadata();
+        });
+      }
+      expect(media.m.currentTime).toBe(0);
 
-    h.state.stream.declaredDurationMs = 20_000;
-    await act(async () => {
-      releaseIndex();
-    });
-    await act(async () => {
-      if (readyFirst) media.grow(20);
-      else media.streamMetadata();
-    });
-    expect(media.m.currentTime).toBe(expected);
-  });
+      h.state.stream.declaredDurationMs = 20_000;
+      await act(async () => {
+        releaseIndex();
+      });
+      await act(async () => {
+        if (readyFirst) media.grow(20);
+        else media.streamMetadata();
+      });
+      expect(media.m.currentTime).toBe(expected);
+    },
+  );
 
   it("does not apply a queued seek to a different Drive capture", async () => {
     const { media, releaseIndex, rerender, selected } =
