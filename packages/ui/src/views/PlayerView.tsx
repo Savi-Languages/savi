@@ -1499,7 +1499,7 @@ export default function PlayerView({
       if (!preview) dirtyRef.current = true;
       showSeekTarget(ms);
       movedAtRef.current = Date.now();
-      subtitleBoundaryRef.current.clear(audio);
+      if (audio) subtitleBoundaryRef.current.clear(audio);
       sentencePreviewRef.current?.cancel();
       restoredTargetRef.current = null;
       // Optimistic UI update regardless of readiness.
