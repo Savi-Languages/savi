@@ -9,15 +9,15 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const guide = "docs/README.md";
 const MiB = 1024 ** 2;
 const tutorials = new Map([
-  ["asbplayer/docs/static/video/asbplayer-1.mp4", 1],
-  ["asbplayer/docs/static/video/asbplayer-2.mp4", 1],
-  ["asbplayer/docs/static/video/asbplayer-3.mp4", 2],
-  ["asbplayer/extension/public/assets/tutorial.mp4", 2],
+  ["apps/extension/docs/static/video/asbplayer-1.mp4", 1],
+  ["apps/extension/docs/static/video/asbplayer-2.mp4", 1],
+  ["apps/extension/docs/static/video/asbplayer-3.mp4", 2],
+  ["apps/extension/extension/public/assets/tutorial.mp4", 2],
 ]);
 const budgets = new Map([
   ...tutorials,
-  ["asbplayer/.yarn/releases/yarn-3.2.0.cjs", 3],
-  ["asbplayer/docs/package-lock.json", 2],
+  ["apps/extension/.yarn/releases/yarn-3.2.0.cjs", 3],
+  ["apps/extension/docs/package-lock.json", 2],
   ["crates/savi-cloud/data/supersense-es.tsv", 2],
   ["crates/savi-core/data/lemmatization-de.txt", 9],
   ["crates/savi-core/data/lemmatization-es.txt", 11],
@@ -41,14 +41,14 @@ const transient = [
   /(^|[-/])(bugfix|hotfix|changelog-entry)(-|$)/,
 ];
 
-const blog = /^asbplayer\/docs\/blog\/[^/]+\.mdx?$/;
+const blog = /^apps\/extension\/docs\/blog\/[^/]+\.mdx?$/;
 const adjacent = [
   /^\.github\/ISSUE_TEMPLATE\/[^/]+\.md$/,
-  /^asbplayer\/CONTRIBUTING\.md$/,
+  /^apps\/extension\/CONTRIBUTING\.md$/,
   blog,
   // Docusaurus generates its sidebar directly from this directory.
-  /^asbplayer\/docs\/docs\/.+\.mdx?$/,
-  /^asbplayer\/(docs\/)?LICENSE\.md$/,
+  /^apps\/extension\/docs\/docs\/.+\.mdx?$/,
+  /^apps\/extension\/(docs\/)?LICENSE\.md$/,
   /^(AGENTS|CLAUDE|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)\.md$/,
   /^\.github\/pull_request_template\.md$/,
   /^\.agents\/skills\/[^/]+\/SKILL\.md$/,
@@ -106,8 +106,8 @@ function checkDocs(docs, files, errors) {
       for (const path of targets(file, line)) {
         refs.add(path);
         const route =
-          file.startsWith("asbplayer/docs/") &&
-          path.startsWith("asbplayer/docs/docs/") &&
+          file.startsWith("apps/extension/docs/") &&
+          path.startsWith("apps/extension/docs/docs/") &&
           (docs.has(path + ".md") || docs.has(path + ".mdx"));
         if (!known.has(path) && !route)
           errors.push(file + ":" + (i + 1) + ": missing path " + path);
@@ -119,7 +119,7 @@ function checkDocs(docs, files, errors) {
       if (
         !path ||
         !known.has(path) ||
-        (!/^(apps|packages|crates|scripts|\.github|asbplayer)\//.test(path) &&
+        (!/^(apps|packages|crates|scripts|\.github)\//.test(path) &&
           path !== "scripts")
       )
         continue;

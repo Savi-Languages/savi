@@ -35,7 +35,7 @@ function fixture(t) {
     "apps/desktop/src-tauri/tauri.conf.json",
     "apps/mobile/package.json",
     "apps/web/package.json",
-    "asbplayer/extension/package.json",
+    "apps/extension/extension/package.json",
     "packages/ui/package.json",
     "packages/shared/package.json",
     "Cargo.toml",
@@ -250,7 +250,7 @@ test("rejects iOS device SDK overrides of either version field", (t) => {
 
 test("extension manifest follows the global version", (t) => {
   const { ok, read, reject } = fixture(t);
-  const path = "asbplayer/extension/package.json";
+  const path = "apps/extension/extension/package.json";
   const version = () => JSON.parse(read(path)).version;
   ok("1.2.3-rc.1");
   assert.equal(version(), "1.2.3-rc.1");

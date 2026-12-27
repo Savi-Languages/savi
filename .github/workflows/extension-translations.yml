@@ -20,7 +20,7 @@ jobs:
       pull-requests: write
     defaults:
       run:
-        working-directory: asbplayer/scripts/loc
+        working-directory: apps/extension/scripts/loc
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,4 +46,4 @@ jobs:
           branch: extension/translations-${{ github.run_id }}
           title: Refresh browser extension translations
           commit-message: Refresh browser extension translations
-          add-paths: asbplayer/
+          add-paths: apps/extension/

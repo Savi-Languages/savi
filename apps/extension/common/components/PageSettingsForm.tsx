@@ -42,66 +42,6 @@ export interface PageSettingsFormProps {
     onPageChanged: <K extends keyof PageSettings>(key: K, page: PageSettings[K]) => void;
 }
 
-// Commenting out "disable CSP" functionality in case it's useful later
-// const useDisableCspDnrRule = (pageKey: keyof PageSettings) => {
-//     const [rule, setRule] = useState<Browser.declarativeNetRequest.Rule>();
-//     const refreshRule = useCallback(() => {
-//         setRule(undefined);
-
-//         if (browser.declarativeNetRequest) {
-//             browser.declarativeNetRequest.getDynamicRules().then((rules) => {
-//                 setRule(rules.find((r) => r.id === pageMetadata[pageKey].disableCspRuleId));
-//             });
-//         }
-//     }, [pageKey]);
-//     useEffect(() => refreshRule(), [refreshRule]);
-//     const createDisableCspDnrRule = useCallback(
-//         (hostRegex: string) => {
-//             if (!browser.declarativeNetRequest) {
-//                 return;
-//             }
-
-//             const ruleId = pageMetadata[pageKey].disableCspRuleId;
-//             browser.declarativeNetRequest
-//                 .updateDynamicRules({
-//                     addRules: [
-//                         {
-//                             id: ruleId,
-//                             condition: {
-//                                 regexFilter: hostRegex,
-//                             },
-//                             action: {
-//                                 type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
-//                                 responseHeaders: [
-//                                     {
-//                                         header: 'content-security-policy',
-//                                         operation: chrome.declarativeNetRequest.HeaderOperation.REMOVE,
-//                                     },
-//                                 ],
-//                             },
-//                         },
-//                     ],
-//                 })
-//                 .then(refreshRule)
-//                 .catch(console.error);
-//         },
-//         [refreshRule, pageKey]
-//     );
-
-//     const deleteDisableCspDnrRule = useCallback(() => {
-//         if (!browser.declarativeNetRequest) {
-//             return;
-//         }
-
-//         const ruleId = pageMetadata[pageKey].disableCspRuleId;
-//         browser.declarativeNetRequest
-//             .updateDynamicRules({ removeRuleIds: [ruleId] })
-//             .then(refreshRule)
-//             .catch(console.error);
-//     }, [refreshRule, pageKey]);
-//     return { disableCspDnrRule: rule, createDisableCspDnrRule, deleteDisableCspDnrRule };
-// };
-
 const PageSettingsForm = (props: PageSettingsFormProps) => {
     if (props.pageKey === 'youtube') {
         return <YoutubePageSettingsForm {...props} />;
@@ -156,21 +96,8 @@ const DefaultPageSettingsForm = ({
         const newOverridesAreEmpty = Object.keys(newOverrides).length === 0;
         onPageChanged(pageKey, { ...page, overrides: newOverridesAreEmpty ? undefined : newOverrides });
     };
-    // const { disableCspDnrRule, createDisableCspDnrRule, deleteDisableCspDnrRule } = useDisableCspDnrRule(pageKey);
-    // const doNotAllowDisableCsp = page.additionalHosts !== undefined && page.additionalHosts.length > 0;
-    // const [confirmDisableCspDialogOpen, setConfirmDisableCspDialogOpen] = useState<boolean>(false);
     return (
         <>
-            {/* {browser.declarativeNetRequest && (
-                <ConfirmDisableCspDialog
-                    open={confirmDisableCspDialogOpen}
-                    onConfirm={() => {
-                        createDisableCspDnrRule(defaultPageConfig.hostRegex);
-                        setConfirmDisableCspDialogOpen(false);
-                    }}
-                    onClose={() => setConfirmDisableCspDialogOpen(false)}
-                />
-            )} */}
             <Dialog fullWidth open={open} onClose={onClose}>
                 <Toolbar>
                     <Typography variant="h6" sx={{ flexGrow: 1 }}>
@@ -217,10 +144,6 @@ const DefaultPageSettingsForm = ({
                                     return;
                                 }
 
-                                // if (disableCspDnrRule !== undefined) {
-                                //     deleteDisableCspDnrRule();
-                                // }
-
                                 onPageChanged(pageKey, {
                                     ...page,
                                     additionalHosts: additionalHosts.length === 0 ? undefined : additionalHosts,
@@ -237,23 +160,6 @@ const DefaultPageSettingsForm = ({
                             value={overrides?.syncAllowedAtHash ?? defaultPageConfig.syncAllowedAtHash ?? ''}
                             onChange={(e) => handleOverrideFieldChanged('syncAllowedAtHash', e.target.value)}
                         />
-                        {/* <TextField
-                            label={t('extension.settings.pages.autoSyncVideoSrc')}
-                            value={overrides?.autoSyncVideoSrc ?? defaultPageConfig.autoSyncVideoSrc ?? ''}
-                            onChange={(e) => handleOverrideFieldChanged('autoSyncVideoSrc', e.target.value)}
-                        />
-                        <TextField
-                            label={t('extension.settings.pages.autoSyncElementId')}
-                            value={overrides?.autoSyncElementId ?? defaultPageConfig.autoSyncElementId ?? ''}
-                            onChange={(e) => handleOverrideFieldChanged('autoSyncElementId', e.target.value)}
-                        />
-                        <TextField
-                            label={t('extension.settings.pages.ignoreVideoElementsClass')}
-                            value={
-                                overrides?.ignoreVideoElementsClass ?? defaultPageConfig.ignoreVideoElementsClass ?? ''
-                            }
-                            onChange={(e) => handleOverrideFieldChanged('ignoreVideoElementsClass', e.target.value)}
-                        /> */}
                         {additionalControls}
                         <LabelWithHoverEffect
                             control={
@@ -300,34 +206,6 @@ const DefaultPageSettingsForm = ({
                             label={t('extension.settings.pages.autoSyncEnabled')}
                             labelPlacement="start"
                         />
-                        {/* {!isFirefoxBuild && browser.declarativeNetRequest && (
-                            <Tooltip
-                                disabled={!doNotAllowDisableCsp}
-                                title={t('extension.settings.pages.disableCspRestrictions')}
-                            >
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Switch
-                                            disabled={doNotAllowDisableCsp}
-                                            checked={disableCspDnrRule !== undefined}
-                                            onClickCapture={(e) => {
-                                                if (disableCspDnrRule === undefined) {
-                                                    e.stopPropagation();
-                                                    setConfirmDisableCspDialogOpen(true);
-                                                }
-                                            }}
-                                            onChange={(e) => {
-                                                if (!e.target.checked) {
-                                                    deleteDisableCspDnrRule();
-                                                }
-                                            }}
-                                        />
-                                    }
-                                    label={t('extension.settings.pages.disableCsp')}
-                                    labelPlacement="start"
-                                />
-                            </Tooltip>
-                        )} */}
                     </Stack>
                 </DialogContent>
                 <DialogActions>

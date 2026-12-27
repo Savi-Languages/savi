@@ -1,7 +1,8 @@
 # Browser extension
 
-The browser extension, its shared components and the standalone player client
-live in [asbplayer](../asbplayer). A normal Savi checkout contains the source.
+[apps/extension](../apps/extension) contains the browser package
+(`extension/`), shared components (`common/`) and standalone player
+(`client/`). A normal Savi checkout contains all three.
 Start work here for changes spanning the daemon, cloud, app and extension.
 Use one branch and one pull request for a coordinated change.
 
@@ -17,11 +18,11 @@ pnpm extension dev:extension
 
 The second command starts WXT in a dedicated developer browser profile.
 For a local Chrome build, run `pnpm extension build:extension` and load
-`asbplayer/extension/.output/chrome-mv3` as an unpacked extension.
+`apps/extension/extension/.output/chrome-mv3` as an unpacked extension.
 
-The `extension` command forwards arguments to the checked-in Yarn 3.2.0
-executable with `asbplayer` as the working directory. Yarn owns the extension
-workspaces, patches, WXT and lockfile. pnpm owns the app packages.
+The `extension` command runs the pinned Yarn 3.2.0 in `apps/extension`.
+Keep this directory excluded from the root pnpm workspace. Yarn owns
+its packages, patches, WXT and lockfile.
 Keep both dependency trees local to the working directory. Only install the
 extension dependencies when working on the browser workspace.
 
@@ -65,7 +66,7 @@ the relevant integrations before the first manual run.
 
 The source at import was
 [asbplayer 91978d45](https://github.com/Savi-Languages/asbplayer/commit/91978d4595f35ec595f58447717f6409e1c29c49).
-The import preserves the original [MIT license](../asbplayer/LICENSE.md).
+The import preserves the original [MIT license](../apps/extension/LICENSE.md).
 The first import commit records the unmodified upstream tree and original
 revision. To inspect earlier commits in a checkout of Savi, use the history
 branch and the original paths.
