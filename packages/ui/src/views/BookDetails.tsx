@@ -1,5 +1,5 @@
-import { ToolRow } from "../coast/ToolRow";
-import { languageLabel } from "../coast/languageLabel";
+import { ToolRow } from "./ToolRow";
+import { languageLabel } from "./languageLabel";
 import type { ReadingRecord } from "../lib/reading";
 import Icon from "./Icon";
 import "../coast/book-details.css";

@@ -80,15 +80,12 @@ test("Coast settings preserve language and open each section", async ({
 });
 
 test("Discover keeps hidden picks after settings change", async ({ page }) => {
-  await page.goto("/qa/reading.html?shows&library&coastHome&coastAccount");
+  await page.goto(
+    "/qa/reading.html?shows&library&coastHome&coastAccount&savedPicks",
+  );
   const nav = page.getByRole("navigation", { name: "Main" });
-  await nav.waitFor();
-  const more = nav.getByRole("button", { name: /More/ });
-  if (await more.isVisible()) await more.click();
-  await page
-    .getByRole("button", { name: /Discover/ })
-    .first()
-    .click();
+  await expect(page.getByRole("heading", { name: "Discover" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Discover" })).toHaveCount(0);
   const pick = page.locator(".discover-page > article h2");
   await expect(pick).toHaveText("夕暮れの灯台");
   await page.getByRole("button", { name: "Hide", exact: true }).click();

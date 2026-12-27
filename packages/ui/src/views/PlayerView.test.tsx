@@ -524,6 +524,29 @@ describe("PlayerView transcript tools", () => {
         send.mock.calls.filter((c) => c[1] !== "GET").map((c) => c[1]),
       ).toEqual(["POST", "PUT"]);
       expect(h.state.enqueued).toEqual([]);
+
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Close 少佐" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+      const settings = within(
+        screen.getByRole("dialog", { name: "Player settings" }),
+      );
+      fireEvent.click(settings.getByText("Transcript display"));
+      fireEvent.click(
+        await settings.findByRole("checkbox", {
+          name: "Show Anki export in word study",
+        }),
+      );
+      fireEvent.click(
+        settings.getByRole("button", { name: "Close Player settings" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "少佐" }));
+      expect(
+        within(screen.getByRole("dialog", { name: "少佐" })).getByText(
+          "Export to Anki",
+        ),
+      ).toBeTruthy();
     } finally {
       send.mockRestore();
       lookup.mockRestore();
@@ -613,6 +636,40 @@ describe("PlayerView transcript tools", () => {
     fireEvent.click(toggle);
     expect(container.querySelector("rt")?.textContent).toBe("ねこ");
   });
+});
+
+it("shares speed and timer across settings and transport", async () => {
+  h.state.lineCount = 3;
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+  const settings = within(
+    screen.getByRole("dialog", { name: "Player settings" }),
+  );
+  fireEvent.click(settings.getByText("Speed and repeat"));
+  fireEvent.change(
+    await settings.findByRole("combobox", { name: "Playback speed" }),
+    { target: { value: "1.25" } },
+  );
+  fireEvent.click(
+    settings.getByRole("button", { name: "Sleep timer", exact: true }),
+  );
+  fireEvent.click(
+    settings.getByRole("button", { name: "15 min", exact: true }),
+  );
+  fireEvent.click(
+    settings.getByRole("button", { name: "Close Player settings" }),
+  );
+
+  expect(
+    screen.getByRole("button", { name: "Playback speed 1.25×" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Sleep timer: 15:00 remaining/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel timer" }));
+  expect(
+    screen.getByRole("button", { name: "Sleep timer", exact: true }),
+  ).toBeTruthy();
 });
 
 describe("PlayerView resume points", () => {

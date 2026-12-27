@@ -20,7 +20,7 @@ import { navigate, routeToPath } from "../lib/navigation";
 import "../reading.css";
 
 import CoastPage from "./CoastPage";
-import { Shows } from "../coast/studio/Shows";
+import { Shows } from "./studio/Shows";
 import "../coast/shelves.css";
 import "../coast/book-details.css";
 import Icon from "./Icon";

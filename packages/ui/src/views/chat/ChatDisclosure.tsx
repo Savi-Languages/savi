@@ -66,8 +66,8 @@ export default function ChatDisclosure({
           </span>
           <h2>Scene transcripts</h2>
           <p className="mt-1 text-muted">
-            Soak saves conversations to your account so you can continue on
-            another device. Deleting a scene removes its transcript.
+            Scene transcripts are stored in your Soak account so you can resume
+            on another device. Delete a scene to remove its transcript.
           </p>
         </div>
 
@@ -77,8 +77,10 @@ export default function ChatDisclosure({
           </span>
           <h2>Speech is optional</h2>
           <p className="mt-1 text-muted">
-            Soak sends spoken turns to a speech-to-text provider and keeps the
-            text. Your key takes priority, followed by Groq and OpenAI.
+            You can type any turn. If you speak, Soak sends the audio to a
+            speech-to-text provider and keeps only the text. Your own provider
+            key takes priority, followed by Groq and OpenAI. Retention settings
+            depend on the account.
           </p>
         </div>
 
@@ -112,7 +114,7 @@ export default function ChatDisclosure({
           </span>
           <h2>Background listening</h2>
           <p className="mt-1 text-muted">
-            Background audio is transcribed on this device and stays here.
+            Background audio is transcribed on this device and never leaves it.
           </p>
         </div>
       </section>
@@ -120,8 +122,7 @@ export default function ChatDisclosure({
       <aside className="scene-privacy-note">
         <Icon name="privacy" size={18} />
         <span>
-          You can type instead of speaking. Review provider retention before
-          using speech.
+          You’ll only see this once. Review the provider terms before speaking.
         </span>
       </aside>
       {error !== null && <FaultNotice fault={error} />}

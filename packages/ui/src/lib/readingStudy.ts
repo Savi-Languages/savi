@@ -1,3 +1,4 @@
+import { importedReadingTokens } from "./readingExpression";
 import {
   applyKnownVocabulary,
   refreshKnownVocabulary,
@@ -219,21 +220,10 @@ export function readingTokens(
       ];
     });
   }
-  if (words?.length) {
-    const out: ReadingToken[] = [];
-    let cursor = 0;
-    for (const word of words) {
-      const at = text.indexOf(word.text, cursor);
-      if (at < 0) continue;
-      if (at > cursor)
-        out.push(...segmentReadingText(text.slice(cursor, at), lang));
-      out.push({ ...word, lemma: word.text });
-      cursor = at + word.text.length;
-    }
-    if (cursor < text.length)
-      out.push(...segmentReadingText(text.slice(cursor), lang));
-    return out;
-  }
+  if (words?.length)
+    return importedReadingTokens(text, words, (piece) =>
+      segmentReadingText(piece, lang),
+    );
   return segmentReadingText(text, lang);
 }
 // All cues in a transcript normally share a locale. Retain just that segmenter.

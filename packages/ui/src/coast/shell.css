@@ -41,9 +41,18 @@
   font-weight: 650;
 }
 
-.coast-shell :focus-visible {
-  outline: 2px solid var(--coast-focus);
-  outline-offset: -2px;
+@media (forced-colors: active) {
+  .coast-shell :is(button, a, [role="tab"]):focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
+  }
+}
+
+@media (forced-colors: none) {
+  .coast-shell :focus-visible {
+    outline: 2px solid var(--coast-focus);
+    outline-offset: -2px;
+  }
 }
 
 .coast-appearance h2 {

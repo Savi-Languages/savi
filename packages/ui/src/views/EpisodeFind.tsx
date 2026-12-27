@@ -1,4 +1,4 @@
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import { useMemo, useState } from "react";
 import type { AnnotatedToken, SidecarLine } from "../lib/types";
 import { formatDuration } from "../lib/format";

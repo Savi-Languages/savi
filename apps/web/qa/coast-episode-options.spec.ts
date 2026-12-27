@@ -9,7 +9,11 @@ test("episode options share timer and speed with the player", async ({
   await button("Listen").click();
   await button("Player settings").click();
   const menu = page.getByRole("dialog", { name: "Player settings" });
-  const tools = menu.getByRole("checkbox", { name: "Word tools" });
+  const transcriptDisplay = menu.getByText("Transcript display", {
+    exact: true,
+  });
+  await transcriptDisplay.click();
+  const tools = menu.getByRole("switch", { name: "Word tools" });
   await tools.uncheck();
   await tools.check();
   const highlights = menu.getByRole("checkbox", {
@@ -20,6 +24,9 @@ test("episode options share timer and speed with the player", async ({
   await menu
     .getByRole("combobox", { name: "Playback speed" })
     .selectOption("1.25");
+  await expect(
+    menu.getByRole("button", { name: "Repeat this line" }),
+  ).toBeVisible();
   await menu.getByText("Speed and repeat").click();
   await menu.getByRole("button", { name: "Sleep timer", exact: true }).click();
   await menu.getByRole("button", { name: "15 min", exact: true }).click();
@@ -32,6 +39,7 @@ test("episode options share timer and speed with the player", async ({
   await page.getByRole("button", { name: /Sleep timer: / }).click();
   await button("Cancel timer").click();
   await button("Player settings").click();
+  await transcriptDisplay.click();
   await expect(highlights).not.toBeChecked();
   await expect(
     menu.getByRole("button", { name: "Sleep timer", exact: true }),

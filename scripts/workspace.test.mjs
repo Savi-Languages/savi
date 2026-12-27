@@ -63,8 +63,9 @@ test(
     const jobs = await Promise.all([parallel("one"), parallel("two")]);
     const main = jobs.find((job) => !job.temporary);
     const other = jobs.find((job) => job.temporary);
-    assert.equal(main.path, cwd);
-    assert.ok(other.path.startsWith(join(home, ".codex", "worktrees")));
+    assert.equal(realpathSync(main.path), realpathSync(cwd));
+    const expectedRoot = join(realpathSync(home), ".codex", "worktrees");
+    assert.ok(realpathSync(other.path).startsWith(expectedRoot));
     assert.equal(other.parent, main.parent);
     const clean = () => cli("cleanup", "--apply");
     const review = cli("start", "readonly", "--parallel");

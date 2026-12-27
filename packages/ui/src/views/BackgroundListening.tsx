@@ -1,4 +1,4 @@
-import DesktopPreview, { RecordingPreview } from "../coast/DesktopPreview";
+import DesktopPreview, { RecordingPreview } from "./DesktopPreview";
 import { type ReactNode, useState } from "react";
 import { useConsentState } from "../lib/captureConsent";
 import Icon from "./Icon";

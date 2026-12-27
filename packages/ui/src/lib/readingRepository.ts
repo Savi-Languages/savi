@@ -1477,8 +1477,17 @@ async function readingRequest<T>(
           401,
           "Account changed. Reopen your reading library.",
         );
+      // A bridge may return a saved response despite the no-store request.
+      // Only live replies can authorize uploads or acknowledge a write.
+      if (response.headers.get("x-savi-offline") === "1")
+        throw new ApiError(0, "Reading is waiting for a live connection.");
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
+        if (readingAccountScope() !== scope)
+          throw new ApiError(
+            401,
+            "Account changed. Reopen your reading library.",
+          );
         if (response.status === 404 || response.status === 405) {
           if (path === "")
             throw new ReadingServiceMissing(

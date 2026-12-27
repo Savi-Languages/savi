@@ -30,9 +30,9 @@ it("keeps bookmark and translation choices independent", async () => {
   const text = (marks: boolean, lines?: Map<number, string>) =>
     readingFile(book, false, marks, lines).blob.text();
   expect(await text(false)).toBe("雨。\n海。");
-  expect(await text(true)).toBe("雨。\n★ 海。");
+  expect(await text(true)).toBe("雨。\n[Saved] 海。");
   expect(await text(false, saved)).toBe("雨。\n海。\nSea.");
-  expect(await text(true, saved)).toBe("雨。\n★ 海。\nSea.");
+  expect(await text(true, saved)).toBe("雨。\n[Saved] 海。\nSea.");
 });
 
 it("preserves timing and excludes device progress from JSON", async () => {

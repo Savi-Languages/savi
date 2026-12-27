@@ -1,4 +1,4 @@
-import KanjiCard from "../coast/KanjiCard";
+import KanjiCard from "./KanjiCard";
 import { useEffect, useState } from "react";
 const readingsUrl = new URL(
   "../../../../crates/savi-study/src/data/kanji-readings.json",

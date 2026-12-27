@@ -1,5 +1,5 @@
-import Picker from "../coast/Picker";
-import LoadMore from "../coast/LoadMore";
+import Picker from "./Picker";
+import LoadMore from "./LoadMore";
 import { speak } from "../lib/speech";
 import WordRecall from "./WordRecall";
 import Icon from "./Icon";

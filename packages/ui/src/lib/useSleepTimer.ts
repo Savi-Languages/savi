@@ -18,6 +18,7 @@ type SleepAudio = HTMLAudioElement & {
 export function useSleepTimer(
   audioRef: RefObject<HTMLAudioElement | null>,
   onExpire?: () => void,
+  ownsPlayback = true,
 ) {
   const deadlineRef = useRef<number | null>(null);
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -77,7 +78,7 @@ export function useSleepTimer(
   }, [clear]);
 
   useEffect(() => {
-    if (deadline === null) return;
+    if (!ownsPlayback || deadline === null) return;
     const timeout = window.setTimeout(
       sample,
       Math.max(0, deadline - Date.now()),
@@ -87,9 +88,10 @@ export function useSleepTimer(
       window.clearTimeout(timeout);
       window.clearInterval(interval);
     };
-  }, [deadline, sample]);
+  }, [deadline, ownsPlayback, sample]);
 
   useEffect(() => {
+    if (!ownsPlayback) return;
     const audio = audioRef.current as SleepAudio | null;
     const retained = () => audio?.retainedSleepDeadline?.() !== undefined;
     const inherited = audio?.retainedSleepDeadline?.();
@@ -124,7 +126,7 @@ export function useSleepTimer(
       window.removeEventListener("pageshow", sample);
       window.removeEventListener("focus", sample);
     };
-  }, [audioRef, clear, sample]);
+  }, [audioRef, clear, ownsPlayback, sample]);
 
   return {
     beforePlay,

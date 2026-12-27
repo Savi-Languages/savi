@@ -1,6 +1,6 @@
 import { useShowLibrary } from "../lib/showLibrary";
 import { showOf } from "../lib/episodeDisplay";
-import LoadMore from "../coast/LoadMore";
+import LoadMore from "./LoadMore";
 import ShowArtwork from "./ShowArtwork";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import Icon from "./Icon";

@@ -1,5 +1,5 @@
-import Picker from "../coast/Picker";
-import LoadMore from "../coast/LoadMore";
+import Picker from "./Picker";
+import LoadMore from "./LoadMore";
 import LoadingLabel from "./LoadingLabel";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import EncounterHistory from "./EncounterHistory";

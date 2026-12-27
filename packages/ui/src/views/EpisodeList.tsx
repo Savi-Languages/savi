@@ -34,6 +34,7 @@ import { singleEpisodeId } from "../lib/showLibrary";
 import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
 import { accountSubject } from "../lib/accountSubject";
 import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
+import { retireEpisodeVocabulary } from "../lib/reviewRetirement";
 import {
   nativeEpisodeDownloads,
   withSavedEpisodes,
@@ -898,6 +899,7 @@ function DeleteEpisodeButton({
               void (async () => {
                 try {
                   const owner = accountSubject(cloudApi.token);
+                  await retireEpisodeVocabulary(episode);
                   await deleteLibraryEpisode(episode, driveCopy, {
                     daemon: api,
                     drive,

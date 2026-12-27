@@ -1,6 +1,6 @@
 import levels from "../../../../crates/savi-study/src/data/kanji-levels.json";
-import sequence from "./rtk-order.txt?raw";
-import "./kanji.css";
+import sequence from "../coast/rtk-order.txt?raw";
+import "../coast/kanji.css";
 
 // The bundled estimate list omits 分. Supplement that entry using JLPT Sensei.
 // https://jlptsensei.com/learn-japanese-kanji/%E5%88%86-bun-wakeru-part-minute/

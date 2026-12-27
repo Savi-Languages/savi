@@ -1,6 +1,6 @@
-import { readingExpression } from "./readingExpression";
+import { importedReadingTokens, readingExpression } from "./readingExpression";
 import type { ReadingWord } from "./reading";
-import { readingTokens, type ReadingToken } from "./readingStudy";
+import type { ReadingToken } from "./readingStudy";
 
 /**
  * Character indexes are code points; source offsets remain UTF-16 for exact
@@ -37,11 +37,7 @@ export function readingSelectedText(
   // still matches its complete original range.
   const source =
     result.startMs === undefined && words?.length
-      ? readingExpression(
-          selected,
-          offset,
-          readingTokens(text, words, undefined),
-        )
+      ? readingExpression(selected, offset, importedReadingTokens(text, words))
       : undefined;
   return {
     ...result,
@@ -49,6 +45,7 @@ export function readingSelectedText(
       ? { startMs: source.startMs, endMs: source.endMs }
       : {}),
     textOffset: offset,
+    characterSelection: original ? "word" : "range",
     exactLookup: true,
   };
 }

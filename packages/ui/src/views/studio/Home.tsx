@@ -1,6 +1,6 @@
-import BookCover from "../../views/BookCover";
-import { Glyph } from "./Glyph";
-import type { ScreenData } from "./model";
+import BookCover from "../BookCover";
+import { Glyph } from "../../coast/studio/Glyph";
+import type { ScreenData } from "../../coast/studio/model";
 export function Home({
   data,
   minutes,

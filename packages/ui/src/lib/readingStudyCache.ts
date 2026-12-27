@@ -65,6 +65,16 @@ export class ReadingStudyCache {
     this.checkAccount();
     return rows.find((row) => row.key === id)?.value as T | undefined;
   }
+  private updateSnapshot(key: string, rows: Row[]) {
+    const revision = (revisions.get(key) ?? 0) + 1;
+    revisions.set(key, revision);
+    this.snapshots.set(key, {
+      revision,
+      rows: Promise.resolve(rows),
+      settled: rows,
+    });
+  }
+
   private async save(
     kind: string,
     parts: string[],
@@ -89,13 +99,7 @@ export class ReadingStudyCache {
           return false;
         while (JSON.stringify(rows).length > 1_000_000) rows.shift();
         await this.repository.cache.put(key, rows);
-        const revision = (revisions.get(key) ?? 0) + 1;
-        revisions.set(key, revision);
-        this.snapshots.set(key, {
-          revision,
-          rows: Promise.resolve(rows),
-          settled: rows,
-        });
+        this.updateSnapshot(key, rows);
         this.checkAccount();
         return true;
       } catch (error) {
@@ -131,10 +135,9 @@ export class ReadingStudyCache {
       const rows = (await this.repository.cache.get<Row[]>(key)) ?? [];
       this.checkAccount();
       const id = JSON.stringify([lang, word]);
-      await this.repository.cache.put(
-        key,
-        rows.filter((row) => row.key !== id),
-      );
+      const remaining = rows.filter((row) => row.key !== id);
+      await this.repository.cache.put(key, remaining);
+      this.updateSnapshot(key, remaining);
       this.checkAccount();
     });
   }

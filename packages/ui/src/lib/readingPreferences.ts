@@ -17,6 +17,7 @@ export interface ReadingPreferences {
   intensive: boolean;
   automaticExamples?: boolean;
   fullStudyContext?: boolean;
+  showAnkiExport?: boolean;
   ankiDeck: string;
   cardType: "word" | "sentence";
 }
@@ -32,11 +33,19 @@ const defaults: ReadingPreferences = {
   intensive: false,
   automaticExamples: false,
   fullStudyContext: false,
+  showAnkiExport: false,
   ankiDeck: "savi",
   cardType: "sentence",
 };
 function normalize(value: unknown): ReadingPreferences {
   const v = (value ?? {}) as Partial<ReadingPreferences>;
+  const ankiDeck =
+    typeof v.ankiDeck === "string" && v.ankiDeck.trim()
+      ? v.ankiDeck.slice(0, 200)
+      : defaults.ankiDeck;
+  const cardType = v.cardType === "word" ? "word" : "sentence";
+  const hasAnkiPreferences =
+    ankiDeck !== defaults.ankiDeck || cardType !== defaults.cardType;
   return {
     ...defaults,
     typeface: v.typeface === "sans" ? "sans" : "serif",
@@ -55,11 +64,11 @@ function normalize(value: unknown): ReadingPreferences {
     intensive: v.intensive === true,
     automaticExamples: v.automaticExamples === true,
     fullStudyContext: v.fullStudyContext === true,
-    ankiDeck:
-      typeof v.ankiDeck === "string" && v.ankiDeck.trim()
-        ? v.ankiDeck.slice(0, 200)
-        : "savi",
-    cardType: v.cardType === "word" ? "word" : "sentence",
+    showAnkiExport:
+      v.showAnkiExport === true ||
+      (v.showAnkiExport === undefined && hasAnkiPreferences),
+    ankiDeck,
+    cardType,
   };
 }
 interface Saved {

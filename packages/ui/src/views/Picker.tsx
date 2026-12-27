@@ -1,6 +1,6 @@
 import { useState } from "react";
-import ReadingDialog from "../views/ReadingDialog";
-import Icon from "../views/Icon";
+import ReadingDialog from "./ReadingDialog";
+import Icon from "./Icon";
 export default function Picker<T extends string>({
   label,
   value,
