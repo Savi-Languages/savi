@@ -51,6 +51,12 @@ Which id each endpoint expects (request) or returns (response):
 
 The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
 
+## Errors
+
+Every non-2xx response carries `{ "error": …, "component": …, "code": … }` — the same shape the cloud sends (see [the cloud's note](../cloud-api/README.md#errors) and CLAUDE.md → Errors), so a webview showing a daemon failure and one showing a cloud failure reach the learner identically. `code` is explicit where a handler names one and otherwise derived from the status, so no error is anonymous. `error` is unchanged, so an older webview behaves exactly as it did.
+
+Server errors (5xx) also print one line to the daemon's stderr: `savi: <component>/<code> [<status>] <message>`. That line MAY name an episode — the documented difference between the daemon's own log and the product-analytics pipe.
+
 ## Endpoint index
 
 | Method | Path | Purpose | Doc |
@@ -79,6 +85,10 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/events/session` | Record a block of actively-engaged learning time. | [post-events-session.md](post-events-session.md) |
 | POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
 | POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
+| GET | `/v2/reading/tools` | Report optional local alignment and Anki capabilities. | [reading-tools.md](reading-tools.md) |
+| POST | `/v2/reading/align` | Start or resume a private local audio-alignment job. | [reading-tools.md](reading-tools.md) |
+| GET | `/v2/reading/align/{id}` | Read an owner-scoped alignment job's status and result. | [reading-tools.md](reading-tools.md) |
+| POST | `/v2/reading/anki` | Export a bounded Reading word or sentence card through AnkiConnect. | [reading-tools.md](reading-tools.md) |
 | GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
 | POST | `/v2/outbox/ack` | Mark outbox rows the cloud accepted as synced. | [post-outbox-ack.md](post-outbox-ack.md) |
 | GET | `/v2/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |

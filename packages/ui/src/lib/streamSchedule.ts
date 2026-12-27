@@ -129,9 +129,12 @@ export function streamDuration(
   sidx: { ticks: number; timescale: number } | null,
   knownDurationMs: number,
 ): number {
-  if (sidx && sidx.timescale > 0 && sidx.ticks > 0) return sidx.ticks / sidx.timescale;
+  if (sidx && sidx.timescale > 0 && sidx.ticks > 0)
+    return sidx.ticks / sidx.timescale;
   const { entries, timescale } = index;
-  const lastStart = entries.length ? entries[entries.length - 1].timeTicks / timescale : 0;
+  const lastStart = entries.length
+    ? entries[entries.length - 1].timeTicks / timescale
+    : 0;
   if (knownDurationMs / 1000 > lastStart) return knownDurationMs / 1000;
   const gaps = entries
     .slice(1)

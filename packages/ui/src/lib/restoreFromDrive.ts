@@ -27,7 +27,8 @@ async function mediaBytes(
   what: string,
 ): Promise<Uint8Array> {
   const res = await drive.getMedia(fileId);
-  if (!res.ok) throw new Error(`downloading ${what} failed (Drive ${res.status})`);
+  if (!res.ok)
+    throw new Error(`downloading ${what} failed (Drive ${res.status})`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -41,14 +42,31 @@ export async function restoreEpisodeFromDrive(
   drive: Pick<DriveClient, "getMedia">,
   daemonApi: Pick<ApiClient, "restoreEpisode">,
   ep: DriveEpisode,
+  assertCurrent = () => {},
 ): Promise<void> {
+  assertCurrent();
   const audio = bytesToBase64(await mediaBytes(drive, ep.audioFileId, "audio"));
+  assertCurrent();
   const sidecarRes = await drive.getMedia(ep.sidecarFileId);
-  if (!sidecarRes.ok) throw new Error(`downloading sidecar failed (Drive ${sidecarRes.status})`);
+  if (!sidecarRes.ok)
+    throw new Error(`downloading sidecar failed (Drive ${sidecarRes.status})`);
   const sidecarJson = await sidecarRes.text();
+  assertCurrent();
   const recapBase64 = ep.recapFileId
     ? bytesToBase64(await mediaBytes(drive, ep.recapFileId, "recap"))
     : undefined;
 
-  await daemonApi.restoreEpisode(ep.episodeId, { sidecarJson, audioBase64: audio, recapBase64 });
+  assertCurrent();
+  const subtitlesBase64 = ep.subtitlesFileId
+    ? bytesToBase64(await mediaBytes(drive, ep.subtitlesFileId, "subtitles"))
+    : undefined;
+  assertCurrent();
+  const restored = await daemonApi.restoreEpisode(ep.episodeId, {
+    sidecarJson,
+    audioBase64: audio,
+    recapBase64,
+    ...(subtitlesBase64 !== undefined ? { subtitlesBase64 } : {}),
+  });
+  if (subtitlesBase64 !== undefined && restored.restoredSubtitles !== true)
+    throw new Error("The local daemon did not confirm the subtitle restore");
 }

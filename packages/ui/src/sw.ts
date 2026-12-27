@@ -1,4 +1,5 @@
-// savi player service worker — offline-first shell + downloaded-episode serving.
+// savi player service worker — offline-first shell + downloaded-episode
+// serving.
 //
 // BUILD: compiled by a second Vite pass (vite.sw.config.ts) into a single
 // self-contained classic-script IIFE at dist/sw.js — no Workbox, no runtime
@@ -27,9 +28,19 @@
 
 import { driveAudioFileId } from "./lib/driveAudioPath";
 import { createDriveAudioProxy } from "./lib/driveProxy";
-import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
+import {
+  audioPath,
+  episodeCacheName,
+  matchByPathname,
+  sidecarPath,
+} from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
-import { DRIVE_TOKEN, requestDriveToken, type TokenClients } from "./lib/swDriveToken";
+import {
+  DRIVE_AUDIO_SCOPE,
+  requestDriveToken,
+  supportsScopedDriveAudio,
+  type TokenClients,
+} from "./lib/swDriveToken";
 
 // Injected by vite.sw.config.ts `define`.
 declare const __PRECACHE_MANIFEST__: string[];
@@ -46,12 +57,16 @@ interface FetchEventLike extends ExtendableEventLike {
   respondWith(response: Response | Promise<Response>): void;
 }
 interface SwGlobal {
-  addEventListener(type: "install" | "activate", listener: (e: ExtendableEventLike) => void): void;
+  addEventListener(
+    type: "install" | "activate",
+    listener: (e: ExtendableEventLike) => void,
+  ): void;
   addEventListener(type: "fetch", listener: (e: FetchEventLike) => void): void;
   addEventListener(type: "message", listener: (e: MessageEvent) => void): void;
   skipWaiting(): Promise<void>;
   clients: TokenClients & { claim(): Promise<void> };
   caches: CacheStorage;
+  registration: Pick<ServiceWorkerRegistration, "active">;
   location: { origin: string };
 }
 
@@ -63,25 +78,23 @@ const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
 const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
 const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
 
-// The Drive access token, pushed by the page (DRIVE_TOKEN message) or pulled
-// from it on demand (lib/swDriveToken.ts), and held in memory only — never
-// cached, dies with the worker. Dying is routine (Android kills idle workers
-// within ~30 s), which is why a missing token is re-requested rather than
-// answered with a 401. The /drive-audio proxy injects it as the Authorization
-// header the <audio> element cannot set.
-let driveToken: string | null = null;
-
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
 sw.addEventListener("install", (event) => {
   event.waitUntil(
-    sw.caches.open(SHELL_CACHE).then((cache) =>
-      // cache:"reload" bypasses the HTTP cache so the precache is fresh.
-      cache.addAll(__PRECACHE_MANIFEST__.map((url) => new Request(url, { cache: "reload" }))),
-    ),
+    (async () => {
+      const cache = await sw.caches.open(SHELL_CACHE);
+      await cache.addAll(
+        __PRECACHE_MANIFEST__.map(
+          (url) => new Request(url, { cache: "reload" }),
+        ),
+      );
+      // Replace controllers that can retain and share a Drive bearer.
+      const active = sw.registration.active;
+      if (active && !(await supportsScopedDriveAudio(active)))
+        await sw.skipWaiting();
+    })(),
   );
-  // No skipWaiting() here: updates wait until the page applies them
-  // (SKIP_WAITING message) or all clients close — the update-prompt pattern.
 });
 
 sw.addEventListener("activate", (event) => {
@@ -102,11 +115,11 @@ sw.addEventListener("activate", (event) => {
 sw.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
-  const msg = data as { type?: unknown; token?: unknown };
-  if (msg.type === "SKIP_WAITING") {
+  const msg = data as { type?: unknown };
+  if (msg.type === DRIVE_AUDIO_SCOPE) {
+    event.ports[0]?.postMessage(DRIVE_AUDIO_SCOPE);
+  } else if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
-  } else if (msg.type === DRIVE_TOKEN && typeof msg.token === "string") {
-    driveToken = msg.token;
   }
 });
 
@@ -114,7 +127,8 @@ sw.addEventListener("message", (event) => {
 
 sw.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return; // writes pass through — offlineQueue owns them
+  // writes pass through — offlineQueue owns them
+  if (request.method !== "GET") return;
 
   const url = new URL(request.url);
 
@@ -154,20 +168,10 @@ const driveAudio = createDriveAudioProxy({
   hasToken: async (clientId) => (await driveTokenFor(clientId, false)) !== null,
 });
 
-/** The pull in flight, shared: a restarted worker typically sees several
- *  range requests at once, and each must not make the page mint its own. */
-let tokenPull: Promise<string | null> | null = null;
-
-/** A token to use: the held one, else one pulled from a page. `force` discards
- *  the held one first (Drive just rejected it). */
-async function driveTokenFor(clientId: string, force: boolean): Promise<string | null> {
-  if (driveToken && !force) return driveToken;
-  tokenPull ??= requestDriveToken(sw.clients, clientId, force).finally(() => {
-    tokenPull = null;
-  });
-  const fresh = await tokenPull;
-  if (fresh) driveToken = fresh;
-  return fresh;
+// The page owns credentials and expires them on sign-out. Never keep a
+// worker-wide bearer or share an in-flight token request across tabs.
+function driveTokenFor(clientId: string, force: boolean) {
+  return requestDriveToken(sw.clients, clientId, force);
 }
 
 /** GET a Drive URL with the bearer, re-pulling the token and retrying ONCE on a
@@ -181,11 +185,19 @@ async function driveFetch(
 ): Promise<Response | null> {
   let token = await driveTokenFor(clientId, false);
   if (!token) return null;
-  let res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
+  let res = await fetch(url, {
+    headers: { ...headers, authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal,
+  });
   if (res.status === 401) {
     token = await driveTokenFor(clientId, true);
     if (!token) return res;
-    res = await fetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal });
+    res = await fetch(url, {
+      headers: { ...headers, authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal,
+    });
   }
   return res;
 }
@@ -195,7 +207,10 @@ async function driveFetch(
  * downloaded; plain passthrough otherwise (the daemon's ServeFile already
  * answers Range requests itself when online).
  */
-async function serveAudio(request: Request, episodeId: string): Promise<Response> {
+async function serveAudio(
+  request: Request,
+  episodeId: string,
+): Promise<Response> {
   const cacheName = episodeCacheName(episodeId);
   if (await sw.caches.has(cacheName)) {
     const cache = await sw.caches.open(cacheName);
@@ -203,7 +218,11 @@ async function serveAudio(request: Request, episodeId: string): Promise<Response
     if (cached) {
       // Cache.match returns a fresh copy each call, so consuming it is safe.
       const body = await cached.arrayBuffer();
-      const built = buildRangeResponse(body, request.headers.get("range"), cached.headers.get("content-type"));
+      const built = buildRangeResponse(
+        body,
+        request.headers.get("range"),
+        cached.headers.get("content-type"),
+      );
       return new Response(built.body, {
         status: built.status,
         statusText: built.statusText,
@@ -244,7 +263,10 @@ async function cachedSidecar(episodeId: string): Promise<Response | undefined> {
   return matchByPathname(cache, sidecarPath(episodeId));
 }
 
-async function refreshSidecar(episodeId: string, response: Response): Promise<void> {
+async function refreshSidecar(
+  episodeId: string,
+  response: Response,
+): Promise<void> {
   try {
     if (!(await sw.caches.has(episodeCacheName(episodeId)))) return;
     const cache = await sw.caches.open(episodeCacheName(episodeId));

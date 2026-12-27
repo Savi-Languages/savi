@@ -1,0 +1,6 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- setOrientation: LANDSCAPE_LEFT
+- takeScreenshot: native-landscape-library
+- setOrientation: PORTRAIT

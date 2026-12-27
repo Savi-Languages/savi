@@ -32,6 +32,7 @@
 //! [`MAX_SESSION_MS`]; Level 2 sums them.
 
 use crate::event::now_ms;
+use serde::{Deserialize, Serialize};
 
 /// Longest single session a client may emit. The clock flushes and reopens at
 /// this bound, so a hard crash loses at most this much credit — and it caps the
@@ -62,12 +63,20 @@ pub const DEFAULT_BUCKET_MS: i64 = 15 * 60_000;
 /// and the TS mirror (like [`ActionKind`](crate::encounter::ActionKind)).
 ///
 /// The ordering of the variants is the *depth ladder*, shallowest last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivityKind {
     /// Deliberate retrieval practice — an SRS card session. Lowest immersion,
     /// deepest processing.
     Flashcard,
+    /// A situation-simulation scene (SV-10): deliberate practice, but with
+    /// PRODUCTION and a real conversational partner. Sits below the flashcard
+    /// on the depth ladder because a scene is not a graded retrieval — it is
+    /// cued, forgiving, and half of it is comprehension — and above watching,
+    /// because the learner has to answer.
+    Chat,
     /// Subtitled video with the tab visible AND focused: audio, text, and
     /// picture together, with the user demonstrably present. Also covers a
     /// PAUSED video the user is actively working on (hovering a word for a
@@ -87,6 +96,7 @@ impl ActivityKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             ActivityKind::Flashcard => "flashcard",
+            ActivityKind::Chat => "chat",
             ActivityKind::Watch => "watch",
             ActivityKind::Relisten => "relisten",
             ActivityKind::Listen => "listen",
@@ -97,6 +107,7 @@ impl ActivityKind {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "flashcard" => ActivityKind::Flashcard,
+            "chat" => ActivityKind::Chat,
             "watch" => ActivityKind::Watch,
             "relisten" => ActivityKind::Relisten,
             "listen" => ActivityKind::Listen,
@@ -107,8 +118,9 @@ impl ActivityKind {
 
     /// Every variant, in depth-ladder order. Keeps report scaffolding and the
     /// UI palette from drifting out of sync with the enum.
-    pub const ALL: [ActivityKind; 5] = [
+    pub const ALL: [ActivityKind; 6] = [
         ActivityKind::Flashcard,
+        ActivityKind::Chat,
         ActivityKind::Watch,
         ActivityKind::Relisten,
         ActivityKind::Listen,
@@ -122,7 +134,7 @@ impl ActivityKind {
 /// still split bare/glossed per the recall threshold, so this records the
 /// *mode*, not any token's outcome. `None` where the axis is meaningless
 /// (ambient, flashcard) and on all history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GlossMode {
     /// No automatic gloss labels — subtitles unaided (hover may still occur).
@@ -160,7 +172,7 @@ impl GlossMode {
 /// which the user alt-tabbed away twice carries less than 5 minutes. The
 /// invariant `engaged_ms <= ended_at_ms - started_at_ms` is enforced by
 /// [`EngagementSession::sanitize`] at both write points.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementSession {
     pub id: String,
@@ -168,8 +180,8 @@ pub struct EngagementSession {
     /// BCP-47-ish language code, e.g. "ja", "es".
     pub lang: String,
     /// Provenance — the *method*, where the kind is the *depth*:
-    /// `"watch:<episodeId>"`, `"relisten:<episodeId>"`, `"flashcard:<sessionId>"`,
-    /// `"ambient:<bundleId>"`.
+    /// `"watch:<episodeId>"`, `"relisten:<episodeId>"`,
+    /// `"flashcard:<sessionId>"`, `"ambient:<bundleId>"`.
     pub source: Option<String>,
     /// Accrued engaged milliseconds. Always > 0 on a stored row.
     pub engaged_ms: i64,
@@ -209,7 +221,12 @@ pub struct EngagementSession {
 impl EngagementSession {
     /// A session anchored to *now*; callers overwrite the timing fields with
     /// the clock's own stamps. Mirrors `TokenEncounter::new`.
-    pub fn new(kind: ActivityKind, lang: &str, engaged_ms: i64, source: Option<String>) -> Self {
+    pub fn new(
+        kind: ActivityKind,
+        lang: &str,
+        engaged_ms: i64,
+        source: Option<String>,
+    ) -> Self {
         let now = now_ms();
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -273,7 +290,10 @@ impl EngagementSession {
         // Speech stats: a WPM datum needs both halves, and exposure cannot
         // exceed the credit actually accrued — clamping AFTER the engaged_ms
         // repairs above so the bound is the final one.
-        self.speaking_ms = self.speaking_ms.filter(|&ms| ms > 0).map(|ms| ms.min(self.engaged_ms));
+        self.speaking_ms = self
+            .speaking_ms
+            .filter(|&ms| ms > 0)
+            .map(|ms| ms.min(self.engaged_ms));
         self.spoken_token_count = self.spoken_token_count.filter(|&n| n > 0);
         if self.speaking_ms.is_none() || self.spoken_token_count.is_none() {
             self.speaking_ms = None;
@@ -291,7 +311,7 @@ impl EngagementSession {
 
 /// Engaged milliseconds for one `(bucket, kind)` pair. Sparse — a bucket with
 /// no activity is simply absent, and the client zero-fills what it renders.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementBucket {
     /// Epoch ms (UTC) of the bucket's start — a multiple of the bucket width.
@@ -305,10 +325,11 @@ pub struct EngagementBucket {
 /// Explicit fields rather than a map on purpose: the TS mirror stays
 /// exhaustive, and adding a sixth [`ActivityKind`] becomes a compile error here
 /// instead of a silently-missing zero in every chart.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngagementByKind {
     pub flashcard_ms: i64,
+    pub chat_ms: i64,
     pub watch_ms: i64,
     pub relisten_ms: i64,
     pub listen_ms: i64,
@@ -319,6 +340,7 @@ impl EngagementByKind {
     pub fn add(&mut self, kind: ActivityKind, ms: i64) {
         match kind {
             ActivityKind::Flashcard => self.flashcard_ms += ms,
+            ActivityKind::Chat => self.chat_ms += ms,
             ActivityKind::Watch => self.watch_ms += ms,
             ActivityKind::Relisten => self.relisten_ms += ms,
             ActivityKind::Listen => self.listen_ms += ms,
@@ -327,12 +349,17 @@ impl EngagementByKind {
     }
 
     pub fn total_ms(&self) -> i64 {
-        self.flashcard_ms + self.watch_ms + self.relisten_ms + self.listen_ms + self.ambient_ms
+        self.flashcard_ms
+            + self.chat_ms
+            + self.watch_ms
+            + self.relisten_ms
+            + self.listen_ms
+            + self.ambient_ms
     }
 }
 
 /// One provenance's total — "which shows did the time go to".
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceTotal {
     pub source: String,
@@ -349,9 +376,13 @@ pub const TOP_SOURCES: usize = 20;
 /// `started_at_ms` — [`MAX_SESSION_MS`] bounds the error this introduces at a
 /// bucket (and hence day) boundary. Output is sorted by
 /// `(bucket_start_ms, kind)` so the wire order is deterministic and diffable.
-pub fn bucket_over(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<EngagementBucket> {
+pub fn bucket_over(
+    sessions: &[EngagementSession],
+    bucket_ms: i64,
+) -> Vec<EngagementBucket> {
     assert!(bucket_ms > 0, "bucket width must be positive");
-    let mut totals: std::collections::BTreeMap<(i64, ActivityKind), i64> = Default::default();
+    let mut totals: std::collections::BTreeMap<(i64, ActivityKind), i64> =
+        Default::default();
     for s in sessions {
         if s.engaged_ms <= 0 {
             continue;
@@ -373,7 +404,7 @@ pub fn bucket_over(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<Engage
 }
 
 /// One kind's speech-exposure sums; measured WPM = tokens / (ms / 60000).
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechTotal {
     pub speaking_ms: i64,
@@ -383,10 +414,11 @@ pub struct SpeechTotal {
 /// Speech-exposure totals per activity kind — the measured-WPM report seam.
 /// Explicit fields for the same reason as [`EngagementByKind`]: a sixth kind
 /// becomes a compile error, not a silently-missing zero.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechByKind {
     pub flashcard: SpeechTotal,
+    pub chat: SpeechTotal,
     pub watch: SpeechTotal,
     pub relisten: SpeechTotal,
     pub listen: SpeechTotal,
@@ -394,9 +426,15 @@ pub struct SpeechByKind {
 }
 
 impl SpeechByKind {
-    pub fn add(&mut self, kind: ActivityKind, speaking_ms: i64, spoken_token_count: i64) {
+    pub fn add(
+        &mut self,
+        kind: ActivityKind,
+        speaking_ms: i64,
+        spoken_token_count: i64,
+    ) {
         let slot = match kind {
             ActivityKind::Flashcard => &mut self.flashcard,
+            ActivityKind::Chat => &mut self.chat,
             ActivityKind::Watch => &mut self.watch,
             ActivityKind::Relisten => &mut self.relisten,
             ActivityKind::Listen => &mut self.listen,
@@ -413,7 +451,8 @@ impl SpeechByKind {
 pub fn speech_over(sessions: &[EngagementSession]) -> SpeechByKind {
     let mut by = SpeechByKind::default();
     for s in sessions {
-        if let (Some(ms), Some(tokens)) = (s.speaking_ms, s.spoken_token_count) {
+        if let (Some(ms), Some(tokens)) = (s.speaking_ms, s.spoken_token_count)
+        {
             if ms > 0 && tokens > 0 {
                 by.add(s.kind, ms, tokens);
             }
@@ -437,19 +476,31 @@ pub fn totals_over(sessions: &[EngagementSession]) -> EngagementByKind {
 /// Sessions with no `source` are skipped. Ties break on the source string so
 /// the order is stable across runs.
 pub fn top_sources_over(sessions: &[EngagementSession]) -> Vec<SourceTotal> {
-    let mut totals: std::collections::BTreeMap<(String, ActivityKind), i64> = Default::default();
+    let mut totals: std::collections::BTreeMap<(String, ActivityKind), i64> =
+        Default::default();
     for s in sessions {
-        let Some(source) = s.source.as_deref() else { continue };
+        let Some(source) = s.source.as_deref() else {
+            continue;
+        };
         if s.engaged_ms <= 0 {
             continue;
         }
-        *totals.entry((source.to_string(), s.kind)).or_insert(0) += s.engaged_ms;
+        *totals.entry((source.to_string(), s.kind)).or_insert(0) +=
+            s.engaged_ms;
     }
     let mut out: Vec<SourceTotal> = totals
         .into_iter()
-        .map(|((source, kind), engaged_ms)| SourceTotal { source, kind, engaged_ms })
+        .map(|((source, kind), engaged_ms)| SourceTotal {
+            source,
+            kind,
+            engaged_ms,
+        })
         .collect();
-    out.sort_by(|a, b| b.engaged_ms.cmp(&a.engaged_ms).then_with(|| a.source.cmp(&b.source)));
+    out.sort_by(|a, b| {
+        b.engaged_ms
+            .cmp(&a.engaged_ms)
+            .then_with(|| a.source.cmp(&b.source))
+    });
     out.truncate(TOP_SOURCES);
     out
 }
@@ -458,7 +509,11 @@ pub fn top_sources_over(sessions: &[EngagementSession]) -> Vec<SourceTotal> {
 mod tests {
     use super::*;
 
-    fn session(kind: ActivityKind, started_at_ms: i64, engaged_ms: i64) -> EngagementSession {
+    fn session(
+        kind: ActivityKind,
+        started_at_ms: i64,
+        engaged_ms: i64,
+    ) -> EngagementSession {
         EngagementSession {
             id: uuid::Uuid::new_v4().to_string(),
             kind,
@@ -504,10 +559,17 @@ mod tests {
     fn tz_offset_defaults_to_utc_when_a_client_omits_it() {
         // Forward-compat with any client that predates the field: degrade to
         // UTC rather than rejecting the whole batch.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010"#,
+            "\n",
+            r#"        }"#,
+        );
         let parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.tz_offset_min, 0);
         assert_eq!(parsed.kind, ActivityKind::Watch);
@@ -538,9 +600,13 @@ mod tests {
     fn sanitize_tolerates_small_jitter_against_the_span() {
         let now = 1_700_000_000_000;
         let mut s = session(ActivityKind::Relisten, now, 61_000);
-        s.ended_at_ms = s.started_at_ms + 60_000; // 1s over — monotonic-vs-wall drift
+        // 1s over — monotonic-vs-wall drift
+        s.ended_at_ms = s.started_at_ms + 60_000;
         assert!(s.sanitize(now));
-        assert_eq!(s.engaged_ms, 61_000, "benign jitter must not be clamped away");
+        assert_eq!(
+            s.engaged_ms, 61_000,
+            "benign jitter must not be clamped away"
+        );
     }
 
     #[test]
@@ -556,7 +622,8 @@ mod tests {
         let now = 1_700_000_000_000;
         // A device whose clock is a year ahead would park credit where no
         // window ever selects it.
-        let mut s = session(ActivityKind::Watch, now + 365 * 24 * 60 * 60_000, 60_000);
+        let mut s =
+            session(ActivityKind::Watch, now + 365 * 24 * 60 * 60_000, 60_000);
         assert!(s.sanitize(now));
         assert_eq!(s.started_at_ms, now);
         assert_eq!(s.ended_at_ms, now + 60_000);
@@ -572,7 +639,10 @@ mod tests {
         // still good — that is the whole reason accrual doesn't use Date.now().
         s.ended_at_ms = s.started_at_ms - 10_000;
 
-        assert!(s.sanitize(now), "real engaged time must survive a clock step");
+        assert!(
+            s.sanitize(now),
+            "real engaged time must survive a clock step"
+        );
         assert_eq!(s.engaged_ms, 1_000, "monotonic duration is authoritative");
         assert_eq!(
             s.ended_at_ms,
@@ -588,7 +658,10 @@ mod tests {
         s.ended_at_ms = s.started_at_ms - 1;
 
         assert!(s.sanitize(now));
-        assert_eq!(s.engaged_ms, MAX_SESSION_MS, "the cap bounds the repair path too");
+        assert_eq!(
+            s.engaged_ms, MAX_SESSION_MS,
+            "the cap bounds the repair path too"
+        );
         assert_eq!(s.ended_at_ms, s.started_at_ms + MAX_SESSION_MS);
     }
 
@@ -612,7 +685,8 @@ mod tests {
 
     #[test]
     fn buckets_align_to_the_bucket_grid() {
-        let grid = 1_700_000_000_000i64.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS;
+        let grid = 1_700_000_000_000i64.div_euclid(DEFAULT_BUCKET_MS)
+            * DEFAULT_BUCKET_MS;
         // Three sessions inside one 15-minute bucket, one in the next.
         let sessions = vec![
             session(ActivityKind::Watch, grid + 10, 60_000),
@@ -625,8 +699,16 @@ mod tests {
         assert_eq!(
             buckets,
             vec![
-                EngagementBucket { bucket_start_ms: grid, kind: ActivityKind::Watch, engaged_ms: 90_000 },
-                EngagementBucket { bucket_start_ms: grid, kind: ActivityKind::Listen, engaged_ms: 20_000 },
+                EngagementBucket {
+                    bucket_start_ms: grid,
+                    kind: ActivityKind::Watch,
+                    engaged_ms: 90_000
+                },
+                EngagementBucket {
+                    bucket_start_ms: grid,
+                    kind: ActivityKind::Listen,
+                    engaged_ms: 20_000
+                },
                 EngagementBucket {
                     bucket_start_ms: grid + DEFAULT_BUCKET_MS,
                     kind: ActivityKind::Watch,
@@ -634,7 +716,9 @@ mod tests {
                 },
             ]
         );
-        assert!(buckets.iter().all(|b| b.bucket_start_ms % DEFAULT_BUCKET_MS == 0));
+        assert!(buckets
+            .iter()
+            .all(|b| b.bucket_start_ms % DEFAULT_BUCKET_MS == 0));
     }
 
     #[test]
@@ -659,7 +743,11 @@ mod tests {
             session(ActivityKind::Watch, grid + 10 * DEFAULT_BUCKET_MS, 1_000),
         ];
         let buckets = bucket_over(&sessions, DEFAULT_BUCKET_MS);
-        assert_eq!(buckets.len(), 1, "empty buckets are absent, not zero-filled");
+        assert_eq!(
+            buckets.len(),
+            1,
+            "empty buckets are absent, not zero-filled"
+        );
         assert_eq!(buckets[0].bucket_start_ms, 10 * DEFAULT_BUCKET_MS);
     }
 
@@ -667,7 +755,10 @@ mod tests {
     fn buckets_floor_pre_epoch_instants() {
         // div_euclid, not `/`: truncation toward zero would fold the last
         // bucket of 1969 into the first of 1970.
-        let buckets = bucket_over(&[session(ActivityKind::Watch, -1, 1_000)], DEFAULT_BUCKET_MS);
+        let buckets = bucket_over(
+            &[session(ActivityKind::Watch, -1, 1_000)],
+            DEFAULT_BUCKET_MS,
+        );
         assert_eq!(buckets[0].bucket_start_ms, -DEFAULT_BUCKET_MS);
     }
 
@@ -691,7 +782,11 @@ mod tests {
     fn top_sources_rank_by_time_and_cap() {
         let mut sessions = Vec::new();
         for i in 0..(TOP_SOURCES + 5) {
-            let mut s = session(ActivityKind::Watch, i as i64 * 1_000, (i as i64 + 1) * 1_000);
+            let mut s = session(
+                ActivityKind::Watch,
+                i as i64 * 1_000,
+                (i as i64 + 1) * 1_000,
+            );
             s.source = Some(format!("watch:ep{i:02}"));
             sessions.push(s);
         }
@@ -744,10 +839,17 @@ mod tests {
     fn speech_fields_default_to_none_when_a_client_omits_them() {
         // Every pre-speech-stats client and all history: the fields are simply
         // absent, and the row must parse — never fail the batch.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010"#,
+            "\n",
+            r#"        }"#,
+        );
         let parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.speaking_ms, None);
         assert_eq!(parsed.spoken_token_count, None);
@@ -774,11 +876,19 @@ mod tests {
     fn an_unrecognized_gloss_mode_survives_parsing_and_sanitizes_to_none() {
         // A future client shipping a third mode must not wedge today's batch
         // ingest; the row keeps its credit and only the mode degrades.
-        let json = r#"{
-            "id": "s1", "kind": "watch", "lang": "es", "source": null,
-            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010,
-            "glossMode": "subliminal"
-        }"#;
+        let json = concat!(
+            r#"{"#,
+            "\n",
+            r#"            "id": "s1", "kind": "watch", "lang": "es", "#,
+            r#""source": null,"#,
+            "\n",
+            r#"            "engagedMs": 1000, "startedAtMs": 10, "#,
+            r#""endedAtMs": 1010, "createdAtMs": 1010,"#,
+            "\n",
+            r#"            "glossMode": "subliminal""#,
+            "\n",
+            r#"        }"#,
+        );
         let mut parsed: EngagementSession = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.gloss_mode, Some(GlossMode::Unknown));
         assert!(parsed.sanitize(2_000));
@@ -816,7 +926,10 @@ mod tests {
         zeroed.speaking_ms = Some(0);
         zeroed.spoken_token_count = Some(-5);
         assert!(zeroed.sanitize(now + 60_000));
-        assert_eq!((zeroed.speaking_ms, zeroed.spoken_token_count), (None, None));
+        assert_eq!(
+            (zeroed.speaking_ms, zeroed.spoken_token_count),
+            (None, None)
+        );
     }
 
     #[test]

@@ -34,6 +34,12 @@ export interface DriveEpisode {
   sidecarFileId: string;
   subtitlesFileId: string | null;
   recapFileId: string | null;
+  /**
+   * Content revisions, not creation time: Drive updates existing IDs in place.
+   */
+  audioRevision?: string;
+  sidecarRevision?: string;
+  recapRevision?: string;
 }
 
 /** Oldest-`createdTime` wins per (captureId, kind) — a concurrent-create race
@@ -120,7 +126,10 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
     const identity = fullIdentity(audio);
     const fullCaptureId = identity.saviCaptureId ?? captureId;
     const fullEpisodeId =
-      identity.saviEpisodeId ?? legacyEpisodeId(audio) ?? props.saviEpisodeId ?? captureId;
+      identity.saviEpisodeId ??
+      legacyEpisodeId(audio) ??
+      props.saviEpisodeId ??
+      captureId;
     episodes.push({
       captureId: fullCaptureId,
       episodeId: fullEpisodeId,
@@ -130,39 +139,63 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
       show: props.saviShow ?? null,
       showId: props.saviShowId ?? null,
-      createdAtMs: audio.createdTime ? Date.parse(audio.createdTime) || null : null,
+      createdAtMs: audio.createdTime
+        ? Date.parse(audio.createdTime) || null
+        : null,
       audioFileId: audio.id,
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
       recapFileId: kinds.get("recap")?.id ?? null,
+      audioRevision: audio.md5Checksum ?? audio.modifiedTime,
+      sidecarRevision: sidecar.md5Checksum ?? sidecar.modifiedTime,
+      recapRevision:
+        kinds.get("recap")?.md5Checksum ?? kinds.get("recap")?.modifiedTime,
     });
   }
   episodes.sort((a, b) => a.episodeId.localeCompare(b.episodeId));
   return episodes;
 }
 
+let hostCache: {
+  scope(): string;
+  read(scope: string): Promise<DriveEpisode[]>;
+  write(episodes: DriveEpisode[], scope: string): Promise<void>;
+} | null = null;
+export function configureLibraryCache(cache: typeof hostCache): void {
+  hostCache = cache;
+}
 /** Fetch + assemble in one call. */
 export async function loadDriveLibrary(
-  drive: Pick<DriveClient, "listSaviFiles" | "updateMetadata">,
+  drive: Pick<DriveClient, "listSaviFiles">,
 ): Promise<DriveEpisode[]> {
-  const files = await drive.listSaviFiles();
-  // Restoration already works from the reconstructed legacy identity. The
-  // metadata repair is best-effort: a transient Drive write failure must not
-  // hide an otherwise readable episode from the library.
-  await Promise.allSettled(
-    files.flatMap((file) => {
-      if (file.description) return [];
-      const episodeId = legacyEpisodeId(file);
-      return episodeId
-        ? [
-            drive.updateMetadata(file.id, {
-              description: JSON.stringify({ saviEpisodeId: episodeId }),
-            }),
-          ]
-        : [];
-    }),
-  );
-  return assembleDriveEpisodes(files);
+  const cache = hostCache;
+  const scope = cache?.scope();
+  try {
+    const files = await drive.listSaviFiles();
+    if (cache && scope && cache.scope() !== scope)
+      throw new Error("Account changed while loading the library");
+    const episodes = assembleDriveEpisodes(files);
+    if (cache && scope) await cache.write(episodes, scope);
+    return episodes;
+  } catch (error) {
+    // Auth and permission failures must never reveal a previous account's
+    // cache.
+    if (
+      cache &&
+      scope &&
+      cache.scope() === scope &&
+      !(
+        error &&
+        typeof error === "object" &&
+        "status" in error &&
+        [401, 403].includes(Number(error.status))
+      )
+    ) {
+      const cached = await cache.read(scope);
+      if (cached.length) return cached;
+    }
+    throw error;
+  }
 }
 
 /** A library item — an EpisodeSummary tagged with where its audio lives. The
@@ -204,9 +237,20 @@ function localIdentity(id: string, captureId?: string | null): string {
 }
 
 /** An episode's durable identity — what its resume point is keyed on, so a
- *  daemon episode and its Drive copy (and the phone and the desktop) share one. */
-export function episodeKey(episode: { id: string; captureId?: string | null }): string {
+ *  daemon episode and its Drive copy (and the phone and the desktop) share one.
+ */
+export function episodeKey(episode: {
+  id: string;
+  captureId?: string | null;
+}): string {
   return localIdentity(episode.id, episode.captureId);
+}
+
+/** Match the recording and the source that owns its playback. */
+export function playerIdentity(
+  episode: Pick<LibraryEpisode, "id" | "source" | "captureId">,
+): string {
+  return JSON.stringify([episode.source, episode.id, episodeKey(episode)]);
 }
 
 /**
@@ -216,11 +260,18 @@ export function episodeKey(episode: { id: string; captureId?: string | null }): 
  * local episode that reclaimed a freed library path from covering up a distinct
  * synced episode that happens to share that path.
  */
-export function mergeLibrary(local: EpisodeSummary[], drive: DriveEpisode[]): LibraryEpisode[] {
+export function mergeLibrary(
+  local: EpisodeSummary[],
+  drive: DriveEpisode[],
+): LibraryEpisode[] {
   const localKeys = new Set(local.map((e) => localIdentity(e.id, e.captureId)));
-  const merged: LibraryEpisode[] = local.map((e) => ({ ...e, source: "daemon" }));
+  const merged: LibraryEpisode[] = local.map((e) => ({
+    ...e,
+    source: "daemon",
+  }));
   for (const ep of drive) {
-    if (!localKeys.has(localIdentity(ep.episodeId, ep.captureId))) merged.push(driveLibraryEpisode(ep));
+    if (!localKeys.has(localIdentity(ep.episodeId, ep.captureId)))
+      merged.push(driveLibraryEpisode(ep));
   }
   merged.sort((a, b) => a.id.localeCompare(b.id));
   return merged;
@@ -238,17 +289,26 @@ export function driveCopyOf(
   episode: LibraryEpisode,
   driveEpisodes: readonly DriveEpisode[],
 ): DriveEpisode | undefined {
-  if (episode.drive) return episode.drive;
-  const captureId = episode.captureId;
-  if (!captureId) return undefined;
-  return driveEpisodes.find((d) => d.captureId === captureId);
+  // A native download may intentionally hold an older revision. Use the
+  // currently listed remote twin for cloud actions and its own payload for
+  // local playback/removal. Durable identity, never the recyclable display
+  // path.
+  const captureId = episode.captureId ?? episode.drive?.captureId;
+  return (
+    (captureId
+      ? driveEpisodes.find((d) => d.captureId === captureId)
+      : undefined) ?? episode.drive
+  );
 }
 
 /** Every Drive file that makes up one synced episode. */
 export function driveFileIdsOf(ep: DriveEpisode): string[] {
-  return [ep.audioFileId, ep.sidecarFileId, ep.subtitlesFileId, ep.recapFileId].filter(
-    (id): id is string => typeof id === "string" && id.length > 0,
-  );
+  return [
+    ep.audioFileId,
+    ep.sidecarFileId,
+    ep.subtitlesFileId,
+    ep.recapFileId,
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 /**

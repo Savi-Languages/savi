@@ -62,11 +62,19 @@ export interface EpisodeAudioMeta {
 }
 
 /** Is clip playback usable in this runtime at all? */
-export function isSupported(): boolean {
+function sourceConstructor(): typeof MediaSource | undefined {
   return (
-    typeof MediaSource !== "undefined" &&
-    typeof MediaSource.isTypeSupported === "function" &&
-    MediaSource.isTypeSupported(CLIP_MIME)
+    globalThis.MediaSource ??
+    (globalThis as unknown as { ManagedMediaSource?: typeof MediaSource })
+      .ManagedMediaSource
+  );
+}
+export function isSupported(): boolean {
+  const ctor = sourceConstructor();
+  return (
+    !!ctor &&
+    typeof ctor.isTypeSupported === "function" &&
+    ctor.isTypeSupported(CLIP_MIME)
   );
 }
 
@@ -76,7 +84,9 @@ export function isSupported(): boolean {
  * Returns `null` when the file is not fragmented — an un-migrated Drive file,
  * say — which is how the caller knows to fall back rather than fetch garbage.
  */
-export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<EpisodeAudioMeta | null> {
+export async function readEpisodeAudioMeta(
+  fetchRange: RangeFetcher,
+): Promise<EpisodeAudioMeta | null> {
   const head = await fetchRange(0, HEAD_BYTES - 1);
   const initEnd = initSegmentEnd(head.bytes);
   if (initEnd === null) return null; // plain MP4: this path does not apply
@@ -87,7 +97,11 @@ export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<Ep
   let tailStart = Math.max(initEnd, total - TAIL_BYTES);
   let tail = await fetchRange(tailStart, total - 1);
   const mfraSize = mfraSizeFromTail(tail.bytes);
-  if (mfraSize !== null && mfraSize > tail.bytes.byteLength && total - mfraSize >= initEnd) {
+  if (
+    mfraSize !== null &&
+    mfraSize > tail.bytes.byteLength &&
+    total - mfraSize >= initEnd
+  ) {
     // A long episode's index outgrows the tail read: fetch it at its size.
     tailStart = total - mfraSize;
     tail = await fetchRange(tailStart, total - 1);
@@ -157,9 +171,9 @@ export class EpisodeAudioCache {
     return task;
   }
 
-  /** Forget a probe whose bytes were replaced (see {@link StaleAudioMetaError}),
-   *  so the next `get` reads the new file. Only that probe: one a concurrent
-   *  caller already re-ran is kept. */
+  /** Forget a probe whose bytes were replaced (see
+   *  {@link StaleAudioMetaError}), so the next `get` reads the new file. Only
+   *  that probe: one a concurrent caller already re-ran is kept. */
   invalidate(key: string, stale: Promise<EpisodeAudioProbe>): void {
     if (this.pending.get(key) === stale) this.pending.delete(key);
   }
@@ -203,7 +217,11 @@ export async function fetchClip(
   if (!range) return null;
   const { bytes, totalSize } = await fetchRange(range.start, range.end - 1);
   if (totalSize !== meta.totalSize) throw new StaleAudioMetaError();
-  return { init: meta.init, fragments: bytes, fragmentStartMs: range.fragmentStartMs };
+  return {
+    init: meta.init,
+    fragments: bytes,
+    fragmentStartMs: range.fragmentStartMs,
+  };
 }
 
 /**
@@ -272,7 +290,10 @@ export class ClipBytesCache {
    *  not placeable" — so a replaced file (`StaleAudioMetaError`) or a dropped
    *  request reached analytics as `no_index`, a claim about the file that the
    *  file never made. Speculative callers swallow the rejection themselves. */
-  get(key: string, load: () => Promise<ClipBytes | null>): Promise<ClipBytes | null> {
+  get(
+    key: string,
+    load: () => Promise<ClipBytes | null>,
+  ): Promise<ClipBytes | null> {
     const hit = this.entries.get(key);
     if (hit) {
       // Refresh recency: re-inserting moves it to the end of Map order, which
@@ -300,7 +321,9 @@ export class ClipBytesCache {
 }
 
 function onceEvent(target: EventTarget, name: string): Promise<void> {
-  return new Promise((resolve) => target.addEventListener(name, () => resolve(), { once: true }));
+  return new Promise((resolve) =>
+    target.addEventListener(name, () => resolve(), { once: true }),
+  );
 }
 
 async function appendChunk(sb: SourceBuffer, chunk: Uint8Array): Promise<void> {
@@ -327,7 +350,10 @@ export async function playClip(
   endMs: number,
   audio: HTMLAudioElement = new Audio(),
 ): Promise<PlayingClip> {
-  const media = new MediaSource();
+  const ctor = sourceConstructor();
+  if (!ctor) throw new Error("Clip playback is unavailable on this device");
+  audio.disableRemotePlayback = true;
+  const media = new ctor();
   const url = URL.createObjectURL(media);
   audio.src = url;
 
@@ -391,7 +417,10 @@ export async function playClip(
   // fragment starts at or before the line, so the offset is normally a
   // fraction of a second.
   const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
-  const from = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
+  const from = Math.min(
+    Math.max(0, (startMs - clip.fragmentStartMs) / 1000),
+    bufferedEnd,
+  );
   audio.currentTime = from;
 
   // Stop at the end of the LINE, not of the fetched fragments — the range
@@ -464,7 +493,10 @@ export async function playLineClip(
   })();
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("clip timed out")), CLIP_TIMEOUT_MS);
+    timer = setTimeout(
+      () => reject(new Error("clip timed out")),
+      CLIP_TIMEOUT_MS,
+    );
   });
   try {
     return await Promise.race([attempt, timeout]);

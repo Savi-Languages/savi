@@ -2,9 +2,17 @@
 // on change, sharing the "targetLanguage" cloud key with the browser extension.
 // Uses a real ApiClient over a scripted fetch, like audioSyncSettings.test.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, type KeyValueStore } from "./api";
-import { LANGS, getAppLang, langName, loadAppLang, setAppLang, subscribeToAppLang } from "./appLang";
+import {
+  LANGS,
+  getAppLang,
+  langName,
+  loadAppLang,
+  resetAppLang,
+  setAppLang,
+  subscribeToAppLang,
+} from "./appLang";
 
 class MemoryStorage implements KeyValueStore {
   private map = new Map<string, string>();
@@ -20,7 +28,13 @@ class MemoryStorage implements KeyValueStore {
 }
 
 /** ApiClient over a handler that sees (method, path, body). */
-function client(handler: (method: string, path: string, body: unknown) => { status?: number; json?: unknown }) {
+function client(
+  handler: (
+    method: string,
+    path: string,
+    body: unknown,
+  ) => { status?: number; json?: unknown },
+) {
   const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
@@ -30,7 +44,11 @@ function client(handler: (method: string, path: string, body: unknown) => { stat
       headers: { "content-type": "application/json" },
     });
   }) as typeof fetch;
-  return new ApiClient({ fetchFn: fn, storage: new MemoryStorage(), defaultOrigin: "http://c.local" });
+  return new ApiClient({
+    fetchFn: fn,
+    storage: new MemoryStorage(),
+    defaultOrigin: "http://c.local",
+  });
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -43,7 +61,13 @@ describe("loadAppLang", () => {
   it("adopts the roaming targetLanguage from the cloud", async () => {
     const api = client((method, path) => {
       if (method === "GET" && path === "/v2/settings") {
-        return { json: { settings: { targetLanguage: { value: "es", version: 2, updatedAtMs: 100 } } } };
+        return {
+          json: {
+            settings: {
+              targetLanguage: { value: "es", version: 2, updatedAtMs: 100 },
+            },
+          },
+        };
       }
       return {};
     });
@@ -52,13 +76,91 @@ describe("loadAppLang", () => {
     expect(getAppLang()).toBe("es");
   });
 
-  it("keeps the local value when the cloud has no targetLanguage row", async () => {
-    setAppLang("es");
-    const api = client(() => ({ json: { settings: { audioSync: { value: {}, version: 1, updatedAtMs: 1 } } } }));
+  it(
+    "ignores an older account response " + "that resolves after the next load",
+    async () => {
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const first = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const second = {
+        getSettings: vi
+          .fn()
+          .mockResolvedValue({ settings: { targetLanguage: { value: "de" } } }),
+      } as unknown as ApiClient;
+      const stale = loadAppLang(first);
+      await loadAppLang(second);
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await stale;
+      expect(getAppLang()).toBe("de");
+    },
+  );
 
-    await loadAppLang(api);
-    expect(getAppLang()).toBe("es");
-  });
+  it(
+    "does not let a pending cloud load " + "overwrite an explicit local choice",
+    async () => {
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const pending = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const load = loadAppLang(pending);
+      setAppLang("fr");
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await load;
+      expect(getAppLang()).toBe("fr");
+    },
+  );
+
+  it(
+    "uses the default when the next account has no row and ignores the " +
+      "previous account's load",
+    async () => {
+      setAppLang("es");
+      let finish!: (value: { settings: Record<string, unknown> }) => void;
+      const pending = {
+        getSettings: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      } as unknown as ApiClient;
+      const load = loadAppLang(pending);
+      resetAppLang();
+      const next = {
+        getSettings: vi.fn().mockResolvedValue({ settings: {} }),
+      } as unknown as ApiClient;
+      await loadAppLang(next);
+      finish({ settings: { targetLanguage: { value: "es" } } });
+      await load;
+      expect(getAppLang()).toBe("ja");
+    },
+  );
+
+  it(
+    "keeps the local value when the " + "cloud has no targetLanguage row",
+    async () => {
+      setAppLang("es");
+      const api = client(() => ({
+        json: {
+          settings: { audioSync: { value: {}, version: 1, updatedAtMs: 1 } },
+        },
+      }));
+
+      await loadAppLang(api);
+      expect(getAppLang()).toBe("es");
+    },
+  );
 
   it("keeps the local value when the cloud is unreachable", async () => {
     setAppLang("fr");
@@ -70,27 +172,40 @@ describe("loadAppLang", () => {
 });
 
 describe("setAppLang", () => {
-  it("writes through to the targetLanguage key with the client clock", async () => {
-    let putPath: string | undefined;
-    let putBody: unknown;
-    const api = client((method, path, body) => {
-      if (method === "PUT") {
-        putPath = path;
-        putBody = body;
-        return { json: { value: (body as { value: unknown }).value, version: 2, updatedAtMs: 999 } };
-      }
-      return {};
-    });
+  it(
+    "writes through to the targetLanguage " + "key with the client clock",
+    async () => {
+      let putPath: string | undefined;
+      let putBody: unknown;
+      const api = client((method, path, body) => {
+        if (method === "PUT") {
+          putPath = path;
+          putBody = body;
+          return {
+            json: {
+              value: (body as { value: unknown }).value,
+              version: 2,
+              updatedAtMs: 999,
+            },
+          };
+        }
+        return {};
+      });
 
-    setAppLang("es", api);
-    expect(getAppLang()).toBe("es"); // updated synchronously
+      setAppLang("es", api);
+      expect(getAppLang()).toBe("es"); // updated synchronously
 
-    await flush();
-    expect(putPath).toBe("/v2/settings/targetLanguage");
-    expect((putBody as { value: string }).value).toBe("es");
-    expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe("number");
-    expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(0);
-  });
+      await flush();
+      expect(putPath).toBe("/v2/settings/targetLanguage");
+      expect((putBody as { value: string }).value).toBe("es");
+      expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe(
+        "number",
+      );
+      expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(
+        0,
+      );
+    },
+  );
 
   it("does not touch the cloud when no api is passed", async () => {
     let called = false;
@@ -146,4 +261,36 @@ describe("subscribeToAppLang", () => {
     setAppLang("de");
     expect(seen).toEqual(["fr"]);
   });
+});
+
+it(
+  "a successful language choice fences " + "a read begun during the save",
+  async () => {
+    let save!: () => void;
+    let read!: (value: unknown) => void;
+    const api = {
+      putSetting: () =>
+        new Promise<void>((r) => {
+          save = r;
+        }),
+      getSettings: () =>
+        new Promise((r) => {
+          read = r;
+        }),
+    } as unknown as ApiClient;
+    setAppLang("es", api);
+    const load = loadAppLang(api);
+    save();
+    await Promise.resolve();
+    read({ settings: { targetLanguage: { value: "ja" } } });
+    expect(await load).toBe("stale");
+    expect(getAppLang()).toBe("es");
+  },
+);
+
+it("adopts the server’s newer language choice", async () => {
+  const api = client(() => ({ json: { value: "de" } }));
+  setAppLang("es", api);
+  await flush();
+  expect(getAppLang()).toBe("de");
 });

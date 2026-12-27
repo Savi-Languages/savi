@@ -72,7 +72,12 @@ function pathKeyOf(env) {
  * caller. Returns `{ applies, env, warnings, error }` — `error` is fatal and
  * means the caller should stop rather than start a doomed build.
  */
-export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} }) {
+export function resolveWinArmToolchain({
+  platform,
+  arch,
+  env = {},
+  found = {},
+}) {
   if (!isWindowsOnArm({ platform, arch, env })) {
     return { applies: false, env: {}, warnings: [] };
   }
@@ -91,8 +96,10 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
         warnings,
         error:
           "clang-cl not found, and ggml cannot be built for Arm with MSVC.\n" +
-          "  Install LLVM (winget install LLVM.LLVM), or set CC/CXX yourself.\n" +
-          "  See docs/windows.md → Windows on Arm needs a different C toolchain.",
+          "  Install LLVM (winget install LLVM.LLVM), or set CC/CXX " +
+          "yourself.\n" +
+          "  See docs/windows.md → Windows on Arm needs a different C " +
+          "toolchain.",
       };
     }
     // Forward slashes: this ends up in CMake's cache, where a backslash reads
@@ -125,9 +132,12 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
         env: {},
         warnings,
         error:
-          "ninja not found. Without the Ninja generator cmake-rs never passes\n" +
-          "  CMAKE_C_COMPILER, CMake falls back to MSVC, and ggml refuses to build.\n" +
-          "  Install it (winget install Ninja-build.Ninja) or set CMAKE_GENERATOR.",
+          "ninja not found. Without the Ninja generator cmake-rs never " +
+          "passes\n" +
+          "  CMAKE_C_COMPILER, CMake falls back to MSVC, and ggml refuses " +
+          "to build.\n" +
+          "  Install it (winget install Ninja-build.Ninja) or set " +
+          "CMAKE_GENERATOR.",
       };
     }
     additions.CMAKE_GENERATOR = "Ninja";
@@ -142,19 +152,25 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
     const key = pathKeyOf(env);
     const current = env[key] ?? "";
     const present = new Set(
-      current.split(delimiter).map((entry) => entry.toLowerCase().replace(/[\\/]+$/, "")),
+      current
+        .split(delimiter)
+        .map((entry) => entry.toLowerCase().replace(/[\\/]+$/, "")),
     );
     const missing = pathDirs.filter(
       (dir) => !present.has(dir.toLowerCase().replace(/[\\/]+$/, "")),
     );
-    if (missing.length) additions[key] = [...missing, current].filter(Boolean).join(delimiter);
+    if (missing.length)
+      additions[key] = [...missing, current].filter(Boolean).join(delimiter);
   }
 
   // (3) bindgen's libclang, which must be older than the compiler above.
   if (!env.LIBCLANG_PATH) {
     if (libclangDir) {
       additions.LIBCLANG_PATH = libclangDir;
-    } else if (libclangMajor === undefined || libclangMajor > BINDGEN_MAX_CLANG_MAJOR) {
+    } else if (
+      libclangMajor === undefined ||
+      libclangMajor > BINDGEN_MAX_CLANG_MAJOR
+    ) {
       const which =
         libclangMajor === undefined
           ? "the installed libclang's version could not be read"
@@ -162,8 +178,10 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
       warnings.push(
         `${which}, and bindgen 0.71 mis-reads\n` +
           "  whisper.h from 22 on — expect whisper-rs-sys to fail at\n" +
-          '  "attempt to compute 1_usize - 264_usize, which would overflow".\n' +
-          `  Point SAVI_LIBCLANG_PATH at a libclang ${BINDGEN_MAX_CLANG_MAJOR}.x or older.`,
+          '  "attempt to compute 1_usize - 264_usize, which would ' +
+          'overflow".\n' +
+          `  Point SAVI_LIBCLANG_PATH at a libclang ` +
+          `${BINDGEN_MAX_CLANG_MAJOR}.x or older.`,
       );
     }
   }
@@ -172,8 +190,10 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
   // intrinsics, naming neither the headers nor the install that lost them.
   if (found.resourceHeadersOk === false && !resourceDir) {
     warnings.push(
-      "this clang-cl has no resource headers (lib/clang/<major>/include), so\n" +
-        "  arm_neon.h is unreachable and ggml will fail with undeclared fp16\n" +
+      "this clang-cl has no resource headers (lib/clang/<major>/include), " +
+        "so\n" +
+        "  arm_neon.h is unreachable and ggml will fail with undeclared " +
+        "fp16\n" +
         "  intrinsics. Repair the LLVM install, or point\n" +
         "  SAVI_CLANG_RESOURCE_DIR at a copy that still has them.",
     );
@@ -186,7 +206,8 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
     const parts = [current, FP16_PUN_FLAG];
     // A clang whose own resource headers are missing cannot find arm_neon.h,
     // and reports it as undeclared NEON intrinsics rather than a missing file.
-    if (resourceDir) parts.push(`-resource-dir=${resourceDir.replace(/\\/g, "/")}`);
+    if (resourceDir)
+      parts.push(`-resource-dir=${resourceDir.replace(/\\/g, "/")}`);
     additions[key] = parts.filter(Boolean).join(" ");
   }
 
@@ -215,14 +236,19 @@ function clangMajorsIn(llvmRoot) {
   }
 }
 
-/** Look for the pieces on disk. Impure by nature; kept apart for that reason. */
+/**
+ * Look for the pieces on disk. Impure by nature; kept apart for that reason.
+ */
 export function discover(env = process.env) {
   const programFiles = env.ProgramFiles ?? "C:\\Program Files";
   const programFilesX86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
 
   const clangCl =
-    [env.SAVI_CLANG_CL, join(programFiles, "LLVM", "bin", "clang-cl.exe"),
-     join(programFilesX86, "LLVM", "bin", "clang-cl.exe")]
+    [
+      env.SAVI_CLANG_CL,
+      join(programFiles, "LLVM", "bin", "clang-cl.exe"),
+      join(programFilesX86, "LLVM", "bin", "clang-cl.exe"),
+    ]
       .filter(Boolean)
       .find((candidate) => existsSync(candidate)) ??
     whichExe("clang-cl.exe", env);
@@ -241,9 +267,12 @@ export function discover(env = process.env) {
       ? join(llvmRoot, "lib", "clang", String(libclangMajor))
       : null;
   const resourceHeadersOk = Boolean(
-    bundledResourceDir && existsSync(join(bundledResourceDir, "include", "arm_neon.h")),
+    bundledResourceDir &&
+    existsSync(join(bundledResourceDir, "include", "arm_neon.h")),
   );
-  const resourceDir = resourceHeadersOk ? null : (env.SAVI_CLANG_RESOURCE_DIR ?? null);
+  const resourceDir = resourceHeadersOk
+    ? null
+    : (env.SAVI_CLANG_RESOURCE_DIR ?? null);
 
   return {
     clangCl: clangCl ?? null,
@@ -278,7 +307,9 @@ export function applyWinArmToolchain(env, { label = "win-toolchain" } = {}) {
   }
 
   Object.assign(env, resolved.env);
-  const named = Object.keys(resolved.env).filter((k) => k.toUpperCase() !== "PATH");
+  const named = Object.keys(resolved.env).filter(
+    (k) => k.toUpperCase() !== "PATH",
+  );
   if (named.length) {
     console.log(`${label}: Windows on Arm — set ${named.sort().join(", ")}`);
   }

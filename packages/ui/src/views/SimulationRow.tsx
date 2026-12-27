@@ -4,7 +4,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { trackAnalyticsEvent } from "../lib/analytics";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
@@ -13,6 +14,7 @@ import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 import type { SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
 import Icon from "./Icon";
+import FaultNotice from "./FaultNotice";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -45,7 +47,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   const [targetEpisode, setTargetEpisode] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ShowSimulationDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<SaviError | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -54,13 +56,16 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     setTargetEpisode(null);
     api
       .getJson<SeasonTargets>(
-        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets?lang=${encodeURIComponent(sim.lang)}`,
+        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets` +
+          `?lang=${encodeURIComponent(sim.lang)}`,
       )
       .then((result) => {
         if (alive && api.token === token) setTargets(result);
       })
       .catch(() => {
-        /* Optional cached preview; no error or provider work on the watchlist. */
+        /*
+         * Optional cached preview; no error or provider work on the watchlist.
+         */
       });
     return () => {
       alive = false;
@@ -74,7 +79,16 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
     api
       .getSimulation(sim.id)
       .then((d) => alive && setDetail(d))
-      .catch((e) => alive && setDetailError(describeError(e)));
+      .catch(
+        (e) =>
+          alive &&
+          setDetailError(
+            toSaviError(e, {
+              component: "ui.simulationRow",
+              code: "save_failed",
+            }),
+          ),
+      );
     return () => {
       alive = false;
     };
@@ -90,7 +104,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-4 p-3 text-left transition-colors hover:bg-surface-2 md:p-4"
+        className={
+          "flex w-full items-center gap-4 p-3 text-left transition-colors " +
+          "hover:bg-surface-2 md:p-4"
+        }
       >
         {/* Poster: the persisted CDN URL, else the deterministic tile. */}
         {sim.posterUrl !== null ? (
@@ -104,7 +121,10 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           <span
             aria-hidden
             style={{ background: tile.background }}
-            className="flex h-20 w-14 shrink-0 items-center justify-center rounded-md text-lg font-semibold text-white/80"
+            className={
+              "flex h-20 w-14 shrink-0 items-center justify-center " +
+              "rounded-md text-lg font-semibold text-white/80"
+            }
           >
             {tile.initials}
           </span>
@@ -112,8 +132,12 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
 
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
-            <span className="text-sm text-muted">{seasonLabel(sim.seasonNumber)}</span>
+            <span className="truncate text-[15px] font-medium text-text">
+              {sim.title}
+            </span>
+            <span className="text-sm text-muted">
+              {seasonLabel(sim.seasonNumber)}
+            </span>
             {/* Part of the row's IDENTITY, not a metric: a season can appear
                 twice, once per glossing choice, and the two answer different
                 questions. It also changes what the known-% means — glossed
@@ -131,13 +155,19 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {sim.watchGlossed ? "glossed" : "unglossed"}
             </span>
             {sim.rating !== null && (
-              <span className="inline-flex items-center gap-1 text-sm text-muted">
+              <span
+                className={"inline-flex items-center gap-1 text-sm text-muted"}
+              >
                 <Icon name="star" size={14} />
                 {sim.rating.toFixed(1)}
               </span>
             )}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+          <span
+            className={
+              "mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm"
+            }
+          >
             <span className={knownPctClass(sim.knownRatio)}>
               {knownPct}% known
             </span>
@@ -145,19 +175,27 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {Math.round(sim.wordsPerMinute)} wpm
             </span>
             {tooFast && (
-              <span className="inline-flex items-center gap-1 text-xs text-danger" role="note">
+              <span
+                className="inline-flex items-center gap-1 text-xs text-danger"
+                role="note"
+              >
                 <Icon name="warning" size={14} />
                 fast speech
               </span>
             )}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <span
+            className={
+              "mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted"
+            }
+          >
             <span>{formatRuntime(sim.totalRuntimeMinutes)}</span>
             {sim.mediaType === "tv" && (
               <>
                 <span aria-hidden>·</span>
                 <span>
-                  {sim.episodeCount} {sim.episodeCount === 1 ? "episode" : "episodes"}
+                  {sim.episodeCount}{" "}
+                  {sim.episodeCount === 1 ? "episode" : "episodes"}
                 </span>
               </>
             )}
@@ -174,7 +212,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
 
         {/* The headline metric, prominent. */}
         <span className="shrink-0 text-right">
-          <span className="block text-2xl font-semibold tabular-nums text-accent">
+          <span
+            className={"block text-2xl font-semibold tabular-nums text-accent"}
+          >
             {sim.gainPerHour.toFixed(1)}
           </span>
           <span className="block text-xs text-muted">words/h gained</span>
@@ -200,9 +240,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
       {open && (
         <div className="flex flex-col gap-4 border-t border-border p-4">
           {detailError !== null && (
-            <p className="text-sm text-danger">
-              Couldn't load details — {detailError}
-            </p>
+            <FaultNotice fault={detailError} tone="muted" />
           )}
           {detail === null && detailError === null && (
             <p className="text-sm text-muted">Loading details…</p>
@@ -216,7 +254,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               <label className="flex flex-wrap items-center gap-3 text-sm">
                 Words to prepare for
                 <select
-                  className="min-h-11 rounded border border-border bg-surface px-2"
+                  className={
+                    "min-h-11 rounded border border-border bg-surface px-2"
+                  }
                   value={targetEpisode ?? targets.episodes[0].episode}
                   onChange={(event) =>
                     setTargetEpisode(Number(event.target.value))
@@ -248,7 +288,8 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
                       · {word.count}× ·{" "}
                       {word.episodesAway === 0
                         ? "this episode"
-                        : `in ${word.episodesAway} episode${word.episodesAway === 1 ? "" : "s"}`}
+                        : `in ${word.episodesAway} ` +
+                          `episode${word.episodesAway === 1 ? "" : "s"}`}
                     </span>
                   </li>
                 ))}
@@ -260,7 +301,11 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             <button
               type="button"
               onClick={() => onRerun(sim)}
-              className="rounded-[10px] border border-border px-3 py-1.5 text-sm text-text transition-colors hover:border-accent hover:text-accent"
+              className={
+                "rounded-[10px] border border-border px-3 py-1.5 text-sm " +
+                "text-text transition-colors hover:border-accent " +
+                "hover:text-accent"
+              }
             >
               Re-run with current data
             </button>
@@ -280,6 +325,7 @@ function Expanded({
   wpm: WpmThreshold;
 }) {
   const ran = new Date(detail.createdAtMs);
+  const gloss = detail.watchGlossed ? "glossed" : "unglossed";
   return (
     <>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
@@ -324,9 +370,8 @@ function Expanded({
           <dt className="text-muted">Simulated plan</dt>
           <dd className="text-text">
             {Math.round(detail.viewMinutesPerDay)} min/day,{" "}
-            {Math.round(detail.reviewsPerDay)} reviews/day,{" "}
-            {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays}{" "}
-            days
+            {Math.round(detail.reviewsPerDay)} reviews/day, {gloss} —{" "}
+            {detail.simDays} days
           </dd>
         </div>
         <div>
@@ -398,8 +443,8 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
       )}
       {detail.gainOffList > 0 && (
         <p className="text-xs text-muted">
-          Plus {detail.gainOffList} gained word{detail.gainOffList === 1 ? "" : "s"}{" "}
-          outside this ranked list.
+          Plus {detail.gainOffList} gained word
+          {detail.gainOffList === 1 ? "" : "s"} outside this ranked list.
         </p>
       )}
       {detail.gainSupersenses.length > 0 && (
@@ -436,7 +481,7 @@ function DeleteSimulationButton({
 }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SaviError | null>(null);
 
   useEffect(() => {
     if (!armed) return;
@@ -445,7 +490,7 @@ function DeleteSimulationButton({
   }, [armed]);
 
   if (error !== null) {
-    return <span className="text-sm text-danger">{error}</span>;
+    return <FaultNotice fault={error} />;
   }
   return (
     <button
@@ -465,7 +510,12 @@ function DeleteSimulationButton({
           })
           .catch((e) => {
             setBusy(false);
-            setError(`Couldn't delete — ${describeError(e)}`);
+            setError(
+              toSaviError(e, {
+                component: "ui.simulationRow",
+                code: "delete_failed",
+              }),
+            );
           });
       }}
       className={

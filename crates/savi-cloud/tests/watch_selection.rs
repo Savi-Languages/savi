@@ -30,7 +30,9 @@ fn familiar_words_cannot_be_invented_as_unknown() {
 fn useful_new_sense_can_qualify_with_known_words() {
     let mut p = pick("unique_sentence");
     p.novelty =
-        "A nonliteral use in this scene that is not covered by the supplied learned senses".into();
+        "A nonliteral use in this scene that is not covered by the supplied \
+             learned senses"
+            .into();
     assert!(validate_decision(p, "準備した", &ev(true)).is_ok());
 }
 #[test]
@@ -44,7 +46,8 @@ fn low_confidence_and_hallucinated_quotes_are_deferred() {
 }
 
 #[test]
-fn useful_grounded_candidate_is_not_vetoed_by_an_uncalibrated_confidence_score() {
+fn useful_grounded_candidate_is_not_vetoed_by_an_uncalibrated_confidence_score()
+{
     let mut p = pick("new_word");
     p.confidence = 0.75;
     assert!(validate_decision(p, "準備した", &ev(false)).is_ok());
@@ -64,8 +67,12 @@ fn ordinary_familiar_line_is_skipped() {
 
 #[test]
 fn strong_lane_never_uses_a_generic_free_or_fast_provider() {
-    use savi_cloud::ai::{select_watch_line, AiState, ChatMessage, ChatProvider, FakeLlm};
-    let fake = std::sync::Arc::new(FakeLlm::default().with_chat("groq", Ok("weak fallback")));
+    use savi_cloud::ai::{
+        select_watch_line, AiState, ChatMessage, ChatProvider, FakeLlm,
+    };
+    let fake = std::sync::Arc::new(
+        FakeLlm::default().with_chat("groq", Ok("weak fallback")),
+    );
     let ai = AiState::from_parts(
         vec![ChatProvider::new("groq", false, "fast")],
         vec![],
@@ -73,9 +80,11 @@ fn strong_lane_never_uses_a_generic_free_or_fast_provider() {
     );
     assert!(select_watch_line(
         &ai,
+        &savi_cloud::ai::UserAi::default(),
         &[ChatMessage {
             role: "user".into(),
-            content: "test".into()
+            content: "test".into(),
+            cache: false,
         }]
     )
     .is_none());

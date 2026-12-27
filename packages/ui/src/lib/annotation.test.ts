@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { wordClass } from "./annotation";
 import type { AnnotatedToken } from "./types";
 
-const tok = (t: Partial<AnnotatedToken>): AnnotatedToken => ({ text: "x", ...t });
+const tok = (t: Partial<AnnotatedToken>): AnnotatedToken => ({
+  text: "x",
+  ...t,
+});
 
 describe("wordClass", () => {
   it("does not color function words / punctuation (no lemma)", () => {
@@ -15,7 +18,9 @@ describe("wordClass", () => {
   });
 
   it("ambers learning words (word box)", () => {
-    expect(wordClass(tok({ lemma: "黙秘", bucket: "word_box" }))).toBe("w-learning");
+    expect(wordClass(tok({ lemma: "黙秘", bucket: "word_box" }))).toBe(
+      "w-learning",
+    );
   });
 
   it("highlights new words", () => {

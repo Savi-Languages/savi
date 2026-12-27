@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "@supabase/supabase-js";
 import type { ComponentType } from "react";
@@ -28,11 +35,16 @@ const { auth, sdk, simulation } = vi.hoisted(() => {
       sdk.beforeSend = config.before_send;
       if (sdk.userId) sdk.capture("$pageview");
     }),
-    identify: vi.fn((userId: string) => { sdk.userId = userId; }),
-    reset: vi.fn(() => { sdk.userId = undefined; }),
+    identify: vi.fn((userId: string) => {
+      sdk.userId = userId;
+    }),
+    reset: vi.fn(() => {
+      sdk.userId = undefined;
+    }),
     register: vi.fn(),
     setInternalOrTestUser: vi.fn(),
-    get_property: (key: string) => key === "$user_id" ? sdk.userId : undefined,
+    get_property: (key: string) =>
+      key === "$user_id" ? sdk.userId : undefined,
     capture(event: string) {
       const distinctId = sdk.userId ?? "anonymous";
       if (sdk.beforeSend({ properties: { distinct_id: distinctId } })) {
@@ -44,20 +56,25 @@ const { auth, sdk, simulation } = vi.hoisted(() => {
   return { auth, sdk, simulation };
 });
 
-vi.mock("../../../../apps/web/node_modules/posthog-js", () => ({ default: sdk }));
+vi.mock("../../../../apps/web/node_modules/posthog-js", () => ({
+  default: sdk,
+}));
 vi.mock("@savi/ui", async () => {
   const analytics = await import("../lib/analytics");
   const { useLayoutEffect, useState } = await import("react");
-  const { default: AddSimulationFlow } = await import("../views/AddSimulationFlow");
+  const { default: AddSimulationFlow } =
+    await import("../views/AddSimulationFlow");
   trackEvent = analytics.trackAnalyticsEvent;
   return {
     ...analytics,
-    ...await import("../lib/analyticsPrivacy"),
+    ...(await import("../lib/analyticsPrivacy")),
     AuthGate: (await import("./AuthGate")).default,
     createAuthClient: () => ({
       auth: {
         getSession: async () => ({ data: { session: auth.session } }),
-        onAuthStateChange: (callback: (event: string, session: Session | null) => void) => {
+        onAuthStateChange: (
+          callback: (event: string, session: Session | null) => void,
+        ) => {
           auth.notify = (session) => {
             auth.session = session;
             callback(session ? "TOKEN_REFRESHED" : "SIGNED_OUT", session);
@@ -75,7 +92,9 @@ vi.mock("@savi/ui", async () => {
       return (
         <>
           <button onClick={onSignOut}>Sign out</button>
-          {simulation.enabled && <button onClick={() => setOpen(true)}>Open simulation</button>}
+          {simulation.enabled && (
+            <button onClick={() => setOpen(true)}>Open simulation</button>
+          )}
           {open && (
             <AddSimulationFlow
               mediaType="movie"
@@ -95,28 +114,62 @@ vi.mock("../lib/captureConsent", () => ({
   resetCaptureConsent: vi.fn(),
   useConsentState: () => ({ status: auth.consent }),
 }));
-vi.mock("../lib/audioSyncSettings", () => ({ loadAudioSync: vi.fn() }));
-vi.mock("../lib/appLang", () => ({ loadAppLang: vi.fn(), useAppLang: () => "ja" }));
-vi.mock("../lib/condensedPlayback", () => ({ loadCondensedPlayback: vi.fn() }));
+vi.mock("../lib/audioSyncSettings", () => ({
+  loadAudioSync: async () => "loaded",
+  resetAudioSync: vi.fn(),
+}));
+vi.mock("../lib/appLang", () => ({
+  loadAppLang: async () => "loaded",
+  languageChoice: () => 0,
+  resetAppLang: vi.fn(),
+  useAppLang: () => "ja",
+}));
+vi.mock("../lib/condensedPlayback", () => ({
+  loadCondensedPlayback: async () => "loaded",
+  playbackChoice: () => 0,
+  resetCondensedPlayback: vi.fn(),
+}));
+vi.mock("../lib/transcriptSyncSettings", () => ({
+  loadTranscriptSync: vi.fn(),
+  resetTranscriptSync: vi.fn(),
+}));
+vi.mock("../lib/wordToolsPreference", () => ({
+  loadWordToolsPreference: vi.fn(),
+  resetWordToolsPreference: vi.fn(),
+}));
 vi.mock("../lib/instances", () => ({
+  drive: { clearToken: vi.fn() },
   api: {
-    setToken: (token: string) => { auth.apiToken = token; },
+    getSettings: async () => ({}),
+    setToken: (token: string) => {
+      auth.apiToken = token;
+    },
     getReviewOverview: async () => ({ throughputPerDay: 20 }),
     engagementStats: async () => ({ totals: { watchMs: 0, relistenMs: 0 } }),
     listApiKeys: async () => ({ keys: [{}] }),
-    mediaSearch: async () => ({ results: [{ tmdbId: 1, title: "Fixture film", year: 2000 }] }),
+    mediaSearch: async () => ({
+      results: [{ tmdbId: 1, title: "Fixture film", year: 2000 }],
+    }),
     movieDetail: async () => ({
-      title: "Fixture film", posterUrl: null, rating: null, genres: [], runtimeMinutes: 90,
+      title: "Fixture film",
+      posterUrl: null,
+      rating: null,
+      genres: [],
+      runtimeMinutes: 90,
     }),
     fetchMediaSubtitles: async () => ({
-      episodeNumber: 1, lemmaCounts: [], tokenCount: 8, speakingMs: 1000, cueCount: 1,
+      episodeNumber: 1,
+      lemmaCounts: [],
+      tokenCount: 8,
+      speakingMs: 1000,
+      cueCount: 1,
     }),
     simulateMedia: simulation.simulate,
   },
   positions: { setUser: vi.fn() },
 }));
 vi.mock("../lib/navigation", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../lib/navigation")>(),
+  ...(await importOriginal<typeof import("../lib/navigation")>()),
   resetRoute: auth.resetRoute,
   setRouteSalt: vi.fn(),
 }));
@@ -127,12 +180,20 @@ function session(id: string, accessToken = "synthetic-token"): Session {
     refresh_token: "synthetic-refresh",
     expires_in: 3600,
     token_type: "bearer",
-    user: { id, aud: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "" },
+    user: {
+      id,
+      aud: "authenticated",
+      app_metadata: {},
+      user_metadata: {},
+      created_at: "",
+    },
   };
 }
 
 async function renderWebApp() {
-  const apps = import.meta.glob<{ default: ComponentType }>("../../../../apps/web/src/App.tsx");
+  const apps = import.meta.glob<{ default: ComponentType }>(
+    "../../../../apps/web/src/App.tsx",
+  );
   const { default: App } = await apps["../../../../apps/web/src/App.tsx"]();
   const view = render(<App />, { reactStrictMode: true });
   return { ...view, rerenderApp: () => view.rerender(<App />) };
@@ -179,7 +240,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("clears account identity and stops forwarding when auth reports a lost session", async () => {
+it("clear analytics when the session ends", async () => {
   auth.session = session("qa-a");
   await renderWebApp();
   await screen.findByRole("button", { name: "Sign out" });
@@ -197,7 +258,7 @@ it("clears account identity and stops forwarding when auth reports a lost sessio
   ]);
 }, 15_000);
 
-it("keeps a restored account through token refresh, then switches accounts and clears on unmount", async () => {
+it("keep identity on refresh and reset it on switch or unmount", async () => {
   auth.session = session("qa-a");
   sdk.userId = "qa-a";
   const { unmount } = await renderWebApp();
@@ -209,6 +270,7 @@ it("keeps a restored account through token refresh, then switches accounts and c
   expect(sdk.reset).toHaveBeenCalledTimes(0);
 
   act(() => auth.notify(session("qa-b")));
+  await screen.findByRole("button", { name: "Sign out" });
   track("switched");
   expect(auth.resetRoute).toHaveBeenCalledTimes(1);
   expect(sdk.reset).toHaveBeenCalledTimes(1);
@@ -223,91 +285,131 @@ it("keeps a restored account through token refresh, then switches accounts and c
   ]);
 });
 
-it("stops forwarding immediately on local sign-out, even before auth reports it", async () => {
+it("stop forwarding as soon as sign-out begins", async () => {
   auth.session = session("qa-a");
   await renderWebApp();
   const signOut = await screen.findByRole("button", { name: "Sign out" });
-  await act(async () => { fireEvent.click(signOut); });
+  await act(async () => {
+    fireEvent.click(signOut);
+  });
   expect(auth.signOut).toHaveBeenCalledOnce();
   act(() => auth.notify(session("qa-a", "refreshed-before-sign-out")));
   track("pending_sign_out");
   sdk.capture("$autocapture");
   act(() => auth.notify(null));
   expect(sdk.reset).toHaveBeenCalledOnce();
-  expect(sdk.events).toEqual([{ event: "$autocapture", distinctId: "anonymous" }]);
+  expect(sdk.events).toEqual([
+    { event: "$autocapture", distinctId: "anonymous" },
+  ]);
 });
 
-it.each(["returns an error", "rejects"])("resumes the same user's analytics when sign-out %s", async (failure) => {
-  auth.session = session("qa-a");
-  const result = deferred<{ error: Error }>();
-  auth.signOut.mockReturnValue(result.promise);
-  await renderWebApp();
-  const signOut = await screen.findByRole("button", { name: "Sign out" });
-  fireEvent.click(signOut);
-  fireEvent.click(signOut);
-  act(() => auth.notify(session("qa-a", "pending-refresh")));
-  track("pending");
-  expect(sdk.events).toEqual([]);
-
-  await act(async () => {
-    const error = new Error("synthetic sign-out failure");
-    if (failure === "rejects") result.reject(error);
-    else result.resolve({ error });
-  });
-  act(() => auth.notify(session("qa-a", "later-refresh")));
-  track("resumed");
-  expect(sdk.events).toEqual([{ event: "resumed", distinctId: "qa-a" }]);
-  expect(sdk.identify.mock.calls).toEqual([["qa-a"], ["qa-a"]]);
-  expect(auth.signOut).toHaveBeenCalledOnce();
-});
-
-it.each(["account switch", "auth changes before React renders", "unmount"])("ignores a late sign-out failure after %s", async (exit) => {
-  auth.session = session("qa-a");
-  const result = deferred<{ error: Error }>();
-  auth.signOut.mockReturnValue(result.promise);
-  const { unmount } = await renderWebApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-  if (exit === "account switch") act(() => auth.notify(session("qa-b")));
-  else if (exit === "auth changes before React renders") auth.session = session("qa-b");
-  else unmount();
-
-  await act(async () => result.resolve({ error: new Error("synthetic retryable error") }));
-  track("after_failure");
-  expect(sdk.identify.mock.calls).toEqual(exit === "account switch" ? [["qa-a"], ["qa-b"]] : [["qa-a"]]);
-  expect(sdk.events).toEqual(exit === "account switch" ? [{ event: "after_failure", distinctId: "qa-b" }] : []);
-});
-
-it.each(["token refresh", "account switch"])("scopes a deferred simulation completion across %s", async (transition) => {
-  auth.session = session("qa-a");
-  simulation.enabled = true;
-  const result = deferred<{ id: string }>();
-  simulation.simulate.mockReturnValue(result.promise);
-  await renderWebApp();
-  fireEvent.click(await screen.findByRole("button", { name: "Open simulation" }));
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Fixture film" } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  fireEvent.click(await screen.findByText("Fixture film"));
-  fireEvent.click(await screen.findByRole("button", { name: "Fetch subtitles & simulate" }));
-  await waitFor(() => expect(simulation.simulate).toHaveBeenCalledOnce());
-  sdk.events.length = 0;
-  auth.mountTokens.length = 0;
-
-  const userId = transition === "account switch" ? "qa-b" : "qa-a";
-  await act(async () => auth.notify(session(userId, "fresh-token")));
-  await act(async () => result.resolve({ id: "synthetic-result" }));
-  if (userId === "qa-b") {
-    expect(new Set(auth.mountTokens)).toEqual(new Set(["fresh-token"]));
+it.each(["returns an error", "rejects"])(
+  "resumes the same user's analytics when sign-out %s",
+  async (failure) => {
+    auth.session = session("qa-a");
+    const result = deferred<{ error: Error }>();
+    auth.signOut.mockReturnValue(result.promise);
+    await renderWebApp();
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    fireEvent.click(signOut);
+    fireEvent.click(signOut);
+    act(() => auth.notify(session("qa-a", "pending-refresh")));
+    track("pending");
     expect(sdk.events).toEqual([]);
-    expect(simulation.done).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("add-simulation-flow")).toBeNull();
-    track("new_account");
-    expect(sdk.events).toEqual([{ event: "new_account", distinctId: "qa-b" }]);
-  } else {
-    expect(auth.mountTokens).toEqual([]);
-    expect(simulation.done).toHaveBeenCalledExactlyOnceWith({ id: "synthetic-result" });
-    expect(sdk.events).toEqual([{ event: "show_simulation_completed", distinctId: "qa-a" }]);
-  }
-});
+
+    await act(async () => {
+      const error = new Error("synthetic sign-out failure");
+      if (failure === "rejects") result.reject(error);
+      else result.resolve({ error });
+    });
+    act(() => auth.notify(session("qa-a", "later-refresh")));
+    track("waiting_for_user");
+    expect(sdk.events).toEqual([]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Stay signed in" }),
+    );
+    await screen.findByRole("button", { name: "Sign out" });
+    track("resumed");
+    expect(sdk.events).toEqual([{ event: "resumed", distinctId: "qa-a" }]);
+    expect(sdk.identify.mock.calls).toEqual([["qa-a"], ["qa-a"]]);
+    expect(auth.signOut).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["account switch", "auth changes before React renders", "unmount"])(
+  "ignores a late sign-out failure after %s",
+  async (exit) => {
+    auth.session = session("qa-a");
+    const result = deferred<{ error: Error }>();
+    auth.signOut.mockReturnValue(result.promise);
+    const { unmount } = await renderWebApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    if (exit === "account switch") act(() => auth.notify(session("qa-b")));
+    else if (exit === "auth changes before React renders")
+      auth.session = session("qa-b");
+    else unmount();
+
+    await act(async () =>
+      result.resolve({ error: new Error("synthetic retryable error") }),
+    );
+    track("after_failure");
+    expect(sdk.identify.mock.calls).toEqual(
+      exit === "account switch" ? [["qa-a"], ["qa-b"]] : [["qa-a"]],
+    );
+    expect(sdk.events).toEqual(
+      exit === "account switch"
+        ? [{ event: "after_failure", distinctId: "qa-b" }]
+        : [],
+    );
+  },
+);
+
+it.each(["token refresh", "account switch"])(
+  "scopes a deferred simulation completion across %s",
+  async (transition) => {
+    auth.session = session("qa-a");
+    simulation.enabled = true;
+    const result = deferred<{ id: string }>();
+    simulation.simulate.mockReturnValue(result.promise);
+    await renderWebApp();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open simulation" }),
+    );
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Fixture film" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByText("Fixture film"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Fetch subtitles & simulate" }),
+    );
+    await waitFor(() => expect(simulation.simulate).toHaveBeenCalledOnce());
+    sdk.events.length = 0;
+    auth.mountTokens.length = 0;
+
+    const userId = transition === "account switch" ? "qa-b" : "qa-a";
+    await act(async () => auth.notify(session(userId, "fresh-token")));
+    await act(async () => result.resolve({ id: "synthetic-result" }));
+    if (userId === "qa-b") {
+      expect(new Set(auth.mountTokens)).toEqual(new Set(["fresh-token"]));
+      expect(sdk.events).toEqual([]);
+      expect(simulation.done).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("add-simulation-flow")).toBeNull();
+      track("new_account");
+      expect(sdk.events).toEqual([
+        { event: "new_account", distinctId: "qa-b" },
+      ]);
+    } else {
+      expect(auth.mountTokens).toEqual([]);
+      expect(simulation.done).toHaveBeenCalledExactlyOnceWith({
+        id: "synthetic-result",
+      });
+      expect(sdk.events).toEqual([
+        { event: "show_simulation_completed", distinctId: "qa-a" },
+      ]);
+    }
+  },
+);
 
 it("clears an SDK identity left behind on a signed-out boot", async () => {
   sdk.userId = "qa-a";
@@ -316,10 +418,12 @@ it("clears an SDK identity left behind on a signed-out boot", async () => {
   track("signed_out");
   sdk.capture("$autocapture");
   expect(sdk.reset).toHaveBeenCalledOnce();
-  expect(sdk.events).toEqual([{ event: "$autocapture", distinctId: "anonymous" }]);
+  expect(sdk.events).toEqual([
+    { event: "$autocapture", distinctId: "anonymous" },
+  ]);
 });
 
-it("releases analytics while the consent gate hides the app and binds again on remount", async () => {
+it("release the identity until consent is restored", async () => {
   auth.session = session("qa-a");
   const { rerenderApp } = await renderWebApp();
   await screen.findByRole("button", { name: "Sign out" });

@@ -78,7 +78,11 @@ const TTL_MS: i64 = 60_000;
 const MAX_ENTRIES: usize = 64;
 
 /// One user+language's Level-2 projections, folded once and shared.
+#[derive(Clone)]
 pub struct Projections {
+    /// Only set on the read-time copy; persisted event projections stay at
+    /// zero.
+    pub knowledge_revision: i64,
     pub deck: Deck,
     /// lemma → the accumulators every bucket is derived from. Carried
     /// alongside the deck because "known" has TWO roads — FSRS maturity and an
@@ -108,6 +112,21 @@ pub struct Projections {
 /// would silently read each other's history.
 #[derive(Default)]
 pub struct DeckCache {
+    // Five-second cross-instance freshness bound; local writes invalidate at
+    // once.
+    revisions: Mutex<(u64, HashMap<String, (i64, std::time::Instant)>)>,
+    // Accounts whose authoritative one-time import marker this instance has
+    // observed. Eviction only causes one extra revision refresh, never
+    // staleness.
+    imported: Mutex<std::collections::HashSet<String>>,
+    revision_locks:
+        Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    pub(crate) vocabulary: Mutex<
+        HashMap<String, (i64, Arc<HashMap<String, savi_core::vocab::Bucket>>)>,
+    >,
+    pub(crate) vocabulary_gate: tokio::sync::Mutex<()>,
+    knowledge:
+        Mutex<HashMap<(String, String), (Arc<Projections>, Arc<Projections>)>>,
     entries: Mutex<HashMap<(String, String), Arc<Projections>>>,
     /// Keys whose deck is known to be behind the log. Held SEPARATELY from the
     /// entries so an invalidation marks a deck stale without discarding it —
@@ -139,8 +158,117 @@ pub struct DeckCache {
 }
 
 impl DeckCache {
+    pub fn observe_imported(&self, user: &str) {
+        let mut imported = self.imported.lock().unwrap();
+        if imported.contains(user) {
+            return;
+        }
+        // Hold the marker lock until invalidation is complete: another reader
+        // must not observe the marker while a pre-import revision remains
+        // cached.
+        self.invalidate_knowledge(user);
+        if imported.len() >= MAX_ENTRIES {
+            if let Some(oldest) = imported.iter().next().cloned() {
+                imported.remove(&oldest);
+            }
+        }
+        imported.insert(user.into());
+    }
+    pub fn revision_lock(&self, user: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.revision_locks.lock().unwrap();
+        if let Some(lock) = locks.get(user).and_then(std::sync::Weak::upgrade) {
+            return lock;
+        }
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        // Overflow may duplicate a cold read, but never blocks another account
+        // behind a slow query or grows this metadata map without a bound.
+        if locks.len() < MAX_ENTRIES {
+            locks.insert(user.into(), Arc::downgrade(&lock));
+        }
+        lock
+    }
+    pub fn knowledge_revision(&self, user: &str) -> Option<i64> {
+        let cache = self.revisions.lock().ok()?;
+        let (revision, checked) = cache.1.get(user)?;
+        (checked.elapsed() < std::time::Duration::from_secs(5))
+            .then_some(*revision)
+    }
+    pub fn revision_generation(&self) -> u64 {
+        self.revisions.lock().unwrap().0
+    }
+    pub fn cache_revision(&self, user: &str, revision: i64, generation: u64) {
+        let mut cache = self.revisions.lock().unwrap();
+        // A read started before a local write must not repopulate its old
+        // revision.
+        if cache.0 != generation {
+            return;
+        }
+        if cache.1.len() >= MAX_ENTRIES {
+            if let Some(key) = cache
+                .1
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(key, _)| key.clone())
+            {
+                cache.1.remove(&key);
+            }
+        }
+        cache
+            .1
+            .insert(user.into(), (revision, std::time::Instant::now()));
+    }
+    pub fn invalidate_knowledge(&self, user: &str) {
+        let mut cache = self.revisions.lock().unwrap();
+        cache.0 = cache.0.wrapping_add(1);
+        cache.1.remove(user);
+    }
+    #[cfg(test)]
+    pub fn expire_knowledge_revision(&self, user: &str) {
+        if let Some((_, checked)) =
+            self.revisions.lock().unwrap().1.get_mut(user)
+        {
+            *checked =
+                std::time::Instant::now() - std::time::Duration::from_secs(6);
+        }
+    }
+
+    pub fn knowledge_get(
+        &self,
+        user: &str,
+        lang: &str,
+        base: &Arc<Projections>,
+        revision: i64,
+    ) -> Option<Arc<Projections>> {
+        let guard = self.knowledge.lock().ok()?;
+        let (original, overlay) = guard.get(&(user.into(), lang.into()))?;
+        (Arc::ptr_eq(original, base) && overlay.knowledge_revision == revision)
+            .then(|| overlay.clone())
+    }
+
+    pub fn knowledge_put(
+        &self,
+        user: &str,
+        lang: &str,
+        base: Arc<Projections>,
+        overlay: Arc<Projections>,
+    ) {
+        if let Ok(mut guard) = self.knowledge.lock() {
+            if guard.len() >= MAX_ENTRIES {
+                if let Some(key) = guard.keys().next().cloned() {
+                    guard.remove(&key);
+                }
+            }
+            guard.insert((user.into(), lang.into()), (base, overlay));
+        }
+    }
     /// The cached projections for `(user, lang)`, if still fresh.
-    pub fn get(&self, user: &str, lang: &str, now_ms: i64) -> Option<Arc<Projections>> {
+    pub fn get(
+        &self,
+        user: &str,
+        lang: &str,
+        now_ms: i64,
+    ) -> Option<Arc<Projections>> {
         let key = (user.to_string(), lang.to_string());
         if self.dirty.lock().ok()?.contains(&key) {
             return None; // a write landed — the delta path must run
@@ -153,7 +281,11 @@ impl DeckCache {
     /// The cached projections REGARDLESS of freshness — the starting point for
     /// a delta fold, which brings a stale deck up to date instead of throwing
     /// away work already done.
-    pub fn get_stale(&self, user: &str, lang: &str) -> Option<Arc<Projections>> {
+    pub fn get_stale(
+        &self,
+        user: &str,
+        lang: &str,
+    ) -> Option<Arc<Projections>> {
         let guard = self.entries.lock().ok()?;
         guard.get(&(user.to_string(), lang.to_string())).cloned()
     }
@@ -173,6 +305,7 @@ impl DeckCache {
     ) -> Arc<Projections> {
         let key = (user.to_string(), lang.to_string());
         let projections = Arc::new(Projections {
+            knowledge_revision: 0,
             deck,
             aggs,
             folded_through_seq,
@@ -186,8 +319,10 @@ impl DeckCache {
         if let Ok(mut guard) = self.entries.lock() {
             if guard.len() >= MAX_ENTRIES {
                 // Drop the oldest fold rather than growing without bound.
-                if let Some(oldest) =
-                    guard.iter().min_by_key(|(_, p)| p.folded_at_ms).map(|(k, _)| k.clone())
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, p)| p.folded_at_ms)
+                    .map(|(k, _)| k.clone())
                 {
                     guard.remove(&oldest);
                 }
@@ -208,7 +343,9 @@ impl DeckCache {
     /// projection is cheap (re-folded on demand); serving a stale one is not.
     pub fn invalidate_user(&self, user: &str) {
         let keys: Vec<(String, String)> = match self.entries.lock() {
-            Ok(guard) => guard.keys().filter(|(u, _)| u == user).cloned().collect(),
+            Ok(guard) => {
+                guard.keys().filter(|(u, _)| u == user).cloned().collect()
+            }
             Err(_) => return,
         };
         if let Ok(mut dirty) = self.dirty.lock() {
@@ -229,7 +366,9 @@ impl DeckCache {
     /// either a cold miss or a guard rejecting the delta.
     pub fn note_full_fold(&self, user: &str, lang: &str) {
         if let Ok(mut counts) = self.full_folds.lock() {
-            *counts.entry((user.to_string(), lang.to_string())).or_insert(0) += 1;
+            *counts
+                .entry((user.to_string(), lang.to_string()))
+                .or_insert(0) += 1;
         }
     }
 
@@ -244,9 +383,13 @@ impl DeckCache {
     }
 
     /// The build lock for `(user, lang)`, created on first use. Callers await
-    /// it and then RE-CHECK the cache: whoever loses the race finds the winner's
-    /// fold already published and does no work at all.
-    pub fn builder_lock(&self, user: &str, lang: &str) -> Arc<tokio::sync::Mutex<()>> {
+    /// it and then RE-CHECK the cache: whoever loses the race finds the
+    /// winner's fold already published and does no work at all.
+    pub fn builder_lock(
+        &self,
+        user: &str,
+        lang: &str,
+    ) -> Arc<tokio::sync::Mutex<()>> {
         let key = (user.to_string(), lang.to_string());
         let mut guard = match self.builders.lock() {
             Ok(g) => g,
@@ -254,7 +397,10 @@ impl DeckCache {
             // yields correct (if unserialised) behaviour.
             Err(_) => return Arc::new(tokio::sync::Mutex::new(())),
         };
-        guard.entry(key).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        guard
+            .entry(key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// Folds performed for `(user, lang)` since this instance started.
@@ -283,7 +429,8 @@ mod tests {
         assert!(cache.get("u", "es", 1_000_000 + TTL_MS - 1).is_some());
         assert!(
             cache.get("u", "es", 1_000_000 + TTL_MS).is_none(),
-            "past the TTL the fold must be redone, so a sibling instance's writes land"
+            "past the TTL the fold must be redone, so a sibling instance's \
+                 writes land"
         );
     }
 
@@ -296,7 +443,10 @@ mod tests {
         cache.invalidate_user("u-a");
 
         assert!(cache.get("u-a", "es", 1_000_000).is_none());
-        assert!(cache.get("u-b", "es", 1_000_000).is_some(), "invalidation must not be global");
+        assert!(
+            cache.get("u-b", "es", 1_000_000).is_some(),
+            "invalidation must not be global"
+        );
     }
 
     #[test]
@@ -323,12 +473,21 @@ mod tests {
 
         let a = cache.builder_lock("u", "es");
         let b = cache.builder_lock("u", "es");
-        assert!(Arc::ptr_eq(&a, &b), "same key must share one lock, or folds duplicate");
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "same key must share one lock, or folds duplicate"
+        );
 
         let other_lang = cache.builder_lock("u", "ja");
         let other_user = cache.builder_lock("v", "es");
-        assert!(!Arc::ptr_eq(&a, &other_lang), "a language must not block another");
-        assert!(!Arc::ptr_eq(&a, &other_user), "a user must not block another");
+        assert!(
+            !Arc::ptr_eq(&a, &other_lang),
+            "a language must not block another"
+        );
+        assert!(
+            !Arc::ptr_eq(&a, &other_user),
+            "a user must not block another"
+        );
     }
 
     /// Holding one key's lock must not stop another key being built.
@@ -338,8 +497,14 @@ mod tests {
         let held = cache.builder_lock("u", "es");
         let _guard = held.lock().await;
 
-        assert!(cache.builder_lock("u", "es").try_lock().is_err(), "same key is blocked");
-        assert!(cache.builder_lock("u", "ja").try_lock().is_ok(), "another key is free");
+        assert!(
+            cache.builder_lock("u", "es").try_lock().is_err(),
+            "same key is blocked"
+        );
+        assert!(
+            cache.builder_lock("u", "ja").try_lock().is_ok(),
+            "another key is free"
+        );
     }
 
     /// The eviction bound must never grow past the cap, however many users.
@@ -347,8 +512,55 @@ mod tests {
     fn the_entry_count_stays_bounded() {
         let cache = DeckCache::default();
         for i in 0..(MAX_ENTRIES * 2) {
-            cache.put(&format!("u{i}"), "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000 + i as i64);
+            cache.put(
+                &format!("u{i}"),
+                "es",
+                deck(),
+                HashMap::new(),
+                0,
+                0,
+                0,
+                1_000_000 + i as i64,
+            );
         }
         assert!(cache.entries.lock().unwrap().len() <= MAX_ENTRIES);
+    }
+}
+
+#[cfg(test)]
+mod knowledge_revision_tests {
+    use super::*;
+    #[test]
+    fn observing_cutover_invalidates_once_and_fences_in_flight_reads() {
+        let cache = DeckCache::default();
+        let generation = cache.revision_generation();
+        cache.cache_revision("u", 4, generation);
+        cache.cache_revision("other", 7, generation);
+        cache.observe_imported("u");
+        cache.cache_revision("u", 4, generation);
+        assert_eq!(cache.knowledge_revision("u"), None);
+        assert_eq!(cache.knowledge_revision("other"), Some(7));
+        cache.cache_revision("u", 5, cache.revision_generation());
+        cache.observe_imported("u");
+        assert_eq!(cache.knowledge_revision("u"), Some(5));
+        for index in 0..100 {
+            cache.observe_imported(&format!("account-{index}"));
+        }
+        assert!(cache.imported.lock().unwrap().len() <= MAX_ENTRIES);
+    }
+    #[test]
+    fn invalidation_cannot_be_undone_by_an_older_in_flight_read() {
+        let cache = DeckCache::default();
+        let generation = cache.revision_generation();
+        cache.cache_revision("u", 1, generation);
+        cache.cache_revision("other", 7, generation);
+        cache.invalidate_knowledge("u");
+        cache.cache_revision("u", 1, generation);
+        assert_eq!(cache.knowledge_revision("u"), None);
+        assert_eq!(cache.knowledge_revision("other"), Some(7));
+        cache.cache_revision("u", 2, cache.revision_generation());
+        assert_eq!(cache.knowledge_revision("u"), Some(2));
+        cache.expire_knowledge_revision("u");
+        assert_eq!(cache.knowledge_revision("u"), None);
     }
 }

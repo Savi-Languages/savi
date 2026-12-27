@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
-import { describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 export default function TargetSettingsSection() {
   const [card, setCard] = useState(true),
     [anki, setAnki] = useState(false),
     [busy, setBusy] = useState(true),
-    [error, setError] = useState("");
+    [error, setError] = useState<SaviError | null>(null);
   const revision = useRef(0);
   useEffect(() => {
     const generation = ++revision.current,
@@ -18,7 +20,13 @@ export default function TargetSettingsSection() {
         setAnki(settings.saviAutoMineToAnki?.value === true);
       })
       .catch((e) => {
-        if (generation === revision.current) setError(describeError(e));
+        if (generation === revision.current)
+          setError(
+            toSaviError(e, {
+              component: "ui.targetSettingsSection",
+              code: "save_failed",
+            }),
+          );
       })
       .finally(() => {
         if (generation === revision.current) setBusy(false);
@@ -34,14 +42,20 @@ export default function TargetSettingsSection() {
     const generation = revision.current,
       token = api.token;
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       const winner = await api.putSetting(key, value, Date.now());
       if (generation !== revision.current || api.token !== token) return;
       if (key === "saviTargetsCard") setCard(winner.value !== false);
       else setAnki(winner.value === true);
     } catch (e) {
-      if (generation === revision.current) setError(describeError(e));
+      if (generation === revision.current)
+        setError(
+          toSaviError(e, {
+            component: "ui.targetSettingsSection",
+            code: "save_failed",
+          }),
+        );
     } finally {
       if (generation === revision.current) setBusy(false);
     }
@@ -79,11 +93,7 @@ export default function TargetSettingsSection() {
         creates cards in the “savi” deck through AnkiConnect. Changes apply when
         the extension prepares the next episode.
       </p>
-      {error && (
-        <p className="mt-2 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FaultNotice fault={error} />}
     </section>
   );
 }

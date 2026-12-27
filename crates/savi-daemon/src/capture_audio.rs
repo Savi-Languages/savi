@@ -83,7 +83,18 @@ pub struct WavWriter {
 
 impl WavWriter {
     pub fn create(path: &Path, sample_rate_hz: u32) -> std::io::Result<Self> {
-        let mut file = std::fs::File::create(path)?;
+        let mut file = match std::fs::File::create_new(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let file =
+                    std::fs::OpenOptions::new().write(true).open(path)?;
+                if file.metadata()?.len() != 0 {
+                    return Err(e);
+                }
+                file
+            }
+            Err(e) => return Err(e),
+        };
         let byte_rate = sample_rate_hz * 2; // mono, 2 bytes/sample
         let mut header = Vec::with_capacity(WAV_HEADER_BYTES as usize);
         header.extend_from_slice(b"RIFF");
@@ -205,21 +216,41 @@ pub enum EngineOp {
 }
 
 pub struct OpsOutcome {
-    /// False when the batch was dropped as stale (out-of-order HTTP arrival).
+    /// Accepted cursor, read under the same lock as the sequence decision.
+    /// None when this capture has no live engine to admit the batch.
+    pub last_seq: Option<u64>,
+    /// False for a stale batch or when the engine has no matching capture.
     pub applied: bool,
     /// The tap is live and consuming (false after the watchdog fired or the
     /// engine was never started for this capture).
     pub recording: bool,
 }
 
+impl OpsOutcome {
+    fn off() -> Self {
+        Self {
+            last_seq: None,
+            applied: false,
+            recording: false,
+        }
+    }
+}
+
 enum Cmd {
-    Begin { segment_id: String, path: PathBuf },
+    Begin {
+        segment_id: String,
+        path: PathBuf,
+    },
     End,
     Stop,
+    #[cfg(test)]
+    Barrier(Sender<()>),
 }
 
 struct Shared {
     alive: AtomicBool,
+    // Batch admission and the watchdog's final queue check must agree.
+    admission: Mutex<()>,
     /// When the CLIENT last said anything about segments — published off the
     /// engine thread so `start_with_timeouts` can tell a live recording from
     /// an abandoned one without waiting for a timeout to notice.
@@ -263,6 +294,21 @@ struct Active {
     retired: Retired,
 }
 
+impl Active {
+    // Keep the engine reserved until the WAV header and close callback
+    // have completed. The caller must not hold the session mutex here.
+    fn stop_and_join(mut self) {
+        let _ = self.cmd_tx.send(Cmd::Stop);
+        self.join_thread();
+    }
+
+    fn join_thread(&mut self) {
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// One engine per daemon (held on `AppState`); one live recording at a time.
 #[derive(Default)]
 pub struct AudioEngine {
@@ -299,7 +345,14 @@ impl AudioEngine {
         source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
     ) -> Result<(), CaptureError> {
-        self.start_with_timeouts(capture_id, source, on_segment_closed, WATCHDOG, SEGMENT_LIVENESS, PREEMPT_AFTER)
+        self.start_with_timeouts(
+            capture_id,
+            source,
+            on_segment_closed,
+            WATCHDOG,
+            SEGMENT_LIVENESS,
+            PREEMPT_AFTER,
+        )
     }
 
     /// Start, taking the tap from whatever currently holds it.
@@ -352,7 +405,14 @@ impl AudioEngine {
         on_segment_closed: SegmentClosed,
         watchdog: Duration,
     ) -> Result<(), CaptureError> {
-        self.start_with_timeouts(capture_id, source, on_segment_closed, watchdog, SEGMENT_LIVENESS, PREEMPT_AFTER)
+        self.start_with_timeouts(
+            capture_id,
+            source,
+            on_segment_closed,
+            watchdog,
+            SEGMENT_LIVENESS,
+            PREEMPT_AFTER,
+        )
     }
 
     fn start_with_timeouts(
@@ -378,7 +438,9 @@ impl AudioEngine {
                 }
                 // Abandoned, so take the tap rather than refuse the new one.
                 eprintln!(
-                    "savi: capture {} has been silent for {}s — handing the tap to {}",
+                    "savi: capture {} has been silent for {}s — handing the \
+                     tap \
+                         to {}",
                     active.capture_id,
                     silent.as_secs(),
                     capture_id,
@@ -386,11 +448,13 @@ impl AudioEngine {
                 let active = inner.take().expect("checked above");
                 // Stop closes the open segment, so the audio recorded before
                 // the client vanished is banked rather than discarded.
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                if let Some(handle) = active.thread {
-                    let _ = handle.join();
-                }
+                active.stop_and_join();
             }
+        }
+        if let Some(previous) = inner.as_mut() {
+            // The watchdog publishes idle before releasing focus. Its stop
+            // must finish before a replacement acquires the same hub.
+            previous.join_thread();
         }
         // Both survive a re-arm for the same capture: the seq counter so
         // replayed batches stay dropped, and the retired set so a segment
@@ -406,6 +470,7 @@ impl AudioEngine {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             alive: AtomicBool::new(true),
+            admission: Mutex::new(()),
             last_client_op: Mutex::new(Instant::now()),
             source_app: Mutex::new(None),
             open_segment: Mutex::new(None),
@@ -427,7 +492,11 @@ impl AudioEngine {
                     liveness,
                 )
             })
-            .map_err(|e| CaptureError::Unavailable(format!("audio thread spawn failed: {e}")))?;
+            .map_err(|e| {
+                CaptureError::Unavailable(format!(
+                    "audio thread spawn failed: {e}"
+                ))
+            })?;
 
         *inner = Some(Active {
             capture_id: capture_id.to_string(),
@@ -460,39 +529,72 @@ impl AudioEngine {
     /// Apply a playback-state batch. `seq` must be strictly increasing per
     /// capture; stale batches are dropped whole (idempotent against HTTP
     /// reordering/retries).
+    #[cfg(test)]
     pub fn apply_ops(
         &self,
         capture_id: &str,
         seq: u64,
         ops: impl IntoIterator<Item = EngineOp>,
     ) -> OpsOutcome {
+        self.try_apply_ops(capture_id, seq, || Ok(ops)).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_for_commands(&self, capture_id: &str) {
+        let (ready, processed) = std::sync::mpsc::channel();
+        {
+            let inner = self.inner.lock().unwrap();
+            let active = inner.as_ref().unwrap();
+            assert_eq!(active.capture_id, capture_id);
+            active.cmd_tx.send(Cmd::Barrier(ready)).unwrap();
+        }
+        processed.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    /// Register files only after admission, under the same engine lock as
+    /// dispatch. A failed registration leaves the sequence retryable.
+    pub fn try_apply_ops<I: IntoIterator<Item = EngineOp>>(
+        &self,
+        capture_id: &str,
+        seq: u64,
+        prepare: impl FnOnce() -> Result<I, crate::capture::CaptureError>,
+    ) -> Result<OpsOutcome, crate::capture::CaptureError> {
         let mut inner = self.inner.lock().unwrap();
-        let Some(active) = inner.as_mut().filter(|a| a.capture_id == capture_id) else {
-            return OpsOutcome {
-                applied: false,
-                recording: false,
-            };
+        let Some(active) =
+            inner.as_mut().filter(|a| a.capture_id == capture_id)
+        else {
+            return Ok(OpsOutcome::off());
         };
+        let _admission = active.shared.admission.lock().unwrap();
+        if !active.shared.alive.load(Ordering::Relaxed) {
+            return Ok(OpsOutcome::off());
+        }
         if seq <= active.last_seq {
-            return OpsOutcome {
+            return Ok(OpsOutcome {
+                last_seq: Some(active.last_seq),
                 applied: false,
                 recording: active.shared.alive.load(Ordering::Relaxed),
-            };
+            });
         }
-        active.last_seq = seq;
+        let ops = prepare()?;
         for op in ops {
             let cmd = match op {
-                EngineOp::Begin { segment_id, path } => Cmd::Begin { segment_id, path },
+                EngineOp::Begin { segment_id, path } => {
+                    Cmd::Begin { segment_id, path }
+                }
                 EngineOp::End => Cmd::End,
             };
-            // A dead thread (watchdog) leaves a closed channel; the caller
-            // sees recording=false and re-starts the engine.
-            let _ = active.cmd_tx.send(cmd);
+            if active.cmd_tx.send(cmd).is_err() {
+                active.shared.alive.store(false, Ordering::Relaxed);
+                return Ok(OpsOutcome::off());
+            }
         }
-        OpsOutcome {
+        active.last_seq = seq;
+        Ok(OpsOutcome {
+            last_seq: Some(active.last_seq),
             applied: true,
             recording: active.shared.alive.load(Ordering::Relaxed),
-        }
+        })
     }
 
     /// Whether the tap is live for `capture_id`, and what it is tapping.
@@ -511,11 +613,8 @@ impl AudioEngine {
     /// open segment is closed (and reported) on the way out.
     pub fn stop(&self, capture_id: &str) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(active) = inner.as_ref() {
-            if active.capture_id == capture_id {
-                let _ = active.cmd_tx.send(Cmd::Stop);
-                *inner = None;
-            }
+        if inner.as_ref().is_some_and(|a| a.capture_id == capture_id) {
+            inner.take().expect("checked above").stop_and_join();
         }
     }
 }
@@ -544,7 +643,10 @@ fn close_segment(
             Some(writer) => match writer.finalize() {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    eprintln!("savi: wav finalize failed for {}: {e}", seg.segment_id);
+                    eprintln!(
+                        "savi: wav finalize failed for {}: {e}",
+                        seg.segment_id
+                    );
                     0
                 }
             },
@@ -565,9 +667,10 @@ pub fn remedy_for(e: &std::io::Error) -> &'static str {
     let full = matches!(e.raw_os_error(), Some(28)) && cfg!(unix)
         || matches!(e.raw_os_error(), Some(112)) && cfg!(windows);
     if full {
-        "Your disk is full — free some space, then start the recording again."
+        "Your disk is full. Free some space, then start the recording again."
     } else {
-        "Check that Savi's library folder still exists and is writable, then start the \
+        "Check that Savi's library folder still exists and is writable, then \
+         start the \
          recording again."
     }
 }
@@ -593,7 +696,11 @@ fn run_loop(
     // while the extension went on showing "recording" — an episode was lost
     // that way, and nothing in the app ever said so.
     let announce = |code: &str, title: &str, detail: String| {
-        let f = crate::CaptureFault { code: code.to_string(), title: title.to_string(), detail };
+        let f = crate::CaptureFault {
+            code: code.to_string(),
+            title: title.to_string(),
+            detail,
+        };
         eprintln!("savi: CAPTURE FAULT — {}: {}", f.title, f.detail);
         if let Some(sink) = &fault {
             sink(f);
@@ -614,10 +721,11 @@ fn run_loop(
     // Set once a client repeats its open segment, proving it speaks the
     // keepalive protocol. Only then can silence be read as absence.
     let mut keepalive_protocol = false;
+    let mut pending = None;
 
     loop {
         loop {
-            match cmd_rx.try_recv() {
+            match pending.take().map_or_else(|| cmd_rx.try_recv(), Ok) {
                 Ok(Cmd::Begin { segment_id, path }) => {
                     // Re-asserting the segment already open is a NO-OP.
                     //
@@ -626,32 +734,21 @@ fn run_loop(
                     // in the extension's capture controller). Treating that as
                     // a fresh start would close and truncate the wav every few
                     // seconds — turning a safety net into shredded audio.
-                    if open.as_ref().is_some_and(|s| s.segment_id == segment_id) {
+                    if open.as_ref().is_some_and(|s| s.segment_id == segment_id)
+                    {
                         last_activity = Instant::now();
                         shared.touch_client();
                         keepalive_protocol = true;
                         continue;
                     }
-                    // Already closed once — do NOT re-open it.
-                    //
-                    // `WavWriter::create` is `File::create`, which truncates.
-                    // Re-opening therefore destroys every sample the segment
-                    // recorded before it closed, while the segment keeps its
-                    // original `mediaTimeMs` — so the take loses the audio AND
-                    // mis-times what is left, and coverage
-                    // (`media_start + audio_ms * rate`) silently under-claims by
-                    // the destroyed span. Measured at 3.0 MB wiped by a single
-                    // late keepalive.
-                    //
-                    // This happens whenever the liveness timeout calls a merely
-                    // slow client "gone" and its next keepalive re-asserts the
-                    // same segment. Refusing costs the rest of that segment
-                    // (recording resumes at the client's next real boundary,
-                    // which carries a fresh id and an accurate media time);
-                    // honouring it corrupts what was already captured.
-                    if retired.lock().unwrap().contains(&segment_id) {
+                    // The retired set belongs to one engine. The file also
+                    // protects audio recovered after restart or tap takeover.
+                    if retired.lock().unwrap().contains(&segment_id)
+                        || path.metadata().is_ok_and(|meta| meta.len() != 0)
+                    {
                         eprintln!(
-                            "savi: ignoring re-open of closed segment {segment_id} (its audio is already banked)"
+                            "savi: ignoring re-open of closed segment \
+                                 {segment_id} (its audio is already banked)"
                         );
                         last_activity = Instant::now();
                         shared.touch_client();
@@ -661,7 +758,8 @@ fn run_loop(
                     // A genuinely new start implicitly closes the previous
                     // segment, so a lost segment-end self-heals.
                     close_segment(&mut open, &retired, &shared, &on_closed);
-                    *shared.open_segment.lock().unwrap() = Some(segment_id.clone());
+                    *shared.open_segment.lock().unwrap() =
+                        Some(segment_id.clone());
                     open = Some(OpenSegment {
                         segment_id,
                         path,
@@ -674,6 +772,10 @@ fn run_loop(
                     close_segment(&mut open, &retired, &shared, &on_closed);
                     last_activity = Instant::now();
                     shared.touch_client();
+                }
+                #[cfg(test)]
+                Ok(Cmd::Barrier(ready)) => {
+                    let _ = ready.send(());
                 }
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => {
                     close_segment(&mut open, &retired, &shared, &on_closed);
@@ -710,33 +812,50 @@ fn run_loop(
             };
             let writer = match &mut seg.writer {
                 Some(writer) => writer,
-                None => match WavWriter::create(&seg.path, chunk.sample_rate_hz) {
-                    Ok(writer) => seg.writer.insert(writer),
-                    Err(e) => {
-                        announce(
-                            "segment_create_failed",
-                            "Savi can't record this episode",
-                            format!(
-                                "Couldn't create the audio file ({e}). Recording has stopped for \
-                                 this episode — anything you watch now is not being saved. \
+                None => {
+                    match WavWriter::create(&seg.path, chunk.sample_rate_hz) {
+                        Ok(writer) => seg.writer.insert(writer),
+                        Err(e)
+                            if e.kind()
+                                == std::io::ErrorKind::AlreadyExists =>
+                        {
+                            retired
+                                .lock()
+                                .unwrap()
+                                .insert(seg.segment_id.clone());
+                            vanished = true;
+                            break;
+                        }
+                        Err(e) => {
+                            announce(
+                                "segment_create_failed",
+                                "Savi can't record this episode",
+                                format!(
+                                    "Couldn't create the audio file ({e}). \
+                                 Recording has stopped for \
+                                 this episode — anything you watch now is not \
+                                  being saved. \
                                  {}",
-                                remedy_for(&e)
-                            ),
-                        );
-                        vanished = true;
-                        // Abandon the whole drain, not just this chunk: every
-                        // remaining one fails identically, and retrying 64
-                        // times per loop is 64 log lines saying one thing.
-                        break;
+                                    remedy_for(&e)
+                                ),
+                            );
+                            vanished = true;
+                            // Abandon the whole drain, not just this chunk:
+                            // every remaining one fails identically, and
+                            // retrying 64 times per loop is 64 log lines saying
+                            // one thing.
+                            break;
+                        }
                     }
-                },
+                }
             };
             if let Err(e) = writer.append(&chunk.samples) {
                 announce(
                     "segment_write_failed",
                     "Savi stopped recording this episode",
                     format!(
-                        "Couldn't write audio ({e}). What was captured up to this point is kept; \
+                        "Couldn't write audio ({e}). What was captured up to \
+                         this point is kept; \
                          everything after it is not. {}",
                         remedy_for(&e)
                     ),
@@ -751,21 +870,29 @@ fn run_loop(
             // depends on history: never-audible is the permission story;
             // audible-then-dead is a tap that died mid-episode (the S01E09
             // 42 KB stub), where permission advice would be wrong.
-            let warn = silence_watch.observe(&chunk.samples, chunk.sample_rate_hz);
+            let warn =
+                silence_watch.observe(&chunk.samples, chunk.sample_rate_hz);
             if silence_watch.take_recovery_request() {
                 match source.recover() {
                     Ok(false) => {} // adapter has no reconnect support
                     result => {
-                        // Rebuilding drops queued samples and may change the clock.
-                        // Bank the old WAV; the existing keepalive response asks
-                        // the extension for a fresh id at the current playhead.
+                        // Rebuilding drops queued samples and may change the
+                        // clock. Bank the old WAV; the existing keepalive
+                        // response asks the extension for a fresh id at the
+                        // current playhead.
                         close_segment(&mut open, &retired, &shared, &on_closed);
-                        eprintln!("savi: reconnecting silent capture; waiting for a fresh segment");
+                        eprintln!(
+                            "savi: reconnecting silent capture; waiting \
+                             for a fresh segment"
+                        );
                         if let Err(error) = result {
                             announce(
                                 "capture_reconnect_failed",
                                 "Savi could not reconnect the recording audio",
-                                format!("Your earlier audio is saved. Pause playback and restart recording. {error}"),
+                                format!(
+                                    "Your earlier audio is saved. Pause \
+                                     playback and restart recording. {error}"
+                                ),
                             );
                         }
                         break;
@@ -828,7 +955,15 @@ fn run_loop(
         }
 
         if open.is_none() && last_activity.elapsed() >= watchdog {
+            // No producer can queue a command between the last check
+            // and shutdown. Handle any admitted batch in FIFO order.
+            let guard = shared.admission.lock().unwrap();
+            if let Ok(cmd) = cmd_rx.try_recv() {
+                pending = Some(cmd);
+                continue;
+            }
             shared.alive.store(false, Ordering::Relaxed);
+            drop(guard);
             source.stop();
             return;
         }
@@ -839,14 +974,14 @@ fn run_loop(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tap::AudioChunk;
 
     /// Emits a 100-sample chunk on every poll, forever — deterministic
     /// stand-in for the tap in slicing tests.
-    struct EndlessSource {
-        running: bool,
+    pub(crate) struct EndlessSource {
+        pub(crate) running: bool,
     }
 
     impl CaptureSource for EndlessSource {
@@ -935,23 +1070,51 @@ mod tests {
     }
 
     #[test]
+    fn wav_writer_keeps_existing_samples_and_initializes_empty_placeholders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s0.wav");
+        std::fs::File::create(&path).unwrap();
+        let mut writer = WavWriter::create(&path, 16_000).unwrap();
+        writer.append(&[0.25, 0.5]).unwrap();
+        writer.finalize().unwrap();
+        let banked = std::fs::read(&path).unwrap();
+
+        assert_eq!(
+            WavWriter::create(&path, 16_000).err().unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(path).unwrap(), banked);
+    }
+
+    #[test]
     fn wav_writer_produces_a_valid_header_and_sizes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seg.wav");
         let mut writer = WavWriter::create(&path, 16_000).unwrap();
-        writer.append(&[0.0, 0.5, -0.5, 1.5, -1.5]).unwrap(); // clamps the last two
+        // clamps the last two
+        writer.append(&[0.0, 0.5, -0.5, 1.5, -1.5]).unwrap();
         let total = writer.finalize().unwrap();
         assert_eq!(total, 44 + 10);
 
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len() as u64, total);
         assert_eq!(&bytes[0..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 36 + 10);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            36 + 10
+        );
         assert_eq!(&bytes[8..12], b"WAVE");
-        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(
+            u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+            16_000
+        );
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 10);
         // Samples: 0, half, -half, clamped max, clamped min.
-        let s = |i: usize| i16::from_le_bytes(bytes[44 + i * 2..46 + i * 2].try_into().unwrap());
+        let s = |i: usize| {
+            i16::from_le_bytes(
+                bytes[44 + i * 2..46 + i * 2].try_into().unwrap(),
+            )
+        };
         assert_eq!(s(0), 0);
         assert_eq!(s(1), (0.5f32 * i16::MAX as f32).round() as i16);
         assert_eq!(s(3), i16::MAX);
@@ -964,11 +1127,16 @@ mod tests {
         let engine = AudioEngine::new();
         let closed: Arc<Mutex<Vec<(String, u64)>>> = Arc::default();
         let closed_in = closed.clone();
-        let on_closed: SegmentClosed =
-            Arc::new(move |id, bytes| closed_in.lock().unwrap().push((id.to_string(), bytes)));
+        let on_closed: SegmentClosed = Arc::new(move |id, bytes| {
+            closed_in.lock().unwrap().push((id.to_string(), bytes))
+        });
 
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), on_closed)
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                on_closed,
+            )
             .unwrap();
 
         let s1 = dir.path().join("s1.wav");
@@ -1013,7 +1181,11 @@ mod tests {
         wait_for("s2 close report", || closed.lock().unwrap().len() == 2);
         let s2_size = std::fs::metadata(&s2).unwrap().len();
         std::thread::sleep(Duration::from_millis(60));
-        assert_eq!(std::fs::metadata(&s2).unwrap().len(), s2_size, "no writes after End");
+        assert_eq!(
+            std::fs::metadata(&s2).unwrap().len(),
+            s2_size,
+            "no writes after End"
+        );
 
         let (alive, source_app) = engine.status("cap1");
         assert!(alive);
@@ -1024,11 +1196,61 @@ mod tests {
     }
 
     #[test]
+    fn stop_waits_for_the_segment_close_callback() {
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(AudioEngine::new());
+        let (entered, closing) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        engine
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(move |_, _| {
+                    entered.send(()).unwrap();
+                    wait.lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                }),
+            )
+            .unwrap();
+        let path = dir.path().join("s0.wav");
+        engine.apply_ops(
+            "cap1",
+            1,
+            [EngineOp::Begin {
+                segment_id: "s0".into(),
+                path: path.clone(),
+            }],
+        );
+        wait_for("audio", || {
+            std::fs::metadata(&path).is_ok_and(|m| m.len() > 44)
+        });
+        let (done, stopped) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            engine.stop("cap1");
+            done.send(()).unwrap();
+        });
+        closing.recv_timeout(Duration::from_secs(10)).unwrap();
+        let early = stopped.recv_timeout(Duration::from_millis(200));
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+    }
+
+    #[test]
     fn stale_seq_batches_are_dropped_whole() {
         let dir = tempfile::tempdir().unwrap();
         let engine = AudioEngine::new();
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
 
         assert!(engine.apply_ops("cap1", 5, [EngineOp::End]).applied);
@@ -1041,11 +1263,14 @@ mod tests {
             }],
         );
         assert!(!replay.applied, "same seq must be dropped");
+        assert_eq!(replay.last_seq, Some(5));
         assert!(!engine.apply_ops("cap1", 4, [EngineOp::End]).applied);
         assert!(engine.apply_ops("cap1", 6, [EngineOp::End]).applied);
 
         // Unknown capture id is not applied.
-        assert!(!engine.apply_ops("other", 1, [EngineOp::End]).applied);
+        let unknown = engine.apply_ops("other", 1, [EngineOp::End]);
+        assert!(!unknown.applied);
+        assert_eq!(unknown.last_seq, None);
         engine.stop("cap1");
     }
 
@@ -1061,7 +1286,9 @@ mod tests {
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+            Arc::new(move |id: &str, _b: u64| {
+                closed.lock().unwrap().push(id.to_string())
+            })
         };
         let engine = AudioEngine::new();
         engine
@@ -1084,16 +1311,27 @@ mod tests {
         engine.apply_ops(
             "cap1",
             1,
-            [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+            [EngineOp::Begin {
+                segment_id: "s0".into(),
+                path: dir.path().join("s0.wav"),
+            }],
         );
-        wait_for("the abandoned segment to close", || !closed.lock().unwrap().is_empty());
+        wait_for("the abandoned segment to close", || {
+            !closed.lock().unwrap().is_empty()
+        });
         // The CONSEQUENCE is the point: with nothing open the watchdog can
         // finally fire, the tap is released, and the next capture can have it.
         // Previously this never happened, so one stray preview wedged the
         // daemon until restart.
-        wait_for("the watchdog to retire the capture", || !engine.status("cap1").0);
+        wait_for("the watchdog to retire the capture", || {
+            !engine.status("cap1").0
+        });
         engine
-            .start("next", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "next",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .expect("the tap is free again");
         engine.stop("next");
     }
@@ -1111,22 +1349,37 @@ mod tests {
     fn an_explicit_start_takes_the_tap_from_a_live_capture() {
         let engine = AudioEngine::new();
         engine
-            .start("stale", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "stale",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         assert_eq!(engine.live_capture_id().as_deref(), Some("stale"));
 
         // The ordinary path still refuses — one tap, and a live capture is not
         // to be stolen by a background re-arm.
         assert!(engine
-            .start("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "episode",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {})
+            )
             .is_err());
 
         // The deliberate one takes it.
         engine
-            .start_taking_over("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start_taking_over(
+                "episode",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .expect("an explicit start outranks the incumbent");
         assert_eq!(engine.live_capture_id().as_deref(), Some("episode"));
-        assert!(!engine.status("stale").0, "the displaced capture is no longer live");
+        assert!(
+            !engine.status("stale").0,
+            "the displaced capture is no longer live"
+        );
         engine.stop("episode");
     }
 
@@ -1139,7 +1392,11 @@ mod tests {
         assert_eq!(engine.live_capture_id(), None, "idle");
 
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         assert_eq!(engine.live_capture_id().as_deref(), Some("cap1"));
         // The distinction the routes turn on: cap2 is not recording, but the
@@ -1180,7 +1437,10 @@ mod tests {
             )
             .expect("an abandoned capture must yield the tap");
         assert!(engine.status("episode").0, "the episode is recording");
-        assert!(!engine.status("preview").0, "the preview is no longer the live capture");
+        assert!(
+            !engine.status("preview").0,
+            "the preview is no longer the live capture"
+        );
         engine.stop("episode");
     }
 
@@ -1188,19 +1448,35 @@ mod tests {
     fn one_recording_at_a_time_and_idempotent_restart() {
         let engine = AudioEngine::new();
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         // Same capture → idempotent.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         // A different capture is rejected while cap1 is live.
-        let err = engine.start("cap2", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}));
+        let err = engine.start(
+            "cap2",
+            Box::new(EndlessSource { running: false }),
+            Arc::new(|_, _| {}),
+        );
         assert!(err.is_err());
         engine.stop("cap1");
         // After stop, another capture can record.
         engine
-            .start("cap2", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap2",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         engine.stop("cap2");
     }
@@ -1208,10 +1484,16 @@ mod tests {
     #[test]
     fn failed_source_start_propagates_and_leaves_engine_free() {
         let engine = AudioEngine::new();
-        assert!(engine.start("cap1", Box::new(DeadSource), Arc::new(|_, _| {})).is_err());
+        assert!(engine
+            .start("cap1", Box::new(DeadSource), Arc::new(|_, _| {}))
+            .is_err());
         // The failure did not claim the engine slot.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         engine.stop("cap1");
     }
@@ -1230,9 +1512,116 @@ mod tests {
         wait_for("watchdog to fire", || !engine.status("cap1").0);
         // A fresh start re-arms the same capture.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
         assert!(engine.status("cap1").0);
+        engine.stop("cap1");
+    }
+
+    #[test]
+    fn capture_replacement_waits_for_watchdog_to_release_focus() {
+        use std::sync::mpsc;
+
+        struct FocusSource {
+            focus: Arc<AtomicBool>,
+            stopping: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+            started: Option<mpsc::Sender<()>>,
+        }
+        impl CaptureSource for FocusSource {
+            fn name(&self) -> &'static str {
+                "focus test"
+            }
+            fn start(&mut self) -> Result<(), CaptureError> {
+                self.focus.store(true, Ordering::Relaxed);
+                if let Some(started) = self.started.take() {
+                    started.send(()).unwrap();
+                }
+                Ok(())
+            }
+            fn stop(&mut self) {
+                if let Some((stopping, resume)) = self.stopping.take() {
+                    stopping.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                self.focus.store(false, Ordering::Relaxed);
+            }
+            fn poll_chunk(&mut self) -> Option<AudioChunk> {
+                self.focus.load(Ordering::Relaxed).then(|| AudioChunk {
+                    samples: vec![0.25; 100],
+                    sample_rate_hz: 16_000,
+                    source_app: None,
+                    captured_at_ms: 0,
+                })
+            }
+        }
+
+        let (stopping, waiting) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (started, replacement_started) = mpsc::channel();
+        let engine = Arc::new(AudioEngine::new());
+        let focus = Arc::new(AtomicBool::new(false));
+        engine
+            .start_with_watchdog(
+                "cap1",
+                Box::new(FocusSource {
+                    focus: focus.clone(),
+                    stopping: Some((stopping, resume)),
+                    started: None,
+                }),
+                Arc::new(|_, _| {}),
+                Duration::from_millis(20),
+            )
+            .unwrap();
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!engine.status("cap1").0);
+        let replacer = engine.clone();
+        let replacement = std::thread::spawn(move || {
+            replacer
+                .start(
+                    "cap1",
+                    Box::new(FocusSource {
+                        focus,
+                        stopping: None,
+                        started: Some(started),
+                    }),
+                    Arc::new(|_, _| {}),
+                )
+                .unwrap();
+        });
+        let early =
+            replacement_started.recv_timeout(Duration::from_millis(100));
+        release.send(()).unwrap();
+        replacement.join().unwrap();
+        assert!(
+            early.is_err(),
+            "replacement started before focus was released"
+        );
+        replacement_started
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.wav");
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "new".into(),
+                        path: path.clone(),
+                    }]
+                )
+                .applied
+        );
+        wait_for("replacement to record after focus handoff", || {
+            path.metadata()
+                .is_ok_and(|meta| meta.len() > WAV_HEADER_BYTES)
+        });
         engine.stop("cap1");
     }
 
@@ -1250,7 +1639,9 @@ mod tests {
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, _bytes: u64| closed.lock().unwrap().push(id.to_string()))
+            Arc::new(move |id: &str, _bytes: u64| {
+                closed.lock().unwrap().push(id.to_string())
+            })
         };
         let engine = AudioEngine::new();
         engine
@@ -1261,7 +1652,10 @@ mod tests {
             engine.apply_ops(
                 "cap1",
                 seq,
-                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+                [EngineOp::Begin {
+                    segment_id: id.into(),
+                    path: dir.path().join(format!("{id}.wav")),
+                }],
             )
         };
         assert!(begin(1, "s0").applied);
@@ -1270,12 +1664,17 @@ mod tests {
         assert!(begin(3, "s0").applied);
         assert!(begin(4, "s0").applied);
         wait_for("ops to drain", || engine.status("cap1").0);
-        assert!(closed.lock().unwrap().is_empty(), "a keepalive must not close the segment");
+        assert!(
+            closed.lock().unwrap().is_empty(),
+            "a keepalive must not close the segment"
+        );
 
         // A genuinely DIFFERENT segment still implicitly closes the previous
         // one — that is how a lost segment-end self-heals.
         assert!(begin(5, "s1").applied);
-        wait_for("s0 to close", || closed.lock().unwrap().iter().any(|id| id == "s0"));
+        wait_for("s0 to close", || {
+            closed.lock().unwrap().iter().any(|id| id == "s0")
+        });
         engine.stop("cap1");
     }
 
@@ -1292,7 +1691,9 @@ mod tests {
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+            Arc::new(move |id: &str, _b: u64| {
+                closed.lock().unwrap().push(id.to_string())
+            })
         };
         let engine = AudioEngine::new();
         engine
@@ -1310,7 +1711,10 @@ mod tests {
             engine.apply_ops(
                 "cap1",
                 seq,
-                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+                [EngineOp::Begin {
+                    segment_id: id.into(),
+                    path: dir.path().join(format!("{id}.wav")),
+                }],
             )
         };
         assert!(begin(1, "s0").applied);
@@ -1339,7 +1743,9 @@ mod tests {
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+            Arc::new(move |id: &str, _b: u64| {
+                closed.lock().unwrap().push(id.to_string())
+            })
         };
         let engine = AudioEngine::new();
         engine
@@ -1359,46 +1765,48 @@ mod tests {
             )
             .unwrap();
         // One start, never repeated — the pre-0.33.0 client shape.
-        assert!(engine
-            .apply_ops(
-                "cap1",
-                1,
-                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
-            )
-            .applied);
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: dir.path().join("s0.wav")
+                    }],
+                )
+                .applied
+        );
 
         // Well past the ordinary liveness window, and still recording: this is
         // the version-skew protection, and it must hold.
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             closed.lock().unwrap().is_empty(),
-            "a client that never keepalives must not be chopped at the normal liveness"
+            "a client that never keepalives must not be chopped at the normal \
+                 liveness"
         );
 
         // But not forever. 100ms * 10 = 1000ms, so the grace expires and the
         // abandoned segment is closed like any other.
-        wait_for("the grace period to expire", || !closed.lock().unwrap().is_empty());
+        wait_for("the grace period to expire", || {
+            !closed.lock().unwrap().is_empty()
+        });
         assert_eq!(closed.lock().unwrap().as_slice(), ["s0".to_string()]);
         engine.stop("cap1");
     }
 
-    /// Re-opening a segment must not destroy what it already recorded.
-    ///
-    /// The liveness timeout closes an abandoned segment, but the client that
-    /// went quiet may simply have been slow — its next keepalive re-asserts the
-    /// SAME segmentId. The engine then has nothing open, so it treats that as a
-    /// fresh start and `WavWriter::create` (i.e. `File::create`) TRUNCATES the
-    /// wav. Everything recorded before the close is gone, while the segment
-    /// keeps its original `mediaTimeMs` — so the take both loses the audio and
-    /// mis-times what is left, and `media_start + audio_ms * rate` under-claims
-    /// coverage by exactly the destroyed span.
+    /// A keepalive for a liveness-closed segment must preserve its audio and
+    /// timing. The client needs a fresh segment at the current playhead.
     #[test]
     fn re_opening_a_closed_segment_keeps_the_audio_it_already_had() {
         let dir = tempfile::tempdir().unwrap();
         let closed: Arc<Mutex<Vec<(String, u64)>>> = Arc::default();
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, b: u64| closed.lock().unwrap().push((id.to_string(), b)))
+            Arc::new(move |id: &str, b: u64| {
+                closed.lock().unwrap().push((id.to_string(), b))
+            })
         };
         let engine = AudioEngine::new();
         engine
@@ -1417,7 +1825,10 @@ mod tests {
             engine.apply_ops(
                 "cap1",
                 seq,
-                [EngineOp::Begin { segment_id: "s0".into(), path: path.clone() }],
+                [EngineOp::Begin {
+                    segment_id: "s0".into(),
+                    path: path.clone(),
+                }],
             )
         };
         assert!(begin(1).applied);
@@ -1428,7 +1839,10 @@ mod tests {
             closed.lock().unwrap().iter().any(|(id, _)| id == "s0")
         });
         let recorded = std::fs::metadata(&path).unwrap().len();
-        assert!(recorded > WAV_HEADER_BYTES, "the segment recorded something before closing");
+        assert!(
+            recorded > WAV_HEADER_BYTES,
+            "the segment recorded something before closing"
+        );
 
         // It was not gone after all: the next keepalive re-asserts s0. Give the
         // engine time to act on it — truncation showed up within a poll or two.
@@ -1461,7 +1875,9 @@ mod tests {
         let closed: Arc<Mutex<Vec<(String, u64)>>> = Arc::default();
         let sink = {
             let closed = closed.clone();
-            Arc::new(move |id: &str, b: u64| closed.lock().unwrap().push((id.to_string(), b)))
+            Arc::new(move |id: &str, b: u64| {
+                closed.lock().unwrap().push((id.to_string(), b))
+            })
         };
 
         engine
@@ -1472,37 +1888,106 @@ mod tests {
                 Duration::from_millis(50),
             )
             .unwrap();
-        assert!(engine
-            .apply_ops("cap1", 1, [EngineOp::Begin { segment_id: "s0".into(), path: path.clone() }])
-            .applied);
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: path.clone()
+                    }]
+                )
+                .applied
+        );
         wait_for("s0 to record something", || {
-            std::fs::metadata(&path).map(|m| m.len() > WAV_HEADER_BYTES).unwrap_or(false)
+            std::fs::metadata(&path)
+                .map(|m| m.len() > WAV_HEADER_BYTES)
+                .unwrap_or(false)
         });
         assert!(engine.apply_ops("cap1", 2, [EngineOp::End]).applied);
         // The close is asynchronous: read the size the ENGINE reported, not one
         // sampled while it was still writing.
         wait_for("s0 to close", || !closed.lock().unwrap().is_empty());
         let banked = closed.lock().unwrap()[0].1;
+        let original_bytes = std::fs::read(&path).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), banked);
 
         // The watchdog stops the tap; the next op re-arms with a new thread.
         wait_for("watchdog to fire", || !engine.status("cap1").0);
+        // A batch delayed after its status check cannot reserve files
+        // or consume the sequence while the recorder is shut down.
+        let mut prepared = false;
+        let late = engine
+            .try_apply_ops("cap1", 3, || {
+                prepared = true;
+                Ok([EngineOp::End])
+            })
+            .unwrap();
+        assert!(!prepared);
+        assert!(!late.applied);
+        assert!(!late.recording);
+        assert_eq!(late.last_seq, None);
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
 
+        // A new profile starts at 1, learns the retained floor, and can
+        // advance without resetting the engine or losing retired segments.
+        let stale = engine.apply_ops("cap1", 1, []);
+        assert!(!stale.applied);
+        assert_eq!(stale.last_seq, Some(2));
+
         // A stale client re-asserts the segment the OLD thread closed.
-        assert!(engine
-            .apply_ops("cap1", 3, [EngineOp::Begin { segment_id: "s0".into(), path: path.clone() }])
-            .applied);
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    3,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: path.clone()
+                    }]
+                )
+                .applied
+        );
         std::thread::sleep(Duration::from_millis(120));
         assert_eq!(
             std::fs::metadata(&path).unwrap().len(),
             banked,
             "the re-armed engine forgot s0 was closed and truncated it"
         );
-        assert_eq!(engine.open_segment("cap1"), None, "the refused segment is not open");
+        assert_eq!(
+            engine.open_segment("cap1"),
+            None,
+            "the refused segment is not open"
+        );
+        let fresh_path = dir.path().join("fresh.wav");
+        let recovered = engine.apply_ops(
+            "cap1",
+            4,
+            [EngineOp::Begin {
+                segment_id: "fresh".into(),
+                path: fresh_path.clone(),
+            }],
+        );
+        assert!(recovered.applied);
+        assert_eq!(recovered.last_seq, Some(4));
+        wait_for("new profile to record fresh audio", || {
+            std::fs::metadata(&fresh_path)
+                .map(|m| m.len() > WAV_HEADER_BYTES)
+                .unwrap_or(false)
+        });
         engine.stop("cap1");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original_bytes,
+            "banked audio must be byte-identical"
+        );
     }
 
     /// The engine publishes what it is actually recording.
@@ -1516,25 +2001,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = AudioEngine::new();
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
-        assert_eq!(engine.open_segment("cap1"), None, "nothing open before the first op");
+        assert_eq!(
+            engine.open_segment("cap1"),
+            None,
+            "nothing open before the first op"
+        );
 
         let begin = |seq: u64, id: &str| {
             engine.apply_ops(
                 "cap1",
                 seq,
-                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+                [EngineOp::Begin {
+                    segment_id: id.into(),
+                    path: dir.path().join(format!("{id}.wav")),
+                }],
             )
         };
         assert!(begin(1, "s0").applied);
-        wait_for("s0 to be published", || engine.open_segment("cap1").as_deref() == Some("s0"));
+        wait_for("s0 to be published", || {
+            engine.open_segment("cap1").as_deref() == Some("s0")
+        });
 
         // A new segment replaces it; an end clears it.
         assert!(begin(2, "s1").applied);
-        wait_for("s1 to be published", || engine.open_segment("cap1").as_deref() == Some("s1"));
+        wait_for("s1 to be published", || {
+            engine.open_segment("cap1").as_deref() == Some("s1")
+        });
         assert!(engine.apply_ops("cap1", 3, [EngineOp::End]).applied);
-        wait_for("the end to clear it", || engine.open_segment("cap1").is_none());
+        wait_for("the end to clear it", || {
+            engine.open_segment("cap1").is_none()
+        });
 
         // Another capture's id never sees this one's state.
         assert_eq!(engine.open_segment("other"), None);
@@ -1598,11 +2100,13 @@ mod tests {
         };
         engine.apply_ops("cap1", 1, [begin("s0")]);
         wait_for("initial audio", || {
-            std::fs::metadata(dir.path().join("s0.wav")).is_ok_and(|m| m.len() > 1000)
+            std::fs::metadata(dir.path().join("s0.wav"))
+                .is_ok_and(|m| m.len() > 1000)
         });
         silent.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while recovered.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        while recovered.load(Ordering::SeqCst) == 0 && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(10));
         }
         if recovered.load(Ordering::SeqCst) == 0 {
@@ -1621,7 +2125,8 @@ mod tests {
         );
         engine.apply_ops("cap1", 3, [begin("s1")]);
         wait_for("recovered audio", || {
-            std::fs::metadata(dir.path().join("s1.wav")).is_ok_and(|m| m.len() > 1000)
+            std::fs::metadata(dir.path().join("s1.wav"))
+                .is_ok_and(|m| m.len() > 1000)
         });
         engine.stop("cap1");
         assert_eq!(std::fs::read(dir.path().join("s0.wav")).unwrap(), before);
@@ -1647,20 +2152,33 @@ mod tests {
         let engine = AudioEngine::new();
         {
             let faults = faults.clone();
-            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+            engine.set_fault_sink(Arc::new(move |f| {
+                faults.lock().unwrap().push(f)
+            }));
         }
         engine
-            .start("cap1", Box::new(SilentSource { running: false }), Arc::new(|_, _| {}))
-            .unwrap();
-        assert!(engine
-            .apply_ops(
+            .start(
                 "cap1",
-                1,
-                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+                Box::new(SilentSource { running: false }),
+                Arc::new(|_, _| {}),
             )
-            .applied);
+            .unwrap();
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: dir.path().join("s0.wav")
+                    }],
+                )
+                .applied
+        );
 
-        wait_for("the silent-capture fault", || !faults.lock().unwrap().is_empty());
+        wait_for("the silent-capture fault", || {
+            !faults.lock().unwrap().is_empty()
+        });
         std::thread::sleep(Duration::from_millis(120));
         assert_eq!(faults.lock().unwrap().len(), 1, "one dead tap, one alert");
         let f = faults.lock().unwrap()[0].clone();
@@ -1683,21 +2201,35 @@ mod tests {
         let engine = AudioEngine::new();
         {
             let faults = faults.clone();
-            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+            engine.set_fault_sink(Arc::new(move |f| {
+                faults.lock().unwrap().push(f)
+            }));
         }
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
-            .unwrap();
-        assert!(engine
-            .apply_ops(
+            .start(
                 "cap1",
-                1,
-                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
             )
-            .applied);
+            .unwrap();
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: dir.path().join("s0.wav")
+                    }],
+                )
+                .applied
+        );
 
         std::thread::sleep(Duration::from_millis(300));
-        assert!(faults.lock().unwrap().is_empty(), "audible capture must not warn");
+        assert!(
+            faults.lock().unwrap().is_empty(),
+            "audible capture must not warn"
+        );
         engine.stop("cap1");
     }
 
@@ -1714,32 +2246,48 @@ mod tests {
         let engine = AudioEngine::new();
         {
             let faults = faults.clone();
-            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+            engine.set_fault_sink(Arc::new(move |f| {
+                faults.lock().unwrap().push(f)
+            }));
         }
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+            )
             .unwrap();
 
         // A path that cannot be created: its parent is a FILE, not a directory.
         // Stands in for the full disk — same shape, and reproducible.
         let blocker = dir.path().join("not-a-dir");
         std::fs::write(&blocker, b"x").unwrap();
-        assert!(engine
-            .apply_ops(
-                "cap1",
-                1,
-                [EngineOp::Begin { segment_id: "s0".into(), path: blocker.join("s0.wav") }],
-            )
-            .applied);
+        assert!(
+            engine
+                .apply_ops(
+                    "cap1",
+                    1,
+                    [EngineOp::Begin {
+                        segment_id: "s0".into(),
+                        path: blocker.join("s0.wav")
+                    }],
+                )
+                .applied
+        );
 
-        wait_for("the fault to be raised", || !faults.lock().unwrap().is_empty());
+        wait_for("the fault to be raised", || {
+            !faults.lock().unwrap().is_empty()
+        });
         std::thread::sleep(Duration::from_millis(120));
         // ONCE. The tap delivers continuously and the drain reads 64 chunks a
         // pass, so a per-chunk retry would raise this dozens of times a second
         // — and the sink is a modal dialog.
         assert_eq!(faults.lock().unwrap().len(), 1, "one failure, one alert");
         let f = faults.lock().unwrap()[0].clone();
-        assert!(f.title.contains("can't record"), "title is for a person: {f:?}");
+        assert!(
+            f.title.contains("can't record"),
+            "title is for a person: {f:?}"
+        );
         assert!(
             f.detail.contains("not being saved") || f.detail.contains("is not"),
             "the detail must say what it COST, not just what errored: {f:?}"
@@ -1760,16 +2308,32 @@ mod tests {
         // a genuinely full disk during capture report the generic remedy.
         let full_code = if cfg!(windows) { 112 } else { 28 };
         let full = std::io::Error::from_raw_os_error(full_code);
-        assert!(remedy_for(&full).contains("disk is full"), "{}", remedy_for(&full));
+        assert!(
+            remedy_for(&full).contains("disk is full"),
+            "{}",
+            remedy_for(&full)
+        );
 
         // The OTHER platform's code must NOT be treated as a full disk here —
         // that is the half of the cfg the single-code version could not check.
-        let other = std::io::Error::from_raw_os_error(if cfg!(windows) { 28 } else { 112 });
-        assert!(remedy_for(&other).contains("library folder"), "{}", remedy_for(&other));
+        let other = std::io::Error::from_raw_os_error(if cfg!(windows) {
+            28
+        } else {
+            112
+        });
+        assert!(
+            remedy_for(&other).contains("library folder"),
+            "{}",
+            remedy_for(&other)
+        );
 
         // Anything else gets the generic remedy rather than a wrong diagnosis.
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        assert!(remedy_for(&denied).contains("library folder"), "{}", remedy_for(&denied));
+        assert!(
+            remedy_for(&denied).contains("library folder"),
+            "{}",
+            remedy_for(&denied)
+        );
     }
 
     /// The compatibility contract with the stitcher: a WavWriter file must be
@@ -1789,20 +2353,29 @@ mod tests {
         let path = dir.path().join("seg.wav");
         let mut writer = WavWriter::create(&path, 16_000).unwrap();
         // 2 s of a quiet ramp.
-        let samples: Vec<f32> = (0..32_000).map(|i| (i % 100) as f32 / 1000.0).collect();
+        let samples: Vec<f32> =
+            (0..32_000).map(|i| (i % 100) as f32 / 1000.0).collect();
         writer.append(&samples).unwrap();
         writer.finalize().unwrap();
 
-        let ms = crate::capture::measure_audio_ms(&path).expect("ffmpeg must decode our wav");
+        let ms = crate::capture::measure_audio_ms(&path)
+            .expect("ffmpeg must decode our wav");
         assert!((1900..=2100).contains(&ms), "expected ~2000ms, got {ms}");
     }
 
     #[test]
     fn wire_ops_deserialize_the_extension_shape() {
-        let json = r#"[
-            {"op":"segment-start","segment":{"segmentId":"s0","mediaTimeMs":1234,"rate":1.5}},
-            {"op":"segment-end"}
-        ]"#;
+        let json = concat!(
+            r#"["#,
+            "\n",
+            r#"            "#,
+            r#"{"op":"segment-start","segment":{"segmentId":"s0","mediaTimeM"#,
+            r#"s":1234,"rate":1.5}},"#,
+            "\n",
+            r#"            {"op":"segment-end"}"#,
+            "\n",
+            r#"        ]"#,
+        );
         let ops: Vec<WireSegmentOp> = serde_json::from_str(json).unwrap();
         match &ops[0] {
             WireSegmentOp::Start { segment } => {

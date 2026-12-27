@@ -1,0 +1,16 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Test on-device transcription"
+    direction: DOWN
+- tapOn: "Test on-device transcription"
+- scrollUntilVisible:
+    element: "Isolated synthetic QA. No personal account activity."
+    direction: DOWN
+    centerElement: true
+- extendedWaitUntil:
+    visible: "(?s).*Local transcript:.*"
+    timeout: 180000
+- takeScreenshot: native-transcription

@@ -2,19 +2,18 @@
 // words, episodes, and whatever comes next — instead of per-view pickers.
 //
 // This is the learner's TARGET language, and it ROAMS with the account: it is
-// mirrored to the cloud settings table under the key "targetLanguage" — the SAME
-// key the browser extension reads to auto-load subtitles (SV-8) — so the choice
-// is one system-wide mode shared across desktop, web, and the extension.
-// localStorage ("savi.lang", the key WordsView's old local picker used) stays the
-// fast, offline cache; the cloud is the source of truth, loaded on sign-in
-// (<AuthGate>) and written through (LWW) on change.
+// mirrored to the cloud settings table under the key "targetLanguage" — the
+// SAME key the browser extension reads to auto-load subtitles (SV-8) — so the
+// choice is one system-wide mode shared across desktop, web, and the extension.
+// Cache a local fallback only for the account that chose it. Older installs
+// have an unowned savi.lang value. Never assign it to a different learner.
 
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api";
 
-const LANG_KEY = "savi.lang";
-// Cloud KV key — MUST match the browser extension's roaming key so the two share
-// one value (see asbplayer extension/src/savi/cloud-settings.ts).
+let cacheKey: string | null = null;
+// Cloud KV key — MUST match the browser extension's roaming key so the two
+// share one value (see asbplayer extension/src/savi/cloud-settings.ts).
 const CLOUD_KEY = "targetLanguage";
 
 /** Selectable languages. The first five are ANALYZED end to end — savi-core
@@ -43,16 +42,28 @@ export function langName(code: string): string {
   return LANG_NAMES[code] ?? code;
 }
 
-function readStored(): string {
+function readStored(account?: string): string {
   try {
-    return localStorage.getItem(LANG_KEY)?.trim() || "ja";
+    if (!cacheKey) return "ja";
+    const value = localStorage.getItem(cacheKey)?.trim();
+    if (value || !account) return value || "ja";
+    // Claim only a cache entry that the previous version tied to this account.
+    const legacyKey = "savi.lang:" + account;
+    const legacy = localStorage.getItem(legacyKey)?.trim();
+    if (!legacy) return "ja";
+    localStorage.setItem(cacheKey, legacy);
+    localStorage.removeItem(legacyKey);
+    return legacy;
   } catch {
     return "ja";
   }
 }
 
-let current = readStored();
+let current = "ja";
 const listeners = new Set<() => void>();
+let generation = 0;
+let choiceGeneration = 0;
+export const languageChoice = () => choiceGeneration;
 
 export function getAppLang(): string {
   return current;
@@ -61,39 +72,73 @@ export function getAppLang(): string {
 /** Update the in-memory value + localStorage cache and notify subscribers,
  *  WITHOUT touching the cloud (used both by local edits and by cloud loads). */
 function setLocal(lang: string): void {
-  if (lang === current) return;
-  current = lang;
   try {
-    localStorage.setItem(LANG_KEY, lang);
+    if (cacheKey) localStorage.setItem(cacheKey, lang);
   } catch {
     // private-mode storage failure is fine — the choice just won't persist
   }
+  if (lang === current) return;
+  current = lang;
   for (const l of listeners) l();
 }
 
 /** Set the target language. Pass `api` (the signed-in hosts do) to write it
  *  through to the account (LWW) so it roams to every device + the extension. */
 export function setAppLang(lang: string, api?: ApiClient): void {
+  // An explicit choice wins over any cloud read that was already in flight.
+  generation++;
+  const choice = ++choiceGeneration;
   setLocal(lang);
   if (api) {
-    void api.putSetting(CLOUD_KEY, lang, Date.now()).catch(() => {
-      // Offline / lost race — the local cache still has it; reconciled next load.
-    });
+    void api
+      .putSetting(CLOUD_KEY, lang, Date.now())
+      .then((winner) => {
+        if (choice !== choiceGeneration) return;
+        generation++;
+        const value = winner?.value;
+        setLocal(
+          typeof value === "string" && value.trim() ? value.trim() : lang,
+        );
+      })
+      .catch(() => {
+        // Offline / lost race — the local cache still has it; reconciled next
+        // load.
+      });
   }
+}
+
+/** Clear account-scoped state and invalidate a cloud read already in flight. */
+export function resetAppLang(account?: string, origin = ""): void {
+  generation++;
+  choiceGeneration++;
+  cacheKey = account ? "savi.lang." + JSON.stringify([origin, account]) : null;
+  const next = readStored(account);
+  if (current === next) return;
+  current = next;
+  for (const l of listeners) l();
 }
 
 /** Load the roaming target language from the cloud (call on sign-in). A missing
  *  row or unreachable cloud leaves the local value in place — same path as
  *  offline. Does not write back, so it can't loop with the write-through. */
-export async function loadAppLang(api: ApiClient): Promise<void> {
+export async function loadAppLang(
+  api: ApiClient,
+  settings = api.getSettings("appLang"),
+  active = () => true,
+): Promise<"loaded" | "failed" | "stale"> {
+  const request = ++generation;
   try {
-    const res = await api.getSettings();
+    const res = await settings;
+    if (!active() || request !== generation) return "stale";
     const value = res.settings[CLOUD_KEY]?.value;
     if (typeof value === "string" && value.trim()) {
       setLocal(value.trim());
     }
+    return "loaded";
   } catch {
-    // Unreachable cloud → keep the cached value; retried on the next load.
+    if (!active() || request !== generation) return "stale";
+    // Keep the cached value and tell the gate to retry.
+    return "failed";
   }
 }
 

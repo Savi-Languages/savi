@@ -11,7 +11,7 @@
 
 import { useEffect, useRef } from "react";
 import { EngagementClock, type ActivityKind } from "./engagementClock";
-import { queue } from "./instances";
+import { drainSoon, queue } from "./instances";
 import type { EngagementSessionPayload } from "./types";
 
 /** Poll cadence. Deliberately `setInterval` rather than rAF: rAF is paused
@@ -44,7 +44,8 @@ export interface UseEngagementClockOptions {
    *  credited by how far the media actually advanced instead of discarded. */
   mediaTimeMs?: () => number | undefined;
   /** Not paused and not ended — playing or MEANT to be, through a buffering
-   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`. */
+   *  stall. Keeps the long-gap anchor alive across a stall. Default: `playing`.
+   */
   mediaActive?: () => boolean;
   playbackRate?: () => number;
   /** Master switch — a paused/idle surface still needs the clock mounted so it
@@ -53,7 +54,8 @@ export interface UseEngagementClockOptions {
   /** Called once per flush to DRAIN the speech played since the last flush
    *  (SV-30 measured WPM). Return `undefined` when nothing accrued — the
    *  session then carries no speech fields rather than zeros. */
-  speechStats?: () => { speakingMs: number; spokenTokenCount: number } | undefined;
+  speechStats?: () =>
+    { speakingMs: number; spokenTokenCount: number } | undefined;
   /** The session's gloss environment, stamped onto every flushed block. */
   glossMode?: "bare" | "glossed";
 }
@@ -67,7 +69,9 @@ export interface UseEngagementClockOptions {
  * timer does not. Extra ticks are harmless: credit comes from the delta
  * between ticks, not their number.
  */
-export function useEngagementClock(options: UseEngagementClockOptions): { sample: () => void } {
+export function useEngagementClock(options: UseEngagementClockOptions): {
+  sample: () => void;
+} {
   const optsRef = useRef(options);
   optsRef.current = options;
   const sampleRef = useRef<() => void>(() => {});
@@ -81,7 +85,9 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
     const clock = new EngagementClock({
       foregroundKind: optsRef.current.kind,
       backgroundKind:
-        optsRef.current.backgroundKind === undefined ? null : optsRef.current.backgroundKind,
+        optsRef.current.backgroundKind === undefined
+          ? null
+          : optsRef.current.backgroundKind,
       onFlush: (session) => {
         const { lang, source } = optsRef.current;
         // Drained BEFORE the lang gate — speech that played under an unset
@@ -105,13 +111,26 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
         };
         // Through the queue, so a flush while offline survives to the next
         // drain instead of being dropped on a failed fetch.
-        void queue.enqueue("session", payload);
+        // The next online event may never fire on an already connected host.
+        void queue.enqueue("session", payload).then(drainSoon, () => {
+          // A sign-out can disarm the queue before the player unmounts.
+          console.warn("Could not queue the last activity session.");
+        });
       },
     });
 
     const sample = (): void => {
       const o = optsRef.current;
-      if (o.enabled === false || !o.lang) return;
+      if (!o.lang) return;
+      if (o.enabled === false) {
+        clock.tick(performance.now(), Date.now(), {
+          playing: false,
+          visible: false,
+          focused: false,
+          lastInteractionAt,
+        });
+        return;
+      }
       clock.tick(performance.now(), Date.now(), {
         playing: o.playing?.() ?? false,
         visible: document.visibilityState === "visible",
@@ -135,7 +154,12 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
     // Best effort: a closing tab may not run cleanup, and `pagehide` is the
     // most reliable of a bad set. The clock's 5-minute chunking is what
     // actually bounds the loss.
-    const onPageHide = (): void => clock.flush();
+    const onPageHide = (): void => {
+      // Include playback since the last timer tick before applying the
+      // minimum session length. A hidden WebView may skip several ticks.
+      sample();
+      clock.flush();
+    };
     window.addEventListener("pagehide", onPageHide);
 
     return () => {

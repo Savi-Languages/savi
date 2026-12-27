@@ -6,5 +6,12 @@
 	     TCC kills the bundled app the moment capture starts. -->
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Savi turns the audio you already listen to into language-learning material. Audio is transcribed on this device and never uploaded.</string>
+
+	<!-- Required for push-to-talk in situation practice (SV-10). Deliberately
+	     worded differently from the capture key above: THAT audio never leaves
+	     the device, and this does — saying "never uploaded" here would be
+	     false. See CLAUDE.md hard constraint #1's second scoped exemption. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Savi transcribes what you say during speaking practice so the conversation can continue. Recordings are sent for transcription and are never stored.</string>
 </dict>
 </plist>

@@ -37,7 +37,8 @@ async fn main() -> anyhow::Result<()> {
     .await?;
     for r in &rows {
         println!(
-            "{}  kind={:<9} lang={} engaged_ms={:>7} started={} ended={} created={} src={:?} user={}",
+            "{}  kind={:<9} lang={} engaged_ms={:>7} started={} ended={} \
+                 created={} src={:?} user={}",
             r.get::<String, _>("id"),
             r.get::<String, _>("kind"),
             r.get::<String, _>("lang"),
@@ -83,10 +84,12 @@ async fn main() -> anyhow::Result<()> {
 
     println!("\n== review-context token_encounters in window ==");
     let rows = sqlx::query(
-        "SELECT count(*)::bigint AS n, min(occurred_at_ms) AS lo, max(occurred_at_ms) AS hi
+        "SELECT count(*)::bigint AS n, min(occurred_at_ms) AS lo, \
+         max(occurred_at_ms) AS hi
          FROM token_encounters
          WHERE occurred_at_ms BETWEEN $1 AND $2
-           AND encounter_context IN ('review_comprehension', 'review_production')",
+           AND encounter_context IN ('review_comprehension', \
+            'review_production')",
     )
     .bind(from)
     .bind(to)

@@ -34,10 +34,13 @@ export interface RankBin {
  * that teaches common words must look different from one that only teaches
  * rare ones.
  */
-export function densifyBands(bands: readonly { band: number; count: number }[]): RankBin[] {
+export function densifyBands(
+  bands: readonly { band: number; count: number }[],
+): RankBin[] {
   const tallies = new Map<number, number>();
   for (const { band, count } of bands) {
-    if (!Number.isFinite(band) || band < 1) continue; // defensive: never a real band
+    // defensive: never a real band
+    if (!Number.isFinite(band) || band < 1) continue;
     tallies.set(band, (tallies.get(band) ?? 0) + count);
   }
   if (tallies.size === 0) return [];

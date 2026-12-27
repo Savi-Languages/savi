@@ -1,0 +1,81 @@
+name: PR verification
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-verification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    name: Soak evidence and approval
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read the description, edit time and head in one snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" \
+            -f repo="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
+            -f query='
+            query($owner:String!, $repo:String!, $number:Int!) {
+              repository(owner:$owner, name:$repo) {
+                pullRequest(number:$number) {
+                  author { login ... on User { databaseId } }
+                  baseRepository { databaseId }
+                  headRepository { databaseId }
+                  baseRefName number isDraft state
+                  body headRefOid lastEditedAt reviewDecision
+                  writers: latestOpinionatedReviews(
+                    first: 100, writersOnly: true
+                  ) {
+                    nodes { fullDatabaseId state }
+                    pageInfo { hasNextPage }
+                  }
+                }
+              }
+            } ' \
+            --jq '.data.repository.pullRequest' > "$RUNNER_TEMP/pr.json"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" \
+            > "$RUNNER_TEMP/reviews.json"
+      - name: Use only the policy and imports from protected main
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Load the pinned validator for the initial installation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          policy=scripts/pr-evidence.mjs
+          if test -f "$policy"; then exit 0; fi
+          # Only the installation PR can use this pinned policy blob.
+          test "$GITHUB_REPOSITORY" = Savi-Languages/savi
+          test "$PR" = 103
+          test "$(git rev-parse HEAD)" = \
+            1455ab71d29a2aec7e9cebdf720a18cb6f890d78
+          blob=9b42628ebf3fe9a38e65154d795ccb9fb5d21627
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content |
+            base64 --decode > "$policy"
+          test "$(git hash-object "$policy")" = "$blob"
+          echo "SAVI_INSTALL_POLICY=1" >> "$GITHUB_ENV"
+      - name: Verify the recording reference and review revision
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/pr-evidence.mjs "$RUNNER_TEMP/pr.json" \
+            "$RUNNER_TEMP/reviews.json" "$HEAD_SHA"

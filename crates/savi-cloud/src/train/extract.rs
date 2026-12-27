@@ -16,7 +16,8 @@ pub struct Snapshot {
     pub reviews: Vec<ReviewEvent>,
 }
 
-/// The highest `seq` currently present across both streams — the snapshot bound.
+/// The highest `seq` currently present across both streams — the snapshot
+/// bound.
 pub async fn latest_seq(pool: &PgPool) -> Result<i64> {
     let row = sqlx::query(
         "SELECT GREATEST(
@@ -31,9 +32,15 @@ pub async fn latest_seq(pool: &PgPool) -> Result<i64> {
 
 /// Load one language's streams for one user (or every user when `user` is
 /// `None`), bounded at `seq`.
-pub async fn load(pool: &PgPool, lang: &str, user: Option<&str>, seq: i64) -> Result<Snapshot> {
+pub async fn load(
+    pool: &PgPool,
+    lang: &str,
+    user: Option<&str>,
+    seq: i64,
+) -> Result<Snapshot> {
     let enc_rows = sqlx::query(
-        "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+        "SELECT id, lang, surface, reading, pos, source, encounter_context, \
+         gloss,
                 occurred_at_ms, created_at_ms
          FROM token_encounters
          WHERE lang = $1 AND seq <= $2 AND ($3::text IS NULL OR user_id = $3)
@@ -100,12 +107,19 @@ pub async fn load(pool: &PgPool, lang: &str, user: Option<&str>, seq: i64) -> Re
         })
         .collect();
 
-    Ok(Snapshot { seq, encounters, reviews })
+    Ok(Snapshot {
+        seq,
+        encounters,
+        reviews,
+    })
 }
 
 /// Which users have review history, so the CLI can report scope honestly
 /// rather than implying a population fit.
-pub async fn reviewers(pool: &PgPool, lang: &str) -> Result<Vec<(String, i64)>> {
+pub async fn reviewers(
+    pool: &PgPool,
+    lang: &str,
+) -> Result<Vec<(String, i64)>> {
     let rows = sqlx::query(
         "SELECT user_id, count(*)::bigint AS n FROM review_events
          WHERE lang = $1 GROUP BY 1 ORDER BY n DESC",
@@ -113,7 +127,10 @@ pub async fn reviewers(pool: &PgPool, lang: &str) -> Result<Vec<(String, i64)>> 
     .bind(lang)
     .fetch_all(pool)
     .await?;
-    Ok(rows.iter().map(|r| (r.get("user_id"), r.get("n"))).collect())
+    Ok(rows
+        .iter()
+        .map(|r| (r.get("user_id"), r.get("n")))
+        .collect())
 }
 
 fn parse_context(s: &str) -> Option<EncounterContext> {

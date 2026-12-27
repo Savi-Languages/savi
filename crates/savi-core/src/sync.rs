@@ -1,6 +1,6 @@
 //! Sync wire types — the push payload exchanged between a client and the cloud.
-//! Sync is **push-only** (CLAUDE.md): `POST /events` with a batch, idempotent on
-//! the client-generated UUID. There is no pull and no cursor — clients read
+//! Sync is **push-only** (CLAUDE.md): `POST /events` with a batch, idempotent
+//! on the client-generated UUID. There is no pull and no cursor — clients read
 //! derived state (Level-2) from the cloud, which is the sole source of truth.
 
 use crate::encounter::{LearningAction, TokenEncounter};
@@ -16,7 +16,9 @@ use crate::review::ReviewEvent;
 /// the four streams evolve independently: a new client talking to an old cloud
 /// has its extra array dropped silently rather than 400-ing the whole batch,
 /// and an old client talking to a new cloud yields an empty one.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct EventBatch {
     #[serde(default)]
@@ -38,7 +40,10 @@ impl EventBatch {
     /// is empty" and stops draining, so a stream missing from this sum would
     /// never sync.
     pub fn len(&self) -> usize {
-        self.encounters.len() + self.actions.len() + self.sessions.len() + self.reviews.len()
+        self.encounters.len()
+            + self.actions.len()
+            + self.sessions.len()
+            + self.reviews.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -70,7 +75,8 @@ mod tests {
         let mut b = EventBatch::default();
         assert!(b.is_empty());
         b.encounters.push(TokenEncounter::new("ja", "黙秘", None));
-        b.actions.push(LearningAction::flagged("ja", "容疑者", None));
+        b.actions
+            .push(LearningAction::flagged("ja", "容疑者", None));
         assert_eq!(b.len(), 2);
         assert!(!b.is_empty());
     }
@@ -81,7 +87,12 @@ mod tests {
         // zero rows. If `len`/`is_empty` ignored sessions, an outbox holding
         // nothing but engaged time would look drained and never sync.
         let b = EventBatch {
-            sessions: vec![EngagementSession::new(ActivityKind::Watch, "es", 60_000, None)],
+            sessions: vec![EngagementSession::new(
+                ActivityKind::Watch,
+                "es",
+                60_000,
+                None,
+            )],
             ..Default::default()
         };
         assert!(!b.is_empty());
@@ -91,7 +102,11 @@ mod tests {
     #[test]
     fn batch_round_trips_through_json() {
         let b = EventBatch {
-            encounters: vec![TokenEncounter::new("ja", "黙秘", Some("ambient:Spotify".into()))],
+            encounters: vec![TokenEncounter::new(
+                "ja",
+                "黙秘",
+                Some("ambient:Spotify".into()),
+            )],
             actions: vec![LearningAction::marked_known("ja", "容疑者")],
             sessions: vec![EngagementSession::new(
                 ActivityKind::Relisten,
@@ -99,7 +114,13 @@ mod tests {
                 90_000,
                 Some("relisten:Show/S01E01".into()),
             )],
-            reviews: vec![ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3)],
+            reviews: vec![ReviewEvent::new(
+                "es",
+                "llevar",
+                "to carry",
+                Direction::Comprehension,
+                3,
+            )],
         };
         let json = serde_json::to_string(&b).unwrap();
         let back: EventBatch = serde_json::from_str(&json).unwrap();

@@ -7,8 +7,10 @@
 //! | | macOS | Windows |
 //! |---|---|---|
 //! | whole system | global `CATapDescription` | render-endpoint loopback |
-//! | one process | `initMonoMixdownOfProcesses:` | `ActivateAudioInterfaceAsync` + `PROCESS_LOOPBACK` |
-//! | who is emitting | `kAudioHardwarePropertyProcessObjectList` | `IAudioSessionManager2` sessions |
+//! | one process | `initMonoMixdownOfProcesses:` |
+//!   `ActivateAudioInterfaceAsync` + `PROCESS_LOOPBACK` |
+//! | who is emitting | `kAudioHardwarePropertyProcessObjectList` |
+//!   `IAudioSessionManager2` sessions |
 //! | is it ours | responsible process | parent-process chain |
 //!
 //! Availability differs in one way worth knowing. The whole-endpoint loopback
@@ -43,21 +45,27 @@ use windows::core::{implement, Interface, Ref, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
 use windows::Win32::Media::Audio::{
     eConsole, eRender, ActivateAudioInterfaceAsync, AudioSessionStateExpired,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient,
+    IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
     VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, BLOB, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, BLOB, CLSCTX_ALL,
+    COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+    TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, WaitForSingleObject,
@@ -66,8 +74,8 @@ use windows::Win32::System::Variant::VT_BLOB;
 
 use super::hub::ProcessHandle;
 use super::{
-    decode_to_mono, is_self_or_descendant, AudioChunk, CaptureError, CaptureSource,
-    ChunkAssembler, ProcessOwner, SampleFormat,
+    decode_to_mono, is_self_or_descendant, AudioChunk, CaptureError,
+    CaptureSource, ChunkAssembler, ProcessOwner, SampleFormat,
 };
 
 fn unavailable(msg: impl Into<String>) -> CaptureError {
@@ -77,7 +85,11 @@ fn unavailable(msg: impl Into<String>) -> CaptureError {
 /// Render a COM failure with its HRESULT, which is the only thing anyone can
 /// look up when one of these lands in a log.
 fn com_err(what: &str, e: windows::core::Error) -> CaptureError {
-    unavailable(format!("{what} failed: {} ({:#010x})", e.message(), e.code().0))
+    unavailable(format!(
+        "{what} failed: {} ({:#010x})",
+        e.message(),
+        e.code().0
+    ))
 }
 
 // ── Format identification ─────────────────────────────────────────────────
@@ -91,8 +103,10 @@ const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 
 /// The two `KSDATAFORMAT_SUBTYPE_*` GUIDs an extensible mix format can carry.
 /// Fixed values from ksmedia.h.
-const SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
-const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+const SUBTYPE_PCM: GUID =
+    GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+const SUBTYPE_IEEE_FLOAT: GUID =
+    GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 
 /// What one frame of a negotiated stream looks like.
 #[derive(Clone, Copy, Debug)]
@@ -107,7 +121,9 @@ struct StreamFormat {
 /// # Safety
 /// `format` must point at a valid `WAVEFORMATEX`, with `cbSize` bytes of
 /// extension following it when the tag is `WAVE_FORMAT_EXTENSIBLE`.
-unsafe fn classify_format(format: *const WAVEFORMATEX) -> Result<StreamFormat, CaptureError> {
+unsafe fn classify_format(
+    format: *const WAVEFORMATEX,
+) -> Result<StreamFormat, CaptureError> {
     if format.is_null() {
         return Err(unavailable("the audio engine returned a null mix format"));
     }
@@ -139,7 +155,9 @@ unsafe fn classify_format(format: *const WAVEFORMATEX) -> Result<StreamFormat, C
         }
     };
     if wf.nSamplesPerSec == 0 {
-        return Err(unavailable("the audio engine reported a zero sample rate"));
+        return Err(unavailable(
+            "the audio engine reported a zero sample rate",
+        ));
     }
     Ok(StreamFormat {
         sample_rate_hz: wf.nSamplesPerSec,
@@ -151,7 +169,11 @@ unsafe fn classify_format(format: *const WAVEFORMATEX) -> Result<StreamFormat, C
 /// Build a plain `WAVEFORMATEX` for a format we ask the engine to produce.
 /// Only used on the process-loopback path, where we choose the format rather
 /// than accepting the endpoint's.
-fn wave_format(sample: SampleFormat, channels: u16, sample_rate_hz: u32) -> WAVEFORMATEX {
+fn wave_format(
+    sample: SampleFormat,
+    channels: u16,
+    sample_rate_hz: u32,
+) -> WAVEFORMATEX {
     let bits = (sample.bytes_per_sample() * 8) as u16;
     let block_align = channels * (bits / 8);
     WAVEFORMATEX {
@@ -212,7 +234,8 @@ fn process_table() -> Option<ProcessTable> {
                 .iter()
                 .position(|c| *c == 0)
                 .unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len])
+                .to_ascii_lowercase();
             if !name.is_empty() {
                 names.insert(entry.th32ProcessID, name);
             }
@@ -252,7 +275,8 @@ impl ProcessTable {
 /// Tauri shell's main thread is an STA we must not fight.
 fn ensure_com() {
     thread_local! {
-        static INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static INIT: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
     }
     INIT.with(|done| {
         if done.get() {
@@ -269,8 +293,10 @@ fn ensure_com() {
 fn default_render_device() -> Result<IMMDevice, CaptureError> {
     ensure_com();
     unsafe {
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-            .map_err(|e| com_err("CoCreateInstance(MMDeviceEnumerator)", e))?;
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(
+                |e| com_err("CoCreateInstance(MMDeviceEnumerator)", e),
+            )?;
         enumerator
             .GetDefaultAudioEndpoint(eRender, eConsole)
             .map_err(|e| com_err("GetDefaultAudioEndpoint(render)", e))
@@ -305,7 +331,8 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     let own_pid = unsafe { GetCurrentProcessId() };
 
     let mut handles: Vec<ProcessHandle> = Vec::new();
-    let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut seen: std::collections::HashSet<u32> =
+        std::collections::HashSet::new();
     // Why sessions were passed over, so "0 processes" can be told apart from
     // "8 sessions, all of them skipped for a reason we can name".
     //
@@ -313,15 +340,22 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     // gone through the assignment, and seeding it with a 0 nobody reads is
     // exactly the dead store the compiler objects to.
     let total;
-    let (mut skipped_expired, mut skipped_system, mut skipped_unnamed): (u32, u32, u32) = (0, 0, 0);
+    let (mut skipped_expired, mut skipped_system, mut skipped_unnamed): (
+        u32,
+        u32,
+        u32,
+    ) = (0, 0, 0);
     unsafe {
-        let manager = match device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
-            Ok(m) => m,
-            Err(e) => {
-                enum_problem(format_args!("IAudioSessionManager2 unavailable: {e}"));
-                return Vec::new();
-            }
-        };
+        let manager =
+            match device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+                Ok(m) => m,
+                Err(e) => {
+                    enum_problem(format_args!(
+                        "IAudioSessionManager2 unavailable: {e}"
+                    ));
+                    return Vec::new();
+                }
+            };
         let sessions = match manager.GetSessionEnumerator() {
             Ok(s) => s,
             Err(e) => {
@@ -332,14 +366,20 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
         let count = sessions.GetCount().unwrap_or(0);
         total = count;
         for i in 0..count {
-            let Ok(control) = sessions.GetSession(i) else { continue };
+            let Ok(control) = sessions.GetSession(i) else {
+                continue;
+            };
             // An expired session's process is gone; tapping it would fail on
             // every rescan for as long as Windows keeps the record around.
-            if matches!(control.GetState(), Ok(state) if state == AudioSessionStateExpired) {
+            if matches!(control.GetState(),
+                 Ok(state) if state == AudioSessionStateExpired)
+            {
                 skipped_expired += 1;
                 continue;
             }
-            let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
+            let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
             // System sounds are the OS's own chirps under pid 0. Not exposure.
             //
             // `== S_OK`, NOT `.is_ok()`. This method answers a QUESTION with an
@@ -356,7 +396,9 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
                 skipped_system += 1;
                 continue;
             }
-            let Ok(pid) = control2.GetProcessId() else { continue };
+            let Ok(pid) = control2.GetProcessId() else {
+                continue;
+            };
             if pid == 0 || !seen.insert(pid) {
                 continue;
             }
@@ -385,10 +427,13 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     //     check that found it therefore survives, minus the false alarms.
     //   * a session whose process could not be named, which is a real gap
     //     between the session list and the process table.
-    if handles.is_empty() && !is_ordinary_idle(skipped_system, skipped_unnamed) {
+    if handles.is_empty() && !is_ordinary_idle(skipped_system, skipped_unnamed)
+    {
         enum_problem(format_args!(
-            "the endpoint reported {total} audio session(s) and none produced a process \
-             ({skipped_expired} expired, {skipped_system} system-sounds, {skipped_unnamed} \
+            "the endpoint reported {total} audio session(s) and none produced \
+             a process \
+             ({skipped_expired} expired, {skipped_system} system-sounds, \
+              {skipped_unnamed} \
              with no process name)",
         ));
     }
@@ -473,7 +518,8 @@ impl Drop for Running {
 
 /// Start a capture thread and block until it reports its format or fails.
 fn start_capture(target: Target) -> Result<Running, CaptureError> {
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, CaptureError>>();
+    let (ready_tx, ready_rx) =
+        std::sync::mpsc::channel::<Result<u32, CaptureError>>();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(CHANNEL_CAPACITY);
     let stop = Arc::new(AtomicBool::new(false));
     let dropped = Arc::new(AtomicU64::new(0));
@@ -482,8 +528,12 @@ fn start_capture(target: Target) -> Result<Running, CaptureError> {
     let thread_dropped = dropped.clone();
     let thread = std::thread::Builder::new()
         .name("savi-wasapi-capture".into())
-        .spawn(move || capture_thread(target, ready_tx, tx, thread_stop, thread_dropped))
-        .map_err(|e| unavailable(format!("could not start the capture thread: {e}")))?;
+        .spawn(move || {
+            capture_thread(target, ready_tx, tx, thread_stop, thread_dropped)
+        })
+        .map_err(|e| {
+            unavailable(format!("could not start the capture thread: {e}"))
+        })?;
 
     match ready_rx.recv_timeout(START_TIMEOUT) {
         Ok(Ok(sample_rate_hz)) => Ok(Running {
@@ -597,7 +647,8 @@ fn open_process_loopback(pid: u32) -> Result<Stream, CaptureError> {
             let wf = wave_format(sample, channels, rate);
             match client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                AUDCLNT_STREAMFLAGS_LOOPBACK
+                    | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                 BUFFER_DURATION_100NS,
                 0,
                 &wf,
@@ -609,17 +660,24 @@ fn open_process_loopback(pid: u32) -> Result<Stream, CaptureError> {
                         channels: channels as usize,
                         sample,
                     };
-                    let event = CreateEventW(None, false, false, PCWSTR::null())
-                        .map_err(|e| com_err("CreateEventW", e))?;
+                    let event =
+                        CreateEventW(None, false, false, PCWSTR::null())
+                            .map_err(|e| com_err("CreateEventW", e))?;
                     client
                         .SetEventHandle(event)
                         .map_err(|e| com_err("SetEventHandle", e))?;
                     return finish_stream(client, format, Some(event));
                 }
-                Err(e) => last = Some(com_err("IAudioClient::Initialize(process loopback)", e)),
+                Err(e) => {
+                    last = Some(com_err(
+                        "IAudioClient::Initialize(process loopback)",
+                        e,
+                    ))
+                }
             }
         }
-        Err(last.unwrap_or_else(|| unavailable("no capture format was accepted")))
+        Err(last
+            .unwrap_or_else(|| unavailable("no capture format was accepted")))
     }
 }
 
@@ -629,7 +687,9 @@ fn open_process_loopback(pid: u32) -> Result<Stream, CaptureError> {
 /// milliseconds, so this hands it a completion handler and waits on a
 /// channel. Both `params` and `prop` stay alive until the result is read —
 /// the blob is borrowed, not copied.
-fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureError> {
+fn activate_process_loopback_client(
+    pid: u32,
+) -> Result<IAudioClient, CaptureError> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
@@ -638,7 +698,8 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureErr
                 // The audio-emitting process is often a child (Chromium's
                 // audio utility); including the tree is what makes tapping
                 // "this process" mean what a user would expect.
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode:
+                    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
             },
         },
     };
@@ -684,14 +745,18 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureErr
     }
     .map_err(|e| {
         com_err(
-            "ActivateAudioInterfaceAsync (per-process loopback needs Windows 10 build 20348+)",
+            "ActivateAudioInterfaceAsync (per-process loopback needs Windows \
+             10 \
+                 build 20348+)",
             e,
         )
     })?;
 
-    done_rx
-        .recv_timeout(START_TIMEOUT)
-        .map_err(|_| unavailable("the audio engine never finished activating the process tap"))?;
+    done_rx.recv_timeout(START_TIMEOUT).map_err(|_| {
+        unavailable(
+            "the audio engine never finished activating the process tap",
+        )
+    })?;
 
     let mut result = HRESULT(0);
     let mut activated: Option<windows::core::IUnknown> = None;
@@ -701,7 +766,9 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureErr
         .ok()
         .map_err(|e| com_err("process-loopback activation", e))?;
     activated
-        .ok_or_else(|| unavailable("process-loopback activation returned no interface"))?
+        .ok_or_else(|| {
+            unavailable("process-loopback activation returned no interface")
+        })?
         .cast::<IAudioClient>()
         .map_err(|e| com_err("QueryInterface(IAudioClient)", e))
 }
@@ -736,7 +803,9 @@ fn finish_stream(
         let capture: IAudioCaptureClient = client
             .GetService()
             .map_err(|e| com_err("GetService(IAudioCaptureClient)", e))?;
-        client.Start().map_err(|e| com_err("IAudioClient::Start", e))?;
+        client
+            .Start()
+            .map_err(|e| com_err("IAudioClient::Start", e))?;
         Ok(Stream {
             client,
             capture,
@@ -753,7 +822,12 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const EVENT_WAIT_MS: u32 = 200;
 
 /// Read packets until told to stop.
-fn pump(stream: Stream, tx: &SyncSender<Vec<f32>>, stop: &AtomicBool, dropped: &AtomicU64) {
+fn pump(
+    stream: Stream,
+    tx: &SyncSender<Vec<f32>>,
+    stop: &AtomicBool,
+    dropped: &AtomicU64,
+) {
     let mut scratch: Vec<f32> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         match stream.event {
@@ -767,16 +841,23 @@ fn pump(stream: Stream, tx: &SyncSender<Vec<f32>>, stop: &AtomicBool, dropped: &
         loop {
             // Only a yes/no: the packet's real length comes back from
             // GetBuffer, and a zero here means the queue is drained.
-            if matches!(unsafe { stream.capture.GetNextPacketSize() }, Ok(0) | Err(_)) {
+            if matches!(
+                unsafe { stream.capture.GetNextPacketSize() },
+                Ok(0) | Err(_)
+            ) {
                 break;
             }
             let mut data: *mut u8 = std::ptr::null_mut();
             let mut frames: u32 = 0;
             let mut flags: u32 = 0;
             if unsafe {
-                stream
-                    .capture
-                    .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
+                stream.capture.GetBuffer(
+                    &mut data,
+                    &mut frames,
+                    &mut flags,
+                    None,
+                    None,
+                )
             }
             .is_err()
             {
@@ -787,13 +868,16 @@ fn pump(stream: Stream, tx: &SyncSender<Vec<f32>>, stop: &AtomicBool, dropped: &
                     * stream.format.channels
                     * stream.format.sample.bytes_per_sample();
                 scratch.clear();
-                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0
+                    || data.is_null()
+                {
                     // The engine may hand back a silence marker with no data
                     // behind it. Emitting the zeros keeps the timeline
                     // honest: a gap in the samples is a gap in the audio.
                     scratch.resize(frames as usize, 0.0);
                 } else {
-                    let raw = unsafe { std::slice::from_raw_parts(data, bytes) };
+                    let raw =
+                        unsafe { std::slice::from_raw_parts(data, bytes) };
                     decode_to_mono(
                         raw,
                         stream.format.sample,
@@ -801,7 +885,9 @@ fn pump(stream: Stream, tx: &SyncSender<Vec<f32>>, stop: &AtomicBool, dropped: &
                         &mut scratch,
                     );
                 }
-                if let Err(TrySendError::Full(_)) = tx.try_send(std::mem::take(&mut scratch)) {
+                if let Err(TrySendError::Full(_)) =
+                    tx.try_send(std::mem::take(&mut scratch))
+                {
                     dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -968,15 +1054,20 @@ mod tests {
     #[test]
     fn wave_format_is_self_consistent() {
         let wf = wave_format(SampleFormat::F32, 2, 48_000);
-        let (tag, bits, block, avg) =
-            (wf.wFormatTag, wf.wBitsPerSample, wf.nBlockAlign, wf.nAvgBytesPerSec);
+        let (tag, bits, block, avg) = (
+            wf.wFormatTag,
+            wf.wBitsPerSample,
+            wf.nBlockAlign,
+            wf.nAvgBytesPerSec,
+        );
         assert_eq!(tag, WAVE_FORMAT_IEEE_FLOAT);
         assert_eq!(bits, 32);
         assert_eq!(block, 8, "2 channels × 4 bytes");
         assert_eq!(avg, 48_000 * 8);
 
         let wf = wave_format(SampleFormat::I16, 1, 44_100);
-        let (tag, block, avg) = (wf.wFormatTag, wf.nBlockAlign, wf.nAvgBytesPerSec);
+        let (tag, block, avg) =
+            (wf.wFormatTag, wf.nBlockAlign, wf.nAvgBytesPerSec);
         assert_eq!(tag, WAVE_FORMAT_PCM);
         assert_eq!(block, 2);
         assert_eq!(avg, 44_100 * 2);
@@ -1002,7 +1093,9 @@ mod tests {
             SubFormat: SUBTYPE_IEEE_FLOAT,
             ..Default::default()
         };
-        let got = unsafe { classify_format(&ext as *const _ as *const WAVEFORMATEX) }.unwrap();
+        let got =
+            unsafe { classify_format(&ext as *const _ as *const WAVEFORMATEX) }
+                .unwrap();
         assert_eq!(got.sample, SampleFormat::F32);
         assert_eq!(got.channels, 2);
     }
@@ -1043,13 +1136,21 @@ mod tests {
             ]),
             parents: HashMap::from([(100, 1), (200, 100), (300, 1)]),
         };
-        assert_eq!(table.owner(100, 100), ProcessOwner::SelfApp, "the app itself");
+        assert_eq!(
+            table.owner(100, 100),
+            ProcessOwner::SelfApp,
+            "the app itself"
+        );
         assert_eq!(
             table.owner(200, 100),
             ProcessOwner::SelfApp,
             "our WebView2 host — the reviewer's TTS comes out of here"
         );
-        assert_eq!(table.owner(300, 100), ProcessOwner::Other, "someone's browser");
+        assert_eq!(
+            table.owner(300, 100),
+            ProcessOwner::Other,
+            "someone's browser"
+        );
         assert_eq!(
             table.owner(404, 100),
             ProcessOwner::Unknown,
@@ -1089,14 +1190,20 @@ mod tests {
     fn an_idle_endpoint_is_silent_but_an_impossible_one_is_not() {
         // Nothing playing: the endpoint still reports Windows' own
         // system-sounds session, every rescan, forever. Not news.
-        assert!(is_ordinary_idle(1, 0), "one system-sounds session is the idle shape");
+        assert!(
+            is_ordinary_idle(1, 0),
+            "one system-sounds session is the idle shape"
+        );
         assert!(is_ordinary_idle(0, 0), "and so is none at all");
 
         // An endpoint has exactly ONE system-sounds session, so several means
         // whatever identifies it is over-matching — which is precisely what
         // `.is_ok()` on IsSystemSoundsSession did, reporting every session as
         // system sounds and leaving Windows capture recording nothing.
-        assert!(!is_ordinary_idle(2, 0), "two is impossible and must be said out loud");
+        assert!(
+            !is_ordinary_idle(2, 0),
+            "two is impossible and must be said out loud"
+        );
         assert!(!is_ordinary_idle(9, 0), "as is nine");
 
         // A session the process table cannot name is a real gap, at any count.
@@ -1120,15 +1227,22 @@ mod tests {
         // module-level S_FALSE would be dead weight in every non-test build.
         use windows::Win32::Foundation::S_FALSE;
         assert!(S_OK.is_ok(), "yes");
-        assert!(S_FALSE.is_ok(), "no — and STILL is_ok(), which is the whole trap");
-        assert_ne!(S_OK, S_FALSE, "so the two answers can only be told apart by value");
+        assert!(
+            S_FALSE.is_ok(),
+            "no — and STILL is_ok(), which is the whole trap"
+        );
+        assert_ne!(
+            S_OK, S_FALSE,
+            "so the two answers can only be told apart by value"
+        );
     }
 
     /// Diagnostic, not an assertion: what the session enumerator sees and who
     /// it thinks owns each process. The Windows twin of macOS's
     /// `dump_audio_process_attribution`.
     ///
-    /// `cargo test -p savi-daemon dump_audio_process_attribution -- --ignored --nocapture`
+    /// `cargo test -p savi-daemon dump_audio_process_attribution -- --ignored
+    /// --nocapture`
     #[test]
     #[ignore = "diagnostic: prints live audio processes"]
     fn dump_audio_process_attribution() {
@@ -1142,10 +1256,13 @@ mod tests {
     /// build 20348+.
     /// `cargo test -p savi-daemon live_hub -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs a browser playing audio + Windows 10 20348+; run manually"]
+    #[ignore = "needs a browser playing audio + Windows 10 20348+; \
+                run manually"]
     fn live_hub_focus_captures_browser_chunks() {
         let hub = super::super::hub::TapHub::system();
-        let focus = hub.focus(crate::tap::browser_prefixes(None)).expect("focus");
+        let focus = hub
+            .focus(crate::tap::browser_prefixes(None))
+            .expect("focus");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut total_samples = 0usize;
         while std::time::Instant::now() < deadline {
@@ -1157,7 +1274,10 @@ mod tests {
         drop(focus);
         hub.shutdown();
         println!("captured {total_samples} samples");
-        assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
+        assert!(
+            total_samples > 0,
+            "no browser audio captured — is a browser playing?"
+        );
     }
 
     /// Live ambient check: ANY process playing audio, not just a browser.
@@ -1170,15 +1290,17 @@ mod tests {
     /// only when a browser happens to be playing; ambient reaches it with
     /// anything at all, which is what makes it testable here.
     ///
-    /// `cargo test -p savi-daemon live_ambient -- --ignored --nocapture`
-    /// with any audio playing (`ffplay -f lavfi -i sine=frequency=440 -nodisp`).
+    /// `cargo test -p savi-daemon live_ambient -- --ignored --nocapture` with
+    /// any audio playing (`ffplay -f lavfi -i sine=frequency=440 -nodisp`).
     #[test]
-    #[ignore = "needs any process playing audio + Windows 10 20348+; run manually"]
+    #[ignore = "needs any process playing audio + Windows 10 20348+; run \
+         manually"]
     fn live_ambient_taps_any_playing_process() {
         let hub = super::super::hub::TapHub::system();
         let rx = hub.start_ambient();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let (mut samples, mut from) = (0usize, std::collections::BTreeSet::new());
+        let (mut samples, mut from) =
+            (0usize, std::collections::BTreeSet::new());
         while std::time::Instant::now() < deadline {
             if let Ok(super::super::hub::AmbientEvent::Chunk(tagged)) =
                 rx.recv_timeout(Duration::from_millis(200))
@@ -1189,6 +1311,9 @@ mod tests {
         }
         hub.shutdown();
         println!("captured {samples} samples from {from:?}");
-        assert!(samples > 0, "no audio captured at all — is anything playing?");
+        assert!(
+            samples > 0,
+            "no audio captured at all — is anything playing?"
+        );
     }
 }

@@ -17,6 +17,7 @@ JSON body (`CaptureFinishBody`):
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `captureId` | string | Yes | The session id from `/v2/capture/start`. The session is removed from the registry (taken) by this call. |
+| `playbackGeneration` | string | When opted in | Value returned by the start that issued this request. |
 
 ## Response
 
@@ -26,6 +27,7 @@ JSON body (`CaptureFinishBody`):
 | `400 Bad Request` | `NoSubtitles` (no subtitles set — nothing to store at all), or a segment rate outside 0.5–2.0 (`RateOutOfRange`). |
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId`. |
+| `409 Conflict` | The generation is stale or missing for an opted-in capture. The current capture is unaffected. |
 | `500 Internal Server Error` | ffmpeg / condense / IO / manifest failure during stitch. |
 
 Normal (audio) finish:
@@ -48,6 +50,7 @@ Transcript-only finish (SV-18 — audio recording off/unavailable, or nothing ca
 | Field | Type | Notes |
 | --- | --- | --- |
 | `transcriptOnly` | bool | Always `true` on this branch. |
+| `localTranscriptPath` | string, optional | Separate local transcript file when the captured track belongs to another account or its owner could not be verified. |
 | `totalLines` | integer | Parsed line count of the stored subtitle track. |
 | `audioLost` | string \| null | Present only when the session **announced** audio segments and none survived — the human line naming what was lost (`recorded N audio segment(s) and kept none — M missing on disk, K unreadable…`). Absent/null when audio was simply never on. |
 | `audioRequested` | bool | **New.** Whether the session asked to record at all (`capture/start` with `audio: true`). This is what separates the branch's two very different meanings: `false` = a subtitles-only session, and the subtitles ARE the deliverable; `true` = **the session recorded nothing it was told to record**, and no episode entered the library. Clients must not announce the second as a save — until 0.51.4 the extension called both "episode saved (subtitles only)", which is how an episode that produced no take at all still reported success. Absent on daemons older than 0.51.4. |
@@ -89,9 +92,17 @@ what a LONG episode did, not a rare race.
 
 The capture-audio engine is stopped first (closing and size-reporting any open wav segment), then `CaptureManager::take` removes the session; `capture::finish_session` runs off the request thread (`spawn_blocking`). It measures each segment's true audio length with ffmpeg (`-f null`, since MediaRecorder webm headers lie about duration — wav and webm segments are treated identically), plans the stitch with **first-listen-wins** overlap resolution (replays of a line you paused-and-repeated don't double the audio), and stitches to one media-time-true take encoded to AAC. That take is appended (lowest priority) to the durable per-episode store at `<library>/.episodes/<captureId>/`, then `rebuild_deliverable` re-cuts `<library>/<show>/<episode>.m4a` + `.sidecar.json` from all enabled takes (covered-range filtering drops un-captured lines). The `.capture/<id>` working dir is deleted at the end. No event rows written.
 
-**Transcript-only fallback (SV-18).** When the session has subtitles but zero measurable audio segments (audio recording toggled off, tap unavailable, or nothing arrived), the finish stores the subtitle track at `<library>/.episodes/<safe(episodeId)>/subtitles.<fmt>` — exactly where [`POST /v2/episode/transcript`](./post-episode-transcript.md) writes — so the episode gist and watch-time encounters still work, cleans up the working dir, and returns `{ transcriptOnly, totalLines }` instead of failing with `NoSegments`.
+**Transcript-only fallback (SV-18).** When the session has subtitles but zero measurable audio segments (audio recording toggled off, tap unavailable, or nothing arrived), the finish stores the subtitle track at `<library>/.episodes/<safe(episodeId)>/subtitles.<fmt>` — exactly where [`POST /v2/episode/transcript`](./post-episode-transcript.md) writes — so the episode gist and watch-time encounters still work, cleans up the working dir, and returns `{ transcriptOnly, totalLines }` instead of failing with `NoSegments`. If writing the track would overwrite a recording owned by another account, the daemon saves it under `<library>/.local-transcripts/` and returns `localTranscriptPath`. These separate transcripts stay outside automatic Drive sync and recording cleanup.
 
-**Lost audio is named, not swallowed.** Two different states used to land on that fallback identically: audio never on (`NoSegments` — the quiet, expected case) and audio ON with every announced segment gone (`AllSegmentsLost`). The second is a loss the user should hear about: the finish still keeps the transcript, but the response carries `audioLost` and a `CaptureWarning` (`all_segments_lost`, with `announced`/`missing`/`unreadable` counts) goes out on the same channel as `condense_suspicious`. Per-segment log lines also now say *which* way a segment failed — `MISSING on disk` (announced but never written) vs. unmeasurable — because the two have different causes. The dominant cause of MISSING was a daemon restart mid-capture: `begin_local_segment` recorded the manifest entry immediately but the wav file only appeared on the engine's first audio chunk, so a restart resumed a manifest naming files that never existed (ffmpeg exit 254 = ENOENT). The file is now created — empty — in the same step as the manifest entry, so manifest and disk can't disagree; the engine's `WavWriter::create` truncates and writes the real header on first audio as before.
+When same-episode finishes overlap, publishing an older transcript cannot
+replace one already saved by a newer capture generation. The last finish
+to release its working-directory permit removes the directory only if
+the current manifest finished successfully. A newer failed or active
+capture keeps its working files. If a transcript-only finish changes the
+subtitle format of an existing episode store, playback and sync select the
+new format. The previous file remains on disk.
+
+**Lost audio is named, not swallowed.** Two different states used to land on that fallback identically: audio never on (`NoSegments` — the quiet, expected case) and audio ON with every announced segment gone (`AllSegmentsLost`). The second is a loss the user should hear about: the finish still keeps the transcript, but the response carries `audioLost` and a `CaptureWarning` (`all_segments_lost`, with `announced`/`missing`/`unreadable` counts) goes out on the same channel as `condense_suspicious`. Per-segment log lines also now say *which* way a segment failed — `MISSING on disk` (announced but never written) vs. unmeasurable — because the two have different causes. The dominant cause of MISSING was a daemon restart mid-capture: `begin_local_segment` recorded the manifest entry immediately but the wav file only appeared on the engine's first audio chunk, so a restart resumed a manifest naming files that never existed (ffmpeg exit 254 = ENOENT). The file is now created — empty — in the same step as the manifest entry, so manifest and disk can't disagree; the recorder initializes an empty WAV when the first audio arrives.
 
 **Suspicious finishes are announced too (0.45.5).** A finish that succeeds mechanically while keeping almost nothing (see `condenseWarning` above) raises a `CaptureWarning` — logged to stderr and relayed by the desktop shell to the webview, which `console.error`s the human line and sends a `capture_warning` analytics event (code + numbers only, no titles). Not a dialog: nothing needs the user's hand, it needs their attention. The related mid-capture detector (`silence_watch`, 0.45.5) also raises a real fault when a tap that WAS audible delivers five unbroken minutes of digital silence.
 

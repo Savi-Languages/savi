@@ -29,11 +29,16 @@ fn main() {
 
     let warm = std::time::Instant::now();
     for _ in 0..1_000 {
-        std::hint::black_box(analyzer.reportable_lemmas("Yo no sabía nada de eso"));
+        std::hint::black_box(
+            analyzer.reportable_lemmas("Yo no sabía nada de eso"),
+        );
     }
     let warm = warm.elapsed();
 
-    println!("first call (builds the table): {first:?}  [{} tokens]", tokens.len());
+    println!(
+        "first call (builds the table): {first:?}  [{} tokens]",
+        tokens.len()
+    );
     println!("next 1,000 calls:              {warm:?}");
     println!("→ table build ≈ {:?}", first.saturating_sub(warm / 1_000));
 }

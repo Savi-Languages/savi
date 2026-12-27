@@ -1,0 +1,15 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Test AnkiDroid evidence"
+    direction: DOWN
+- tapOn: "Test AnkiDroid evidence"
+- extendedWaitUntil:
+    visible: "PASS: AnkiDroid .* unchanged; .* saved only to QA memory"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "PASS: AnkiDroid .* unchanged; .* saved only to QA memory"
+    direction: DOWN
+- takeScreenshot: native-anki-evidence

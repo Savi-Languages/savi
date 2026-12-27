@@ -1,4 +1,5 @@
-//! Run explicitly with provider env to evaluate bounded tutor-selection fixtures.
+//! Run explicitly with provider env to evaluate bounded tutor-selection
+//! fixtures.
 use savi_cloud::{
     ai::{select_watch_line, AiState, ChatMessage},
     watch_selection::{validate_decision, Evidence, Pick, SYSTEM_PROMPT},
@@ -18,7 +19,8 @@ fn evidence(words: &[&str], known: bool) -> Vec<Evidence> {
         .collect()
 }
 fn main() -> anyhow::Result<()> {
-    let ai = AiState::from_env().ok_or_else(|| anyhow::anyhow!("No AI provider"))?;
+    let ai =
+        AiState::from_env().ok_or_else(|| anyhow::anyhow!("No AI provider"))?;
     let cases = vec![
         (
             "ordinary_known",
@@ -52,7 +54,11 @@ fn main() -> anyhow::Result<()> {
             "already_studied_pattern",
             "パスワードは盗み放題だ。",
             evidence(&["パスワード", "盗む", "放題"], true),
-            json!([{"text":"放題","method":"highlighted target","intervalDays":70,"suspended":false,"reviewed":true}]),
+            json!([{"text":"放題",
+                "method":"highlighted target",
+                "intervalDays":70,
+                "suspended":false,
+                "reviewed":true}]),
             "skip",
         ),
         (
@@ -68,9 +74,30 @@ fn main() -> anyhow::Result<()> {
     ];
     let mut results = vec![];
     for (name, line, words, study, expected) in cases {
-        let messages=vec![ChatMessage{role:"system".into(),content:SYSTEM_PROMPT.into()},ChatMessage{role:"user".into(),content:json!({"language":"ja","line":line,"nearbyDialogue":[],"wordEvidence":words,"relatedAnkiStudyExamples":study,"existingReviewTargets":[]}).to_string()}];
-        let response = select_watch_line(&ai, &messages)
-            .ok_or_else(|| anyhow::anyhow!("Strong AI unavailable for {name}"))?;
+        let messages = vec![
+            ChatMessage {
+                role: "system".into(),
+                content: SYSTEM_PROMPT.into(),
+                cache: false,
+            },
+            ChatMessage {
+                role: "user".into(),
+                content: json!({"language":"ja",
+            "line":line,
+            "nearbyDialogue":[],
+            "wordEvidence":words,
+            "relatedAnkiStudyExamples":study,
+            "existingReviewTargets":[]})
+                .to_string(),
+                cache: false,
+            },
+        ];
+        let response = select_watch_line(
+            &ai,
+            &savi_cloud::ai::UserAi::default(),
+            &messages,
+        )
+        .ok_or_else(|| anyhow::anyhow!("Strong AI unavailable for {name}"))?;
         let reply = serde_json::to_value(response)?;
         let raw = reply["text"].as_str().unwrap().trim();
         let raw = raw
@@ -90,9 +117,16 @@ fn main() -> anyhow::Result<()> {
             accepted && observed == expected
         };
         println!(
-            "{name}: {observed}/{category}, valid={accepted}, expected={expected}, pass={pass}"
+            "{name}: {observed}/{category}, valid={accepted}, \
+                 expected={expected}, pass={pass}"
         );
-        results.push(json!({"case":name,"line":line,"model":reply["model"],"expected":expected,"pass":pass,"pick":pick,"validationError":verdict.err()}));
+        results.push(json!({"case":name,
+            "line":line,
+            "model":reply["model"],
+            "expected":expected,
+            "pass":pass,
+            "pick":pick,
+            "validationError":verdict.err()}));
     }
     let path = std::env::var("SAVI_SELECTION_REPORT")?;
     std::fs::write(path, serde_json::to_string_pretty(&results)?)?;

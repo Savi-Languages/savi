@@ -7,8 +7,8 @@
 // READS these caches and serves range slices out of them.
 //
 // Cache layout (one cache per episode, so removal is a single delete):
-//   cache name : "savi-episode-<id>"            — keyed by EPISODE ID, never by token
-//   entries    : <baseUrl>/v2/episodes/<id>        (sidecar JSON)
+//   cache name : "savi-episode-<id>" — keyed by EPISODE ID, never by token
+//   entries : <baseUrl>/v2/episodes/<id> (sidecar JSON)
 //                <baseUrl>/v2/episodes/<id>/audio  (full 200 audio body)
 //
 // Keys are normalized by construction: downloadEpisode builds them from
@@ -45,7 +45,10 @@ export function audioPath(episodeId: string): string {
  * regardless of origin or query string. Episode caches hold two entries,
  * so the scan is trivial.
  */
-export async function matchByPathname(cache: Cache, pathname: string): Promise<Response | undefined> {
+export async function matchByPathname(
+  cache: Cache,
+  pathname: string,
+): Promise<Response | undefined> {
   for (const key of await cache.keys()) {
     if (new URL(key.url).pathname === pathname) return cache.match(key);
   }
@@ -55,7 +58,9 @@ export async function matchByPathname(cache: Cache, pathname: string): Promise<R
 // ── EpisodeCache ─────────────────────────────────────────────────────────
 
 export interface EpisodeCacheDeps {
-  /** Lazy: Cache API is missing in node and in non-secure (plain-http) contexts. */
+  /**
+   * Lazy: Cache API is missing in node and in non-secure (plain-http) contexts.
+   */
   cacheStorage(): CacheStorage | null;
   fetchFn: typeof fetch;
   getBaseUrl(): string;
@@ -72,7 +77,8 @@ export class EpisodeCache {
 
   private requireCaches(): CacheStorage {
     const cs = this.deps.cacheStorage();
-    if (!cs) throw new Error("Offline downloads need a secure (HTTPS) context.");
+    if (!cs)
+      throw new Error("Offline downloads need a secure (HTTPS) context.");
     return cs;
   }
 
@@ -85,9 +91,12 @@ export class EpisodeCache {
     const cs = this.requireCaches();
     const base = this.deps.getBaseUrl();
     const token = this.deps.getToken();
-    const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+    const headers: Record<string, string> = token
+      ? { authorization: `Bearer ${token}` }
+      : {};
 
-    const sidecarUrl = base + sidecarPath(episodeId); // token-free keys by construction
+    // token-free keys by construction
+    const sidecarUrl = base + sidecarPath(episodeId);
     const audioUrl = base + audioPath(episodeId);
 
     const cache = await cs.open(episodeCacheName(episodeId));
@@ -163,7 +172,10 @@ export class EpisodeCache {
           title: sidecar.title,
           lang: sidecar.lang,
           lineCount: sidecar.lines.length,
-          durationMs: sidecar.lines.length > 0 ? sidecar.lines[sidecar.lines.length - 1].endMs : 0,
+          durationMs:
+            sidecar.lines.length > 0
+              ? sidecar.lines[sidecar.lines.length - 1].endMs
+              : 0,
           // Take count isn't cached offline; the dashboard needs the daemon
           // anyway, so default to 1 (no chip) when listing downloaded episodes.
           takeCount: 1,

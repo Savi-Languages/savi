@@ -21,6 +21,22 @@ export interface VoiceLike {
   default?: boolean;
 }
 
+export interface SpeechHost {
+  available(): boolean;
+  ready(): boolean;
+  voices(): VoiceLike[];
+  prime(): void;
+  subscribe(cb: () => void): () => void;
+  speak(text: string, lang: string): Promise<void>;
+  cancel(): void;
+}
+let host: SpeechHost | null = null;
+let hostGeneration = 0;
+export function configureSpeechHost(next: SpeechHost | null): void {
+  stopSpeaking();
+  host = next;
+}
+
 function speech(): SpeechSynthesis | null {
   if (typeof window === "undefined") return null;
   return window.speechSynthesis ?? null;
@@ -28,7 +44,10 @@ function speech(): SpeechSynthesis | null {
 
 /** Is speech available at all? Drives whether the replay button renders. */
 export function speechAvailable(): boolean {
-  return speech() !== null && typeof window.SpeechSynthesisUtterance === "function";
+  if (host) return host.available();
+  return (
+    speech() !== null && typeof window.SpeechSynthesisUtterance === "function"
+  );
 }
 
 /**
@@ -41,7 +60,10 @@ export function speechAvailable(): boolean {
  * than silence, and the dogfooding languages are exactly the ones where the
  * generic tag is rarely present.
  */
-export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike | null {
+export function pickVoice(
+  voices: readonly VoiceLike[],
+  lang: string,
+): VoiceLike | null {
   const want = (lang ?? "").trim().toLowerCase();
   if (want === "") return null;
   const base = want.split("-")[0];
@@ -60,7 +82,10 @@ export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike
     if (v.default) n += 1;
     return n;
   };
-  return candidates.reduce((best, v) => (score(v) > score(best) ? v : best), candidates[0]);
+  return candidates.reduce(
+    (best, v) => (score(v) > score(best) ? v : best),
+    candidates[0],
+  );
 }
 
 /**
@@ -73,6 +98,12 @@ export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike
 export type VoiceStatus = "ready" | "missing" | "unknown";
 
 export function voiceStatus(lang: string): VoiceStatus {
+  if (host)
+    return !lang.trim() || !host.ready()
+      ? "unknown"
+      : pickVoice(host.voices(), lang)
+        ? "ready"
+        : "missing";
   const s = speech();
   if (!s || !speechAvailable() || !(lang ?? "").trim()) return "unknown";
   const voices = s.getVoices() as unknown as VoiceLike[];
@@ -80,8 +111,11 @@ export function voiceStatus(lang: string): VoiceStatus {
   return pickVoice(voices, lang) ? "ready" : "missing";
 }
 
-/** Re-run `cb` when the platform's voice list changes. Returns an unsubscribe. */
+/**
+ * Re-run `cb` when the platform's voice list changes. Returns an unsubscribe.
+ */
 export function onVoicesChanged(cb: () => void): () => void {
+  if (host) return host.subscribe(cb);
   const s = speech();
   if (!s || typeof s.addEventListener !== "function") return () => {};
   s.addEventListener("voiceschanged", cb);
@@ -96,6 +130,10 @@ export function onVoicesChanged(cb: () => void): () => void {
  * the worst possible one to lose.
  */
 export function primeVoices(): void {
+  if (host) {
+    host.prime();
+    return;
+  }
   const s = speech();
   if (!s) return;
   s.getVoices();
@@ -124,9 +162,74 @@ function endHold(): void {
  * the utterance's own events, with `error`/`end` covering the cases where it
  * never sounds at all (no voice, muted, cancelled).
  */
-export function speak(text: string, lang: string): void {
+/** Per-utterance voice shaping (SV-10).
+ *
+ *  A scene can have several characters, and on most platforms there is exactly
+ *  one voice for a given language — so telling them apart has to come from
+ *  pitch and rate. Optional and additive: every existing caller is unchanged.
+ */
+export interface SpeakOptions {
+  /** Prefer this specific voice by name, when the platform has it. */
+  voiceName?: string;
+  /** 0–2, default 1. */
+  pitch?: number;
+  /** 0.1–10, default 1. */
+  rate?: number;
+  /**
+   * Called once when this utterance stops mattering — it finished, it errored,
+   * it was cancelled, or it never sounded at all (no voice, no Web Speech, a
+   * webview that threw). SV-10 gates the end-of-scene debrief on it, so
+   * "never called" is not a tolerable outcome: it would strand the learner in
+   * a finished scene. Every exit path below signals, and it fires at most once.
+   */
+  onDone?(): void;
+  /**
+   * Called when the utterance actually starts sounding, and never otherwise:
+   * not with no voice for the language, not without Web Speech, not for a
+   * line dropped from the queue. What scene practice records as HEARD has to
+   * be what was heard, so it records from here.
+   */
+  onStart?(): void;
+}
+
+export function speak(
+  text: string,
+  lang: string,
+  options?: SpeakOptions,
+): void {
+  // At most once, from whichever path gets there first: `end` after `error`
+  // is a real sequence in some engines, and a caller waiting on this must not
+  // be told twice.
+  let signalled = false;
+  const done = () => {
+    if (signalled) return;
+    signalled = true;
+    options?.onDone?.();
+  };
+
+  if (host) {
+    stopSpeaking();
+    if (!text.trim() || !host.available() || voiceStatus(lang) === "missing") {
+      done();
+      return;
+    }
+    const generation = hostGeneration;
+    releaseHold = holdSelfAudio();
+    options?.onStart?.();
+    void host
+      .speak(text, lang)
+      .catch(() => {})
+      .finally(() => {
+        if (generation === hostGeneration) endHold();
+        done();
+      });
+    return;
+  }
   const s = speech();
-  if (!s || !text.trim() || !speechAvailable()) return;
+  if (!s || !text.trim() || !speechAvailable()) {
+    done();
+    return;
+  }
   try {
     s.cancel();
     endHold(); // the cancel above silenced whatever was sounding
@@ -136,28 +239,53 @@ export function speak(text: string, lang: string): void {
     // language app that is worse than silence: the learner is being taught the
     // wrong pronunciation, confidently. `voiceStatus` distinguishes this from a
     // list that has merely not loaded yet, which must still be attempted.
-    if (voiceStatus(lang) === "missing") return;
+    if (voiceStatus(lang) === "missing") {
+      done();
+      return;
+    }
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
-    const voice = pickVoice(s.getVoices() as unknown as VoiceLike[], lang);
+    const available = s.getVoices() as unknown as VoiceLike[];
+    const named = options?.voiceName
+      ? available.find((v) => v.name === options.voiceName)
+      : undefined;
+    const voice = named ?? pickVoice(available, lang);
     if (voice) {
       // The picked voice is one of the real objects from getVoices().
       utterance.voice = voice as unknown as SpeechSynthesisVoice;
     }
+    // Clamped rather than trusted: a rate of 0 is silence and the spec throws
+    // outside its range, which would take the whole beat down with it.
+    if (options?.pitch !== undefined) {
+      utterance.pitch = Math.min(2, Math.max(0, options.pitch));
+    }
+    if (options?.rate !== undefined) {
+      utterance.rate = Math.min(4, Math.max(0.5, options.rate));
+    }
     // Held from `speak` rather than from `onstart`: the gap before speech
     // actually begins is when the tap is listening and we are about to talk.
     releaseHold = holdSelfAudio();
-    utterance.onend = endHold;
-    utterance.onerror = endHold;
+    utterance.onstart = () => options?.onStart?.();
+    utterance.onend = () => {
+      endHold();
+      done();
+    };
+    utterance.onerror = () => {
+      endHold();
+      done();
+    };
     s.speak(utterance);
   } catch {
     // A webview with a hostile/partial implementation must not break the card.
     endHold();
+    done();
   }
 }
 
 /** Stop any in-flight speech (leaving the reviewer, unmount). */
 export function stopSpeaking(): void {
+  hostGeneration++;
+  host?.cancel();
   try {
     speech()?.cancel();
   } catch {

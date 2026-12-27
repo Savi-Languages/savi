@@ -143,7 +143,9 @@ pub enum CondenseError {
     },
     #[error("subtitle parse error: {0}")]
     Parse(String),
-    #[error("no dialogue spans to keep — the subtitle file produced no usable cues")]
+    #[error(
+        "no dialogue spans to keep: the subtitle file produced no usable cues"
+    )]
     NoSpans,
     /// Distinct from [`NoSpans`] on purpose. Both end with an empty span list,
     /// but the causes have nothing in common and neither does the remedy — and
@@ -151,21 +153,28 @@ pub enum CondenseError {
     /// the actual fault was a tap recording digital silence for a whole
     /// episode. If the audio is dead, say the audio is dead.
     #[error(
-        "nothing audible was captured — the recording contains only silence, so there is no \
-         audio to keep (check System Settings → Privacy & Security → Screen & System Audio \
+        "nothing audible was captured: the recording contains only silence, so \
+         there is no \
+         audio to keep (check System Settings → Privacy & Security → Screen & \
+          System Audio \
          Recording, and that the tab is not muted)"
     )]
     NoAudibleAudio,
-    #[error("invalid episode id {0:?} — must be a plain file stem (no path separators)")]
+    #[error(
+        "invalid episode id {0:?}: must be a plain file stem (no path \
+         separators)"
+    )]
     InvalidEpisodeId(String),
-    #[error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")]
+    #[error(
+        "ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)"
+    )]
     FfmpegNotFound,
     #[error("failed to launch ffmpeg: {0}")]
     FfmpegSpawn(#[source] std::io::Error),
     #[error("ffmpeg exited with status {status}: {stderr}")]
     Ffmpeg { status: i32, stderr: String },
     #[error(
-        "subtitle line {index} falls outside every span — lines and spans must \
+        "subtitle line {index} falls outside every span: lines and spans must \
          come from the same merge_spans call"
     )]
     LineOutsideSpans { index: usize },
@@ -197,9 +206,14 @@ pub fn parse_subtitles(text: &str) -> Result<Vec<SubtitleLine>, CondenseError> {
 /// known, at `total_duration_ms`), then windows whose gap is `<`
 /// [`JOIN_GAP_MS`] are merged. Lines whose padded window is empty after
 /// clamping (entirely past the end of the audio) are dropped.
-pub fn merge_spans(lines: &[SubtitleLine], total_duration_ms: Option<i64>) -> Vec<Span> {
-    let mut windows: Vec<(i64, i64)> =
-        lines.iter().filter_map(|l| padded_window(l, total_duration_ms)).collect();
+pub fn merge_spans(
+    lines: &[SubtitleLine],
+    total_duration_ms: Option<i64>,
+) -> Vec<Span> {
+    let mut windows: Vec<(i64, i64)> = lines
+        .iter()
+        .filter_map(|l| padded_window(l, total_duration_ms))
+        .collect();
     windows.sort_unstable();
 
     let mut spans: Vec<Span> = Vec::new();
@@ -221,7 +235,10 @@ pub fn merge_spans(lines: &[SubtitleLine], total_duration_ms: Option<i64>) -> Ve
 /// the window is empty after clamping (the line's audio lies entirely past
 /// the end of the source file). Shared by [`merge_spans`] and
 /// [`build_sidecar`] so the two can never disagree about a line's window.
-fn padded_window(line: &SubtitleLine, total_duration_ms: Option<i64>) -> Option<(i64, i64)> {
+fn padded_window(
+    line: &SubtitleLine,
+    total_duration_ms: Option<i64>,
+) -> Option<(i64, i64)> {
     let start = (line.start_ms - PAD_MS).max(0);
     let mut end = line.end_ms + PAD_MS;
     if let Some(total) = total_duration_ms {
@@ -270,11 +287,15 @@ pub fn parse_silencedetect(stderr: &str) -> Vec<(i64, i64)> {
     let mut open: Option<i64> = None;
     for line in stderr.lines() {
         if let Some(rest) = line.split("silence_start:").nth(1) {
-            if let Ok(sec) = rest.split_whitespace().next().unwrap_or("").parse::<f64>() {
+            if let Ok(sec) =
+                rest.split_whitespace().next().unwrap_or("").parse::<f64>()
+            {
                 open = Some((sec * 1000.0).round() as i64);
             }
         } else if let Some(rest) = line.split("silence_end:").nth(1) {
-            if let Ok(sec) = rest.split_whitespace().next().unwrap_or("").parse::<f64>() {
+            if let Ok(sec) =
+                rest.split_whitespace().next().unwrap_or("").parse::<f64>()
+            {
                 if let Some(start) = open.take() {
                     out.push((start, (sec * 1000.0).round() as i64));
                 }
@@ -288,7 +309,10 @@ pub fn parse_silencedetect(stderr: &str) -> Vec<(i64, i64)> {
 }
 
 /// `ranges` minus `holes` — both half-open, both assumed sorted-mergeable.
-pub fn subtract_ranges(ranges: &[(i64, i64)], holes: &[(i64, i64)]) -> Vec<(i64, i64)> {
+pub fn subtract_ranges(
+    ranges: &[(i64, i64)],
+    holes: &[(i64, i64)],
+) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for &(start, end) in ranges {
         let mut cursor = start;
@@ -331,7 +355,8 @@ pub fn lines_in_ranges(
         .iter()
         .filter(|line| {
             ranges.iter().any(|&(range_start, range_end)| {
-                line.start_ms - pad_ms < range_end && line.end_ms + pad_ms > range_start
+                line.start_ms - pad_ms < range_end
+                    && line.end_ms + pad_ms > range_start
             })
         })
         .cloned()
@@ -358,7 +383,10 @@ pub fn lines_in_ranges(
 /// and — because takes are dropped after the Drive offload — did so
 /// irreversibly. `None` coverage (the manual-ingest path) means the whole
 /// file is the capture.
-pub fn full_spans(audible: Option<&[(i64, i64)]>, total_duration_ms: Option<i64>) -> Vec<Span> {
+pub fn full_spans(
+    audible: Option<&[(i64, i64)]>,
+    total_duration_ms: Option<i64>,
+) -> Vec<Span> {
     match audible {
         Some(ranges) => {
             let mut spans: Vec<Span> = ranges
@@ -386,7 +414,10 @@ pub fn full_spans(audible: Option<&[(i64, i64)]>, total_duration_ms: Option<i64>
             merged
         }
         None => match total_duration_ms {
-            Some(total) if total > 0 => vec![Span { start_ms: 0, end_ms: total }],
+            Some(total) if total > 0 => vec![Span {
+                start_ms: 0,
+                end_ms: total,
+            }],
             _ => Vec::new(),
         },
     }
@@ -415,7 +446,9 @@ pub fn build_sidecar_clamped(
 
     let mut sidecar_lines = Vec::with_capacity(lines.len());
     for line in lines {
-        let Some((padded_start, padded_end)) = padded_window(line, total_duration_ms) else {
+        let Some((padded_start, padded_end)) =
+            padded_window(line, total_duration_ms)
+        else {
             continue;
         };
         // Best-overlapping span; a line with no overlap at all was simply not
@@ -423,7 +456,9 @@ pub fn build_sidecar_clamped(
         let best = spans
             .iter()
             .enumerate()
-            .map(|(i, s)| (i, (padded_end.min(s.end_ms) - padded_start.max(s.start_ms))))
+            .map(|(i, s)| {
+                (i, (padded_end.min(s.end_ms) - padded_start.max(s.start_ms)))
+            })
             .filter(|&(_, overlap)| overlap > 0)
             .max_by_key(|&(_, overlap)| overlap);
         let Some((span_idx, _)) = best else { continue };
@@ -478,7 +513,9 @@ pub fn build_sidecar(
 
     let mut sidecar_lines = Vec::with_capacity(lines.len());
     for line in lines {
-        let Some((padded_start, padded_end)) = padded_window(line, total_duration_ms) else {
+        let Some((padded_start, padded_end)) =
+            padded_window(line, total_duration_ms)
+        else {
             continue; // dropped by merge_spans too — no audio for it
         };
         let span_idx = spans
@@ -557,9 +594,11 @@ fn condense_audio_batched(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let work_dir = parent.join(format!(".savi-condense-tmp-{}", uuid::Uuid::new_v4()));
+    let work_dir =
+        parent.join(format!(".savi-condense-tmp-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&work_dir).map_err(|e| io_err(&work_dir, e))?;
-    let result = condense_in_batches(input_audio, spans, out_m4a, batch_size, &work_dir);
+    let result =
+        condense_in_batches(input_audio, spans, out_m4a, batch_size, &work_dir);
     let _ = fs::remove_dir_all(&work_dir); // best-effort cleanup on both paths
     result?;
     index_in_place(out_m4a);
@@ -588,7 +627,8 @@ fn condense_audio_batched(
 /// [`index_in_place`] on the finished file. Not ffmpeg's `+global_sidx`,
 /// whose per-fragment index outgrows what older clients read — see
 /// `fmp4_index`.
-pub(crate) const FRAGMENT_ARGS: &[&str] = &["-movflags", "+cmaf", "-frag_duration", "2000000"];
+pub(crate) const FRAGMENT_ARGS: &[&str] =
+    &["-movflags", "+cmaf", "-frag_duration", "2000000"];
 
 /// Does this MP4 already carry fragments (`moof`)?
 ///
@@ -598,8 +638,12 @@ pub(crate) const FRAGMENT_ARGS: &[&str] = &["-movflags", "+cmaf", "-frag_duratio
 pub fn is_fragmented_mp4(bytes: &[u8]) -> bool {
     let mut off = 0usize;
     while off + 8 <= bytes.len() {
-        let sz = u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-            as usize;
+        let sz = u32::from_be_bytes([
+            bytes[off],
+            bytes[off + 1],
+            bytes[off + 2],
+            bytes[off + 3],
+        ]) as usize;
         if &bytes[off + 4..off + 8] == b"moof" {
             return true;
         }
@@ -619,8 +663,12 @@ pub fn is_indexed_fragmented_mp4(bytes: &[u8]) -> bool {
     let mut off = 0usize;
     let mut sidx = false;
     while off + 8 <= bytes.len() {
-        let sz = u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-            as usize;
+        let sz = u32::from_be_bytes([
+            bytes[off],
+            bytes[off + 1],
+            bytes[off + 2],
+            bytes[off + 3],
+        ]) as usize;
         match &bytes[off + 4..off + 8] {
             b"sidx" => sidx = true,
             b"moof" => return sidx,
@@ -642,7 +690,10 @@ pub fn index_in_place(path: &Path) {
     match crate::fmp4_index::insert_sidx(&bytes) {
         Ok(indexed) => {
             let tmp = path.with_extension("indexing.tmp");
-            if fs::write(&tmp, &indexed).and_then(|()| fs::rename(&tmp, path)).is_err() {
+            if fs::write(&tmp, &indexed)
+                .and_then(|()| fs::rename(&tmp, path))
+                .is_err()
+            {
                 let _ = fs::remove_file(&tmp);
             }
         }
@@ -653,7 +704,8 @@ pub fn index_in_place(path: &Path) {
     }
 }
 
-/// Bring audio bytes to the current format — fragmented AND indexed — losslessly.
+/// Bring audio bytes to the current format — fragmented AND indexed —
+/// losslessly.
 ///
 /// Already current: returned as is. Fragmented without the index (0.29.0 –
 /// 0.76.5): the `sidx` is inserted directly, no ffmpeg. Anything else (a plain
@@ -667,7 +719,8 @@ pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
     if let Ok(indexed) = crate::fmp4_index::insert_sidx(input) {
         return Ok(indexed);
     }
-    let dir = std::env::temp_dir().join(format!("savi-frag-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir()
+        .join(format!("savi-frag-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
     let result = (|| {
         let src = dir.join("in.m4a");
@@ -681,8 +734,11 @@ pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
             .arg(&dst);
         run_ffmpeg(cmd)?;
         let out = fs::read(&dst).map_err(|e| io_err(&dst, e))?;
-        crate::fmp4_index::insert_sidx(&out)
-            .map_err(|e| CondenseError::Parse(format!("could not index the remuxed audio: {e:?}")))
+        crate::fmp4_index::insert_sidx(&out).map_err(|e| {
+            CondenseError::Parse(format!(
+                "could not index the remuxed audio: {e:?}"
+            ))
+        })
     })();
     let _ = fs::remove_dir_all(&dir);
     result
@@ -707,11 +763,20 @@ fn condense_in_batches(
     fs::write(&list_path, concat_list).map_err(|e| io_err(&list_path, e))?;
 
     let mut cmd = crate::proc::tool("ffmpeg");
-    cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&list_path)
-        .args(["-c", "copy"])
-        .args(FRAGMENT_ARGS)
-        .arg(out_m4a);
+    cmd.args([
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+    ])
+    .arg(&list_path)
+    .args(["-c", "copy"])
+    .args(FRAGMENT_ARGS)
+    .arg(out_m4a);
     run_ffmpeg(cmd)
 }
 
@@ -725,10 +790,18 @@ fn condense_single_pass(
     let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(input_audio)
-        .args(["-filter_complex", &build_filter_complex(spans), "-map", "[out]", "-c:a", "aac"])
+        .args([
+            "-filter_complex",
+            &build_filter_complex(spans),
+            "-map",
+            "[out]",
+            "-c:a",
+            "aac",
+        ])
         // Also here, not only in the concat: `condense_audio_batched` returns
         // this pass DIRECTLY when the spans fit one batch, which is the common
-        // case. Fragmenting only the concat left most real episodes unfragmented.
+        // case. Fragmenting only the concat left most real episodes
+        // unfragmented.
         .args(FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
@@ -800,12 +873,19 @@ pub fn probe_duration_ms(path: &Path) -> Option<i64> {
     if !output.status.success() {
         return None;
     }
-    let seconds: f64 = String::from_utf8_lossy(&output.stdout).trim().parse().ok()?;
-    (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1000.0).round() as i64)
+    let seconds: f64 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .ok()?;
+    (seconds.is_finite() && seconds >= 0.0)
+        .then_some((seconds * 1000.0).round() as i64)
 }
 
 fn io_err(path: &Path, source: std::io::Error) -> CondenseError {
-    CondenseError::Io { path: path.to_path_buf(), source }
+    CondenseError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 // ── Top level ────────────────────────────────────────────────────────────
@@ -840,7 +920,8 @@ pub fn condense(
 
     // Lossy UTF-8: real-world SRT files arrive in odd encodings; a few
     // replacement characters beat refusing the whole episode.
-    let raw = fs::read(subtitles_path).map_err(|e| io_err(subtitles_path, e))?;
+    let raw =
+        fs::read(subtitles_path).map_err(|e| io_err(subtitles_path, e))?;
     let mut lines = parse_subtitles(&String::from_utf8_lossy(&raw))?;
 
     // Partial capture: keep only lines whose dialogue has captured audio, so
@@ -889,7 +970,8 @@ pub fn condense(
         // audible — a dead tap, a muted tab — NOT a subtitle problem. Saying
         // "no usable cues" there is how an episode of silence got investigated
         // as a subtitle bug.
-        let had_claimed_coverage = covered_ranges.is_some_and(|r| !r.is_empty());
+        let had_claimed_coverage =
+            covered_ranges.is_some_and(|r| !r.is_empty());
         return Err(if had_claimed_coverage {
             CondenseError::NoAudibleAudio
         } else {
@@ -903,13 +985,16 @@ pub fn condense(
 
     let meta = SidecarMeta {
         title: Some(episode_id.to_string()),
-        source: audio_path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        source: audio_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned()),
         lang: None,
         // Caller-supplied provenance: condense only sees files, so the
         // ingest handler patches this after (as it does title/lang).
         caption_trust: None,
     };
-    let sidecar = build_sidecar_clamped(&lines, &spans, source_duration_ms, meta)?;
+    let sidecar =
+        build_sidecar_clamped(&lines, &spans, source_duration_ms, meta)?;
     let sidecar_out = out_dir.join(format!("{episode_id}.sidecar.json"));
     let json = serde_json::to_string_pretty(&sidecar)?;
     fs::write(&sidecar_out, json).map_err(|e| io_err(&sidecar_out, e))?;
@@ -943,19 +1028,39 @@ mod tests {
     // ── Span merging ─────────────────────────────────────────────────────
 
     fn sub(index: usize, start_ms: i64, end_ms: i64) -> SubtitleLine {
-        SubtitleLine { index, start_ms, end_ms, text: format!("line {index}") }
+        SubtitleLine {
+            index,
+            start_ms,
+            end_ms,
+            text: format!("line {index}"),
+        }
     }
 
     #[test]
     fn merge_pads_lines_and_clamps_at_zero() {
         let spans = merge_spans(&[sub(0, 100, 1000)], None);
-        assert_eq!(spans, vec![Span { start_ms: 0, end_ms: 1250 }]);
+        assert_eq!(
+            spans,
+            vec![Span {
+                start_ms: 0,
+                end_ms: 1250
+            }]
+        );
     }
 
     #[test]
     fn merge_clamps_at_total_duration_and_drops_lines_past_the_end() {
-        let spans = merge_spans(&[sub(0, 9000, 9900), sub(1, 12_000, 13_000)], Some(10_000));
-        assert_eq!(spans, vec![Span { start_ms: 8750, end_ms: 10_000 }]);
+        let spans = merge_spans(
+            &[sub(0, 9000, 9900), sub(1, 12_000, 13_000)],
+            Some(10_000),
+        );
+        assert_eq!(
+            spans,
+            vec![Span {
+                start_ms: 8750,
+                end_ms: 10_000
+            }]
+        );
     }
 
     // ── Full-audio spans (play-time condensation, SV-30 follow-up) ───────
@@ -966,13 +1071,31 @@ mod tests {
         // condensing to dialogue is a play-time choice now, because cutting
         // the connective audio harms episodic recall (founder call).
         let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
-        assert_eq!(spans, vec![Span { start_ms: 10_000, end_ms: 25_000 }]);
-
-        // Clamped into the real audio; degenerate ranges vanish.
-        let spans = full_spans(Some(&[(-500, 4_000), (6_000, 6_000), (28_000, 99_000)]), Some(30_000));
         assert_eq!(
             spans,
-            vec![Span { start_ms: 0, end_ms: 4_000 }, Span { start_ms: 28_000, end_ms: 30_000 }]
+            vec![Span {
+                start_ms: 10_000,
+                end_ms: 25_000
+            }]
+        );
+
+        // Clamped into the real audio; degenerate ranges vanish.
+        let spans = full_spans(
+            Some(&[(-500, 4_000), (6_000, 6_000), (28_000, 99_000)]),
+            Some(30_000),
+        );
+        assert_eq!(
+            spans,
+            vec![
+                Span {
+                    start_ms: 0,
+                    end_ms: 4_000
+                },
+                Span {
+                    start_ms: 28_000,
+                    end_ms: 30_000
+                }
+            ]
         );
     }
 
@@ -981,8 +1104,17 @@ mod tests {
         // The manual-ingest path has no coverage ranges: the whole file is
         // the capture.
         let spans = full_spans(None, Some(30_000));
-        assert_eq!(spans, vec![Span { start_ms: 0, end_ms: 30_000 }]);
-        assert!(full_spans(None, None).is_empty(), "nothing measurable → no spans");
+        assert_eq!(
+            spans,
+            vec![Span {
+                start_ms: 0,
+                end_ms: 30_000
+            }]
+        );
+        assert!(
+            full_spans(None, None).is_empty(),
+            "nothing measurable → no spans"
+        );
     }
 
     #[test]
@@ -993,8 +1125,14 @@ mod tests {
         // failing the whole rebuild.
         let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
         let lines = vec![sub(0, 9_900, 11_000), sub(1, 20_000, 21_000)];
-        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
-        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+        let meta = SidecarMeta {
+            title: None,
+            source: None,
+            lang: None,
+            caption_trust: None,
+        };
+        let sidecar =
+            build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
 
         assert_eq!(sidecar.lines.len(), 2);
         // Edge leaner: padded window [9650, 11250] clamps to the span start.
@@ -1010,8 +1148,14 @@ mod tests {
     fn full_sidecar_drops_a_line_with_no_covering_span() {
         let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
         let lines = vec![sub(0, 2_000, 3_000), sub(1, 20_000, 21_000)];
-        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
-        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+        let meta = SidecarMeta {
+            title: None,
+            source: None,
+            lang: None,
+            caption_trust: None,
+        };
+        let sidecar =
+            build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
         assert_eq!(sidecar.lines.len(), 1, "uncaptured dialogue is not listed");
         assert_eq!(sidecar.lines[0].index, 1);
     }
@@ -1019,32 +1163,60 @@ mod tests {
     #[test]
     fn merge_joins_when_padded_gap_is_below_threshold() {
         // Padded: [750, 2250] and [3449, 4750] — gap 1199 < 1200 → one span.
-        let spans = merge_spans(&[sub(0, 1000, 2000), sub(1, 3699, 4500)], None);
-        assert_eq!(spans, vec![Span { start_ms: 750, end_ms: 4750 }]);
+        let spans =
+            merge_spans(&[sub(0, 1000, 2000), sub(1, 3699, 4500)], None);
+        assert_eq!(
+            spans,
+            vec![Span {
+                start_ms: 750,
+                end_ms: 4750
+            }]
+        );
     }
 
     #[test]
     fn merge_keeps_spans_separate_at_or_above_threshold() {
         // Padded: [750, 2250] and [3450, 4750] — gap exactly 1200 → no join.
-        let spans = merge_spans(&[sub(0, 1000, 2000), sub(1, 3700, 4500)], None);
+        let spans =
+            merge_spans(&[sub(0, 1000, 2000), sub(1, 3700, 4500)], None);
         assert_eq!(
             spans,
-            vec![Span { start_ms: 750, end_ms: 2250 }, Span { start_ms: 3450, end_ms: 4750 }]
+            vec![
+                Span {
+                    start_ms: 750,
+                    end_ms: 2250
+                },
+                Span {
+                    start_ms: 3450,
+                    end_ms: 4750
+                }
+            ]
         );
     }
 
     #[test]
     fn merge_swallows_overlapping_simultaneous_cues() {
         // A sign cue inside a dialogue cue (negative gap) merges cleanly.
-        let spans = merge_spans(&[sub(0, 1000, 3000), sub(1, 1500, 2000)], None);
-        assert_eq!(spans, vec![Span { start_ms: 750, end_ms: 3250 }]);
+        let spans =
+            merge_spans(&[sub(0, 1000, 3000), sub(1, 1500, 2000)], None);
+        assert_eq!(
+            spans,
+            vec![Span {
+                start_ms: 750,
+                end_ms: 3250
+            }]
+        );
     }
 
     // ── Covered-range filtering (partial captures) ───────────────────────
 
     /// Three well-separated lines: a partial capture covers some, not all.
     fn ranged_lines() -> Vec<SubtitleLine> {
-        vec![sub(0, 0, 2000), sub(1, 10_000, 12_000), sub(2, 100_000, 102_000)]
+        vec![
+            sub(0, 0, 2000),
+            sub(1, 10_000, 12_000),
+            sub(2, 100_000, 102_000),
+        ]
     }
 
     fn kept_indexes(kept: &[SubtitleLine]) -> Vec<usize> {
@@ -1054,16 +1226,25 @@ mod tests {
     #[test]
     fn lines_in_ranges_keeps_only_lines_inside_a_single_range() {
         let kept = lines_in_ranges(&ranged_lines(), &[(0, 3000)], 250);
-        assert_eq!(kept_indexes(&kept), vec![0], "only the 0-2000ms line overlaps (0,3000)");
+        assert_eq!(
+            kept_indexes(&kept),
+            vec![0],
+            "only the 0-2000ms line overlaps (0,3000)"
+        );
     }
 
     #[test]
     fn lines_in_ranges_keeps_lines_across_multiple_disjoint_ranges() {
-        let kept = lines_in_ranges(&ranged_lines(), &[(0, 3000), (99_000, 103_000)], 250);
+        let kept = lines_in_ranges(
+            &ranged_lines(),
+            &[(0, 3000), (99_000, 103_000)],
+            250,
+        );
         assert_eq!(
             kept_indexes(&kept),
             vec![0, 2],
-            "first and third lines are covered; the 10-12s line falls in the gap"
+            "first and third lines are covered; the 10-12s line falls in the \
+                 gap"
         );
     }
 
@@ -1096,11 +1277,21 @@ mod tests {
 
     /// Two lines inside one merged span + a third in its own span.
     fn sidecar_fixture() -> (Vec<SubtitleLine>, Vec<Span>) {
-        let lines = vec![sub(0, 1000, 2000), sub(1, 2500, 3500), sub(2, 7000, 8000)];
+        let lines =
+            vec![sub(0, 1000, 2000), sub(1, 2500, 3500), sub(2, 7000, 8000)];
         let spans = merge_spans(&lines, None);
         assert_eq!(
             spans,
-            vec![Span { start_ms: 750, end_ms: 3750 }, Span { start_ms: 6750, end_ms: 8250 }]
+            vec![
+                Span {
+                    start_ms: 750,
+                    end_ms: 3750
+                },
+                Span {
+                    start_ms: 6750,
+                    end_ms: 8250
+                }
+            ]
         );
         (lines, spans)
     }
@@ -1108,12 +1299,17 @@ mod tests {
     #[test]
     fn sidecar_remaps_lines_into_the_condensed_timeline() {
         let (lines, spans) = sidecar_fixture();
-        let sc = build_sidecar(&lines, &spans, None, SidecarMeta::default()).unwrap();
+        let sc = build_sidecar(&lines, &spans, None, SidecarMeta::default())
+            .unwrap();
 
         assert_eq!(
             sc.spans,
             vec![
-                SidecarSpan { source_start_ms: 750, source_end_ms: 3750, condensed_start_ms: 0 },
+                SidecarSpan {
+                    source_start_ms: 750,
+                    source_end_ms: 3750,
+                    condensed_start_ms: 0
+                },
                 SidecarSpan {
                     source_start_ms: 6750,
                     source_end_ms: 8250,
@@ -1124,7 +1320,8 @@ mod tests {
         assert_eq!(
             sc.lines,
             vec![
-                // First line of span 0: padded start == span start → condensed 0.
+                // First line of span 0: padded start == span start → condensed
+                // 0.
                 SidecarLine {
                     index: 0,
                     text: "line 0".into(),
@@ -1168,7 +1365,10 @@ mod tests {
         assert!(json.contains("\"sourceStartMs\":1000"), "json was: {json}");
         assert!(json.contains("\"startMs\":"), "json was: {json}");
         assert!(json.contains("\"title\":\"ep1\""), "json was: {json}");
-        assert!(json.contains("\"captionTrust\":\"human\""), "json was: {json}");
+        assert!(
+            json.contains("\"captionTrust\":\"human\""),
+            "json was: {json}"
+        );
 
         let back: Sidecar = serde_json::from_str(&json).unwrap();
         assert_eq!(back, sc);
@@ -1179,11 +1379,18 @@ mod tests {
         // Every sidecar written before captionTrust existed must still load,
         // and an unknown-provenance episode must not gain a null field.
         let (lines, spans) = sidecar_fixture();
-        let sc = build_sidecar(&lines, &spans, None, SidecarMeta::default()).unwrap();
+        let sc = build_sidecar(&lines, &spans, None, SidecarMeta::default())
+            .unwrap();
         let json = serde_json::to_string(&sc).unwrap();
-        assert!(!json.contains("captionTrust"), "absent trust must be skipped: {json}");
+        assert!(
+            !json.contains("captionTrust"),
+            "absent trust must be skipped: {json}"
+        );
 
-        let legacy = r#"{"title":"old","source":null,"lang":"ja","spans":[],"lines":[]}"#;
+        let legacy = concat!(
+            r#"{"title":"old","source":null,"lang":"ja","spans":[],"lines":["#,
+            r#"]}"#,
+        );
         let back: Sidecar = serde_json::from_str(legacy).unwrap();
         assert_eq!(back.caption_trust, None);
         assert_eq!(back.title.as_deref(), Some("old"));
@@ -1204,7 +1411,8 @@ mod tests {
             lang: Some("es".into()),
             caption_trust: Some("human".into()),
         };
-        let sc = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+        let sc =
+            build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
 
         assert_eq!(sc.caption_trust.as_deref(), Some("human"));
         assert_eq!(sc.title.as_deref(), Some("ep1"));
@@ -1215,15 +1423,28 @@ mod tests {
     #[test]
     fn sidecar_rejects_lines_outside_the_given_spans() {
         let lines = vec![sub(0, 1000, 2000)];
-        let err = build_sidecar(&lines, &[], None, SidecarMeta::default()).unwrap_err();
-        assert!(matches!(err, CondenseError::LineOutsideSpans { index: 0 }), "got: {err:?}");
+        let err = build_sidecar(&lines, &[], None, SidecarMeta::default())
+            .unwrap_err();
+        assert!(
+            matches!(err, CondenseError::LineOutsideSpans { index: 0 }),
+            "got: {err:?}"
+        );
     }
 
     // ── ffmpeg command construction (no ffmpeg needed) ───────────────────
 
     #[test]
     fn filter_complex_chains_atrim_per_span_into_concat() {
-        let spans = [Span { start_ms: 750, end_ms: 3750 }, Span { start_ms: 6750, end_ms: 8250 }];
+        let spans = [
+            Span {
+                start_ms: 750,
+                end_ms: 3750,
+            },
+            Span {
+                start_ms: 6750,
+                end_ms: 8250,
+            },
+        ];
         assert_eq!(
             build_filter_complex(&spans),
             "[0:a]atrim=start=0.750:end=3.750,asetpts=PTS-STARTPTS[s0];\
@@ -1275,7 +1496,9 @@ mod tests {
 
     #[test]
     fn condense_audio_rejects_empty_spans_before_touching_ffmpeg() {
-        let err = condense_audio(Path::new("in.m4a"), &[], Path::new("out.m4a")).unwrap_err();
+        let err =
+            condense_audio(Path::new("in.m4a"), &[], Path::new("out.m4a"))
+                .unwrap_err();
         assert!(matches!(err, CondenseError::NoSpans), "got: {err:?}");
     }
 
@@ -1289,7 +1512,10 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(matches!(err, CondenseError::InvalidEpisodeId(_)), "got: {err:?}");
+        assert!(
+            matches!(err, CondenseError::InvalidEpisodeId(_)),
+            "got: {err:?}"
+        );
     }
 
     // ── Integration (gated on ffmpeg/ffprobe on PATH) ────────────────────
@@ -1335,11 +1561,18 @@ mod tests {
         let d = fs::read(path).expect("read mp4");
         let (mut off, mut out) = (0usize, Vec::new());
         while off + 8 <= d.len() {
-            let sz = u32::from_be_bytes([d[off], d[off + 1], d[off + 2], d[off + 3]]) as usize;
+            let sz = u32::from_be_bytes([
+                d[off],
+                d[off + 1],
+                d[off + 2],
+                d[off + 3],
+            ]) as usize;
             if sz < 8 {
                 break;
             }
-            out.push(String::from_utf8_lossy(&d[off + 4..off + 8]).into_owned());
+            out.push(
+                String::from_utf8_lossy(&d[off + 4..off + 8]).into_owned(),
+            );
             off += sz;
         }
         out
@@ -1352,16 +1585,30 @@ mod tests {
     #[test]
     fn the_condensed_deliverable_is_a_fragmented_mp4() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping the_condensed_deliverable_is_a_fragmented_mp4: no ffmpeg");
+            eprintln!(
+                "skipping the_condensed_deliverable_is_a_fragmented_mp4: \
+                 no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("frag");
         let tone = gen_tone(&dir, 10);
         let out = dir.join("out.m4a");
-        condense_audio(&tone, &[Span { start_ms: 0, end_ms: 8000 }], &out).unwrap();
+        condense_audio(
+            &tone,
+            &[Span {
+                start_ms: 0,
+                end_ms: 8000,
+            }],
+            &out,
+        )
+        .unwrap();
 
         let boxes = box_types(&out);
-        assert!(boxes.iter().any(|b| b == "moof"), "no moof — not fragmented: {boxes:?}");
+        assert!(
+            boxes.iter().any(|b| b == "moof"),
+            "no moof — not fragmented: {boxes:?}"
+        );
         // The init segment must come FIRST: a client fetches it before it can
         // decode any fragment, and a trailing index would cost an extra
         // round trip to the end of the file every single time.
@@ -1371,12 +1618,21 @@ mod tests {
         // Several fragments, i.e. the duration actually took effect — one
         // giant fragment would be a plain file wearing a moof.
         let n = boxes.iter().filter(|b| *b == "moof").count();
-        assert!(n >= 2, "expected multiple ~2s fragments, got {n}: {boxes:?}");
+        assert!(
+            n >= 2,
+            "expected multiple ~2s fragments, got {n}: {boxes:?}"
+        );
         // And INDEXED up front: without a `sidx` between the init and the
         // first fragment, Chrome cannot learn the duration (the empty CMAF
         // moov says 0) or seek ahead without reading every fragment first.
-        let sidx = boxes.iter().position(|b| b == "sidx").expect("no sidx — duration unknowable up front");
-        assert!(moov < sidx && sidx < moof, "sidx must sit between moov and the first moof: {boxes:?}");
+        let sidx = boxes
+            .iter()
+            .position(|b| b == "sidx")
+            .expect("no sidx — duration unknowable up front");
+        assert!(
+            moov < sidx && sidx < moof,
+            "sidx must sit between moov and the first moof: {boxes:?}"
+        );
         assert!(is_indexed_fragmented_mp4(&fs::read(&out).unwrap()));
     }
 
@@ -1386,37 +1642,50 @@ mod tests {
         // one. Garbage and truncation must answer "no" rather than loop or
         // panic — this runs on bytes fetched from Drive.
         // Sizes must match the bytes present: 0x0c = the 12-byte ftyp below.
-        let plain = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08free\x00\x00\x00\x08mdat";
+        let plain =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08free\x00\x00\x00\x08mdat";
         assert!(!is_fragmented_mp4(plain));
-        let frag = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
+        let frag =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
         assert!(is_fragmented_mp4(frag));
         assert!(!is_fragmented_mp4(b""));
         assert!(!is_fragmented_mp4(b"not an mp4 at all"));
         // A zero-length box would otherwise spin forever.
-        assert!(!is_fragmented_mp4(b"\x00\x00\x00\x00abcd\x00\x00\x00\x08moof"));
+        assert!(!is_fragmented_mp4(
+            b"\x00\x00\x00\x00abcd\x00\x00\x00\x08moof"
+        ));
     }
 
     #[test]
     fn is_indexed_fragmented_mp4_wants_a_sidx_before_the_first_fragment() {
-        let indexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08sidx\x00\x00\x00\x08moof";
+        let indexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\
+            \x00\x00\x00\x08sidx\x00\x00\x00\x08moof";
         assert!(is_indexed_fragmented_mp4(indexed));
         // Fragmented but unindexed — the 0.29.0 format every old episode has.
-        let unindexed = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
+        let unindexed =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
         assert!(!is_indexed_fragmented_mp4(unindexed));
         // A sidx AFTER the fragments indexes nothing a streaming reader sees.
-        let late = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof\x00\x00\x00\x08sidx";
+        let late = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\
+            \x00\x00\x00\x08moof\x00\x00\x00\x08sidx";
         assert!(!is_indexed_fragmented_mp4(late));
         // A plain file with a sidx is not fragmented.
-        let plain = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08sidx\x00\x00\x00\x08mdat";
+        let plain =
+            b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08sidx\x00\x00\x00\x08mdat";
         assert!(!is_indexed_fragmented_mp4(plain));
         assert!(!is_indexed_fragmented_mp4(b""));
-        assert!(!is_indexed_fragmented_mp4(b"\x00\x00\x00\x00sidx\x00\x00\x00\x08moof"));
+        assert!(!is_indexed_fragmented_mp4(
+            b"\x00\x00\x00\x00sidx\x00\x00\x00\x08moof"
+        ));
     }
 
     #[test]
     fn fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping fragment_audio_bytes_indexes_an_unindexed_fragmented_file_losslessly: no ffmpeg");
+            eprintln!(
+                "skipping fragment_audio_bytes_indexes_an_unindexed_\
+                 fragmented_file_losslessly: no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("fragindex");
@@ -1426,16 +1695,29 @@ mod tests {
         let status = crate::proc::tool("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-i"])
             .arg(&tone)
-            .args(["-c", "copy", "-movflags", "+cmaf", "-frag_duration", "2000000"])
+            .args([
+                "-c",
+                "copy",
+                "-movflags",
+                "+cmaf",
+                "-frag_duration",
+                "2000000",
+            ])
             .arg(&old)
             .status()
             .unwrap();
         assert!(status.success());
         let old_bytes = fs::read(&old).unwrap();
-        assert!(is_fragmented_mp4(&old_bytes) && !is_indexed_fragmented_mp4(&old_bytes));
+        assert!(
+            is_fragmented_mp4(&old_bytes)
+                && !is_indexed_fragmented_mp4(&old_bytes)
+        );
 
         let out = fragment_audio_bytes(&old_bytes).expect("index");
-        assert!(is_indexed_fragmented_mp4(&out), "output must carry a sidx up front");
+        assert!(
+            is_indexed_fragmented_mp4(&out),
+            "output must carry a sidx up front"
+        );
         // Same audio: a stream copy decodes to identical PCM.
         let pcm = |bytes: &[u8], name: &str| {
             let p = dir.join(name);
@@ -1448,19 +1730,29 @@ mod tests {
                 .unwrap()
                 .stdout
         };
-        assert_eq!(pcm(&old_bytes, "a.m4a"), pcm(&out, "b.m4a"), "the remux changed the audio");
+        assert_eq!(
+            pcm(&old_bytes, "a.m4a"),
+            pcm(&out, "b.m4a"),
+            "the remux changed the audio"
+        );
     }
 
     #[test]
     fn fragment_audio_bytes_converts_and_is_idempotent() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg");
+            eprintln!(
+                "skipping \
+                 fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("fragbytes");
         let tone = gen_tone(&dir, 6);
         let plain = fs::read(&tone).unwrap();
-        assert!(!is_fragmented_mp4(&plain), "fixture should start unfragmented");
+        assert!(
+            !is_fragmented_mp4(&plain),
+            "fixture should start unfragmented"
+        );
 
         let out = fragment_audio_bytes(&plain).expect("fragment");
         assert!(is_fragmented_mp4(&out), "output must carry fragments");
@@ -1468,7 +1760,10 @@ mod tests {
         // A stream copy, so it stays about the same size — a re-encode or a
         // truncation would show up here as a large swing.
         let ratio = out.len() as f64 / plain.len() as f64;
-        assert!((0.9..1.2).contains(&ratio), "size ratio {ratio} suggests a re-encode");
+        assert!(
+            (0.9..1.2).contains(&ratio),
+            "size ratio {ratio} suggests a re-encode"
+        );
 
         // Re-running is a no-op the caller can rely on: the migration retries
         // per episode and must not re-pay ffmpeg or stack fragments.
@@ -1484,7 +1779,10 @@ mod tests {
 [silencedetect @ 0x1] silence_start: 20
 [silencedetect @ 0x1] silence_end: 22.5 | silence_duration: 2.5
 ";
-        assert_eq!(parse_silencedetect(out), vec![(4500, 9250), (20_000, 22_500)]);
+        assert_eq!(
+            parse_silencedetect(out),
+            vec![(4500, 9250), (20_000, 22_500)]
+        );
         assert!(parse_silencedetect("nothing here").is_empty());
 
         // A file that ENDS in silence emits a start with no end. Dropping it
@@ -1497,10 +1795,16 @@ mod tests {
     #[test]
     fn subtract_ranges_cuts_holes_out_of_coverage() {
         // Hole in the middle splits the range.
-        assert_eq!(subtract_ranges(&[(0, 100)], &[(40, 60)]), vec![(0, 40), (60, 100)]);
+        assert_eq!(
+            subtract_ranges(&[(0, 100)], &[(40, 60)]),
+            vec![(0, 40), (60, 100)]
+        );
         // Holes at the edges trim it.
         assert_eq!(subtract_ranges(&[(0, 100)], &[(0, 30)]), vec![(30, 100)]);
-        assert_eq!(subtract_ranges(&[(0, 100)], &[(80, i64::MAX)]), vec![(0, 80)]);
+        assert_eq!(
+            subtract_ranges(&[(0, 100)], &[(80, i64::MAX)]),
+            vec![(0, 80)]
+        );
         // A hole swallowing the range leaves nothing — the whole take was dead
         // air, and no line should be kept.
         assert!(subtract_ranges(&[(10, 90)], &[(0, 200)]).is_empty());
@@ -1525,21 +1829,44 @@ mod tests {
     #[test]
     fn lines_over_recorded_silence_are_dropped() {
         if !tool_on_path("ffmpeg") {
-            eprintln!("skipping lines_over_recorded_silence_are_dropped: no ffmpeg");
+            eprintln!(
+                "skipping lines_over_recorded_silence_are_dropped: no ffmpeg"
+            );
             return;
         }
         let dir = test_scratch_dir("silentcov");
         // 20s master: tone for 0-6s, digital silence 6-14s, tone 14-20s.
         let master = dir.join("master.wav");
         let ok = crate::proc::tool("ffmpeg")
-            .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
-                   "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=8",
-                   "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
-                   "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]", "-map", "[out]"])
+            .args([
+                "-hide_banner",
+                "-nostdin",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=mono:d=8",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=6",
+                "-filter_complex",
+                "[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]",
+                "-map",
+                "[out]",
+            ])
             .arg(&master)
             .output()
             .unwrap();
-        assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
 
         let srt = dir.join("ep.srt");
         fs::write(
@@ -1552,19 +1879,30 @@ mod tests {
 
         // The take claims it covers everything — which is what the recorder
         // reports, silence included.
-        let out = condense(&srt, &master, &dir, "ep", Some(&[(0, 20_000)])).unwrap();
-        let sidecar: crate::condense::Sidecar =
-            serde_json::from_str(&fs::read_to_string(dir.join("ep.sidecar.json")).unwrap()).unwrap();
-        let texts: Vec<&str> = sidecar.lines.iter().map(|l| l.text.as_str()).collect();
+        let out =
+            condense(&srt, &master, &dir, "ep", Some(&[(0, 20_000)])).unwrap();
+        let sidecar: crate::condense::Sidecar = serde_json::from_str(
+            &fs::read_to_string(dir.join("ep.sidecar.json")).unwrap(),
+        )
+        .unwrap();
+        let texts: Vec<&str> =
+            sidecar.lines.iter().map(|l| l.text.as_str()).collect();
 
-        assert_eq!(texts, vec!["Con audio.", "Con audio otra vez."], "the silent line must not survive");
+        assert_eq!(
+            texts,
+            vec!["Con audio.", "Con audio otra vez."],
+            "the silent line must not survive"
+        );
         assert_eq!(out.total_lines, 2);
     }
 
     #[test]
     fn end_to_end_condense_with_ffmpeg() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
-            eprintln!("skipping end_to_end_condense_with_ffmpeg: ffmpeg/ffprobe not on PATH");
+            eprintln!(
+                "skipping end_to_end_condense_with_ffmpeg: ffmpeg/ffprobe \
+                 not on PATH"
+            );
             return;
         }
         let dir = test_scratch_dir("e2e");
@@ -1596,25 +1934,42 @@ mod tests {
             out.kept_duration_ms
         );
 
-        let source = out.source_duration_ms.expect("ffprobe present → source duration");
-        assert!((source - 10_000).abs() <= 300, "source duration was {source} ms");
+        let source = out
+            .source_duration_ms
+            .expect("ffprobe present → source duration");
+        assert!(
+            (source - 10_000).abs() <= 300,
+            "source duration was {source} ms"
+        );
 
-        let condensed = probe_duration_ms(&out.audio_path).expect("probe condensed output");
+        let condensed =
+            probe_duration_ms(&out.audio_path).expect("probe condensed output");
         assert!(
             (condensed - out.kept_duration_ms).abs() <= 300,
             "condensed duration {condensed} ms vs kept {} ms",
             out.kept_duration_ms
         );
 
-        let sidecar: Sidecar =
-            serde_json::from_str(&fs::read_to_string(&out.sidecar_path).unwrap()).unwrap();
+        let sidecar: Sidecar = serde_json::from_str(
+            &fs::read_to_string(&out.sidecar_path).unwrap(),
+        )
+        .unwrap();
         assert_eq!(sidecar.title.as_deref(), Some("ep1"));
         assert_eq!(sidecar.lines.len(), 3);
         let mut prev_start = -1;
         for line in &sidecar.lines {
-            assert!(line.start_ms > prev_start, "line starts must be monotonic: {sidecar:?}");
-            assert!(line.start_ms >= 0 && line.start_ms < line.end_ms, "bad window: {line:?}");
-            assert!(line.end_ms <= out.kept_duration_ms, "line past kept audio: {line:?}");
+            assert!(
+                line.start_ms > prev_start,
+                "line starts must be monotonic: {sidecar:?}"
+            );
+            assert!(
+                line.start_ms >= 0 && line.start_ms < line.end_ms,
+                "bad window: {line:?}"
+            );
+            assert!(
+                line.end_ms <= out.kept_duration_ms,
+                "line past kept audio: {line:?}"
+            );
             prev_start = line.start_ms;
         }
 
@@ -1625,7 +1980,8 @@ mod tests {
     fn batched_condense_stitches_chunks_with_the_concat_demuxer() {
         if !tool_on_path("ffmpeg") || !tool_on_path("ffprobe") {
             eprintln!(
-                "skipping batched_condense_stitches_chunks_with_the_concat_demuxer: \
+                "skipping \
+                 batched_condense_stitches_chunks_with_the_concat_demuxer: \
                  ffmpeg/ffprobe not on PATH"
             );
             return;
@@ -1634,14 +1990,20 @@ mod tests {
         let tone = gen_tone(&dir, 30);
         // 5 spans × 1500 ms with batch_size 2 → 3 batch files + demuxer pass.
         let spans: Vec<Span> = (0..5)
-            .map(|i| Span { start_ms: i * 5000 + 1000, end_ms: i * 5000 + 2500 })
+            .map(|i| Span {
+                start_ms: i * 5000 + 1000,
+                end_ms: i * 5000 + 2500,
+            })
             .collect();
 
         let out = dir.join("batched.m4a");
         condense_audio_batched(&tone, &spans, &out, 2).unwrap();
 
         let condensed = probe_duration_ms(&out).expect("probe batched output");
-        assert!((condensed - 7500).abs() <= 300, "batched duration was {condensed} ms");
+        assert!(
+            (condensed - 7500).abs() <= 300,
+            "batched duration was {condensed} ms"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

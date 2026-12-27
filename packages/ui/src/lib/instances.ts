@@ -1,6 +1,7 @@
 // App-wide singletons (module-level, never recreated on re-render — same
 // posture as ondoku's audioPlayer singleton).
 
+import { accountSubject } from "./accountSubject";
 import { ApiClient } from "./api";
 import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
@@ -9,16 +10,36 @@ import { trackAnalyticsEvent } from "./analytics";
 import { noticeMissingRoute, PlaybackPositions } from "./playbackPosition";
 
 // TWO backends. `api` = the CLOUD (words report + mark-known — the source of
-// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio, synthesis,
-// takes, and the heard/flag playback events). The desktop host points daemonApi
-// at its embedded daemon; on web it stays unconfigured until the cloud-audio PR
-// gives re-listen a cloud source. Keeping them separate is why an episodes
-// failure now names the daemon and a words failure names the cloud.
+// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio,
+// synthesis, takes, and the heard/flag playback events). The desktop host
+// points daemonApi at its embedded daemon; on web it stays unconfigured until
+// the cloud-audio PR gives re-listen a cloud source. Keeping them separate is
+// why an episodes failure now names the daemon and a words failure names the
+// cloud.
 export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
-export const queue = new OfflineQueue(createQueueStore());
+export const queue = new OfflineQueue(
+  createQueueStore(),
+  () => {
+    try {
+      return accountSubject(api.token);
+    } catch {
+      return null;
+    }
+  },
+  () => {
+    try {
+      return JSON.stringify([
+        new URL(api.baseUrl).origin,
+        accountSubject(api.token),
+      ]);
+    } catch {
+      return null;
+    }
+  },
+);
 
 /** The user's own Google Drive, for audio sync. The access token is minted by
  *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop
@@ -42,10 +63,16 @@ export const positions = new PlaybackPositions(undefined, {
       // Resume still works on each device; only the cross-device half is off.
       // Most likely the cloud is older than this app — compare /v2/info.
       console.warn(
-        "savi: playback positions are NOT syncing across devices — the cloud has no /v2/playback-positions (HTTP 404). " +
-          "Resume works per device only. Check /v2/info: the cloud is probably older than this app (a PR web preview talks to the live cloud).",
+        "savi: playback positions are NOT syncing across devices — the " +
+          "cloud has no /v2/playback-positions (HTTP 404). " +
+          "Resume works per device only. Check /v2/info: the cloud is " +
+          "probably older than this app (a PR web preview talks to the " +
+          "live cloud).",
       );
-      trackAnalyticsEvent({ event: "playback_position_sync_unavailable", properties: { status: 404 } });
+      trackAnalyticsEvent({
+        event: "playback_position_sync_unavailable",
+        properties: { status: 404 },
+      });
     },
   ),
 });
@@ -65,10 +92,17 @@ export const episodeCache = new EpisodeCache({
 
 /**
  * Fire-and-forget drain. Safe to call after every enqueue and on 'online':
- * OfflineQueue.drain is single-flight and stops on the first failure, so
- * spamming this is cheap. Routes markKnown → cloud, heard/flag → daemon.
+ * OfflineQueue.drain is single-flight and stops on transient failures;
+ * permanent heard-ID conflicts stay queued without blocking later events.
+ * Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
+  void import("./reviewRetirement")
+    .then((module) => module.drainVocabularyRetirements())
+    .catch(() => {
+      // Persisted source deletions remain pending until their cloud receipt
+      // arrives.
+    });
   void queue.drain(api, daemonApi).catch(() => {
     // A backend was unreachable — events stay queued for the next drain.
   });

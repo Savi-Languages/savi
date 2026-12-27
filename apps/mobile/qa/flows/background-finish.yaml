@@ -1,0 +1,6 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    stopApp: false
+- assertVisible: "Background position: 30\\.[0-2]"
+- takeScreenshot: background-native-endpoint

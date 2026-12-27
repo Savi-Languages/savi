@@ -17,7 +17,10 @@ pub struct LearningEvent {
 }
 
 impl LearningEvent {
-    pub fn new_heard(text: impl Into<String>, source_app: Option<String>) -> Self {
+    pub fn new_heard(
+        text: impl Into<String>,
+        source_app: Option<String>,
+    ) -> Self {
         let now = now_ms();
         Self {
             id: uuid::Uuid::new_v4().to_string(),

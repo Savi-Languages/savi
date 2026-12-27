@@ -11,7 +11,12 @@ import {
   StaleAudioMetaError,
   type RangeFetcher,
 } from "./clipPlayback";
-import { REAL_FILE_SIZE, REAL_INIT, REAL_MFRA, REAL_MFRA_OFFSET } from "./__fixtures__/realFragmentedMp4";
+import {
+  REAL_FILE_SIZE,
+  REAL_INIT,
+  REAL_MFRA,
+  REAL_MFRA_OFFSET,
+} from "./__fixtures__/realFragmentedMp4";
 import { clipFailureReason } from "../views/ReviewView";
 
 /**
@@ -29,7 +34,9 @@ function fakeFile(): Uint8Array {
   return f;
 }
 
-function fetcherOver(file: Uint8Array): RangeFetcher & { calls: Array<[number, number]> } {
+function fetcherOver(
+  file: Uint8Array,
+): RangeFetcher & { calls: Array<[number, number]> } {
   const calls: Array<[number, number]> = [];
   const fn = (async (start: number, end: number) => {
     calls.push([start, end]);
@@ -64,12 +71,16 @@ describe("readEpisodeAudioMeta", () => {
     });
   });
 
-  it("returns null for a plain (unfragmented) MP4 instead of guessing", async () => {
-    // An un-migrated Drive file. The caller must fall back, not fetch garbage.
-    const plain = new Uint8Array(REAL_FILE_SIZE);
-    plain.set(REAL_INIT, 0);
-    expect(await readEpisodeAudioMeta(fetcherOver(plain))).toBeNull();
-  });
+  it(
+    "returns null for a plain " + "(unfragmented) MP4 instead of guessing",
+    async () => {
+      // An un-migrated Drive file. The caller must fall back, not fetch
+      // garbage.
+      const plain = new Uint8Array(REAL_FILE_SIZE);
+      plain.set(REAL_INIT, 0);
+      expect(await readEpisodeAudioMeta(fetcherOver(plain))).toBeNull();
+    },
+  );
 
   it("returns null when the index is missing", async () => {
     // Fragmented but written with skip_trailer: no random-access index, so
@@ -111,38 +122,46 @@ describe("readEpisodeAudioMeta — long episodes and the declared length", () =>
     return b;
   }
 
-  it("reads the whole index even when it is bigger than the tail read", async () => {
-    const n = 4000; // ~2 h 13 min of 2 s fragments; mfra ≈ 76 KB
-    const mfra = bigMfra(n, 709);
-    expect(mfra.byteLength).toBeGreaterThan(64 * 1024);
-    const mediaEnd = 709 + n * 16_000;
-    const file = new Uint8Array(mediaEnd + mfra.byteLength);
-    file.set(REAL_INIT);
-    file.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], 709); // first moof
-    file.set(mfra, mediaEnd);
-    const meta = await readEpisodeAudioMeta(fetcherOver(file));
-    expect(meta?.index.entries).toHaveLength(n);
-    expect(meta?.mediaEnd).toBe(mediaEnd);
-  });
+  it(
+    "reads the whole index even when " + "it is bigger than the tail read",
+    async () => {
+      const n = 4000; // ~2 h 13 min of 2 s fragments; mfra ≈ 76 KB
+      const mfra = bigMfra(n, 709);
+      expect(mfra.byteLength).toBeGreaterThan(64 * 1024);
+      const mediaEnd = 709 + n * 16_000;
+      const file = new Uint8Array(mediaEnd + mfra.byteLength);
+      file.set(REAL_INIT);
+      file.set([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66], 709); // first moof
+      file.set(mfra, mediaEnd);
+      const meta = await readEpisodeAudioMeta(fetcherOver(file));
+      expect(meta?.index.entries).toHaveLength(n);
+      expect(meta?.mediaEnd).toBe(mediaEnd);
+    },
+  );
 
-  it("returns the sidx's declared length when the file carries one", async () => {
-    const sidx = new Uint8Array(40 + 12);
-    const v = new DataView(sidx.buffer);
-    v.setUint32(0, sidx.byteLength);
-    sidx.set([0x73, 0x69, 0x64, 0x78], 4);
-    v.setUint32(8, 0x01000000);
-    v.setUint32(16, 44100);
-    v.setUint16(38, 1);
-    v.setUint32(44, 190 * 44100);
-    const mfra = REAL_MFRA;
-    const file = new Uint8Array(REAL_MFRA_OFFSET + sidx.byteLength + mfra.byteLength);
-    file.set(REAL_INIT);
-    file.set(sidx, 709);
-    file.set(mfra, REAL_MFRA_OFFSET + sidx.byteLength);
-    const meta = (await readEpisodeAudioMeta(fetcherOver(file)))!;
-    expect(meta.init.byteLength).toBe(709); // the index is not init data
-    expect(meta.sidx).toEqual({ ticks: 190 * 44100, timescale: 44100 });
-  });
+  it(
+    "returns the sidx's declared " + "length when the file carries one",
+    async () => {
+      const sidx = new Uint8Array(40 + 12);
+      const v = new DataView(sidx.buffer);
+      v.setUint32(0, sidx.byteLength);
+      sidx.set([0x73, 0x69, 0x64, 0x78], 4);
+      v.setUint32(8, 0x01000000);
+      v.setUint32(16, 44100);
+      v.setUint16(38, 1);
+      v.setUint32(44, 190 * 44100);
+      const mfra = REAL_MFRA;
+      const file = new Uint8Array(
+        REAL_MFRA_OFFSET + sidx.byteLength + mfra.byteLength,
+      );
+      file.set(REAL_INIT);
+      file.set(sidx, 709);
+      file.set(mfra, REAL_MFRA_OFFSET + sidx.byteLength);
+      const meta = (await readEpisodeAudioMeta(fetcherOver(file)))!;
+      expect(meta.init.byteLength).toBe(709); // the index is not init data
+      expect(meta.sidx).toEqual({ ticks: 190 * 44100, timescale: 44100 });
+    },
+  );
 });
 
 describe("fetchClip", () => {
@@ -211,32 +230,35 @@ describe("EpisodeAudioCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1); // head only — no moof, so it stops
   });
 
-  it("retries after a fetch that THREW, so one bad moment is not permanent", async () => {
-    // The failure this exists for: an episode is probed while `condense` is
-    // still writing it, the fetch fails, and every card from that episode then
-    // played synthetic speech for the rest of the session — while the very
-    // same episode played perfectly in the library. Nothing about the episode
-    // was wrong; the probe was just early.
-    const cache = new EpisodeAudioCache();
-    let live = false;
-    const real = fetcherOver(fakeFile());
-    const flaky = vi.fn(async (start: number, end: number) => {
-      if (!live) throw new Error("episode audio 404");
-      return real(start, end);
-    });
+  it(
+    "retries after a fetch that THREW, " + "so one bad moment is not permanent",
+    async () => {
+      // The failure this exists for: an episode is probed while `condense` is
+      // still writing it, the fetch fails, and every card from that episode
+      // then played synthetic speech for the rest of the session — while the
+      // very same episode played perfectly in the library. Nothing about the
+      // episode was wrong; the probe was just early.
+      const cache = new EpisodeAudioCache();
+      let live = false;
+      const real = fetcherOver(fakeFile());
+      const flaky = vi.fn(async (start: number, end: number) => {
+        if (!live) throw new Error("episode audio 404");
+        return real(start, end);
+      });
 
-    const first = await cache.get("ep", flaky as never);
-    expect(first.meta).toBeNull();
-    // The REASON survives: reporting a failed fetch as "not fragmented" is a
-    // claim about the file, and it cost two rounds of investigation aimed at
-    // the audio format when the bug was in which fetch the caller used.
-    expect(String((first.error as Error).message)).toContain("404");
+      const first = await cache.get("ep", flaky as never);
+      expect(first.meta).toBeNull();
+      // The REASON survives: reporting a failed fetch as "not fragmented" is a
+      // claim about the file, and it cost two rounds of investigation aimed at
+      // the audio format when the bug was in which fetch the caller used.
+      expect(String((first.error as Error).message)).toContain("404");
 
-    live = true; // condense finishes
-    const meta = (await cache.get("ep", flaky as never)).meta;
-    expect(meta).not.toBeNull();
-    expect(meta!.index.entries).toHaveLength(95);
-  });
+      live = true; // condense finishes
+      const meta = (await cache.get("ep", flaky as never)).meta;
+      expect(meta).not.toBeNull();
+      expect(meta!.index.entries).toHaveLength(95);
+    },
+  );
 
   it("shares one in-flight probe even when it is going to fail", async () => {
     // Retrying must not become a stampede: cards resolve together, so a whole
@@ -264,21 +286,29 @@ describe("clipFailureReason", () => {
     // WebKit says "Load failed", Chromium "Failed to fetch". Distinguishing
     // it from a format problem is the entire diagnosis.
     expect(clipFailureReason(new TypeError("Load failed"))).toBe("transport");
-    expect(clipFailureReason(new TypeError("Failed to fetch"))).toBe("transport");
+    expect(clipFailureReason(new TypeError("Failed to fetch"))).toBe(
+      "transport",
+    );
   });
 
   it("separates the four ways this path actually fails", () => {
     expect(clipFailureReason(new Error("not fragmented"))).toBe("no_index");
     expect(clipFailureReason(new Error("clip not placeable"))).toBe("no_index");
-    expect(clipFailureReason(new Error("clip decoded to an empty buffer"))).toBe("decode");
+    expect(
+      clipFailureReason(new Error("clip decoded to an empty buffer")),
+    ).toBe("decode");
     expect(clipFailureReason(new Error("clip timed out"))).toBe("timeout");
-    expect(clipFailureReason(new Error("episode audio 404"))).toBe("http_error");
+    expect(clipFailureReason(new Error("episode audio 404"))).toBe(
+      "http_error",
+    );
   });
 
   it("falls back to a code, never to the message", () => {
     // The failure mode that matters: an unrecognised error must not leak its
     // text into an analytics property.
-    const reason = clipFailureReason(new Error("GO! Vive a tu manera/S01E03 exploded"));
+    const reason = clipFailureReason(
+      new Error("GO! Vive a tu manera/S01E03 exploded"),
+    );
     expect(reason).toBe("other");
     expect(reason).not.toContain("Vive");
   });
@@ -291,7 +321,11 @@ describe("clipFailureReason", () => {
 
 describe("ClipBytesCache", () => {
   const clip = (n: number) =>
-    ({ init: new Uint8Array([n]), fragments: new Uint8Array([n]), fragmentStartMs: n }) as never;
+    ({
+      init: new Uint8Array([n]),
+      fragments: new Uint8Array([n]),
+      fragmentStartMs: n,
+    }) as never;
 
   it("fetches one clip once, and shares an in-flight request", async () => {
     // The point of the whole thing: the prefetch for the card on screen and
@@ -300,7 +334,10 @@ describe("ClipBytesCache", () => {
     const cache = new ClipBytesCache();
     const load = vi.fn(async () => clip(1));
     const key = ClipBytesCache.key("ep", 100, 200);
-    const [a, b] = await Promise.all([cache.get(key, load), cache.get(key, load)]);
+    const [a, b] = await Promise.all([
+      cache.get(key, load),
+      cache.get(key, load),
+    ]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(a).toBe(b);
     await cache.get(key, load); // and afterwards it is simply warm
@@ -324,7 +361,8 @@ describe("ClipBytesCache", () => {
     // that mostly does not come.
     const cache = new ClipBytesCache();
     const load = vi.fn(async () => clip(0));
-    for (let i = 0; i < 6; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+    for (let i = 0; i < 6; i++)
+      await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
     expect(load).toHaveBeenCalledTimes(6);
     // The newest four survive; the first two were evicted and re-fetch.
     await cache.get(ClipBytesCache.key("ep", 5, 6), load);
@@ -333,16 +371,21 @@ describe("ClipBytesCache", () => {
     expect(load).toHaveBeenCalledTimes(7);
   });
 
-  it("re-reads recency on a hit, so a replayed clip is not evicted", async () => {
-    const cache = new ClipBytesCache();
-    const load = vi.fn(async () => clip(0));
-    for (let i = 0; i < 4; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
-    await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
-    await cache.get(ClipBytesCache.key("ep", 9, 10), load); // evicts key 1, not 0
-    expect(load).toHaveBeenCalledTimes(5);
-    await cache.get(ClipBytesCache.key("ep", 0, 1), load);
-    expect(load).toHaveBeenCalledTimes(5); // still warm
-  });
+  it(
+    "re-reads recency on a hit, " + "so a replayed clip is not evicted",
+    async () => {
+      const cache = new ClipBytesCache();
+      const load = vi.fn(async () => clip(0));
+      for (let i = 0; i < 4; i++)
+        await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+      await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
+      // evicts key 1, not 0
+      await cache.get(ClipBytesCache.key("ep", 9, 10), load);
+      expect(load).toHaveBeenCalledTimes(5);
+      await cache.get(ClipBytesCache.key("ep", 0, 1), load);
+      expect(load).toHaveBeenCalledTimes(5); // still warm
+    },
+  );
 
   it("does not remember a failed fetch as 'no clip'", async () => {
     // Same rule as the index probe: a transient failure must not make the
@@ -360,59 +403,95 @@ describe("ClipBytesCache", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it("hands the caller the load's own error, so the failure reason survives the cache", async () => {
-    // PR #84 review: the cache used to turn every failure into `null`, which
-    // playLineClip reports as "clip not placeable" → `no_index`. A replaced
-    // file and a dropped request are not facts about the file's format.
-    const cache = new ClipBytesCache();
-    const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
-    const reasonFor = async (error: unknown) => {
-      const key = ClipBytesCache.key("ep", 60_000, 63_000);
-      const cached = cache.get(key, async () => {
-        throw error;
-      });
-      const played = playLineClip(meta, fetcherOver(fakeFile()), 60_000, 63_000, cached);
-      return clipFailureReason(await played.then(() => null, (e: unknown) => e));
-    };
-    expect(await reasonFor(new StaleAudioMetaError())).toBe("stale_index");
-    expect(await reasonFor(new TypeError("Failed to fetch"))).toBe("transport");
-    expect(await reasonFor(new Error("episode audio 503"))).toBe("http_error");
-  });
-
-  it("a speculative warm-up that fails leaves no unhandled rejection behind", async () => {
-    // Node's hook (vitest runs here); the UI tsconfig carries no Node types.
-    const process = (globalThis as unknown as {
-      process: { on(e: string, f: () => void): void; off(e: string, f: () => void): void };
-    }).process;
-    const unhandled = vi.fn();
-    process.on("unhandledRejection", unhandled);
-    try {
+  it(
+    "hands the caller the load's own error, " +
+      "so the failure reason survives the cache",
+    async () => {
+      // PR #84 review: the cache used to turn every failure into `null`, which
+      // playLineClip reports as "clip not placeable" → `no_index`. A replaced
+      // file and a dropped request are not facts about the file's format.
       const cache = new ClipBytesCache();
-      cache
-        .get(ClipBytesCache.key("ep", 1, 2), async () => {
-          throw new Error("offline");
-        })
-        .catch(() => {}); // what ReviewView's warm-up does
-      await new Promise((r) => setTimeout(r, 0));
-      expect(unhandled).not.toHaveBeenCalled();
-    } finally {
-      process.off("unhandledRejection", unhandled);
-    }
-  });
+      const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
+      const reasonFor = async (error: unknown) => {
+        const key = ClipBytesCache.key("ep", 60_000, 63_000);
+        const cached = cache.get(key, async () => {
+          throw error;
+        });
+        const played = playLineClip(
+          meta,
+          fetcherOver(fakeFile()),
+          60_000,
+          63_000,
+          cached,
+        );
+        return clipFailureReason(
+          await played.then(
+            () => null,
+            (e: unknown) => e,
+          ),
+        );
+      };
+      expect(await reasonFor(new StaleAudioMetaError())).toBe("stale_index");
+      expect(await reasonFor(new TypeError("Failed to fetch"))).toBe(
+        "transport",
+      );
+      expect(await reasonFor(new Error("episode audio 503"))).toBe(
+        "http_error",
+      );
+    },
+  );
+
+  it(
+    "a speculative warm-up that fails " +
+      "leaves no unhandled rejection behind",
+    async () => {
+      // Node's hook (vitest runs here); the UI tsconfig carries no Node types.
+      const process = (
+        globalThis as unknown as {
+          process: {
+            on(e: string, f: () => void): void;
+            off(e: string, f: () => void): void;
+          };
+        }
+      ).process;
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        const cache = new ClipBytesCache();
+        cache
+          .get(ClipBytesCache.key("ep", 1, 2), async () => {
+            throw new Error("offline");
+          })
+          .catch(() => {}); // what ReviewView's warm-up does
+        await new Promise((r) => setTimeout(r, 0));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+    },
+  );
 
   it("a failure does not evict a retry that already replaced it", async () => {
     const cache = new ClipBytesCache();
     const key = ClipBytesCache.key("ep", 100, 200);
     let fail!: (e: Error) => void;
-    const first = cache.get(key, () => new Promise((_, reject) => (fail = reject)));
-    // Something else evicted the in-flight entry (LRU) and a retry took its key.
-    for (let i = 0; i < 4; i++) await cache.get(ClipBytesCache.key("other", i, i + 1), async () => clip(i));
+    const first = cache.get(
+      key,
+      () => new Promise((_, reject) => (fail = reject)),
+    );
+    // Something else evicted the in-flight entry (LRU) and a retry took its
+    // key.
+    for (let i = 0; i < 4; i++)
+      await cache.get(ClipBytesCache.key("other", i, i + 1), async () =>
+        clip(i),
+      );
     const load = vi.fn(async () => clip(7));
     await cache.get(key, load);
     fail(new Error("late failure of the evicted request"));
     await expect(first).rejects.toThrow();
     await cache.get(key, load);
-    expect(load).toHaveBeenCalledTimes(1); // the retry's success is still cached
+    // the retry's success is still cached
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -480,7 +559,11 @@ describe("playClip rebases the clip to time zero", () => {
     } as unknown as HTMLAudioElement;
 
     await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 90_883,
+      },
       90_920,
       92_260,
       audio,
@@ -511,7 +594,10 @@ describe("playClip rebases the clip to time zero", () => {
     g.MediaSource = function () {
       return media;
     };
-    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: (u: string) => revoked.push(u) };
+    g.URL = {
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: (u: string) => revoked.push(u),
+    };
 
     const calls: string[] = [];
     const audio = {
@@ -526,7 +612,11 @@ describe("playClip rebases the clip to time zero", () => {
     } as unknown as HTMLAudioElement;
 
     const playing = await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 90_883,
+      },
       90_920,
       92_260,
       audio,
@@ -576,7 +666,11 @@ describe("playClip rebases the clip to time zero", () => {
 
     // A line reaching 3 s, but only 0.5 s buffered — the clamped case.
     await playClip(
-      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+      {
+        init: new Uint8Array([1]),
+        fragments: new Uint8Array([2]),
+        fragmentStartMs: 0,
+      },
       400,
       3_000,
       audio,
@@ -616,7 +710,11 @@ describe("playClip rebases the clip to time zero", () => {
 
     await expect(
       playClip(
-        { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+        {
+          init: new Uint8Array([1]),
+          fragments: new Uint8Array([2]),
+          fragmentStartMs: 0,
+        },
         0,
         1_000,
         audio,
@@ -635,8 +733,14 @@ describe("playLineClip never hangs", () => {
     // used to leave the reviewer with a dead key. A rejection the caller can
     // hear as speech beats a promise that never settles.
     vi.useFakeTimers();
-    const meta = { init: new Uint8Array(), index: { entries: [], timescale: 44100 }, totalSize: 0, mediaEnd: 0 };
-    const stuck = (() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    const meta = {
+      init: new Uint8Array(),
+      index: { entries: [], timescale: 44100 },
+      totalSize: 0,
+      mediaEnd: 0,
+    };
+    const stuck = (() =>
+      new Promise<never>(() => {})) as unknown as RangeFetcher;
     const p = playLineClip(meta, stuck, 0, 1_000);
     const assertion = expect(p).rejects.toThrow(/timed out|not placeable/);
     await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 100);
@@ -655,7 +759,9 @@ describe("playLineClip never hangs", () => {
       totalSize: 0,
       mediaEnd: 0,
     };
-    const stuck = vi.fn(() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    const stuck = vi.fn(
+      () => new Promise<never>(() => {}),
+    ) as unknown as RangeFetcher;
     // A prefetch that resolved to "not placeable" still SHORT-CIRCUITS —
     // proving the fetcher was never consulted, without needing a live MSE.
     await expect(
@@ -683,24 +789,35 @@ describe("audio replaced under a warm index (PR #84 review)", () => {
     const calls: Array<[number, number]> = [];
     const fetch: RangeFetcher = async (start, end) => {
       calls.push([start, end]);
-      return { bytes: file.subarray(start, end + 1), totalSize: file.byteLength };
+      return {
+        bytes: file.subarray(start, end + 1),
+        totalSize: file.byteLength,
+      };
     };
     return { fetch, calls, replace: (next: Uint8Array) => (file = next) };
   }
 
-  it("a clip fetched with the old index notices the new size, re-probes once, and plays from the new file", async () => {
-    const cache = new EpisodeAudioCache();
-    const ep = swappable(fakeFile());
-    expect(await loadClip(cache, "ep", ep.fetch, 60_000, 63_000)).not.toBeNull(); // warm
-    ep.replace(migratedFile());
-    ep.calls.length = 0;
-    const clip = await loadClip(cache, "ep", ep.fetch, 60_000, 63_000);
-    expect(clip).not.toBeNull();
-    // stale clip fetch → head + tail of the NEW file → the clip again
-    expect(ep.calls).toHaveLength(4);
-    expect(ep.calls[2][1]).toBe(REAL_FILE_SIZE + 220 - 1);
-    expect((await cache.get("ep", ep.fetch)).meta!.totalSize).toBe(REAL_FILE_SIZE + 220);
-  });
+  it(
+    "a clip fetched with the old index notices the new size, " +
+      "re-probes once, and plays from the new file",
+    async () => {
+      const cache = new EpisodeAudioCache();
+      const ep = swappable(fakeFile());
+      expect(
+        await loadClip(cache, "ep", ep.fetch, 60_000, 63_000),
+      ).not.toBeNull(); // warm
+      ep.replace(migratedFile());
+      ep.calls.length = 0;
+      const clip = await loadClip(cache, "ep", ep.fetch, 60_000, 63_000);
+      expect(clip).not.toBeNull();
+      // stale clip fetch → head + tail of the NEW file → the clip again
+      expect(ep.calls).toHaveLength(4);
+      expect(ep.calls[2][1]).toBe(REAL_FILE_SIZE + 220 - 1);
+      expect((await cache.get("ep", ep.fetch)).meta!.totalSize).toBe(
+        REAL_FILE_SIZE + 220,
+      );
+    },
+  );
 
   it("an unchanged file costs one request per clip, as before", async () => {
     const cache = new EpisodeAudioCache();
@@ -711,21 +828,35 @@ describe("audio replaced under a warm index (PR #84 review)", () => {
     expect(ep.calls).toHaveLength(1);
   });
 
-  it("fetchClip refuses to slice a file that is not the one its index describes", async () => {
-    const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
-    await expect(fetchClip(meta, fetcherOver(migratedFile()), 60_000, 63_000)).rejects.toBeInstanceOf(StaleAudioMetaError);
-  });
+  it(
+    "fetchClip refuses to slice a file that " +
+      "is not the one its index describes",
+    async () => {
+      const meta = (await readEpisodeAudioMeta(fetcherOver(fakeFile())))!;
+      await expect(
+        fetchClip(meta, fetcherOver(migratedFile()), 60_000, 63_000),
+      ).rejects.toBeInstanceOf(StaleAudioMetaError);
+    },
+  );
 
-  it("a file still changing after the re-probe fails, rather than looping", async () => {
-    const cache = new EpisodeAudioCache();
-    let size = REAL_FILE_SIZE;
-    const fetch: RangeFetcher = async (start, end) => {
-      const isClip = start > 0 && end < size - 1;
-      if (isClip) size += 16; // rewritten again just before every clip read
-      const file = migratedFile(size - REAL_FILE_SIZE);
-      return { bytes: file.subarray(start, end + 1), totalSize: file.byteLength };
-    };
-    await expect(loadClip(cache, "ep", fetch, 60_000, 63_000)).rejects.toBeInstanceOf(StaleAudioMetaError);
-    expect(clipFailureReason(new StaleAudioMetaError())).toBe("stale_index");
-  });
+  it(
+    "a file still changing after the re-probe fails, " + "rather than looping",
+    async () => {
+      const cache = new EpisodeAudioCache();
+      let size = REAL_FILE_SIZE;
+      const fetch: RangeFetcher = async (start, end) => {
+        const isClip = start > 0 && end < size - 1;
+        if (isClip) size += 16; // rewritten again just before every clip read
+        const file = migratedFile(size - REAL_FILE_SIZE);
+        return {
+          bytes: file.subarray(start, end + 1),
+          totalSize: file.byteLength,
+        };
+      };
+      await expect(
+        loadClip(cache, "ep", fetch, 60_000, 63_000),
+      ).rejects.toBeInstanceOf(StaleAudioMetaError);
+      expect(clipFailureReason(new StaleAudioMetaError())).toBe("stale_index");
+    },
+  );
 });

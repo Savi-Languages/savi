@@ -28,9 +28,9 @@ fn xorshift(state: &mut u64) -> u64 {
 /// candidate as off-list. Ranks span common ("casa", #91) to modest
 /// ("silla", #1579) — verified against `data/frequency-es.txt`.
 const SPANISH_LEMMAS: &[&str] = &[
-    "casa", "perro", "agua", "tiempo", "hombre", "mujer", "trabajo", "ciudad", "libro", "amigo",
-    "comida", "noche", "dinero", "coche", "escuela", "puerta", "mesa", "silla", "ventana",
-    "calle",
+    "casa", "perro", "agua", "tiempo", "hombre", "mujer", "trabajo", "ciudad",
+    "libro", "amigo", "comida", "noche", "dinero", "coche", "escuela",
+    "puerta", "mesa", "silla", "ventana", "calle",
 ];
 
 /// A deck shaped like `simulate_scale::big_deck` — both directions, 1–3
@@ -49,19 +49,25 @@ fn small_deck() -> Deck {
         for dir in [Direction::Comprehension, Direction::Production] {
             let mut cards = LemmaCards::default();
             for s in 0..senses {
-                let stability = 0.3 + (xorshift(&mut rng) % 4000) as f64 / 100.0; // 0.3-40d
+                let stability =
+                    0.3 + (xorshift(&mut rng) % 4000) as f64 / 100.0; // 0.3-40d
                 let age_days = (xorshift(&mut rng) % 90) as i64;
                 cards.senses.insert(
                     format!("sense{s}"),
                     PairState {
                         stability,
-                        difficulty: 3.0 + (xorshift(&mut rng) % 60) as f64 / 10.0,
+                        difficulty: 3.0
+                            + (xorshift(&mut rng) % 60) as f64 / 10.0,
                         anchor_ms: EPOCH - age_days * DAY_MS,
                         reviews: (xorshift(&mut rng) % 5) as u32,
                     },
                 );
-                cards.exposure.insert(format!("sense{s}"), 1 + xorshift(&mut rng) % 20);
-                cards.labels.insert(format!("sense{s}"), format!("meaning {s}"));
+                cards
+                    .exposure
+                    .insert(format!("sense{s}"), 1 + xorshift(&mut rng) % 20);
+                cards
+                    .labels
+                    .insert(format!("sense{s}"), format!("meaning {s}"));
             }
             deck.cards.insert(((*lemma).to_string(), dir), cards);
         }
@@ -77,7 +83,9 @@ fn spanish_counts() -> Vec<(String, u32)> {
     let mut rng = 0xC0FFEE_u64;
     SPANISH_LEMMAS
         .iter()
-        .map(|lemma| ((*lemma).to_string(), 1 + (xorshift(&mut rng) % 40) as u32))
+        .map(|lemma| {
+            ((*lemma).to_string(), 1 + (xorshift(&mut rng) % 40) as u32)
+        })
         .collect()
 }
 
@@ -112,7 +120,10 @@ fn a_single_long_episode_spreads_over_days_and_reports_per_minute_metrics() {
     // per-episode runtimes are individually shorter than the daily budget and
     // so land on different days. A later reader should not "fix" this as if
     // the film's runtime were incorrectly split.
-    assert_eq!(out.sim_days, 2, "a 118-minute film at 60 min/day spans two days");
+    assert_eq!(
+        out.sim_days, 2,
+        "a 118-minute film at 60 min/day spans two days"
+    );
     assert!(out.total_runtime_minutes == 118.0);
     // Deterministic from the fixture: 9,000 tokens over 4,000,000ms speaking
     // (66.667 min) of merged cue time = 135.0 wpm exactly — a units

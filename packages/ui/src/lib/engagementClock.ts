@@ -15,7 +15,8 @@
 
 /** What the user is doing, and so how deeply they are processing the language.
  *  Mirrors savi-core's `ActivityKind` (snake_case canon). */
-export type ActivityKind = "flashcard" | "watch" | "relisten" | "listen" | "ambient";
+export type ActivityKind =
+  "flashcard" | "chat" | "watch" | "relisten" | "listen" | "ambient";
 
 /** A sample of the world at one instant. */
 export interface ClockInputs {
@@ -114,7 +115,11 @@ interface OpenSession {
 export function activeKind(
   inputs: ClockInputs,
   now: number,
-  opts: { foregroundKind: ActivityKind; backgroundKind: ActivityKind | null; idleMs: number },
+  opts: {
+    foregroundKind: ActivityKind;
+    backgroundKind: ActivityKind | null;
+    idleMs: number;
+  },
 ): ActivityKind | null {
   const attended = inputs.visible && inputs.focused;
 
@@ -140,7 +145,9 @@ export function activeKind(
   // A pause between the first play and the end, with recent activity —
   // hovering a word for a gloss, reading the line again. That IS studying, and
   // it stays counted.
-  return now - inputs.lastInteractionAt <= opts.idleMs ? opts.foregroundKind : null;
+  return now - inputs.lastInteractionAt <= opts.idleMs
+    ? opts.foregroundKind
+    : null;
 }
 
 /**
@@ -200,7 +207,12 @@ export class EngagementClock {
 
     // 3. Open a block if they're engaged and none is running.
     if (next !== null && !this.open) {
-      this.open = { kind: next, engagedMs: 0, startedAtMs: wallNow, endedAtMs: wallNow };
+      this.open = {
+        kind: next,
+        engagedMs: 0,
+        startedAtMs: wallNow,
+        endedAtMs: wallNow,
+      };
     }
 
     // 4. Chunk long stretches. Sessions are immutable once sent (ingest is
@@ -208,7 +220,12 @@ export class EngagementClock {
     //    total), so a long sitting has to arrive as several rows.
     if (this.open && this.open.engagedMs >= this.opts.maxSessionMs) {
       this.flushOpen();
-      this.open = { kind: next!, engagedMs: 0, startedAtMs: wallNow, endedAtMs: wallNow };
+      this.open = {
+        kind: next!,
+        engagedMs: 0,
+        startedAtMs: wallNow,
+        endedAtMs: wallNow,
+      };
     }
   }
 
@@ -264,7 +281,10 @@ export class EngagementClock {
   private credit(ms: number, wallNow: number): void {
     let remaining = ms;
     while (this.open && remaining > 0) {
-      const take = Math.min(remaining, Math.max(0, this.opts.maxSessionMs - this.open.engagedMs));
+      const take = Math.min(
+        remaining,
+        Math.max(0, this.opts.maxSessionMs - this.open.engagedMs),
+      );
       this.open.engagedMs += take;
       remaining -= take;
       this.open.endedAtMs = wallNow - remaining;

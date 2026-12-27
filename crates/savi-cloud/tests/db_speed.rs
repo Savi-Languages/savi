@@ -6,8 +6,8 @@
 //! into a seven-minute transfer that the client gives up on first.
 //!
 //! Run it whenever reads feel slow, or after changing networks:
-//!   set -a && . crates/savi-cloud/.env && set +a
-//!   cargo test -p savi-cloud --features postgres --test db_speed -- --nocapture
+//!   set -a && . crates/savi-cloud/.env && set +a cargo test -p savi-cloud
+//!   --features postgres --test db_speed -- --nocapture
 #![cfg(feature = "postgres")]
 
 use savi_cloud::store::PgStore;
@@ -18,7 +18,8 @@ const BYTES_PER_ROW: f64 = 120.0;
 
 #[tokio::test]
 async fn report_link_speed() {
-    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string()) else {
+    let Ok(url) = std::env::var("DATABASE_URL").map(|u| u.trim().to_string())
+    else {
         eprintln!("DATABASE_URL unset — skipping link speed check");
         return;
     };
@@ -40,7 +41,8 @@ async fn report_link_speed() {
         Err(e) if e.to_string().contains("EMAXCONNSESSION") => {
             println!(
                 "\n  POOLER SATURATED — {e}\n  \
-                 Every process sharing this DATABASE_URL draws from one small pool.\n  \
+                 Every process sharing this DATABASE_URL draws from one small \
+                  pool.\n  \
                  Stop the dev cloud (or other psql sessions) and re-run.\n"
             );
             return;
@@ -58,9 +60,17 @@ async fn report_link_speed() {
 
     println!("\n  ── link to DATABASE_URL ──────────────────────────────");
     println!("  fixed cost per query : {fixed:?}");
-    println!("  fetched {rows} rows  : {elapsed:?}  ({per_row_ms:.1} ms/row, ~{kb_s:.0} KB/s)");
+    println!(
+        "  fetched {rows} rows  : {elapsed:?}  ({per_row_ms:.1} ms/row, \
+         ~{kb_s:.0} KB/s)"
+    );
     // A 40k-row history is the shape that actually broke: extrapolate it.
-    println!("  → a 40k-row history would take ~{:.0}s to fetch", per_row_ms * 40_000.0 / 1000.0);
-    println!("  healthy is single-digit ms fixed cost and well under 1 ms/row.");
+    println!(
+        "  → a 40k-row history would take ~{:.0}s to fetch",
+        per_row_ms * 40_000.0 / 1000.0
+    );
+    println!(
+        "  healthy is single-digit ms fixed cost and well under 1 ms/row."
+    );
     println!("  ─────────────────────────────────────────────────────\n");
 }

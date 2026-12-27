@@ -16,11 +16,16 @@ type Transport = {
   opt_out_useragent_filter?: boolean;
 };
 
-export function startWebAnalytics(env: AnalyticsEnv, transport: Transport = {}) {
+export function startWebAnalytics(
+  env: AnalyticsEnv,
+  transport: Transport = {},
+) {
   const key = env.VITE_POSTHOG_KEY?.trim();
   const host = env.VITE_POSTHOG_HOST?.trim();
   if (!key || !host) {
-    console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");
+    console.log(
+      "savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)",
+    );
     return null;
   }
   if (!analyticsEnabled(env)) {
@@ -47,7 +52,7 @@ export function startWebAnalytics(env: AnalyticsEnv, transport: Transport = {}) 
     ...transport,
     api_host: host,
     before_send(event) {
-      // Startup and effect cleanup can leave an SDK ID without a live app session.
+      // The SDK can retain an ID after the app session ends.
       const sdkUserId = persistedUserId();
       if (sdkUserId && sdkUserId !== activeUserId) return null;
       return POSTHOG_PRIVACY_CONFIG.before_send(event);

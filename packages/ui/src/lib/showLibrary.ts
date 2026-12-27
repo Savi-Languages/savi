@@ -10,7 +10,19 @@
 // (If a third caller ever appears, fold the fetch+refresh below and
 // EpisodeList's `load`/`refresh` into one hook then.)
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { withSavedEpisodes } from "./episodeDownloads";
+import { useSavedEpisodeLibrary } from "./savedEpisodeLibrary";
 import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
 import { displayTitle, showGroups } from "./episodeDisplay";
@@ -58,8 +70,11 @@ const SINGLE_EPISODE_PREFIX = "episode:";
 
 /** The episode id behind a synthetic single-episode card key, or undefined
  *  for a real show key (and the legacy ""/undefined loose sentinels). */
-export function singleEpisodeId(showKey: string | undefined): string | undefined {
-  if (showKey === undefined || !showKey.startsWith(SINGLE_EPISODE_PREFIX)) return undefined;
+export function singleEpisodeId(
+  showKey: string | undefined,
+): string | undefined {
+  if (showKey === undefined || !showKey.startsWith(SINGLE_EPISODE_PREFIX))
+    return undefined;
   const id = showKey.slice(SINGLE_EPISODE_PREFIX.length);
   return id.length > 0 ? id : undefined;
 }
@@ -80,11 +95,16 @@ export function singleEpisodeId(showKey: string | undefined): string | undefined
  *  episode without one. RelistenPage used to short-circuit on `unwired` alone
  *  and hid a library the user could already play. Only when BOTH are missing is
  *  there genuinely nothing this host can offer. */
-export function needsDesktopForRelisten(unwired: boolean, audioSyncEnabled: boolean): boolean {
+export function needsDesktopForRelisten(
+  unwired: boolean,
+  audioSyncEnabled: boolean,
+): boolean {
   return unwired && !audioSyncEnabled;
 }
 
-export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[] } {
+export function buildShowLibrary(inLang: LibraryEpisode[]): {
+  shows: ShowEntry[];
+} {
   const groups = showGroups(inLang);
 
   const byKey = new Map<string, LibraryEpisode[]>();
@@ -102,7 +122,10 @@ export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[]
 
   const shows: ShowEntry[] = [...byKey.entries()].map(([key, eps]) => {
     const sorted = [...eps].sort((a, b) =>
-      byNewest({ newestAtMs: a.createdAtMs ?? null }, { newestAtMs: b.createdAtMs ?? null }),
+      byNewest(
+        { newestAtMs: a.createdAtMs ?? null },
+        { newestAtMs: b.createdAtMs ?? null },
+      ),
     );
     return {
       key,
@@ -128,15 +151,27 @@ export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[]
 
 /** Newest first, with an undated episode sorting last rather than first — a
  *  missing timestamp shouldn't masquerade as brand new. */
-function byNewest(a: { newestAtMs: number | null }, b: { newestAtMs: number | null }): number {
+function byNewest(
+  a: { newestAtMs: number | null },
+  b: { newestAtMs: number | null },
+): number {
   if (a.newestAtMs === b.newestAtMs) return 0;
   if (a.newestAtMs === null) return 1;
   if (b.newestAtMs === null) return -1;
   return b.newestAtMs - a.newestAtMs;
 }
 
-export function useShowLibrary(): ShowLibrary {
+const EMPTY_SHOW_LIBRARY: ShowLibrary = {
+  shows: [],
+  episodes: [],
+  loading: false,
+  unwired: true,
+  error: null,
+};
+
+function useShowLibrarySource(enabled = true): ShowLibrary {
   const lang = useAppLang();
+  const saved = useSavedEpisodeLibrary(enabled);
   const audioSync = useAudioSync();
   const revision = useLibraryRevision();
   const unwired = !daemonApi.hasBaseUrl;
@@ -159,6 +194,7 @@ export function useShowLibrary(): ShowLibrary {
 
   const fetchLocal = useCallback(
     (silent: boolean) => {
+      if (!enabled) return;
       if (unwired) {
         setLocal([]);
         return;
@@ -178,16 +214,18 @@ export function useShowLibrary(): ShowLibrary {
           }
         });
     },
-    [unwired],
+    [enabled, unwired],
   );
 
   useEffect(() => {
+    if (!enabled) return;
     fetchLocal(false);
-  }, [fetchLocal, revision]);
+  }, [enabled, fetchLocal, revision]);
 
   // A capture finishing in the browser must show up without navigating away
   // and back; focus catches the tab switch, the interval covers sitting still.
   useEffect(() => {
+    if (!enabled) return;
     const onWake = () => {
       if (!document.hidden) fetchLocal(true);
     };
@@ -199,31 +237,54 @@ export function useShowLibrary(): ShowLibrary {
       document.removeEventListener("visibilitychange", onWake);
       window.clearInterval(timer);
     };
-  }, [fetchLocal]);
+  }, [enabled, fetchLocal]);
 
   // Drive is best-effort: not connected on this device, or a revoked grant,
   // just leaves the synced half empty.
   useEffect(() => {
+    if (!enabled) return;
     if (!audioSync.enabled) {
       setDriveEps([]); // nothing to wait for
       return;
     }
     let on = true;
     setDriveEps(null);
-    loadDriveLibrary(drive)
-      .then((eps) => {
-        if (on) setDriveEps(eps);
-      })
-      .catch(() => {
-        if (on) setDriveEps([]);
-      });
+    let busy = false;
+    const refresh = () => {
+      if (busy || !on) return;
+      busy = true;
+      void loadDriveLibrary(drive)
+        .then((eps) => {
+          if (on) setDriveEps(eps);
+        })
+        .catch(() => {
+          if (on) setDriveEps((prev) => prev ?? []);
+        })
+        .finally(() => {
+          busy = false;
+        });
+    };
+    const wake = () => {
+      if (!document.hidden) refresh();
+    };
+    refresh();
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    const timer = window.setInterval(wake, 20_000);
     return () => {
       on = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
     };
-  }, [audioSync.enabled]);
+  }, [enabled, audioSync.enabled]);
 
   return useMemo(() => {
-    const merged = mergeLibrary(local ?? [], driveEps ?? []);
+    if (!enabled) return EMPTY_SHOW_LIBRARY;
+    const merged = mergeLibrary(
+      local ?? [],
+      withSavedEpisodes(driveEps ?? [], saved ?? []),
+    );
     // Episodes with no language yet are shown under every language — they're
     // tagged on first open, and hiding them would make them unreachable.
     const inLang = merged.filter((ep) => ep.lang == null || ep.lang === lang);
@@ -233,9 +294,29 @@ export function useShowLibrary(): ShowLibrary {
     return {
       shows,
       episodes: inLang,
-      loading: local === null || driveEps === null,
+      loading: local === null || driveEps === null || saved === null,
       unwired,
       error,
     };
-  }, [local, driveEps, lang, unwired, error]);
+  }, [enabled, local, driveEps, saved, lang, unwired, error]);
+}
+
+const ShowLibraryContext = createContext<ShowLibrary | null>(null);
+
+/** Share the polling library source across the shell and every active page. */
+export function ShowLibraryProvider({ children }: { children: ReactNode }) {
+  const library = useShowLibrarySource();
+  return createElement(
+    ShowLibraryContext.Provider,
+    { value: library },
+    children,
+  );
+}
+
+export function useShowLibrary(): ShowLibrary {
+  const shared = useContext(ShowLibraryContext);
+  // Keep a stable hook shape for independently rendered components while the
+  // production provider disables this fallback's I/O completely.
+  const local = useShowLibrarySource(shared === null);
+  return shared ?? local;
 }

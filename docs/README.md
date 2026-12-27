@@ -1,13 +1,15 @@
 # Savi docs
 
-Savi is a language-learning tool that turns what you actually listen to and
-watch into learning data — vocabulary tracking, spaced review, and AI-generated
+Savi is a language-learning tool that turns what you listen to, watch, and read
+into learning data — vocabulary tracking, spaced review, and AI-generated
 practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
 and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
 scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+the Savi-owned vocabulary and background Review implementation status is tracked
+in [`review-knowledge-roadmap.md`](review-knowledge-roadmap.md);
 the show-selector's learning simulation in
 [`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
 and the attribution they oblige us to show before shipping are in
@@ -21,12 +23,14 @@ the per-endpoint and per-table pages are the detail.)
 
 | Path | What it is |
 |---|---|
-| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Has no UI/HTTP of its own — both backends below link it (the cloud links *only* this shared slice). All Level-1 / serving / dictionary code was moved out to `savi-daemon`. |
+| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Both backends link this crate. |
+| `crates/savi-study` | Shared dictionary lookup, kanji data, annotation, episode synthesis, card rendering, prompts and enrichment parsing for the daemon and cloud. |
 | `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
 | `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| `apps/mobile` | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
 | `apps/web` | The browser client — the shared UI pointed at the cloud. |
-| `packages/ui` | The **shared UI** (React): the learning screens — re-listen player, word lists, synthesis. One codebase for desktop and web. |
+| `packages/ui` | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
 | `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
 | `docs/` | You are here. See the [map](#the-docs) at the bottom. |
 
@@ -264,6 +268,9 @@ cloud's is unauthenticated text.
 - [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
 - [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
 - [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
+- [`ondoku-reading-parity.md`](ondoku-reading-parity.md) — Reading feature matrix, implementation decisions, and verification record.
+- [`reading-cloud-rollout.md`](reading-cloud-rollout.md) — production backend rollout and authenticated cross-device acceptance evidence.
+- [`reading-visual-qa.md`](reading-visual-qa.md) — responsive reader, import, dictionary, and playback QA evidence.
 
 API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc
@@ -404,3 +411,9 @@ keeping some silence.
 
 **Existing deliverables are not repaired by this** — they are already written.
 Re-capturing or rebuilding an affected episode regenerates it correctly.
+
+### Cloud study and request costs
+
+- [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [review cards](cloud-api/post-review-card.md).
+- [Reading routes](cloud-api/get-reading.md) and [reading_documents](database/reading_documents.md).
+- [Live backend compatibility](live-backend-compat.md) and the [request and database egress controls](egress-controls.md).

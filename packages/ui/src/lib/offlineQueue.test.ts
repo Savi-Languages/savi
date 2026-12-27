@@ -4,6 +4,7 @@ import {
   OfflineQueue,
   createQueueStore,
   type EventPoster,
+  describeQueueDrain,
 } from "./offlineQueue";
 import type {
   EngagementSessionPayload,
@@ -60,6 +61,191 @@ const heard = (lineId: number): HeardPayload => ({
   episodeId: "ep1",
   lineId,
   mediaTimeMs: lineId * 1000,
+});
+
+it.each([404, 410, 501])(
+  "keeps a 31-day-old upload after %i until its owner gets a receipt",
+  async (status) => {
+    const store = new MemoryQueueStore();
+    let user = "A";
+    const queue = new OfflineQueue(store, () => user);
+    const original = {
+      lang: "ja",
+      text: "猫",
+      eventId: "old-listen",
+      requireReceipt: true,
+      occurredAtMs: Date.now() - 31 * 86_400_000,
+    };
+    await queue.enqueue("heardText", original);
+    await queue.enqueue("markKnown", { lang: "ja", lemma: "犬" });
+    const { poster } = stubPoster();
+    const attempts: HeardTextPayload[] = [];
+    const unavailable = {
+      ...poster,
+      token: "dev:A",
+      postHeardText: async (p: HeardTextPayload) => {
+        attempts.push(p);
+        throw { status };
+      },
+    };
+    expect(await queue.drain(unavailable, poster)).toMatchObject({
+      posted: 1,
+      remaining: 1,
+    });
+    expect(attempts).toEqual([original]);
+    user = "B";
+    const recovered = new OfflineQueue(store, () => user);
+    const online = {
+      ...poster,
+      get token() {
+        return "dev:" + user;
+      },
+      postHeardText: async (p: HeardTextPayload) => {
+        attempts.push(p);
+        return { lemmas: 1, eventId: p.eventId };
+      },
+    };
+    await recovered.drain(online, poster);
+    expect(attempts).toHaveLength(1);
+    user = "A";
+    expect(await recovered.drain(online, poster)).toMatchObject({
+      posted: 1,
+      remaining: 0,
+    });
+    expect(attempts).toEqual([original, original]);
+    expect(await store.count()).toBe(0);
+  },
+);
+
+it("retains a recent strict upload when the server returns 410", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  await queue.enqueue("heardText", {
+    lang: "ja",
+    text: "雨",
+    eventId: "a",
+    requireReceipt: true,
+    occurredAtMs: Date.now(),
+  });
+  const { poster } = stubPoster();
+  poster.postHeardText = async () => {
+    throw { status: 410 };
+  };
+  expect(await queue.drain(poster, poster)).toMatchObject({ remaining: 1 });
+});
+
+it(
+  "accepts authoritative server expiry " +
+    "even when the client clock disagrees",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heardText", { lang: "es", text: "gato" });
+    const { poster } = stubPoster();
+    poster.postHeardText = async () => ({ lemmas: 0, expired: true });
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 0,
+      expired: 1,
+    });
+    expect(
+      describeQueueDrain({ posted: 0, remaining: 0, expired: 1 }),
+    ).toContain("server declined");
+  },
+);
+
+it(
+  "reuses the durable heard event ID " + "after a lost reply and queue restart",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const payload = { lang: "es", text: "gato", occurredAtMs: Date.now() };
+    const first = await queue.enqueue("heardText", payload);
+    const attempts: HeardTextPayload[] = [];
+    const { poster } = stubPoster();
+    poster.postHeardText = async (p) => {
+      attempts.push(p);
+      if (attempts.length === 1) throw Error("Reply lost after server commit");
+      return { lemmas: 1 };
+    };
+    expect((await queue.drain(poster, poster)).remaining).toBe(1);
+    expect(
+      (await new OfflineQueue(store).drain(poster, poster)).remaining,
+    ).toBe(0);
+    expect(attempts).toEqual([
+      { ...payload, eventId: first.id },
+      { ...payload, eventId: first.id },
+    ]);
+    const second = await queue.enqueue("heardText", payload);
+    await queue.drain(poster, poster);
+    expect(second.id).not.toBe(first.id);
+    expect(attempts[2]).toEqual({ ...payload, eventId: second.id });
+  },
+);
+
+it(
+  "preserves a producer's event ID when moving a native event into a new " +
+    "queue row",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    const payload = {
+      lang: "es",
+      text: "gato",
+      eventId: "native-event-1",
+      occurredAtMs: Date.now(),
+    };
+    await queue.enqueue("heardText", payload, { id: "different-queue-row" });
+    const { poster, posted } = stubPoster();
+    await queue.drain(poster, poster);
+    expect(posted[0].payload).toEqual(payload);
+  },
+);
+
+it(
+  "retains a conflicting heard event instead of silently losing it or " +
+    "retrying with a new ID",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const event = await queue.enqueue("heardText", {
+      lang: "es",
+      text: "gato",
+    });
+    await queue.enqueue(
+      "markKnown",
+      { lang: "es", lemma: "perro" },
+      { ts: event.ts + 1 },
+    );
+    const attempts: HeardTextPayload[] = [];
+    const { poster } = stubPoster();
+    poster.postHeardText = async (p) => {
+      attempts.push(p);
+      throw Object.assign(Error("ID conflict"), { status: 409 });
+    };
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 1,
+      remaining: 1,
+      conflicts: 1,
+    });
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 1,
+      conflicts: 1,
+    });
+    expect(await store.getAll()).toEqual([event]);
+    expect(attempts.map((p) => p.eventId)).toEqual([event.id, event.id]);
+  },
+);
+
+it("explains retained conflicts separately from connectivity failures", () => {
+  expect(describeQueueDrain({ posted: 2, remaining: 1, conflicts: 1 })).toBe(
+    "Sent 2. 1 listening event needs sync repair and remains safely stored; " +
+      "1 total still queued.",
+  );
+  expect(describeQueueDrain({ posted: 1, remaining: 0 })).toBe(
+    "Synced 1 event.",
+  );
+  expect(describeQueueDrain({ posted: 0, remaining: 2 })).toContain(
+    "backend unreachable?",
+  );
 });
 const flag = (lineId: number): FlagPayload => ({ episodeId: "ep1", lineId });
 const known: MarkKnownPayload = { lang: "ja", lemma: "屋根裏" };
@@ -118,101 +304,126 @@ describe("MemoryQueueStore via OfflineQueue.enqueue", () => {
 });
 
 describe("OfflineQueue.drain", () => {
-  it("posts queued events oldest-first, routing each kind to the right endpoint", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("markKnown", known, { id: "c", ts: 30 });
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 10 });
-    await queue.enqueue("flag", flag(1), { id: "b", ts: 20 });
+  it(
+    "posts queued events oldest-first, routing each kind to the right " +
+      "endpoint",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("markKnown", known, { id: "c", ts: 30 });
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 10 });
+      await queue.enqueue("flag", flag(1), { id: "b", ts: 20 });
 
-    const { poster, posted } = stubPoster();
-    const result = await queue.drain(poster, poster);
+      const { poster, posted } = stubPoster();
+      const result = await queue.drain(poster, poster);
 
-    expect(result).toEqual({ posted: 3, remaining: 0 });
-    expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
-    expect(posted[0].payload).toEqual(heard(0));
-    expect(await queue.count()).toBe(0);
-  });
+      expect(result).toEqual({ posted: 3, remaining: 0 });
+      expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
+      expect(posted[0].payload).toEqual(heard(0));
+      expect(await queue.count()).toBe(0);
+    },
+  );
 
-  it("routes each kind to the right backend (heardText + markKnown + review → cloud)", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue(
-      "heardText",
-      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" },
-      { id: "b", ts: 2 },
-    );
-    await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
-    await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
-    await queue.enqueue("review", rate, { id: "e", ts: 5 });
+  it(
+    "routes each kind to the right backend (heardText + markKnown + review " +
+      "→ cloud)",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+      await queue.enqueue(
+        "heardText",
+        {
+          lang: "ja",
+          text: "黙秘",
+          source: "episode:S/E:line:3",
+          occurredAtMs: Date.now(),
+        },
+        { id: "b", ts: 2 },
+      );
+      await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
+      await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
+      await queue.enqueue("review", rate, { id: "e", ts: 5 });
 
-    const cloud = stubPoster();
-    const daemon = stubPoster();
-    await queue.drain(cloud.poster, daemon.poster);
+      const cloud = stubPoster();
+      const daemon = stubPoster();
+      await queue.drain(cloud.poster, daemon.poster);
 
-    expect(daemon.posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
-    expect(cloud.posted.map((p) => p.kind).sort()).toEqual([
-      "heardText",
-      "markKnown",
-      "review",
-    ]);
-    // The rate payload arrives intact — the cloud call is what carries the
-    // client-generated UUIDs that make retries idempotent.
-    expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(
-      rate,
-    );
-  });
+      expect(daemon.posted.map((p) => p.kind).sort()).toEqual([
+        "flag",
+        "heard",
+      ]);
+      expect(cloud.posted.map((p) => p.kind).sort()).toEqual([
+        "heardText",
+        "markKnown",
+        "review",
+      ]);
+      // The rate payload arrives intact — the cloud call is what carries the
+      // client-generated UUIDs that make retries idempotent.
+      expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(
+        rate,
+      );
+    },
+  );
 
-  it("stops on the first network failure and keeps the failed + later events", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
-    await queue.enqueue("heard", heard(2), { id: "c", ts: 3 });
+  it(
+    "stops on the first network failure " +
+      "and keeps the failed + later events",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+      await queue.enqueue("flag", flag(1), { id: "b", ts: 2 });
+      await queue.enqueue("heard", heard(2), { id: "c", ts: 3 });
 
-    const { poster, posted } = stubPoster((rec) => rec.kind === "flag");
-    const result = await queue.drain(poster, poster);
+      const { poster, posted } = stubPoster((rec) => rec.kind === "flag");
+      const result = await queue.drain(poster, poster);
 
-    expect(result).toEqual({ posted: 1, remaining: 2 });
-    expect(posted.map((p) => p.kind)).toEqual(["heard"]);
-    expect(await queue.count()).toBe(2);
+      expect(result).toEqual({ posted: 1, remaining: 2 });
+      expect(posted.map((p) => p.kind)).toEqual(["heard"]);
+      expect(await queue.count()).toBe(2);
 
-    // Recovery: a later drain with a healthy poster flushes the rest, in order.
-    const retry = stubPoster();
-    expect(await queue.drain(retry.poster, retry.poster)).toEqual({
-      posted: 2,
-      remaining: 0,
-    });
-    expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
-  });
+      // Recovery: a later drain with a healthy poster flushes the rest, in
+      // order.
+      const retry = stubPoster();
+      expect(await queue.drain(retry.poster, retry.poster)).toEqual({
+        posted: 2,
+        remaining: 0,
+      });
+      expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
+    },
+  );
 
-  it("is single-flight: a drain started while one is running posts nothing", async () => {
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+  it(
+    "is single-flight: a drain started " + "while one is running posts nothing",
+    async () => {
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
 
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const posted: PostedRecord[] = [];
-    const slowPoster: EventPoster = {
-      postHeard: async (p) => {
-        await gate;
-        posted.push({ kind: "heard", payload: p });
-        return { lemmas: 0 };
-      },
-      postHeardText: async () => ({ lemmas: 0 }),
-      postFlag: async () => ({ flagged: [] }),
-      markKnown: async () => ({ ok: true }),
-      postEvents: async () => ({ stored: 1, maxSeq: 1 }),
-      postReviewRate: async () => ({ stored: 0, maxSeq: 0 }),
-    };
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const posted: PostedRecord[] = [];
+      const slowPoster: EventPoster = {
+        postHeard: async (p) => {
+          await gate;
+          posted.push({ kind: "heard", payload: p });
+          return { lemmas: 0 };
+        },
+        postHeardText: async () => ({ lemmas: 0 }),
+        postFlag: async () => ({ flagged: [] }),
+        markKnown: async () => ({ ok: true }),
+        postEvents: async () => ({ stored: 1, maxSeq: 1 }),
+        postReviewRate: async () => ({ stored: 0, maxSeq: 0 }),
+      };
 
-    const first = queue.drain(slowPoster, slowPoster);
-    const second = await queue.drain(slowPoster, slowPoster); // returns immediately, no double-post
-    expect(second.posted).toBe(0);
-    release();
-    expect(await first).toEqual({ posted: 1, remaining: 0 });
-    expect(posted).toHaveLength(1);
-  });
+      const first = queue.drain(slowPoster, slowPoster);
+      // returns immediately, no double-post
+      const second = await queue.drain(slowPoster, slowPoster);
+      expect(second.posted).toBe(0);
+      release();
+      expect(await first).toEqual({ posted: 1, remaining: 0 });
+      expect(posted).toHaveLength(1);
+    },
+  );
 
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
@@ -226,10 +437,14 @@ describe("OfflineQueue.drain", () => {
 });
 
 describe("createQueueStore", () => {
-  it("falls back to the in-memory store when indexedDB is unavailable (node)", () => {
-    expect(typeof indexedDB).toBe("undefined");
-    expect(createQueueStore()).toBeInstanceOf(MemoryQueueStore);
-  });
+  it(
+    "falls back to the in-memory store " +
+      "when indexedDB is unavailable (node)",
+    () => {
+      expect(typeof indexedDB).toBe("undefined");
+      expect(createQueueStore()).toBeInstanceOf(MemoryQueueStore);
+    },
+  );
 });
 
 describe("engagement sessions route to the cloud", () => {
@@ -263,27 +478,32 @@ describe("engagement sessions route to the cloud", () => {
     ]);
   });
 
-  it("posts whole milliseconds for a session queued with fractional times", async () => {
-    // 0.76.4 previews queued rows like this; the server 422s them and the
-    // queue stops at the first failure, so they must be repaired on the way
-    // out or everything queued behind them stays stuck.
-    const cloud = stubPoster();
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("session", {
-      ...session("s1"),
-      engagedMs: 59_999.6,
-      startedAtMs: 1_753_189_200_000.4,
-      endedAtMs: 1_753_189_260_885.01,
-    });
+  it(
+    "posts whole milliseconds for a " + "session queued with fractional times",
+    async () => {
+      // 0.76.4 previews queued rows like this; the server 422s them and the
+      // queue stops at the first failure, so they must be repaired on the way
+      // out or everything queued behind them stays stuck.
+      const cloud = stubPoster();
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue("session", {
+        ...session("s1"),
+        engagedMs: 59_999.6,
+        startedAtMs: 1_753_189_200_000.4,
+        endedAtMs: 1_753_189_260_885.01,
+      });
 
-    await queue.drain(cloud.poster, stubPoster().poster);
+      await queue.drain(cloud.poster, stubPoster().poster);
 
-    expect((cloud.posted[0].payload as EventBatchPayload).sessions?.[0]).toMatchObject({
-      engagedMs: 60_000,
-      startedAtMs: 1_753_189_200_000,
-      endedAtMs: 1_753_189_260_885,
-    });
-  });
+      expect(
+        (cloud.posted[0].payload as EventBatchPayload).sessions?.[0],
+      ).toMatchObject({
+        engagedMs: 60_000,
+        startedAtMs: 1_753_189_200_000,
+        endedAtMs: 1_753_189_260_885,
+      });
+    },
+  );
 
   it("keeps the session queued when the push fails", async () => {
     const cloud = stubPoster((rec) => rec.kind === "session");
@@ -298,98 +518,292 @@ describe("engagement sessions route to the cloud", () => {
 });
 
 describe("Netflix import delivery", () => {
-  it("keeps one viewing record atomic, retries stable IDs, and refuses another account", async () => {
-    const { buildImportedSessions } = await import("./netflixImport");
-    const sessions = await buildImportedSessions({ title: "Film", date: "2026-09-01", ordinal: 0, line: 2 }, { mediaType: "movie", tmdbId: 1, title: "Film", runtimeMinutes: 51 }, { account: "ishaq", profile: "Ishaq", lang: "ja", timeZone: "UTC", now: Date.UTC(2026, 8, 4) });
-    const queue = new OfflineQueue(new MemoryQueueStore());
-    await queue.enqueue("netflixImport", { account: "ishaq", sessions }, { id: "record-1" });
-    const other = { ...stubPoster().poster, token: "dev:leon" };
-    expect((await queue.drain(other, other)).remaining).toBe(1);
-    const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
-    expect((await queue.drain(failed, failed)).remaining).toBe(1);
-    const accepted = stubPoster();
-    expect(await queue.drain({ ...accepted.poster, token: "dev:ishaq" }, other)).toEqual({ posted: 1, remaining: 0 });
-    expect(accepted.posted).toHaveLength(1);
-    expect(accepted.posted[0].payload).toEqual({ sessions });
-    expect((accepted.posted[0].payload as EventBatchPayload).actions).toBeUndefined();
-    expect((accepted.posted[0].payload as EventBatchPayload).encounters).toBeUndefined();
-  });
-});
-
-it("retains another account import without blocking this account's queue", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue("netflixImport", { account: "old", sessions: [] }, { ts: 1 });
-  await queue.enqueue("netflixImport", { account: "current", sessions: [] }, { ts: 2 });
-  const current = { ...stubPoster().poster, token: "dev:current" };
-  expect(await queue.drain(current, current)).toEqual({ posted: 1, remaining: 1 });
-  const old = { ...stubPoster().poster, token: "dev:old" };
-  expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
-});
-
-it("keeps target feedback attached to its account across retries and account changes", async () => {
-  const store = new MemoryQueueStore();
-  const queue = new OfflineQueue(store);
-  const alice = stubPoster();
-  const bob = stubPoster();
-  Object.assign(alice.poster, { token: "dev:alice" });
-  Object.assign(bob.poster, { token: "dev:bob" });
-  const actions = [
-    {
-      id: "feedback-id",
-      kind: "target_dismissed_known",
-      lang: "es",
-      lemma: "casa",
-      source: "episode:1:S1E1",
-      pos: null,
-      intervalDays: null,
-      occurredAtMs: 1,
-      createdAtMs: 1,
+  it(
+    "keeps one viewing record atomic, retries stable IDs, and refuses " +
+      "another account",
+    async () => {
+      const { buildImportedSessions } = await import("./netflixImport");
+      const sessions = await buildImportedSessions(
+        { title: "Film", date: "2026-09-01", ordinal: 0, line: 2 },
+        { mediaType: "movie", tmdbId: 1, title: "Film", runtimeMinutes: 51 },
+        {
+          account: "ishaq",
+          profile: "Ishaq",
+          lang: "ja",
+          timeZone: "UTC",
+          now: Date.UTC(2026, 8, 4),
+        },
+      );
+      const queue = new OfflineQueue(new MemoryQueueStore());
+      await queue.enqueue(
+        "netflixImport",
+        { account: "ishaq", sessions },
+        { id: "record-1" },
+      );
+      const other = { ...stubPoster().poster, token: "dev:leon" };
+      expect((await queue.drain(other, other)).remaining).toBe(1);
+      const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
+      expect((await queue.drain(failed, failed)).remaining).toBe(1);
+      const accepted = stubPoster();
+      expect(
+        await queue.drain({ ...accepted.poster, token: "dev:ishaq" }, other),
+      ).toEqual({ posted: 1, remaining: 0 });
+      expect(accepted.posted).toHaveLength(1);
+      expect(accepted.posted[0].payload).toEqual({ sessions });
+      expect(
+        (accepted.posted[0].payload as EventBatchPayload).actions,
+      ).toBeUndefined();
+      expect(
+        (accepted.posted[0].payload as EventBatchPayload).encounters,
+      ).toBeUndefined();
     },
-  ];
-  await queue.enqueue("targetFeedback", { account: "alice", actions });
-  await queue.drain(bob.poster, bob.poster);
-  expect(bob.posted).toHaveLength(0);
-  expect(await queue.count()).toBe(1);
-  await queue.drain(alice.poster, alice.poster);
-  expect(alice.posted[0].payload).toEqual({ actions });
-  expect(await queue.count()).toBe(0);
+  );
 });
 
-it("overlays only this account's known and show-scoped queued dismissals", async () => {
-  const queue = new OfflineQueue(new MemoryQueueStore());
-  await queue.enqueue("targetFeedback", {
-    account: "alice",
-    actions: [
+it(
+  "retains another account import " + "without blocking this account's queue",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue(
+      "netflixImport",
+      { account: "old", sessions: [] },
+      { ts: 1 },
+    );
+    await queue.enqueue(
+      "netflixImport",
+      { account: "current", sessions: [] },
+      { ts: 2 },
+    );
+    const current = { ...stubPoster().poster, token: "dev:current" };
+    expect(await queue.drain(current, current)).toEqual({
+      posted: 1,
+      remaining: 1,
+    });
+    const old = { ...stubPoster().poster, token: "dev:old" };
+    expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
+  },
+);
+
+it(
+  "keeps target feedback attached to its account across retries and " +
+    "account changes",
+  async () => {
+    const store = new MemoryQueueStore();
+    const queue = new OfflineQueue(store);
+    const alice = stubPoster();
+    const bob = stubPoster();
+    Object.assign(alice.poster, { token: "dev:alice" });
+    Object.assign(bob.poster, { token: "dev:bob" });
+    const actions = [
       {
+        id: "feedback-id",
         kind: "target_dismissed_known",
         lang: "es",
         lemma: "casa",
-        source: "episode:2:S1E1",
-      },
-      {
-        kind: "target_dismissed_not_this",
-        lang: "es",
-        lemma: "gato",
         source: "episode:1:S1E1",
+        pos: null,
+        intervalDays: null,
+        occurredAtMs: 1,
+        createdAtMs: 1,
       },
-      {
-        kind: "target_dismissed_not_this",
-        lang: "es",
-        lemma: "perro",
-        source: "episode:10:S1E1",
-      },
-      {
-        kind: "target_accepted",
-        lang: "es",
-        lemma: "mesa",
-        source: "episode:1:S1E1",
-      },
-    ],
+    ];
+    await queue.enqueue("targetFeedback", { account: "alice", actions });
+    await queue.drain(bob.poster, bob.poster);
+    expect(bob.posted).toHaveLength(0);
+    expect(await queue.count()).toBe(1);
+    await queue.drain(alice.poster, alice.poster);
+    expect(alice.posted[0].payload).toEqual({ actions });
+    expect(await queue.count()).toBe(0);
+  },
+);
+
+it(
+  "overlays only this account's known " + "and show-scoped queued dismissals",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("targetFeedback", {
+      account: "alice",
+      actions: [
+        {
+          kind: "target_dismissed_known",
+          lang: "es",
+          lemma: "casa",
+          source: "episode:2:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "gato",
+          source: "episode:1:S1E1",
+        },
+        {
+          kind: "target_dismissed_not_this",
+          lang: "es",
+          lemma: "perro",
+          source: "episode:10:S1E1",
+        },
+        {
+          kind: "target_accepted",
+          lang: "es",
+          lemma: "mesa",
+          source: "episode:1:S1E1",
+        },
+      ],
+    });
+    expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
+      new Set(["casa", "gato"]),
+    );
+    expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
+      new Set(),
+    );
+  },
+);
+
+it("checks the owner per send and preserves unowned legacy rows", async () => {
+  const store = new MemoryQueueStore();
+  const line = { lang: "ja", text: "桜", source: "episode:S/E:line:3" };
+  const legacy = new OfflineQueue(store);
+  await legacy.enqueue("heardText", line);
+  let user: string | null = "A";
+  const queue = new OfflineQueue(store, () => user);
+  await queue.enqueue("heardText", line);
+  await queue.enqueue("heardText", line);
+  const { poster, posted } = stubPoster();
+  Object.defineProperty(poster, "token", { get: () => "dev:" + user });
+  const send = poster.postHeardText;
+  poster.postHeardText = async (payload) => {
+    user = "B";
+    return send(payload);
+  };
+  expect((await queue.drain(poster, poster)).posted).toBe(1);
+  expect((await queue.drain(poster, poster)).posted).toBe(0);
+  await queue.enqueue("heardText", { ...line, text: "猫" });
+  expect((await queue.drain(poster, poster)).posted).toBe(1);
+  expect(posted[1].payload).toMatchObject({ text: "猫" });
+  user = "A";
+  expect(await queue.drain(poster, poster)).toEqual({
+    posted: 1,
+    remaining: 0,
   });
-  expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
-    new Set(["casa", "gato"]),
-  );
-  expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
-    new Set(),
-  );
+  expect(await store.count()).toBe(1);
+  expect(posted[2].payload).toMatchObject({ text: "桜" });
 });
+
+it("keeps offline playback and flags with their original login", async () => {
+  const store = new MemoryQueueStore();
+  let user = "a";
+  const queue = new OfflineQueue(store, () => user);
+  await new OfflineQueue(store).enqueue("flag", flag(0));
+  await queue.enqueue("heard", heard(1));
+  await queue.enqueue("flag", flag(2));
+  const { poster, posted } = stubPoster();
+  const a = {
+    ...poster,
+    token: "dev:a",
+    usesAccount: (token?: string | null) => token === "dev:a",
+  };
+  const b = {
+    ...poster,
+    token: "dev:b",
+    usesAccount: (token?: string | null) => token === "dev:b",
+  };
+  user = "b";
+  expect((await queue.drain(b, b)).posted).toBe(0);
+  user = "a";
+  expect((await queue.drain(a, b)).posted).toBe(0);
+  expect((await queue.drain(a, poster)).posted).toBe(0);
+  expect((await queue.drain(a, a)).posted).toBe(2);
+  expect(posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
+  expect(await store.count()).toBe(1);
+});
+
+it(
+  "retains strict-route uploads on old servers without blocking unrelated " +
+    "work",
+  async () => {
+    const store = new MemoryQueueStore(),
+      queue = new OfflineQueue(store);
+    const original = {
+      lang: "ja",
+      text: "猫",
+      eventId: "native-original",
+      occurredAtMs: Date.now(),
+      requireReceipt: true,
+    };
+    await queue.enqueue("heardText", original);
+    await queue.enqueue("heard", heard(1));
+    const { poster } = stubPoster();
+    let attempts = 0;
+    const receiptPoster = {
+      ...poster,
+      postHeardText: async () => {
+        attempts++;
+        throw { status: 404 };
+      },
+    };
+    const result = await queue.drain(receiptPoster, poster);
+    expect(result).toMatchObject({
+      posted: 1,
+      remaining: 1,
+      waitingForServer: 1,
+    });
+    expect(describeQueueDrain(result)).toContain("compatible server");
+    await queue.drain(receiptPoster, poster);
+    expect(attempts).toBe(1);
+    const accepted: unknown[] = [];
+    const restored = {
+      ...poster,
+      postHeardText: async (p: HeardTextPayload) => {
+        accepted.push(p);
+        return { lemmas: 1, eventId: p.eventId };
+      },
+    };
+    expect(await queue.drain(restored, poster)).toMatchObject({
+      posted: 1,
+      remaining: 0,
+    });
+    expect(accepted).toEqual([original]);
+  },
+);
+
+it(
+  "retains native events when a 200 " + "reply has no matching receipt",
+  async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heardText", {
+      lang: "ja",
+      text: "猫",
+      eventId: "native-a",
+      occurredAtMs: Date.now(),
+      requireReceipt: true,
+    });
+    const { poster } = stubPoster();
+    expect(await queue.drain(poster, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+    const wrong = {
+      ...poster,
+      postHeardText: async () => ({
+        lemmas: 0,
+        eventId: "someone-else",
+      }),
+    };
+    expect(await queue.drain(wrong, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+    const expired = {
+      ...poster,
+      postHeardText: async () => ({
+        lemmas: 0,
+        eventId: "native-a",
+        expired: true,
+      }),
+    };
+    expect(await queue.drain(expired, poster)).toMatchObject({
+      posted: 0,
+      remaining: 1,
+    });
+  },
+);

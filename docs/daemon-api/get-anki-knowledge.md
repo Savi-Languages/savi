@@ -48,6 +48,11 @@ This route never changes Anki. The desktop uploads only `lang`, `observedAtMs`, 
 
 ## Related
 
+When preferred prompt fields contain no reportable Japanese, the `Back` field
+is considered as a final fallback for English-front production cards. Mobile
+pre-filters non-Japanese answers and omits answer text when a Japanese prompt
+already supplies the candidate. Neither path splits a sentence into mastery claims.
+
 - [`GET /v2/anki/decks`](./get-anki-decks.md) — list decks for explicit seed import
 - [`PUT /v2/watch-review/knowledge`](../cloud-api/put-watch-review-knowledge.md) — store the compact account snapshot
 - [`POST /v2/anki/import`](./post-anki-import.md) — append seed events from a chosen deck

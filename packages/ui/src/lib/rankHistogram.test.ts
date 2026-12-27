@@ -4,7 +4,9 @@ import { BAND_SIZE, densifyBands, histogramAxis } from "./rankHistogram";
 describe("densifyBands", () => {
   it("turns 1-based band numbers into rank ranges", () => {
     const bins = densifyBands([{ band: 1, count: 5 }]);
-    expect(bins).toEqual([{ band: 1, startRank: 0, endRank: 1000, label: "1–1000", count: 5 }]);
+    expect(bins).toEqual([
+      { band: 1, startRank: 0, endRank: 1000, label: "1–1000", count: 5 },
+    ]);
   });
 
   // The cloud tallies gains into a BTreeMap keyed by band, so bands with no
@@ -18,7 +20,11 @@ describe("densifyBands", () => {
     ]);
     expect(bins.map((b) => b.band)).toEqual([1, 2, 3, 4]);
     expect(bins.map((b) => b.count)).toEqual([7, 0, 0, 2]);
-    expect(bins[3]).toMatchObject({ startRank: 3000, endRank: 4000, label: "3001–4000" });
+    expect(bins[3]).toMatchObject({
+      startRank: 3000,
+      endRank: 4000,
+      label: "3001–4000",
+    });
   });
 
   // Always anchored at rank 0, even when the lowest gain is far out: a show
@@ -37,7 +43,12 @@ describe("densifyBands", () => {
   });
 
   it("sums duplicate band entries rather than dropping one", () => {
-    expect(densifyBands([{ band: 2, count: 3 }, { band: 2, count: 4 }])[1].count).toBe(7);
+    expect(
+      densifyBands([
+        { band: 2, count: 3 },
+        { band: 2, count: 4 },
+      ])[1].count,
+    ).toBe(7);
   });
 
   it("agrees with BAND_SIZE", () => {
@@ -47,13 +58,20 @@ describe("densifyBands", () => {
 
 describe("histogramAxis", () => {
   const bins = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ startRank: i * 1000, endRank: (i + 1) * 1000 }));
+    Array.from({ length: n }, (_, i) => ({
+      startRank: i * 1000,
+      endRank: (i + 1) * 1000,
+    }));
 
-  it("spans the full rank range and ticks every bin edge when there are few", () => {
-    const { domain, ticks } = histogramAxis(bins(4));
-    expect(domain).toEqual([0, 4000]);
-    expect(ticks).toEqual([0, 1000, 2000, 3000, 4000]);
-  });
+  it(
+    "spans the full rank range and ticks " +
+      "every bin edge when there are few",
+    () => {
+      const { domain, ticks } = histogramAxis(bins(4));
+      expect(domain).toEqual([0, 4000]);
+      expect(ticks).toEqual([0, 1000, 2000, 3000, 4000]);
+    },
+  );
 
   // Ticks are EDGES, not bar centres — that is what makes it read as a
   // continuous axis rather than four labelled columns.

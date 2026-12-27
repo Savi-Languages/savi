@@ -17,7 +17,8 @@ const memo = new Map<string, Art | null>();
 const inFlight = new Map<string, Promise<Art | null>>();
 
 /** Both shapes TMDB gives us. Tiles are 16:9, so the backdrop is the primary
- *  and the poster is the fallback — the reverse of what the API name suggests. */
+ *  and the poster is the fallback — the reverse of what the API name suggests.
+ */
 export interface Art {
   posterUrl: string | null;
   backdropUrl: string | null;
@@ -29,46 +30,60 @@ export interface Art {
  * `enabled: false` skips the request entirely — used for shows that already
  * have artwork from a cheaper source (a YouTube thumbnail needs no lookup).
  */
-export function usePoster(showKey: string, title: string, enabled = true): Art | null {
-  const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
+export function usePoster(
+  showKey: string,
+  title: string,
+  enabled = true,
+): Art | null {
+  // A stable show ID can arrive with a different search title after a rename.
+  const lookupKey = JSON.stringify([showKey, title]);
+  const [result, setResult] = useState(() => ({
+    key: lookupKey,
+    art: memo.get(lookupKey) ?? null,
+  }));
 
   useEffect(() => {
     if (!enabled || !showKey || !title) return;
-    if (memo.has(showKey)) {
-      setArt(memo.get(showKey) ?? null);
+    if (memo.has(lookupKey)) {
+      setResult({ key: lookupKey, art: memo.get(lookupKey) ?? null });
       return;
     }
 
     let alive = true;
-    let pending = inFlight.get(showKey);
+    let pending = inFlight.get(lookupKey);
     if (!pending) {
       pending = api
         .showPoster(showKey, title)
         .then((r): Art | null =>
           r.posterUrl || r.backdropUrl
-            ? { posterUrl: r.posterUrl ?? null, backdropUrl: r.backdropUrl ?? null }
+            ? {
+                posterUrl: r.posterUrl ?? null,
+                backdropUrl: r.backdropUrl ?? null,
+              }
             : null,
         )
         // 501 (no token configured), 401, offline — all mean the same thing to
         // a caller that has a tile to fall back on.
         .catch(() => null)
         .then((resolved) => {
-          memo.set(showKey, resolved);
-          inFlight.delete(showKey);
+          memo.set(lookupKey, resolved);
+          inFlight.delete(lookupKey);
           return resolved;
         });
-      inFlight.set(showKey, pending);
+      inFlight.set(lookupKey, pending);
     }
     void pending.then((resolved) => {
-      if (alive) setArt(resolved);
+      if (alive) setResult({ key: lookupKey, art: resolved });
     });
 
     return () => {
       alive = false;
     };
-  }, [showKey, title, enabled]);
+  }, [showKey, title, enabled, lookupKey]);
 
-  return art;
+  return enabled && showKey && title && result.key === lookupKey
+    ? result.art
+    : null;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */

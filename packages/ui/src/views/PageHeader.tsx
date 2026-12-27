@@ -11,7 +11,12 @@ interface Props {
 
 /** The header every in-shell page uses, so they line up with each other.
  *  Full-bleed episode views keep their own `.topbar` from styles.css. */
-export default function PageHeader({ title, subtitle, onBack, actions }: Props) {
+export default function PageHeader({
+  title,
+  subtitle,
+  onBack,
+  actions,
+}: Props) {
   return (
     <header className="flex items-center gap-3">
       {onBack && (
@@ -19,14 +24,25 @@ export default function PageHeader({ title, subtitle, onBack, actions }: Props) 
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] text-2xl leading-none text-muted hover:bg-surface-2 hover:text-text"
+          className={
+            "-ml-2 flex h-10 w-10 items-center justify-center rounded-[10px] " +
+            "text-2xl leading-none text-muted hover:bg-surface-2 " +
+            "hover:text-text"
+          }
         >
           ‹
         </button>
       )}
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="truncate text-sm text-muted">{subtitle}</p>}
+        <h1 className="truncate text-xl font-semibold tracking-tight">
+          {title}
+        </h1>
+        {/* Wraps rather than truncates: a subtitle is a whole sentence, and on
+            a phone the actions leave it too little room to survive one line —
+            Media's read "Simulate a TV show's gain b…". */}
+        {subtitle && (
+          <p className="text-sm text-muted text-pretty">{subtitle}</p>
+        )}
       </div>
       {actions}
     </header>

@@ -3,7 +3,9 @@
 The all-Rust source-of-truth API (CLAUDE.md restructure). Stores the
 append-only event log in Postgres, serves event sync, and computes Level-2
 projections for thin web/mobile clients using **the same savi-core code the
-daemon runs** — so reports never diverge.
+daemon runs** — so reports never diverge. It also stores account-owned Reading
+documents and versioned progress without turning presentation state into
+learning evidence.
 
 ## Endpoints
 
@@ -14,14 +16,18 @@ daemon runs** — so reports never diverge.
 | POST | `/v2/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
 | GET  | `/v2/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
 | POST | `/v2/words/mark-known` | record `marked_known` for the user |
+| POST | `/v2/study/coverage` | refresh vocabulary labels without resending a transcript |
+| GET/POST | `/v2/reading` | list or create account-owned Reading documents |
+| GET/PUT | `/v2/reading/{id}` | read a document or save version-checked progress |
+| GET | `/v2/reading/{id}/evidence` | analyze a bounded passage page against current evidence |
 
 The cloud is the **sole source of truth + Level-2 engine**: web AND desktop read
 words from here. Sync is **push-only** — clients (the web app, and the desktop
 draining the daemon's local outbox) `POST /v2/events` under the user's token;
-there is no pull and no cursor. All routes require
-`Authorization: Bearer <supabase-jwt>`. Read endpoints still to add (same fetch →
-savi-core shape): synthesis, word detail (`/v2/words/{lang}/{term}`),
-review-due, stats/today.
+there is no pull and no cursor. Except for the documented health, build-info,
+and OAuth callback routes, requests require a Supabase JWT in the
+`Authorization: Bearer <supabase-jwt>` header. The complete route list and request
+contracts live in [`../../docs/cloud-api/`](../../docs/cloud-api/).
 
 ## Auth
 
@@ -97,8 +103,10 @@ below in one command — it reuses a cloud already serving on :8080, else spawns
 the in-memory one and stops it when the app exits. Append `--db` to run the
 spawned cloud against the **real Supabase Postgres** instead (loads
 `crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`. (To run
-an app against the **deployed** cloud instead, use `pnpm dev:remote:desktop` /
-`pnpm dev:remote:web` — the run.app URL is baked into those scripts.)
+an app against the **deployed** cloud instead, use `pnpm dev:prod:desktop` /
+`pnpm dev:prod:web` — the production domain is baked into those scripts. To run
+it against the throwaway dev cloud, redeployed from this checkout when its code
+differs, use `pnpm dev:remote:desktop --db` / `pnpm dev:remote:web --db`.)
 
 Manually, the pieces are:
 
@@ -116,7 +124,7 @@ JWT is sent to changes.
 **⚠ In-memory cloud eats outbox pushes.** The desktop's push loop drains the
 daemon outbox into whatever cloud the app points at. Against the DEFAULT
 (in-memory) local cloud, the push is acked — rows get marked `synced` — and the
-events vanish when that cloud exits. Use `--db` (or `dev:remote:*`) whenever
+events vanish when that cloud exits. Use `--db` (or `dev:prod:*`) whenever
 captured events matter. Recovery is always possible because outbox rows are
 never deleted: set `sync_status='pending'` again in the daemon SQLite
 (`~/Library/Application Support/dev.leoncao.savi/savi.db`) and the next drain

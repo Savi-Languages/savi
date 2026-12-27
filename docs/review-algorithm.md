@@ -48,6 +48,10 @@ with one config vector of weights (`DepthWeights`, `review.rs`):
 | hover-gloss encounter, **held ≥ 1 s** | `hover_lapse` (λ) | **0.6 — a partial lapse, not growth** | full | +λ of the "Again" step |
 | hover-gloss encounter, brief or unmeasured | `hover_glossed` | 0.20 | full | +25% of the "Again" step (`hover_difficulty_step`) |
 | a word co-occurring in a played example line | `line_incidental` | 0.04 · R | partial | unchanged |
+| a scene line shown as text (`chat:read:`) | `chat_read` | **0.25 · R** | partial | unchanged |
+| the same scene line spoken aloud (`chat:heard:`) | `chat_heard` | **0.25 · R** | partial | unchanged |
+| the learner produced a word in a scene, unaided (`chat:spoken:`) | `chat_spoken` | **0.40 · R** | partial | unchanged |
+| the learner produced a word that was on screen (`chat:echo:`) | `chat_echo` | **0.10 · R** | partial | unchanged |
 | comprehension review → production pair | `cross_from_comprehension` | 0.50 | full | unchanged |
 | production review → comprehension pair | `cross_from_production` | 1.00 | full | unchanged |
 
@@ -522,6 +526,50 @@ Level 2: `bare_read` (`watch:`), `bare_heard` (`ambient:`), `bare_relisten`
 existing log for free — historical rows are all written as `bare` and events are
 immutable, so new contexts would reclassify nothing. Same division of
 responsibility as the `plausible_instant` filter.
+
+### Scene practice (SV-10) — four more, one segment deeper
+
+Situation practice adds four `bare` sources, and they follow the same
+precedent for the same reason. One prefix could not carry them, because a
+scene produces four different acts, so `bare_for_source` inspects a second
+segment for `chat:` only: `chat:<modality>:<sceneId>`.
+
+- **`chat_read` / `chat_heard` (0.25)** sit above `bare_read`'s 0.20. A
+  subtitle can be skimmed while the video runs on; a line in a scene is one the
+  learner has to answer, and that response obligation is the evidence they took
+  it in. Shown and spoken are separate encounters — reading a sentence and
+  hearing it are different retrievals, and for a listening-first product the
+  difference is the product.
+- **`chat_spoken` (0.40)** is unaided production: recall plus articulation with
+  nothing on screen to copy from. The deepest signal the passive log carries,
+  and still well below a graded 1.0, because nobody asked and nobody marked it
+  right.
+- **`chat_echo` (0.10)** prices the **echo hazard**. A scene deliberately feeds
+  the learner its target words — the planner picks them, characters work them
+  in, the steer pushes them forward — so repeating one that is visible on
+  screen is copying, not retrieval. It is level with `glossed`, because in
+  effect the answer was handed over. The encounter is never dropped: production
+  counts whether or not it was correct and whether or not it was cued, and only
+  the weight changes.
+
+Which of the two a word gets is decided **client-side**, because the client is
+the only party that knows what it rendered and when (a one-minute window). The
+cloud sees a posted line; the model sees its own output.
+
+All four scale by R like the other unaided contexts, which is the guard that
+matters here: a word the model believes the learner does not know earns almost
+nothing even if they echo it.
+
+**None of them are fitted yet**, and cannot be — no log contains a scene. They
+stay pinned at their anchored values until real data exists, which the
+trainer's `selection_frees_the_parameters_the_generator_actually_used` test
+asserts explicitly. A separate test feeds the generator synthetic scene
+encounters and checks the four become identifiable, so the difference between
+"no data yet" and "the routing was never wired up" is visible.
+
+Generated scene lines are excluded from `encountered_as`: a flashcard's example
+sentence is a quality-sensitive surface, and a model's improvisation is not the
+same evidence as a line the learner met in the wild.
 
 ### How it decides what it may fit
 

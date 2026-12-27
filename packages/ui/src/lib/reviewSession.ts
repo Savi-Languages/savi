@@ -184,7 +184,12 @@ export function flip(state: SessionState): SessionState {
  *  Merges into an existing pending repeat for the same card rather than
  *  stacking two presentations of it — failing two senses of one word should
  *  bring the word back once, asking about both. */
-function requeue(queue: Presentation[], pos: number, cardIndex: number, sense: number): Presentation[] {
+function requeue(
+  queue: Presentation[],
+  pos: number,
+  cardIndex: number,
+  sense: number,
+): Presentation[] {
   const target = Math.min(pos + 1 + RELEARN_GAP, queue.length);
   const existing = queue.findIndex(
     (p, i) => i > pos && p.cardIndex === cardIndex && !p.senses.includes(sense),
@@ -197,7 +202,12 @@ function requeue(queue: Presentation[], pos: number, cardIndex: number, sense: n
     };
     return merged;
   }
-  if (queue.some((p, i) => i > pos && p.cardIndex === cardIndex && p.senses.includes(sense))) {
+  if (
+    queue.some(
+      (p, i) =>
+        i > pos && p.cardIndex === cardIndex && p.senses.includes(sense),
+    )
+  ) {
     return queue; // already coming back for exactly this sense
   }
   const next = queue.slice();
@@ -249,7 +259,9 @@ export function rate(
     ratings: state.ratings,
   };
   const queue =
-    rating === 1 ? requeue(state.queue, state.pos, p.cardIndex, senseIndex) : state.queue;
+    rating === 1
+      ? requeue(state.queue, state.pos, p.cardIndex, senseIndex)
+      : state.queue;
 
   const lastSlot = state.slot >= p.senses.length - 1;
   const next: SessionState = lastSlot
@@ -257,7 +269,11 @@ export function rate(
     : { ...state, queue, slot: state.slot + 1 };
 
   return {
-    state: { ...next, ratings: [...state.ratings, rated], past: [...state.past, snapshot] },
+    state: {
+      ...next,
+      ratings: [...state.ratings, rated],
+      past: [...state.past, snapshot],
+    },
     rated,
   };
 }
@@ -278,7 +294,10 @@ export function rate(
  * it, and re-hiding it would invite grading a recall you have already been
  * given — which is worse than useless, because the scheduler would believe it.
  */
-export function undo(state: SessionState): { state: SessionState; undone: RatingRecord | null } {
+export function undo(state: SessionState): {
+  state: SessionState;
+  undone: RatingRecord | null;
+} {
   const snapshot = state.past[state.past.length - 1];
   if (!snapshot || state.ratings.length === 0) return { state, undone: null };
   return {
@@ -361,7 +380,9 @@ export function buildRatePayload(
   encounterId: string,
 ): ReviewRatePayload {
   const context =
-    record.direction === "comprehension" ? "review_comprehension" : "review_production";
+    record.direction === "comprehension"
+      ? "review_comprehension"
+      : "review_production";
   return {
     review: {
       id: reviewId,
@@ -392,7 +413,10 @@ export function buildRatePayload(
 
 /** Clamp a slider/settings value into the legal session-size range. */
 export function clampSessionSize(value: unknown): number {
-  const n = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : NaN;
+  const n =
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.round(value)
+      : NaN;
   if (Number.isNaN(n)) return DEFAULT_SESSION_SIZE;
   return Math.min(MAX_SESSION_SIZE, Math.max(MIN_SESSION_SIZE, n));
 }

@@ -19,28 +19,43 @@ import { ensureBundledFfmpeg } from "./ensure-ffmpeg.mjs";
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const scripts = JSON.parse(read("package.json")).scripts;
 
-test("every command that compiles the desktop crate ensures ffmpeg first", () => {
-  // dev goes through package.json; build goes through build-desktop.mjs, which
-  // has its own guards to run first (it must not spend ten minutes building
-  // ffmpeg before failing "wrong host OS").
-  for (const name of ["dev:remote:desktop", "dev:local:desktop"]) {
+test(
+  "every command that compiles the " +
+    "desktop crate ensures ffmpeg " +
+    "first",
+  () => {
+    // dev goes through package.json; build goes through build-desktop.mjs,
+    // which has its own guards to run first (it must not spend ten minutes
+    // building ffmpeg before failing "wrong host OS").
+    for (const name of [
+      "dev:prod:desktop",
+      "dev:remote:desktop",
+      "dev:local:desktop",
+    ]) {
+      assert.match(
+        scripts[name],
+        /ensure-ffmpeg\.mjs/,
+        `${name} must ensure the sidecar before anything compiles`,
+      );
+    }
     assert.match(
-      scripts[name],
-      /ensure-ffmpeg\.mjs/,
-      `${name} must ensure the sidecar before anything compiles`,
+      read("scripts/build-desktop.mjs"),
+      /ensureBundledFfmpeg/,
+      "build-desktop.mjs must go through the same helper, so the remedy is " +
+        "worded once",
     );
-  }
-  assert.match(
-    read("scripts/build-desktop.mjs"),
-    /ensureBundledFfmpeg/,
-    "build-desktop.mjs must go through the same helper, so the remedy is worded once",
-  );
-});
+  },
+);
 
 test("web-only commands do not", () => {
   // apps/web never bundles a sidecar; making a browser dev run build ffmpeg
   // would be a minutes-long detour for nothing.
-  for (const name of ["dev:remote:web", "dev:local:web", "build:web"]) {
+  for (const name of [
+    "dev:prod:web",
+    "dev:remote:web",
+    "dev:local:web",
+    "build:web",
+  ]) {
     assert.doesNotMatch(scripts[name], /ffmpeg/, `${name} has no use for it`);
   }
 });
@@ -78,6 +93,10 @@ test("a failed fetch explains the remedy instead of just failing", async () => {
     log: () => {},
   });
   assert.equal(result.ok, false);
-  assert.match(result.message, /network is unreachable/, "says what went wrong");
+  assert.match(
+    result.message,
+    /network is unreachable/,
+    "says what went wrong",
+  );
   assert.match(result.message, /fetch:ffmpeg/, "and how to get out of it");
 });

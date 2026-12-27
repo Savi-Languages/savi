@@ -1,0 +1,15 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Open offline dictionary QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "Reader settings"
+- scrollUntilVisible:
+    element: "Download Japanese dictionary"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "Close Reader settings"
+- takeScreenshot: native-fixed-settings-header
+- tapOn: "Close Reader settings"
+- assertVisible: "Play"

@@ -18,6 +18,10 @@ authoritative record of provenance and of what was changed. This page is the
 > reach (an About screen, a Settings → Licences page, or a bundled
 > `THIRD-PARTY-NOTICES` file that the installer includes).
 
+## Reading dictionary addition
+
+Reading includes [kanji JLPT levels](../crates/savi-study/src/data/KANJI-LEVELS-ATTRIBUTION.md) extracted from David Luz Gouveia’s kanji-data, under the included MIT license. Only `jlpt_new` is retained; these unofficial levels come from Jonathan Waller’s resources. Reader settings expose attribution and a license link. They describe individual kanji, not an inferred JLPT level for a word.
+
 ## The datasets
 
 | Data | Used by | Licence | What that requires |

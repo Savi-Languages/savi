@@ -1,10 +1,26 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  loadTranscriptSync,
+  resetTranscriptSync,
+} from "../lib/transcriptSyncSettings";
+import {
+  loadWordToolsPreference,
+  resetWordToolsPreference,
+} from "../lib/wordToolsPreference";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
-import { loadAudioSync } from "../lib/audioSyncSettings";
-import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
-import { loadCondensedPlayback } from "../lib/condensedPlayback";
-import { loadAppLang } from "../lib/appLang";
-import { api, positions } from "../lib/instances";
+import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
+import {
+  loadCaptureConsent,
+  resetCaptureConsent,
+  useConsentState,
+} from "../lib/captureConsent";
+import {
+  playbackChoice,
+  loadCondensedPlayback,
+  resetCondensedPlayback,
+} from "../lib/condensedPlayback";
+import { languageChoice, loadAppLang, resetAppLang } from "../lib/appLang";
+import { api, drive, positions } from "../lib/instances";
 import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
 import ConsentScreen from "./ConsentScreen";
@@ -12,72 +28,287 @@ import LoginForm from "./LoginForm";
 
 interface Props {
   client: SupabaseClient;
-  /** Called when auth is ready and there is no session, including on startup. */
+  beforeSignOut?: () => Promise<boolean>;
+  signOutSession?: SupabaseClient["auth"]["signOut"];
+  signInPaused?: boolean;
   onSignedOut?: () => void;
   /** Rendered once signed in, given the session + a sign-out callback. */
-  signedIn: (session: Session, signOut: () => ReturnType<SupabaseClient["auth"]["signOut"]>) => ReactNode;
+  signedIn: (session: Session, signOut: () => void) => ReactNode;
 }
 
 /**
  * The shared cloud-auth gate for EVERY cloud client (web + desktop). Tracks the
  * Supabase session, mirrors its access token onto the shared `ApiClient`, shows
- * `<LoginForm>` until signed in, then renders `signedIn`. Hosts supply only what
- * to render when authed (their own views) — the gate itself is identical across
- * hosts, so the auth structure is never duplicated per platform.
+ * `<LoginForm>` until signed in, then renders `signedIn`. Hosts supply only
+ * what to render when authed (their own views) — the gate itself is identical
+ * across hosts, so the auth structure is never duplicated per platform.
  */
-export default function AuthGate({ client, onSignedOut, signedIn }: Props) {
-  const { session, ready } = useSession(client);
+export default function AuthGate({
+  client,
+  beforeSignOut,
+  signOutSession,
+  signInPaused,
+  onSignedOut,
+  signedIn,
+}: Props) {
+  const { session, ready, error, retry } = useSession(client);
   const consent = useConsentState();
+  const [configuredAccount, setConfiguredAccount] = useState<string | null>(
+    null,
+  );
+  const [preferences, setPreferences] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [admitted, setAdmitted] = useState(false);
+  const [exit, setExit] = useState<{
+    account: string;
+    failed: boolean;
+  } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retrySettings = useRef<() => void>(() => {});
+  const previous = useRef<string | null>(null);
+  const account = session?.user.id ?? "";
+  const token = session?.access_token ?? "";
 
   useEffect(() => {
     if (ready && !session) onSignedOut?.();
-  }, [onSignedOut, ready, session]);
-
-  // Preserve a cold-start deep link and same-account token refreshes.
-  // A direct account switch must clear the old episode just like logout.
-  const previousAccount = useRef<string | null>(null);
+  }, [ready, session, onSignedOut]);
 
   useEffect(() => {
-    const token = session?.access_token ?? "";
-    const account = session?.user.id ?? null;
-    const leavingAccount = previousAccount.current !== null &&
-      previousAccount.current !== account;
-    previousAccount.current = account;
-    api.setToken(token);
-    if (leavingAccount) resetRoute();
-    if (!token || leavingAccount) resetCaptureConsent();
-    // URL tokens are keyed by the user, so the next account's links (and its
-    // back stack) don't resolve to this one's shows. Stable per user, so a
-    // link reopens on any of their devices.
-    setRouteSalt(account ?? "");
-    // Resume points too: the next account on this device must not resume at
-    // (or push to its own cloud) this one's position. Runs after the
-    // signed-out commit, so the player's unmount flush still lands here.
-    positions.setUser(account);
-    // Load the user's roaming cloud settings (audio-sync config) HERE, right
-    // after the token is set — not in <App>. App is a child, so its effects
-    // run BEFORE this parent effect; loading there raced the token and fell
-    // back to defaults on a fresh device (sync looked "off" until re-enabled).
-    // Re-runs on token refresh, so a change made on another device propagates.
-    if (token) {
-      void loadAudioSync(api);
-      // The roaming target language, shared with the browser extension (SV-8).
-      void loadAppLang(api);
-      // Play-time condensation toggle (skip gaps between dialogue).
-      void loadCondensedPlayback(api);
-      // Whether this account has been told what Savi listens to (SV-37).
-      void loadCaptureConsent(api);
+    if (!ready) return;
+    const changed = previous.current !== account;
+    if (changed) {
+      // A direct switch also needs to forget the previous user's deep link.
+      if (previous.current) resetRoute();
+      previous.current = account;
+      drive.clearToken();
+      resetCaptureConsent();
+      resetTranscriptSync();
+      resetWordToolsPreference();
+      resetAudioSync();
+      resetAppLang(account, api.baseUrl);
+      resetCondensedPlayback();
+      setPreferences("loading");
+      setAdmitted(false);
+      setExit(null);
     }
-  }, [session]);
+    api.setToken(token);
+    setConfiguredAccount(account);
+    setRouteSalt(account);
+    positions.setUser(account || null);
+    setRetrying(false);
+    if (!account || !token) return;
 
-  if (!ready) {
+    let stopped = false;
+    let busy = false;
+    let failed = false;
+    let offlineSnapshot = false;
+    let delay = 5_000;
+    let timer: ReturnType<typeof setTimeout>;
+    const active = () => !stopped;
+    const language = languageChoice();
+    const playback = playbackChoice();
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => void retry(),
+        Math.max(delay, Math.ceil(api.settingsRetryDelay())),
+      );
+      delay = Math.min(delay * 2, 30_000);
+    };
+
+    // One settings snapshot per attempt. Local choices made during recovery
+    // take precedence, including edits between a failure and its retry.
+    async function check(initial: boolean, manual = false) {
+      const settings = manual
+        ? api.getSettings("captureConsent", { retry: "immediate" })
+        : api.getSettings("captureConsent");
+      void loadTranscriptSync(api, settings, active);
+      void loadWordToolsPreference(api, settings, active);
+      const [audio, lang, condensed, snapshot] = await Promise.all([
+        loadAudioSync(api, settings, active),
+        language === languageChoice()
+          ? loadAppLang(api, settings, active)
+          : "loaded",
+        playback === playbackChoice()
+          ? loadCondensedPlayback(api, settings, active)
+          : "loaded",
+        settings.catch(() => null),
+        loadCaptureConsent(api, {
+          settings,
+          active,
+          retry: !initial || !changed,
+        }),
+      ]);
+      if (stopped) return;
+      // Cached disclosure consent permits offline entry. Transcript uploads
+      // still require a live settings response after reconnecting.
+      offlineSnapshot = snapshot?.offline === true;
+      failed =
+        !snapshot ||
+        audio !== "loaded" ||
+        (lang !== "loaded" && language === languageChoice()) ||
+        (condensed !== "loaded" && playback === playbackChoice());
+      setPreferences(failed ? "error" : "ready");
+      if (failed || offlineSnapshot) schedule();
+      if (!failed) setAdmitted(true);
+    }
+
+    async function retry(trigger: "timer" | "reconnect" | "manual" = "timer") {
+      if (stopped || busy || (!failed && !offlineSnapshot)) return;
+      clearTimeout(timer);
+      if (navigator.onLine === false) {
+        schedule();
+        return;
+      }
+      busy = true;
+      setRetrying(true);
+      try {
+        if (trigger !== "timer" || offlineSnapshot)
+          api.retrySettingsConnection();
+        await check(false, trigger === "manual");
+      } finally {
+        busy = false;
+        if (!stopped) setRetrying(false);
+      }
+    }
+    let lastWake = -Infinity;
+    const wake = () => {
+      if (document.hidden || Date.now() - lastWake < 5_000) return;
+      lastWake = Date.now();
+      void retry("reconnect");
+    };
+    const reconnect = () => void retry("reconnect");
+    retrySettings.current = () => void retry("manual");
+    window.addEventListener("online", reconnect);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    void check(true);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      retrySettings.current = () => {};
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [ready, token, account]);
+
+  const signOut = async () => {
+    const attempt = { account, failed: false };
+    setExit(attempt);
+    try {
+      if (beforeSignOut && !(await beforeSignOut()))
+        throw new Error("Desktop sync did not stop");
+      if (previous.current !== account) return;
+      const result = await (signOutSession
+        ? signOutSession()
+        : client.auth.signOut());
+      // A successful logout publishes SIGNED_OUT through useSession.
+      if (!result?.error) return;
+    } catch {
+      // The account remains signed in. Offer retry without restarting sync.
+    }
+    setExit((current) =>
+      current === attempt ? { account, failed: true } : current,
+    );
+  };
+
+  if (error)
+    return (
+      <div className="auth">
+        <p role="alert">{error}</p>
+        <button onClick={retry}>Retry sign-in</button>
+      </div>
+    );
+  if (
+    !ready ||
+    (session && (!token || configuredAccount !== session.user.id)) ||
+    (session && preferences === "loading")
+  ) {
     return (
       <div className="auth">
         <p className="auth-sub">Loading…</p>
       </div>
     );
   }
+  if (signInPaused) {
+    return (
+      <div className="auth">
+        <p className="auth-sub" role="status">
+          Stopping desktop sync…
+        </p>
+      </div>
+    );
+  }
   if (!session) return <LoginForm client={client} />;
+  // Unmount the signed-in host immediately. In particular, a slow or failed
+  // sign-out must not let a token refresh restart desktop uploads.
+  if (exit?.account === account) {
+    return (
+      <div className="auth">
+        <section className="auth-card">
+          {exit.failed ? (
+            <>
+              <p role="alert">
+                Sign out could not finish. Check your connection and try again.
+              </p>
+              <button className="auth-button" onClick={() => void signOut()}>
+                Retry sign out
+              </button>
+              <button className="auth-switch" onClick={() => setExit(null)}>
+                Stay signed in
+              </button>
+            </>
+          ) : (
+            <p className="auth-sub" role="status">
+              Signing out…
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  }
+  if (consent.status === "error" || (preferences === "error" && !admitted)) {
+    return (
+      <div className="auth">
+        <section
+          className="auth-card"
+          aria-labelledby="settings-recovery-title"
+          aria-busy={retrying}
+        >
+          <h1 className="auth-title" id="settings-recovery-title">
+            Let’s reconnect
+          </h1>
+          <p className="auth-sub" role="alert">
+            Your account settings could not load.
+          </p>
+          <p className="auth-notice">
+            Your local recordings are still on this device. Sync is paused until
+            we can verify your settings.
+          </p>
+          <p className="auth-notice" role="status">
+            {retrying
+              ? "Checking your connection…"
+              : "We’ll retry automatically. You can also try again now."}
+          </p>
+          <button
+            className="auth-button"
+            disabled={retrying}
+            onClick={() => retrySettings.current()}
+          >
+            {retrying ? "Retrying…" : "Retry now"}
+          </button>
+          <button
+            className="auth-switch auth-recovery-signout"
+            onClick={() => void signOut()}
+          >
+            Sign out
+          </button>
+        </section>
+      </div>
+    );
+  }
   // Consent is loaded by the effect above, which runs AFTER the first render —
   // so `unknown` is the normal state for a moment on every boot, not an error.
   // Showing the loading state through it is what stops the disclosure flashing
@@ -90,7 +321,7 @@ export default function AuthGate({ client, onSignedOut, signedIn }: Props) {
     );
   }
   if (consent.status === "needed") {
-    return <ConsentScreen onDecline={() => void client.auth.signOut()} />;
+    return <ConsentScreen onDecline={() => void signOut()} />;
   }
-  return <>{signedIn(session, () => client.auth.signOut())}</>;
+  return <>{signedIn(session, () => void signOut())}</>;
 }

@@ -1,10 +1,18 @@
-use savi_core::{analyzer::AnalyzerRegistry, review::Deck, subtitle::parse_subtitles, targets::*};
+use savi_core::{
+    analyzer::AnalyzerRegistry, review::Deck, subtitle::parse_subtitles,
+    targets::*,
+};
 use std::collections::HashSet;
 
 #[test]
 fn profiles_use_lemmas_scrub_noise_and_preserve_first_and_shortest_cues() {
     let analyzer = AnalyzerRegistry::new().get("es").unwrap();
-    let cues = parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\n[sonido] La casa es una casa grande.\n\n2\n00:00:04,000 --> 00:00:06,000\nCasas.\n").unwrap();
+    let cues = parse_subtitles(
+        "1\n00:00:01,000 --> 00:00:03,000\n[sonido] La \
+         casa es una casa grande.\n\n2\n00:00:04,000 --> 00:00:06,000\
+          \nCasas.\n",
+    )
+    .unwrap();
     let profile = build_profile(analyzer.as_ref(), &cues);
     let house = profile.lemmas.iter().find(|l| l.lemma == "casa").unwrap();
     assert_eq!(house.count, 3);
@@ -62,7 +70,8 @@ fn rules_exclude_known_and_suppressed_and_never_pad_a_short_list() {
 }
 
 #[test]
-fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence() {
+fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence()
+{
     let first = profile(vec![word("shared", 2)]);
     let future = profile(vec![word("shared", 2), word("future", 3)]);
     let ranked = score_profiles(
@@ -78,7 +87,8 @@ fn season_includes_words_only_in_future_episodes_and_discounts_each_occurrence()
     assert!((ranked[0].score - 3.4).abs() < 1e-9);
     assert!((ranked[1].score - 2.1).abs() < 1e-9);
     assert_eq!(ranked[1].episodes_away, 1);
-    assert_eq!(ranked[1].band, None); // Missing frequency data is neutral, not off-list.
+    // Missing frequency data is neutral, not off-list.
+    assert_eq!(ranked[1].band, None);
 }
 
 #[test]
@@ -106,7 +116,12 @@ fn rejects_mid_cue_names_but_not_german_capitalized_nouns() {
 #[test]
 fn half_known_words_receive_only_the_remaining_comprehension_benefit() {
     let mut deck = Deck::default();
-    savi_core::review::apply_watch_exposure(&mut deck, "partial", 1_000, &Default::default());
+    savi_core::review::apply_watch_exposure(
+        &mut deck,
+        "partial",
+        1_000,
+        &Default::default(),
+    );
     let p = profile(vec![word("partial", 10), word("stranger", 10)]);
     let ranked = score_profiles(
         &[(0, &p)],

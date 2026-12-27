@@ -1,0 +1,122 @@
+import {
+  readingAccountScope,
+  withReadingLock,
+  type ReadingRepository,
+} from "./readingRepository";
+import type { DictResponse } from "./types";
+
+type Row = { key: string; value: DictResponse | string };
+// Different repository wrappers can address the same IndexedDB account.
+const revisions = new Map<string, number>();
+type Snapshot = {
+  revision: number;
+  rows: Promise<Row[]>;
+  settled?: Row[];
+};
+/**
+ * Device-only study aids. These never create knowledge, review, or exposure
+ * events.
+ */
+export class ReadingStudyCache {
+  private readonly snapshots = new Map<string, Snapshot>();
+  constructor(private readonly repository: ReadingRepository) {}
+  private key(kind: string) {
+    return `account:${this.repository.scope}:reading-study-v1:${kind}`;
+  }
+  private checkAccount() {
+    if (readingAccountScope() !== this.repository.scope)
+      throw Error("Account changed. Reopen this book.");
+  }
+  private async read<T>(kind: string, parts: string[]): Promise<T | undefined> {
+    this.checkAccount();
+    const key = this.key(kind);
+    let snapshot = this.snapshots.get(key);
+    const revision = revisions.get(key) ?? 0;
+    const id = JSON.stringify(parts);
+    // A different tab can populate a miss without changing our revision.
+    // Reuse hits and coalesce concurrent lookups into one persistent read.
+    if (
+      !snapshot ||
+      snapshot.revision !== revision ||
+      (snapshot.settled && !snapshot.settled.some((row) => row.key === id))
+    ) {
+      const pending = this.repository.cache.get<Row[]>(key).then(
+        (rows) => rows ?? [],
+        () => {
+          if (this.snapshots.get(key)?.rows === pending)
+            this.snapshots.delete(key);
+          return [];
+        },
+      );
+      snapshot = { revision, rows: pending };
+      this.snapshots.set(key, snapshot);
+    }
+    const rows = await snapshot.rows;
+    snapshot.settled = rows;
+    this.checkAccount();
+    return rows.find((row) => row.key === id)?.value as T | undefined;
+  }
+  private async save(
+    kind: string,
+    parts: string[],
+    value: Row["value"],
+    limit: number,
+  ): Promise<boolean> {
+    this.checkAccount();
+    const key = this.key(kind);
+    return withReadingLock(key, async () => {
+      this.checkAccount();
+      try {
+        const id = JSON.stringify(parts);
+        const old = (await this.repository.cache.get<Row[]>(key)) ?? [];
+        this.checkAccount();
+        const rows = [
+          ...old.filter((row) => row.key !== id),
+          { key: id, value },
+        ].slice(-limit);
+        // Bound bytes as well as entry count; unusually long entries remain
+        // online-only.
+        if (JSON.stringify(rows[rows.length - 1]).length > 100_000)
+          return false;
+        while (JSON.stringify(rows).length > 1_000_000) rows.shift();
+        await this.repository.cache.put(key, rows);
+        const revision = (revisions.get(key) ?? 0) + 1;
+        revisions.set(key, revision);
+        this.snapshots.set(key, {
+          revision,
+          rows: Promise.resolve(rows),
+          settled: rows,
+        });
+        this.checkAccount();
+        return true;
+      } catch (error) {
+        this.checkAccount();
+        return false;
+      }
+    });
+  }
+  dictionary(lang: string, word: string) {
+    return this.read<DictResponse>("dictionary", [lang, word]);
+  }
+  saveDictionary(lang: string, word: string, value: DictResponse) {
+    return value.entries.length
+      ? this.save("dictionary", [lang, word], value, 200)
+      : Promise.resolve(false);
+  }
+  translation(source: string, target: string, sentence: string) {
+    return this.read<string>("translations", [source, target, sentence]);
+  }
+  saveTranslation(
+    source: string,
+    target: string,
+    sentence: string,
+    value: string,
+  ) {
+    // A full episode commonly contains more than 100 complete subtitle
+    // thoughts. Keep several episodes' worth without allowing this device-only
+    // cache to grow without bound.
+    return value.trim()
+      ? this.save("translations", [source, target, sentence], value, 500)
+      : Promise.resolve(false);
+  }
+}

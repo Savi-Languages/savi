@@ -12,87 +12,18 @@
 //! orthographic variants (kana vs kanji spellings of one word) stay split
 //! until JMdict canonical folding lands with the dictionary integration.
 
-use std::collections::BTreeMap;
-
 use savi_core::analyzer::Analyzer;
-use savi_core::vocab::{buckets, Bucket, EventLog};
+use savi_core::vocab::{buckets, EventLog};
+pub use savi_study::synthesis::{EpisodeSynthesis, SynthesisEntry};
 
-/// One lemma the user doesn't know yet, with enough context to render the
-/// report row and to mine a card from a real line.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SynthesisEntry {
-    pub lemma: String,
-    /// Analyzer reading (IPADIC: katakana yomi) from the first occurrence.
-    pub reading: Option<String>,
-    pub pos: String,
-    /// Occurrences across the episode (reportable tokens only).
-    pub occurrences: u64,
-    /// Subtitle line indexes where the lemma appears, ascending, deduped.
-    pub line_indexes: Vec<u32>,
-    /// Bucket BEFORE this episode is studied: `None` = never seen.
-    pub bucket: Option<Bucket>,
-}
-
-/// The episode report. `new` = never-seen or first-encounter lemmas
-/// (Khalifa's "bucket"); `word_box` = seen-but-not-known. Known lemmas are
-/// excluded by definition.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EpisodeSynthesis {
-    pub episode_id: String,
-    pub lang: String,
-    /// Total reportable tokens seen (for comprehension-ratio stats).
-    pub reportable_tokens: u64,
-    /// Of which already Known (the comprehension numerator).
-    pub known_tokens: u64,
-    pub new: Vec<SynthesisEntry>,
-    pub word_box: Vec<SynthesisEntry>,
-}
-
-/// Diff episode lines against the user's prior bucket projections, read from
-/// any [`EventLog`] (the daemon's SQLite store now, the cloud's Postgres store
-/// later — same code path).
-///
-/// `lines` are `(subtitle_index, text)` pairs in episode order.
+/// Use the local event log for the same episode report as cloud study.
 pub fn synthesize<L: EventLog>(
     log: &L,
     analyzer: &dyn Analyzer,
     episode_id: &str,
     lines: &[(u32, String)],
 ) -> Result<EpisodeSynthesis, L::Error> {
-    struct Acc {
-        reading: Option<String>,
-        pos: String,
-        occurrences: u64,
-        line_indexes: Vec<u32>,
-    }
-
-    let lang = analyzer.lang();
-    // BTreeMap for deterministic order before the recency-free sort below.
-    let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
-    let mut reportable_tokens: u64 = 0;
-
-    for (index, text) in lines {
-        for token in analyzer.reportable_lemmas(text) {
-            reportable_tokens += 1;
-            let entry = acc.entry(token.lemma.clone()).or_insert(Acc {
-                reading: token.reading.clone(),
-                pos: token.pos.clone(),
-                occurrences: 0,
-                line_indexes: Vec::new(),
-            });
-            entry.occurrences += 1;
-            if entry.line_indexes.last() != Some(index) {
-                entry.line_indexes.push(*index);
-            }
-        }
-    }
-
-    // Prior buckets over the user's history. Encounters are lemmatized the
-    // SAME way as the episode lines (analyzer.reportable_lemmas on each
-    // surface) so the two lemma spaces line up.
-    let prior = buckets(log, lang, |e| {
+    let prior = buckets(log, analyzer.lang(), |e| {
         analyzer
             .reportable_lemmas(&e.surface)
             .into_iter()
@@ -100,47 +31,18 @@ pub fn synthesize<L: EventLog>(
             .map(|t| t.lemma)
     })?;
 
-    let mut synthesis = EpisodeSynthesis {
-        episode_id: episode_id.into(),
-        lang: lang.into(),
-        reportable_tokens,
-        known_tokens: 0,
-        new: Vec::new(),
-        word_box: Vec::new(),
-    };
-
-    for (lemma, data) in acc {
-        let bucket = prior.get(&lemma).copied();
-        let entry = SynthesisEntry {
-            lemma,
-            reading: data.reading,
-            pos: data.pos,
-            occurrences: data.occurrences,
-            line_indexes: data.line_indexes,
-            bucket,
-        };
-        match bucket {
-            Some(Bucket::Known) => synthesis.known_tokens += entry.occurrences,
-            Some(Bucket::WordBox) => synthesis.word_box.push(entry),
-            // Never seen, or a lone first encounter: both belong in the
-            // "new words in this episode" list.
-            Some(Bucket::New) | None => synthesis.new.push(entry),
-        }
-    }
-
-    // Most frequent first — the words the episode keeps using are the
-    // words worth mining before re-listening.
-    synthesis.new.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
-    synthesis.word_box.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
-    Ok(synthesis)
+    Ok(savi_study::synthesis::synthesize_from_buckets(
+        &prior, analyzer, episode_id, lines,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::EventStore;
     use savi_core::analyzer::AnalyzedToken;
     use savi_core::encounter::LearningAction;
-    use crate::store::EventStore;
+    use savi_core::vocab::Bucket;
 
     /// Canned analyzer: whitespace-split tokens, lemma == surface, every
     /// token reportable except those prefixed "noise_". Lets the synthesis
@@ -157,7 +59,11 @@ mod tests {
                 .map(|w| AnalyzedToken {
                     surface: w.into(),
                     lemma: w.into(),
-                    pos: if w.starts_with("noise_") { "記号".into() } else { "名詞".into() },
+                    pos: if w.starts_with("noise_") {
+                        "記号".into()
+                    } else {
+                        "名詞".into()
+                    },
                     pos_sub: "一般".into(),
                     reading: Some(format!("yomi-{w}")),
                 })
@@ -196,6 +102,7 @@ mod tests {
     fn known_lemmas_are_excluded_but_counted_for_comprehension() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::marked_known("xx", "wakaru"))
             .unwrap();
 
@@ -209,7 +116,8 @@ mod tests {
 
         assert_eq!(report.reportable_tokens, 3);
         assert_eq!(report.known_tokens, 2);
-        let lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["shiranai"]);
     }
 
@@ -217,12 +125,17 @@ mod tests {
     fn word_box_lemmas_partition_separately_with_prior_bucket() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("xx", "muzukashii", None))
             .unwrap();
 
-        let report =
-            synthesize(&store, &FakeAnalyzer, "e1", &lines(&[(3, "muzukashii atarashii")]))
-                .unwrap();
+        let report = synthesize(
+            &store,
+            &FakeAnalyzer,
+            "e1",
+            &lines(&[(3, "muzukashii atarashii")]),
+        )
+        .unwrap();
 
         assert_eq!(report.word_box.len(), 1);
         assert_eq!(report.word_box[0].lemma, "muzukashii");
@@ -243,15 +156,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(report.reportable_tokens, 1);
-        let lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["kotoba"]);
     }
 
     #[test]
     fn repeated_lemma_on_same_line_dedupes_line_index_not_count() {
         let store = EventStore::open_in_memory().unwrap();
-        let report =
-            synthesize(&store, &FakeAnalyzer, "e1", &lines(&[(7, "aru aru aru")])).unwrap();
+        let report = synthesize(
+            &store,
+            &FakeAnalyzer,
+            "e1",
+            &lines(&[(7, "aru aru aru")]),
+        )
+        .unwrap();
 
         assert_eq!(report.new[0].occurrences, 3);
         assert_eq!(report.new[0].line_indexes, vec![7]);
@@ -261,9 +180,9 @@ mod tests {
 #[cfg(test)]
 mod ja_tests {
     use super::*;
+    use crate::store::EventStore;
     use savi_core::analyzer::JaAnalyzer;
     use savi_core::encounter::LearningAction;
-    use crate::store::EventStore;
     use savi_core::vocab::MATURE_INTERVAL_DAYS;
 
     #[test]
@@ -271,9 +190,16 @@ mod ja_tests {
         let store = EventStore::open_in_memory().unwrap();
         // 続ける is mature in Anki; 黙秘 was flagged once before.
         store
-            .insert_action(&LearningAction::anki_seed("ja", "続ける", MATURE_INTERVAL_DAYS, "Mining"))
+            .outbox(None)
+            .insert_action(&LearningAction::anki_seed(
+                "ja",
+                "続ける",
+                MATURE_INTERVAL_DAYS,
+                "Mining",
+            ))
             .unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("ja", "黙秘", None))
             .unwrap();
 
@@ -289,8 +215,10 @@ mod ja_tests {
         )
         .unwrap();
 
-        let new_lemmas: Vec<&str> = report.new.iter().map(|e| e.lemma.as_str()).collect();
-        let box_lemmas: Vec<&str> = report.word_box.iter().map(|e| e.lemma.as_str()).collect();
+        let new_lemmas: Vec<&str> =
+            report.new.iter().map(|e| e.lemma.as_str()).collect();
+        let box_lemmas: Vec<&str> =
+            report.word_box.iter().map(|e| e.lemma.as_str()).collect();
 
         // Known 続ける excluded; flagged 黙秘 in word box; content nouns new;
         // function words and the suffix 者 never appear.

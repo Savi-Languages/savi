@@ -1,0 +1,9 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Test native recap export"
+- extendedWaitUntil:
+    visible: "PASS: native recap exported and played"
+    timeout: 45000
+- takeScreenshot: native-recap-export

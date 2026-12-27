@@ -51,7 +51,9 @@ export interface TakeSummary {
 
 export interface TakesResponse {
   libraryId: string;
-  /** Furthest media-time any take reaches — natural width for a coverage bar. */
+  /**
+   * Furthest media-time any take reaches — natural width for a coverage bar.
+   */
   episodeMaxMs: number;
   /** Takes in priority order (index 0 wins overlaps). */
   takes: TakeSummary[];
@@ -289,8 +291,9 @@ export interface WordsProficiency {
 }
 
 /** One rating posted from the reviewer: the ReviewEvent plus its paired
- *  review-context TokenEncounter, ingested together via POST /v2/events.
- *  IDs are client-generated at enqueue time so drain retries stay idempotent. */
+ *  review-context TokenEncounter, ingested together via POST /v2/events. IDs
+ *  are client-generated at enqueue time so drain retries stay idempotent.
+ */
 export interface ReviewRatePayload {
   review: {
     id: string;
@@ -342,8 +345,17 @@ export interface RecapResponse {
 // ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
+  /** Account evidence, when supplied by a current cloud analyzer. */
+  status?:
+    | "known"
+    | "studied"
+    | "encountered"
+    | "new_to_baseline"
+    | "no_evidence"
+    | null;
+  reportable?: boolean;
   /** Raw analyzer components before dictionary compound merging. */
-  parts?: {text: string; lemma?: string | null; reading?: string | null}[];
+  parts?: { text: string; lemma?: string | null; reading?: string | null }[];
   /** Surface text exactly as it appears in the line. */
   text: string;
   /** Hiragana furigana reading — present only on kanji tokens. */
@@ -357,6 +369,10 @@ export interface AnnotatedToken {
 export interface AnnotatedLine {
   index: number;
   tokens: AnnotatedToken[];
+  /**
+   * Desktop analyzer identities with the Known shield, before compound merging.
+   */
+  flagLemmas?: string[];
 }
 
 export interface AnnotatedResponse {
@@ -382,6 +398,12 @@ export interface DictEntry {
 }
 
 export interface DictResponse {
+  metadata?: {
+    common: boolean;
+    frequencyBand: { min: number; max: number; source: string } | null;
+    kanjiLevels: { kanji: string; level: number }[];
+    levelSource: string;
+  };
   lang: string;
   term: string;
   entries: DictEntry[];
@@ -389,12 +411,104 @@ export interface DictResponse {
 
 // ── AI translation (POST /v2/ai/translate) — cloud AI proxy (SV-16) ──────
 
+// ── AI proxy + per-line glossing (SV-10 consumers) ───────────────────────
+
+/** One message in a chat completion. `role` is `system` | `user` |
+ *  `assistant`; the cloud passes it through, and the Anthropic path hoists
+ *  system messages into its own top-level field. */
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+  /** End a prompt-cache prefix after this message. Mark the stable head of
+   *  a prompt that REPEATS (a scene's character and orchestrator prompts, every
+   *  turn); leave one-shot prompts unmarked, since a cache write nobody
+   *  reads back costs more than no cache. Optional and off by default. */
+  cache?: boolean;
+}
+
+export interface AiChatResponse {
+  text: string;
+  /** Which provider served it — a user's own key shows up here too. */
+  provider: string;
+  model: string;
+  /** Stopped at `maxTokens` rather than finishing. Never cache one. */
+  truncated: boolean;
+  /** Token accounting as the provider reported it, when it did. `cacheRead`
+   *  is what prompt caching actually served — the only way to know a cache
+   *  marker did anything, since one below the model's minimum prefix is
+   *  ignored without a word. */
+  usage?: AiUsage;
+}
+
+export interface AiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** A saved scene's metadata (SV-10) — no transcript; see `getChatSession`. */
+export interface ChatSessionSummary {
+  id: string;
+  lang: string;
+  title: string;
+  goal: string;
+  targetLemmas: string[];
+  coveredLemmas: string[];
+  turnCount: number;
+  outcome: "succeeded" | "failed" | "abandoned" | null;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  updatedAtMs: number;
+}
+
+export interface ChatSessionDetail extends ChatSessionSummary {
+  /** The scene's HEAD — brief and opening lines. `null` when the stored
+   *  object is missing; a row can outlive it. */
+  transcript: unknown | null;
+  /** One entry per turn, in order (SV-10). A turn whose object is missing is
+   *  `null` IN PLACE rather than dropped, so a gap cannot silently rewrite the
+   *  conversation. Absent on a scene saved before the transcript was split. */
+  parts?: (unknown | null)[];
+}
+
+export interface TranscribeResponse {
+  /** The words heard. Empty when the clip held no speech — a real answer. */
+  text: string;
+  provider: string;
+  model: string;
+}
+
+/** Why a word gets no gloss label. **Absent means gloss it.** */
+export type GlossSkip =
+  "known" | "function-word" | "untokenized" | "no-analyzer";
+
+export interface GlossWord {
+  /** Echoed verbatim, so the caller matches without ordering assumptions. */
+  word: string;
+  /** The dictionary form the surface resolved to; absent if unanalyzable. */
+  lemma?: string;
+  skip?: GlossSkip;
+  /** Recall probability of the lemma in [0,1]; 0 for an untracked word. */
+  proficiency?: number;
+  gloss?: string;
+}
+
+export interface GlossResponse {
+  words: GlossWord[];
+  /** The `review.glossThreshold` in force, echoed so no second round trip. */
+  threshold: number;
+  generatedAt: number;
+}
+
 export interface TranslateResponse {
   /** The translated text. */
   text: string;
   /** Which provider served it: "deepl" or "llm:<provider>". */
   provider: string;
-  /** DeepL's detected source language (uppercase ISO), when it served the call. */
+  /**
+   * DeepL's detected source language (uppercase ISO), when it served the call.
+   */
   detectedSourceLang?: string;
 }
 
@@ -421,8 +535,15 @@ export interface SynthesisReport {
 // ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
 
 export interface HeardTextPayload {
+  /** Native durable events must never use the legacy non-idempotent route. */
+  requireReceipt?: boolean;
+  /** Immutable listening-event ID; reuse on retries, never on another play. */
+  eventId?: string;
   lang: string;
-  /** The subtitle line text; the cloud tokenizes it (web/phone have no analyzer). */
+  /**
+   * The subtitle line text; the cloud tokenizes it (web/phone have no
+   * analyzer).
+   */
   text: string;
   source?: string;
   occurredAtMs?: number;
@@ -433,10 +554,18 @@ export interface HeardTextPayload {
   focusSurface?: string;
   /** Context for `focusSurface`. Ignored without it. */
   focusContext?: EncounterContext;
+  /** Record only the tokens with these surfaces (case-insensitive). Absent =
+   *  every reportable token. Lets one sentence be credited in parts while the
+   *  analyzer still reads the whole sentence it was said in. */
+  onlySurfaces?: string[];
 }
 
 export interface HeardTextResponse {
   lemmas: number;
+  /** Terminal success: the retry window passed and no exposure was recorded. */
+  expired?: boolean;
+  /** Echoed only by receipt-aware servers when eventId was supplied. */
+  eventId?: string;
 }
 
 // ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────
@@ -448,23 +577,31 @@ export interface SettingRow {
 }
 
 export interface SettingsResponse {
+  /** Native offline fallback. Never grants permission to upload text. */
+  offline?: boolean;
   settings: Record<string, SettingRow>;
 }
 
 /** One re-listen episode's resume point (cloud, LWW). `positionMs: 0` is the
- *  "finished — start fresh" tombstone. Mirrors savi-cloud `PlaybackPositionRow`. */
+ *  "finished — start fresh" tombstone. Mirrors savi-cloud
+ *  `PlaybackPositionRow`.
+ */
 export interface PlaybackPositionRow {
   positionMs: number;
   durationMs: number | null;
   updatedAtMs: number;
 }
 
-/** The `audioSync` setting value — roams the Drive-sync config across devices. */
+/**
+ * The `audioSync` setting value — roams the Drive-sync config across devices.
+ */
 export interface AudioSyncSettings {
   enabled: boolean;
   /** User-chosen vault path (nested allowed, e.g. "Learning/Savi"). */
   vaultPath: string;
-  /** Drive folder id of the vault leaf, once created (stable across renames). */
+  /**
+   * Drive folder id of the vault leaf, once created (stable across renames).
+   */
   vaultFolderId: string | null;
   /** When the one-off fragmented-MP4 migration finished for this connection
    *  (0.30.0), or absent/null if it has not run.
@@ -497,9 +634,12 @@ export interface SyncFileEntry {
   size: number;
   /** Lowercase hex MD5 — matches Drive's md5Checksum for verification. */
   md5: string;
+  sha256?: string;
 }
 
 export interface SyncManifest {
+  driveSyncEligible?: boolean;
+  syncVersion?: string | null;
   episodeId: string;
   /** Durable identity Drive files key on; null for legacy flat ingests. */
   captureId: string | null;
@@ -510,6 +650,7 @@ export interface SyncManifest {
   /** Newest take's wall-clock time — the quiescence signal. */
   lastTakeAtMs: number | null;
   subtitlesFormat: string | null;
+  restoreRevision?: string;
   files: SyncFileEntry[];
 }
 
@@ -745,8 +886,16 @@ export interface ShowSimulationDetail extends ShowSimulationSummary {
 export interface UserApiKey {
   id: string;
   provider: string;
+  /** The raw key when `masked` is false; a server-made hint (`••••3f9a`) when
+   *  true. There is no endpoint that reveals a masked key. */
   key: string;
+  /** True for LLM providers, whose key the CLOUD spends — so no client is
+   *  served by reading it back (SV-10). Replace = add a new one, delete the
+   *  old; there is deliberately no edit-in-place. */
+  masked: boolean;
   label: string | null;
+  /** Which model this key is spent on; `null` = savi's default (SV-10). */
+  model: string | null;
   /** 0 = usable; else parked until this UTC instant (quota reset). */
   exhaustedUntilMs: number;
   createdAtMs: number;
@@ -791,7 +940,8 @@ export interface DomainCoverage {
 
 /** Sort keys the word list accepts. `urgent` leads by default; `proficiency`
  *  is weakest-first, because the list is a study tool. */
-export type WordListSort = "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
+export type WordListSort =
+  "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
 
 export interface WordListQuery {
   /** Case- and accent-insensitive substring match on the lemma. */
@@ -810,7 +960,8 @@ export interface WordListRow {
   /** Distinct UTC days with an exposure. */
   exposureDays: number;
   lastSeenMs: number;
-  /** Exposure-weighted mean retrievability, [0, 1]. `0` with no memory state. */
+  /** Exposure-weighted mean retrievability, [0,
+     1]. `0` with no memory state. */
   proficiency: number;
   /** FSRS stability in days — how long the memory holds, and what the 21-day
    *  Known line is compared against. From the GOVERNING sense (the lowest
@@ -839,7 +990,9 @@ export interface WordListRow {
 
 export interface WordListResponse {
   words: WordListRow[];
-  /** Matching rows BEFORE paging — drives "of N" and "is there another page". */
+  /**
+   * Matching rows BEFORE paging — drives "of N" and "is there another page".
+   */
   total: number;
   offset: number;
   limit: number;

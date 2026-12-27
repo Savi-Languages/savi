@@ -1,0 +1,24 @@
+# Synthetic QA account only: check study feedback inside the native sheet.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Open reading QA"
+    timeout: 30000
+- tapOn: "Open reading QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "雨 (あめ): look up"
+- scrollUntilVisible:
+    element: "Save word"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Save word"
+- assertVisible: "Saved to your Savi bookmarks."
+- takeScreenshot: native-reading-word-saved
+- scrollUntilVisible:
+    element: "Close 雨"
+    direction: UP
+    centerElement: true
+- tapOn: "Close 雨"
+- assertVisible: "Sentence mode"

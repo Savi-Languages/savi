@@ -62,7 +62,7 @@ export interface AnalyticsEnv {
  * `VITE_POSTHOG_ENABLE_IN_DEV=1`, because that is the run touching the REAL
  * database, so its sessions are real study rather than scratch data.
  *
- * `dev:remote:*` deliberately does NOT: it talks to the deployed cloud, so its
+ * `dev:prod:*` deliberately does NOT: it talks to the deployed cloud, so its
  * events are indistinguishable from genuine production usage — the very data
  * they would corrupt.
  *
@@ -71,7 +71,7 @@ export interface AnalyticsEnv {
  * which would have made keys mandatory to develop at all.)
  */
 export function analyticsEnabled(env: AnalyticsEnv): boolean {
-  if (!env.VITE_POSTHOG_KEY?.trim() ||
-      !env.VITE_POSTHOG_HOST?.trim()) return false;
+  if (!env.VITE_POSTHOG_KEY?.trim() || !env.VITE_POSTHOG_HOST?.trim())
+    return false;
   return Boolean(env.PROD) || env.VITE_POSTHOG_ENABLE_IN_DEV === "1";
 }

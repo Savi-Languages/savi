@@ -9,8 +9,8 @@
 //!
 //! The bill arrives at the end. `condense` subtracts measured silence, finds
 //! nothing audible left, and reports `NoSpans` — whose message blames the
-//! subtitle file. A whole episode of "La casa de las flores" was watched, taped,
-//! and lost that way, and the first sign of trouble was a dialog about
+//! subtitle file. A whole episode of "La casa de las flores" was watched,
+//! taped, and lost that way, and the first sign of trouble was a dialog about
 //! subtitles after the fact.
 //!
 //! This is the missing check, in two halves:
@@ -83,7 +83,11 @@ impl SilenceWatch {
         }
         self.silent_seconds += samples.len() as f64 / sample_rate_hz as f64;
         self.recovery_seconds += samples.len() as f64 / sample_rate_hz as f64;
-        let threshold = if self.heard_audio { REARM_SILENCE_SECS } else { GRACE_SECS };
+        let threshold = if self.heard_audio {
+            REARM_SILENCE_SECS
+        } else {
+            GRACE_SECS
+        };
         if self.silent_seconds < threshold as f64 {
             return false;
         }
@@ -121,10 +125,14 @@ pub fn silent_capture_fault() -> crate::CaptureFault {
     crate::CaptureFault {
         code: "recording_silence".to_string(),
         title: "Savi is recording silence".to_string(),
-        detail: "The recorder is running but no audio is reaching it, so nothing you watch is \
-                 being saved. The usual cause is the system-audio recording permission: open \
-                 System Settings → Privacy & Security → Screen & System Audio Recording and \
-                 enable Savi, then start the episode again. (Also check the tab is not muted \
+        detail: "The recorder is running but no audio is reaching it, so \
+         nothing you watch is \
+                 being saved. The usual cause is the system-audio recording \
+                  permission: open \
+                 System Settings → Privacy & Security → Screen & System Audio \
+                  Recording and \
+                 enable Savi, then start the episode again. (Also check the \
+                  tab is not muted \
                  and is playing through this Mac.)"
             .to_string(),
     }
@@ -136,10 +144,14 @@ pub fn went_silent_fault() -> crate::CaptureFault {
     crate::CaptureFault {
         code: "went_silent".to_string(),
         title: "Savi lost the audio mid-recording".to_string(),
-        detail: "The recorder heard this episode fine, then got nothing but silence for over \
-                 five minutes — everything since then is not being saved. If the show was \
-                 simply paused, ignore this. Otherwise stop and restart the episode (a \
-                 re-watch resumes the same recording), and check the tab is still playing \
+        detail: "The recorder heard this episode fine, then got nothing but \
+         silence for over \
+                 five minutes — everything since then is not being saved. If \
+                  the show was \
+                 simply paused, ignore this. Otherwise stop and restart the \
+                  episode (a \
+                 re-watch resumes the same recording), and check the tab is \
+                  still playing \
                  through this Mac."
             .to_string(),
     }
@@ -204,8 +216,14 @@ mod tests {
     fn fires_once_past_the_grace_period() {
         let mut w = SilenceWatch::new();
         assert!(!w.observe(&silence(20.0), RATE));
-        assert!(w.observe(&silence(11.0), RATE), "should trip past 30s of nothing");
-        assert!(!w.heard_audio(), "a never-audible capture is the permission fault");
+        assert!(
+            w.observe(&silence(11.0), RATE),
+            "should trip past 30s of nothing"
+        );
+        assert!(
+            !w.heard_audio(),
+            "a never-audible capture is the permission fault"
+        );
         // Once told, stay quiet — the user cannot be helped twice.
         assert!(!w.observe(&silence(600.0), RATE));
     }
@@ -218,9 +236,18 @@ mod tests {
         let mut w = SilenceWatch::new();
         assert!(!w.observe(&[0.2, -0.3], RATE));
         assert!(w.heard_audio());
-        assert!(!w.observe(&silence(299.0), RATE), "under five minutes is content");
-        assert!(w.observe(&silence(2.0), RATE), "five unbroken minutes is a dead tap");
-        assert!(w.heard_audio(), "the caller must pick the went-silent fault");
+        assert!(
+            !w.observe(&silence(299.0), RATE),
+            "under five minutes is content"
+        );
+        assert!(
+            w.observe(&silence(2.0), RATE),
+            "five unbroken minutes is a dead tap"
+        );
+        assert!(
+            w.heard_audio(),
+            "the caller must pick the went-silent fault"
+        );
         // Still at most one report per capture.
         assert!(!w.observe(&silence(600.0), RATE));
     }

@@ -1,48 +1,200 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   locateReviewAudio,
+  canRateListening,
+  reviewAudio,
   dueWatchItems,
   type WatchReviewItem,
 } from "./watchReview";
 import type { Sidecar } from "./types";
+import { resolveSidecar } from "./audioSource";
+
+const episodes = vi.hoisted(() =>
+  vi.fn(async () => ({ episodes: [{ id: "episode" }] })),
+);
+const { openBook, loadReadingAudio } = vi.hoisted(() => ({
+  openBook: vi.fn(),
+  loadReadingAudio: vi.fn(),
+}));
+vi.mock("./readingRepository", () => ({
+  ReadingRepository: class {
+    open = openBook;
+  },
+}));
+vi.mock("./readingAudio", () => ({ loadReadingAudio }));
+const daemon = vi.hoisted(() => ({ hasBaseUrl: true, getEpisodes: episodes }));
+const library = vi.hoisted(() =>
+  vi.fn(async () => ({
+    episodes: [{ id: "episode", source: "drive" }],
+    warnings: [],
+  })),
+);
+vi.mock("./instances", () => ({ daemonApi: daemon }));
+vi.mock("./immersion", () => ({ immersionLibrary: library }));
+vi.mock("./audioSource", () => ({
+  resolveSidecar: vi.fn(async () => ({
+    lines: [{ sourceStartMs: 0, startMs: 100, endMs: 1800 }],
+  })),
+  resolveAudioUrl: async () => ({ url: "fixture" }),
+}));
+
 describe("watching review", () => {
-  it("maps source timestamp to recorded audio without guessing the wrong line", () => {
-    const sidecar = {
-      lines: [
-        {
-          index: 7,
-          text: "test",
-          startMs: 200,
-          endMs: 3000,
-          sourceStartMs: 240000,
-        },
-      ],
-    } as Sidecar;
-    expect(locateReviewAudio(sidecar, 240000)).toEqual({
-      startMs: 200,
-      endMs: 3000,
+  afterEach(() => {
+    daemon.hasBaseUrl = true;
+    vi.clearAllMocks();
+  });
+
+  it("plays a legacy cue that starts at zero", async () => {
+    const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
+    expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
+      url: "fixture",
+      startMs: 100,
+      endMs: 1800,
     });
-    expect(locateReviewAudio(sidecar, 200)).toBeNull();
+    expect(episodes).toHaveBeenCalledTimes(1);
+    expect(resolveSidecar).toHaveBeenCalledWith({
+      id: "episode",
+      source: "daemon",
+    });
+    expect(library).not.toHaveBeenCalled();
   });
-  it("keeps later, dismissed and other-language items out of today's queue", () => {
-    const base = {
-      id: "a",
-      lang: "ja",
-      dueAtMs: 0,
-      createdAtMs: 0,
-      dismissed: false,
+
+  it("finds a zero cue in the library on hosts without a daemon", async () => {
+    daemon.hasBaseUrl = false;
+    const cue = { episodeId: "episode", lineStartMs: 0, lineEndMs: 1700 };
+    expect(await reviewAudio(cue as WatchReviewItem)).toEqual({
+      url: "fixture",
+      startMs: 100,
+      endMs: 1800,
+    });
+    expect(episodes).not.toHaveBeenCalled();
+    expect(library).toHaveBeenCalledTimes(1);
+    expect(resolveSidecar).toHaveBeenCalledWith({
+      id: "episode",
+      source: "drive",
+    });
+  });
+
+  it("never looks up the zero cue for untimed text", async () => {
+    const cue = {
+      episodeId: "episode",
+      lineStartMs: 0,
+      lineEndMs: 0,
+      textTiming: "untimed",
     } as WatchReviewItem;
-    expect(
-      dueWatchItems(
-        [
-          base,
-          { ...base, id: "b", dismissed: true },
-          { ...base, id: "c", dueAtMs: 200 },
-          { ...base, id: "d", lang: "es" },
-        ],
-        "ja",
-        100,
-      ).map((i) => i.id),
-    ).toEqual(["a"]);
+    expect(await reviewAudio(cue)).toBeNull();
+    expect(library).not.toHaveBeenCalled();
+    expect(episodes).not.toHaveBeenCalled();
   });
+  it(
+    "maps source timestamp to recorded audio without guessing the wrong " +
+      "line",
+    () => {
+      const sidecar = {
+        lines: [
+          {
+            index: 7,
+            text: "test",
+            startMs: 200,
+            endMs: 3000,
+            sourceStartMs: 240000,
+          },
+        ],
+      } as Sidecar;
+      expect(locateReviewAudio(sidecar, 240000)).toEqual({
+        startMs: 200,
+        endMs: 3000,
+      });
+      expect(locateReviewAudio(sidecar, 200)).toBeNull();
+    },
+  );
+  it(
+    "keeps later, " +
+      "dismissed and other-language items out of today's " +
+      "queue",
+    () => {
+      const base = {
+        id: "a",
+        lang: "ja",
+        dueAtMs: 0,
+        createdAtMs: 0,
+        dismissed: false,
+      } as WatchReviewItem;
+      expect(
+        dueWatchItems(
+          [
+            base,
+            { ...base, id: "b", dismissed: true },
+            { ...base, id: "c", dueAtMs: 200 },
+            { ...base, id: "d", lang: "es" },
+            { ...base, id: "known", feedback: "already_known" },
+          ],
+          "ja",
+          100,
+        ).map((i) => i.id),
+      ).toEqual(["a"]);
+    },
+  );
 });
+
+it("requires actual playback before rating a timed reading as heard", () => {
+  const cue = { id: "a", episodeId: "reading:book:7" } as WatchReviewItem;
+  expect(canRateListening(cue, null)).toBe(false);
+  expect(canRateListening(cue, "other")).toBe(false);
+  expect(canRateListening(cue, "a")).toBe(true);
+  expect(canRateListening({ ...cue, textTiming: "untimed" }, "a")).toBe(false);
+  expect(canRateListening({ ...cue, episodeId: "episode" }, null)).toBe(true);
+});
+
+it("replays only the matching Reading passage from local audio", async () => {
+  const document = {
+    sentences: [{ text: "fixture.", startMs: 1200, endMs: 1650 }],
+  };
+  const id = "11111111-1111-4111-8111-111111111111";
+  openBook.mockResolvedValue({ record: { document } });
+  loadReadingAudio
+    .mockResolvedValueOnce(new Blob(["synthetic audio"]))
+    .mockResolvedValueOnce(undefined);
+  const cue = {
+    episodeId: `reading:${id}:0`,
+    lineText: "fixture.",
+    textTiming: "timed",
+  } as WatchReviewItem;
+  const clip = await reviewAudio(cue);
+  try {
+    expect(openBook).toHaveBeenCalledWith(id);
+    expect(clip).toMatchObject({
+      url: expect.stringMatching(/^blob:/),
+      startMs: 1200,
+      endMs: 1650,
+    });
+    await expect(reviewAudio(cue)).resolves.toBeNull();
+    await expect(
+      reviewAudio({ ...cue, lineText: "changed." }),
+    ).resolves.toBeNull();
+    expect(loadReadingAudio).toHaveBeenCalledTimes(2);
+  } finally {
+    clip?.revoke?.();
+  }
+});
+
+it(
+  "only admitted due items are ready, " + "including hover and bookmark kinds",
+  async () => {
+    const { isWatchReviewReady } = await import("./watchReview");
+    const base = {
+      state: "candidate",
+      kind: "hover",
+      dueAtMs: 0,
+      dismissed: false,
+    } as import("./watchReview").WatchReviewItem;
+    expect(isWatchReviewReady(base, 100)).toBe(false);
+    expect(
+      isWatchReviewReady({ ...base, state: "bookmark", kind: "bookmark" }, 100),
+    ).toBe(false);
+    expect(isWatchReviewReady({ ...base, state: "scheduled" }, 100)).toBe(true);
+    expect(
+      isWatchReviewReady({ ...base, state: "scheduled", dueAtMs: 200 }, 100),
+    ).toBe(false);
+  },
+);

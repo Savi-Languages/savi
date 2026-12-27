@@ -43,11 +43,17 @@ function client(settings: Record<string, unknown>, putFails = false) {
       }
       if (url.includes("/v2/settings/")) {
         if (putFails) return new Response("boom", { status: 500 });
-        puts.push({ key: decodeURIComponent(url.split("/v2/settings/")[1]), body: JSON.parse(String(init?.body)) });
-        return new Response(JSON.stringify({ key: "k", value: null, updatedAtMs: 1 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
+        puts.push({
+          key: decodeURIComponent(url.split("/v2/settings/")[1]),
+          body: JSON.parse(String(init?.body)),
         });
+        return new Response(
+          JSON.stringify({ key: "k", value: null, updatedAtMs: 1 }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
       }
       return new Response("not found", { status: 404 });
     },
@@ -67,12 +73,17 @@ describe("loadCaptureConsent", () => {
 
   it("reads an accepted record", async () => {
     const { api } = client({
-      [KEY]: { value: { acceptedAtMs: 1_700_000_000_000, version: CONSENT_VERSION }, updatedAtMs: 1 },
+      [KEY]: {
+        value: { acceptedAtMs: 1_700_000_000_000, version: CONSENT_VERSION },
+        updatedAtMs: 1,
+      },
     });
     await loadCaptureConsent(api);
     const state = getConsentState();
     expect(state.status).toBe("accepted");
-    expect(state.status === "accepted" && state.consent.acceptedAtMs).toBe(1_700_000_000_000);
+    expect(state.status === "accepted" && state.consent.acceptedAtMs).toBe(
+      1_700_000_000_000,
+    );
   });
 
   it("asks when the account has no record", async () => {
@@ -85,14 +96,22 @@ describe("loadCaptureConsent", () => {
     // A stale version means the user agreed to something we no longer say. The
     // record has to mean what it claims, so it does not carry forward.
     const { api } = client({
-      [KEY]: { value: { acceptedAtMs: 1, version: CONSENT_VERSION - 1 }, updatedAtMs: 1 },
+      [KEY]: {
+        value: { acceptedAtMs: 1, version: CONSENT_VERSION - 1 },
+        updatedAtMs: 1,
+      },
     });
     await loadCaptureConsent(api);
     expect(getConsentState().status).toBe("needed");
   });
 
   it("re-asks on a malformed record rather than assuming consent", async () => {
-    for (const value of [null, {}, { version: CONSENT_VERSION }, { acceptedAtMs: "yes", version: 1 }]) {
+    for (const value of [
+      null,
+      {},
+      { version: CONSENT_VERSION },
+      { acceptedAtMs: "yes", version: 1 },
+    ]) {
       resetCaptureConsent();
       const { api } = client({ [KEY]: { value, updatedAtMs: 1 } });
       await loadCaptureConsent(api);
@@ -100,7 +119,7 @@ describe("loadCaptureConsent", () => {
     }
   });
 
-  it("stays unknown when the cloud is unreachable", async () => {
+  it("exposes a retryable error when the cloud is unreachable", async () => {
     // Not "needed": a network blip must not re-ask somebody who already agreed.
     // Not "accepted" either — the caller waits rather than opening the app.
     const api = new ApiClient({
@@ -112,7 +131,7 @@ describe("loadCaptureConsent", () => {
     });
     api.setToken("token");
     await loadCaptureConsent(api);
-    expect(getConsentState().status).toBe("unknown");
+    expect(getConsentState().status).toBe("error");
   });
 });
 
@@ -125,7 +144,9 @@ describe("acceptCaptureConsent", () => {
     expect(getConsentState().status).toBe("accepted");
     expect(puts).toHaveLength(1);
     expect(puts[0].key).toBe(KEY);
-    const body = puts[0].body as { value: { version: number; acceptedAtMs: number } };
+    const body = puts[0].body as {
+      value: { version: number; acceptedAtMs: number };
+    };
     expect(body.value.version).toBe(CONSENT_VERSION);
     expect(body.value.acceptedAtMs).toBeGreaterThan(0);
   });
@@ -146,7 +167,10 @@ describe("acceptCaptureConsent", () => {
 describe("resetCaptureConsent", () => {
   it("clears the record on sign-out so the next account is asked", async () => {
     const { api } = client({
-      [KEY]: { value: { acceptedAtMs: 1, version: CONSENT_VERSION }, updatedAtMs: 1 },
+      [KEY]: {
+        value: { acceptedAtMs: 1, version: CONSENT_VERSION },
+        updatedAtMs: 1,
+      },
     });
     await loadCaptureConsent(api);
     expect(getConsentState().status).toBe("accepted");
@@ -154,4 +178,34 @@ describe("resetCaptureConsent", () => {
     resetCaptureConsent();
     expect(getConsentState().status).toBe("unknown");
   });
+});
+
+it("ignores an accepted response after sign-out", async () => {
+  let reply!: (r: Response) => void;
+  const api = new ApiClient({
+    defaultOrigin: "https://cloud.test",
+    storage: new MemoryStorage(),
+    fetchFn: () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      }),
+  });
+  api.setToken("alice");
+  const loading = loadCaptureConsent(api);
+  resetCaptureConsent();
+  api.setToken("bob");
+  reply(
+    new Response(
+      JSON.stringify({
+        settings: {
+          captureConsent: {
+            value: { version: CONSENT_VERSION, acceptedAtMs: 1 },
+          },
+        },
+      }),
+      { headers: { "content-type": "application/json" } },
+    ),
+  );
+  await loading;
+  expect(getConsentState().status).toBe("unknown");
 });

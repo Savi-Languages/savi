@@ -16,10 +16,10 @@
 //! ```
 //!
 //! Two requests, because the Words tab mounts `CoverageBands` twice under
-//! `<React.StrictMode>`, and `deck_cache`'s single-flight guards `projections()`
-//! only — it never covered this path. So they overlapped and competed for the
-//! link and the 5-connection pool, which is why one reports 22s and the other
-//! 27s for identical work.
+//! `<React.StrictMode>`, and `deck_cache`'s single-flight guards
+//! `projections()` only — it never covered this path. So they overlapped and
+//! competed for the link and the 5-connection pool, which is why one reports
+//! 22s and the other 27s for identical work.
 //!
 //! ## Versioned, not time-boxed
 //!
@@ -94,7 +94,9 @@ impl<V> ReadCache<V> {
         if let Ok(mut counts) = self.builds.lock() {
             *counts.entry(key.clone()).or_insert(0) += 1;
         }
-        if let (Ok(mut entries), Ok(mut order)) = (self.entries.lock(), self.order.lock()) {
+        if let (Ok(mut entries), Ok(mut order)) =
+            (self.entries.lock(), self.order.lock())
+        {
             if !entries.contains_key(&key) {
                 while entries.len() >= MAX_ENTRIES {
                     match order.first() {
@@ -128,12 +130,19 @@ impl<V> ReadCache<V> {
             // yields correct (if unserialised) behaviour.
             Err(_) => return Arc::new(tokio::sync::Mutex::new(())),
         };
-        guard.entry(key.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        guard
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// Values built for `key` since this instance started.
     pub fn builds(&self, key: &str) -> u64 {
-        self.builds.lock().ok().and_then(|c| c.get(key).copied()).unwrap_or(0)
+        self.builds
+            .lock()
+            .ok()
+            .and_then(|c| c.get(key).copied())
+            .unwrap_or(0)
     }
 
     /// Values built across every key under `prefix`. Keys carry the request's
@@ -144,7 +153,12 @@ impl<V> ReadCache<V> {
         self.builds
             .lock()
             .ok()
-            .map(|c| c.iter().filter(|(k, _)| k.starts_with(prefix)).map(|(_, n)| *n).sum())
+            .map(|c| {
+                c.iter()
+                    .filter(|(k, _)| k.starts_with(prefix))
+                    .map(|(_, n)| *n)
+                    .sum()
+            })
             .unwrap_or(0)
     }
 }
@@ -159,7 +173,10 @@ mod tests {
         cache.put("k".into(), (10, 100), 7);
 
         assert_eq!(cache.get("k", (10, 100)).as_deref(), Some(&7));
-        assert!(cache.get("k", (11, 101)).is_none(), "a newer fold must miss, not serve stale");
+        assert!(
+            cache.get("k", (11, 101)).is_none(),
+            "a newer fold must miss, not serve stale"
+        );
         assert!(
             cache.get("k", (10, 101)).is_none(),
             "same seq, more rows — a late-committing lower-seq row landed"
@@ -182,8 +199,14 @@ mod tests {
 
         let a = cache.builder_lock("k");
         let b = cache.builder_lock("k");
-        assert!(Arc::ptr_eq(&a, &b), "same key must share one lock, or builds duplicate");
-        assert!(!Arc::ptr_eq(&a, &cache.builder_lock("other")), "keys must not block each other");
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "same key must share one lock, or builds duplicate"
+        );
+        assert!(
+            !Arc::ptr_eq(&a, &cache.builder_lock("other")),
+            "keys must not block each other"
+        );
     }
 
     #[tokio::test]
@@ -192,8 +215,14 @@ mod tests {
         let held = cache.builder_lock("k");
         let _guard = held.lock().await;
 
-        assert!(cache.builder_lock("k").try_lock().is_err(), "same key is blocked");
-        assert!(cache.builder_lock("other").try_lock().is_ok(), "another key is free");
+        assert!(
+            cache.builder_lock("k").try_lock().is_err(),
+            "same key is blocked"
+        );
+        assert!(
+            cache.builder_lock("other").try_lock().is_ok(),
+            "another key is free"
+        );
     }
 
     #[test]
@@ -202,7 +231,11 @@ mod tests {
         for v in 0..(MAX_ENTRIES as i64 * 4) {
             cache.put("k".into(), (v, v), 1);
         }
-        assert_eq!(cache.order.lock().unwrap().len(), 1, "one key, one queue slot");
+        assert_eq!(
+            cache.order.lock().unwrap().len(),
+            1,
+            "one key, one queue slot"
+        );
         assert_eq!(cache.entries.lock().unwrap().len(), 1);
     }
 
@@ -213,9 +246,14 @@ mod tests {
             cache.put(format!("k{i}"), (1, 1), i as u32);
         }
         assert!(cache.entries.lock().unwrap().len() <= MAX_ENTRIES);
-        assert!(cache.get("k0", (1, 1)).is_none(), "the first key must have been evicted");
         assert!(
-            cache.get(&format!("k{}", MAX_ENTRIES * 2 - 1), (1, 1)).is_some(),
+            cache.get("k0", (1, 1)).is_none(),
+            "the first key must have been evicted"
+        );
+        assert!(
+            cache
+                .get(&format!("k{}", MAX_ENTRIES * 2 - 1), (1, 1))
+                .is_some(),
             "the newest key must survive"
         );
     }

@@ -19,6 +19,8 @@
 # Usage:  platform-gate.sh <base-rev> <head-rev>
 # Env:    GATE_EVENT   push | pull_request | workflow_dispatch
 #         GATE_LABELS  current PR labels, one per line (may be empty)
+#         GATE_REF and GATE_WINDOWS_ONLY select hosts on manual branch runs.
+#         The hosts output is a JSON array for the platform matrix.
 # Output: `platforms=true|false` and `reason=…` — appended to $GITHUB_OUTPUT
 #         when it is set, printed to stdout otherwise (which is how the
 #         script is exercised locally: .github/scripts/platform-gate.test.sh).
@@ -46,25 +48,39 @@ is_platform_path() {
   return 1
 }
 
-# Hits by CONTENT: a platform `cfg` on either side of the diff — `#[cfg(windows)]`,
-# `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`, `cfg!(windows)`,
-# `#[cfg_attr(windows, …)]`. Both sides, so REMOVING platform-specific code
-# is also a reason to run the platforms that code was for.
-cfg_re='\bcfg(_attr)?!?\(.*\b(windows|unix|target_os|target_family|target_env)\b'
+# Hits by CONTENT: a platform `cfg` on either side of the diff —
+# `#[cfg(windows)]`, `#[cfg(not(unix))]`, `#[cfg(target_os = "macos")]`,
+# `cfg!(windows)`, `#[cfg_attr(windows, …)]`. Both sides, so REMOVING
+# platform-specific code is also a reason to run the platforms that code was
+# for.
+cfg_re='\bcfg(_attr)?!?\(.*\b'
+cfg_re+='(windows|unix|target_os|target_family|target_env)\b'
 has_platform_cfg() {
-  { git show "$base:$1" 2>/dev/null || true; git show "$head:$1" 2>/dev/null || true; } \
+  {
+    git show "$base:$1" 2>/dev/null || true
+    git show "$head:$1" 2>/dev/null || true
+  } \
     | grep -qE "$cfg_re"
 }
 
+hosts='["macos-latest","windows-latest"]'
 emit() {
+  local output
+  output="$(printf 'platforms=%s\nreason=%s\nhosts=%s' "$1" "$2" "$hosts")"
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'platforms=%s\nreason=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
+    printf '%s\n' "$output" >> "$GITHUB_OUTPUT"
   fi
-  printf 'platforms=%s\nreason=%s\n' "$1" "$2"
+  printf '%s\n' "$output"
 }
 
 if [ "$event" = "workflow_dispatch" ]; then
-  emit true "manual run"
+  if [[ ${GATE_WINDOWS_ONLY:-} == true && ${GATE_REF:-} == refs/heads/* \
+    && $GATE_REF != refs/heads/main ]]; then
+    hosts='["windows-latest"]'
+    emit true "manual branch run with Windows only in the platform matrix"
+  else
+    emit true "manual run"
+  fi
   exit 0
 fi
 
@@ -75,7 +91,8 @@ fi
 
 # No base to diff against (first push of a branch, or a rev the checkout does
 # not have) — say so and run everything rather than silently skipping.
-if [ -z "$base" ] || [ -z "$head" ] || ! git rev-parse -q --verify "$base^{commit}" >/dev/null \
+if [ -z "$base" ] || [ -z "$head" ] \
+  || ! git rev-parse -q --verify "$base^{commit}" >/dev/null \
    || ! git rev-parse -q --verify "$head^{commit}" >/dev/null; then
   emit true "no base commit to diff against ('$base'..'$head')"
   exit 0
@@ -86,9 +103,11 @@ fi
 merge_base="$(git merge-base "$base" "$head")"
 base="$merge_base"
 changed="$(git diff --name-only "$base" "$head")"
+n_changed=0
 
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  n_changed=$((n_changed + 1))
   if is_platform_path "$f"; then
     emit true "$f is a platform-sensitive path"
     exit 0
@@ -99,4 +118,4 @@ while IFS= read -r f; do
   fi
 done <<< "$changed"
 
-emit false "no platform-sensitive change in $(printf '%s\n' "$changed" | grep -c .) changed file(s)"
+emit false "no platform-sensitive change in $n_changed changed file(s)"

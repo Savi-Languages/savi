@@ -10,7 +10,10 @@
 
 import { daemonApi, drive } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
-import { answerDriveTokenRequests, DRIVE_TOKEN } from "./swDriveToken";
+import {
+  answerDriveTokenRequests,
+  supportsScopedDriveAudio,
+} from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 import type { RangeFetcher } from "./clipPlayback";
@@ -21,65 +24,80 @@ export interface ResolvedAudio {
   revoke?: () => void;
 }
 
-function hasServiceWorker(): boolean {
-  return typeof navigator !== "undefined" && Boolean(navigator.serviceWorker?.controller);
+type HostAudio = {
+  audio(episode: LibraryEpisode): Promise<ResolvedAudio>;
+  sidecar(episode: LibraryEpisode): Promise<Sidecar>;
+};
+let hostAudio: HostAudio | null = null;
+/** Mobile downloads to native account-scoped files, outside the JS bridge. */
+export function configureHostAudio(host: HostAudio | null): void {
+  hostAudio = host;
 }
 
 let answering = false;
+const scopedWorkers = new WeakMap<ServiceWorker, Promise<boolean>>();
 
-/** Mint a Drive access token and hand it to the service worker, so its
- *  /drive-audio proxy can authenticate. Must complete before the <audio>
- *  element issues the request. No-op when there's no controlling SW.
- *
- *  Also (once per page) starts answering the worker's token REQUESTS: the
- *  pushed token dies with the worker, which mobile browsers kill freely, and
- *  a restarted worker pulls a fresh one instead of failing the media request
- *  (see swDriveToken.ts). */
-export async function primeServiceWorkerToken(): Promise<void> {
-  if (!hasServiceWorker()) return;
+/** Enable proxy playback only after the controller confirms per-page tokens. */
+export async function primeServiceWorkerToken(): Promise<boolean> {
+  const serviceWorker = globalThis.navigator?.serviceWorker;
+  const controller = serviceWorker?.controller;
+  if (!controller) return false;
+  let verified = scopedWorkers.get(controller);
+  if (!verified) {
+    verified = supportsScopedDriveAudio(controller).then((supported) => {
+      if (!supported) scopedWorkers.delete(controller);
+      return supported;
+    });
+    scopedWorkers.set(controller, verified);
+  }
+  if (!(await verified) || serviceWorker.controller !== controller)
+    return false;
   if (!answering) {
     answering = true;
-    answerDriveTokenRequests(navigator.serviceWorker, async (force) => {
-      if (force) drive.clearToken();
-      return (await daemonApiDriveToken()).accessToken;
-    });
+    answerDriveTokenRequests(serviceWorker, (force) =>
+      force ? drive.renewAccessToken() : drive.accessToken(),
+    );
   }
-  const { accessToken } = await daemonApiDriveToken();
-  navigator.serviceWorker.controller?.postMessage({ type: DRIVE_TOKEN, token: accessToken });
+  return true;
 }
 
-// The Drive token is minted by the CLOUD client (`api`), not the daemon — but
-// audioSource only imports the daemon/drive singletons. Reach the cloud client
-// through the drive singleton's minter to avoid a wider import cycle.
-async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
-  // DriveClient.accessToken mints (and caches) via the cloud broker.
-  return { accessToken: await drive.accessToken() };
-}
-
-/** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
- *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
-export async function resolveAudioUrl(episode: LibraryEpisode): Promise<ResolvedAudio> {
+/** Resolve an audio source using the scoped proxy or an owned blob URL. */
+export async function resolveAudioUrl(
+  episode: LibraryEpisode,
+  signal?: AbortSignal,
+): Promise<ResolvedAudio> {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  if (hostAudio) return hostAudio.audio(episode);
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
   const fileId = episode.drive!.audioFileId;
-  if (hasServiceWorker()) {
-    await primeServiceWorkerToken();
-    return { url: driveAudioUrl(fileId) };
+  const proxyReady = await primeServiceWorkerToken();
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  if (proxyReady) {
+    // Chromium can reuse buffered media across account changes without
+    // asking the worker. Keep one opaque URL per player, stable for seeks.
+    const playback = crypto.getRandomValues(new Uint32Array(3)).join("-");
+    return { url: `${driveAudioUrl(fileId)}?playback=${playback}` };
   }
-  const res = await drive.getMedia(fileId);
+  const res = await drive.getMedia(fileId, null, signal);
   if (!res.ok) throw new Error(`Drive audio ${res.status}`);
   // Force audio/mp4: Drive's alt=media serves the bytes as octet-stream (and
   // the Tauri fetch doesn't carry a usable blob type), and WebKit's <audio>
   // rejects anything that isn't exactly audio/mp4 ("source not supported") —
   // the same reason the daemon forces this MIME when serving local audio.
   const blob = new Blob([await res.arrayBuffer()], { type: "audio/mp4" });
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const url = URL.createObjectURL(blob);
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }
 
-/** Fetch the sidecar for an episode (daemon JSON, or the Drive sidecar file). */
-export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+/** Fetch the sidecar for an episode (daemon JSON,
+   or the Drive sidecar file). */
+export async function resolveSidecar(
+  episode: LibraryEpisode,
+): Promise<Sidecar> {
+  if (hostAudio) return hostAudio.sidecar(episode);
   if (episode.source === "daemon") return daemonApi.getSidecar(episode.id);
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);
@@ -103,14 +121,21 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
  * worker — the Tauri webview, or SW-less dev (run `--sw` when touching
  * playback) — the direct request stays.
  */
-async function driveRangeResponse(fileId: string, range: string, signal?: AbortSignal): Promise<Response> {
-  if (!hasServiceWorker()) {
+async function driveRangeResponse(
+  fileId: string,
+  range: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (!(await primeServiceWorkerToken())) {
     return drive.getMedia(fileId, range, signal);
   }
-  await primeServiceWorkerToken();
   // Deliberately the PAGE fetch: the request must pass through the service
   // worker to be proxied, which is also why it needs no bearer of its own.
-  return fetch(driveAudioUrl(fileId), { headers: { Range: range }, signal });
+  return fetch(driveAudioUrl(fileId), {
+    headers: { Range: range },
+    cache: "no-store",
+    signal,
+  });
 }
 
 /**
@@ -167,7 +192,8 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
     const askedFor = end - start + 1;
     if (res.status !== 206 && bytes.byteLength > askedFor) {
       console.warn(
-        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ${bytes.byteLength}B) — slicing locally`,
+        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ` +
+          `${bytes.byteLength}B) — slicing locally`,
       );
       const whole = bytes;
       bytes = whole.subarray(start, Math.min(end + 1, whole.byteLength));
@@ -178,7 +204,9 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
       // A 206 whose payload is not the window we asked for is worse than an
       // error: every offset computed from it is wrong by an unknown amount.
       if (bytes.byteLength > askedFor) {
-        throw new Error(`range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`);
+        throw new Error(
+          `range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`,
+        );
       }
       return { bytes, totalSize: total };
     }

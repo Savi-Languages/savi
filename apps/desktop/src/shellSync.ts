@@ -17,38 +17,64 @@ import type { Session } from "@savi/ui";
 /** The slice of the Supabase client the stale-token handler needs. */
 export interface SessionRefresher {
   auth: {
-    refreshSession(): Promise<{ data: { session: Session | null }; error: unknown }>;
+    refreshSession(): Promise<{
+      data: { session: Session | null };
+      error: unknown;
+    }>;
   };
 }
 
-/**
- * Hand the current session to the shell's sync loop. Called on sign-in and on
- * every token refresh (the `[session]` effect in App.tsx), so the loop always
- * pushes under a live token. Swallows a missing command: a dev-only skew where
- * the frontend is newer than the running shell binary — nothing to do but wait
- * for the rebuild.
- */
-export async function pushSessionToShell(session: Session): Promise<void> {
-  try {
-    await invoke("sync_set_session", {
-      accessToken: session.access_token,
-      expiresAt: session.expires_at ?? null,
-      // The base the webview itself would push to — passed over so the two
-      // sides can never drift to different hosts.
-      cloudBase: api.baseUrl,
-    });
-  } catch {
-    // Older shell without the command (dev skew) — see above.
-  }
+// Serial IPC prevents a late sign-in from overwriting a newer clear.
+// Invalidate refreshes immediately, before waiting for the previous IPC.
+let generation = 0;
+let pending = Promise.resolve(false);
+let clearFailed = false;
+let clearing: { version: number; result: Promise<boolean> } | null = null;
+
+export function pushSessionToShell(session: Session): Promise<boolean> {
+  const version = ++generation;
+  const data = {
+    userId: session.user.id,
+    accessToken: session.access_token,
+    expiresAt: session.expires_at ?? null,
+    cloudBase: api.baseUrl,
+  };
+  pending = pending.then(async () => {
+    if (version !== generation || clearFailed) return false;
+    try {
+      const verified = await invoke<boolean>("sync_set_session", data);
+      return version === generation && verified === true;
+    } catch {
+      return false;
+    }
+  });
+  return pending;
 }
 
-/** Stop the shell's drain on sign-out. */
-export async function clearShellSession(): Promise<void> {
-  try {
-    await invoke("sync_clear_session");
-  } catch {
-    // Same dev-only skew as above.
-  }
+export function clearShellSession(): Promise<boolean> {
+  if (clearing?.version === generation) return clearing.result;
+  const version = ++generation;
+  // A newer set may fail. Never skip the clear that stops the old user.
+  // Both attempts share one queue slot so a retry cannot clear a new login.
+  pending = pending.then(async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // The native clear returns unit. Resolution confirms it.
+        await invoke<void>("sync_clear_session");
+        clearFailed = false;
+        return true;
+      } catch {
+        // Retry once, then tell the host that the old token may remain.
+      }
+    }
+    clearFailed = true;
+    return false;
+  });
+  clearing = { version, result: pending };
+  void pending.then(() => {
+    if (clearing?.version === version) clearing = null;
+  });
+  return pending;
 }
 
 /**
@@ -59,26 +85,40 @@ export async function clearShellSession(): Promise<void> {
  */
 export async function refreshStaleSession(
   client: SessionRefresher,
-  push: (session: Session) => Promise<void> = pushSessionToShell,
+  push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
 ): Promise<boolean> {
-  const { data, error } = await client.auth.refreshSession();
-  if (error || !data.session) return false;
-  await push(data.session);
-  return true;
+  const started = generation;
+  try {
+    const { data, error } = await client.auth.refreshSession();
+    if (started !== generation || error || !data.session) return false;
+    return (await push(data.session)) !== false;
+  } catch {
+    // A disconnected client can reject instead of returning an error.
+    return false;
+  }
 }
 
-/** Coalesce repeated shell events while one rotating-token refresh is active. */
+/**
+ * Coalesce repeated shell events while one rotating-token refresh is active.
+ */
 export function staleTokenHandler(
   client: SessionRefresher,
-  push: (session: Session) => Promise<void> = pushSessionToShell,
-): () => void {
+  push: (session: Session) => Promise<void | boolean> = pushSessionToShell,
+) {
+  let active = true;
   let inFlight: Promise<boolean> | null = null;
-  return () => {
-    if (inFlight) return;
-    inFlight = refreshStaleSession(client, push).finally(() => {
+  const handle = () => {
+    if (!active || inFlight) return;
+    inFlight = refreshStaleSession(client, async (session) =>
+      active ? push(session) : false,
+    ).finally(() => {
       inFlight = null;
     });
   };
+  handle.dispose = () => {
+    active = false;
+  };
+  return handle;
 }
 
 /**
@@ -89,10 +129,12 @@ export function staleTokenHandler(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  const unlisten = listen("savi://cloud-token-stale", staleTokenHandler(client)).catch(
-    () => () => {},
-  ); // non-Tauri host (tests) — nothing to watch
+  const refresh = staleTokenHandler(client);
+  const unlisten = listen("savi://cloud-token-stale", refresh).catch(
+    () => undefined,
+  );
   return () => {
-    void unlisten.then((un) => un());
+    refresh.dispose();
+    void unlisten.then((un) => un?.()).catch(() => {});
   };
 }

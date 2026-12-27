@@ -45,9 +45,9 @@ use crate::auth::AuthUser;
 use crate::crypto::{self, TokenKey};
 use crate::error::{ApiError, ApiResult};
 use crate::google::{GoogleAuth, GoogleError, OAuthClient};
+use crate::savi_warn;
 use crate::store::OAUTH_STATE_TTL_MS;
 use crate::AppState;
-use crate::{savi_warn};
 
 pub const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const CONSENT_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -73,17 +73,32 @@ struct CachedToken {
 }
 
 impl DriveState {
-    pub fn new(cfg: OAuthClient, key: TokenKey, google: Arc<dyn GoogleAuth>) -> Self {
-        Self { cfg, key, google, mint_cache: Mutex::new(HashMap::new()) }
+    pub fn new(
+        cfg: OAuthClient,
+        key: TokenKey,
+        google: Arc<dyn GoogleAuth>,
+    ) -> Self {
+        Self {
+            cfg,
+            key,
+            google,
+            mint_cache: Mutex::new(HashMap::new()),
+        }
     }
 
     fn cached(&self, user: &str, now_ms: i64) -> Option<CachedToken> {
         let cache = self.mint_cache.lock().unwrap();
-        cache.get(user).filter(|t| t.expires_at_ms - EXPIRY_SLACK_MS > now_ms).cloned()
+        cache
+            .get(user)
+            .filter(|t| t.expires_at_ms - EXPIRY_SLACK_MS > now_ms)
+            .cloned()
     }
 
     fn cache_put(&self, user: &str, token: CachedToken) {
-        self.mint_cache.lock().unwrap().insert(user.to_string(), token);
+        self.mint_cache
+            .lock()
+            .unwrap()
+            .insert(user.to_string(), token);
     }
 
     fn cache_drop(&self, user: &str) {
@@ -92,13 +107,19 @@ impl DriveState {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }
 
 /// The `Option<DriveState>` gate every handler starts with.
 fn configured(state: &AppState) -> Result<&Arc<DriveState>, ApiError> {
     state.drive.as_ref().ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_IMPLEMENTED, "drive sync not configured on this deployment")
+        ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "drive sync not configured on this deployment",
+        )
     })
 }
 
@@ -122,7 +143,10 @@ pub async fn post_oauth_start(
     let nonce = random_urlsafe(16); // 128-bit CSRF binding
     let verifier = random_urlsafe(48); // RFC 7636: 43–128 chars after encoding
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    state.store.oauth_state_put(&nonce, &user, &verifier, now_ms()).await?;
+    state
+        .store
+        .oauth_state_put(&nonce, &user, &verifier, now_ms())
+        .await?;
 
     let mut auth_url = url::Url::parse(CONSENT_URL).expect("static URL parses");
     auth_url
@@ -161,7 +185,11 @@ pub async fn get_oauth_callback(
     Query(params): Query<CallbackParams>,
 ) -> Response {
     let Ok(drive) = configured(&state) else {
-        return page(StatusCode::NOT_IMPLEMENTED, "Drive sync is not configured", "");
+        return page(
+            StatusCode::NOT_IMPLEMENTED,
+            "Drive sync is not configured",
+            "",
+        );
     };
 
     // Consume the state row FIRST (single-use even on failure paths).
@@ -188,7 +216,9 @@ pub async fn get_oauth_callback(
         return page(
             StatusCode::BAD_REQUEST,
             "Google Drive access was not granted",
-            "Savi received no access. You can retry from Savi's settings at any time.",
+            "Savi received no access. You can retry from Savi's settings at \
+             any \
+                 time.",
         );
     }
     let Some(code) = params.code else {
@@ -210,10 +240,17 @@ pub async fn get_oauth_callback(
             return page(
                 StatusCode::BAD_GATEWAY,
                 "Google Drive connection failed",
-                "The exchange with Google did not complete. Return to Savi and try again.",
+                "The exchange with Google did not complete. Return to Savi and \
+                     try again.",
             );
         }
-        Err(_) => return page(StatusCode::INTERNAL_SERVER_ERROR, "Internal error", ""),
+        Err(_) => {
+            return page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal error",
+                "",
+            )
+        }
     };
     let Some(refresh_token) = tokens.refresh_token else {
         return page(
@@ -228,15 +265,19 @@ pub async fn get_oauth_callback(
     // failure leaves the email unknown, which the app surfaces as such.
     let ds = drive.clone();
     let access_token = tokens.access_token.clone();
-    let email = tokio::task::spawn_blocking(move || ds.google.user_email(&access_token))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
+    let email = tokio::task::spawn_blocking(move || {
+        ds.google.user_email(&access_token)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten();
 
     let sealed = crypto::seal(&drive.key, refresh_token.as_bytes());
-    if let Err(e) =
-        state.store.drive_token_put(&row.user_id, sealed, email, &tokens.scope, now_ms()).await
+    if let Err(e) = state
+        .store
+        .drive_token_put(&row.user_id, sealed, email, &tokens.scope, now_ms())
+        .await
     {
         savi_warn!("drive oauth: storing token failed: {e}");
         return page(StatusCode::INTERNAL_SERVER_ERROR, "Internal error", "");
@@ -262,9 +303,14 @@ pub async fn post_confirm(
 ) -> ApiResult<Json<serde_json::Value>> {
     configured(&state)?;
     let Some(row) = state.store.drive_token_confirm(&user).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no google drive link to confirm"));
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "no google drive link to confirm",
+        ));
     };
-    Ok(Json(serde_json::json!({ "ok": true, "googleEmail": row.google_email })))
+    Ok(Json(
+        serde_json::json!({ "ok": true, "googleEmail": row.google_email }),
+    ))
 }
 
 /// A minimal, secret-free, script-free HTML page for the browser tab the
@@ -272,13 +318,21 @@ pub async fn post_confirm(
 /// ever interpolated, so nothing can echo a code or token.
 fn page(status: StatusCode, title: &str, detail: &str) -> Response {
     let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
+         content=\"width=device-width\">\
          <title>Savi — {title}</title>\
-         <body style=\"font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:80vh;margin:0\">\
+         <body style=\"font-family:system-ui,sans-serif;display:grid;\
+         place-items:center;min-height:80vh;margin:0\">\
          <div style=\"text-align:center;max-width:26rem;padding:1rem\">\
-         <h1 style=\"font-size:1.25rem\">{title}</h1><p style=\"color:#555\">{detail}</p></div>"
+         <h1 style=\"font-size:1.25rem\">{title}</h1><p \
+          style=\"color:#555\">{detail}</p></div>"
     );
-    (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        body,
+    )
+        .into_response()
 }
 
 // ── GET /v2/drive/token ─────────────────────────────────────────────────────
@@ -299,7 +353,10 @@ pub async fn get_token(
     }
 
     let Some(row) = state.store.drive_token_get(&user).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "google drive is not connected"));
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "google drive is not connected",
+        ));
     };
     if !row.confirmed {
         // A pending link mints nothing — see the module header (CSRF defense).
@@ -308,14 +365,16 @@ pub async fn get_token(
             "google drive link is awaiting confirmation",
         ));
     }
-    let refresh_token = String::from_utf8(crypto::open(&drive.key, &row.refresh_token_enc)?)
-        .map_err(|_| ApiError::internal("stored token is not utf-8"))?;
+    let refresh_token =
+        String::from_utf8(crypto::open(&drive.key, &row.refresh_token_enc)?)
+            .map_err(|_| ApiError::internal("stored token is not utf-8"))?;
 
     let ds = drive.clone();
-    let minted =
-        tokio::task::spawn_blocking(move || ds.google.refresh(&ds.cfg, &refresh_token))
-            .await
-            .map_err(|_| ApiError::internal("token mint task failed"))?;
+    let minted = tokio::task::spawn_blocking(move || {
+        ds.google.refresh(&ds.cfg, &refresh_token)
+    })
+    .await
+    .map_err(|_| ApiError::internal("token mint task failed"))?;
     let tokens = match minted {
         Ok(t) => t,
         Err(GoogleError::InvalidGrant) => {
@@ -324,10 +383,12 @@ pub async fn get_token(
             drive.cache_drop(&user);
             return Err(ApiError::new(
                 StatusCode::GONE,
-                "google drive access was revoked — reconnect required",
+                "google drive access was revoked: reconnect required",
             ));
         }
-        Err(e) => return Err(ApiError::new(StatusCode::BAD_GATEWAY, e.to_string())),
+        Err(e) => {
+            return Err(ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()))
+        }
     };
 
     let cached = CachedToken {

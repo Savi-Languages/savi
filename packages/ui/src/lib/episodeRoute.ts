@@ -3,7 +3,13 @@
 
 import type { LibraryEpisode } from "./driveLibrary";
 import { showGroups } from "./episodeDisplay";
-import { episodeTokens, showToken, type EpisodeView, type PendingEpisode, type Route } from "./navigation";
+import {
+  episodeTokens,
+  showToken,
+  type EpisodeView,
+  type PendingEpisode,
+  type Route,
+} from "./navigation";
 
 /** A library listing, and whether EVERY source actually answered. */
 export interface LibraryListing {
@@ -30,10 +36,19 @@ export type PendingOutcome =
  * for each language's slice (an episode with no language is in every slice).
  * A single-episode card's key is `episode:<id>` (see showLibrary).
  */
-export function candidateShowKeys(episodes: readonly LibraryEpisode[]): Set<string> {
+export function candidateShowKeys(
+  episodes: readonly LibraryEpisode[],
+): Set<string> {
   const keys = new Set<string>();
-  const langs = new Set(episodes.map((ep) => ep.lang).filter((l): l is string => l != null));
-  const slices = [episodes, ...[...langs].map((l) => episodes.filter((ep) => ep.lang == null || ep.lang === l))];
+  const langs = new Set(
+    episodes.map((ep) => ep.lang).filter((l): l is string => l != null),
+  );
+  const slices = [
+    episodes,
+    ...[...langs].map((l) =>
+      episodes.filter((ep) => ep.lang == null || ep.lang === l),
+    ),
+  ];
   for (const slice of slices) {
     const groups = showGroups([...slice]);
     for (const ep of slice) keys.add(groups.keyFor(ep) ?? `episode:${ep.id}`);
@@ -41,8 +56,12 @@ export function candidateShowKeys(episodes: readonly LibraryEpisode[]): Set<stri
   return keys;
 }
 
-function findShowKey(episodes: readonly LibraryEpisode[], token: string): string | undefined {
-  for (const key of candidateShowKeys(episodes)) if (showToken(key) === token) return key;
+function findShowKey(
+  episodes: readonly LibraryEpisode[],
+  token: string,
+): string | undefined {
+  for (const key of candidateShowKeys(episodes))
+    if (showToken(key) === token) return key;
   return undefined;
 }
 
@@ -65,24 +84,47 @@ export function outcomeForEpisode(
   episode: LibraryEpisode,
   pending: { view: EpisodeView; showToken?: string },
 ): Route {
-  const showKey = pending.showToken !== undefined ? findShowKey([episode], pending.showToken) : undefined;
-  return { page: "relisten", episode, view: pending.view, ...(showKey !== undefined ? { showKey } : {}) };
+  const showKey =
+    pending.showToken !== undefined
+      ? findShowKey([episode], pending.showToken)
+      : undefined;
+  return {
+    page: "relisten",
+    episode,
+    view: pending.view,
+    ...(showKey !== undefined ? { showKey } : {}),
+  };
 }
 
-export function pendingOutcome(listing: LibraryListing, pending: PendingRoute): PendingOutcome {
-  const missing: PendingOutcome = listing.complete ? { kind: "gone" } : { kind: "unavailable" };
+export function pendingOutcome(
+  listing: LibraryListing,
+  pending: PendingRoute,
+): PendingOutcome {
+  const missing: PendingOutcome = listing.complete
+    ? { kind: "gone" }
+    : { kind: "unavailable" };
   if ("pendingShow" in pending) {
     const showKey = findShowKey(listing.episodes, pending.pendingShow);
-    return showKey !== undefined ? { kind: "found", route: { page: "relisten", showKey } } : missing;
+    return showKey !== undefined
+      ? { kind: "found", route: { page: "relisten", showKey } }
+      : missing;
   }
   const { token, view, showToken: showTok } = pending.pendingEpisode;
   // Any token naming it: a hashed link must survive the episode coming back
   // as its Drive copy (whose own links carry the Drive id), and vice versa.
-  const episode = listing.episodes.find((ep) => episodeTokens(ep).includes(token));
+  const episode = listing.episodes.find((ep) =>
+    episodeTokens(ep).includes(token),
+  );
   if (!episode) return missing;
-  const showKey = showTok !== undefined ? findShowKey(listing.episodes, showTok) : undefined;
+  const showKey =
+    showTok !== undefined ? findShowKey(listing.episodes, showTok) : undefined;
   return {
     kind: "found",
-    route: { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) },
+    route: {
+      page: "relisten",
+      episode,
+      view,
+      ...(showKey !== undefined ? { showKey } : {}),
+    },
   };
 }

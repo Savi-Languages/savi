@@ -1,4 +1,10 @@
-import { useEffect } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -17,7 +23,11 @@ import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
 import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
-import { clearShellSession, pushSessionToShell, watchForStaleToken } from "./shellSync";
+import {
+  clearShellSession,
+  pushSessionToShell,
+  watchForStaleToken,
+} from "./shellSync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
 // webviews); the opener plugin is scoped to accounts.google.com in the
@@ -39,7 +49,8 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase =
   supabaseUrl && supabaseAnonKey
     ? createAuthClient(supabaseUrl, supabaseAnonKey, {
-        fetch: (input, init) => tauriFetch(input as string | URL | Request, init),
+        fetch: (input, init) =>
+          tauriFetch(input as string | URL | Request, init),
       })
     : null;
 
@@ -51,16 +62,58 @@ const supabase =
 // read episodes from api.baseUrl (the cloud) for now — no episode source there
 // yet, so they render empty until the next PR wires local-daemon episodes /
 // cloud audio in. Sign-out lives in the app's settings drawer.
-function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
+function SignedIn({
+  session,
+  onSignOut,
+  stopShell,
+}: {
+  session: Session;
+  onSignOut: () => void;
+  stopShell: (retry?: boolean) => void;
+}) {
+  const [preparationPending, setPreparationPending] = useState(false);
+  const [preparationConflict, setPreparationConflict] = useState(false);
+  useEffect(() => {
+    setPreparationPending(false);
+    setPreparationConflict(false);
+    let disposed = false;
+    const listener = listen<{ status: string }>(
+      "savi://review-preparation",
+      ({ payload }) => {
+        if (!disposed) {
+          setPreparationPending(
+            ["waiting_to_sync", "source_conflict"].includes(payload.status),
+          );
+          setPreparationConflict(payload.status === "source_conflict");
+        }
+      },
+    );
+    return () => {
+      disposed = true;
+      void listener.then((unlisten) => unlisten());
+    };
+  }, [session.user.id]);
   // Hand every fresh token to the shell's sync loop ([session] changes on the
   // ~hourly refresh too), answer its stale-token event by refreshing (the one
   // job that must stay with the webview — it owns the Supabase session), and
   // stop the loop on sign-out.
   useEffect(() => {
-    void pushSessionToShell(session);
+    return provisionDaemonTrust(session, pushSessionToShell);
   }, [session]);
-  useEffect(() => (supabase ? watchForStaleToken(supabase) : undefined), []);
-  useEffect(() => () => void clearShellSession(), []);
+  useLayoutEffect(
+    () => (supabase ? watchForStaleToken(supabase) : undefined),
+    [],
+  );
+  const mounted = useRef(0);
+  useLayoutEffect(() => {
+    const version = ++mounted.current;
+    return () => {
+      // A layout-effect replay leaves the same signed-in host mounted.
+      queueMicrotask(() => {
+        if (mounted.current === version) stopShell();
+      });
+    };
+  }, [stopShell]);
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);
@@ -68,9 +121,6 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   // (0.29.0). Runs itself once per Drive connection and is a no-op after
   // that — see fragmentMigration.ts for why it cannot be a shell script.
   useEffect(() => startFragmentMigration(), []);
-  useEffect(() => {
-    void provisionDaemonTrust(session);
-  }, [session]);
   // Scope the daemon's ambient capture to the language actually being studied.
   // The daemon holds no cloud credential, so it cannot read `targetLanguage`
   // itself — the webview pushes it, on boot and on every change. `loadAppLang`
@@ -108,9 +158,14 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
       message: string;
       properties: Record<string, string | number | boolean>;
     }>("savi://capture-warning", ({ payload }) => {
-      console.error(`savi: capture warning [${payload.code}] — ${payload.message}`);
+      console.error(
+        `savi: capture warning [${payload.code}] — ${payload.message}`,
+      );
       if (analyticsOn) {
-        posthog.capture("capture_warning", { code: payload.code, ...payload.properties });
+        posthog.capture("capture_warning", {
+          code: payload.code,
+          ...payload.properties,
+        });
       }
     });
     return () => {
@@ -163,27 +218,86 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
     };
   }, []);
 
-  return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
+  return (
+    <>
+      {preparationPending && (
+        <div
+          role="status"
+          className="px-4 py-2 text-sm bg-surface-2 text-muted"
+        >
+          {preparationConflict
+            ? "Vocabulary preparation found conflicting transcript " +
+              "versions. Automatic uploads for the unchanged source are " +
+              "paused; your recordings and saved reviews are retained."
+            : "Vocabulary preparation is waiting to sync. Savi will retry " +
+              "automatically; your local recordings are retained."}
+        </div>
+      )}
+      <SaviApp
+        key={userId}
+        accountId={userId}
+        onSignOut={onSignOut}
+        openExternal={openExternal}
+      />
+    </>
+  );
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the
 // background push loop.
 export default function App() {
+  const [shellClear, setShellClear] = useState<
+    "ready" | "pending" | "failed" | "retrying"
+  >("ready");
+  const clearAttempt = useRef(0);
+  const stopShell = useCallback((retry = false) => {
+    const attempt = ++clearAttempt.current;
+    setShellClear(retry ? "retrying" : "pending");
+    void clearShellSession().then((cleared) => {
+      if (attempt === clearAttempt.current)
+        setShellClear(cleared ? "ready" : "failed");
+    });
+  }, []);
   if (!supabase) {
     return (
       <div className="auth">
         <p className="auth-sub">
-          Missing Supabase config. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
-          in <code>apps/.env</code>, and VITE_SAVI_API_URL in{" "}
-          <code>apps/desktop/.env.local</code>.
+          Missing Supabase config. Set VITE_SUPABASE_URL and
+          VITE_SUPABASE_ANON_KEY in <code>apps/.env</code>, and
+          VITE_SAVI_API_URL in <code>apps/desktop/.env.local</code>.
         </p>
+      </div>
+    );
+  }
+  if (shellClear === "failed" || shellClear === "retrying") {
+    return (
+      <div className="auth">
+        <section className="auth-card">
+          <p role="alert">Desktop sync could not stop.</p>
+          <button
+            className="auth-button"
+            disabled={shellClear === "retrying"}
+            onClick={() => stopShell(true)}
+          >
+            Retry stopping sync
+          </button>
+        </section>
       </div>
     );
   }
   return (
     <AuthGate
       client={supabase}
-      signedIn={(session, signOut) => <SignedIn session={session} onSignOut={signOut} />}
+      beforeSignOut={clearShellSession}
+      signInPaused={shellClear === "pending"}
+      signedIn={(session, signOut) => (
+        <SignedIn
+          key={session.user.id}
+          session={session}
+          onSignOut={signOut}
+          stopShell={stopShell}
+        />
+      )}
     />
   );
 }

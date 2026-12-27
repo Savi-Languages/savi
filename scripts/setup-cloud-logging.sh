@@ -35,6 +35,11 @@ readonly LOCATION=global
 readonly SINK=savi-warnings-sink
 readonly LONG_DAYS=60
 readonly DEFAULT_DAYS=30
+# The backslash-continuation keeps this under 80: inside double quotes
+# the shell drops the newline and keeps the next line's leading space,
+# which is the single space this sentence needs there.
+readonly BUCKET_DESC="savi-cloud WARNING and above (see\
+ scripts/setup-cloud-logging.sh)"
 
 echo "project: $project"
 
@@ -48,7 +53,7 @@ else
   echo "[1/4] creating bucket $BUCKET (${LONG_DAYS}d)"
   gcloud logging buckets create "$BUCKET" --location="$LOCATION" \
     --retention-days="$LONG_DAYS" \
-    --description="savi-cloud WARNING and above (see scripts/setup-cloud-logging.sh)" \
+    --description="$BUCKET_DESC" \
     --project="$project"
 fi
 
@@ -58,8 +63,10 @@ gcloud logging buckets update _Default --location="$LOCATION" \
   --retention-days="$DEFAULT_DAYS" --project="$project"
 
 # ── 3. route WARNING+ into the long bucket ────────────────────────────────
-destination="logging.googleapis.com/projects/$project/locations/$LOCATION/buckets/$BUCKET"
-if gcloud logging sinks describe "$SINK" --project="$project" >/dev/null 2>&1; then
+destination="logging.googleapis.com/projects/$project"
+destination+="/locations/$LOCATION/buckets/$BUCKET"
+if gcloud logging sinks describe "$SINK" --project="$project" \
+  >/dev/null 2>&1; then
   echo "[3/4] sink $SINK exists — updating filter"
   gcloud logging sinks update "$SINK" "$destination" \
     --log-filter="$LONG_FILTER" --project="$project"
@@ -74,7 +81,8 @@ fi
 # the new bucket — and billed for both.
 echo "[4/4] excluding $LONG_FILTER from _Default"
 if gcloud logging sinks describe _Default --project="$project" \
-     --format='value(exclusions.name)' 2>/dev/null | grep -q 'savi-warnings-elsewhere'; then
+     --format='value(exclusions.name)' 2>/dev/null \
+     | grep -q 'savi-warnings-elsewhere'; then
   gcloud logging sinks update _Default --project="$project" \
     --update-exclusion="name=savi-warnings-elsewhere,filter=$LONG_FILTER"
 else

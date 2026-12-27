@@ -12,7 +12,9 @@
  *  which is not a failure to recover from. */
 const MEDIA_ERR_ABORTED = 1;
 
-/** One automatic attempt per this window. A second failure inside it is shown. */
+/**
+ * One automatic attempt per this window. A second failure inside it is shown.
+ */
 export const AUTO_RECOVER_WINDOW_MS = 15_000;
 
 /**
@@ -27,12 +29,17 @@ export function shouldAutoRecover(
   errorCode: number | undefined,
 ): boolean {
   if (errorCode === MEDIA_ERR_ABORTED) return false;
-  return lastAttemptAt === null || now - lastAttemptAt >= AUTO_RECOVER_WINDOW_MS;
+  return (
+    lastAttemptAt === null || now - lastAttemptAt >= AUTO_RECOVER_WINDOW_MS
+  );
 }
 
 /** The position to resume a reloaded element at: where it was, else where the
  *  UI last showed it (an element that failed before metadata reports 0). */
-export function recoveryPositionMs(elementMs: number, shownMs: number): number | null {
+export function recoveryPositionMs(
+  elementMs: number,
+  shownMs: number,
+): number | null {
   const at = elementMs > 0 ? elementMs : shownMs;
   return Number.isFinite(at) && at > 0 ? at : null;
 }

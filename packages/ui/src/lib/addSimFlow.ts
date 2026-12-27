@@ -4,6 +4,7 @@
 // per-episode fallbacks (404 → upload, error → retry) the endpoint's status
 // vocabulary defines. Pure so the transitions are unit-testable without a
 // network or a component tree.
+import type { SaviError } from "./saviError";
 
 import type { EpisodeSubtitlesPayload } from "./types";
 
@@ -14,17 +15,19 @@ export type EpisodeFetchState =
   /** 404 — OpenSubtitles has nothing; the row offers a file upload. */
   | { status: "needsUpload" }
   /** Anything retryable (502 etc.); waits for a manual retry. */
-  | { status: "error"; message: string };
+  | { status: "error"; fault: SaviError };
 
 export type Halt =
   /** 412 — no OpenSubtitles key stored; the flow points at Settings. */
   | { kind: "noKey" }
   /** 429 — every key quota-exhausted; resumable after adding a key. */
-  | { kind: "quota"; message: string }
+  | { kind: "quota"; fault: SaviError }
   | null;
 
 export interface RunState {
-  /** Episode numbers in season order — the fetch order and the assembly order. */
+  /**
+   * Episode numbers in season order — the fetch order and the assembly order.
+   */
   order: readonly number[];
   episodes: Record<number, EpisodeFetchState>;
   halt: Halt;
@@ -35,13 +38,18 @@ export interface RunState {
 
 export type RunEvent =
   | { type: "fetching"; episode: number }
-  | { type: "fetched"; episode: number; payload: EpisodeSubtitlesPayload; elapsedMs: number }
+  | {
+      type: "fetched";
+      episode: number;
+      payload: EpisodeSubtitlesPayload;
+      elapsedMs: number;
+    }
   | { type: "notFound"; episode: number }
-  | { type: "failed"; episode: number; message: string }
+  | { type: "failed"; episode: number; fault: SaviError }
   | { type: "uploaded"; episode: number; payload: EpisodeSubtitlesPayload }
   | { type: "retry"; episode: number }
   | { type: "noKey" }
-  | { type: "quota"; message: string }
+  | { type: "quota"; fault: SaviError }
   /** Halt cleared (a key was added); pending episodes go again. */
   | { type: "resume" };
 
@@ -51,7 +59,11 @@ export function initialRun(episodeNumbers: readonly number[]): RunState {
   return { order: [...episodeNumbers], episodes, halt: null, sampleMs: [] };
 }
 
-function withEpisode(state: RunState, episode: number, next: EpisodeFetchState): RunState {
+function withEpisode(
+  state: RunState,
+  episode: number,
+  next: EpisodeFetchState,
+): RunState {
   return { ...state, episodes: { ...state.episodes, [episode]: next } };
 }
 
@@ -71,23 +83,36 @@ export function runReducer(state: RunState, ev: RunEvent): RunState {
       return withEpisode(state, ev.episode, { status: "fetching" });
     case "fetched":
       return {
-        ...withEpisode(state, ev.episode, { status: "done", payload: ev.payload }),
+        ...withEpisode(state, ev.episode, {
+          status: "done",
+          payload: ev.payload,
+        }),
         sampleMs: [...state.sampleMs, ev.elapsedMs],
       };
     case "notFound":
       return withEpisode(state, ev.episode, { status: "needsUpload" });
     case "failed":
-      return withEpisode(state, ev.episode, { status: "error", message: ev.message });
+      return withEpisode(state, ev.episode, {
+        status: "error",
+        fault: ev.fault,
+      });
     case "uploaded":
-      return withEpisode(state, ev.episode, { status: "done", payload: ev.payload });
+      return withEpisode(state, ev.episode, {
+        status: "done",
+        payload: ev.payload,
+      });
     case "retry":
       return withEpisode(state, ev.episode, { status: "pending" });
     case "noKey":
-      return { ...state, halt: { kind: "noKey" }, episodes: rollBackInFlight(state) };
+      return {
+        ...state,
+        halt: { kind: "noKey" },
+        episodes: rollBackInFlight(state),
+      };
     case "quota":
       return {
         ...state,
-        halt: { kind: "quota", message: ev.message },
+        halt: { kind: "quota", fault: ev.fault },
         episodes: rollBackInFlight(state),
       };
     case "resume":
@@ -125,7 +150,9 @@ export function cachedUploadEpisodes(state: RunState): number[] {
   });
 }
 
-/** Every episode's payload in season order — or null while any is unresolved. */
+/**
+ * Every episode's payload in season order — or null while any is unresolved.
+ */
 export function payloads(state: RunState): EpisodeSubtitlesPayload[] | null {
   const out: EpisodeSubtitlesPayload[] = [];
   for (const n of state.order) {

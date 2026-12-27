@@ -19,11 +19,8 @@ export function getLibraryRevision(): number {
 }
 
 export function useLibraryRevision(): number {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    getLibraryRevision,
-  );
+  return useSyncExternalStore((l) => {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  }, getLibraryRevision);
 }

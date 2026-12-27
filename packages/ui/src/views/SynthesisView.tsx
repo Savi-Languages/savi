@@ -1,15 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import type { PlaybackHandoff } from "../lib/playbackHandoff";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import { studyEpisode } from "../lib/episodeStudy";
+import {
+  existingRecap,
+  canBuildLocalRecap,
+  buildLocalRecap,
+} from "../lib/recapSource";
+import { api as cloudApi } from "../lib/instances";
+import { resolveSidecar } from "../lib/audioSource";
+import { recapPlan } from "../lib/recapPlan";
+import { PlaybackElement } from "../lib/playbackElement";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
+import { toSaviError } from "../lib/saviError";
+import type { SaviError } from "../lib/saviError";
+import FaultNotice from "./FaultNotice";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { FakeProgressBar } from "./FakeProgressBar";
 import { daemonApi as api, drainSoon, queue } from "../lib/instances";
-import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
+import type { SynthesisEntry, SynthesisReport } from "../lib/types";
 import Icon from "./Icon";
 
 interface Props {
-  episode: EpisodeSummary;
+  episode: LibraryEpisode;
   onBack(): void;
+  playerMinimized?: boolean;
+  handoff?: PlaybackHandoff;
 }
 
 interface RecapState {
@@ -18,67 +35,110 @@ interface RecapState {
   words: string[] | null;
 }
 
-export default function SynthesisView({ episode, onBack }: Props) {
+export default function SynthesisView({
+  episode,
+  onBack,
+  playerMinimized,
+  handoff,
+}: Props) {
   const [report, setReport] = useState<SynthesisReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set<string>());
+  const [error, setError] = useState<SaviError | null>(null);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(
+    new Set<string>(),
+  );
   const [recap, setRecap] = useState<RecapState | null>(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState<string | null>(null);
   const recapProgress = useFakeProgress(recapBusy, 12000);
 
+  const loadGeneration = useRef(0);
   const load = useCallback(() => {
+    const generation = ++loadGeneration.current;
     setError(null);
     setReport(null);
-    api
-      .getSynthesis(episode.id)
-      .then(setReport)
-      .catch((e: unknown) => setError(describeError(e)));
-  }, [episode.id]);
-
-  useEffect(load, [load]);
-
-  // A reel may already exist from a previous visit — probe and show it
-  // immediately. The token rides the URL, so a plain HEAD works; 404 just
-  // means "not built yet" and any failure leaves the build button up.
-  useEffect(() => {
-    let cancelled = false;
-    fetch(api.recapAudioUrl(episode.id), { method: "HEAD" })
-      .then((res) => {
-        if (!cancelled && res.ok) {
-          // prev ?? — a build finishing before a slow probe wins (keeps its
-          // fresh word list instead of clobbering it with the bare probe).
-          setRecap((prev) => prev ?? { src: api.recapAudioUrl(episode.id), words: null });
-        }
-      })
-      .catch(() => {
-        // Daemon unreachable — same as "no reel yet".
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [episode.id]);
-
-  const buildRecap = () => {
-    setRecapBusy(true);
-    setRecapNotice(null);
-    api
-      .buildRecap(episode.id)
-      .then((res) => {
-        // Cache-bust so a rebuilt reel isn't masked by the old cached m4a.
-        const base = api.recapAudioUrl(episode.id);
-        const src = `${base}${base.includes("?") ? "&" : "?"}b=${Date.now()}`;
-        setRecap({ src, words: res.words });
-        trackAnalyticsEvent({ event: "recap_built", properties: { word_count: res.words.length } });
+    studyEpisode(episode)
+      .then((r) => {
+        if (generation === loadGeneration.current) setReport(r.synthesis);
       })
       .catch((e: unknown) => {
-        if (e instanceof ApiError && e.status === 400) {
-          setRecapNotice("No words to recap yet — listen a bit more first.");
-        } else {
-          setRecapNotice(e instanceof Error ? e.message : String(e));
+        if (generation === loadGeneration.current)
+          setError(
+            toSaviError(e, {
+              component: "ui.synthesisView",
+              code: "save_failed",
+            }),
+          );
+      });
+  }, [episode]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      loadGeneration.current++;
+    };
+  }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let revoke: (() => void) | undefined;
+    existingRecap(episode)
+      .then((r) => {
+        if (cancelled) {
+          r?.revoke?.();
+          return;
         }
+        revoke = r?.revoke;
+        if (r) setRecap((prev) => prev ?? { src: r.url, words: null });
       })
-      .finally(() => setRecapBusy(false));
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      revoke?.();
+    };
+  }, [episode]);
+
+  const buildRecap = async () => {
+    if (recapBusy) return;
+    setRecapBusy(true);
+    setRecapNotice(null);
+    try {
+      let wordCount = 0;
+      if (episode.source === "daemon") {
+        const result = await api.buildRecap(episode.id);
+        wordCount = result.words.length;
+        const base = api.recapAudioUrl(episode.id);
+        setRecap({
+          src: `${base}${base.includes("?") ? "&" : "?"}b=${Date.now()}`,
+          words: result.words,
+        });
+      } else {
+        if (!canBuildLocalRecap())
+          throw Error(
+            "Open this recording in the native Savi app to build a recap.",
+          );
+        const [analysis, sidecar] = await Promise.all([
+          studyEpisode(episode),
+          resolveSidecar(episode),
+        ]);
+        const knowledge = await cloudApi.wordsReport(analysis.synthesis.lang);
+        const plan = recapPlan(analysis.synthesis, knowledge, sidecar);
+        wordCount = plan.words.length;
+        const result = await buildLocalRecap(episode, plan.segments);
+        setRecap({ src: result.url, words: plan.words });
+      }
+      trackAnalyticsEvent({
+        event: "recap_built",
+        properties: { word_count: wordCount },
+      });
+    } catch (e) {
+      setRecapNotice(
+        e instanceof ApiError && e.status === 400
+          ? "No words to recap yet — listen a bit more first."
+          : describeError(e),
+      );
+    } finally {
+      setRecapBusy(false);
+    }
   };
 
   const markKnown = (entry: SynthesisEntry) => {
@@ -86,10 +146,13 @@ export default function SynthesisView({ episode, onBack }: Props) {
     // Optimistic removal — the daemon write rides the offline queue.
     setRemoved((prev) => new Set(prev).add(entry.lemma));
     trackAnalyticsEvent({ event: "word_marked_known" });
-    void queue.enqueue("markKnown", { lang: report.lang, lemma: entry.lemma }).then(drainSoon);
+    void queue
+      .enqueue("markKnown", { lang: report.lang, lemma: entry.lemma })
+      .then(drainSoon);
   };
 
-  const visible = (entries: SynthesisEntry[]) => entries.filter((e) => !removed.has(e.lemma));
+  const visible = (entries: SynthesisEntry[]) =>
+    entries.filter((e) => !removed.has(e.lemma));
 
   const coverage =
     report && report.reportableTokens > 0
@@ -97,9 +160,13 @@ export default function SynthesisView({ episode, onBack }: Props) {
       : null;
 
   return (
-    <div className="overlay">
+    <div className={playerMinimized ? "overlay above-player" : "overlay"}>
       <header className="topbar">
-        <button className="icon-btn" aria-label="Back to player" onClick={onBack}>
+        <button
+          className="icon-btn"
+          aria-label="Back to player"
+          onClick={onBack}
+        >
           ‹
         </button>
         <h1 className="topbar-title">Synthesis — {episode.title}</h1>
@@ -109,7 +176,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
         <div className="center-state">
           <div>
             <p>Couldn't load the report.</p>
-            <p className="state-detail">{error}</p>
+            <FaultNotice fault={error} />
             <button className="primary-btn" onClick={load}>
               Retry
             </button>
@@ -117,29 +184,45 @@ export default function SynthesisView({ episode, onBack }: Props) {
         </div>
       )}
 
-      {error === null && report === null && <div className="center-state">Crunching the episode…</div>}
+      {error === null && report === null && (
+        <div className="center-state">Crunching the episode…</div>
+      )}
 
       {error === null && report !== null && (
         <main className="overlay-body">
           {coverage !== null && (
             <p className="coverage">
-              You knew <strong>{coverage}%</strong> of this episode ({report.knownTokens} of{" "}
-              {report.reportableTokens} tokens).
+              You knew <strong>{coverage}%</strong> of this episode (
+              {report.knownTokens} of {report.reportableTokens} tokens).
             </p>
           )}
 
           <section>
             <h2 className="syn-h">
-              Recap reel <span className="syn-hint">· tricky words, one line each</span>
+              Recap reel{" "}
+              <span className="syn-hint">· tricky words, one line each</span>
             </h2>
             <div className="recap-card">
               {recap !== null && (
-                <audio className="recap-audio" controls preload="metadata" src={recap.src} />
+                <PlaybackElement
+                  className="recap-audio"
+                  controls
+                  preload="metadata"
+                  src={recap.src}
+                  ref={(audio) => {
+                    if (handoff) handoff.recap = audio;
+                  }}
+                  onPlay={() => handoff?.playRecap()}
+                />
               )}
-              {recap !== null && recap.words !== null && recap.words.length > 0 && (
-                <p className="recap-words">{recap.words.join(" · ")}</p>
+              {recap !== null &&
+                recap.words !== null &&
+                recap.words.length > 0 && (
+                  <p className="recap-words">{recap.words.join(" · ")}</p>
+                )}
+              {recapNotice !== null && (
+                <p className="recap-notice">{recapNotice}</p>
               )}
-              {recapNotice !== null && <p className="recap-notice">{recapNotice}</p>}
               {recapBusy && <FakeProgressBar value={recapProgress} />}
               {recap === null ? (
                 <button
@@ -176,14 +259,15 @@ export default function SynthesisView({ episode, onBack }: Props) {
             onKnown={markKnown}
           />
 
-          {visible(report.new).length === 0 && visible(report.wordBox).length === 0 && (
-            <div className="center-state">
-              <span className="inline-flex items-center gap-2">
-                <Icon name="sparkles" size={18} className="text-accent" />
-                Nothing unknown left in this episode.
-              </span>
-            </div>
-          )}
+          {visible(report.new).length === 0 &&
+            visible(report.wordBox).length === 0 && (
+              <div className="center-state">
+                <span className="inline-flex items-center gap-2">
+                  <Icon name="sparkles" size={18} className="text-accent" />
+                  Nothing unknown left in this episode.
+                </span>
+              </div>
+            )}
         </main>
       )}
     </div>
@@ -205,7 +289,10 @@ function WordSection({
   return (
     <section>
       <h2 className="syn-h">
-        {title} <span className="syn-hint">· {hint} · {entries.length}</span>
+        {title}{" "}
+        <span className="syn-hint">
+          · {hint} · {entries.length}
+        </span>
       </h2>
       <ul className="syn-list">
         {entries.map((entry) => (

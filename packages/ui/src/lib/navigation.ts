@@ -22,11 +22,16 @@
 // with `/v2/`, `/assets/`, `/drive-audio`, or name a real file (`/sw.js`).
 
 import { useSyncExternalStore } from "react";
-import { episodeKey, type LibraryEpisode } from "./driveLibrary";
+import {
+  episodeKey,
+  playerIdentity,
+  type LibraryEpisode,
+} from "./driveLibrary";
 import { sha256Hex } from "./sha256";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
+export type PageId =
+  "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -38,13 +43,34 @@ export type Route =
   /** One show's episodes, newest first. */
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
-  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | {
+      page: "relisten";
+      episode: LibraryEpisode;
+      view: EpisodeView;
+      showKey?: string;
+      /** Ordered episodes from the list that opened this player. Kept in the
+       * route so completion can advance without a second library fetch. */
+      episodeQueue?: LibraryEpisode[];
+      /** True only for the episode reached automatically at completion. */
+      autoPlay?: boolean;
+    }
   /** A show reached by URL alone (a reload, a restored tab, history forward):
    *  the URL carries only an opaque token, resolved against the library. */
   | { page: "relisten"; pendingShow: string }
   /** An episode drill-down reached by URL alone, likewise unresolved. App
    *  resolves it against the library and replaces it with the real route. */
   | { page: "relisten"; pendingEpisode: PendingEpisode }
+  /**
+   * `pendingShow`: a Reading show's URL token, not yet resolved (see
+   * `hydrate`).
+   */
+  | {
+      page: "reading";
+      bookId?: string;
+      shows?: boolean;
+      showKey?: string;
+      pendingShow?: string;
+    }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -66,10 +92,18 @@ export interface PendingEpisode {
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
 
-export const PAGES: readonly PageId[] = ["relisten", "review", "media", "stats", "settings"];
+export const PAGES: readonly PageId[] = [
+  "relisten",
+  "reading",
+  "review",
+  "media",
+  "stats",
+  "settings",
+];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
+  reading: "Reading",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -78,8 +112,47 @@ export const PAGE_LABELS: Record<PageId, string> = {
 
 /** Is this route one of the full-bleed episode drill-downs? Those bypass the
  *  shell chrome entirely, which is what keeps the pre-SV-22 views untouched. */
-export function isEpisodeView(route: Route): route is Extract<Route, { episode: LibraryEpisode }> {
+export function isEpisodeView(
+  route: Route,
+): route is Extract<Route, { episode: LibraryEpisode }> {
   return route.page === "relisten" && "episode" in route;
+}
+
+/** An open reading document owns the full-screen reading surface and its
+ * playback footer. Other Reading routes still use the ordinary app shell. */
+export function isReadingDocument(
+  route: Route,
+): route is Extract<Route, { page: "reading" }> & { bookId: string } {
+  return route.page === "reading" && Boolean(route.bookId);
+}
+
+/** Adjacent episodes in the ordered queue that opened the player.
+ *
+ * The queue is oldest-to-newest, so `previous` is the episode immediately to
+ * the left and `next` is immediately to the right. Match both source and id:
+ * a local capture and its synced Drive copy can share an id while pointing at
+ * different audio sources. */
+export function episodeNeighbors(
+  queue: readonly LibraryEpisode[] | undefined,
+  current: Pick<LibraryEpisode, "id" | "source" | "captureId">,
+): {
+  index: number;
+  total: number;
+  previous: LibraryEpisode | undefined;
+  next: LibraryEpisode | undefined;
+} | null {
+  if (!queue?.length) return null;
+  const identity = playerIdentity(current);
+  const index = queue.findIndex(
+    (candidate) => playerIdentity(candidate) === identity,
+  );
+  if (index < 0) return null;
+  return {
+    index,
+    total: queue.length,
+    previous: queue[index - 1],
+    next: queue[index + 1],
+  };
 }
 
 /**
@@ -95,11 +168,21 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
+  if (route.page === "reading") {
+    if (route.bookId)
+      return route.showKey
+        ? { page: "reading", shows: true, showKey: route.showKey }
+        : { page: "reading" };
+    if (route.showKey) return { page: "reading", shows: true };
+    return route.shows ? { page: "reading" } : null;
+  }
   if (route.page !== "relisten") return null;
 
   if ("pendingEpisode" in route) {
     const { showToken } = route.pendingEpisode;
-    return showToken !== undefined ? { page: "relisten", pendingShow: showToken } : { page: "relisten" };
+    return showToken !== undefined
+      ? { page: "relisten", pendingShow: showToken }
+      : { page: "relisten" };
   }
   if ("pendingShow" in route) return { page: "relisten" };
 
@@ -107,7 +190,13 @@ export function backTarget(route: Route): Route | null {
     // Synthesis sits ON TOP of a still-playing player; leaving it must not
     // tear the audio down.
     if (route.view === "synthesis") {
-      return { page: "relisten", episode: route.episode, view: "player", showKey: route.showKey };
+      return {
+        page: "relisten",
+        episode: route.episode,
+        view: "player",
+        showKey: route.showKey,
+        ...(route.episodeQueue ? { episodeQueue: route.episodeQueue } : {}),
+      };
     }
     return route.showKey !== undefined
       ? { page: "relisten", showKey: route.showKey }
@@ -138,6 +227,10 @@ const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
 const STATS_TABS: readonly StatsTab[] = ["time", "words"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
 const TOKEN_RE = /^[0-9a-f]{16}$/;
+/** A Reading book's id: a client-generated UUID (the cloud rejects anything
+ *  else), so unlike a show key or capture id it says nothing about the book. */
+const BOOK_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A Drive file id: URL-safe, and never 16 lowercase hex like a hash token. */
 const DRIVE_TOKEN_RE = /^[A-Za-z0-9_-]{20,128}$/;
 
@@ -159,7 +252,10 @@ export function setRouteSalt(salt: string): void {
 
 /** 64 bits of SHA-256: opaque, URL-safe, and collision-free at library size. */
 function routeToken(value: string): string {
-  return sha256Hex(routeSalt ? `${routeSalt}\u0000${value}` : value).slice(0, 16);
+  return sha256Hex(routeSalt ? `${routeSalt}\u0000${value}` : value).slice(
+    0,
+    16,
+  );
 }
 
 /** The URL token for a show-grid key (`showGroups` key or `episode:<id>`). */
@@ -177,7 +273,8 @@ type TokenEpisode = {
 };
 
 export function episodeToken(episode: TokenEpisode): string {
-  const fileId = episode.source === "drive" ? episode.drive?.audioFileId : undefined;
+  const fileId =
+    episode.source === "drive" ? episode.drive?.audioFileId : undefined;
   if (fileId && isDriveFileToken(fileId)) return fileId;
   return hashedEpisodeToken(episode);
 }
@@ -198,9 +295,27 @@ export function episodeTokens(episode: TokenEpisode): string[] {
   return tokens;
 }
 
-function episodePath(token: string, view: EpisodeView, showTok?: string): string {
-  const base = showTok !== undefined ? `/relisten/show/${showTok}` : "/relisten";
+function episodePath(
+  token: string,
+  view: EpisodeView,
+  showTok?: string,
+): string {
+  const base =
+    showTok !== undefined ? `/relisten/show/${showTok}` : "/relisten";
   return `${base}/episode/${token}${view === "player" ? "" : `/${view}`}`;
+}
+
+function readingPath(route: Extract<Route, { page: "reading" }>): string {
+  // A show key holds the show's title: only its token may reach a URL.
+  const showTok =
+    route.showKey !== undefined ? showToken(route.showKey) : route.pendingShow;
+  const base =
+    showTok !== undefined
+      ? `/reading/shows/${showTok}`
+      : route.shows
+        ? "/reading/shows"
+        : "/reading";
+  return route.bookId !== undefined ? `${base}/${route.bookId}` : base;
 }
 
 /** The path for a route. Pure; `parsePath` is its inverse up to resolution
@@ -220,21 +335,38 @@ export function routeToPath(route: Route): string {
           route.showKey !== undefined ? showToken(route.showKey) : undefined,
         );
       }
-      if ("showKey" in route) return `/relisten/show/${showToken(route.showKey)}`;
+      if ("showKey" in route)
+        return `/relisten/show/${showToken(route.showKey)}`;
       return "/relisten";
+    case "reading":
+      return readingPath(route);
     case "review":
       return "/review";
     // A default tab is the bare page: `/media` and `/media/shows` are one
     // screen and must be one URL, or switching to it adds a history entry
     // that "back" walks through without anything changing.
     case "media":
-      return route.tab && route.tab !== "shows" ? `/media/${route.tab}` : "/media";
+      return route.tab && route.tab !== "shows"
+        ? `/media/${route.tab}`
+        : "/media";
     case "stats":
       if (route.browse) return "/stats/words/browse";
-      return route.tab && route.tab !== "time" ? `/stats/${route.tab}` : "/stats";
+      return route.tab && route.tab !== "time"
+        ? `/stats/${route.tab}`
+        : "/stats";
     case "settings":
       return "/settings";
   }
+}
+
+function parseReadingPath(rest: string[]): Route {
+  if (rest[0] !== "shows")
+    return BOOK_ID_RE.test(rest[0] ?? "")
+      ? { page: "reading", bookId: rest[0] }
+      : { page: "reading" };
+  if (!TOKEN_RE.test(rest[1] ?? "")) return { page: "reading", shows: true };
+  const route = { page: "reading", shows: true, pendingShow: rest[1] } as const;
+  return BOOK_ID_RE.test(rest[2] ?? "") ? { ...route, bookId: rest[2] } : route;
 }
 
 /** The route a path names. Anything unrecognised — including `/` and a
@@ -245,18 +377,23 @@ export function parsePath(pathname: string): Route {
   const parts = pathname.split("/").filter((p) => p !== "");
   const [head, ...rest] = parts;
   switch (head) {
+    case "reading":
+      return parseReadingPath(rest);
     case "review":
       return { page: "review" };
     case "settings":
       return { page: "settings" };
     case "media": {
       const tab = rest[0] as MediaTab | undefined;
-      return tab && tab !== "shows" && MEDIA_TABS.includes(tab) ? { page: "media", tab } : { page: "media" };
+      return tab && tab !== "shows" && MEDIA_TABS.includes(tab)
+        ? { page: "media", tab }
+        : { page: "media" };
     }
     case "stats": {
       const tab = rest[0] as StatsTab | undefined;
       if (!tab || !STATS_TABS.includes(tab)) return { page: "stats" };
-      if (tab === "words" && rest[1] === "browse") return { page: "stats", tab, browse: true };
+      if (tab === "words" && rest[1] === "browse")
+        return { page: "stats", tab, browse: true };
       return tab === "time" ? { page: "stats" } : { page: "stats", tab };
     }
     case "relisten": {
@@ -270,16 +407,24 @@ export function parsePath(pathname: string): Route {
       if (rest[i] === "episode") {
         const tok = rest[i + 1] ?? "";
         if (!TOKEN_RE.test(tok) && !isDriveFileToken(tok)) {
-          return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
+          return showTok !== undefined
+            ? { page: "relisten", pendingShow: showTok }
+            : { page: "relisten" };
         }
         const v = rest[i + 2] as EpisodeView | undefined;
         const view = v && VIEWS.includes(v) ? v : "player";
         return {
           page: "relisten",
-          pendingEpisode: { token: rest[i + 1], view, ...(showTok !== undefined ? { showToken: showTok } : {}) },
+          pendingEpisode: {
+            token: rest[i + 1],
+            view,
+            ...(showTok !== undefined ? { showToken: showTok } : {}),
+          },
         };
       }
-      return showTok !== undefined ? { page: "relisten", pendingShow: showTok } : { page: "relisten" };
+      return showTok !== undefined
+        ? { page: "relisten", pendingShow: showTok }
+        : { page: "relisten" };
     }
     default:
       return { page: "relisten" };
@@ -296,14 +441,32 @@ export function parsePath(pathname: string): Route {
 export function redactRoutePath(pathname: string): string {
   const head = pathname.split("/").filter((p) => p !== "")[0];
   if (head === undefined) return "/";
-  if (head !== "relisten" && head !== "review" && head !== "media" && head !== "stats" && head !== "settings") {
+  if (
+    head !== "relisten" &&
+    head !== "reading" &&
+    head !== "review" &&
+    head !== "media" &&
+    head !== "stats" &&
+    head !== "settings"
+  ) {
     return "/:other";
   }
   const route = parsePath(pathname);
+  if (route.page === "reading") {
+    const base =
+      route.pendingShow !== undefined
+        ? "/reading/shows/:show"
+        : route.shows
+          ? "/reading/shows"
+          : "/reading";
+    return route.bookId !== undefined ? `${base}/:book` : base;
+  }
   if (route.page !== "relisten") return routeToPath(route);
   if ("pendingEpisode" in route) {
     const { view, showToken: show } = route.pendingEpisode;
-    return `${show !== undefined ? "/relisten/show/:show" : "/relisten"}/episode/:episode${view === "player" ? "" : `/${view}`}`;
+    const base = show !== undefined ? "/relisten/show/:show" : "/relisten";
+    const tail = view === "player" ? "" : `/${view}`;
+    return `${base}/episode/:episode${tail}`;
   }
   return "pendingShow" in route ? "/relisten/show/:show" : "/relisten";
 }
@@ -311,18 +474,36 @@ export function redactRoutePath(pathname: string): string {
 // ── The store ────────────────────────────────────────────────────────────
 
 /** Shows and episodes this session has opened, by URL token, so history
- *  back/forward to their URLs lands straight on them instead of re-resolving. */
+ *  back/forward to their URLs lands straight on them instead of re-resolving.
+ */
 const knownShows = new Map<string, string>();
-const knownEpisodes = new Map<string, LibraryEpisode>();
+const knownEpisodes = new Map<
+  string,
+  { episode: LibraryEpisode; episodeQueue?: LibraryEpisode[] }
+>();
 
 function remember(route: Route): void {
+  if (route.page === "reading" && route.showKey !== undefined)
+    knownShows.set(showToken(route.showKey), route.showKey);
   if (route.page !== "relisten") return;
-  if ("showKey" in route && route.showKey !== undefined) knownShows.set(showToken(route.showKey), route.showKey);
-  if ("episode" in route) for (const tok of episodeTokens(route.episode)) knownEpisodes.set(tok, route.episode);
+  if ("showKey" in route && route.showKey !== undefined)
+    knownShows.set(showToken(route.showKey), route.showKey);
+  if ("episode" in route)
+    for (const tok of episodeTokens(route.episode))
+      knownEpisodes.set(tok, {
+        episode: route.episode,
+        episodeQueue: route.episodeQueue,
+      });
 }
 
 /** A pending show/episode this session already holds becomes the real route. */
 function hydrate(route: Route): Route {
+  if (route.page === "reading" && route.pendingShow !== undefined) {
+    // Unknown to this session: its show list is the nearest honest screen.
+    const { pendingShow, ...rest } = route;
+    const showKey = knownShows.get(pendingShow);
+    return showKey !== undefined ? { ...rest, showKey } : rest;
+  }
   if (route.page !== "relisten") return route;
   if ("pendingShow" in route) {
     const showKey = knownShows.get(route.pendingShow);
@@ -330,11 +511,20 @@ function hydrate(route: Route): Route {
   }
   if ("pendingEpisode" in route) {
     const { token, view, showToken: showTok } = route.pendingEpisode;
-    const episode = knownEpisodes.get(token);
+    const remembered = knownEpisodes.get(token);
+    const episode = remembered?.episode;
     const showKey = showTok !== undefined ? knownShows.get(showTok) : undefined;
     // Both halves must be known, or the back target would silently change.
     if (episode && (showTok === undefined || showKey !== undefined)) {
-      return { page: "relisten", episode, view, ...(showKey !== undefined ? { showKey } : {}) };
+      return {
+        page: "relisten",
+        episode,
+        view,
+        ...(remembered?.episodeQueue
+          ? { episodeQueue: remembered.episodeQueue }
+          : {}),
+        ...(showKey !== undefined ? { showKey } : {}),
+      };
     }
   }
   return route;
@@ -343,7 +533,8 @@ function hydrate(route: Route): Route {
 /** The browser half, absent under node (tests) — the store then stays purely
  *  in memory, exactly as before URLs existed. */
 function browser(): { location: Location; history: History } | null {
-  if (typeof window === "undefined" || typeof history === "undefined") return null;
+  if (typeof window === "undefined" || typeof history === "undefined")
+    return null;
   return { location: window.location, history };
 }
 
@@ -363,10 +554,16 @@ let current: Route = (() => {
   // Only the app's own paths (and `/`): an unknown path — the /qa/ harness, a
   // future static page — renders as the landing route but keeps its address.
   const canonical = routeToPath(route);
-  const ownPath = b.location.pathname === "/" || redactRoutePath(b.location.pathname) !== "/:other";
+  const ownPath =
+    b.location.pathname === "/" ||
+    redactRoutePath(b.location.pathname) !== "/:other";
   if (ownPath && canonical !== b.location.pathname) {
     try {
-      b.history.replaceState(b.history.state, "", canonical + b.location.search + b.location.hash);
+      b.history.replaceState(
+        b.history.state,
+        "",
+        canonical + b.location.search + b.location.hash,
+      );
     } catch {
       // a host that refuses history writes still works in memory
     }

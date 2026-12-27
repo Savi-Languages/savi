@@ -40,7 +40,12 @@ Path params: None. Query params: None. JSON body:
 - **DeepL chain:** the keys in `DEEPL_API_KEYS` are tried in order; a `:fx` key uses the free host, else the pro host. A **456** (quota / character-limit exhausted) or `403` (bad key) falls straight through to the next key; a `429`/`5xx` is retried once first.
 - **LLM fallback:** once every DeepL key is exhausted, the [chat chain](./post-ai-chat.md) translates with a translation prompt (fast profile). The response `provider` is then `llm:<provider>` and `detectedSourceLang` is absent.
 
+### The user's own keys come first (SV-10)
+
+If the user has stored their own DeepL keys, those are tried **before** savi's, with the same quota-fallthrough loop. The LLM fallback likewise runs the user's chat providers ahead of savi's — see [`POST /v2/ai/chat`](./post-ai-chat.md) → "The user's own keys come first" for the ordering rules and the caching window.
+
 ## Related
 
+- [`POST /v2/api-keys`](./post-api-keys.md) — where a user stores their own DeepL or LLM key
 - [`POST /v2/ai/chat`](./post-ai-chat.md) — the LLM chat proxy this falls back to
 - `packages/ui/src/lib/api.ts::translate` and `asbplayer/extension/src/savi/cloud-client.ts::translate` — the client seams

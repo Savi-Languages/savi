@@ -31,7 +31,10 @@ import { basename, dirname, join, resolve } from "node:path";
 const PREFIX = "preview-pr-";
 const REMOTE = "origin";
 
-function git(args, { cwd = process.cwd(), allowFail = false, quiet = false } = {}) {
+function git(
+  args,
+  { cwd = process.cwd(), allowFail = false, quiet = false } = {},
+) {
   const r = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -41,27 +44,43 @@ function git(args, { cwd = process.cwd(), allowFail = false, quiet = false } = {
   if (r.status !== 0 && !allowFail) {
     throw new Failure(`git ${args.join(" ")} failed (exit ${r.status})`);
   }
-  return { ok: r.status === 0, out: r.stdout.trim(), err: (r.stderr ?? "").trim() };
+  return {
+    ok: r.status === 0,
+    out: r.stdout.trim(),
+    err: (r.stderr ?? "").trim(),
+  };
 }
 
 class Failure extends Error {}
 
 /** The package manager that launched us, for the hints we print. */
-const pm = (process.env.npm_config_user_agent ?? "").startsWith("yarn") ? "yarn" : "pnpm";
+const pm = (process.env.npm_config_user_agent ?? "").startsWith("yarn")
+  ? "yarn"
+  : "pnpm";
 
-/** `git worktree list --porcelain` as [{ path, branch }], main worktree first. */
+/**
+ * `git worktree list --porcelain` as [{ path, branch }], main worktree first.
+ */
 function worktrees(cwd) {
   const list = [];
-  for (const block of git(["worktree", "list", "--porcelain"], { cwd }).out.split(/\n\n+/)) {
+  for (const block of git(["worktree", "list", "--porcelain"], {
+    cwd,
+  }).out.split(/\n\n+/)) {
     const path = block.match(/^worktree (.+)$/m)?.[1];
     if (!path) continue;
-    list.push({ path: resolve(path), branch: block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? null });
+    list.push({
+      path: resolve(path),
+      branch: block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? null,
+    });
   }
   return list;
 }
 
 function repoContext() {
-  const inRepo = git(["rev-parse", "--show-toplevel"], { allowFail: true, quiet: true });
+  const inRepo = git(["rev-parse", "--show-toplevel"], {
+    allowFail: true,
+    quiet: true,
+  });
   if (!inRepo.ok) throw new Failure("not inside a git repository");
   // Git always lists the main worktree first, so this holds from any worktree —
   // including from inside a preview.
@@ -76,43 +95,68 @@ function repoContext() {
 }
 
 function parsePr(arg) {
-  if (!/^[1-9]\d*$/.test(arg ?? "")) throw new Failure(`expected a PR number, got ${JSON.stringify(arg)}`);
+  if (!/^[1-9]\d*$/.test(arg ?? ""))
+    throw new Failure(`expected a PR number, got ${JSON.stringify(arg)}`);
   return arg;
 }
 
 /** Fast-forward local <base> to <remote>/<base>, wherever it is checked out. */
 function updateBase({ mainRoot, base }) {
   const remoteBase = `${REMOTE}/${base}`;
-  const local = git(["rev-parse", "--verify", "--quiet", `refs/heads/${base}`], {
-    cwd: mainRoot,
-    allowFail: true,
-    quiet: true,
-  });
+  const local = git(
+    ["rev-parse", "--verify", "--quiet", `refs/heads/${base}`],
+    {
+      cwd: mainRoot,
+      allowFail: true,
+      quiet: true,
+    },
+  );
   if (!local.ok) {
-    git(["branch", "--no-track", base, remoteBase], { cwd: mainRoot, quiet: true });
+    git(["branch", "--no-track", base, remoteBase], {
+      cwd: mainRoot,
+      quiet: true,
+    });
     return;
   }
-  const upToDate = git(["merge-base", "--is-ancestor", remoteBase, base], { cwd: mainRoot, allowFail: true });
+  const upToDate = git(["merge-base", "--is-ancestor", remoteBase, base], {
+    cwd: mainRoot,
+    allowFail: true,
+  });
   if (upToDate.ok) {
-    const ahead = git(["rev-list", "--count", `${remoteBase}..${base}`], { cwd: mainRoot }).out;
+    const ahead = git(["rev-list", "--count", `${remoteBase}..${base}`], {
+      cwd: mainRoot,
+    }).out;
     if (ahead !== "0") {
-      console.warn(`warning: local ${base} is ${ahead} commit(s) ahead of ${remoteBase}; previewing against ${remoteBase}.`);
+      console.warn(
+        `warning: local ${base} is ${ahead} commit(s) ahead of ` +
+          `${remoteBase}; previewing against ${remoteBase}.`,
+      );
     }
     return;
   }
-  const canFf = git(["merge-base", "--is-ancestor", base, remoteBase], { cwd: mainRoot, allowFail: true });
+  const canFf = git(["merge-base", "--is-ancestor", base, remoteBase], {
+    cwd: mainRoot,
+    allowFail: true,
+  });
   if (!canFf.ok) {
-    console.warn(`warning: local ${base} has diverged from ${remoteBase}; left it alone, previewing against ${remoteBase}.`);
+    console.warn(
+      `warning: local ${base} has diverged from ${remoteBase}; left it ` +
+        `alone, previewing against ${remoteBase}.`,
+    );
     return;
   }
   const checkedOut = worktrees(mainRoot).find((w) => w.branch === base);
   if (checkedOut) {
     // Updating the ref under a checked-out branch would leave its worktree
     // looking modified; let `merge` move the files along with it.
-    const ff = git(["merge", "--ff-only", "--quiet", remoteBase], { cwd: checkedOut.path, allowFail: true });
+    const ff = git(["merge", "--ff-only", "--quiet", remoteBase], {
+      cwd: checkedOut.path,
+      allowFail: true,
+    });
     if (!ff.ok) {
       console.warn(
-        `warning: could not fast-forward ${base} in ${checkedOut.path} (local changes?); previewing against ${remoteBase}.`,
+        `warning: could not fast-forward ${base} in ${checkedOut.path} ` +
+          `(local changes?); previewing against ${remoteBase}.`,
       );
       return;
     }
@@ -129,14 +173,18 @@ function setup(prArg) {
   const branch = `${PREFIX}${pr}`;
   const path = join(dirname(mainRoot), `${repoName}-${PREFIX}${pr}`);
 
-  const branchExists = git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
-    cwd: mainRoot,
-    allowFail: true,
-    quiet: true,
-  }).ok;
+  const branchExists = git(
+    ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+    {
+      cwd: mainRoot,
+      allowFail: true,
+      quiet: true,
+    },
+  ).ok;
   if (branchExists || existsSync(path)) {
     throw new Failure(
-      `a preview of PR #${pr} already exists (${branchExists ? `branch ${branch}` : path}).\n` +
+      `a preview of PR #${pr} already exists ` +
+        `(${branchExists ? `branch ${branch}` : path}).\n` +
         `Run \`${pm} pr-review:clean ${pr}\` first to rebuild it.`,
     );
   }
@@ -151,17 +199,41 @@ function setup(prArg) {
     allowFail: true,
     quiet: true,
   });
-  if (!fetched.ok) throw new Failure(`could not fetch PR #${pr} from ${REMOTE}:\n${fetched.err}`);
+  if (!fetched.ok)
+    throw new Failure(
+      `could not fetch PR #${pr} from ${REMOTE}:\n${fetched.err}`,
+    );
   const prHead = git(["rev-parse", "FETCH_HEAD"], { cwd: mainRoot }).out;
-  const baseHead = git(["rev-parse", `${REMOTE}/${base}`], { cwd: mainRoot }).out;
+  const baseHead = git(["rev-parse", `${REMOTE}/${base}`], {
+    cwd: mainRoot,
+  }).out;
 
   // --no-track: the start point is a remote-tracking branch, so git would
   // otherwise make origin/main the upstream and a bare `git push` would aim
   // at main.
-  git(["worktree", "add", "--quiet", "--no-track", "-b", branch, path, `${REMOTE}/${base}`], { cwd: mainRoot });
+  git(
+    [
+      "worktree",
+      "add",
+      "--quiet",
+      "--no-track",
+      "-b",
+      branch,
+      path,
+      `${REMOTE}/${base}`,
+    ],
+    { cwd: mainRoot },
+  );
 
   const merged = git(
-    ["merge", "--no-ff", "--no-edit", "-m", `Preview: merge PR #${pr} (${prHead.slice(0, 8)}) into ${base}`, prHead],
+    [
+      "merge",
+      "--no-ff",
+      "--no-edit",
+      "-m",
+      `Preview: merge PR #${pr} (${prHead.slice(0, 8)}) into ${base}`,
+      prHead,
+    ],
     { cwd: path, allowFail: true, quiet: true },
   );
 
@@ -173,30 +245,47 @@ Preview of PR #${pr}
   PR head   ${prHead.slice(0, 8)}`);
 
   if (!merged.ok) {
-    const conflicts = git(["diff", "--name-only", "--diff-filter=U"], { cwd: path }).out;
+    const conflicts = git(["diff", "--name-only", "--diff-filter=U"], {
+      cwd: path,
+    }).out;
+    const why = conflicts
+      ? `\nConflicted files:\n${conflicts.replace(/^/gm, "  ")}`
+      : `\n${merged.err}`;
     console.error(`
 The merge did not apply cleanly; the worktree is left mid-merge so you can
-resolve it there.${conflicts ? `\nConflicted files:\n${conflicts.replace(/^/gm, "  ")}` : `\n${merged.err}`}`);
+resolve it there.${why}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`\nMerged cleanly. Dependencies are not installed — run \`${pm} install\` in the worktree.`);
+  console.log(
+    `\nMerged cleanly. Dependencies are not installed — run \`${pm} ` +
+      `install\` in the worktree.`,
+  );
 }
 
 function clean(prArg) {
   const pr = prArg === undefined ? null : parsePr(prArg);
   const { mainRoot, repoName } = repoContext();
   const isPreview = (branch) =>
-    branch != null && (pr ? branch === `${PREFIX}${pr}` : branch.startsWith(PREFIX));
+    branch != null &&
+    (pr ? branch === `${PREFIX}${pr}` : branch.startsWith(PREFIX));
   const previewDir = (path) =>
-    pr ? basename(path) === `${repoName}-${PREFIX}${pr}` : basename(path).startsWith(`${repoName}-${PREFIX}`);
+    pr
+      ? basename(path) === `${repoName}-${PREFIX}${pr}`
+      : basename(path).startsWith(`${repoName}-${PREFIX}`);
 
   // Worktrees first: git refuses to delete a branch that is checked out.
   const [, ...linked] = worktrees(mainRoot);
   let removed = 0;
-  for (const w of linked.filter((w) => isPreview(w.branch) || previewDir(w.path))) {
+  for (const w of linked.filter(
+    (w) => isPreview(w.branch) || previewDir(w.path),
+  )) {
     // --force twice also removes a worktree that is locked.
-    const r = git(["worktree", "remove", "--force", "--force", w.path], { cwd: mainRoot, allowFail: true, quiet: true });
+    const r = git(["worktree", "remove", "--force", "--force", w.path], {
+      cwd: mainRoot,
+      allowFail: true,
+      quiet: true,
+    });
     if (r.ok) {
       console.log(`Removed worktree ${w.path}`);
       removed++;
@@ -209,11 +298,17 @@ function clean(prArg) {
   git(["worktree", "prune"], { cwd: mainRoot });
 
   const pattern = pr ? `refs/heads/${PREFIX}${pr}` : `refs/heads/${PREFIX}*`;
-  const branches = git(["for-each-ref", "--format=%(refname:short)", pattern], { cwd: mainRoot })
+  const branches = git(["for-each-ref", "--format=%(refname:short)", pattern], {
+    cwd: mainRoot,
+  })
     .out.split("\n")
     .filter(isPreview);
   for (const b of branches) {
-    const r = git(["branch", "--quiet", "-D", b], { cwd: mainRoot, allowFail: true, quiet: true });
+    const r = git(["branch", "--quiet", "-D", b], {
+      cwd: mainRoot,
+      allowFail: true,
+      quiet: true,
+    });
     if (r.ok) {
       console.log(`Deleted branch ${b}`);
     } else {
@@ -223,7 +318,9 @@ function clean(prArg) {
   }
 
   if (removed === 0 && branches.length === 0) {
-    console.log(pr ? `No preview of PR #${pr} to clean.` : "No PR previews to clean.");
+    console.log(
+      pr ? `No preview of PR #${pr} to clean.` : "No PR previews to clean.",
+    );
   }
 }
 

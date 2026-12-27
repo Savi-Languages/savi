@@ -31,18 +31,24 @@ export async function pushAmbientScope(lang: string): Promise<void> {
     return; // embedded daemon not up (web host, or still starting)
   }
   try {
-    const res = await tauriFetch(`${info.url.replace(/\/+$/, "")}/v2/config/ambient-langs`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${info.token}`,
-        "content-type": "application/json",
+    const res = await tauriFetch(
+      `${info.url.replace(/\/+$/, "")}/v2/config/ambient-langs`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${info.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ langs: [target] }),
       },
-      body: JSON.stringify({ langs: [target] }),
-    });
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (e) {
     // Non-fatal by design: the permissive default still records the studied
     // language, so the only cost is some extra rows.
-    console.warn("[savi] ambient language scope push failed; daemon keeps its default", e);
+    console.warn(
+      "[savi] ambient language scope push failed; daemon keeps its default",
+      e,
+    );
   }
 }

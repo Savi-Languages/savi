@@ -18,7 +18,13 @@ test("only .cmd and .bat need a shell, and only on Windows", () => {
 });
 
 test("ordinary arguments are passed through untouched", () => {
-  for (const arg of ["--filter", "@savi/desktop", "tauri", "build", "--bundles=dmg"]) {
+  for (const arg of [
+    "--filter",
+    "@savi/desktop",
+    "tauri",
+    "build",
+    "--bundles=dmg",
+  ]) {
     assert.equal(quoteForCmd(arg), arg);
   }
 });
@@ -40,19 +46,30 @@ test("embedded quotes survive, and so do the backslashes before them", () => {
   assert.equal(quoteForCmd('say "hi"'), '"say \\"hi\\""');
 });
 
-test("a trailing backslash is doubled only once quotes are actually added", () => {
-  // Unquoted there is no closing quote for it to escape, so it is left alone.
-  assert.equal(quoteForCmd("C:\\dir\\"), "C:\\dir\\");
-  // Quoted — here because of the space — it would swallow the closing quote.
-  assert.equal(quoteForCmd("C:\\Program Files\\dir\\"), '"C:\\Program Files\\dir\\\\"');
-});
+test(
+  "a trailing backslash is doubled " +
+    "only once quotes are actually " +
+    "added",
+  () => {
+    // Unquoted there is no closing quote for it to escape, so it is left alone.
+    assert.equal(quoteForCmd("C:\\dir\\"), "C:\\dir\\");
+    // Quoted — here because of the space — it would swallow the closing quote.
+    assert.equal(
+      quoteForCmd("C:\\Program Files\\dir\\"),
+      '"C:\\Program Files\\dir\\\\"',
+    );
+  },
+);
 
 test("an empty argument stays an argument", () => {
   assert.equal(quoteForCmd(""), '""');
 });
 
 test("off Windows a command is used exactly as given", () => {
-  assert.equal(resolveTool("pnpm", { platform: "darwin", env: { PATH: "/usr/bin" } }), "pnpm");
+  assert.equal(
+    resolveTool("pnpm", { platform: "darwin", env: { PATH: "/usr/bin" } }),
+    "pnpm",
+  );
 });
 
 test("a path-ish command is never rewritten", () => {
@@ -62,5 +79,8 @@ test("a path-ish command is never rewritten", () => {
 
 test("an unresolvable command falls back to the bare name", () => {
   // Left for spawn to fail on by name, rather than guessed into a wrong shim.
-  assert.equal(resolveTool("nope", { platform: "win32", env: { PATH: "" } }), "nope");
+  assert.equal(
+    resolveTool("nope", { platform: "win32", env: { PATH: "" } }),
+    "nope",
+  );
 });

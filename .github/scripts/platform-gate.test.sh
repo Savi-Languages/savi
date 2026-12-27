@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Blackbox tests for platform-gate.sh, against a throwaway git repo built
-# here — one commit per scenario — so they do not depend on this repo's
-# history and run anywhere in seconds:  bash .github/scripts/platform-gate.test.sh
+# Blackbox tests for platform-gate.sh, against a throwaway git repo built here —
+# one commit per scenario — so they do not depend on this repo's history and run
+# anywhere in seconds: bash .github/scripts/platform-gate.test.sh
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/platform-gate.sh"
@@ -17,7 +17,8 @@ git config commit.gpgsign false
 
 commit() { git add -A && git commit -q -m "$1" && git rev-parse HEAD; }
 
-mkdir -p docs crates/savi-daemon/src/tap crates/savi-core/src scripts apps/desktop/src-tauri
+mkdir -p docs crates/savi-daemon/src/tap crates/savi-core/src scripts
+mkdir -p apps/desktop/src-tauri
 echo "# readme" > docs/README.md
 echo "pub fn core() {}" > crates/savi-core/src/lib.rs
 echo "pub fn plain() {}" > crates/savi-daemon/src/plain.rs
@@ -29,7 +30,8 @@ pass=0; fail=0
 expect() { # <name> <expected platforms> <base> <head> [event] [labels]
   local name="$1" want="$2" b="$3" h="$4"
   local out
-  out="$(GATE_EVENT="${5:-pull_request}" GATE_LABELS="${6:-}" bash "$gate" "$b" "$h")"
+  out="$(GATE_EVENT="${5:-pull_request}" GATE_LABELS="${6:-}" \
+    bash "$gate" "$b" "$h")"
   local got; got="$(printf '%s\n' "$out" | sed -n 's/^platforms=//p')"
   local why; why="$(printf '%s\n' "$out" | sed -n 's/^reason=//p')"
   if [ "$got" = "$want" ]; then
@@ -71,7 +73,8 @@ echo "pub fn more() {}" >> crates/savi-daemon/src/cfgd.rs
 expect "edit to a file holding a platform cfg" true "$base" "$(commit cfgedit)"
 
 scenario cfg-added
-printf 'pub fn plain() {}\n#[cfg(target_os = "macos")]\npub fn mac() {}\n' > crates/savi-daemon/src/plain.rs
+printf 'pub fn plain() {}\n#[cfg(target_os = "macos")]\npub fn mac() {}\n' \
+  > crates/savi-daemon/src/plain.rs
 expect "new cfg in a previously plain file" true "$base" "$(commit cfgadd)"
 
 scenario cfg-macro
@@ -98,13 +101,38 @@ head_docs="$(commit docs)"
 git checkout -q main
 echo "pub fn on_main() {}" >> crates/savi-daemon/src/tap/hub.rs
 main_tip="$(commit main-tap)"
-expect "main touched tap/ after fork, branch did not" false "$main_tip" "$head_docs"
+expect "main touched tap/ after fork, branch did not" false \
+  "$main_tip" "$head_docs"
 
+expect "empty push" false "$main_tip" "$main_tip" push
 expect "workflow_dispatch" true "$base" "$head_docs" workflow_dispatch
-expect "label 'platform tests'" true "$base" "$head_docs" pull_request $'other\nplatform tests'
-expect "an unrelated label" false "$base" "$head_docs" pull_request $'backend preview'
+both='["macos-latest","windows-latest"]'
+expect_hosts() {
+  local event="$1" ref="$2" windows="$3" want="$4"
+  local output="$work/hosts.txt"
+  : > "$output"
+  GATE_EVENT="$event" GATE_REF="$ref" GATE_WINDOWS_ONLY="$windows" \
+    GITHUB_OUTPUT="$output" bash "$gate" "$base" "$main_tip" > /dev/null
+  if grep -Fxq "hosts=$want" "$output" \
+    && grep -Fxq platforms=true "$output"; then
+    pass=$((pass + 1)); echo "ok   - $event $ref hosts $want"
+  else
+    fail=$((fail + 1)); echo "FAIL - $event $ref expected $want"
+  fi
+}
+expect_hosts workflow_dispatch refs/heads/topic true '["windows-latest"]'
+expect_hosts workflow_dispatch refs/heads/topic false "$both"
+expect_hosts workflow_dispatch refs/heads/topic "" "$both"
+expect_hosts workflow_dispatch refs/heads/main true "$both"
+expect_hosts workflow_dispatch refs/tags/v1 true "$both"
+expect_hosts push refs/heads/main true "$both"
+expect "label 'platform tests'" true "$base" "$head_docs" pull_request \
+  $'other\nplatform tests'
+expect "an unrelated label" false "$base" "$head_docs" pull_request \
+  $'backend preview'
 expect "missing base rev" true "" "$head_docs"
-expect "unknown base rev (all zeros)" true 0000000000000000000000000000000000000000 "$head_docs" push
+expect "unknown base rev (all zeros)" true \
+  0000000000000000000000000000000000000000 "$head_docs" push
 
 echo
 echo "$pass passed, $fail failed"

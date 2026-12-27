@@ -1,0 +1,34 @@
+# Public dictionary with isolated local fixture; no real dictionary/network
+# data.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- tapOn: "native"
+- tapOn: "Open offline dictionary QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "Reader settings"
+- scrollUntilVisible:
+    element: "Download Japanese dictionary"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Download Japanese dictionary"
+- extendedWaitUntil:
+    visible: "Japanese dictionary available offline"
+    timeout: 60000
+- takeScreenshot: native-offline-dictionary-installed
+- scrollUntilVisible:
+    element: "Close Reader settings"
+    direction: UP
+    centerElement: true
+- tapOn: "Close Reader settings"
+- tapOn: "屋根 (やね): look up"
+- extendedWaitUntil:
+    visible: "(?s).*attic.*"
+    timeout: 30000
+- takeScreenshot: native-offline-expression
+- tapOn: "Look up only 屋根"
+- extendedWaitUntil:
+    visible: "(?s).*roof.*"
+    timeout: 15000
+- takeScreenshot: native-offline-word

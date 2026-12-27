@@ -1,9 +1,15 @@
 {
   "name": "@savi/shared",
-  "version": "0.76.14",
+  "version": "0.86.18",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~5.8.3"
   }
 }

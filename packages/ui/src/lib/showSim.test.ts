@@ -43,18 +43,50 @@ function sim(over: Partial<ShowSimulationSummary>): ShowSimulationSummary {
 
 describe("sortAndFilter", () => {
   const sims = [
-    sim({ id: "a", title: "A", gainPerHour: 2, knownRatio: 0.9, wordsPerMinute: 100, rating: 6, genres: ["Drama"] }),
-    sim({ id: "b", title: "B", gainPerHour: 8, knownRatio: 0.6, wordsPerMinute: 150, rating: 9, genres: ["Comedy"] }),
-    sim({ id: "c", title: "C", gainPerHour: 5, knownRatio: 0.75, wordsPerMinute: 120, rating: null, genres: ["Drama", "Crime"] }),
+    sim({
+      id: "a",
+      title: "A",
+      gainPerHour: 2,
+      knownRatio: 0.9,
+      wordsPerMinute: 100,
+      rating: 6,
+      genres: ["Drama"],
+    }),
+    sim({
+      id: "b",
+      title: "B",
+      gainPerHour: 8,
+      knownRatio: 0.6,
+      wordsPerMinute: 150,
+      rating: 9,
+      genres: ["Comedy"],
+    }),
+    sim({
+      id: "c",
+      title: "C",
+      gainPerHour: 5,
+      knownRatio: 0.75,
+      wordsPerMinute: 120,
+      rating: null,
+      genres: ["Drama", "Crime"],
+    }),
   ];
 
   it("sorts by gain per hour descending by default shape", () => {
-    const out = sortAndFilter(sims, { key: "gainPerHour", dir: "desc" }, NO_FILTERS);
+    const out = sortAndFilter(
+      sims,
+      { key: "gainPerHour", dir: "desc" },
+      NO_FILTERS,
+    );
     expect(out.map((s) => s.id)).toEqual(["b", "c", "a"]);
   });
 
   it("sorts ascending when asked", () => {
-    const out = sortAndFilter(sims, { key: "knownRatio", dir: "asc" }, NO_FILTERS);
+    const out = sortAndFilter(
+      sims,
+      { key: "knownRatio", dir: "asc" },
+      NO_FILTERS,
+    );
     expect(out.map((s) => s.id)).toEqual(["b", "c", "a"]);
   });
 
@@ -87,7 +119,10 @@ describe("sortAndFilter", () => {
 
 describe("allGenres", () => {
   it("unions and sorts the loaded rows' genres", () => {
-    const sims = [sim({ genres: ["Drama", "Crime"] }), sim({ id: "x", genres: ["Comedy", "Drama"] })];
+    const sims = [
+      sim({ genres: ["Drama", "Crime"] }),
+      sim({ id: "x", genres: ["Comedy", "Drama"] }),
+    ];
     expect(allGenres(sims)).toEqual(["Comedy", "Crime", "Drama"]);
   });
 });
@@ -117,21 +152,34 @@ describe("wpmThreshold", () => {
     expect(wpmThreshold(sims, new Set([1])).isDefault).toBe(true);
   });
 
-  it("counts a show once even when both glossing variants are simulated", () => {
-    // Speaking speed is a property of the SHOW, identical in both variants, so
-    // averaging both rows would double-weight that show against the others.
-    const sims = [
-      sim({ id: "a1", tmdbId: 1, wordsPerMinute: 100, watchGlossed: true }),
-      sim({ id: "a2", tmdbId: 1, wordsPerMinute: 100, watchGlossed: false }),
-      sim({ id: "b", tmdbId: 2, wordsPerMinute: 140, watchGlossed: true }),
-    ];
-    expect(wpmThreshold(sims, new Set([1, 2])).thresholdWpm).toBeCloseTo(1.2 * 120);
-  });
+  it(
+    "counts a show once even when both " + "glossing variants are simulated",
+    () => {
+      // Speaking speed is a property of the SHOW, identical in both variants,
+      // so averaging both rows would double-weight that show against the
+      // others.
+      const sims = [
+        sim({ id: "a1", tmdbId: 1, wordsPerMinute: 100, watchGlossed: true }),
+        sim({ id: "a2", tmdbId: 1, wordsPerMinute: 100, watchGlossed: false }),
+        sim({ id: "b", tmdbId: 2, wordsPerMinute: 140, watchGlossed: true }),
+      ];
+      expect(wpmThreshold(sims, new Set([1, 2])).thresholdWpm).toBeCloseTo(
+        1.2 * 120,
+      );
+    },
+  );
 });
 
 describe("wpmThreshold (measured speech)", () => {
   const ZERO = { speakingMs: 0, spokenTokenCount: 0 };
-  const speech = (over: Partial<Record<"watch" | "relisten" | "listen" | "ambient" | "flashcard", { speakingMs: number; spokenTokenCount: number }>>) => ({
+  const speech = (
+    over: Partial<
+      Record<
+        "watch" | "relisten" | "listen" | "ambient" | "flashcard",
+        { speakingMs: number; spokenTokenCount: number }
+      >
+    >,
+  ) => ({
     flashcard: ZERO,
     watch: ZERO,
     relisten: ZERO,
@@ -191,14 +239,25 @@ describe("wpmThreshold (measured speech)", () => {
     expect(enough.basis).toBe("measured");
   });
 
-  it("degrades to the default when nothing measured and nothing watched", () => {
-    const out = wpmThreshold([sim({ tmdbId: 1 })], new Set(), speech({}));
-    expect(out).toEqual({ thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true, basis: "default" });
-  });
+  it(
+    "degrades to the default when nothing " + "measured and nothing watched",
+    () => {
+      const out = wpmThreshold([sim({ tmdbId: 1 })], new Set(), speech({}));
+      expect(out).toEqual({
+        thresholdWpm: DEFAULT_WPM_THRESHOLD,
+        isDefault: true,
+        basis: "default",
+      });
+    },
+  );
 });
 
 describe("watchedShows", () => {
-  const source = (s: string): SourceTotal => ({ source: s, kind: "watch", engagedMs: 60_000 });
+  const source = (s: string): SourceTotal => ({
+    source: s,
+    kind: "watch",
+    engagedMs: 60_000,
+  });
   const episodes = [
     {
       id: "Dark/S01E03 Secrets",
@@ -212,7 +271,12 @@ describe("watchedShows", () => {
       showId: "netflix:80209013",
       show: "Dark",
     },
-    { id: "Otra Cosa/E1", captureId: "youtube-abc123", showId: null, show: "Otra Cosa" },
+    {
+      id: "Otra Cosa/E1",
+      captureId: "youtube-abc123",
+      showId: null,
+      show: "Otra Cosa",
+    },
   ];
 
   it("maps watch sources through capture ids to show identities", () => {
@@ -222,13 +286,17 @@ describe("watchedShows", () => {
     expect(out).toEqual([{ key: "netflix:80209013", label: "Dark" }]);
   });
 
-  it("accepts relisten sources and dedupes a show watched via many episodes", () => {
-    const out = watchedShows(
-      [source("watch:netflix:81932329"), source("relisten:netflix-99999999")],
-      episodes,
-    );
-    expect(out).toEqual([{ key: "netflix:80209013", label: "Dark" }]);
-  });
+  it(
+    "accepts relisten sources and dedupes " +
+      "a show watched via many episodes",
+    () => {
+      const out = watchedShows(
+        [source("watch:netflix:81932329"), source("relisten:netflix-99999999")],
+        episodes,
+      );
+      expect(out).toEqual([{ key: "netflix:80209013", label: "Dark" }]);
+    },
+  );
 
   it("falls back to the folder key for shows without a platform id", () => {
     const out = watchedShows([source("watch:youtube:abc123")], episodes);
@@ -237,7 +305,11 @@ describe("watchedShows", () => {
 
   it("ignores ambient and flashcard sources and unmatched ids", () => {
     const out = watchedShows(
-      [source("ambient:com.spotify.client"), source("flashcard:xyz"), source("watch:netflix:0")],
+      [
+        source("ambient:com.spotify.client"),
+        source("flashcard:xyz"),
+        source("watch:netflix:0"),
+      ],
       episodes,
     );
     expect(out).toEqual([]);

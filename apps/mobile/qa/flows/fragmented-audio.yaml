@@ -1,0 +1,9 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Test fragmented capture"
+- extendedWaitUntil:
+    visible: "PASS: fragmented capture decoded, sought and clipped"
+    timeout: 15000
+- takeScreenshot: fragmented-native-audio
