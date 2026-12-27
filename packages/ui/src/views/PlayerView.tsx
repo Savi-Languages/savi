@@ -1796,6 +1796,9 @@ export default function PlayerView({
     reportPlayFailure,
   ]);
 
+  // A failed element can still report paused=false. Use the visible action
+  // so both the button and Space can restart playback after an error.
+  const showPause = (playing && audioError === null) || previewBusy;
   const togglePlay = useCallback(() => {
     if (covered || competing.current) return;
     if (preview) {
@@ -1804,11 +1807,19 @@ export default function PlayerView({
     }
     const audio = audioRef.current;
     if (!audio) return;
-    if (playAfterFallbackRef.current === true || !audio.paused) {
+    if (showPause) {
       handoff?.cancel();
       pausePlayback();
     } else playOwner(audio);
-  }, [covered, handoff, playOwner, playPreview, preview, pausePlayback]);
+  }, [
+    covered,
+    handoff,
+    playOwner,
+    playPreview,
+    preview,
+    pausePlayback,
+    showPause,
+  ]);
 
   const playFromLine = useCallback(
     (line: SidecarLine) => {
@@ -1823,7 +1834,6 @@ export default function PlayerView({
     [playOwner, playPreview, preview, seekToMs],
   );
 
-  const showPause = (playing && audioError === null) || previewBusy;
   const playSentencePreview = useCallback(
     (line: SidecarLine) => {
       const audio = audioRef.current;
