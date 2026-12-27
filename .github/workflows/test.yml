@@ -28,7 +28,12 @@ name: Tests
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Keep Windows and Ubuntu on a manual dispatch
+        type: boolean
+        default: false
 
 # A force-push should not leave two runs racing over the same branch. Superseding
 # an in-flight run is safe here — unlike the release workflow, nothing is
@@ -246,7 +251,9 @@ jobs:
       # a change breaks IS the information wanted here.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: >-
+          ${{ fromJSON(inputs.windows_only && '["windows-latest"]' ||
+              '["macos-latest","windows-latest"]') }}
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Windows has taken ~10 minutes with a warm cache; a cold one is longer.
