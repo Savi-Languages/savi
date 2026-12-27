@@ -747,6 +747,15 @@ test("the player moves left and right through neighboring episodes", async ({
     page.getByRole("heading", { name: "S01E02 Episode 2" }),
   ).toBeVisible();
   await expect(page.getByText("Episode 2 of 3", { exact: true })).toBeVisible();
+  const header = page.getByRole("banner");
+  const controls = header.getByRole("button");
+  await expect(controls).toHaveCount(6);
+  for (const control of await controls.all()) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  expect(
+    await header.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
 
   await page
     .getByRole("button", { name: "Next episode: S01E03 Episode 3" })
@@ -847,15 +856,13 @@ test(
     await expect(audio).toHaveCount(1);
     // Leave room for a real tap on a busy runner. Only slow this first
     // play. Keep the real media clock, seekable ranges and pause events.
+    // Set the rate after metadata, before Play. Changing the rate
+    // during WebKit's first playing event can stall its decoder.
+    await expect
+      .poll(() => audio.evaluate((el) => (el as HTMLAudioElement).readyState))
+      .toBeGreaterThan(0);
     await audio.evaluate((node) => {
-      const media = node as HTMLAudioElement;
-      media.addEventListener(
-        "playing",
-        () => {
-          media.playbackRate = 0.25;
-        },
-        { once: true },
-      );
+      (node as HTMLAudioElement).playbackRate = 0.5;
     });
     await activate(
       page.getByRole("button", { name: "Play", exact: true }),
@@ -884,15 +891,27 @@ test(
         { timeout: 8000 },
       )
       .toBe(true);
-    const { stoppedAt, seekable } = await audio.evaluate((node) => {
-      const el = node as HTMLAudioElement;
-      const ranges = el.seekable;
-      const seekable = Array.from(
-        { length: ranges.length },
-        (_, i) => ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
-      ).some(Boolean);
-      return { stoppedAt: el.currentTime, seekable };
-    });
+    // WebKit can report paused before its final correction seek lands.
+    const position = () =>
+      audio.evaluate((node) => {
+        const el = node as HTMLAudioElement;
+        const ranges = el.seekable;
+        const seekable = Array.from(
+          { length: ranges.length },
+          (_, i) => ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
+        ).some(Boolean);
+        return { stoppedAt: el.currentTime, seekable, seeking: el.seeking };
+      });
+    await expect
+      .poll(async () => {
+        const state = await position();
+        return (
+          !state.seeking &&
+          (!state.seekable || Math.abs(state.stoppedAt - 1.2) <= 0.01)
+        );
+      })
+      .toBe(true);
+    const { stoppedAt, seekable } = await position();
     if (seekable) {
       expect(Math.abs(Math.round(stoppedAt * 1000) - 1200)).toBeLessThanOrEqual(
         10,

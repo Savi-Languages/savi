@@ -768,3 +768,45 @@ dialog.coast-dialog[open] .pref-find + p {
 .reading-reader[data-mode="read"] .book-title {
   align-items: center;
 }
+
+/* Previous and next must not push the mode switch outside the viewport. */
+.playback-screen .book-head:has(.episode-step) {
+  grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px;
+  gap: 0;
+  padding-inline: clamp(4px, 2cqw, 26px);
+}
+.playback-screen .book-head .episode-position {
+  grid-row: 2;
+  grid-column: 3;
+}
+.playback-screen .book-head:has(.episode-step) [role="group"] {
+  width: min(100%, 180px);
+}
+.playback-screen .book-head:has(.episode-step) [aria-pressed] {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding-inline: 2px;
+  min-height: 44px;
+}
+@media (max-height: 450px) and (orientation: landscape) {
+  .playback-screen[data-mode] .book-head {
+    padding-block: max(2px, env(safe-area-inset-top)) 2px;
+  }
+  .playback-screen[data-mode] .transcript {
+    padding-block: 0 24px;
+  }
+  .playback-screen .book-title {
+    margin-bottom: 4px;
+  }
+  .playback-screen .book-title h1 {
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  .playback-screen .book-title p {
+    margin-block: 0;
+  }
+  .playback-screen[data-mode] .controls {
+    padding-block: 0 max(4px, env(safe-area-inset-bottom));
+  }
+}
