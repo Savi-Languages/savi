@@ -10,6 +10,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/capture-tests.yml"
+      - "scripts/capture-host.mjs"
+      - "scripts/capture-host.test.mjs"
   workflow_dispatch: {}
 
 permissions:
@@ -20,18 +22,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.select.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test scripts/capture-host.test.mjs
+      - id: select
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'NODE'
+          import { captureHost } from "./scripts/capture-host.mjs";
+          console.log("runner=" + captureHost(process.env.PR_NUMBER));
+          NODE
+
   capture:
-    name: daemon capture regressions (macOS)
-    runs-on: macos-latest
+    needs: host
+    name: daemon capture regressions (${{ needs.host.outputs.runner }})
+    runs-on: ${{ needs.host.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: capture-tests-macos
-      - name: Require ffmpeg for media regressions
+          key: capture-tests-${{ runner.os }}
+      - name: Install FFmpeg on macOS
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          command -v ffmpeg >/dev/null || brew install ffmpeg
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+          }
+      - name: Require media tools before running capture tests
+        shell: bash
+        run: |
           ffmpeg -version
+          ffprobe -version
       - run: cargo test --locked -p savi-daemon -- capture playback_state
