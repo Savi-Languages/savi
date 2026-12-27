@@ -2009,7 +2009,7 @@ it.each([
   },
 );
 
-it.each(["Retry", "Play"])(
+it.each(["Retry", "Play", "Space"])(
   "%s stays available after a visible media failure",
   async (action) => {
     const { media } = await mount();
@@ -2021,10 +2021,11 @@ it.each(["Retry", "Play"])(
     expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: action }));
+    if (action === "Space") fireEvent.keyDown(window, { key: " " });
+    else fireEvent.click(screen.getByRole("button", { name: action }));
     await flush();
     expect(audio.load).toHaveBeenCalledOnce();
-    expect(audio.play).toHaveBeenCalledTimes(action === "Play" ? 2 : 1);
+    expect(audio.play).toHaveBeenCalledTimes(action === "Retry" ? 1 : 2);
     expect(media.m.paused).toBe(action === "Retry");
     if (action === "Retry") play();
     expect(media.m.paused).toBe(false);
