@@ -754,6 +754,11 @@ pub trait Store: Send + Sync {
         &self,
         user: &str,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_is_bookmark(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<bool>;
     async fn watch_review_untimed_candidates(
         &self,
         user: &str,
@@ -2571,6 +2576,17 @@ impl Store for InMemoryStore {
         rows.sort_by_key(|r| r.due_at_ms);
         Ok(rows)
     }
+    async fn watch_review_is_bookmark(
+        &self,
+        user: &str,
+        id: &str,
+    ) -> anyhow::Result<bool> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .watch_review
+            .get(&(user.into(), id.into()))
+            .is_some_and(|item| item.kind == "bookmark"))
+    }
     async fn watch_review_untimed_candidates(
         &self,
         user: &str,
@@ -2731,6 +2747,7 @@ impl Store for InMemoryStore {
         tmdb: i64,
     ) -> anyhow::Result<Vec<LearningAction>> {
         let prefix = format!("episode:{tmdb}:S");
+        let base = crate::routes::base_lang(lang);
         let mut actions: Vec<_> = self
             .inner
             .lock()
@@ -2739,7 +2756,7 @@ impl Store for InMemoryStore {
             .iter()
             .filter(|(u, _, a)| {
                 u == user
-                    && a.lang == lang
+                    && crate::routes::base_lang(&a.lang) == base
                     && a.source
                         .as_deref()
                         .is_some_and(|s| s.starts_with(&prefix))
@@ -6542,6 +6559,22 @@ mod pg {
             crate::review_pipeline::filter_known(&mut items, &known);
             Ok(items)
         }
+        async fn watch_review_is_bookmark(
+            &self,
+            user: &str,
+            id: &str,
+        ) -> anyhow::Result<bool> {
+            let exists = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM watch_review WHERE user_id=$1 \
+                 AND id=$2 AND payload::jsonb->>'kind'='bookmark')",
+            )
+            .bind(user)
+            .bind(id)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(exists)
+        }
         async fn watch_review_untimed_candidates(
             &self,
             user: &str,
@@ -6854,17 +6887,22 @@ mod pg {
             let rows = sqlx::query(
                 "SELECT id, kind, lang, lemma, pos, source, \
                  interval_days, occurred_at_ms, created_at_ms FROM \
-                 learning_actions WHERE user_id = $1 AND lang = $2 AND source \
-                 LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY \
+                 learning_actions WHERE user_id = $1 AND source LIKE $2 \
+                 AND kind = 'target_dismissed_not_this' ORDER BY \
                  occurred_at_ms, id",
             )
             .bind(user)
-            .bind(lang)
             .bind(format!("episode:{tmdb}:S%"))
             .persistent(false)
             .fetch_all(&self.pool)
             .await?;
-            Ok(rows.iter().map(row_to_action).collect())
+            // Match older and offline actions that carry regional track tags.
+            let base = crate::routes::base_lang(lang);
+            Ok(rows
+                .iter()
+                .map(row_to_action)
+                .filter(|action| crate::routes::base_lang(&action.lang) == base)
+                .collect())
         }
         async fn target_pick_get(
             &self,

@@ -11,11 +11,10 @@ name: Release desktop app (macOS + Windows)
 # unrelated to the code (a runner hiccup, a flaky download) — re-running a
 # release should not require re-merging a PR.
 #
-# **Only when the version moved.** The repo bumps its global semver as part of
-# whatever change is notable enough to ship (see CLAUDE.md → Versioning), so
-# "the version in package.json has no tag yet" is precisely "this merge is a
-# release". A merge that did not bump skips the build entirely — no duplicate
-# tags, no wasted 20-minute whisper.cpp compile.
+# A published tag or an existing draft owns its version. Another PR can
+# merge while a platform build is still pending. Never mix its installers
+# into that draft. A failed release can still be retried on its original
+# revision by rerunning the job or dispatching the workflow manually.
 #
 # **Every artifact lands in ONE release.** Each matrix job uploads into the same
 # DRAFT release (tauri-action finds it by tag); the final job publishes it once
@@ -86,6 +85,8 @@ jobs:
 
       - name: Has this version already shipped?
         id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="$(node -p "require('./package.json').version")"
           # This string becomes a git tag, a release name and a shell argument.
@@ -102,12 +103,25 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$tag already exists — this merge did not bump" \
-              "the version, so there is nothing to release."
-          else
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Releasing $tag."
+            echo "::notice::$tag already exists."
+            exit 0
           fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            drafts="$(gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft) | [.tag_name, .target_commitish]
+                | @tsv')"
+            revision="$(git rev-parse HEAD)"
+            while read -r name target; do
+              if [ "$name" = "$tag" ] && [ "$target" != "$revision" ]; then
+                echo "release=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::$tag is being built from another revision."
+                exit 0
+              fi
+            done <<< "$drafts"
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Releasing $tag."
 
       # The build matrix, decided here rather than written under `strategy`
       # because one leg is conditional and a matrix in YAML cannot drop an

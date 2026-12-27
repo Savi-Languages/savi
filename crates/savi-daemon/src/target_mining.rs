@@ -1,6 +1,5 @@
-//! Heard-target collection. Cloud knowledge is checked with the caller's
-//! relayed identity; the daemon keeps no credential. The local action/artifact
-//! is atomic.
+//! Heard-target collection. The caller checks eligibility with the cloud.
+//! The daemon checks the verified owner and heard evidence locally.
 use crate::{ApiError, AppState, OwnerJwt};
 use axum::{extract::State, Extension, Json};
 use base64::Engine;
@@ -28,13 +27,8 @@ pub struct MineTargetBody {
     image_base64: Option<String>,
     #[serde(default)]
     export_to_anki: bool,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Eligibility {
-    account: String,
-    eligible: Vec<String>,
-    auto_mine_to_anki: bool,
+    eligible: Option<bool>,
+    auto_mine_to_anki: Option<bool>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +76,10 @@ pub async fn mine_target(
             code: None,
         });
     }
-    if body.account.is_empty()
+    if body.account.trim().is_empty()
+        || body.account != body.account.trim()
+        || body.lang.len() > 16
+        || crate::normalize_lang(&body.lang).is_empty()
         || body.account.len() > 128
         || body.episode_id.is_empty()
         || body.episode_id.len() > 256
@@ -100,6 +97,10 @@ pub async fn mine_target(
             .is_some_and(|s| s.len() > 600_000)
     {
         return Err(ApiError::bad_request("Invalid target line"));
+    }
+    verify_mine_account(&state, &jwt, &body.account)?;
+    if state.outbox.embedded() && owner.0.is_none() {
+        return Err(ApiError::conflict("Waiting for daemon sign-in"));
     }
     body.lang = crate::normalize_lang(&body.lang);
     let analyzer = state.analyzer(&body.lang)?;
@@ -136,6 +137,22 @@ pub async fn mine_target(
     .map_err(error)?
     .map(Json)
 }
+fn verify_mine_account(
+    state: &AppState,
+    jwt: &str,
+    account: &str,
+) -> Result<(), ApiError> {
+    if state.trust.verified_subject(jwt).ok().as_deref() != Some(account) {
+        return Err(ApiError {
+            status: axum::http::StatusCode::FORBIDDEN,
+            message: "Account mismatch or sign-in changed".into(),
+            component: None,
+            code: None,
+        });
+    }
+    Ok(())
+}
+
 fn mine_blocking(
     state: Arc<AppState>,
     jwt: &str,
@@ -148,26 +165,7 @@ fn mine_blocking(
     // only around SQLite I/O.
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
-    let eligibility: Eligibility = ureq::post(&format!(
-        "{}/v2/targets/check",
-        state.config.cloud_url.trim_end_matches('/')
-    ))
-    .timeout(std::time::Duration::from_secs(30))
-    .set("Authorization", &format!("Bearer {jwt}"))
-    .send_json(serde_json::json!({"lang":body.lang,
-        "tmdb":body.tmdb,
-        "lemmas":[body.lemma]}))
-    .map_err(|e| ApiError::upstream(e.to_string()))?
-    .into_json()
-    .map_err(error)?;
-    if eligibility.account != body.account {
-        return Err(ApiError {
-            status: axum::http::StatusCode::FORBIDDEN,
-            message: "Account mismatch".into(),
-            component: None,
-            code: None,
-        });
-    }
+    verify_mine_account(&state, jwt, &body.account)?;
     let id = mine_id(&body);
     let prior = state
         .store
@@ -175,7 +173,13 @@ fn mine_blocking(
         .unwrap()
         .target_mine_get(&id, &body.account)
         .map_err(error)?;
-    if prior.is_none() && !eligibility.eligible.contains(&body.lemma) {
+    let decision = body.eligible.zip(body.auto_mine_to_anki);
+    if prior.is_none() && decision.is_none() {
+        return Err(ApiError::conflict(
+            "Refresh eligibility via /v2/targets/check and retry",
+        ));
+    }
+    if prior.is_none() && body.eligible == Some(false) {
         return Ok(
             serde_json::json!({"ok":true,"skipped":"known-or-suppressed"}),
         );
@@ -209,12 +213,9 @@ fn mine_blocking(
         (artifact, None, true)
     };
     let mut note = note_id;
-    let mut pending = false;
-    if note.is_none()
-        && body.export_to_anki
-        && eligibility.auto_mine_to_anki
-        && eligibility.eligible.contains(&body.lemma)
-    {
+    let mut pending =
+        note.is_none() && body.export_to_anki && decision.is_none();
+    if note.is_none() && body.export_to_anki && decision == Some((true, true)) {
         match export(&state, &artifact, &id) {
             Ok(note_id) => {
                 state

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Check target eligibility in the authenticated caller and keep the daemon's
+  owner and heard-line checks for automatic mining.
+- Preserve timed bookmarks separately from hover and learning evidence.
+- Apply target eligibility and offline dismissals consistently across
+  regional language tags.
+
+## 0.86.17 — Immersion extension redesign
+
+- Coordinate the global Savi release identity with the redesigned
+  browser-extension immersion controls.
+- Keep the extension redesign separate from the target-mining contract release
+  so each can ship and roll back independently.
+
 ## 0.86.9 — Background Japanese review preparation
 
 - Prepare Japanese reviews from synced material with explicit opt-in.
