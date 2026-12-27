@@ -26,14 +26,46 @@ export interface ReadingTranscriptionHost {
 }
 let transcriptionHost: ReadingTranscriptionHost | null = null;
 const browserModels = READING_MODELS;
+function browserAudioDecoder() {
+  const browser = globalThis as typeof globalThis & {
+    webkitOfflineAudioContext?: typeof OfflineAudioContext;
+  };
+  return browser.OfflineAudioContext ?? browser.webkitOfflineAudioContext;
+}
+export function canTranscribeReadingAudio(): boolean {
+  return (
+    !!transcriptionHost ||
+    (!!browserAudioDecoder() && typeof Worker !== "undefined")
+  );
+}
 export function configureReadingTranscription(
   host: ReadingTranscriptionHost | null,
 ) {
   transcriptionHost = host;
   READING_MODELS = host?.models ?? browserModels;
 }
-export const readingDefaultModel = () =>
-  transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
+const modelKey = () =>
+  transcriptionHost ? "soak.transcript.native" : "soak.transcript.browser";
+
+export function saveReadingDefaultModel(id: string) {
+  if (!READING_MODELS.some((model) => model.id === id)) return false;
+  try {
+    localStorage.setItem(modelKey(), id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readingDefaultModel() {
+  const fallback = transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
+  try {
+    const saved = localStorage.getItem(modelKey());
+    return READING_MODELS.find((model) => model.id === saved)?.id ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 export const readingModelDescription = () =>
   transcriptionHost?.description ??
   "The first run downloads and caches a model. Larger models can need " +
@@ -47,14 +79,15 @@ export async function extractReadingPdf(
 ): Promise<ReadingDocument> {
   if (file.size > 10 * 1024 * 1024)
     throw Error("PDF must be smaller than 10 MB.");
+  signal.throwIfAborted();
+  onProgress("Opening PDF…");
   const pdfjs = await import("pdfjs-dist");
   const { default: workerUrl } =
     await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-  const loading = pdfjs.getDocument({
-    data: await file.arrayBuffer(),
-    isEvalSupported: false,
-  });
+  const data = await file.arrayBuffer();
+  signal.throwIfAborted();
+  const loading = pdfjs.getDocument({ data, isEvalSupported: false });
   const abort = () => void loading.destroy();
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -124,6 +157,24 @@ export function readingFromTranscript(
     sentences,
   });
 }
+export function transcriptionWorkerError(detail: string): Error {
+  const cause = new Error(detail);
+  if (/failed to fetch|load failed|networkerror|network request/i.test(detail))
+    return new Error(
+      "Transcription files couldn’t download. Check your connection and retry.",
+      { cause },
+    );
+  if (/out of memory|allocation failed/i.test(detail))
+    return new Error(
+      "This model needs more memory. Choose a smaller model and retry.",
+      { cause },
+    );
+  return new Error(
+    "Local transcription couldn’t finish. Retry or add a transcript file.",
+    { cause },
+  );
+}
+
 export async function transcribeReadingAudio(
   file: File,
   lang: string,
@@ -140,7 +191,11 @@ export async function transcribeReadingAudio(
     );
   signal.throwIfAborted();
   onProgress("Decoding audio on this device…");
-  const context = new OfflineAudioContext(1, 1, 16000),
+  const Decoder = browserAudioDecoder();
+  if (!Decoder || typeof Worker === "undefined") {
+    throw Error("Add a transcript to import audio in this browser.");
+  }
+  const context = new Decoder(1, 1, 16000),
     decoded = await context.decodeAudioData(await file.arrayBuffer());
   if (decoded.duration > 90 * 60)
     throw Error("Transcribe chapters shorter than 90 minutes.");
@@ -172,7 +227,7 @@ export async function transcribeReadingAudio(
     };
     worker.onerror = (e) => {
       finish();
-      reject(Error(e.message || "Transcription worker could not start."));
+      reject(transcriptionWorkerError(e.message));
     };
     worker.onmessage = (e) => {
       const m = e.data;
@@ -181,7 +236,7 @@ export async function transcribeReadingAudio(
         resolve(m.result);
       } else if (m.type === "error") {
         finish();
-        reject(Error(m.error));
+        reject(transcriptionWorkerError(String(m.error ?? "")));
       } else if (m.type === "transcribing")
         onProgress("Transcribing on this device… Keep this page open.");
       else if (m.type === "download") {

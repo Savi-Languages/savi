@@ -82,6 +82,7 @@ struct LiveTap {
 struct HubInner {
     mode: Mode,
     taps: HashMap<u32, LiveTap>,
+    ambient_enabled: bool,
     ambient_tx: Option<SyncSender<AmbientEvent>>,
     /// Paused/Resumed events awaiting delivery. Chunks are droppable when the
     /// consumer lags; control events are NOT — the poll thread flushes this
@@ -143,6 +144,7 @@ impl TapHub {
             inner: Mutex::new(HubInner {
                 mode: Mode::Ambient,
                 taps: HashMap::new(),
+                ambient_enabled: true,
                 ambient_tx: None,
                 ambient_ctrl: std::collections::VecDeque::new(),
                 focus_tx: None,
@@ -191,6 +193,33 @@ impl TapHub {
                 Box::new(Vec::new),
             )
         }
+    }
+
+    /// Only the background listener follows this switch. An explicit
+    /// capture keeps its focus until its own handle is released.
+    pub fn set_ambient_enabled(&self, enabled: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.ambient_enabled == enabled {
+            return;
+        }
+        inner.ambient_enabled = enabled;
+        if matches!(inner.mode, Mode::Ambient) {
+            let event = if enabled {
+                AmbientEvent::Resumed
+            } else {
+                for tap in inner.taps.values_mut() {
+                    tap.source.stop();
+                }
+                inner.taps.clear();
+                AmbientEvent::Paused
+            };
+            inner.ambient_ctrl.push_back(event);
+            inner.rescan_now = true;
+        }
+    }
+
+    pub fn ambient_enabled(&self) -> bool {
+        self.inner.lock().unwrap().ambient_enabled
     }
 
     /// Enter Ambient mode and return the event stream. Idempotent-ish: a new
@@ -285,7 +314,11 @@ impl TapHub {
         inner.focus_pending.clear();
         inner.focus_rate = None;
         inner.rescan_now = true; // re-attach every emitter promptly
-        inner.ambient_ctrl.push_back(AmbientEvent::Resumed);
+        if inner.ambient_enabled {
+            inner.ambient_ctrl.push_back(AmbientEvent::Resumed);
+        } else {
+            self.rescan_taps(&mut inner);
+        }
     }
 
     /// Whether a capture focus currently owns the taps (integration tests).
@@ -355,6 +388,7 @@ impl TapHub {
     /// Diff the wanted process set (mode-filtered) against live taps.
     fn rescan_taps(&self, inner: &mut HubInner) {
         let wanted: Vec<ProcessHandle> = match inner.mode {
+            Mode::Ambient if !inner.ambient_enabled => Vec::new(),
             Mode::Ambient => (self.enumerator)(),
             Mode::Focused { prefixes } => {
                 let all = (self.enumerator)();
@@ -771,6 +805,27 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn background_switch_preserves_explicit_capture() {
+        let f = fixture(1);
+        f.hub.set_ambient_enabled(false);
+        let rx = f.hub.start_ambient();
+        let focus = f
+            .hub
+            .focus(crate::tap::browser_prefixes(Some("chrome")))
+            .unwrap();
+        assert!(f.hub.is_focused());
+        drop(focus);
+        assert!(f.hub.inner.lock().unwrap().taps.is_empty());
+        f.hub.set_ambient_enabled(true);
+        wait_for("resumed", || {
+            matches!(rx.try_recv(), Ok(AmbientEvent::Chunk(_)))
+        });
+        f.hub.set_ambient_enabled(false);
+        assert!(f.hub.inner.lock().unwrap().taps.is_empty());
+        f.hub.shutdown();
     }
 
     #[test]

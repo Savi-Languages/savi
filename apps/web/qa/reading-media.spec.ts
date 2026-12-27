@@ -1,5 +1,5 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 function textPdf() {
   const stream =
     "BT /F1 18 Tf 40 700 Td (A quiet morning. The rain stopped.) Tj ET";
@@ -33,7 +34,7 @@ function textPdf() {
 }
 test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
   await page.goto("/qa/reading.html");
-  await openReadingImport(page);
+  await openBookImport(page);
   await page.locator("input[type=file]").first().setInputFiles({
     name: "Morning.pdf",
     mimeType: "application/pdf",
@@ -42,7 +43,7 @@ test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
   await page.getByRole("button", { name: "Add to my library" }).click();
   await expect(
     page.getByRole("heading", { name: "Morning", exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("article", { name: "Book text" })).toContainText(
     "A quiet morning.",
   );
@@ -68,18 +69,27 @@ test(
       console.log("ASR page error:", error.message),
     );
     await page.goto("/qa/reading.html");
-    await openReadingImport(page);
+    await openBookImport(page);
     await page
       .locator("input[type=file]")
       .nth(1)
-      .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
-    await page
-      .getByLabel("On-device model")
-      .selectOption("Xenova/whisper-tiny");
+      .setInputFiles({
+        name: "speech.m4a",
+        mimeType: "audio/mp4",
+        buffer: await readFile(
+          path.resolve(
+            info.config.rootDir,
+            "../../mobile/public/qa-speech-ja.m4a",
+          ),
+        ),
+      });
+    await page.getByRole("button", { name: /Speech models/ }).click();
+    await page.getByRole("radio", { name: /Tiny/ }).check();
+    await page.getByRole("button", { name: "Return to audiobook" }).click();
     await page.getByRole("button", { name: "Transcribe and preview" }).click();
     await expect(
       page
-        .getByRole("heading", { name: "Review transcript" })
+        .getByRole("heading", { name: "Check the transcript" })
         .or(page.getByRole("alert")),
     ).toBeVisible({ timeout: 220000 });
     if (await page.getByRole("alert").count())

@@ -1,19 +1,34 @@
 import { test, expect } from "@playwright/test";
-import { rainLookup } from "./readingLookups";
 
-test("empty dictionary results explain the missing entry", async ({ page }) => {
+test("AI meanings fit between selection and kanji", async ({ page }) => {
   await page.goto("/qa/reading.html?emptyDictionary=1");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await expect(page).toHaveURL(/\/qa\/reading\.html\?emptyDictionary=1$/);
   await page
     .getByRole("button", { name: "木の葉: look up", exact: true })
     .first()
     .click();
+  const phrase = page.getByRole("region", { name: "Phrase in context" });
+  await expect(phrase).toContainText("tree leaves");
+  await expect(phrase.locator(".reader-phrase-meaning p")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).toContainText("Tiny drops of water");
   await expect(
-    page
-      .getByRole("dialog")
-      .getByText("No dictionary entry found for this word.", { exact: true }),
+    page.getByRole("heading", { name: "Kanji and mnemonics" }),
   ).toBeVisible();
+  const gaps = await phrase.evaluate((section) => {
+    const previous = section.previousElementSibling!.getBoundingClientRect();
+    const next = section.nextElementSibling!.getBoundingClientRect();
+    const title = section.querySelector("h3")!.getBoundingClientRect();
+    const meaning = section
+      .querySelector(".reader-phrase-meaning p:last-child")!
+      .getBoundingClientRect();
+    return [title.top - previous.bottom, next.top - meaning.bottom];
+  });
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThanOrEqual(8);
+    expect(gap).toBeLessThanOrEqual(20);
+  }
+  await expect(phrase).not.toContainText(/boundary|starts inside|ends inside/);
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
 });
 
 test("a failed dictionary lookup can retry without reopening the word", async ({
@@ -21,12 +36,17 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
 }) => {
   await page.goto("/qa/reading.html?failDictionary=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", rainLookup).click();
-  await expect(page.getByText(/Dictionary unavailable/)).toBeVisible();
   await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("load the dictionary");
+  await dialog
     .getByRole("button", { name: "Retry dictionary", exact: true })
     .click();
-  await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: /^rain$/ }),
+  ).toBeVisible();
 });
 
 test(
@@ -38,12 +58,10 @@ test(
       .getByRole("button", { name: "木の葉: look up", exact: true })
       .first()
       .click();
-    // Sentence translation can independently report an error here.
-    const unavailable = page
-      .getByRole("dialog")
-      .getByRole("alert")
-      .filter({ hasText: "Dictionary unavailable" });
-    await expect(unavailable).toContainText("limited sample dictionary");
+    await page.getByText("Dictionary details", { exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+      "limited sample dictionary",
+    );
     await expect(page.getByRole("dialog")).not.toContainText(
       "No dictionary entry found",
     );

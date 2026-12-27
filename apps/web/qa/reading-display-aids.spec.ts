@@ -85,7 +85,7 @@ test(
       /止んだ.*learning.*look up/i,
     );
     await learningWord.click();
-    await page.getByRole("button", { name: "Already know this word" }).click();
+    await page.getByRole("button", { name: "Mark as known" }).click();
 
     await expect(
       firstPassage.locator(".word-studied", { hasText: "止んだ" }),
@@ -103,8 +103,8 @@ test(
         ),
       )
       .toBe(true);
-    await expect(page.getByRole("status")).toContainText(
-      "Marked known in your Savi vocabulary.",
-    );
+    await expect(
+      page.getByText("Marked known in your Soak vocabulary."),
+    ).toBeVisible();
   },
 );

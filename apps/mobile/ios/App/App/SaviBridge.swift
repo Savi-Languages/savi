@@ -167,7 +167,8 @@ class SaviBridge: CAPBridgeViewController {
   public let identifier = "SaviPlayback"
   public let jsName = "SaviPlayback"
   public let pluginMethods: [CAPPluginMethod] = [
-    "status", "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep", "info", "next", "previous",
+    "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep", "info", "next", "previous",
+    "status", "stopCurrent",
   ]
   .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
   private var player: AVPlayer?
@@ -180,7 +181,8 @@ class SaviBridge: CAPBridgeViewController {
   private var sleepWork: DispatchWorkItem?
   private static weak var active:SaviPlayback?
   static func pauseForSpeech(){active?.player?.pause();active?.publish()}
-  private var title="Savi"
+  private var title="Soak"
+  private var artist="Soak"
   private var lineStarts:[Double]=[]
   public override func load() {
     NotificationCenter.default.addObserver(
@@ -271,7 +273,7 @@ class SaviBridge: CAPBridgeViewController {
     notifyListeners("state", data: data)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
       MPMediaItemPropertyTitle: title,
-      MPMediaItemPropertyArtist: "Savi",
+      MPMediaItemPropertyArtist: artist,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: data["position"] ?? 0,
       MPMediaItemPropertyPlaybackDuration: data["duration"] ?? 0,
       MPNowPlayingInfoPropertyPlaybackRate: player?.rate ?? 0,
@@ -318,7 +320,7 @@ class SaviBridge: CAPBridgeViewController {
       }
       clear()
       id = next
-      title="Savi";lineStarts=[]
+      title="Soak";artist="Soak";lineStarts=[]
       ended = false
       let item = AVPlayerItem(url: url)
       if let end = call.getDouble("endMs") {
@@ -388,7 +390,9 @@ class SaviBridge: CAPBridgeViewController {
   }
   @objc func info(_ call:CAPPluginCall) {
     run(call) {
-      self.title=call.getString("title") ?? "Savi"
+      self.title=call.getString("title") ?? "Soak"
+      let show=call.getString("artist") ?? ""
+      self.artist=show.isEmpty ? "Soak" : show
       self.lineStarts=Array(Set((call.getArray("lineStartsMs",Double.self) ?? []).prefix(10000).filter {$0.isFinite && $0>=0})).sorted()
     }
   }
@@ -440,6 +444,12 @@ class SaviBridge: CAPBridgeViewController {
     }
   }
   @objc func stop(_ call: CAPPluginCall) { run(call) { self.clear() } }
+  @objc func stopCurrent(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      self.clear()
+      call.resolve()
+    }
+  }
 }
 
 @objc(SaviMedia) public class SaviMedia: CAPPlugin, CAPBridgedPlugin {
@@ -529,13 +539,18 @@ class SaviBridge: CAPBridgeViewController {
  private let synth=AVSpeechSynthesizer()
  private var pending:CAPPluginCall?
  private var current:AVSpeechUtterance?
+ private var started = false
  @objc func voices(_ call:CAPPluginCall) {
   DispatchQueue.main.async {
    call.resolve(["voices":AVSpeechSynthesisVoice.speechVoices().map{["lang":$0.language,"name":$0.name,"localService":true] as [String:Any]}])
   }
  }
  private func cancel() {
-  synth.stopSpeaking(at:.immediate);pending?.resolve();pending=nil;current=nil
+  let call = pending
+  pending = nil
+  current = nil
+  synth.stopSpeaking(at: .immediate)
+  call?.resolve(["started": started])
  }
  @objc func speak(_ call:CAPPluginCall) {
   DispatchQueue.main.async { [self] in
@@ -549,10 +564,30 @@ class SaviBridge: CAPBridgeViewController {
    cancel();SaviPlayback.pauseForSpeech();synth.delegate=self
    try? AVAudioSession.sharedInstance().setActive(true)
    let utterance=AVSpeechUtterance(string:text);utterance.voice=voice
-   current=utterance;pending=call;synth.speak(utterance)
+   current=utterance;pending=call;started=false;synth.speak(utterance)
   }
  }
  @objc func stop(_ call:CAPPluginCall){DispatchQueue.main.async{self.cancel();call.resolve()}}
- public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
- public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance
+ ) {
+  guard current === utterance else { return }
+  started = true
+  if let id = pending?.getString("requestId") {
+   notifyListeners("speechStarted", data: ["requestId": id])
+  }
+ }
+ private func finish(_ utterance: AVSpeechUtterance) {
+  guard current === utterance else { return }
+  let call = pending
+  pending = nil
+  current = nil
+  call?.resolve(["started": started])
+ }
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
+ ) { finish(utterance) }
+ public func speechSynthesizer(
+  _ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
+ ) { finish(utterance) }
 }

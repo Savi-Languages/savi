@@ -1,3 +1,4 @@
+import AccountRecovery from "./AccountRecovery";
 import {
   loadTranscriptSync,
   resetTranscriptSync,
@@ -23,6 +24,7 @@ import { languageChoice, loadAppLang, resetAppLang } from "../lib/appLang";
 import { api, drive, positions } from "../lib/instances";
 import { resetRoute, setRouteSalt } from "../lib/navigation";
 import { useSession } from "./useSession";
+import LoadingLabel from "../views/LoadingLabel";
 import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
 
@@ -214,13 +216,7 @@ export default function AuthGate({
     );
   };
 
-  if (error)
-    return (
-      <div className="auth">
-        <p role="alert">{error}</p>
-        <button onClick={retry}>Retry sign-in</button>
-      </div>
-    );
+  if (error) return <AccountRecovery startup={error} retry={retry} />;
   if (
     !ready ||
     (session && (!token || configuredAccount !== session.user.id)) ||
@@ -228,7 +224,9 @@ export default function AuthGate({
   ) {
     return (
       <div className="auth">
-        <p className="auth-sub">Loading…</p>
+        <p className="auth-sub" role="status">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </p>
       </div>
     );
   }
@@ -316,7 +314,9 @@ export default function AuthGate({
   if (consent.status === "unknown") {
     return (
       <div className="auth">
-        <p className="auth-sub">Loading…</p>
+        <p className="auth-sub" role="status">
+          <LoadingLabel>Loading…</LoadingLabel>
+        </p>
       </div>
     );
   }

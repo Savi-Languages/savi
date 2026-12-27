@@ -249,3 +249,18 @@ describe("screen-off gaps (SV-59)", () => {
     },
   );
 });
+
+it("credits short utterances between ticks without counting a seek", () => {
+  const lines = [line(0, 100, 400), line(1, 600, 900), line(2, 1050, 1250)];
+  const heard: number[] = [];
+  const tracker = new PlaybackTracker(lines, (i) => heard.push(i));
+  tracker.tick(0);
+  tracker.tick(500);
+  expect(heard).toEqual([0]);
+  tracker.seek(1000, 300);
+  tracker.tick(1300);
+  expect(heard).toEqual([0, 2]);
+  tracker.seek(600, 400);
+  tracker.tick(920);
+  expect(heard).toEqual([0, 2, 1]);
+});

@@ -1,4 +1,5 @@
-import { daemonApi, drive } from "./instances";
+import { guardAccount } from "./accountSubject";
+import { api, daemonApi, drive } from "./instances";
 import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { WatchReviewItem } from "./watchReview";
@@ -39,7 +40,9 @@ export async function discoverEpisode(
   episode: LibraryEpisode,
   items: WatchReviewItem[],
 ): Promise<DiscoveryReport> {
+  const check = guardAccount(api);
   const sidecar = await resolveSidecar(episode);
+  check();
   const watchedStartsMs = [
     ...new Set(
       sidecar.lines
@@ -74,6 +77,7 @@ export async function discoverEpisode(
         "enough for this scan.",
     );
   const subtitles = await response.text();
+  check();
   if (subtitles.length > 500000)
     throw Error("This subtitle track is too large for a complete analysis.");
   const existing = items.find(

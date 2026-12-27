@@ -56,8 +56,7 @@ export default function ScenePracticeSection() {
       <div>
         <h2 className="text-[15px] font-medium text-text">Scene practice</h2>
         <p className="text-sm text-muted">
-          How hard scenes are by default. Tapping a word or revealing a line
-          mid-scene is per-moment, not a setting.
+          Choose the defaults for your next scene.
         </p>
       </div>
 
@@ -70,11 +69,11 @@ export default function ScenePracticeSection() {
           beat costs about what an uncached Haiku one does, so this lets a
           learner run scenes on Sonnet and leave everything else alone. */}
       {keys !== null && reachableProviders(keys).length > 0 && (
-        <div className="flex flex-col gap-2">
-          <p className="text-sm text-text">Model for scenes</p>
+        <div className="settings-models">
+          <h3>Model for scenes</h3>
           {reachableProviders(keys).map((p) => (
-            <div key={p.id} className="flex items-center gap-2 text-sm">
-              <span className="w-28 shrink-0 text-muted">{p.name}</span>
+            <label key={p.id}>
+              <span>{p.name}</span>
               <ModelPicker
                 spec={p}
                 value={settings.model[p.id]}
@@ -82,12 +81,8 @@ export default function ScenePracticeSection() {
                   set({ model: { ...settings.model, [p.id]: m } })
                 }
               />
-            </div>
+            </label>
           ))}
-          <p className="text-xs text-muted">
-            Scenes only; other AI calls keep the model under Your AI keys.
-            Sonnet 5 and Opus 5 cache scene prompts; Haiku 4.5 does not.
-          </p>
         </div>
       )}
 
@@ -132,7 +127,7 @@ export default function ScenePracticeSection() {
         </summary>
         <div className="mt-3 flex flex-col gap-3 border-l-2 border-border pl-3">
           <p className="text-xs text-muted">
-            Savi measures each line against what it thinks you know, and asks
+            Soak measures each line against what it thinks you know, and asks
             for a simpler one when it is too far ahead.
           </p>
           <Slider

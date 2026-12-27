@@ -279,3 +279,34 @@ it("does not hide evidence failures for cloud-synced books", async () => {
     ),
   ).rejects.toMatchObject({ status: 503 });
 });
+
+it("reuses the document locale for all untimed spans and cues", () => {
+  const NativeSegmenter = Intl.Segmenter;
+  const locales: unknown[] = [];
+  class TrackingSegmenter extends NativeSegmenter {
+    constructor(...args: ConstructorParameters<typeof NativeSegmenter>) {
+      super(...args);
+      locales.push(args[0]);
+    }
+  }
+  Object.defineProperty(Intl, "Segmenter", { value: TrackingSegmenter });
+  try {
+    const words = [{ text: "mot" }];
+    const first = readingTokens("un mot ici.", words, undefined, "fr-CA");
+    expect(first.map((word) => word.text).join("")).toBe("un mot ici.");
+    expect(
+      readingTokens("autre mot.", undefined, undefined, "fr-CA")[0],
+    ).toMatchObject({ text: "autre", lemma: "autre" });
+    expect(locales).toEqual(["fr-CA"]);
+    const regional = readingTokens("猫。", undefined, undefined, "ja-JP");
+    expect(regional[0]).toEqual({ text: "猫", lemma: "猫" });
+    expect(locales).toEqual(["fr-CA", "ja-JP"]);
+  } finally {
+    Object.defineProperty(Intl, "Segmenter", { value: NativeSegmenter });
+  }
+});
+
+it("preserves text and punctuation for legacy language names", () => {
+  const tokens = readingTokens("l’été!", undefined, undefined, "old French");
+  expect(tokens).toEqual([{ text: "l’été", lemma: "l’été" }, { text: "!" }]);
+});

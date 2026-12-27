@@ -7,7 +7,7 @@
 // exactly how a film reading "118m · 1 episodes · Drama" shipped.
 
 import { createElement } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/instances";
 import type { ShowSimulationSummary } from "../lib/types";
@@ -70,23 +70,6 @@ describe("seasonLabel", () => {
   });
 });
 
-it("skips targets for films but requests specials in the base language", () => {
-  const read = vi.spyOn(api, "getJson").mockRejectedValue(new Error("offline"));
-  const row = (sim: ShowSimulationSummary) =>
-    createElement(SimulationRow, {
-      sim,
-      wpm: WPM,
-      onDeleted: () => {},
-      onRerun: () => {},
-    });
-  const view = render(row(baseSim({})));
-  expect(read).not.toHaveBeenCalled();
-  const special = baseSim({ mediaType: "tv", seasonNumber: 0, lang: "ES_mx" });
-  view.rerender(row(special));
-  expect(read).toHaveBeenCalledTimes(1);
-  expect(read).toHaveBeenCalledWith("/v2/shows/1417/season/0/targets?lang=es");
-});
-
 describe("knownPctClass", () => {
   it("flags below-threshold comprehension red", () => {
     expect(knownPctClass(0.5)).toBe("text-danger");
@@ -94,6 +77,75 @@ describe("knownPctClass", () => {
 
   it("leaves comfortable comprehension unstyled", () => {
     expect(knownPctClass(0.9)).toBe("text-text");
+  });
+});
+
+describe("the simulation watchlist", () => {
+  const props = { wpm: WPM, onDeleted: () => {}, onRerun: () => {} };
+
+  it("uses a title tile if a poster fails, and accepts a new URL", () => {
+    const sim = baseSim({ posterUrl: "/missing.jpg" });
+    const { container, rerender } = render(
+      createElement(SimulationRow, { ...props, sim }),
+    );
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("PL")).toBeTruthy();
+    rerender(
+      createElement(SimulationRow, {
+        ...props,
+        sim: { ...sim, posterUrl: "/replacement.jpg" },
+      }),
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "/replacement.jpg",
+    );
+  });
+
+  it("requests season targets only for TV, including specials", () => {
+    const get = vi.spyOn(api, "getJson").mockResolvedValue({
+      episodes: [],
+      topWords: [],
+      source: "rules",
+    });
+    const sim = baseSim({});
+    const view = render(createElement(SimulationRow, { ...props, sim }));
+    expect(get).not.toHaveBeenCalled();
+    view.rerender(
+      createElement(SimulationRow, {
+        ...props,
+        sim: { ...sim, mediaType: "tv", seasonNumber: 0 },
+      }),
+    );
+    expect(get).toHaveBeenCalledWith("/v2/shows/1417/season/0/targets?lang=es");
+  });
+
+  it("retries details in place and clears the failed read", async () => {
+    const sim = baseSim({});
+    const detail = {
+      ...sim,
+      distributionAvailable: false,
+      gainBands: [],
+      gainOffList: 0,
+      gainSupersenses: [],
+    };
+    const read = vi
+      .spyOn(api, "getSimulation")
+      .mockRejectedValueOnce(Error("Temporarily unavailable"))
+      .mockResolvedValueOnce(detail);
+    const view = render(createElement(SimulationRow, { ...props, sim }));
+    fireEvent.click(screen.getByRole("button", { name: /Pan's Labyrinth/ }));
+    const retry = await screen.findByRole("button", { name: "Retry details" });
+    expect(screen.getByRole("alert").textContent).toContain("details");
+    fireEvent.click(retry);
+    await screen.findByText("Expected gain");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry details" })).toBeNull();
+    const updated = { ...detail, createdAtMs: 12345, gainedCount: 75 };
+    read.mockResolvedValueOnce(updated);
+    view.rerender(createElement(SimulationRow, { ...props, sim: updated }));
+    await screen.findByText(/75 words learned/);
+    expect(screen.queryByText(/40 words learned/)).toBeNull();
   });
 });
 

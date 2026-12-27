@@ -13,10 +13,16 @@ import {
   type ReadingRecord,
 } from "../lib/reading";
 import type { ReadingCache, ReadingRepository } from "../lib/readingRepository";
-import ReadingPage from "./ReadingPage";
+import ReadingPage, { useReadingLibraryState } from "./ReadingPage";
+function Library() {
+  const state = useReadingLibraryState(true);
+  return <ReadingPage {...state} />;
+}
 
 const makeRepository = vi.hoisted(() => vi.fn<() => ReadingRepository>());
 vi.mock("../lib/readingRepository", () => ({
+  readingAccountScope: () => "fixture",
+  readingAccessDenied: () => false,
   ReadingRepository: class {
     constructor() {
       return makeRepository();
@@ -90,8 +96,8 @@ it.each([false, true])(
       return snapshot;
     });
     makeRepository.mockReturnValue(repo);
-    render(<ReadingPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    render(<Library />);
+    fireEvent.click(await screen.findByRole("button", { name: "Archived" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Restore to library" }),
     );

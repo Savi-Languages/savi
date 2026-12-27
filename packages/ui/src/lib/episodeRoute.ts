@@ -2,7 +2,7 @@
 // tokens name, and when it is safe to say one is gone.
 
 import type { LibraryEpisode } from "./driveLibrary";
-import { showGroups } from "./episodeDisplay";
+import { showGroups, showOf } from "./episodeDisplay";
 import {
   episodeTokens,
   showToken,
@@ -51,12 +51,17 @@ export function candidateShowKeys(
   ];
   for (const slice of slices) {
     const groups = showGroups([...slice]);
-    for (const ep of slice) keys.add(groups.keyFor(ep) ?? `episode:${ep.id}`);
+    for (const ep of slice) {
+      const single = `episode:${ep.id}`;
+      keys.add(groups.keyFor(ep) ?? single);
+      // Flat captures used their single-episode URL before filename grouping.
+      if (!showOf(ep) && !ep.showId) keys.add(single);
+    }
   }
   return keys;
 }
 
-function findShowKey(
+export function findShowKey(
   episodes: readonly LibraryEpisode[],
   token: string,
 ): string | undefined {

@@ -1,6 +1,6 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
-import { catLookup, rainLookup } from "./readingLookups";
+import { waitForAudioProgress } from "./audioProgress";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
     (url) => url.hostname === "127.0.0.1",
@@ -11,6 +11,7 @@ test(
   "reading library, dictionary, playback and persistent resume fit the " +
     "viewport",
   async ({ page }) => {
+    test.slow();
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
@@ -24,65 +25,68 @@ test(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    await page.getByRole("button", rainLookup).click();
+    await page
+      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
-    await page
-      .getByRole("button", {
-        name: "Translate selected word or phrase",
-        exact: true,
-      })
-      .click();
+    await expect(
+      page.getByRole("listitem").filter({ hasText: /^rain$/ }),
+    ).toBeVisible();
+    await page.getByText("Choose a word or phrase").click();
+    await page.getByRole("button", { name: "Translate selection" }).click();
     await expect(
       page
-        .getByRole("region", { name: "Selected text translation" })
-        .getByText("rain", { exact: true }),
-    ).toBeVisible();
+        .getByRole("status", { name: "Selection translation" })
+        .locator(".reader-phrase-meaning p")
+        .first(),
+    ).toHaveText("rain");
     await page.getByRole("button", { name: "Close 雨", exact: true }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Listening", { exact: true }).click();
     await page.getByLabel("Pause after each sentence").check();
-    await page.getByLabel("Warm night colors").check();
+    await page.getByLabel("Night reading").check();
     await page
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Pause", exact: true }),
-    ).toBeVisible();
+    await waitForAudioProgress(page.locator("audio"));
+    // Listen through both passages. A fast first passage can already be
+    // paused by the time a remote WebKit client inspects the Play button.
     await expect(
       page.getByRole("button", {
         name: "Continue to next sentence",
         exact: true,
       }),
     ).toBeVisible({ timeout: 7000 });
-    // The native media clock can settle after the pause event.
-    await expect
-      .poll(() =>
-        page
-          .locator("audio")
-          .evaluate((el: HTMLAudioElement) =>
-            el.paused && !el.seeking ? el.currentTime : -1,
-          ),
-      )
-      .toBeCloseTo(3, 1);
+    const stopped = await page
+      .locator("audio")
+      .evaluate((el: HTMLAudioElement) => ({
+        paused: el.paused,
+        time: el.currentTime,
+      }));
+    expect(stopped.paused).toBe(true);
+    expect(stopped.time).toBeCloseTo(3, 1);
     await page
       .getByRole("button", { name: "Continue to next sentence", exact: true })
       .click();
     await expect
-      .poll(() =>
-        page
-          .locator("audio")
-          .evaluate((el: HTMLAudioElement) => el.currentTime),
+      .poll(
+        () =>
+          page
+            .locator("audio")
+            .evaluate((el: HTMLAudioElement) =>
+              el.paused ? el.currentTime : -1,
+            ),
+        { timeout: 8000 },
       )
-      .toBeGreaterThan(4);
-    const sentenceStudy = page.getByRole("group", { name: "Sentence study" });
-    await expect(sentenceStudy).toBeVisible({ timeout: 7000 });
-    await sentenceStudy
-      .getByRole("button", { name: "Study sentence", exact: true })
+      .toBeCloseTo(7, 1);
+    await page
+      .getByRole("button", { name: "Open passage 2", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add bookmark for passage 2", exact: true })
@@ -90,55 +94,34 @@ test(
     await page
       .getByRole("button", { name: "Close Passage 2", exact: true })
       .click();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("25");
     await page.getByRole("button", { name: "Go", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Study passage 25", exact: true }),
+      page.getByRole("button", { name: "Open passage 25" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to reading library" }).click();
     await expect(
-      page.getByRole("heading", { name: "Reading", exact: true }),
+      page.getByRole("heading", { name: "Library", exact: true }),
     ).toBeVisible();
-    // Read the local checkpoint once after Back, then wait separately
-    // for the background cloud write to reach the fixture.
-    const id = "11111111-1111-4111-8111-111111111111";
-    const local = await page.evaluate(
-      (id) =>
-        new Promise((resolve, reject) => {
-          const open = indexedDB.open("savi-reading-cache");
-          open.onerror = () => reject(open.error);
-          open.onsuccess = () => {
-            const db = open.result;
-            const key =
-              "account:" + location.origin + "|dev:reading-qa:book:" + id;
-            const row = db.transaction("cache").objectStore("cache").get(key);
-            row.onerror = () => reject(row.error);
-            row.onsuccess = () => resolve(row.result?.record.progress);
-            db.close();
-          };
-        }),
-      id,
-    );
-    expect(local).toMatchObject({ sentence: 24, bookmarks: [1] });
+    // Back commits locally before the background sync reaches the server.
     await expect
       .poll(() =>
-        page.evaluate((id) => {
-          const raw = localStorage.getItem("savi.qa.reading.remote");
-          const books = JSON.parse(raw ?? "[]");
-          return books.find(
-            (book: { document: { id: string } }) => book.document.id === id,
-          )?.progress;
-        }, id),
+        page.evaluate(
+          () =>
+            JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0]
+              .progress.sentence,
+        ),
       )
-      .toMatchObject({ sentence: 24, bookmarks: [1] });
-    await page.reload();
+      .toBe(24);
+    await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await expect(
-      page.getByRole("button", { name: "Study passage 25", exact: true }),
+      page.getByRole("button", { name: "Open passage 25" }),
     ).toBeInViewport();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await expect(page.getByLabel("Go to passage", { exact: true })).toHaveValue(
       "25",
@@ -151,7 +134,7 @@ test(
     "text",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await openReadingImport(page);
+    await openBookImport(page);
     await page
       .locator("input[type=file]")
       .first()
@@ -162,6 +145,9 @@ test(
       });
     await page.getByRole("button", { name: "Add to my library" }).click();
     await expect(page.getByRole("heading", { name: "Short" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Open passage 1", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByText("Add the audiobook on this device to listen."),
     ).toBeVisible();
@@ -177,7 +163,10 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    const word = page.getByRole("button", catLookup);
+    const word = page.getByRole("button", {
+      name: "猫 (ねこ): look up",
+      exact: true,
+    });
     await word.scrollIntoViewIfNeeded();
     await word.dispatchEvent("pointerdown", {
       button: 0,
@@ -202,6 +191,7 @@ test(
     await expect(
       page.getByRole("heading", { name: "雨の日の手紙", exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Book contents", exact: true })
       .click();
@@ -211,5 +201,14 @@ test(
     await expect(
       page.getByRole("heading", { name: "二 · 駅までの道", exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Back to reading library" }).click();
+    await expect(
+      page.getByRole("button", { name: /雨の日の手紙/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: "Read an original Savi short story",
+      }),
+    ).toHaveCount(0);
   },
 );

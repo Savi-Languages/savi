@@ -320,15 +320,36 @@ export class ClipBytesCache {
   }
 }
 
-function onceEvent(target: EventTarget, name: string): Promise<void> {
-  return new Promise((resolve) =>
-    target.addEventListener(name, () => resolve(), { once: true }),
-  );
-}
-
-async function appendChunk(sb: SourceBuffer, chunk: Uint8Array): Promise<void> {
-  sb.appendBuffer(chunk as unknown as BufferSource);
-  await onceEvent(sb, "updateend");
+/** Subscribe before triggering the operation, including synchronous hosts. */
+function mediaEvent(
+  target: EventTarget,
+  event: string,
+  start: () => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const clear = () => {
+      target.removeEventListener(event, done);
+      signal?.removeEventListener("abort", abort);
+    };
+    const done = () => {
+      clear();
+      resolve();
+    };
+    const abort = () => {
+      clear();
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    target.addEventListener(event, done, { once: true });
+    try {
+      start();
+    } catch (error) {
+      clear();
+      reject(error);
+    }
+  });
 }
 
 /** A prepared, playing clip. `stop()` is idempotent. */
@@ -349,18 +370,20 @@ export async function playClip(
   startMs: number,
   endMs: number,
   audio: HTMLAudioElement = new Audio(),
+  signal?: AbortSignal,
 ): Promise<PlayingClip> {
   const ctor = sourceConstructor();
   if (!ctor) throw new Error("Clip playback is unavailable on this device");
+  signal?.throwIfAborted();
   audio.disableRemotePlayback = true;
   const media = new ctor();
   const url = URL.createObjectURL(media);
-  audio.src = url;
 
   let stopped = false;
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
+    signal?.removeEventListener("abort", cleanup);
     audio.pause();
     // RELEASE the element, don't just pause it.
     //
@@ -377,78 +400,85 @@ export async function playClip(
     URL.revokeObjectURL(url);
   };
 
-  await onceEvent(media, "sourceopen");
-  const sb = media.addSourceBuffer(CLIP_MIME);
-
-  // PUT THE CLIP AT TIME ZERO.
-  //
-  // A fragment from 91 seconds into an episode carries presentation timestamps
-  // of ~91 s. Appended as-is the buffer holds two seconds of audio behind a
-  // 91-second void, and WebKit — far stricter about leading gaps than
-  // Chromium — tries to play the hole and breaks up unintelligibly.
-  //
-  // `sequence` mode is the right tool: the buffer lays each appended segment
-  // down starting at `timestampOffset` (0) and IGNORES the timestamps inside
-  // it. A negative `timestampOffset` in the default `segments` mode expresses
-  // the same intent but depends on the arithmetic landing exactly — undershoot
-  // by a hair and the leading frames get adjusted to a negative time and are
-  // DROPPED, which is silence, not a stutter, and no error to fall back from.
+  signal?.addEventListener("abort", cleanup, { once: true });
   try {
-    sb.mode = "sequence";
-  } catch {
-    // Some implementations refuse; the offset is the fallback expression.
-    sb.timestampOffset = -clip.fragmentStartMs / 1000;
-  }
+    await mediaEvent(
+      media,
+      "sourceopen",
+      () => {
+        audio.src = url;
+      },
+      signal,
+    );
+    const sb = media.addSourceBuffer(CLIP_MIME);
 
-  await appendChunk(sb, clip.init);
-  await appendChunk(sb, clip.fragments);
-  if (media.readyState === "open") media.endOfStream();
-
-  // An empty buffer here means every frame was dropped. That must be an ERROR
-  // and not silent success: the caller can only fall back to speech if it is
-  // told something went wrong, and "no sound at all, no fallback" is a worse
-  // failure than the stutter this replaced.
-  if (sb.buffered.length === 0) {
-    cleanup();
-    throw new Error("clip decoded to an empty buffer");
-  }
-
-  // Times relative to the clip, which `sequence` mode placed at 0. The fetched
-  // fragment starts at or before the line, so the offset is normally a
-  // fraction of a second.
-  const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
-  const from = Math.min(
-    Math.max(0, (startMs - clip.fragmentStartMs) / 1000),
-    bufferedEnd,
-  );
-  audio.currentTime = from;
-
-  // Stop at the end of the LINE, not of the fetched fragments — the range
-  // overshoots on both sides deliberately.
-  //
-  // But NEVER let the stop point land at or before the start. If the seek got
-  // clamped, or the arithmetic is off, `timeupdate` fires once and pauses
-  // immediately: no sound, no error, and a promise that resolved successfully
-  // so the caller has nothing to fall back from. The floor makes the
-  // pathological case a short clip instead of a silent one.
-  const MIN_PLAY_SEC = 0.2;
-  const endSec = Math.min(
-    Math.max((endMs - clip.fragmentStartMs) / 1000, from + MIN_PLAY_SEC),
-    bufferedEnd,
-  );
-  const onTime = () => {
-    if (audio.currentTime >= endSec) {
-      audio.removeEventListener("timeupdate", onTime);
-      cleanup();
+    // Rebase fragments on zero so WebKit never plays the leading gap.
+    try {
+      sb.mode = "sequence";
+    } catch {
+      // Some implementations refuse; the offset is the fallback expression.
+      sb.timestampOffset = -clip.fragmentStartMs / 1000;
     }
-  };
-  audio.addEventListener("timeupdate", onTime);
-  audio.addEventListener("ended", cleanup, { once: true });
-  // play() rejects under an autoplay policy — several awaits after the user's
-  // keypress, WebKit may no longer count this as user-initiated. Let it
-  // propagate so the caller falls back to speech rather than going quiet.
-  await audio.play();
-  return { stop: cleanup };
+
+    for (const bytes of [clip.init, clip.fragments]) {
+      await mediaEvent(
+        sb,
+        "updateend",
+        () => sb.appendBuffer(bytes as unknown as BufferSource),
+        signal,
+      );
+    }
+    if (media.readyState === "open") media.endOfStream();
+
+    // An empty buffer here means every frame was dropped. That must be an ERROR
+    // and not silent success: the caller can only fall back to speech if it is
+    // told something went wrong, and "no sound at all, no fallback" is a worse
+    // failure than the stutter this replaced.
+    if (sb.buffered.length === 0) {
+      cleanup();
+      throw new Error("clip decoded to an empty buffer");
+    }
+
+    // The exact line can start partway through the first fragment.
+    const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
+    const from = Math.min(
+      Math.max(0, (startMs - clip.fragmentStartMs) / 1000),
+      bufferedEnd,
+    );
+    audio.currentTime = from;
+
+    // Stop at the end of the LINE, not of the fetched fragments — the range
+    // overshoots on both sides deliberately.
+    //
+    // But NEVER let the stop point land at or before the start. If the seek got
+    // clamped, or the arithmetic is off, `timeupdate` fires once and pauses
+    // immediately: no sound, no error, and a promise that resolved successfully
+    // so the caller has nothing to fall back from. The floor makes the
+    // pathological case a short clip instead of a silent one.
+    const MIN_PLAY_SEC = 0.2;
+    const endSec = Math.min(
+      Math.max((endMs - clip.fragmentStartMs) / 1000, from + MIN_PLAY_SEC),
+      bufferedEnd,
+    );
+    const onTime = () => {
+      if (audio.currentTime >= endSec) {
+        audio.removeEventListener("timeupdate", onTime);
+        cleanup();
+      }
+    };
+    audio.addEventListener("timeupdate", onTime);
+    audio.addEventListener("ended", cleanup, { once: true });
+    // play() rejects under an autoplay policy — several awaits after the user's
+    // keypress, WebKit may no longer count this as user-initiated. Let it
+    // propagate so the caller falls back to speech rather than going quiet.
+    signal?.throwIfAborted();
+    await audio.play();
+    signal?.throwIfAborted();
+    return { stop: cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /** Longest we will wait for a clip before giving up and letting the caller
@@ -482,25 +512,37 @@ export async function playLineClip(
   startMs: number,
   endMs: number,
   cached?: Promise<ClipBytes | null>,
+  signal?: AbortSignal,
 ): Promise<PlayingClip> {
-  const attempt = (async () => {
-    // `cached` is a prefetch already in flight (or finished) for exactly these
-    // bounds. Awaiting it rather than re-fetching is the whole point: on a
-    // Drive episode the byte fetch IS the wait.
-    const clip = await (cached ?? fetchClip(meta, fetchRange, startMs, endMs));
-    if (!clip) throw new Error("clip not placeable");
-    return playClip(clip, startMs, endMs);
-  })();
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("clip timed out")),
-      CLIP_TIMEOUT_MS,
-    );
-  });
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new Error("clip timed out"));
+  }, CLIP_TIMEOUT_MS);
+  const stopped = new Promise<never>((_, reject) =>
+    controller.signal.addEventListener(
+      "abort",
+      () => reject(controller.signal.reason),
+      { once: true },
+    ),
+  );
   try {
-    return await Promise.race([attempt, timeout]);
+    // Cached bytes can also be in use by the next card. Cancel this
+    // playback without discarding a shared download.
+    const clip = await Promise.race([
+      cached ?? fetchClip(meta, fetchRange, startMs, endMs),
+      stopped,
+    ]);
+    controller.signal.throwIfAborted();
+    if (!clip) throw new Error("clip not placeable");
+    return await Promise.race([
+      playClip(clip, startMs, endMs, undefined, controller.signal),
+      stopped,
+    ]);
   } finally {
-    clearTimeout(timer!);
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 }

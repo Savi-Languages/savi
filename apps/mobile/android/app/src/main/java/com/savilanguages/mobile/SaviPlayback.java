@@ -182,4 +182,13 @@ public class SaviPlayback extends Plugin {
   public void stop(PluginCall call) {
     action(call, "stop");
   }
+
+  @PluginMethod
+  public void stopCurrent(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      PlaybackService service = PlaybackService.instance;
+      if (service != null) service.action("stop", call);
+      else call.resolve();
+    });
+  }
 }

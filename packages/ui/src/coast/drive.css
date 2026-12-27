@@ -1,0 +1,246 @@
+.drive-sync .drive-start,
+.drive-explain,
+.drive-actions {
+  display: grid;
+  gap: 16px;
+  font:
+    510 15px/1.55 DM,
+    system-ui,
+    sans-serif;
+}
+.drive-sync .drive-start {
+  padding: 20px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+}
+.drive-start > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 18px;
+  font-weight: 680;
+}
+.drive-start small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 14px;
+  font-weight: 510;
+}
+.drive-start > div > svg,
+.drive-actions > svg {
+  width: 54px;
+  height: 54px;
+  padding: 14px;
+  color: var(--coast-focus);
+  border-radius: 16px;
+  background: var(--coast-surface);
+}
+.drive-explain {
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  font-size: 14px;
+  padding: 18px;
+  color: var(--coast-muted);
+  background: var(--coast-soft);
+  border-radius: 16px;
+  margin: 14px 0;
+}
+.drive-actions label {
+  display: grid;
+  gap: 8px;
+  font-weight: 630;
+}
+.drive-actions input {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+  background: var(--coast-soft);
+  padding: 10px 12px;
+}
+.drive-actions .row-between {
+  display: grid;
+  gap: 8px;
+}
+.drive-actions button {
+  min-height: 48px;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border-radius: 20px;
+  font-weight: 650;
+  width: 100%;
+}
+.drive-actions button.primary-btn {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+}
+.drive-actions .row-between button:first-child {
+  color: var(--coast-danger);
+}
+.drive-actions > svg {
+  background: var(--coast-wash);
+}
+.drive-actions button:disabled {
+  opacity: 0.55;
+}
+
+dialog[open] .drive-actions .row-between button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 22px;
+}
+dialog[open] .drive-actions button.primary-btn {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+
+dialog.coast-dialog[open] .drive-disconnect:has(.drive-inventory) {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+.drive-inventory {
+  background: var(--coast-wash);
+  padding: 20px;
+  border-radius: 18px;
+}
+.drive-inventory p {
+  margin: 8px 0 0;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .drive-disconnect .row-between {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+dialog.coast-dialog[open] .drive-disconnect .row-between button {
+  background: var(--coast-soft);
+  text-align: center;
+}
+dialog.coast-dialog[open] .drive-disconnect .row-between button:first-child {
+  background: color-mix(in srgb, var(--coast-danger) 8%, transparent);
+  color: var(--coast-danger);
+}
+
+.drive-inventory progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--coast-surface);
+  margin: 16px 0 10px;
+  accent-color: var(--coast-accent);
+}
+.drive-inventory progress::-webkit-progress-bar {
+  background: var(--coast-surface);
+}
+.drive-inventory progress::-webkit-progress-value {
+  background: var(--coast-accent);
+}
+.drive-inventory small {
+  color: var(--coast-muted);
+}
+.drive-disconnect .primary-btn:has(svg) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
+dialog.coast-dialog[open] .drive-actions button.coast-sheet-row {
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  padding-inline: 0;
+}
+dialog.coast-dialog[open] .drive-actions label.coast-vault-pause {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  font-size: 15px;
+}
+dialog.coast-dialog[open] .coast-vault-pause input[type="checkbox"] {
+  width: 44px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+dialog.coast-dialog[open] .drive-actions:has(#drive-vault) {
+  gap: 14px;
+}
+dialog.coast-dialog[open] .drive-actions:has(#drive-vault) > p {
+  margin: 0;
+  font-size: 15px;
+}
+dialog.coast-dialog[open] .drive-actions:has(#drive-vault) > label {
+  color: var(--coast-ink);
+  font-weight: 600;
+}
+dialog.coast-dialog[open] input#drive-vault {
+  min-height: 48px;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 450;
+  padding-inline: 16px;
+}
+dialog.coast-dialog[open] .drive-actions:has(#drive-vault) .coast-sheet-done {
+  margin-top: 10px;
+}
+
+.drive-summary {
+  margin-top: 22px;
+}
+.drive-summary h3 {
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+}
+.drive-summary dl {
+  margin: 8px 0 0;
+}
+.drive-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--coast-line);
+  font-size: 15px;
+}
+.drive-summary dt {
+  color: var(--coast-muted);
+}
+.drive-summary dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 630;
+}
+
+.drive-start button,
+.drive-consent button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.drive-consent > p + p {
+  color: var(--coast-muted);
+  font-weight: 400;
+  margin-bottom: 8px;
+}
+@media (max-width: 680px) {
+  dialog.reading-dialog.coast-dialog[open][data-page]:has(.drive-start)
+    > div
+    > header {
+    padding-bottom: 6px;
+  }
+}

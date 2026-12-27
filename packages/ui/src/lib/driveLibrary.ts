@@ -56,10 +56,20 @@ interface FullIdentity {
 /** Full identities live in Drive's larger description field because custom
  * appProperties cap each key+value at 124 UTF-8 bytes. Older uploads simply
  * fall back to their fitted properties. */
-function fullIdentity(file: DriveFile): FullIdentity {
+export function fullIdentity(file: DriveFile): FullIdentity {
   try {
     const parsed = JSON.parse(file.description ?? "") as FullIdentity;
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    return {
+      saviCaptureId:
+        typeof parsed.saviCaptureId === "string"
+          ? parsed.saviCaptureId
+          : undefined,
+      saviEpisodeId:
+        typeof parsed.saviEpisodeId === "string"
+          ? parsed.saviEpisodeId
+          : undefined,
+    };
   } catch {
     return {};
   }

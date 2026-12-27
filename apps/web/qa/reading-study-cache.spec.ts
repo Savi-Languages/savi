@@ -1,156 +1,80 @@
-import { test, expect } from "@playwright/test";
-import { rainLookup } from "./readingLookups";
+import { test, expect, type Page } from "@playwright/test";
 
-test(
-  "saved definitions and translations survive reload and unavailable " +
-    "services",
-  async ({ page }) => {
-    await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "Reader settings", exact: true })
-      .click();
-    await page
-      .getByLabel("Sentence translation in word dialogs", {
-        exact: true,
-      })
-      .uncheck();
-    await page
-      .getByRole("button", { name: "Close Reader settings", exact: true })
-      .click();
-    await page.getByRole("button", rainLookup).click();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    const phrase = page.getByRole("region", {
-      name: "Selected text translation",
-    });
-    const full = page.getByRole("region", { name: "Sentence translation" });
-    await page
-      .getByRole("button", {
-        name: "Translate selected word or phrase",
-        exact: true,
-      })
-      .click();
-    await expect(phrase).toHaveText("rain");
-    await expect(full).toBeHidden();
-    await page
-      .getByRole("button", { name: "Translate sentence", exact: true })
-      .click();
-    await expect(phrase).toHaveText("rain");
-    await expect(
-      page.getByText("Translation saved on this device", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-    await page
-      .getByRole("button", { name: "Hide translation", exact: true })
-      .click();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toBeHidden();
-    await page.goto("/qa/reading.html?studyOffline=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", rainLookup).click();
-    // The dialog translation preference is off. A cached sentence
-    // stays hidden until requested, even after translating a selection.
-    const show = page.getByRole("button", {
-      name: "Show translation",
-      exact: true,
-    });
-    await expect(show).toBeVisible();
-    await expect(phrase).toBeHidden();
-    await expect(full).toBeHidden();
-    await show.click();
-    await expect(phrase).toBeHidden();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-    await page
-      .getByRole("button", { name: "Refresh definition", exact: true })
-      .click();
-    await expect(
-      page.getByText(
-        /Could not refresh. Your saved definition is still available./,
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Update translation", exact: true })
-      .click();
-    await expect(
-      page
-        .getByRole("alert")
-        .filter({ hasText: "Study services offline" })
-        .last(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-  },
-);
+async function openWord(page: Page, query: string) {
+  await page.goto("/qa/reading.html" + query);
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
+  return page.getByRole("dialog", { name: "雨", exact: true });
+}
 
-test(
-  "word cards select precise original word audio and explain sentence " +
-    "fallback",
-  async ({ page }) => {
-    await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", rainLookup).click();
-    await page.getByText("Export to Anki", { exact: true }).click();
-    await page.getByLabel("Card front", { exact: true }).selectOption("word");
-    await expect(
-      page.getByLabel("Original word audio on the back", { exact: true }),
-    ).toBeChecked();
-    await page
-      .getByLabel("Card front", { exact: true })
-      .selectOption("sentence");
-    await expect(
-      page.getByLabel("Original sentence audio on the back", { exact: true }),
-    ).toBeChecked();
-  },
-);
-
-test(
-  "native export receives one-second word audio instead of the " +
-    "three-second sentence",
-  async ({ page }) => {
-    let result: { audioBase64: string; front: string } | undefined;
-    await page.exposeFunction("recordAnkiPreview", (payload: typeof result) => {
-      result = payload;
+test("a saved word definition and contextual translation open offline", async ({
+  page,
+}) => {
+  // Hold real device writes briefly, as can happen when another tab is saving.
+  // Reload the moment both results are visible.
+  await page.addInitScript(() => {
+    if (!navigator.locks) return;
+    const request = navigator.locks.request.bind(navigator.locks);
+    Object.defineProperty(navigator.locks, "request", {
+      value: (name: string, ...args: unknown[]) => {
+        if (!name.includes(":reading-study-v1:"))
+          return Reflect.apply(request, navigator.locks, [name, ...args]);
+        const action = args.pop() as (lock: Lock) => Promise<unknown>;
+        return Reflect.apply(request, navigator.locks, [
+          name,
+          ...args,
+          async (lock: Lock) => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            return action(lock);
+          },
+        ]);
+      },
     });
-    await page.addInitScript(() => {
-      window.addEventListener("savi.qa.anki-file", (event) => {
-        (
-          window as unknown as { recordAnkiPreview: (value: unknown) => void }
-        ).recordAnkiPreview((event as CustomEvent).detail);
-      });
-    });
-    await page.goto("/qa/reading.html?ankiFilePreview=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", rainLookup).click();
+  });
+  for (const query of ["", "?studyOffline=1"]) {
+    const sheet = await openWord(page, query);
     await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
+      sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),
     ).toBeVisible();
-    await page.getByText("Export to Anki", { exact: true }).click();
-    await page.getByLabel("Card front", { exact: true }).selectOption("word");
-    await expect(
-      page.getByLabel("Original word audio on the back", { exact: true }),
-    ).toBeChecked();
-    await page
-      .getByRole("button", { name: "Create Anki deck file", exact: true })
-      .click();
-    await expect.poll(() => result?.front).toBe("雨");
-    const wav = Buffer.from(result!.audioBase64, "base64");
-    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
-    expect(wav.readUInt32LE(24)).toBe(16000);
-    expect(wav.length).toBe(32044);
-    await expect(page.getByText(/Anki deck prepared/).first()).toBeVisible();
-  },
-);
+    await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+      "The rain stopped.",
+    );
+    await expect(sheet.getByRole("alert")).toHaveCount(0);
+    await expect(sheet.getByText("Export to Anki")).toHaveCount(0);
+  }
+});
+
+test("the word sheet plays both word and sentence audio", async ({ page }) => {
+  await page.goto("/qa/reading.html");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
+  const sheet = page.getByRole("dialog", { name: "雨", exact: true });
+  for (const name of ["Play word", "Play sentence"]) {
+    await sheet.getByRole("button", { name, exact: true }).click();
+    await expect
+      .poll(() =>
+        page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
+      )
+      .toBeGreaterThan(0);
+  }
+});
+
+test("keeps earlier translations offline and refreshes them online", async ({
+  page,
+}) => {
+  for (const [query, translation] of [
+    ["", "The rain stopped."],
+    ["?studyOffline=1&restoreV3Translation", "Previous device translation."],
+    ["", "The rain stopped."],
+    ["?studyOffline=1", "The rain stopped."],
+  ]) {
+    const sheet = await openWord(page, query);
+    await expect(sheet.getByLabel("Sentence translation")).toHaveText(
+      translation,
+    );
+  }
+});

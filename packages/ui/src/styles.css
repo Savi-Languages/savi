@@ -7,13 +7,31 @@
 .watching-review {
   overflow-wrap: anywhere;
 }
+.watching-review button:not(.review-word),
+.watching-review summary,
+.watching-review label:has(input[type="checkbox"]) {
+  min-height: 48px;
+  align-content: center;
+}
+.episode-review-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.episode-review-filter button {
+  min-height: 48px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.episode-review-filter button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
 @media (pointer: coarse), (max-width: 639px) {
-  .watching-review button:not(.review-word),
-  .watching-review summary,
-  .watching-review label:has(input[type="checkbox"]) {
-    min-height: 44px;
-    align-content: center;
-  }
   .watching-review button {
     max-width: 100%;
   }
@@ -30,18 +48,19 @@
 }
 
 :root {
-  --bg: #0f1115;
-  --surface: #171b22;
-  --surface-2: #20262f;
-  --border: #2a313c;
-  --text: #e8eaed;
-  --muted: #98a0ab;
-  --accent: #4cc2ff;
-  --accent-ink: #06222e;
-  --accent-dim: #173243;
+  color-scheme: dark;
+  --bg: var(--coast-canvas);
+  --surface: var(--coast-surface);
+  --surface-2: var(--coast-soft);
+  --border: var(--coast-line);
+  --text: var(--coast-ink);
+  --muted: var(--coast-muted);
+  --accent: var(--coast-focus);
+  --accent-ink: var(--coast-inverse);
+  --accent-dim: var(--coast-wash);
   --flag: #ffb454;
   --flag-ink: #2e1d05;
-  --radius: 14px;
+  --radius: var(--coast-control-radius);
 }
 
 * {
@@ -67,6 +86,7 @@ body {
 
 #root,
 .app {
+  width: 100%;
   height: 100dvh;
 }
 
@@ -149,8 +169,8 @@ button {
 }
 
 .icon-btn {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 48px;
+  min-height: 48px;
   display: grid;
   place-items: center;
   border-radius: 12px;
@@ -225,6 +245,7 @@ button {
 }
 
 .episode-card {
+  flex: none;
   display: flex;
   align-items: stretch;
   width: 100%;
@@ -253,8 +274,8 @@ button {
 /* Per-episode offline download control */
 .dl-btn {
   align-self: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 48px;
+  min-height: 48px;
   margin-right: 10px;
   display: grid;
   place-items: center;
@@ -303,6 +324,7 @@ button {
 }
 
 .episode-title {
+  overflow-wrap: anywhere;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
@@ -310,8 +332,9 @@ button {
 
 .episode-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 3px 10px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -348,11 +371,73 @@ button {
 
 /* ── Player transcript ─────────────────────────────────────────────── */
 
+.screen[hidden] {
+  display: none;
+}
+
 .transcript {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
   padding: 4px 12px 16px;
+}
+
+/* Keep captions and controls within reach on wide screens. */
+.app:has(> .playback-screen) {
+  max-width: 760px;
+}
+.playback-screen .topbar {
+  border-bottom: 1px solid var(--border);
+}
+.playback-screen .transcript {
+  padding-top: 12px;
+}
+.playback-screen .buttons-row {
+  width: 100%;
+  margin-inline: auto;
+  max-width: 456px;
+}
+.playback-screen .seek-row {
+  font-size: 0.8125rem;
+}
+.playback-screen .seek-row input {
+  min-width: 0;
+}
+.playback-screen .line.active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: transparent;
+  box-shadow: inset 3px 0 var(--accent);
+}
+@media (forced-colors: active) {
+  .playback-screen .line.active {
+    border-color: Highlight;
+  }
+}
+
+.player-audio-fault {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-height: 30dvh;
+  overflow: auto;
+  margin: 0 12px 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.player-audio-fault > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.player-audio-fault .secondary-btn {
+  min-height: 48px;
+  margin: 0;
+  padding-inline: 12px;
 }
 
 .transcript-hint {
@@ -425,10 +510,15 @@ button {
   background: var(--surface-2);
 }
 
-/* The timestamp doubles as the line's flag toggle. */
+/* The timestamp plays a group. Flagging always names an individual cue. */
 .line-time {
   cursor: pointer;
-  text-align: left;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-height: 48px;
+  line-height: 1.2;
 }
 
 .line-time:active {
@@ -599,20 +689,45 @@ button {
 }
 
 .line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) 48px;
+  align-items: start;
+  column-gap: 6px;
   width: 100%;
   text-align: left;
-  padding: 12px;
+  padding: 4px 0;
   border-radius: 12px;
   border: 1px solid transparent;
   min-height: 48px;
 }
 
+/* Keep distant captions searchable and accessible without painting every
+   word whenever the playback clock advances. Remember measured row heights. */
+.transcript-long .line {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 70px;
+}
+
 .line.active {
   background: var(--surface-2);
   border-color: var(--accent);
+}
+
+.line[data-study-offscreen] {
+  box-sizing: border-box;
+  block-size: var(--study-row-height);
+  content-visibility: hidden;
+}
+
+.line-text [aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.line-text .speaking-cue {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .line.flagged {
@@ -625,16 +740,17 @@ button {
 
 .line-time {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 48px;
 }
 
 .line-text {
-  font-size: 16px;
-  line-height: 1.6;
+  padding-block: 10px;
+  font-size: 17px;
+  line-height: 1.65;
+  line-break: strict;
   overflow-wrap: anywhere;
 }
 
@@ -675,12 +791,37 @@ button.line-translation.retry {
   align-items: center;
   justify-content: center;
   vertical-align: middle;
-  min-width: 44px;
-  min-height: 44px;
-  margin-left: 4px;
+  width: 48px;
+  min-height: 48px;
   color: var(--muted);
 }
+.line-flag-button[data-has-flags="true"],
 .line-flag-button[aria-pressed="true"] {
+  color: var(--flag);
+}
+.line-flag-button[aria-expanded="true"] {
+  color: var(--accent);
+}
+.line-flag-action {
+  display: contents;
+}
+.line-flag-choices {
+  grid-column: 2 / -1;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+.line-flag-choices > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 4px;
+}
+.line-flag-action [role="alert"],
+.line-flag-choices [role="alert"] {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  overflow-wrap: anywhere;
   color: var(--flag);
 }
 
@@ -706,7 +847,7 @@ button.line-translation.retry {
 }
 
 .playback-mode button {
-  min-height: 36px;
+  min-height: 48px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-2);
@@ -715,7 +856,7 @@ button.line-translation.retry {
   font-weight: 650;
 }
 
-.playback-mode button.on {
+.playback-mode button[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-ink);
@@ -741,7 +882,7 @@ button.line-translation.retry {
 
 .seek-row input[type="range"] {
   flex: 1;
-  height: 32px;
+  height: 48px;
   accent-color: var(--accent);
   margin: 0;
 }
@@ -763,8 +904,13 @@ button.line-translation.retry {
   background: var(--surface-2);
 }
 
-.ctl-btn:active {
+.ctl-btn:active:enabled {
   background: var(--border);
+}
+
+.ctl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .play-btn {
@@ -781,7 +927,7 @@ button.line-translation.retry {
 
 .speed-btn {
   min-width: 58px;
-  min-height: 44px;
+  min-height: 48px;
   border-radius: 12px;
   font-size: 14px;
   font-weight: 650;
@@ -921,6 +1067,55 @@ button.line-translation.retry {
   color: var(--muted);
   line-height: 1.5;
   margin: 4px 0 8px;
+}
+
+.study-episode-summary {
+  padding: 16px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.study-episode-summary h2 {
+  font-size: 20px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.study-episode-summary p,
+.study-report-state {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.study-report-state {
+  padding: 16px 4px 0;
+}
+
+.study-report-state button {
+  min-height: 48px;
+}
+
+.word-row summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 28px;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 8px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.word-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.word-row summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.word-row-details {
+  padding: 0 16px 14px;
 }
 
 .coverage strong {
@@ -1178,15 +1373,20 @@ button.line-translation.retry {
   flex-direction: column;
 }
 
-.takes-hint {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 4px 4px 10px;
+.capture-summary {
+  padding: 8px 4px 18px;
 }
-
-.takes-hint strong {
-  color: var(--text);
+.capture-summary h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.capture-summary p {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 4px 0 0;
 }
 
 .takes-list {
@@ -1208,28 +1408,10 @@ button.line-translation.retry {
   gap: 10px;
 }
 
-.take-card.off {
-  opacity: 0.6;
-}
-
 .take-head {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.take-rank {
-  flex-shrink: 0;
-  min-width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .take-id {
@@ -1241,6 +1423,7 @@ button.line-translation.retry {
 }
 
 .take-name {
+  margin: 0;
   font-size: 15px;
   font-weight: 650;
   display: flex;
@@ -1268,6 +1451,8 @@ button.line-translation.retry {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 48px;
+  min-width: 48px;
   flex-shrink: 0;
   color: var(--muted);
   font-size: 12px;
@@ -1304,7 +1489,8 @@ button.line-translation.retry {
 }
 
 .take-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
 }
@@ -1341,9 +1527,65 @@ button.line-translation.retry {
 }
 
 .take-audio {
-  flex: 1;
+  grid-column: 1 / -1;
+  width: 100%;
   min-width: 0;
-  height: 40px;
+  height: 48px;
+}
+.take-actions .mini-btn {
+  min-height: 48px;
+  min-width: 48px;
+}
+.take-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+.take-preview[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+.take-audio[hidden] {
+  display: none;
+}
+.take-preview-fault {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+}
+.take-preview-fault button {
+  min-height: 48px;
+}
+.capture-fault {
+  overflow: auto;
+  max-height: 32vh;
+  padding: 8px;
+}
+.capture-fault .linklike {
+  min-height: 48px;
+}
+.capture-remove-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.capture-remove-actions button {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.capture-remove-actions .danger {
+  color: var(--flag);
 }
 
 .takes-with-mini-player {
@@ -1672,19 +1914,26 @@ button.line-translation.retry {
  * ── Auth (shared <LoginForm>) ───────────────────────────────────────────────
  */
 .auth {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 24px;
+  padding: max(20px, env(safe-area-inset-top)) 20px
+    max(20px, env(safe-area-inset-bottom));
+}
+
+.auth > * {
+  margin-block: auto;
+  flex-shrink: 0;
 }
 
 .auth-card {
   width: 100%;
-  max-width: 340px;
+  max-width: 400px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1692,10 +1941,12 @@ button.line-translation.retry {
 }
 
 .auth-title {
-  margin: 0;
-  font-size: 28px;
-  text-align: center;
-  color: var(--accent);
+  margin: 0 0 4px;
+  font-size: clamp(24px, 6vw, 30px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--text);
 }
 
 .auth-sub {
@@ -1709,12 +1960,17 @@ button.line-translation.retry {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
 }
 
 .auth-input {
-  font: inherit;
+  width: 100%;
+  min-height: 48px;
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 16px;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -1723,8 +1979,30 @@ button.line-translation.retry {
 }
 
 .auth-input:focus {
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
   border-color: var(--accent);
+}
+
+.auth-password {
+  display: grid;
+  align-items: center;
+}
+
+.auth-password > * {
+  grid-area: 1 / 1;
+}
+
+.auth-password input {
+  padding-right: 64px;
+}
+
+.auth-password button {
+  justify-self: end;
+  color: var(--accent);
+  min-height: 48px;
+  min-width: 60px;
+  border-radius: 8px;
 }
 
 .auth-error {
@@ -1734,6 +2012,7 @@ button.line-translation.retry {
 }
 
 .auth-button {
+  min-height: 48px;
   margin-top: 4px;
   background: var(--accent);
   color: var(--accent-ink);
@@ -1754,12 +2033,12 @@ button.line-translation.retry {
 }
 
 .auth-switch {
-  margin-top: 2px;
+  min-height: 48px;
   background: none;
   border: none;
   color: var(--muted);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: center;
   cursor: pointer;
   padding: 2px;
@@ -1773,6 +2052,23 @@ button.line-translation.retry {
   min-height: 44px;
   border: 1px solid var(--border);
   border-radius: 10px;
+}
+
+.consent-facts {
+  display: grid;
+  gap: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.consent-facts dt {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.consent-facts dd {
+  margin: 3px 0 0;
+  color: var(--muted);
 }
 
 .auth-card button:focus-visible {
@@ -1814,6 +2110,20 @@ button.line-translation.retry {
   margin: 0;
 }
 
+.review-episode-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 16px;
+  text-align: left;
+  color: var(--accent);
+  font-weight: 500;
+  background: var(--surface);
+}
 .review-setup {
   flex: 1;
   display: flex;
@@ -1822,12 +2132,22 @@ button.line-translation.retry {
   justify-content: center;
   gap: 18px;
   padding: 20px;
-  max-width: 420px;
+  max-width: 36rem;
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
 }
 
+.review-setup .review-modes .chip {
+  flex: 1;
+  min-height: 48px;
+  padding: 8px 4px;
+}
+.review-setup summary,
+.review-setup label:has(input[type="checkbox"]) {
+  min-height: 44px;
+  align-content: center;
+}
 .review-modes {
   display: flex;
   gap: 8px;
@@ -1848,10 +2168,27 @@ button.line-translation.retry {
   font-size: 14px;
 }
 
+.review-setup input {
+  font-size: 16px;
+}
 .review-size input[type="range"] {
-  height: 32px;
+  height: 48px;
   accent-color: var(--accent);
   margin: 0;
+}
+
+.review-estimates-setting {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.review-estimates-setting input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
 }
 
 .review-backlog {
@@ -1861,42 +2198,49 @@ button.line-translation.retry {
   font-size: 13px;
 }
 
+.flashcard-view {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .review-stage {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
-  padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px);
-  max-width: 480px;
+  gap: 12px;
+  padding: 8px 16px 16px;
+  max-width: 36rem;
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
 }
 
 .review-progress {
-  /* The counter stays optically centred; undo sits to its right without
-     shifting it, so the number doesn't jump when the button appears after
-     the first rating. */
-  position: relative;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
+.review-progress progress {
+  flex: 1;
+  min-width: 1rem;
+  height: 4px;
+  accent-color: var(--accent);
+}
+
 .review-undo {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  white-space: nowrap;
-  background: none;
   border: none;
-  padding: 4px 8px;
-  min-height: 32px;
-  color: var(--muted);
-  font-size: 13px;
+  background: none;
+  color: var(--accent);
+  min-height: 48px;
+  padding: 0 10px;
+  font-size: 14px;
   cursor: pointer;
   border-radius: 8px;
 }
@@ -1907,12 +2251,14 @@ button.line-translation.retry {
 }
 
 .review-card {
+  overflow-wrap: anywhere;
+  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
+  gap: 18px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1922,30 +2268,41 @@ button.line-translation.retry {
 }
 
 .review-front-word {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 34px;
   font-weight: 700;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
+.review-front-word h2 {
+  margin: 0;
+  font: inherit;
+}
+
 /* The sentence the word was last met in. Deliberately quiet: it is context for
    the headword, not a second thing to read. Sized so a long subtitle line
    still fits without pushing the rating buttons off a phone screen. */
 .review-context-line {
-  margin: 14px auto 0;
-  max-width: 34em;
-  font-size: 15px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 auto;
+  max-width: min(100%, 34em);
+  font-size: 16px;
+  text-align: start;
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-/* The line's own play button sits inline, at the end of the sentence, so it
-   reads as part of the line rather than as another control competing with the
-   word's. */
 .review-context-line .review-replay {
-  vertical-align: -3px;
-  opacity: 0.75;
+  background: transparent;
 }
 
 /* The form actually heard — `mía` where the headword is `mío`. The whole point
@@ -1955,59 +2312,40 @@ button.line-translation.retry {
   font-weight: 700;
 }
 
-.review-front-glosses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: center;
-  font-size: 22px;
-  font-weight: 650;
-}
-
-.review-answer-word {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--accent);
-  overflow-wrap: anywhere;
-}
-
-.review-flip-hint {
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .review-senses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: center;
+  display: grid;
+  gap: 4px;
   width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
 }
 
 .review-sense {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface-2);
-  border: 2px solid var(--border);
-  border-radius: 12px;
-  padding: 10px 14px;
-  font-size: 18px;
-  max-width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid transparent;
   overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.45;
 }
 
-.review-sense.focused {
+.review-sense[aria-current] {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--surface-2);
+  border-radius: 4px;
 }
 
-/* Marks a gloss written from the lemma alone, with no line of context —
-   renamed from `.review-ai-badge`, whose label described provenance rather
-   than the caveat the reader needs. Lower-case and quiet: it is a footnote on
-   the definition, not a feature to advertise. */
+.review-estimate {
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .review-generic-badge {
-  font-size: 10px;
+  justify-self: start;
+  font-size: 12px;
   letter-spacing: 0.02em;
   color: var(--muted);
   background: var(--surface-2);
@@ -2023,14 +2361,14 @@ button.line-translation.retry {
    it so the row doesn't reflow when it changes shape. */
 .episode-delete {
   flex: none;
-  min-width: 32px;
-  height: 32px;
+  min-width: 48px;
+  min-height: 48px;
   padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: none;
   color: var(--muted);
-  opacity: 0.45;
+  opacity: 0.85;
   font-size: 13px;
   cursor: pointer;
 }
@@ -2054,11 +2392,59 @@ button.line-translation.retry {
   font-weight: 700;
 }
 
+.episode-grades {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.watching-review .episode-grades button {
+  font-size: 0.875rem;
+  min-height: 52px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  padding: 10px 8px;
+}
+
 .review-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--bg);
   display: flex;
   flex-direction: column;
   gap: 10px;
   align-items: center;
+}
+
+.review-actions > .primary-btn {
+  width: 100%;
+  min-height: 48px;
+}
+@media (min-width: 768px) and (min-height: 600px) {
+  .review-stage {
+    flex: none;
+    margin-block: auto;
+  }
+  .review-card {
+    min-height: min(24rem, 45dvh);
+  }
+}
+
+@media (max-height: 470px) {
+  .review-stage {
+    gap: 6px;
+  }
+  .review-card {
+    min-height: 0;
+  }
+  .review-actions {
+    gap: 4px;
+    padding-block: 4px;
+  }
 }
 
 .review-focus-hint {
@@ -2066,51 +2452,6 @@ button.line-translation.retry {
   color: var(--muted);
   font-size: 13px;
   text-align: center;
-}
-
-.review-grades {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  width: 100%;
-}
-
-.grade-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 10px 4px;
-  min-height: 56px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.grade-key {
-  font-size: 11px;
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0 5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.grade-btn.grade-1 {
-  border-bottom: 3px solid #ff6b6b;
-}
-.grade-btn.grade-2 {
-  border-bottom: 3px solid var(--flag);
-}
-.grade-btn.grade-3 {
-  border-bottom: 3px solid var(--accent);
-}
-.grade-btn.grade-4 {
-  border-bottom: 3px solid #6bd98a;
 }
 
 .review-summary {
@@ -2185,10 +2526,10 @@ button.line-translation.retry {
   align-items: center;
   justify-content: center;
   vertical-align: middle;
-  margin-left: 0.5em;
+  flex-shrink: 0;
   padding: 6px;
-  min-height: 34px;
-  min-width: 34px;
+  min-height: 48px;
+  min-width: 48px;
   border-radius: 999px;
   color: var(--muted);
   background: var(--surface-2);
@@ -2218,35 +2559,44 @@ button.line-translation.retry {
   position: relative;
   color: var(--accent);
 }
-/* DEV builds only (see EncounterLine): why the real clip fell back to speech.
-   A learner is owed the sentence, not the reason — this never ships enabled. */
-.review-clip-error {
-  display: inline-block;
-  margin-left: 0.5em;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 0.72em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #b45309;
-  background: rgba(180, 83, 9, 0.12);
-  vertical-align: middle;
+.review-audio-status {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 0.875em;
+  color: var(--muted);
 }
 @keyframes review-replay-spin {
   to {
     transform: rotate(360deg);
   }
 }
-/* Respect a reduced-motion preference: still clearly "busy", just not spinning
-   — a pulsing ring carries the same information without the rotation. */
 @media (prefers-reduced-motion: reduce) {
+  .dl-btn.downloading,
   .review-replay.is-loading::after {
-    animation: review-replay-pulse 1.2s ease-in-out infinite;
-    border-top-color: currentColor;
+    animation: none;
   }
-  @keyframes review-replay-pulse {
-    50% {
-      opacity: 0.25;
-    }
+}
+
+/* System palettes can map selected and unselected fills to the same color. */
+@media (forced-colors: active) {
+  .line-text [aria-current="true"] {
+    text-decoration: underline double Highlight;
+    text-underline-offset: 0.2em;
+  }
+  :is(button, a, [role="tab"]):is(
+    [aria-current="page"],
+    [aria-current="true"],
+    [aria-pressed="true"],
+    [aria-selected="true"]
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  :is(button, a, [role="tab"]):focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
   }
 }
 

@@ -35,11 +35,11 @@ the per-endpoint and per-table pages are the detail.)
 | `crates/savi-study` | Shared dictionary lookup, kanji data, annotation, episode synthesis, card rendering, prompts and enrichment parsing for the daemon and cloud. |
 | `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
-| `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
-| `apps/mobile` | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
-| `apps/web` | The browser client — the shared UI pointed at the cloud. |
-| `packages/ui` | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
-| `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
+| [apps/desktop](../apps/desktop) | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| [apps/mobile](../apps/mobile) | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
+| [apps/web](../apps/web) | The browser client — the shared UI pointed at the cloud. |
+| [packages/ui](../packages/ui) | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
+| [packages/shared](../packages/shared) | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
 | `docs/` | You are here. See the [map](#the-docs) at the bottom. |
 
 ## Concepts
@@ -275,6 +275,13 @@ cloud's is unauthenticated text.
 
 | Owning code | Purpose | References |
 | --- | --- | --- |
+| [scripts/review-eval](../scripts/review-eval) | Evaluating review quality | [TRIALS](../scripts/review-eval/TRIALS.md) |
+| [scripts/workspace.mjs](../scripts/workspace.mjs) | Managing local development workspaces | [workspaces](workspaces.md) |
+| [scripts/repair.mjs](../scripts/repair.mjs) | Reproducing and verifying fixes | [repair](repair.md) |
+| [apps/mobile](../apps/mobile) | Mobile study features and storage | [mobile study](mobile-study.md) |
+| [packages/ui/src/lib/episodeStudy.ts](../packages/ui/src/lib/episodeStudy.ts) | Analysis cache and freshness | [episode analysis cache](episode-analysis-cache.md) |
+| [packages/ui/src/coast](../packages/ui/src/coast) | Shared interaction and layout guidelines | [coast migration](coast-migration.md) |
+| [packages/ui/src/lib/accountProgress.ts](../packages/ui/src/lib/accountProgress.ts) | Account progress and retry semantics | [account progress](account-progress.md) |
 | [Cloud](../crates/savi-cloud/) | HTTP contract | [Endpoints](cloud-api/README.md) |
 | [Daemon](../crates/savi-daemon/) | Local HTTP contract | [Endpoints](daemon-api/README.md) |
 | [Storage](../crates/savi-cloud/migrations/) | SQLite and Postgres schema | [Tables](database/README.md) |

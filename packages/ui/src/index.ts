@@ -4,6 +4,7 @@
 // on the shared `api` singleton (`api.setBaseUrl(<cloud-url>)` etc.). Run the
 // UI via a host — `pnpm --filter @savi/web dev` or `pnpm dev` (desktop).
 
+export type { LanguagePackClient } from "./views/LanguagePack";
 export { default as App } from "./App";
 // Individual views are also exported so a host can compose a subset.
 // `api` = cloud (words); `daemonApi` = local daemon (re-listen). The desktop
@@ -11,6 +12,7 @@ export { default as App } from "./App";
 // Google Drive (audio sync); the desktop host swaps in its Tauri fetch.
 export { api, daemonApi, drive, drainSoon } from "./lib/instances";
 export { ApiClient, ApiError, describeError } from "./lib/api";
+export { fitId, fitProp } from "./lib/driveProperties";
 export { DriveClient, DriveError } from "./lib/drive";
 export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";
 export { bytesToBase64 } from "./lib/restoreFromDrive";

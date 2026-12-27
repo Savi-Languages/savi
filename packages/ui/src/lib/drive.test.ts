@@ -10,6 +10,33 @@ import {
   type MintedToken,
 } from "./drive";
 
+it("only looks for the selected show and missing sidecars", async () => {
+  const { fetchFn, calls } = scriptedFetch([
+    () =>
+      jsonRes({
+        files: [
+          {
+            id: "file",
+            appProperties: { saviType: "audio", saviCaptureId: "c" },
+          },
+        ],
+      }),
+    () => jsonRes({ files: [] }),
+  ]);
+  const client = new DriveClient({
+    mintToken: async () => freshToken(),
+    fetchFn,
+  });
+  await client.listShowFiles("show", "Ren's", ["folder"], []);
+  const queries = calls.map((c) => new URL(c.url).searchParams.get("q"));
+  expect(queries).toHaveLength(2);
+  expect(queries[0]).toContain("saviShowId");
+  expect(queries[0]).toContain("Ren\\'s");
+  expect(queries[0]).toContain("'folder' in parents");
+  expect(queries[1]).toContain("saviCaptureId");
+  expect(queries.every((q) => q?.includes("trashed = false"))).toBe(true);
+});
+
 interface Call {
   url: string;
   method: string;
@@ -623,3 +650,37 @@ it(
     expect(mintToken).toHaveBeenCalledTimes(2);
   },
 );
+describe("recording folder preview", () => {
+  it.each([
+    [true, "available"],
+    [false, "readonly"],
+    [undefined, "unknown"],
+  ] as const)(
+    "checks permissions without writing (%s)",
+    async (canAddChildren, expected) => {
+      const { fetchFn, calls } = scriptedFetch([
+        () =>
+          jsonRes({ files: [{ id: "a", capabilities: { canAddChildren } }] }),
+      ]);
+      const drive = new DriveClient({
+        mintToken: async () => freshToken(),
+        fetchFn,
+      });
+      expect(await drive.checkFolderPath("Soak")).toBe(expected);
+      expect(calls.map((call) => call.method)).toEqual(["GET"]);
+    },
+  );
+  it("leaves missing child folders untouched", async () => {
+    const { fetchFn, calls } = scriptedFetch([
+      () => jsonRes({ files: [{ id: "a" }] }),
+      () => jsonRes({ files: [] }),
+    ]);
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
+    });
+    expect(await drive.checkFolderPath("Soak/Lessons")).toBe("missing");
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET"]);
+    expect(decodeURIComponent(calls[1].url)).toContain("'a' in parents");
+  });
+});

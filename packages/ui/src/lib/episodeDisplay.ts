@@ -53,10 +53,38 @@ export interface ShowGroups {
 
 type ShowGroupEpisode = {
   id: string;
+  title?: string;
   show?: string | null;
   showId?: string | null;
   captureId?: string | null;
 };
+
+// Older captures sometimes kept only the original subtitle filename. Infer a
+// series only from a numbered episode followed entirely by track metadata.
+// Real titles (including their hyphens), films and unrelated suffixes survive.
+function capturedSeries(title?: string): string | null {
+  if (!title) return null;
+  const match = cleanTitle(title).match(
+    /^(.+?)[\s._-]+S\d{1,3}E\d{1,4}[\s._-]+(.+)$/i,
+  );
+  if (!match) return null;
+  const tags = match[2].toLowerCase().split(/[\s._-]+/);
+  if (!tags.includes("netflix") || !tags.every((t) => TRACK_TAGS.has(t)))
+    return null;
+  return match[1].replace(/[._]+/g, " ").trim() || null;
+}
+
+const TRACK_TAGS = new Set([
+  "netflix",
+  "ja",
+  "japanese",
+  "es",
+  "spanish",
+  "en",
+  "english",
+  "cc",
+  "sdh",
+]);
 
 /**
  * Show grouping for the library filter. Keys prefer the STABLE platform
@@ -93,7 +121,7 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   // different adaptations with the same label.
   const namedKeys = new Map<string, Set<string>>();
   for (const ep of episodes) {
-    const name = showOf(ep)?.toLocaleLowerCase();
+    const name = (showOf(ep) ?? capturedSeries(ep.title))?.toLocaleLowerCase();
     const folder = showKeyOf(ep);
     // Do not teach the generic name fallback a catalog inference: a flat
     // YouTube/podcast recording with this title is not necessarily this series.
@@ -111,7 +139,7 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
     if (showId) return showId;
     const folder = showKeyOf(ep);
     if (folder !== null) return folderId(folder) ?? folder;
-    const name = showOf(ep);
+    const name = showOf(ep) ?? capturedSeries(ep.title);
     if (!name) return null;
     const keys = namedKeys.get(name.toLocaleLowerCase());
     return keys?.size === 1
@@ -128,8 +156,9 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
   for (const ep of episodes) {
     const key = keyFor(ep);
     if (key === null) continue;
-    const label = showOf(ep);
-    const verbatim = label !== null && label !== showKeyOf(ep);
+    const stored = showOf(ep);
+    const label = stored ?? capturedSeries(ep.title);
+    const verbatim = stored !== null && stored !== showKeyOf(ep);
     const rank = verbatim ? (ep.showId?.trim() ? 2 : 1) : 0;
     if (!labels.has(key) || rank > (ranks.get(key) ?? 0)) {
       labels.set(key, label ?? showKeyOf(ep) ?? key);
@@ -157,7 +186,7 @@ const TRACK_LABEL_TAIL = /\s+-\s+[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?\s+-\s+[^-]*$/;
 // A bare parenthesized language label, optionally followed by [CC].
 const LANGUAGE_TAIL = /\s*\([A-Za-z][A-Za-z ]*\)\s*(?:\[CC\])?$/;
 // The canonical season/episode marker.
-const SEASON_EPISODE = /\bS(\d{1,3})E(\d{1,4})\b/i;
+const SEASON_EPISODE = /(?:^|[^a-z0-9])S(\d{1,3})E(\d{1,4})(?![a-z0-9])/i;
 
 /** The title minus subtitle-file cruft; the raw title when stripping would
  *  leave nothing. */
@@ -178,7 +207,7 @@ export function displayTitle(
   ep: { id: string; title: string; show?: string | null },
   showOverride?: string | null,
 ): string {
-  const show = showOverride?.trim() || showOf(ep);
+  const show = showOverride?.trim() || showOf(ep) || capturedSeries(ep.title);
   const cleaned = cleanTitle(ep.title);
   const marker = cleaned.match(SEASON_EPISODE);
 

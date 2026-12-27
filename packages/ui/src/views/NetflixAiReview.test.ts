@@ -17,6 +17,7 @@ const group: NetflixShowGroup = {
   mediaType: "tv",
   ready: 0,
   imported: 0,
+  queued: 0,
   skipped: 0,
   needsReview: 1,
   entries: [
@@ -162,9 +163,18 @@ it(
       screen.getByRole("button", { name: "Suggest matches with AI" }),
     );
     await screen.findByText("A special is numbered differently.");
-    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-      false,
-    );
+    const [confirm, match] = screen.getAllByRole(
+      "checkbox",
+    ) as HTMLInputElement[];
+    expect(confirm.checked).toBe(false);
+    expect(match.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(match.disabled).toBe(false);
+    fireEvent.click(match);
+    expect(match.checked).toBe(true);
+    fireEvent.click(confirm);
+    expect(match.disabled).toBe(true);
+    expect(match.checked).toBe(false);
     expect(
       (
         screen.getByRole("button", {

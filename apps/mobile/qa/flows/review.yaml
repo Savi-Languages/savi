@@ -9,6 +9,7 @@ appId: com.savilanguages.mobile.qa
 - tapOn: "Reset synthetic review"
 - tapOn: "review"
 - assertVisible: "Review by episode"
+- tapOn: "Antihero"
 - scrollUntilVisible:
     element: "(?s)Review Antihero.*"
     direction: DOWN

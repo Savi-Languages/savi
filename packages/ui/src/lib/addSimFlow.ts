@@ -11,6 +11,7 @@ import type { EpisodeSubtitlesPayload } from "./types";
 export type EpisodeFetchState =
   | { status: "pending" }
   | { status: "fetching" }
+  | { status: "uploading" }
   | { status: "done"; payload: EpisodeSubtitlesPayload }
   /** 404 — OpenSubtitles has nothing; the row offers a file upload. */
   | { status: "needsUpload" }
@@ -37,6 +38,7 @@ export interface RunState {
 }
 
 export type RunEvent =
+  | { type: "uploading"; episode: number }
   | { type: "fetching"; episode: number }
   | {
       type: "fetched";
@@ -79,6 +81,8 @@ function rollBackInFlight(state: RunState): Record<number, EpisodeFetchState> {
 
 export function runReducer(state: RunState, ev: RunEvent): RunState {
   switch (ev.type) {
+    case "uploading":
+      return withEpisode(state, ev.episode, { status: "uploading" });
     case "fetching":
       return withEpisode(state, ev.episode, { status: "fetching" });
     case "fetched":

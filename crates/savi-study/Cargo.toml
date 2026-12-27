@@ -10,7 +10,7 @@ dict = ["dep:jmdict"]
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-savi-core = { path = "../savi-core" }
+savi-core = { path = "../savi-core", default-features = false }
 
 [dev-dependencies]
 savi-core = { path = "../savi-core", features = ["ja"] }

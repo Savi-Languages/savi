@@ -15,9 +15,13 @@ export interface NetflixShowGroup {
   entries: { index: number; value: NetflixPreviewRow }[];
   ready: number;
   imported: number;
+  queued: number;
   needsReview: number;
   skipped: number;
 }
+export const viewingRecords = (count: number) =>
+  `${count} viewing record${count === 1 ? "" : "s"}`;
+
 const normalize = (s: string) =>
   s
     .normalize("NFKC")
@@ -65,6 +69,7 @@ export function groupNetflixRows(
         entries: [],
         ready: 0,
         imported: 0,
+        queued: 0,
         needsReview: 0,
         skipped: 0,
       });
@@ -72,6 +77,7 @@ export function groupNetflixRows(
     group.entries.push({ index, value });
     if (value.skip) group.skipped++;
     else if (value.status === "already-imported") group.imported++;
+    else if (value.status === "queued") group.queued++;
     else if (needsNetflixReview(value)) group.needsReview++;
     else if (value.status === "ready") group.ready++;
   });

@@ -9,7 +9,6 @@ import {
 } from "../../../packages/ui/src/lib/ankiKnowledge";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
 let qaAnkiSnapshot: KnowledgeSnapshot | null = null;
-import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import NativeCapturePanel from "./NativeCapturePanel";
 import { capture, captureAvailable } from "./nativeCapture";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
@@ -50,6 +49,7 @@ import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
+import { setAppLang } from "../../../packages/ui/src/lib/appLang";
 import { api, daemonApi, queue } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import NetflixImportSection from "@ui/views/NetflixImportSection";
@@ -443,6 +443,29 @@ const sampleFetch: typeof fetch = async (input, init) => {
     items = [...items.filter((item) => item.id !== saved.id), saved];
     localStorage.setItem("native-qa-items", JSON.stringify(items));
     return respond(saved);
+  }
+
+  if (path === "/v2/watch-review/episodes") {
+    const params = new URL(String(input), location.origin).searchParams;
+    const { legacyShelfPage } =
+      await import("../../../packages/ui/src/lib/reviewEpisodeShelf");
+    return respond(
+      legacyShelfPage(
+        items,
+        {
+          lang: params.get("lang") ?? "ja",
+          all: params.get("all") === "true",
+          shows: params.get("shows") === "true",
+          q: params.get("q") ?? "",
+          show: params.get("show") ?? undefined,
+          episode: params.get("episode") ?? undefined,
+          after: params.get("after") ?? undefined,
+          limit: Number(params.get("limit") ?? 12),
+          ids: JSON.parse(params.get("ids") ?? "null") ?? undefined,
+        },
+        Date.now(),
+      ),
+    );
   }
   if (path === "/v2/watch-review")
     return respond({ items, savePausedHovers: true });
@@ -916,7 +939,6 @@ function NativeChecks() {
     setBlobStatus("Checking installed speech…");
     const plugin = registerPlugin<{
       voices(): Promise<{ voices: { lang: string }[] }>;
-      speak(options: { text: string; lang: string }): Promise<void>;
     }>("SaviSpeech");
     try {
       const result = await plugin.voices();
@@ -925,10 +947,20 @@ function NativeChecks() {
         setBlobStatus("UNAVAILABLE: no installed English voice");
         return;
       }
-      await plugin.speak({
-        text: "Savi native speech test.",
-        lang: voice.lang,
+      let starts = 0;
+      await nativeSpeech.speak("Savi native speech test.", voice.lang, () => {
+        starts++;
       });
+      if (starts !== 1) throw Error("Expected one native speech start");
+      const missing = await nativeSpeech
+        .speak("Test", "zxx", () => {
+          starts++;
+        })
+        .then(
+          () => false,
+          () => true,
+        );
+      if (!missing || starts !== 1) throw Error("Invalid missing-voice start");
       setBlobStatus("PASS: native installed voice spoken");
     } catch (error) {
       setBlobStatus("FAIL: " + String(error));
@@ -1281,8 +1313,6 @@ function NativeChecks() {
                 align: false,
               },
             );
-            const { setAppLang } =
-              await import("../../../packages/ui/src/lib/appLang");
             setAppLang(speechLang);
             setBlobStatus(
               "Transcription import prepared. Open Reading, then Add a book.",
@@ -1414,6 +1444,7 @@ function NativeChecks() {
       <button
         onClick={() => {
           localStorage.removeItem("native-qa-items");
+          setAppLang(base.lang);
           location.reload();
         }}
       >

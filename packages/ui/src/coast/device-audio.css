@@ -1,0 +1,169 @@
+.device-sound {
+  color: var(--coast-ink);
+  display: grid;
+  gap: 18px;
+  padding-top: 12px;
+}
+.sound-intro {
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--coast-wash);
+  margin-block: 8px 16px;
+}
+.sound-intro svg {
+  color: var(--coast-focus);
+}
+.sound-intro button svg {
+  color: inherit;
+  margin-right: 8px;
+}
+.device-sound h3,
+.sound-intro h3 {
+  font-size: 19px;
+  font-weight: 680;
+}
+.device-sound p,
+.sound-intro p {
+  line-height: 1.55;
+  color: var(--coast-muted);
+  margin-block: 10px 18px;
+}
+.device-sound summary {
+  padding-block: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sound-index {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sound-live {
+  min-height: 68dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+  text-align: center;
+}
+.sound-live output {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(40px, 10vw, 58px);
+  font-weight: 660;
+  letter-spacing: -0.04em;
+}
+.sound-live progress {
+  width: 100%;
+  accent-color: var(--coast-accent);
+}
+dialog.reading-dialog.coast-dialog[open] button.sound-stop {
+  background: var(--coast-destructive-fill);
+  color: var(--coast-on-accent);
+}
+dialog.reading-dialog.coast-dialog[open] button.sound-cancel,
+dialog.reading-dialog.coast-dialog[open] button.sound-delete {
+  width: 100%;
+  margin-block: 10px;
+  min-height: 48px;
+  border-radius: 28px;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+}
+dialog.reading-dialog.coast-dialog[open] button.sound-delete,
+.sound-live strong {
+  color: var(--coast-danger);
+}
+
+.sound-live progress::-webkit-progress-bar {
+  border-radius: 8px;
+  background: var(--coast-soft);
+}
+.sound-live progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 8px;
+}
+
+.capture-permission > svg {
+  box-sizing: content-box;
+  width: 26px;
+  height: 26px;
+  padding: 17px;
+  border-radius: 16px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.capture-permission h3 {
+  margin-block: 14px 8px;
+  font-size: 18px;
+}
+.capture-permission p {
+  color: var(--coast-muted);
+  margin-block: 10px 22px;
+  line-height: 1.6;
+}
+.capture-permission strong {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--coast-soft);
+}
+.capture-permission strong svg {
+  color: var(--coast-focus);
+}
+
+.device-sound:has(.sound-intro) {
+  padding-top: 0;
+  gap: 0;
+}
+.sound-intro > svg {
+  background: var(--coast-surface);
+  border-radius: 20px;
+  width: 60px;
+  height: 60px;
+  padding: 14px;
+  margin-bottom: 8px;
+}
+.device-sound .sound-intro {
+  margin: 0;
+  padding: 18px;
+}
+.device-sound summary::-webkit-details-marker {
+  display: none;
+}
+dialog.reading-dialog.coast-dialog[open]
+  .device-sound
+  summary
+  > svg:last-child {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  background: none;
+  color: var(--coast-muted);
+}
+.device-sound details[open] summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.sound-privacy {
+  display: flex;
+  gap: 10px;
+  background: var(--coast-soft);
+  border-radius: 16px;
+  padding: 16px;
+  margin: 16px 0;
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.sound-privacy svg {
+  flex: none;
+}
+dialog.coast-dialog[open] .device-sound .sound-index button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 2px;
+  background: none;
+  color: var(--coast-focus);
+  font-weight: 610;
+}

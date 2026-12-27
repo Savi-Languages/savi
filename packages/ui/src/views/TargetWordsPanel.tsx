@@ -1,9 +1,11 @@
+import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { targetPreparationError } from "../lib/targetErrors";
 import {
+  mediaKey,
   readIdentity,
   resolveIdentity,
   saveIdentity,
@@ -14,7 +16,7 @@ import {
   type TargetResponse,
   type TargetWord,
 } from "../lib/targets";
-import { accountSubject } from "../lib/accountSubject";
+import { accountSubject, optionalAccountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
 import {
   readTargetWordsCache,
@@ -28,6 +30,7 @@ interface Props {
   title: string;
   lang: string;
   playing?: boolean;
+  initiallyCollapsed?: boolean;
   onTargets?(targets: TargetWord[]): void;
 }
 export default function TargetWordsPanel({
@@ -35,6 +38,7 @@ export default function TargetWordsPanel({
   title,
   lang,
   playing = false,
+  initiallyCollapsed = false,
   onTargets,
 }: Props) {
   const [identity, setIdentity] = useState<MediaIdentity | null>(null);
@@ -42,12 +46,12 @@ export default function TargetWordsPanel({
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
   const deciding = useRef(false);
   const [decisionBusy, setDecisionBusy] = useState(false);
-  const resultAccount = useRef<string | null>(null);
+  const resultFor = useRef<{ account: string; episode: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
   const [notice, setNotice] = useState("");
   const [matching, setMatching] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed);
   const revision = useRef(0);
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -59,7 +63,7 @@ export default function TargetWordsPanel({
     setIdentity(null);
     setResult(null);
     setAccepted(new Set());
-    resultAccount.current = null;
+    resultFor.current = null;
     setError(null);
     setNotice("");
     setMatching(false);
@@ -68,6 +72,16 @@ export default function TargetWordsPanel({
       revision.current++;
     };
   }, [source, lang]);
+  const selectResult = (account: string, media: MediaIdentity) => {
+    const episode = mediaKey(media);
+    if (
+      resultFor.current?.account !== account ||
+      resultFor.current.episode !== episode
+    ) {
+      resultFor.current = { account, episode };
+      setAccepted(new Set());
+    }
+  };
   const prepare = async (chosen?: MediaIdentity, automatic = false) => {
     if (playingRef.current) return;
     const generation = ++revision.current;
@@ -122,8 +136,7 @@ export default function TargetWordsPanel({
       const cached = readTargetWordsCache(account, media, lang);
       if (cached) {
         usedCachedResult = true;
-        resultAccount.current = account;
-        setAccepted(new Set());
+        selectResult(account, media);
         setResult(cached.response);
         callback.current?.(cached.response.targets);
         // Keep the cached list visible while the request below verifies whether
@@ -153,8 +166,7 @@ export default function TargetWordsPanel({
           !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
       );
       writeTargetWordsCache(account, media, lang, response);
-      resultAccount.current = account;
-      setAccepted(new Set());
+      selectResult(account, media);
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
@@ -181,7 +193,7 @@ export default function TargetWordsPanel({
     setBusy(false);
     try {
       const account = accountSubject(api.token);
-      if (account !== resultAccount.current)
+      if (account !== resultFor.current?.account)
         throw new Error("Account changed. Prepare target words again.");
       await queue.enqueue("targetFeedback", {
         account,
@@ -218,10 +230,11 @@ export default function TargetWordsPanel({
   const playbackAccepted = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!playing || !result || !identity) return;
+    const scope = resultFor.current;
     const snapshot = JSON.stringify([
       source,
       lang,
-      resultAccount.current,
+      scope,
       result.profileHash,
       result.deckVersion,
     ]);
@@ -232,7 +245,7 @@ export default function TargetWordsPanel({
     } catch {
       return;
     }
-    if (account !== resultAccount.current) return;
+    if (account !== scope?.account) return;
     playbackAccepted.current.add(snapshot);
     const actions = result.targets
       .filter((target) => !accepted.has(target.lemma))
@@ -243,10 +256,22 @@ export default function TargetWordsPanel({
     void queue
       .enqueue("targetFeedback", { account, actions })
       .then(() => {
+        if (
+          resultFor.current === scope &&
+          optionalAccountSubject(api.token) === account
+        )
+          setAccepted(
+            (prior) => new Set([...prior, ...actions.map((a) => a.lemma)]),
+          );
         drainSoon();
       })
       .catch((e) => {
         playbackAccepted.current.delete(snapshot);
+        if (
+          resultFor.current !== scope ||
+          optionalAccountSubject(api.token) !== account
+        )
+          return;
         setError(
           toSaviError(e, {
             component: "ui.targetWordsPanel",
@@ -278,17 +303,10 @@ export default function TargetWordsPanel({
           {collapsed ? "⌄" : "⌃"}
         </span>
       </button>
-      {collapsed ? (
-        <p className="text-sm text-muted">
-          A short personalized list from this episode’s subtitles and your
-          learning history.
-        </p>
-      ) : (
+      {!collapsed && (
         <div id="target-words-details">
           <p className="text-sm text-muted">
-            Savi compares this episode’s subtitle vocabulary with words you
-            already know, are learning, or have dismissed, then suggests a short
-            list worth noticing. It never changes playback.
+            Suggested from this episode’s subtitles and your study history.
           </p>
           <div className="mt-2">
             <button
@@ -297,11 +315,13 @@ export default function TargetWordsPanel({
               disabled={busy || playing}
               onClick={() => void prepare()}
             >
-              {busy
-                ? "Preparing…"
-                : result
-                  ? "Refresh words"
-                  : "Prepare target words"}
+              {busy ? (
+                <LoadingLabel>Preparing…</LoadingLabel>
+              ) : result ? (
+                "Refresh words"
+              ) : (
+                "Prepare target words"
+              )}
             </button>
           </div>
           {playing && (

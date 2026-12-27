@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./instances";
 import { readingAccountScope } from "./readingRepository";
+export const readingSizes = [16, 18, 20, 22, 24, 26, 28];
 export interface ReadingPreferences {
+  typeface?: "serif" | "sans";
+  spacing?: "compact" | "relaxed" | "wide";
   mode: "read" | "listen";
   furigana: boolean;
   wordColor: boolean;
@@ -12,6 +15,8 @@ export interface ReadingPreferences {
   listenSize: number;
   rate: number;
   intensive: boolean;
+  automaticExamples?: boolean;
+  fullStudyContext?: boolean;
   ankiDeck: string;
   cardType: "word" | "sentence";
 }
@@ -21,10 +26,12 @@ const defaults: ReadingPreferences = {
   wordColor: true,
   sentenceTranslation: true,
   night: false,
-  readSize: 20,
+  readSize: 22,
   listenSize: 18,
   rate: 1,
   intensive: false,
+  automaticExamples: false,
+  fullStudyContext: false,
   ankiDeck: "savi",
   cardType: "sentence",
 };
@@ -32,15 +39,22 @@ function normalize(value: unknown): ReadingPreferences {
   const v = (value ?? {}) as Partial<ReadingPreferences>;
   return {
     ...defaults,
+    typeface: v.typeface === "sans" ? "sans" : "serif",
+    spacing:
+      v.spacing === "wide" || v.spacing === "compact" ? v.spacing : "relaxed",
     mode: v.mode === "read" ? "read" : "listen",
     furigana: v.furigana !== false,
     wordColor: v.wordColor !== false,
     sentenceTranslation: v.sentenceTranslation !== false,
     night: v.night === true,
-    readSize: [16, 18, 20, 24].includes(v.readSize!) ? v.readSize! : 20,
-    listenSize: [16, 18, 20, 24].includes(v.listenSize!) ? v.listenSize! : 18,
+    readSize: readingSizes.includes(v.readSize!)
+      ? v.readSize!
+      : defaults.readSize,
+    listenSize: readingSizes.includes(v.listenSize!) ? v.listenSize! : 18,
     rate: [0.5, 0.75, 1, 1.25, 1.5, 2].includes(v.rate!) ? v.rate! : 1,
     intensive: v.intensive === true,
+    automaticExamples: v.automaticExamples === true,
+    fullStudyContext: v.fullStudyContext === true,
     ankiDeck:
       typeof v.ankiDeck === "string" && v.ankiDeck.trim()
         ? v.ankiDeck.slice(0, 200)
@@ -148,4 +162,43 @@ export function useReadingPreferences(scope: string) {
     }
   }
   return { preferences: saved.value, update, status };
+}
+/** One English subtitle setting for both views of an episode. */
+export function useEnglishSubtitle(
+  scope: string,
+  sourceId: string,
+  legacyId?: string,
+): [boolean, (value: boolean) => void] {
+  const prefix = `savi.reading.english-subtitle:${scope}:`;
+  const key = prefix + sourceId;
+  function read() {
+    try {
+      const old = legacyId && localStorage.getItem(prefix + legacyId);
+      return (localStorage.getItem(key) ?? old) === "true";
+    } catch {
+      return false;
+    }
+  }
+  const [choice, setChoice] = useState(() => ({ key, value: read() }));
+  const value = choice.key === key ? choice.value : read();
+  useEffect(() => {
+    if (legacyId && value) {
+      try {
+        localStorage.setItem(key, "true");
+      } catch {
+        /* The setting still works in this session. */
+      }
+    }
+  }, [key, legacyId, value]);
+  return [
+    value,
+    (next) => {
+      setChoice({ key, value: next });
+      try {
+        localStorage.setItem(key, String(next));
+      } catch {
+        /* Keep the in-memory choice. */
+      }
+    },
+  ];
 }

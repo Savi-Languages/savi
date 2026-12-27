@@ -1,3 +1,5 @@
+import { readingSubtitleText } from "./readingSubtitleText";
+
 /**
  * Original reading format. Times are milliseconds; absent times stay absent.
  */
@@ -331,6 +333,11 @@ export function parseReadingImport(
     sentences = [];
     for (const block of text.split(/\n\s*\n/)) {
       const lines = block.split("\n");
+      if (
+        /\.vtt$/i.test(filename) &&
+        /^(NOTE|STYLE|REGION)(\s|$)/.test(lines[0])
+      )
+        continue;
       const i = lines.findIndex((l) => l.includes("-->"));
       if (i < 0) continue;
       const match = lines[i].match(
@@ -340,14 +347,10 @@ export function parseReadingImport(
         ),
       );
       if (!match) throw Error("Invalid subtitle timestamp.");
-      const content = lines
-        .slice(i + 1)
-        .join("\n")
-        .replace(/<[^>]*>/g, "")
-        .trim();
-      if (content)
+      const cue = readingSubtitleText(lines.slice(i + 1).join("\n"));
+      if (cue.text)
         sentences.push({
-          text: content,
+          ...cue,
           startMs: stamp(match[1]),
           endMs: stamp(match[2]),
         });
@@ -355,17 +358,50 @@ export function parseReadingImport(
   } else if (/\.(txt|md)$/i.test(filename)) {
     if (text.length > MAX_READING_CHARACTERS)
       throw Error("Reading exceeds two million characters.");
-    sentences = text.split(/\n+/).flatMap((p) => {
-      if (!p.trim()) return [];
-      // Bounded paragraphs: split at Japanese/Latin sentence boundaries, then
-      // hard-wrap only pathological long input.
-      return (p.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu) ?? [p])
-        .flatMap((s) =>
-          Array.from(s).length <= 3000
-            ? [s]
-            : (s.match(/[\s\S]{1,3000}/gu) ?? []),
-        )
-        .map((text) => ({ text }));
+    const segmenter =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(lang, { granularity: "sentence" })
+        : undefined;
+    // Preserve paragraph, heading and list boundaries. A single newline in
+    // wrapped prose does not necessarily close a sentence.
+    const blocks = text
+      .replace(/^([ \t]*#{1,6} .+)$/gmu, "$1\n")
+      .split(/\n\s*\n|\n(?=[ \t]*(?:#{1,6} |[-*+] |\d+[.)] ))/u);
+    sentences = blocks.flatMap((block) => {
+      const prose = block
+        .trim()
+        .replace(
+          /[^\S\n]*\n[^\S\n]*/gu,
+          (breakText, offset: number, source: string) => {
+            const after = offset + breakText.length;
+            const next = source.slice(after, after + 2);
+            const prev = source.slice(Math.max(0, offset - 2), offset);
+            const cjk =
+              /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。、「」！？]/u;
+            return /^(ja|zh)(-|$)/i.test(lang) &&
+              (cjk.test([...next.slice(0, 2)][0] ?? "") ||
+                cjk.test(prev.slice(-1)))
+              ? ""
+              : " ";
+          },
+        );
+      const pieces = segmenter
+        ? Array.from(segmenter.segment(prose), (part) => part.segment)
+        : prose.split(/(?<=[。！？])|(?<=[.!?])\s+/u);
+      return pieces.flatMap((piece) => {
+        let rest = piece.trim();
+        const result: ReadingSentence[] = [];
+        // Long unpunctuated text still needs to fit a valid stored passage.
+        while (rest.length > 3000) {
+          let cut = rest.lastIndexOf(" ", 3000);
+          if (cut < 1500)
+            cut = /[\uD800-\uDBFF]/u.test(rest[2999]) ? 2999 : 3000;
+          result.push({ text: rest.slice(0, cut) });
+          rest = rest.slice(cut).trimStart();
+        }
+        if (rest) result.push({ text: rest });
+        return result;
+      });
     });
   } else throw Error("Choose TXT, Markdown, SRT, VTT or aligned JSON.");
   return validateReadingDocument({
@@ -423,6 +459,24 @@ export function activeReadingIndex(
   }
   return find(1, 0, leaves);
 }
+
+export function mostRecentReadingIndex(
+  spans: readonly { startMs?: number; endMs?: number }[],
+  time: number,
+): number {
+  if (!Number.isFinite(time)) return -1;
+  if (!timeIndexes.has(spans)) activeReadingIndex(spans, time);
+  const { indices } = timeIndexes.get(spans)!;
+  let lo = 0;
+  let hi = indices.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[indices[mid]].startMs! <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return indices[lo - 1] ?? -1;
+}
+
 export function readingSummary(r: ReadingRecord): ReadingSummary {
   const { sentences, chapters: _chapters, ...meta } = r.document;
   return {
@@ -463,4 +517,17 @@ export function validateEpisodeSource(s: EpisodeReadingSource): void {
     !(s.audioMd5 === null || /^[a-f0-9]{32}$/.test(s.audioMd5))
   )
     throw Error("Invalid episode reading source.");
+}
+
+export function readingPercent({
+  progress,
+  sentenceCount,
+  durationMs,
+}: ReadingSummary) {
+  if (progress.finished) return 100;
+  const ratio = Math.max(
+    progress.sentence / Math.max(1, sentenceCount),
+    durationMs ? progress.audioMs / durationMs : 0,
+  );
+  return ratio > 0 ? Math.min(99, Math.max(1, Math.round(100 * ratio))) : 0;
 }

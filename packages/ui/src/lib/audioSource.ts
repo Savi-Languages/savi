@@ -24,6 +24,19 @@ export interface ResolvedAudio {
   revoke?: () => void;
 }
 
+/** Read a resolved recording using the same transport as its player. */
+export async function resolvedAudioBlob(source: ResolvedAudio): Promise<Blob> {
+  try {
+    const response = source.url.startsWith(daemonApi.baseUrl + "/")
+      ? await daemonApi.fetchRaw(source.url)
+      : await fetch(source.url);
+    if (!response.ok) throw Error("Original episode audio is unavailable.");
+    return await response.blob();
+  } finally {
+    source.revoke?.();
+  }
+}
+
 type HostAudio = {
   audio(episode: LibraryEpisode): Promise<ResolvedAudio>;
   sidecar(episode: LibraryEpisode): Promise<Sidecar>;

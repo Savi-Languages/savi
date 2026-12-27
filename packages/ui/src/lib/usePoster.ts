@@ -5,6 +5,7 @@
 // grid.
 
 import { useEffect, useState } from "react";
+import { ApiError } from "./api";
 import { api } from "./instances";
 
 /** Remembered lookups, so re-entering the grid doesn't re-ask the cloud for
@@ -62,14 +63,18 @@ export function usePoster(
               }
             : null,
         )
-        // 501 (no token configured), 401, offline — all mean the same thing to
-        // a caller that has a tile to fall back on.
-        .catch(() => null)
         .then((resolved) => {
           memo.set(lookupKey, resolved);
-          inFlight.delete(lookupKey);
           return resolved;
-        });
+        })
+        .catch((error) => {
+          // Deployments without artwork should not be queried on every visit.
+          // A network failure can recover when the learner returns.
+          if (error instanceof ApiError && error.status === 501)
+            memo.set(lookupKey, null);
+          return null;
+        })
+        .finally(() => inFlight.delete(lookupKey));
       inFlight.set(lookupKey, pending);
     }
     void pending.then((resolved) => {

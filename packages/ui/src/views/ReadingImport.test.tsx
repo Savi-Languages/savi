@@ -16,6 +16,7 @@ import ReadingImport from "./ReadingImport";
 
 vi.mock("../lib/readingImportMedia", async (original) => ({
   ...(await original<typeof import("../lib/readingImportMedia")>()),
+  canTranscribeReadingAudio: () => true,
   transcribeReadingAudio: async () => ({
     id: "11111111-1111-4111-8111-111111111111",
     title: "Transcript",
@@ -29,7 +30,18 @@ vi.mock("../lib/readingLocalTools", () => ({
   readingTools: async () => ({ alignment: false }),
 }));
 vi.mock("./ReadingDialog", () => ({
-  default: ({ children }: { children: React.ReactNode }) => children,
+  default: ({
+    children,
+    footer,
+  }: {
+    children: React.ReactNode;
+    footer?: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      {footer}
+    </>
+  ),
 }));
 afterEach(cleanup);
 
@@ -134,6 +146,7 @@ it("reopens a corrected transcript after a second import", async () => {
   second.unmount();
 
   const reopened = render(form);
+  fireEvent.click(await within(reopened.container).findByText("Resume import"));
   const restored = await within(reopened.container).findByRole("textbox", {
     name: "Passage 1",
   });

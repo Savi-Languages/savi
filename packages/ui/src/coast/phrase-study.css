@@ -1,0 +1,32 @@
+dialog.reading-dialog.coast-dialog[open]:has([data-phrase]) .study-entry {
+  gap: 4px 10px;
+}
+dialog.coast-dialog[open] [data-phrase] .study-entry span {
+  width: auto;
+  margin: 0;
+  font-size: 15px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] [data-phrase] .reader-meanings > div {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+dialog.coast-dialog[open] [data-phrase] .reader-meanings h3 {
+  text-transform: capitalize;
+}
+dialog.coast-dialog[open] [data-phrase] .reading-dictionary {
+  gap: 12px;
+}
+dialog.coast-dialog[open] [data-phrase] .reader-definitions {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.coast-phrase-words h3 {
+  margin: 8px 0;
+  color: var(--coast-ink);
+  font-size: 18px;
+  font-weight: 680;
+}
+.coast-phrase-words small {
+  display: block;
+}

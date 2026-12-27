@@ -17,13 +17,17 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.6.2", features = [] }
 
-[dependencies]
+[dependencies.savi-daemon]
 # savi-core is reached transitively through savi-daemon (which now owns the
 # tap + stats the shell uses); no direct dependency needed.
 # `whisper` enables ambient transcription (whisper.cpp) in shipping builds; the
 # daemon's own fast test loop builds without it. GPU decode is added per-target
 # below — Metal is Apple-only, and naming it here would break a non-Apple build.
-savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper"] }
+path = "../../../crates/savi-daemon"
+default-features = false
+features = ["whisper"]
+
+[dependencies]
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 # Webview-CORS-free HTTP: the client's cloud + daemon requests run Rust-side.
 tauri-plugin-http = { version = "2", features = ["gzip"] }
@@ -55,10 +59,10 @@ tokio = { workspace = true, features = ["time", "sync"] }
 # Without it whisper.cpp is built GGML_METAL=OFF and `small` decodes on the
 # CPU, which on an M3 could not keep up with ambient speech: the gate's queue
 # filled and windows were dropped, losing the exposure they held.
-[target.'cfg(target_os = "macos")'.dependencies]
-savi-daemon = { path = "../../../crates/savi-daemon", features = [
-  "whisper-metal",
-] }
+[target.'cfg(target_os = "macos")'.dependencies.savi-daemon]
+path = "../../../crates/savi-daemon"
+default-features = false
+features = ["whisper-metal"]
 
 # Windows has no equivalent line, and that is deliberate: the GPU backend
 # there is Vulkan, which needs an SDK installed to BUILD at all (see

@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { webcrypto } from "node:crypto";
+import { ApiError } from "./api";
 import { buildEpisodeReading } from "./episodeReading";
-import { emptyReadingProgress, type ReadingRecord } from "./reading";
+import {
+  emptyReadingProgress,
+  readingSummary,
+  type ReadingDocument,
+  type ReadingRecord,
+} from "./reading";
 import type { ReadingRepository } from "./readingRepository";
 import type { LibraryEpisode } from "./driveLibrary";
 const state = vi.hoisted(() => ({
@@ -22,14 +28,21 @@ const state = vi.hoisted(() => ({
   resolve: vi.fn(),
   fetch: vi.fn(),
   metadata: vi.fn(),
+  scopedFiles: vi.fn(),
+  cachedTrack: vi.fn(),
 }));
 vi.mock("./readingRepository", () => ({
   readingAccountScope: () => state.scope,
+  ReadingRepository: class {
+    constructor(public scope: string) {}
+    cachedEpisodeTranscript = state.cachedTrack;
+  },
 }));
 vi.mock("./audioSyncSettings", () => ({
   getAudioSync: () => ({ enabled: state.enabled }),
 }));
 vi.mock("./instances", () => ({
+  api: { token: "test" },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -39,6 +52,7 @@ vi.mock("./instances", () => ({
   },
   drive: {
     listSaviFiles: async () => [],
+    listReviewEpisodeFiles: state.scopedFiles,
     getMetadata: state.metadata,
   },
 }));
@@ -46,7 +60,11 @@ vi.mock("./audioSource", () => ({
   resolveSidecar: async () => state.sidecar,
   resolveAudioUrl: state.resolve,
 }));
-import { resolveEpisodeReadingAudio } from "./episodeReadingLibrary";
+import {
+  prepareEpisodeReading,
+  episodeStudySubtitles,
+  resolveEpisodeReadingAudio,
+} from "./episodeReadingLibrary";
 Object.defineProperty(globalThis, "crypto", { value: webcrypto });
 Object.defineProperty(URL, "createObjectURL", {
   value: vi.fn(),
@@ -79,6 +97,7 @@ const repository = {
 } as unknown as ReadingRepository;
 beforeEach(async () => {
   state.metadata.mockReset().mockResolvedValue({ md5Checksum: "a".repeat(32) });
+  state.scopedFiles.mockReset().mockResolvedValue([]);
   state.scope = "test";
   state.enabled = false;
   state.md5 = "a".repeat(32);
@@ -102,6 +121,59 @@ beforeEach(async () => {
     version: 1,
     updatedAtMs: 0,
   };
+});
+it("keeps bookmarks and shelf status after a recording changes", async () => {
+  state.md5 = "b".repeat(32);
+  record.progress = {
+    ...emptyReadingProgress(),
+    bookmarks: [0],
+    audioMs: 500,
+    startedAtMs: 100,
+    lastReadAtMs: 200,
+    archived: true,
+    finished: true,
+    audioFileId: "previous-attachment",
+  };
+  let created = record;
+  const existing = {
+    ...repository,
+    list: async () => ({ books: [readingSummary(record)] }),
+    open: async () => ({ record }),
+    add: async (
+      document: ReadingDocument,
+      _audio?: Blob,
+      progress = emptyReadingProgress(),
+    ) => {
+      created = { document, progress, version: 0, updatedAtMs: 300 };
+      return { record: created };
+    },
+  } as unknown as ReadingRepository;
+  const next = await prepareEpisodeReading(existing, ep);
+  expect(next.document.id).not.toBe(record.document.id);
+  expect(next.progress).toEqual({
+    ...record.progress,
+    audioFileId: null,
+    audioMs: 0,
+  });
+});
+it("can open a new revision if the old copy was deleted", async () => {
+  state.md5 = "b".repeat(32);
+  const open = vi.fn().mockRejectedValue(new ApiError(404, "Deleted"));
+  const add = vi.fn(async (document: ReadingDocument) => ({
+    record: { ...record, document, progress: emptyReadingProgress() },
+  }));
+  const existing = {
+    ...repository,
+    list: async () => ({ books: [readingSummary(record)] }),
+    open,
+    add,
+  } as unknown as ReadingRepository;
+  const next = await prepareEpisodeReading(existing, ep);
+  expect(next.document.id).not.toBe(record.document.id);
+  expect(next.progress).toEqual(emptyReadingProgress());
+  open.mockRejectedValue(new ApiError(401, "Sign in again"));
+  await expect(prepareEpisodeReading(existing, ep)).rejects.toThrow(/sign in/i);
+  expect(add).toHaveBeenCalledTimes(1);
 });
 it(
   "resolves original audio only after " + "checking its revision and timing",
@@ -162,17 +234,18 @@ it(
   async () => {
     state.enabled = true;
     state.md5 = "";
-    state.episodes = [
-      {
-        ...ep,
-        drive: {
-          captureId: ep.captureId,
-          episodeId: ep.id,
-          audioFileId: "audio-copy",
-          sidecarFileId: "sidecar-copy",
-        },
-      },
-    ];
+    state.episodes = [ep];
+    const props = {
+      saviCaptureId: "cap",
+      saviEpisodeId: ep.id,
+      saviLang: "ja",
+    };
+    state.scopedFiles.mockResolvedValue(
+      ["audio", "sidecar"].map((kind) => ({
+        id: kind + "-copy",
+        appProperties: { ...props, saviType: kind },
+      })),
+    );
     state.resolve.mockImplementation(async (e: LibraryEpisode) => ({
       url: e.source === "drive" ? "blob:drive" : "http://daemon/audio",
     }));
@@ -180,6 +253,7 @@ it(
       "blob:drive",
     );
     expect(state.resolve.mock.calls[0][0].source).toBe("drive");
+    expect(state.scopedFiles).toHaveBeenCalledWith(ep.id, ep.captureId);
   },
 );
 
@@ -314,3 +388,22 @@ it("verifies daemon audio on WebKit without AbortSignal.timeout", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  "retains a verified legacy cue " + "spelling with a cached original track",
+  async () => {
+    const capture = { ...state.sidecar.lines[0], text: "雨あめ。", index: 1 };
+    const sidecar = { ...state.sidecar, lines: [capture] };
+    const cue = { index: 1, startMs: capture.sourceStartMs, endMs: 2_000 };
+    const row = { text: "雨。", sourceCue: cue, startMs: 0, endMs: 1_000 };
+    state.cachedTrack.mockResolvedValueOnce([row]);
+    expect(await episodeStudySubtitles(ep, sidecar, state.scope)).toEqual([
+      { ...cue, text: row.text, legacyText: capture.text },
+    ]);
+    state.cachedTrack.mockResolvedValueOnce([{ ...row, startMs: undefined }]);
+    expect(await episodeStudySubtitles(ep, sidecar, state.scope)).toEqual([
+      { ...cue, text: row.text },
+    ]);
+    expect(state.fetch).not.toHaveBeenCalled();
+  },
+);

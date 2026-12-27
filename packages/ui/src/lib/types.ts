@@ -122,7 +122,12 @@ export type EncounterContext =
   | "review_audio"
   | "line_incidental";
 
-export interface HeardPayload {
+interface QueuedLineIdentity {
+  queueId?: string;
+  occurredAtMs?: number;
+}
+
+export interface HeardPayload extends QueuedLineIdentity {
   episodeId: string;
   lineId: number;
   mediaTimeMs: number;
@@ -133,7 +138,7 @@ export interface HeardResponse {
   lemmas: number;
 }
 
-export interface FlagPayload {
+export interface FlagPayload extends QueuedLineIdentity {
   episodeId: string;
   lineId: number;
 }

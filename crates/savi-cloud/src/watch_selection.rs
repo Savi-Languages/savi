@@ -4,7 +4,7 @@ use crate::{
     ai::{self, ChatMessage},
     auth::AuthUser,
     error::{ApiError, ApiResult},
-    watch_review::{SaveItem, WatchItem},
+    watch_review::{ReviewScope, SaveItem, WatchItem},
     AppState,
 };
 use axum::{
@@ -534,7 +534,10 @@ pub async fn assess(
     result.knowledge_observed_at_ms =
         snapshot.as_ref().map(|v| v.observed_at_ms);
     let baseline = knowledge_baseline(s, user).await?;
-    let saved = s.store.watch_review_list(user).await?;
+    let saved = s
+        .store
+        .watch_review_scoped(user, ReviewScope::Language(&b.lang))
+        .await?;
     result.evidence_version = evidence_version(
         projections.folded_through_seq,
         projections.folded_rows,

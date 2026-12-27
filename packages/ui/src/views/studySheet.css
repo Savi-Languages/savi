@@ -1,0 +1,182 @@
+dialog.coast-dialog[open] .study-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.study-entry strong {
+  font:
+    600 41px/1.4 "Yu Mincho",
+    serif;
+  overflow-wrap: anywhere;
+}
+.study-entry > span {
+  color: var(--coast-muted);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+dialog.coast-dialog[open] .study-entry button {
+  align-self: center;
+}
+dialog.coast-dialog[open] .study-entry button,
+dialog.coast-dialog[open] .study-context .reading-quote-play {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  width: 46px;
+  margin-left: auto;
+  border-radius: 100%;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  border: 0;
+}
+dialog.coast-dialog[open] .study-entry button[aria-busy="true"] {
+  width: auto;
+  border-radius: 24px;
+}
+dialog.coast-dialog[open] .study-context {
+  padding: 14px 16px;
+  background: var(--coast-soft);
+  border-radius: 18px;
+}
+dialog.coast-dialog[open] .study-context .reading-quote-card,
+dialog.coast-dialog[open] .study-context .reader-translation {
+  padding: 0;
+  background: none;
+  border: 0;
+  margin: 0;
+}
+dialog.coast-dialog[open] .study-context .reader-translation {
+  margin-top: 10px;
+}
+dialog.coast-dialog[open] .study-context .reading-quote {
+  font-size: 21px;
+  line-height: 1.8;
+}
+dialog.coast-dialog[open] .study-context .reading-quote-play {
+  background: var(--coast-surface);
+}
+dialog.coast-dialog.reading-dialog[open] > div > header .study-save button {
+  border: 0;
+  min-height: 42px;
+  padding: 0 8px;
+  color: var(--coast-focus);
+  background: none;
+  font-weight: 650;
+  font-size: 14px;
+}
+.study-save {
+  margin-left: auto;
+}
+dialog.coast-dialog[open] .reading-dialog-footer .reading-dictionary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+dialog.coast-dialog[open]
+  .reading-dialog-footer
+  .reading-dictionary-actions
+  button {
+  font-size: 15px;
+  font-weight: 650;
+  border-radius: 26px;
+  min-height: 48px;
+  padding: 8px;
+}
+dialog.coast-dialog[open] .reader-meanings {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+dialog.coast-dialog[open] .reader-meanings > div {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+dialog.coast-dialog[open] .reader-meanings h3 {
+  background: var(--coast-soft);
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+dialog.coast-dialog[open] .reader-meanings ol {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 18px;
+  font-weight: 600;
+}
+dialog.coast-dialog[open] .reader-definitions {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.study-prompts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+dialog.coast-dialog[open] .study-prompts button {
+  font-size: 14px;
+  flex: auto;
+  padding: 8px;
+  background: var(--coast-soft);
+  border-radius: 13px;
+}
+dialog.coast-dialog[open] .reader-disclosure:has(.reader-thread) form {
+  border: 0;
+  padding: 0;
+}
+dialog.coast-dialog[open] .reader-disclosure:has(.reader-thread) textarea {
+  background: var(--coast-soft);
+  border: 0;
+  border-radius: 14px;
+}
+
+dialog.coast-dialog[open] .reading-dictionary:has(> .study-entry) {
+  gap: 14px;
+}
+dialog.coast-dialog[open] .study-entry ~ .coast-kanji-grid {
+  gap: 10px;
+  padding-top: 14px;
+}
+dialog.coast-dialog[open] .reader-meanings li {
+  padding-inline-start: 0;
+}
+dialog.coast-dialog[open] .study-context .reading-quote-play {
+  align-self: flex-start;
+}
+dialog.coast-dialog[open]
+  .reading-dialog-footer
+  .reading-dictionary-actions
+  button.reading-primary {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+}
+
+dialog.coast-dialog.reading-dialog[open] button[data-completed]:disabled {
+  opacity: 1;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+dialog.coast-dialog.reading-dialog[open]
+  .study-save
+  button[data-completed]:disabled {
+  background: transparent;
+}
+dialog.coast-dialog.reading-dialog[open] button[data-completed]::before {
+  content: "";
+  display: inline-block;
+  width: 11px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-3px) rotate(-45deg);
+  margin-right: 7px;
+}
+
+dialog.coast-dialog[open] .reading-dictionary-actions button:only-child {
+  grid-column: 1 / -1;
+}

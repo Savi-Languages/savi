@@ -29,15 +29,25 @@ import {
 } from "./driveLibrary";
 import { sha256Hex } from "./sha256";
 
-/** The five sidebar destinations. */
+/** Routes stay distinct so existing app links keep working. */
 export type PageId =
-  "relisten" | "reading" | "review" | "media" | "stats" | "settings";
+  "home" | "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
 export type EpisodeView = "player" | "synthesis" | "takes";
 
+const REVIEW_SECTIONS = [
+  "episodes",
+  "flashcards",
+  "immersion",
+  "chat",
+  "scene-history",
+] as const;
+export type ReviewSection = (typeof REVIEW_SECTIONS)[number];
+
 export type Route =
+  | { page: "home" }
   /** The shows grid — the Re-listen landing. */
   | { page: "relisten" }
   /** One show's episodes, newest first. */
@@ -67,19 +77,34 @@ export type Route =
   | {
       page: "reading";
       bookId?: string;
+      bookOptions?: boolean;
+      // Open a saved passage in memory. Never put transcript text in the URL.
+      encounter?: { index: number; text: string; listen: boolean };
+      downloads?: boolean;
       shows?: boolean;
       showKey?: string;
       pendingShow?: string;
     }
-  | { page: "review" }
+  | { page: "review"; section?: ReviewSection }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
-  | { page: "media"; tab?: MediaTab }
+  | { page: "media"; picks?: boolean; tab?: MediaTab }
   /** `browse` opens the word list, a drill-down of the Words tab's charts. */
-  | { page: "stats"; tab?: StatsTab; browse?: boolean }
-  | { page: "settings" };
+  | {
+      page: "stats";
+      tab?: StatsTab;
+      browse?: boolean;
+      bucket?: import("./types").Bucket;
+    }
+  | {
+      page: "settings";
+      privacy?: boolean;
+      drive?: boolean;
+      more?: boolean;
+      background?: boolean;
+    };
 
-export type StatsTab = "time" | "words";
+export type StatsTab = "time" | "words" | "saved";
 
 /** What a URL says about an episode before the library is loaded: opaque
  *  tokens (see `episodeToken` / `showToken`), never ids or titles. */
@@ -93,17 +118,18 @@ export interface PendingEpisode {
 export type MediaTab = "shows" | "movies";
 
 export const PAGES: readonly PageId[] = [
+  "home",
   "relisten",
-  "reading",
   "review",
-  "media",
+  // Media remains accessible via saved links while its tab is hidden.
   "stats",
   "settings",
 ];
 
 export const PAGE_LABELS: Record<PageId, string> = {
-  relisten: "Re-listen",
-  reading: "Reading",
+  home: "Home",
+  relisten: "Library",
+  reading: "Library",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -163,18 +189,24 @@ export function episodeNeighbors(
  * is still mounted underneath it and playing).
  */
 export function backTarget(route: Route): Route | null {
+  if (route.page === "settings" && route.privacy) return { page: "settings" };
+  if (route.page === "review") return route.section ? { page: "review" } : null;
   // The word list is a drill-down of the Words charts, so it owes a way back
   // to them — the only non-Re-listen route that does.
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
   if (route.page === "reading") {
-    if (route.bookId)
-      return route.showKey
-        ? { page: "reading", shows: true, showKey: route.showKey }
-        : { page: "reading" };
-    if (route.showKey) return { page: "reading", shows: true };
-    return route.shows ? { page: "reading" } : null;
+    if (route.bookId) {
+      if (route.showKey)
+        return { page: "reading", shows: true, showKey: route.showKey };
+      if (route.pendingShow)
+        return { page: "reading", shows: true, pendingShow: route.pendingShow };
+      return { page: "reading" };
+    }
+    if (route.showKey || route.pendingShow)
+      return { page: "reading", shows: true };
+    return null;
   }
   if (route.page !== "relisten") return null;
 
@@ -224,7 +256,7 @@ export function backTarget(route: Route): Route | null {
 //     id or a title slug (`netflix_80209013`), i.e. what was watched.
 
 const VIEWS: readonly EpisodeView[] = ["player", "synthesis", "takes"];
-const STATS_TABS: readonly StatsTab[] = ["time", "words"];
+const STATS_TABS: readonly StatsTab[] = ["time", "words", "saved"];
 const MEDIA_TABS: readonly MediaTab[] = ["shows", "movies"];
 const TOKEN_RE = /^[0-9a-f]{16}$/;
 /** A Reading book's id: a client-generated UUID (the cloud rejects anything
@@ -315,6 +347,7 @@ function readingPath(route: Extract<Route, { page: "reading" }>): string {
       : route.shows
         ? "/reading/shows"
         : "/reading";
+  if (route.downloads) return "/reading/downloads";
   return route.bookId !== undefined ? `${base}/${route.bookId}` : base;
 }
 
@@ -322,6 +355,8 @@ function readingPath(route: Extract<Route, { page: "reading" }>): string {
  *  (it gives back tokens, which `hydrate` or the resolver turn into data). */
 export function routeToPath(route: Route): string {
   switch (route.page) {
+    case "home":
+      return "/home";
     case "relisten":
       if ("pendingEpisode" in route) {
         const p = route.pendingEpisode;
@@ -341,25 +376,34 @@ export function routeToPath(route: Route): string {
     case "reading":
       return readingPath(route);
     case "review":
-      return "/review";
+      return route.section ? `/review/${route.section}` : "/review";
     // A default tab is the bare page: `/media` and `/media/shows` are one
     // screen and must be one URL, or switching to it adds a history entry
     // that "back" walks through without anything changing.
     case "media":
+      if (route.picks) return "/media/picks";
       return route.tab && route.tab !== "shows"
         ? `/media/${route.tab}`
         : "/media";
     case "stats":
-      if (route.browse) return "/stats/words/browse";
+      if (route.browse)
+        return "/stats/words/browse" + (route.bucket ? "/" + route.bucket : "");
       return route.tab && route.tab !== "time"
         ? `/stats/${route.tab}`
         : "/stats";
     case "settings":
-      return "/settings";
+      if (route.privacy) return "/settings/privacy";
+      if (route.background) return "/settings/background";
+      return route.drive
+        ? "/settings/drive"
+        : route.more
+          ? "/settings/more"
+          : "/settings";
   }
 }
 
 function parseReadingPath(rest: string[]): Route {
+  if (rest[0] === "downloads") return { page: "reading", downloads: true };
   if (rest[0] !== "shows")
     return BOOK_ID_RE.test(rest[0] ?? "")
       ? { page: "reading", bookId: rest[0] }
@@ -377,13 +421,25 @@ export function parsePath(pathname: string): Route {
   const parts = pathname.split("/").filter((p) => p !== "");
   const [head, ...rest] = parts;
   switch (head) {
+    case undefined:
+    case "home":
+      return { page: "home" };
     case "reading":
       return parseReadingPath(rest);
-    case "review":
-      return { page: "review" };
+    case "review": {
+      const section = REVIEW_SECTIONS.find((value) => value === rest[0]);
+      return section ? { page: "review", section } : { page: "review" };
+    }
     case "settings":
-      return { page: "settings" };
+      if (rest[0] === "background")
+        return { page: "settings", background: true };
+      if (rest[0] === "privacy") return { page: "settings", privacy: true };
+      if (rest[0] === "drive") return { page: "settings", drive: true };
+      return rest[0] === "more"
+        ? { page: "settings", more: true }
+        : { page: "settings" };
     case "media": {
+      if (rest[0] === "picks") return { page: "media", picks: true };
       const tab = rest[0] as MediaTab | undefined;
       return tab && tab !== "shows" && MEDIA_TABS.includes(tab)
         ? { page: "media", tab }
@@ -392,8 +448,12 @@ export function parsePath(pathname: string): Route {
     case "stats": {
       const tab = rest[0] as StatsTab | undefined;
       if (!tab || !STATS_TABS.includes(tab)) return { page: "stats" };
-      if (tab === "words" && rest[1] === "browse")
+      if (tab === "words" && rest[1] === "browse") {
+        const bucket = rest[2];
+        if (bucket === "known" || bucket === "word_box" || bucket === "new")
+          return { page: "stats", tab, browse: true, bucket };
         return { page: "stats", tab, browse: true };
+      }
       return tab === "time" ? { page: "stats" } : { page: "stats", tab };
     }
     case "relisten": {
@@ -442,6 +502,7 @@ export function redactRoutePath(pathname: string): string {
   const head = pathname.split("/").filter((p) => p !== "")[0];
   if (head === undefined) return "/";
   if (
+    head !== "home" &&
     head !== "relisten" &&
     head !== "reading" &&
     head !== "review" &&
@@ -499,10 +560,10 @@ function remember(route: Route): void {
 /** A pending show/episode this session already holds becomes the real route. */
 function hydrate(route: Route): Route {
   if (route.page === "reading" && route.pendingShow !== undefined) {
-    // Unknown to this session: its show list is the nearest honest screen.
     const { pendingShow, ...rest } = route;
     const showKey = knownShows.get(pendingShow);
-    return showKey !== undefined ? { ...rest, showKey } : rest;
+    // A cold session resolves the opaque token after its catalog has loaded.
+    return showKey !== undefined ? { ...rest, showKey } : route;
   }
   if (route.page !== "relisten") return route;
   if ("pendingShow" in route) {
@@ -548,7 +609,7 @@ let current: Route = (() => {
   const b = browser();
   if (!b) return { page: "relisten" };
   const route = parsePath(b.location.pathname);
-  // Canonicalise the address the app booted on (`/` → `/relisten`,
+  // Canonicalise the address the app booted on (`/` → `/home`,
   // `/stats/time` → `/stats`), in place: a second entry for the same screen
   // would be a back press that does nothing.
   // Only the app's own paths (and `/`): an unknown path — the /qa/ harness, a
@@ -615,15 +676,57 @@ export function navigate(route: Route, opts: NavigateOptions = {}): void {
   emit();
 }
 
+export function readerOrigin() {
+  const state = browser()?.history.state as Partial<EntryState> | null;
+  const path = state?.saviPrev;
+  if (path === "/home" || path === "/stats/saved") return path;
+  return undefined;
+}
+
 /** Go back, or no-op at a root. When the entry beneath this one IS the back
  *  target, this is browser back — so the app's back button and the phone's
  *  back gesture agree and history doesn't grow. Otherwise (opened from a URL,
  *  nothing beneath) the target replaces this entry. */
 export function goBack(): void {
-  const target = backTarget(current);
+  let target = backTarget(current);
   if (!target) return;
   const b = browser();
   const prev = (b?.history.state as Partial<EntryState> | null)?.saviPrev;
+  if (
+    current.page === "review" &&
+    (current.section === "chat" || current.section === "scene-history") &&
+    prev === "/review/immersion"
+  )
+    target = { page: "review", section: "immersion" };
+  if (current.page === "settings" && current.privacy && prev) {
+    const source = parsePath(prev);
+    if (
+      source.page === "reading" &&
+      source.bookId &&
+      routeToPath(source) === prev
+    )
+      target = hydrate(source);
+  }
+  const origin = readerOrigin();
+  if (current.page === "reading" && current.bookId && origin) {
+    target = parsePath(origin);
+  }
+  // A show can open either the reader or the player. Return to the exact
+  // filter and scroll position that launched it, even after a page reload.
+  const token =
+    "showKey" in target && target.showKey !== undefined
+      ? showToken(target.showKey)
+      : "pendingShow" in target
+        ? target.pendingShow
+        : undefined;
+  if (prev && token && !isEpisodeView(target)) {
+    if (
+      prev === `/relisten/show/${token}` ||
+      prev === `/reading/shows/${token}`
+    ) {
+      target = hydrate(parsePath(prev));
+    }
+  }
   if (b && prev === routeToPath(target)) {
     // Update in memory now (keeps the episode object for synthesis → player);
     // the popstate that follows re-parses the same path.

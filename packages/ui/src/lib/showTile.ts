@@ -26,6 +26,7 @@ export interface GeneratedTile {
   background: string;
   /** One or two letters drawn over it. */
   initials: string;
+  scene: number;
 }
 
 /**
@@ -48,6 +49,7 @@ export function generatedTile(showKey: string, label: string): GeneratedTile {
       `linear-gradient(145deg, hsl(${hue} ${sat}% ${light}%), ` +
       `hsl(${hue2} ${sat}% ${Math.max(12, light - 8)}%))`,
     initials: initialsOf(label),
+    scene: (h ^ (h >>> 16)) & 3,
   };
 }
 
@@ -81,7 +83,10 @@ export function initialsOf(label: string): string {
 
   // Split on separators AND punctuation, so "S.W.A.T." yields SW rather than
   // keeping the dot.
-  const words = trimmed.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
+  const words = trimmed
+    .replace(/(\p{L})['’](?=\p{L})/gu, "$1")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 0);
   if (words.length === 0) return trimmed.slice(0, 1).toUpperCase();
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();

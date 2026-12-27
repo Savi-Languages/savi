@@ -12,6 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api";
+import { lastLineStartingAtOrBefore } from "./sidecarSync";
 
 /** Keep in sync with the daemon's `condense::JOIN_GAP_MS`. */
 export const SKIP_JOIN_GAP_MS = 1_200;
@@ -30,11 +31,7 @@ export interface LineWindowLike {
  * last window. Windows are merged first so overlapping padding never reads
  * as a gap.
  */
-export function skipTarget(
-  lines: readonly LineWindowLike[],
-  tMs: number,
-): number | null {
-  if (lines.length === 0) return null;
+export function createSkipTarget(lines: readonly LineWindowLike[]) {
   const sorted = [...lines].sort((a, b) => a.startMs - b.startMs);
   const merged: Array<{ startMs: number; endMs: number }> = [];
   for (const l of sorted) {
@@ -48,11 +45,12 @@ export function skipTarget(
     }
   }
 
-  const next = merged.find((w) => w.startMs > tMs);
-  if (next === undefined) return null; // past the last window
-  const inside = merged.some((w) => tMs >= w.startMs && tMs < w.endMs);
-  if (inside) return null;
-  return next.startMs - tMs > SKIP_EPSILON_MS ? next.startMs : null;
+  return (tMs: number): number | null => {
+    const at = lastLineStartingAtOrBefore(merged, tMs);
+    if (at >= 0 && tMs < merged[at].endMs) return null;
+    const next = merged[at + 1];
+    return next && next.startMs - tMs > SKIP_EPSILON_MS ? next.startMs : null;
+  };
 }
 
 // ── The roaming toggle (cloud settings KV, LWW — audioSync pattern) ────────

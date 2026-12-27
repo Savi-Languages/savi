@@ -43,6 +43,12 @@ describe("playbackDisplayDurationMs", () => {
 
 class MemoryStorage implements PositionStore {
   private map = new Map<string, string>();
+  get length() {
+    return this.map.size;
+  }
+  key(i: number) {
+    return Array.from(this.map.keys())[i] ?? null;
+  }
   getItem(key: string): string | null {
     return this.map.has(key) ? (this.map.get(key) as string) : null;
   }
@@ -209,6 +215,100 @@ function cloudStore(remote: FakeRemote, c = clock()) {
 }
 
 describe("PlaybackPositions store (cloud)", () => {
+  it("retries only this account's last saves on restart", async () => {
+    const store = new MemoryStorage(),
+      remote = new FakeRemote(),
+      c = clock();
+    const options = { remote, hash: fakeHash, now: c.now };
+    const phone = new PlaybackPositions(store, options);
+    phone.setUser("alice");
+    remote.failPut = true;
+    phone.save("a", 12_000);
+    c.advance(500);
+    phone.save("a", 19_000); // final update before a crash, inside throttle
+    phone.finish("b");
+    phone.save("start", 1);
+    phone.save("draft", 38_000, null, {
+      provisional: { anchorMs: 37_000, baseUpdatedAtMs: 1 },
+    });
+    phone.save("private", 24_000, null, { localOnly: true });
+    await flushPromises();
+    expect(phone.pendingCount()).toBe(2);
+    const resumed = new PlaybackPositions(store, options);
+    remote.failPut = false;
+    resumed.setUser("bob");
+    await resumed.retryPending();
+    expect(remote.rows.size).toBe(0);
+    resumed.setUser("alice");
+    c.advance(100_000);
+    remote.puts = [];
+    await Promise.all([resumed.retryPending(), resumed.retryPending()]);
+    expect(remote.puts).toHaveLength(2);
+    expect(remote.rows.get("h(a)")).toMatchObject({
+      positionMs: 19_000,
+      updatedAtMs: 1_000_500,
+    });
+    expect(remote.rows.get("h(b)")?.positionMs).toBe(0);
+    expect(resumed.pendingCount()).toBe(0);
+  });
+
+  it("does not send a delayed hash under the next login", async () => {
+    const remote = new FakeRemote();
+    const phone = cloudStore(remote);
+    phone.setUser("alice");
+    phone.save("episode", 22_000);
+    const pending = phone.readRemote("other");
+    phone.setUser("bob");
+    expect(await pending).toBeUndefined();
+    expect(remote.puts).toHaveLength(0);
+    phone.setUser("alice");
+    await phone.retryPending();
+    expect(remote.puts).toHaveLength(1);
+  });
+
+  it("keeps a newer server winner for the next offline open", async () => {
+    const remote = new FakeRemote();
+    const phone = cloudStore(remote);
+    phone.setUser("alice");
+    const winner = {
+      positionMs: 35_000,
+      durationMs: null,
+      updatedAtMs: 2_000_000,
+    };
+    vi.spyOn(remote, "put")
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce(winner);
+    phone.save("episode", 12_000);
+    await flushPromises();
+    await phone.retryPending();
+    expect(phone.loadLocal("episode")).toEqual(winner);
+    expect(phone.pendingCount()).toBe(0);
+  });
+
+  it("a late acknowledgement cannot clear a newer save", async () => {
+    const remote = new FakeRemote(),
+      c = clock();
+    const phone = cloudStore(remote, c);
+    phone.setUser("alice");
+    let release!: () => void;
+    vi.spyOn(remote, "put").mockImplementationOnce(
+      () =>
+        new Promise<void>((done) => {
+          release = done;
+        }),
+    );
+    phone.save("a", 15_000);
+    await flushPromises();
+    c.advance(500);
+    phone.save("a", 27_000);
+    release();
+    await flushPromises();
+    expect(phone.pendingCount()).toBe(1);
+    await phone.retryPending();
+    expect(remote.rows.get("h(a)")?.positionMs).toBe(27_000);
+    expect(phone.pendingCount()).toBe(0);
+  });
+
   it("never sends the episode identity — only its hash", async () => {
     const remote = new FakeRemote();
     const positions = cloudStore(remote);
@@ -732,8 +832,8 @@ describe("local rows belong to the signed-in account (PR #84 review)", () => {
   });
 
   it(
-    "an unscoped (pre-0.76.12) row is adopted ONCE, " +
-      "after confirmation, with no write time",
+    "an unscoped (pre-0.76.12) row is claimed ONCE, " +
+      "by the confirming account, with no write time",
     () => {
       const store = new MemoryStorage();
       store.setItem("savi.pos:cap-1", row(600_000, 1_700_000_000_000));
@@ -762,7 +862,7 @@ describe("local rows belong to the signed-in account (PR #84 review)", () => {
   );
 
   it(
-    "adopts the pre-0.76.4 display-id row too, " +
+    "claims the pre-0.76.4 display-id row too, " +
       "and clears both legacy keys",
     () => {
       const store = new MemoryStorage();
@@ -770,9 +870,7 @@ describe("local rows belong to the signed-in account (PR #84 review)", () => {
       const positions = new PlaybackPositions(store);
       positions.setUser("user-a");
       expect(positions.loadLocal("cap-1", "Show/Ep 1")).toBeNull();
-      expect(positions.recoverLegacy("cap-1", "user-a", "Show/Ep 1")).toBe(
-        90_000,
-      );
+      positions.recoverLegacy("cap-1", "user-a", "Show/Ep 1");
       expect(positions.loadLocal("cap-1", "Show/Ep 1")?.positionMs).toBe(
         90_000,
       );

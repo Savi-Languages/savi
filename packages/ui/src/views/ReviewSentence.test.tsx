@@ -146,6 +146,8 @@ it(
     ).toBeTruthy();
     expect(screen.getByText("tenderness")).toBeTruthy();
     expect(screen.getByText("excel")).toBeTruthy();
+    expect(screen.getByText("RTK #1068")).toBeTruthy();
+    expect(screen.getAllByText(/^JLPT N[1-5]$/)).toHaveLength(2);
     expect(screen.getByText(/person · melancholy/)).toBeTruthy();
     expect(screen.getByText(/すぐ.れる/)).toBeTruthy();
     expect(screen.getByText("RTK memory aid")).toBeTruthy();

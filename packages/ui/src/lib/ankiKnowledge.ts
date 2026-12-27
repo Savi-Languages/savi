@@ -166,7 +166,7 @@ export function refreshAnkiKnowledge(
           entries: 0,
           truncated: false,
           note:
-            "Enable the complete Anki and Savi history baseline to sync " +
+            "Enable the complete Anki and Soak history baseline to sync " +
             "Anki evidence.",
         });
         return current;
@@ -214,7 +214,7 @@ export function refreshAnkiKnowledge(
             : hasSnapshot
               ? "Using your synced Anki evidence. Refresh it from Anki on " +
                 "your computer."
-              : "Open Anki and Savi on your computer to sync study evidence.",
+              : "Open Anki and Soak on your computer to sync study evidence.",
         });
         return current;
       }

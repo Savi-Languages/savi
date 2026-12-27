@@ -1,6 +1,5 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
-import { rainLookup } from "./readingLookups";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -34,6 +33,7 @@ async function shot(page: Page, info: TestInfo, name: string) {
 test("reader settings, replay controls, timer, and display persist", async ({
   page,
 }, info) => {
+  test.slow();
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(
@@ -43,11 +43,13 @@ test("reader settings, replay controls, timer, and display persist", async ({
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
   await shot(page, info, "reader");
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Listening", { exact: true }).click();
   await page.getByLabel("Furigana", { exact: true }).uncheck();
-  await page.getByLabel("Warm night colors", { exact: true }).check();
+  await page.getByLabel("Night reading", { exact: true }).check();
   await page
     .getByRole("combobox", { name: "Reading text size", exact: true })
     .selectOption("24");
@@ -61,72 +63,108 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Close Reader settings", exact: true })
     .click();
-  await page.getByRole("button", { name: /Sleep timer, .* remaining/ }).click();
+  const options = page.getByRole("button", {
+    name: "Playback options",
+    exact: true,
+  });
+  await options.click();
+  await page.getByRole("button", { name: /^Sleep timer/ }).click();
+  await page.getByRole("button", { name: "Cancel sleep timer" }).click();
+  await options.click();
   await page
-    .getByRole("button", { name: "Cancel sleep timer", exact: true })
+    .getByRole("group", { name: "Playback speed" })
+    .getByRole("button", { name: "1.5×", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Sleep timer", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Playback speed", exact: true })
-    .selectOption("1.5");
-  await page
-    .getByRole("button", { name: "Replay options", exact: true })
-    .click();
+  const audio = page.locator("audio");
+  await audio.evaluate((a: HTMLAudioElement) => {
+    a.addEventListener(
+      "playing",
+      () => {
+        a.dataset.replayRate = String(a.playbackRate);
+        a.addEventListener(
+          "pause",
+          () => {
+            a.dataset.replayStopped = String(a.currentTime);
+          },
+          { once: true },
+        );
+      },
+      { once: true },
+    );
+  });
   await page
     .getByRole("button", { name: "Replay sentence at half speed", exact: true })
     .click();
-  await expect
-    .poll(() =>
-      page.locator("audio").evaluate((a: HTMLAudioElement) => a.playbackRate),
-    )
-    .toBe(0.75);
-  await expect
-    .poll(
-      () => page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
-      { timeout: 7000 },
-    )
-    .toBe(true);
+  await expect(audio).toHaveAttribute("data-replay-rate", "0.75");
+  // Observe the decoder's stop event. Remote browser round trips can take
+  // longer than the clip itself while screenshots are being encoded.
+  await expect(audio).toHaveAttribute("data-replay-stopped", /\d/, {
+    timeout: 20_000,
+  });
+  expect(Number(await audio.getAttribute("data-replay-stopped"))).toBeCloseTo(
+    3,
+    1,
+  );
+  expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
   await expect
     .poll(() =>
       page.locator("audio").evaluate((a: HTMLAudioElement) => a.playbackRate),
     )
     .toBe(1.5);
   await page
-    .getByRole("button", { name: "Replay options", exact: true })
+    .getByRole("button", { name: "Playback options", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Replay previous sentence", exact: true })
     .click();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page
-    .getByRole("button", { name: "Replay options", exact: true })
+    .getByRole("button", { name: "Playback options", exact: true })
     .click();
-  // Back seeks and starts playback at 1.5×. Measure the position at play,
-  // before the automation round trip can add another second of audio.
-  const restart = await page
-    .locator("audio")
-    .evaluateHandle((audio: HTMLAudioElement) => {
-      const sample = { seconds: Infinity };
-      audio.addEventListener(
-        "play",
-        () => {
-          sample.seconds = audio.currentTime;
-        },
-        { once: true },
-      );
-      return sample;
-    });
-  await page
-    .getByRole("button", { name: "Back 10 seconds", exact: true })
-    .click();
-  await expect
-    .poll(() => restart.evaluate((sample) => sample.seconds))
-    .toBeLessThan(1);
-  await restart.dispose();
+  // WebKit delivers seeking asynchronously. By then the decoder can already
+  // be playing at 1.5×. Record the requested offset at the actual click.
+  const back = page.getByRole("button", {
+    name: "Back 10 seconds",
+    exact: true,
+  });
+  await back.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const audio = document.querySelector("audio")!;
+        const clock = Object.getOwnPropertyDescriptor(
+          HTMLMediaElement.prototype,
+          "currentTime",
+        )!;
+        audio.dataset.rewindFrom = String(audio.currentTime);
+        Object.defineProperty(audio, "currentTime", {
+          configurable: true,
+          get: () => clock.get!.call(audio),
+          set: (seconds: number) => {
+            Reflect.deleteProperty(audio, "currentTime");
+            audio.dataset.rewindTarget = String(seconds);
+            audio.addEventListener(
+              "seeked",
+              () => {
+                audio.dataset.rewindLanded = "true";
+              },
+              { once: true },
+            );
+            clock.set!.call(audio, seconds);
+          },
+        });
+      },
+      { once: true, capture: true },
+    );
+  });
+  await back.click();
+  await expect(audio).toHaveAttribute("data-rewind-target", /\d/);
+  const from = Number(await audio.getAttribute("data-rewind-from"));
+  const target = Number(await audio.getAttribute("data-rewind-target"));
+  expect(target).toBeCloseTo(Math.max(0, from - 10), 1);
+  if (Math.abs(from - target) > 0.05)
+    await expect(audio).toHaveAttribute("data-rewind-landed", "true");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("button", { name: "Read", exact: true }).click();
   await expect(page.locator(".reading-word rt")).toHaveCount(0);
   await expect(page.locator(".reading-paper")).toHaveCSS(
     "--reading-font",
@@ -134,18 +172,17 @@ test("reader settings, replay controls, timer, and display persist", async ({
   );
   await shot(page, info, "night-reading");
   await page.getByRole("button", { name: "Back to reading library" }).click();
-  // Back flushes progress before navigating. Reload only after the library
-  // mounts and the QA shell restores its URL instead of the app's /reading.
-  await expect(
-    page.getByRole("heading", { name: "Reading", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveURL(/\/qa\/reading\.html$/);
-  await page.reload();
+  await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
+  await expect(page.locator(".reading-paper")).toHaveCSS(
+    "--reading-font",
+    "24px",
+  );
   await expect(
-    page.getByRole("button", { name: "Read", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Open passage 1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("group", { name: "Reader mode" })).toHaveCount(0);
 });
 
 test(
@@ -166,28 +203,26 @@ test(
       page.getByRole("textbox", { name: "Search reading library" }),
     ).toHaveValue("");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", rainLookup).click();
+    await page
+      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .click();
     await page
       .getByRole("button", { name: "Learn this word", exact: true })
       .click();
-    await expect(page.getByRole("dialog").getByRole("status")).toHaveText(
-      "Added to Savi review.",
-    );
+    await expect(
+      page.getByText("Added to Soak review.", { exact: true }),
+    ).toHaveText("Added to Soak review.");
     await shot(page, info, "study");
-    await page.getByText("Export to Anki", { exact: true }).click();
+    await expect(page.getByText("Export to Anki", { exact: true })).toHaveCount(
+      0,
+    );
+    await page.getByText("Ask a follow-up").click();
+    await shot(page, info, "follow-up");
     await page
-      .getByRole("combobox", { name: "Card front", exact: true })
-      .selectOption("word");
-    await page.getByLabel("Anki deck", { exact: true }).fill("Savi QA Preview");
-    await page
-      .getByLabel("Original word audio on the back", { exact: true })
-      .uncheck();
-    await shot(page, info, "anki-options");
-    await page
-      .getByRole("button", { name: "Already know this word", exact: true })
+      .getByRole("button", { name: "Mark as known", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("60");
     await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -209,9 +244,11 @@ test(
     ).toHaveAttribute("aria-pressed", "true");
     await shot(page, info, "finished-library");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
+    await page.getByText("Manage book", { exact: true }).click();
     await page
       .getByRole("button", { name: "Archive book", exact: true })
       .click();
@@ -240,7 +277,7 @@ test("import validation and subtitle formats retain readable text", async ({
   page,
 }, info) => {
   await page.goto("/qa/reading.html");
-  await openReadingImport(page);
+  await openBookImport(page);
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({

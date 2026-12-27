@@ -1,12 +1,13 @@
 // node --test scripts/build-desktop.test.mjs
 //
-// Covers argument resolution only — the part that decides WHICH bundles tauri
-// produces. Running the real build takes ~10 minutes and needs a native
-// toolchain, so the spawn itself stays untested; `resolveBuildArgs` is pure
-// precisely so the interesting decisions are not.
+// Exercise platform selection and the production Vite configuration before
+// a build starts fetching binaries or invoking a native toolchain.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   findApiUrl,
@@ -112,51 +113,51 @@ test("a missing target is a usage error", () => {
 
 // --- the cloud base URL the bundle cannot work without ---------------------
 
-const noFiles = () => null;
-
-test("an env var satisfies the check on its own", () => {
-  const r = findApiUrl({
-    env: { VITE_SAVI_API_URL: "https://x" },
-    readFile: noFiles,
+const key = "VITE_SAVI_API_URL";
+function fixture(t, files = {}, value) {
+  const dir = mkdtempSync(join(tmpdir(), "savi-desktop-env-"));
+  const previous = process.env[key];
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    rmSync(dir, { recursive: true, force: true });
   });
-  assert.equal(r.found, true);
-  assert.equal(r.from, "the environment");
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+  for (const [name, content] of Object.entries(files))
+    writeFileSync(join(dir, name), content);
+  return dir;
+}
+
+test("reads the native build's environment", async (t) => {
+  const dir = fixture(t, {}, "https://example.test");
+  assert.equal((await findApiUrl(dir)).found, true);
 });
 
-test("the value is looked for in the .env chain, not just process.env", () => {
-  // Vite reads these files itself, so absence from process.env proves nothing.
-  const r = findApiUrl({
-    env: {},
-    readFile: (f) =>
-      f === "apps/desktop/.env.local" ? "VITE_SAVI_API_URL=https://x\n" : null,
+test("reads production-only URLs and expands Vite variables", async (t) => {
+  const dir = fixture(t, {
+    ".env": "APP_TEST_BACKEND=https://example.test",
+    ".env.production.local": key + '="${APP_TEST_BACKEND}"',
   });
-  assert.equal(r.found, true);
-  assert.equal(r.from, "apps/desktop/.env.local");
+  assert.equal((await findApiUrl(dir)).found, true);
 });
 
-test("a commented-out or blank assignment does not count as set", () => {
-  for (const contents of [
-    "# VITE_SAVI_API_URL=https://x",
-    "VITE_SAVI_API_URL=",
-    'VITE_SAVI_API_URL=""',
-  ]) {
-    const r = findApiUrl({ env: {}, readFile: () => contents });
-    assert.equal(r.found, false, `should not accept: ${contents}`);
-  }
-});
-
-test("an empty env var falls through to the files rather than passing", () => {
-  const r = findApiUrl({
-    env: { VITE_SAVI_API_URL: "   " },
-    readFile: (f) =>
-      f === "apps/.env" ? "VITE_SAVI_API_URL=https://x\n" : null,
+test("rejects an empty production override of a configured URL", async (t) => {
+  const dir = fixture(t, {
+    ".env.local": key + "=https://example.test",
+    ".env.production.local": key + '=""',
   });
-  assert.equal(r.found, true);
-  assert.equal(r.from, "apps/.env");
+  assert.equal((await findApiUrl(dir)).found, false);
 });
 
-test("when it is missing the message names the symptom and the fix", () => {
-  const r = findApiUrl({ env: {}, readFile: noFiles });
+test("a blank environment override reaches the bundle as blank", async (t) => {
+  const dir = fixture(t, { ".env": key + "=https://example.test" }, "   ");
+  assert.equal((await findApiUrl(dir)).found, false);
+});
+
+test("when it is missing the message names the symptom and fix", async (t) => {
+  const dir = fixture(t, { ".env": "# " + key + "=https://example.test" });
+  const r = await findApiUrl(dir);
   assert.equal(r.found, false);
   // The symptom is what a developer actually sees; the fix is one line.
   assert.match(r.message, /Loading/);

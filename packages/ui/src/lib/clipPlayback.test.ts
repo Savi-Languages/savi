@@ -9,6 +9,7 @@ import {
   playLineClip,
   readEpisodeAudioMeta,
   StaleAudioMetaError,
+  type ClipBytes,
   type RangeFetcher,
 } from "./clipPlayback";
 import {
@@ -512,6 +513,9 @@ describe("playClip rebases the clip to time zero", () => {
       addEventListener(n: string, f: () => void) {
         (sb.listeners[n] ??= []).push(f);
       },
+      removeEventListener(n: string, f: () => void) {
+        sb.listeners[n] = sb.listeners[n]?.filter((fn) => fn !== f) ?? [];
+      },
       dispatch(n: string) {
         for (const f of sb.listeners[n] ?? []) f();
         sb.listeners[n] = [];
@@ -527,6 +531,7 @@ describe("playClip rebases the clip to time zero", () => {
       addEventListener(_n: string, f: () => void) {
         f();
       },
+      removeEventListener() {},
     };
     return { sb, media, appended };
   }
@@ -746,6 +751,38 @@ describe("playLineClip never hangs", () => {
     await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 100);
     await assertion;
     vi.useRealTimers();
+  });
+
+  it("cannot start a late clip after its timeout", async () => {
+    vi.useFakeTimers();
+    const audio = vi.fn();
+    vi.stubGlobal("Audio", audio);
+    const meta = {
+      init: new Uint8Array(),
+      index: { entries: [], timescale: 44100 },
+      totalSize: 0,
+      mediaEnd: 0,
+    };
+    let release!: (bytes: ClipBytes) => void;
+    const cached = new Promise<ClipBytes>((done) => {
+      release = done;
+    });
+    try {
+      const result = playLineClip(meta, vi.fn(), 0, 1000, cached);
+      const rejected = expect(result).rejects.toThrow("clip timed out");
+      await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 10);
+      await rejected;
+      release({
+        init: new Uint8Array(1),
+        fragments: new Uint8Array(1),
+        fragmentStartMs: 0,
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(audio).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("uses a prefetched clip instead of fetching again", async () => {

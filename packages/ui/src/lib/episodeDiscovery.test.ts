@@ -1,11 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
+  account: { token: "dev:first", baseUrl: "https://unit.test" },
   sidecar: vi.fn(),
   fetch: vi.fn(),
   drive: vi.fn(),
   request: vi.fn(),
 }));
 vi.mock("./instances", () => ({
+  api: mocks.account,
   daemonApi: { baseUrl: "http://local", token: "test", fetchRaw: mocks.fetch },
   drive: { getMedia: mocks.drive },
 }));
@@ -25,6 +27,7 @@ const ep: LibraryEpisode = {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.account.token = "dev:first";
   mocks.request.mockResolvedValue({ added: 0 });
 });
 it(
@@ -74,3 +77,17 @@ it("does not upload subtitles with no recorded source timing", async () => {
   expect(mocks.fetch).not.toHaveBeenCalled();
   expect(mocks.request).not.toHaveBeenCalled();
 });
+
+it(
+  "stops before sending a transcript if " +
+    "the account changed during loading",
+  async () => {
+    mocks.sidecar.mockResolvedValue({ lines: [{ sourceStartMs: 3000 }] });
+    mocks.fetch.mockImplementation(async () => {
+      mocks.account.token = "dev:second";
+      return new Response("A private transcript");
+    });
+    await expect(discoverEpisode(ep, [])).rejects.toThrow("Account changed");
+    expect(mocks.request).not.toHaveBeenCalled();
+  },
+);

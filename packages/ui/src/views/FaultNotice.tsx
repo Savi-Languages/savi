@@ -47,7 +47,9 @@ export default function FaultNotice({
           >
             <span className="group-open:hidden">Details</span>
             <span className="hidden group-open:inline">Hide details</span>
-            <span className="ml-2 font-mono opacity-70">{faultTag(fault)}</span>
+            <span className="ml-2 hidden font-mono group-open:inline">
+              {faultTag(fault)}
+            </span>
           </summary>
           <pre
             className={

@@ -1,0 +1,283 @@
+dialog.coast-dialog[open] .import-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 30px;
+  background: var(--coast-soft);
+  padding: 4px;
+  margin: 0 0 14px;
+}
+dialog.coast-dialog[open] .import-modes button {
+  min-height: 36px;
+  border-radius: 30px;
+  background: transparent;
+  color: var(--coast-muted);
+  border: 0;
+  font-size: 14px;
+}
+dialog.coast-dialog[open] .import-modes button[aria-pressed="true"] {
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+  color: var(--coast-ink);
+}
+dialog.coast-dialog[open] .reading-drop {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+}
+dialog.coast-dialog[open] .reading-drop label.reading-import-file {
+  font-size: 16px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 12px 0;
+  gap: 12px;
+  min-height: 68px;
+  background: none;
+}
+dialog.coast-dialog[open] .reading-import-file > svg {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  padding: 10px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 12px;
+}
+dialog.coast-dialog[open] .reading-import-file > span[aria-hidden] {
+  margin-left: auto;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .reading-import-file small {
+  font-size: 14px;
+  line-height: 1.45;
+}
+dialog.coast-dialog[open] button.import-sample {
+  display: block;
+  color: var(--coast-focus);
+  font-size: 14px;
+  margin: 8px 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-weight: 620;
+}
+dialog.coast-dialog[open]:has(.import-modes)
+  .reading-dictionary-actions
+  button.reading-primary {
+  font-size: 16px;
+  font-weight: 650;
+  min-height: 48px;
+  border-radius: 30px;
+}
+dialog.coast-dialog[open] .reading-import-storage {
+  margin-top: 24px;
+}
+dialog.coast-dialog[open] .reading-import-storage summary {
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--coast-ink);
+}
+dialog.coast-dialog[open] .reading-import-storage p {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open]:has(.coast-recording) > div > header {
+  padding-bottom: 4px;
+}
+dialog.coast-dialog[open] .coast-recording h3 {
+  font:
+    650 26px/1.55 "Yu Mincho",
+    serif;
+}
+dialog.coast-dialog[open] .coast-recording .coast-sheet-done {
+  margin-block: 18px;
+}
+
+dialog.coast-dialog[open] .coast-transcript p {
+  font:
+    400 14px/1.5 DM,
+    sans-serif;
+  margin: 0 0 18px;
+  color: var(--coast-muted);
+}
+.coast-transcript > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 20px;
+}
+dialog.coast-dialog[open] .coast-transcript label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font:
+    600 14px/1.5 DM,
+    sans-serif;
+}
+dialog.coast-dialog[open] .coast-transcript textarea {
+  width: 100%;
+  border: 0;
+  margin: 8px 0 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  font:
+    500 16px/1.65 "Yu Mincho",
+    serif;
+  min-height: 80px;
+  resize: vertical;
+}
+dialog.coast-dialog[open] .coast-transcript button {
+  width: 36px;
+  min-width: 36px;
+  height: 44px;
+  padding: 0;
+  margin-top: 26px;
+  border: none;
+  background: radial-gradient(circle, var(--coast-wash) 17px, transparent 18px);
+  color: var(--coast-focus);
+}
+.coast-transcript small {
+  width: 100%;
+  color: var(--coast-danger);
+}
+dialog.coast-dialog[open] .coast-transcript-actions button {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  border-radius: 28px;
+  width: 100%;
+  border: 0;
+  min-height: 48px;
+  background: none;
+  color: var(--coast-focus);
+  font:
+    600 14px DM,
+    sans-serif;
+}
+dialog.coast-dialog[open] .coast-transcript-actions button.reading-primary {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+
+.coast-draft,
+.coast-preparing {
+  color: var(--coast-muted);
+  font:
+    400 14px/1.5 DM,
+    sans-serif;
+}
+.coast-draft strong,
+.coast-preparing strong {
+  color: var(--coast-ink);
+  font:
+    650 17px DM,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.coast-draft p,
+.coast-preparing p {
+  margin: 14px 0;
+}
+.coast-draft progress,
+.coast-preparing progress {
+  display: block;
+  accent-color: var(--coast-accent);
+  width: 100%;
+  height: 7px;
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--coast-surface);
+}
+:is(.coast-draft, .coast-preparing) progress::-webkit-progress-bar {
+  background: var(--coast-surface);
+}
+:is(.coast-draft, .coast-preparing) progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 10px;
+}
+:is(.coast-draft, .coast-preparing) progress::-moz-progress-bar {
+  background: var(--coast-accent);
+}
+.coast-preparing progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(
+    90deg,
+    var(--coast-surface),
+    var(--coast-accent),
+    var(--coast-surface)
+  );
+  background-size: 200% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coast-preparing progress:indeterminate::-webkit-progress-bar {
+    animation: coast-prepare 1.5s linear infinite;
+  }
+  @keyframes coast-prepare {
+    to {
+      background-position: -200% 0;
+    }
+  }
+}
+.coast-preparing > div {
+  padding: 18px;
+  background: var(--coast-wash);
+  border-radius: 20px;
+}
+.coast-preparing progress {
+  margin-top: 16px;
+}
+dialog.coast-dialog[open] .coast-preparing button,
+dialog.coast-dialog[open] .coast-draft-actions button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  width: 100%;
+  border: 0;
+  border-radius: 28px;
+  font:
+    650 16px DM,
+    sans-serif;
+}
+dialog.coast-dialog[open] .coast-preparing button {
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+}
+dialog.coast-dialog[open] .coast-draft-actions button:last-child {
+  background: color-mix(in srgb, var(--coast-danger) 8%, transparent);
+  color: var(--coast-danger);
+  margin-top: 8px;
+}
+
+dialog.coast-dialog[open] .import-modes button {
+  font-weight: 620;
+}
+dialog.coast-dialog[open] label.import-metadata {
+  display: grid;
+  gap: 6px;
+  color: var(--coast-ink);
+  font-weight: 620;
+  font-size: 14px;
+}
+dialog.coast-dialog[open] label.import-metadata input {
+  background: var(--coast-soft);
+  border: 1px solid transparent;
+  color: var(--coast-ink);
+  min-height: 47px;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 16px;
+  font-weight: 400;
+}
+dialog.coast-dialog[open] label.import-metadata input::placeholder {
+  color: var(--coast-muted);
+}

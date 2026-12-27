@@ -33,6 +33,7 @@ import type {
 // ── Event shapes ─────────────────────────────────────────────────────────
 
 export interface QueuePayloadMap {
+  vocabulary: { account: string; encounters: SurfaceEncounter[] };
   netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   targetFeedback: { account: string; actions: unknown[] };
   flaggedWords: { account: string; actions: unknown[] };
@@ -50,6 +51,16 @@ export interface QueuePayloadMap {
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
+
+export interface SurfaceEncounter {
+  id: string;
+  lang: string;
+  surface: string;
+  source: string;
+  encounterContext: "line_incidental" | "bare";
+  occurredAtMs: number;
+  createdAtMs: number;
+}
 
 export type QueuedEvent = {
   [K in QueuedEventKind]: {
@@ -103,7 +114,8 @@ function eventOwner(event: QueuedEvent): string | undefined {
   if (
     event.kind === "netflixImport" ||
     event.kind === "targetFeedback" ||
-    event.kind === "flaggedWords"
+    event.kind === "flaggedWords" ||
+    event.kind === "vocabulary"
   )
     return event.payload.account;
   return undefined;
@@ -122,6 +134,7 @@ export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
 
   async put(event: QueuedEvent): Promise<void> {
+    if (event.kind === "netflixImport" && this.map.has(event.id)) return;
     this.map.set(event.id, event);
   }
   async claimLegacy(account: string, owner?: string): Promise<number> {
@@ -158,7 +171,7 @@ export class IndexedDbQueueStore implements QueueStore {
 
   private open(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
-      this.dbPromise = new Promise((resolve, reject) => {
+      const opening = new Promise<IDBDatabase>((resolve, reject) => {
         const req = this.factory.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
@@ -166,9 +179,24 @@ export class IndexedDbQueueStore implements QueueStore {
             db.createObjectStore(STORE_NAME, { keyPath: "id" });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          const forget = () => {
+            if (this.dbPromise === opening) this.dbPromise = null;
+          };
+          db.onclose = forget;
+          db.onversionchange = () => {
+            db.close();
+            forget();
+          };
+          resolve(db);
+        };
         req.onerror = () =>
           reject(req.error ?? new Error("indexedDB open failed"));
+      });
+      this.dbPromise = opening;
+      void opening.catch(() => {
+        if (this.dbPromise === opening) this.dbPromise = null;
       });
     }
     return this.dbPromise;
@@ -191,6 +219,17 @@ export class IndexedDbQueueStore implements QueueStore {
   }
 
   async put(event: QueuedEvent): Promise<void> {
+    if (event.kind === "netflixImport") {
+      // The first accepted interpretation wins even if two tabs submit it.
+      await this.withStore("readwrite", (store) => {
+        const existing = store.getKey(event.id);
+        existing.onsuccess = () => {
+          if (existing.result === undefined) store.add(event);
+        };
+        return existing;
+      });
+      return;
+    }
     await this.withStore("readwrite", (s) => s.put(event));
   }
 
@@ -298,6 +337,7 @@ export class OfflineQueue {
   private draining = false;
   private drainingOwner: string | null | undefined;
   private followUp = false;
+  private drainRequested = false;
   private waitingForDaemon = false;
   private receiptWait = new WeakMap<object, number>();
 
@@ -307,13 +347,30 @@ export class OfflineQueue {
     private readonly scope?: () => string | null,
   ) {}
 
+  currentOwner(): string | null {
+    return this.account?.() ?? null;
+  }
+
+  currentScope(): string | null {
+    return this.scope?.() ?? null;
+  }
+
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
-    options: { id?: string; ts?: number } = {},
+    options: {
+      id?: string;
+      ts?: number;
+      owner?: string | null;
+      scope?: string | null;
+    } = {},
   ): Promise<QueuedEvent> {
-    const owner = this.account?.();
-    const scope = this.scope?.();
+    const owner =
+      options.owner === undefined ? this.currentOwner() : options.owner;
+    const scope =
+      options.scope === undefined ? this.currentScope() : options.scope;
+    if (scope && owner && JSON.parse(scope)[1] !== owner)
+      throw new Error("Activity belongs to another account");
     if ((this.account && !owner) || (this.scope && !scope))
       throw new Error("Sign in before saving activity");
     const ts = options.ts ?? Date.now();
@@ -333,6 +390,19 @@ export class OfflineQueue {
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
     return event;
+  }
+
+  async pendingNetflixImports(account: string): Promise<Set<string>> {
+    const pending = new Set<string>();
+    for (const event of await this.store.getAll()) {
+      if (
+        this.eligible(event) &&
+        event.kind === "netflixImport" &&
+        event.payload.account === account
+      )
+        pending.add(event.id);
+    }
+    return pending;
   }
 
   /** Apply queued dismissals while the cloud still has an older snapshot. */
@@ -423,6 +493,7 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
+      this.drainRequested = true;
       if (
         (this.scope?.() ?? this.account?.()) !== this.drainingOwner ||
         (this.waitingForDaemon && daemonApi.usesAccount?.(cloudApi.token))
@@ -436,132 +507,159 @@ export class OfflineQueue {
     const missing = new Set<string>();
     this.drainingOwner = this.scope?.() ?? this.account?.();
     try {
-      const events = await this.store.getAll();
-      let posted = 0;
-      let conflicts = 0;
-      let expired = 0;
-      let waitingForServer = 0;
-      for (const event of events) {
-        // Legacy unowned events are retained but never attributed to a new
-        // user.
-        if (!this.eligible(event)) continue;
-        let token: string | undefined;
-        if (this.account) {
-          try {
-            token = cloudApi.token ?? undefined;
-            if (accountSubject(token) !== eventOwner(event)) continue;
-          } catch {
-            continue;
-          }
-        }
-        const playback = event.kind === "heard" || event.kind === "flag";
-        if (playback) {
-          // Once a playback row waits, later rows must not overtake it.
-          if (
-            this.waitingForDaemon ||
-            denied ||
-            missing.has(event.payload.episodeId)
-          )
-            continue;
-          if (
-            daemonApi.hasBaseUrl === false ||
-            (this.account && (!token || !daemonApi.usesAccount?.(token)))
-          ) {
-            this.waitingForDaemon = true;
-            continue;
-          }
-        }
-        if (
-          event.kind === "heardText" &&
-          event.payload.requireReceipt &&
-          (this.receiptWait.get(cloudApi) ?? 0) > Date.now()
-        ) {
-          waitingForServer += 1;
-          continue;
-        }
-        if (event.kind === "netflixImport") {
-          try {
-            if (importAccount(cloudApi.token ?? "") !== event.payload.account)
+      // Each tab re-reads the store inside the lock. Memory stores are local.
+      const locks =
+        this.store instanceof IndexedDbQueueStore
+          ? globalThis.navigator?.locks
+          : undefined;
+      const deliver = async () => {
+        let posted = 0;
+        let conflicts = 0;
+        let expired = 0;
+        let waitingForServer = 0;
+        let interrupted = false;
+        const attempted = new Set<string>();
+        do {
+          this.drainRequested = false;
+          const events = await this.store.getAll();
+          for (const event of events) {
+            if ((this.scope?.() ?? this.account?.()) !== this.drainingOwner) {
+              interrupted = true;
+              break;
+            }
+            if (attempted.has(event.id)) continue;
+            attempted.add(event.id);
+            // Legacy unowned events are retained but never attributed to a new
+            // user.
+            if (!this.eligible(event)) continue;
+            let token: string | undefined;
+            if (this.account) {
+              try {
+                token = cloudApi.token ?? undefined;
+                if (accountSubject(token) !== eventOwner(event)) continue;
+              } catch {
+                continue;
+              }
+            }
+            const playback = event.kind === "heard" || event.kind === "flag";
+            if (playback) {
+              // Once a playback row waits, later rows must not overtake it.
+              if (
+                this.waitingForDaemon ||
+                denied ||
+                missing.has(event.payload.episodeId)
+              )
+                continue;
+              if (
+                daemonApi.hasBaseUrl === false ||
+                (this.account && (!token || !daemonApi.usesAccount?.(token)))
+              ) {
+                this.waitingForDaemon = true;
+                continue;
+              }
+            }
+            if (
+              event.kind === "heardText" &&
+              event.payload.requireReceipt &&
+              (this.receiptWait.get(cloudApi) ?? 0) > Date.now()
+            ) {
+              waitingForServer += 1;
               continue;
-          } catch {
-            continue;
-          } // Keep another account's batch without blocking this one.
-        }
-        if (event.kind === "targetFeedback") {
-          try {
-            if (accountSubject(cloudApi.token) !== event.payload.account)
-              continue;
-          } catch {
-            continue;
-          }
-        }
-        try {
-          const result = await postEvent(
-            cloudApi,
-            daemonApi,
-            event,
-            playback ? token : undefined,
-          );
-          if (result === "expired") {
+            }
+            if (event.kind === "netflixImport") {
+              try {
+                if (
+                  importAccount(cloudApi.token ?? "") !== event.payload.account
+                )
+                  continue;
+              } catch {
+                continue;
+              } // Keep another account's batch without blocking this one.
+            }
+            if (event.kind === "targetFeedback") {
+              try {
+                if (accountSubject(cloudApi.token) !== event.payload.account)
+                  continue;
+              } catch {
+                continue;
+              }
+            }
+            try {
+              const result = await postEvent(
+                cloudApi,
+                daemonApi,
+                event,
+                playback ? token : undefined,
+              );
+              if (result === "expired") {
+                await this.store.delete(event.id);
+                expired += 1;
+                continue;
+              }
+            } catch (error) {
+              if (
+                playback &&
+                token &&
+                error &&
+                typeof error === "object" &&
+                "status" in error
+              ) {
+                // A deleted episode or missing line must not block every other
+                // episode. Keep its rows and IDs in case the sidecar returns.
+                if (error.status === 404) {
+                  missing.add(event.payload.episodeId);
+                  continue;
+                }
+                // The scoped outbox returns 409 while sign-in is pending.
+                if ([401, 403, 409].includes(Number(error.status))) {
+                  denied = token;
+                  continue;
+                }
+              }
+              if (
+                event.kind === "heardText" &&
+                event.payload.requireReceipt &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                [404, 410, 501].includes(Number(error.status))
+              ) {
+                this.receiptWait.set(cloudApi, Date.now() + 5 * 60_000);
+                waitingForServer += 1;
+                continue; // Retain immutable upload; no legacy fallback.
+              }
+              if (
+                event.kind === "heardText" &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                (error.status === 409 || error.status === 400)
+              ) {
+                conflicts += 1;
+                // Keep original ID/payload; never silently discard or relabel
+                // it.
+                continue;
+              }
+              interrupted = true;
+              break;
+            }
             await this.store.delete(event.id);
-            expired += 1;
-            continue;
+            posted += 1;
           }
-        } catch (error) {
-          if (
-            playback &&
-            token &&
-            error &&
-            typeof error === "object" &&
-            "status" in error
-          ) {
-            // A deleted episode or missing line must not block every other
-            // episode. Keep its rows and IDs in case the sidecar returns.
-            if (error.status === 404) {
-              missing.add(event.payload.episodeId);
-              continue;
-            }
-            // The scoped outbox returns 409 while sign-in is pending.
-            if ([401, 403, 409].includes(Number(error.status))) {
-              denied = token;
-              continue;
-            }
-          }
-          if (
-            event.kind === "heardText" &&
-            event.payload.requireReceipt &&
-            error &&
-            typeof error === "object" &&
-            "status" in error &&
-            [404, 410, 501].includes(Number(error.status))
-          ) {
-            this.receiptWait.set(cloudApi, Date.now() + 5 * 60_000);
-            waitingForServer += 1;
-            continue; // Retain immutable upload; no legacy fallback.
-          }
-          if (
-            event.kind === "heardText" &&
-            error &&
-            typeof error === "object" &&
-            "status" in error &&
-            (error.status === 409 || error.status === 400)
-          ) {
-            conflicts += 1;
-            // Keep original ID/payload; never silently discard or relabel it.
-            continue;
-          }
-          break;
-        }
-        await this.store.delete(event.id);
-        posted += 1;
-      }
-      return {
-        posted,
-        remaining: await this.count(),
-        ...(conflicts ? { conflicts } : {}),
-        ...(expired ? { expired } : {}),
-        ...(waitingForServer ? { waitingForServer } : {}),
+          const remaining = await this.count();
+          if (!this.drainRequested || interrupted)
+            return {
+              posted,
+              remaining,
+              ...(conflicts ? { conflicts } : {}),
+              ...(expired ? { expired } : {}),
+              ...(waitingForServer ? { waitingForServer } : {}),
+            };
+        } while (true);
       };
+      return await (locks
+        ? locks.request(`${DB_NAME}:${STORE_NAME}`, deliver)
+        : deliver());
     } finally {
       this.draining = false;
       // A refresh may have finished before the rejection arrived. Never
@@ -599,6 +697,20 @@ function wholeMs(s: EngagementSessionPayload): EngagementSessionPayload {
   };
 }
 
+// Preserve the desktop activity's identity even if the first response is lost.
+// Cloud receipts use the eventId contract below.
+function queuedLine<T extends { occurredAtMs?: number }>(event: {
+  id: string;
+  ts: number;
+  payload: T;
+}) {
+  return {
+    ...event.payload,
+    queueId: event.id,
+    occurredAtMs: Math.round(event.payload.occurredAtMs ?? event.ts),
+  };
+}
+
 async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
@@ -606,6 +718,11 @@ async function postEvent(
   accountBearer?: string,
 ): Promise<void | "expired"> {
   switch (event.kind) {
+    case "vocabulary":
+      if (accountSubject(cloudApi.token) !== event.payload.account)
+        throw Error("Vocabulary belongs to another account");
+      await cloudApi.postEvents({ encounters: event.payload.encounters });
+      return;
     case "netflixImport":
       if (importAccount(cloudApi.token ?? "") !== event.payload.account)
         throw new Error("Import belongs to another account");
@@ -618,7 +735,7 @@ async function postEvent(
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":
-      await daemonApi.postHeard(event.payload, accountBearer);
+      await daemonApi.postHeard(queuedLine(event), accountBearer);
       return;
     case "heardText":
       // Queue identity is persisted before network I/O, including legacy q-...
@@ -640,7 +757,7 @@ async function postEvent(
       }
       return result.expired ? "expired" : undefined;
     case "flag":
-      await daemonApi.postFlag(event.payload, accountBearer);
+      await daemonApi.postFlag(queuedLine(event), accountBearer);
       return;
     case "markKnown":
       await cloudApi.markKnown(event.payload);

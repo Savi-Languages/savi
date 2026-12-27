@@ -20,29 +20,13 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/instances";
-import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
+import { useLocalDay } from "../lib/useLocalDay";
 import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
 
-/** The heading counts work DONE, not work outstanding.
- *
- *  It used to read "Waiting for review 2,431". That number is honest — a word
- *  joins the backlog once any sense drops below 90% recall, and passive
- *  listening puts every word heard into the deck — but it grows with watching
- *  rather than with effort, so it climbs fastest exactly when the learner is
- *  doing the thing the product is for. Reading it as a to-do list is
- *  demoralising and wrong.
- *
- *  Words cleared today is the competence feedback the motivational layer is
- *  supposed to give (CLAUDE.md: SDT-aligned, competence feedback — not
- *  points or streak pressure). It goes UP when you work, and resets to a
- *  reachable zero each morning. The backlog is still fully visible as the
- *  curve underneath; only the headline number changed. */
-function reviewedHeading(count: number | undefined): string {
-  // older cloud: no number to claim
-  if (count === undefined) return "Reviewed today";
+function reviewedToday(count: number): string {
   return count === 1
-    ? "Reviewed 1 word today"
-    : `Reviewed ${count} words today`;
+    ? "1 word reviewed today"
+    : `${count.toLocaleString()} words reviewed today`;
 }
 
 interface Props {
@@ -55,31 +39,32 @@ interface Props {
  *  reads as a broken image; a pulse reads as "coming". */
 function CurveSkeleton() {
   return (
-    <section className="flex animate-pulse flex-col gap-2" aria-busy="true">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">Reviewed today</h2>
-        <span className="h-4 w-8 rounded bg-surface-2" />
-        <span className="ml-auto h-3 w-40 rounded bg-surface-2" />
+    <section className="flex flex-col gap-2" aria-busy="true">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-semibold">Estimated word recall</h2>
+        <span
+          className={
+            "h-3 w-24 rounded bg-surface-2 " + "motion-safe:animate-pulse"
+          }
+        />
       </div>
       <div
         className={
           "h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 " +
-          "to-surface-2/20"
+          "to-surface-2/20 motion-safe:animate-pulse"
         }
       />
-      <div
-        className={
-          "grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs " +
-          "text-muted"
-        }
-      >
-        <span>remembered</span>
-        <span className="hidden text-center text-muted/70 sm:block">
-          how faded your words are
-        </span>
-        <span className="text-right">forgotten</span>
-      </div>
+      <RecallScale />
     </section>
+  );
+}
+
+function RecallScale() {
+  return (
+    <div className="flex justify-between gap-2 text-xs text-muted">
+      <span>Easier to recall</span>
+      <span>Harder to recall</span>
+    </div>
   );
 }
 
@@ -92,7 +77,7 @@ function CurveSkeleton() {
  *  only about a third of the weight, so a genuine cliff — the founder's real
  *  data drops 240 → 19 in the last bin — was drawn as a flat line. That is not
  *  smoothing noise, it is deleting the single most informative feature of the
- *  chart. At 0.5 the centre keeps ~66% and neighbours ~25% each: single-bin
+ *  chart. At 0.5 the centre keeps ~79% and neighbours ~11% each: single-bin
  *  jitter still softens, but a real edge stays an edge.
  *
  *  The curve's `type="monotone"` interpolation does the rest of the visual
@@ -122,22 +107,21 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   const [data, setData] = useState<ReviewOverviewResponse | null>(null);
   const [failed, setFailed] = useState(false);
 
-  // The learner's OWN midnight — the server does no calendar arithmetic, so
-  // the client that knows the timezone computes it. Recomputed per mount
-  // rather than memoised forever, so a session running past midnight picks up
-  // the new day on its next load.
-  const dayStart = useMemo(
-    () => startOfLocalDay(Date.now(), currentTimeZone()),
-    [],
-  );
+  const { start: dayStart } = useLocalDay();
 
   useEffect(() => {
     let alive = true;
     setFailed(false);
+    setData(null);
     api
       .getReviewOverview(lang, mode, dayStart)
       .then((r) => {
-        if (alive) setData(r);
+        if (!alive) return;
+        if (!Array.isArray(r?.histogram)) {
+          setFailed(true);
+          return;
+        }
+        setData(r);
       })
       .catch(() => {
         // The backlog shape is context, not the feature. Failing to draw it
@@ -153,6 +137,14 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     if (!data) return [];
     const smoothed = smooth(data.histogram.map((b) => b.count));
     const last = Math.max(data.histogram.length - 1, 1);
+    // Older servers used a relative urgency scale. Only the fixed axis
+    // describes recall probabilities.
+    const calibrated =
+      data.histogram[0]?.binMin === 0 && data.histogram.at(-1)?.binMax === 1;
+    const percent = new Intl.NumberFormat(undefined, {
+      style: "percent",
+      maximumFractionDigits: 1,
+    });
     return data.histogram.map((bin, i) => ({
       // Bin position on the server's FIXED [0, 1] recall-deficit axis.
       //
@@ -163,6 +155,9 @@ export default function UrgencyCurve({ lang, mode }: Props) {
       x: i / last,
       density: smoothed[i],
       count: bin.count,
+      range: calibrated
+        ? percent.format(1 - bin.binMax) + "–" + percent.format(1 - bin.binMin)
+        : `Range ${i + 1} of ${data.histogram.length}`,
     }));
   }, [data]);
 
@@ -178,22 +173,21 @@ export default function UrgencyCurve({ lang, mode }: Props) {
 
   const total = data.histogram.reduce((n, b) => n + b.count, 0);
   if (total === 0) {
-    return (
-      <p className="text-sm text-muted">
-        Nothing is waiting for review yet — words enter the queue as you meet
-        them.
-      </p>
-    );
+    return data.reviewedSince ? (
+      <p className="text-sm text-muted">{reviewedToday(data.reviewedSince)}</p>
+    ) : null;
   }
 
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">
-          {reviewedHeading(data.reviewedSince)}
-        </h2>
+    <section aria-label="Estimated word recall" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-semibold">Estimated word recall</h2>
+        {data.reviewedSince !== undefined && (
+          <span className="text-sm text-muted">
+            {reviewedToday(data.reviewedSince)}
+          </span>
+        )}
       </div>
-
       <div className="h-32 w-full">
         <ResponsiveContainer width="100%" height="100%">
           {/* Zero margins: the axis labels live in their own row below, so the
@@ -202,6 +196,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
               end labels or reserving margin the curve then couldn't use. */}
           <AreaChart
             data={points}
+            title="Estimated ability to recall words in your review deck"
             margin={{ top: 4, right: 0, bottom: 0, left: 0 }}
           >
             <defs>
@@ -226,7 +221,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
               cursor={{ stroke: "var(--color-border)" }}
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null;
-                const p = payload[0].payload as { count: number; x: number };
+                const p = payload[0].payload as (typeof points)[number];
                 return (
                   <div
                     className={
@@ -234,11 +229,11 @@ export default function UrgencyCurve({ lang, mode }: Props) {
                       "py-1 text-xs"
                     }
                   >
-                    <span className="tabular-nums text-text">{p.count}</span>
-                    <span className="text-muted">
-                      {" "}
-                      word{p.count === 1 ? "" : "s"} this faded
-                    </span>
+                    <div className="font-medium text-text">{p.range}</div>
+                    <div className="tabular-nums text-muted">
+                      {p.count.toLocaleString()}{" "}
+                      {p.count === 1 ? "word" : "words"}
+                    </div>
                   </div>
                 );
               }}
@@ -254,38 +249,35 @@ export default function UrgencyCurve({ lang, mode }: Props) {
           </AreaChart>
         </ResponsiveContainer>
       </div>
-      {/* The axis row carries its own caption, since it describes the SCALE
-          rather than the section — the heading counts today's work, this
-          measures every tracked word.
-
-          Three items on one line, so it has to survive a narrow viewport: a
-          3-column grid keeps the caption optically centred regardless of the
-          end labels' widths (flex + justify-between would shift it whenever
-          they changed), and the caption is the piece that yields — below `sm`
-          it drops out entirely, because "remembered"/"forgotten" are what make
-          the chart readable and the caption merely explains it. */}
-      <div
-        className={
-          "grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs " +
-          "text-muted"
-        }
-      >
-        <span>remembered</span>
-        <span
-          className={
-            "hidden cursor-help truncate text-center text-muted/70 " +
-            "decoration-dotted underline-offset-2 hover:underline sm:block"
-          }
-          title={
-            "Every word you're tracking, placed by how faded it is right " +
-            "now. Reviewing a word sends it to the far left, so the whole " +
-            "shape drifts leftwards as you work through it."
-          }
-        >
-          how faded your words are
-        </span>
-        <span className="text-right">forgotten</span>
-      </div>
+      <RecallScale />
+      <details className="text-sm">
+        <summary className="min-h-12 cursor-pointer py-3 text-accent">
+          View recall ranges
+        </summary>
+        <table className="w-full text-left tabular-nums">
+          <caption className="pb-2 text-left text-muted">
+            Each estimate uses the word’s least familiar meaning.
+          </caption>
+          <thead className="text-muted">
+            <tr>
+              <th scope="col">Estimated recall</th>
+              <th scope="col" className="text-right">
+                Words
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.x} className="border-t border-border">
+                <th scope="row" className="py-2 font-normal">
+                  {p.range}
+                </th>
+                <td className="text-right">{p.count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </section>
   );
 }

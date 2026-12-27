@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import * as shelf from "../../../packages/ui/src/lib/reviewEpisodeShelf";
 
 test("pipeline review looks up a sentence with a mocked API", async ({
   page,
@@ -14,6 +15,7 @@ test("pipeline review looks up a sentence with a mocked API", async ({
     lineText: "食べました。",
     focus: "食べる",
     meaning: "to eat",
+    reason: "Synthetic vocabulary",
     kind: "learn",
     state: "scheduled",
     createdAtMs: 1,
@@ -30,8 +32,26 @@ test("pipeline review looks up a sentence with a mocked API", async ({
     const path = decodeURIComponent(url.pathname);
     if (path === "/v2/settings")
       return route.fulfill({ json: { settings: {} } });
-    if (path === "/v2/watch-review")
-      return route.fulfill({ json: { items: [item] } });
+    if (path === "/v2/watch-review/episodes") {
+      const params = url.searchParams;
+      return route.fulfill({
+        json: shelf.legacyShelfPage(
+          [item],
+          {
+            lang: params.get("lang") ?? "ja",
+            all: params.get("all") === "true",
+            shows: params.get("shows") === "true",
+            q: params.get("q") ?? "",
+            show: params.get("show") ?? undefined,
+            episode: params.get("episode") ?? undefined,
+            after: params.get("after") ?? undefined,
+            ids: JSON.parse(params.get("ids") ?? "null") ?? undefined,
+            limit: Number(params.get("limit") ?? 12),
+          },
+          Date.now(),
+        ),
+      });
+    }
     if (path === "/v2/tokenize" && req.method() === "POST") {
       const { text, lang } = req.postDataJSON();
       if (text !== item.lineText || lang !== item.lang) return route.abort();
@@ -50,7 +70,14 @@ test("pipeline review looks up a sentence with a mocked API", async ({
     return route.abort();
   });
   await page.goto("/qa/review-pipeline.html");
+  await page
+    .getByRole("button", { name: "Vocabulary QA", exact: true })
+    .click();
   await page.getByRole("button", { name: /Review Vocabulary QA/ }).click();
+  const start = page.getByRole("button", { name: /Review cards/ });
+  const answer = page.getByRole("button", { name: "Show answer" });
+  await expect(start.or(answer)).toBeVisible();
+  if (await start.isVisible()) await start.click();
   await page.getByRole("button", { name: "Show answer" }).click();
   await expect(
     page.getByRole("button", { name: "Look up 食べ" }),

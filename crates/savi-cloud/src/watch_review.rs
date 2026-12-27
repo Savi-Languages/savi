@@ -87,6 +87,81 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) context: Vec<String>,
 }
+#[derive(Clone, Copy)]
+pub enum ReviewScope<'a> {
+    Id(&'a str),
+    Cue(&'a WatchItem),
+    Capture(&'a SaveItem),
+    Language(&'a str),
+    Discoveries,
+}
+
+impl ReviewScope<'_> {
+    pub(crate) fn matches(self, item: &WatchItem) -> bool {
+        match self {
+            Self::Id(id) => item.id == id,
+            Self::Cue(cue) => {
+                item.lang == cue.lang
+                    && item.episode_id == cue.episode_id
+                    && item.text_timing == cue.text_timing
+                    && (if cue.text_timing == "untimed" {
+                        item.line_text.trim() == cue.line_text.trim()
+                    } else {
+                        item.line_start_ms == cue.line_start_ms
+                    })
+            }
+            Self::Capture(cue) => {
+                item.kind != "bookmark"
+                    && item.lang == cue.lang
+                    && item.episode_id == cue.episode_id
+                    && item.text_timing == "timed"
+                    && item.line_start_ms == cue.line_start_ms
+            }
+            Self::Language(lang) => item.lang == lang,
+            Self::Discoveries => item.kind == "discovery",
+        }
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn prefilter(self) -> (Option<String>, String) {
+        let mut fields = serde_json::Map::new();
+        let mut add = |name: &str, value: &str| {
+            if !value.contains('\0') {
+                fields.insert(name.into(), serde_json::json!(value));
+            }
+        };
+        let id = match self {
+            Self::Id(id) => Some(id.to_owned()),
+            Self::Cue(cue) => {
+                add("lang", &cue.lang);
+                add("episodeId", &cue.episode_id);
+                if cue.text_timing == "untimed" {
+                    add("textTiming", "untimed");
+                } else {
+                    fields
+                        .insert("lineStartMs".into(), cue.line_start_ms.into());
+                }
+                None
+            }
+            Self::Capture(cue) => {
+                add("lang", &cue.lang);
+                add("episodeId", &cue.episode_id);
+                fields.insert("lineStartMs".into(), cue.line_start_ms.into());
+                None
+            }
+            Self::Language(lang) => {
+                add("lang", lang);
+                None
+            }
+            Self::Discoveries => {
+                add("kind", "discovery");
+                None
+            }
+        };
+        (id, serde_json::Value::Object(fields).to_string())
+    }
+}
+
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
     pub previous: Option<String>,
@@ -155,6 +230,35 @@ pub async fn save(
         .map_err(|_| ApiError::internal("Review assessment worker failed"))?
 }
 
+pub(crate) fn capture_decision_keys(
+    lang: &str,
+    episode: &str,
+    start_ms: i64,
+    text: &str,
+) -> [String; 2] {
+    [
+        format!("decision:{}", timed_id(lang, episode, start_ms, "")),
+        format!("decision:{}", untimed_id(lang, episode, text, "")),
+    ]
+}
+
+fn timed_id(lang: &str, episode: &str, at: i64, focus: &str) -> String {
+    let key = serde_json::to_vec(&(lang, episode, at, focus)).unwrap();
+    format!("{:x}", Sha256::digest(key))
+}
+
+fn untimed_id(lang: &str, episode: &str, text: &str, focus: &str) -> String {
+    let key = serde_json::to_vec(&(
+        "untimed",
+        lang,
+        episode,
+        text.trim(),
+        focus.trim(),
+    ))
+    .unwrap();
+    format!("{:x}", Sha256::digest(key))
+}
+
 // Direct saves and selections from any parent represent the same untimed
 // target. Older selections were keyed by parent ID. Reuse their stored ID
 // so ratings and the existing immutable action history remain attached.
@@ -168,9 +272,7 @@ fn untimed_target_id(
 ) -> String {
     let text = text.trim();
     let focus = focus.trim();
-    let key =
-        serde_json::to_vec(&("untimed", lang, episode, text, focus)).unwrap();
-    let canonical = format!("{:x}", Sha256::digest(key));
+    let canonical = untimed_id(lang, episode, text, focus);
     // Keep the assessment cache key stable. A hover's final focus can
     // differ from its input, so explicit targets use a separate namespace.
     if kind == "hover" {
@@ -213,8 +315,7 @@ async fn timed_review_ids(
     focus: &str,
     kind: &str,
 ) -> ApiResult<(String, String)> {
-    let key = serde_json::to_vec(&(lang, episode, at, focus)).unwrap();
-    let legacy = format!("{:x}", Sha256::digest(key));
+    let legacy = timed_id(lang, episode, at, focus);
     let legacy_is_bookmark =
         store.watch_review_is_bookmark(user, &legacy).await?;
     if (kind == "bookmark") == legacy_is_bookmark {
@@ -356,23 +457,18 @@ async fn save_inner(
             .target_locks
             .builder_lock(&format!("watch-interest:{user}:{legacy_id}"));
         _guard = lock.lock_owned().await;
+        let scope = if b.text_timing == "untimed" {
+            // The assessed focus can differ from the input that owns the ID.
+            ReviewScope::Id(&id)
+        } else {
+            ReviewScope::Capture(&b)
+        };
         if let Some(existing) = s
             .store
-            .watch_review_list(&user)
+            .watch_review_scoped(&user, scope)
             .await?
             .into_iter()
-            .filter(|v| v.kind != "bookmark")
-            .find(|v| {
-                if b.text_timing == "untimed" {
-                    // The stored ID follows the submitted focus, even when
-                    // the assessment chooses a different focus for the card.
-                    return v.id == id;
-                }
-                v.lang == b.lang
-                    && v.episode_id == b.episode_id
-                    && v.line_start_ms == b.line_start_ms
-                    && v.text_timing == b.text_timing
-            })
+            .find(|item| item.kind != "bookmark")
         {
             if let Some(image) = &screenshot {
                 s.store.watch_context_put(&user, &image_key, image).await?;
@@ -402,7 +498,10 @@ async fn save_inner(
                 let baseline =
                     crate::watch_selection::knowledge_baseline(&s, &user)
                         .await?;
-                let saved = s.store.watch_review_list(&user).await?;
+                let saved = s
+                    .store
+                    .watch_review_scoped(&user, ReviewScope::Language(&b.lang))
+                    .await?;
                 let version = crate::watch_selection::evidence_version(
                     projections.folded_through_seq,
                     projections.folded_rows,
@@ -864,15 +963,7 @@ pub async fn rate(
         return Err(ApiError::bad_request("Unknown review action"));
     }
     if b.rating == "listening" {
-        let source = s
-            .store
-            .watch_review_list(&user)
-            .await?
-            .into_iter()
-            .find(|i| i.id == id)
-            .ok_or_else(|| {
-                ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-            })?;
+        let source = target_parent(&s, &user, &id).await?;
         if source.text_timing == "untimed" {
             return Err(ApiError::bad_request(
                 "Listening requires a timed source",
@@ -954,15 +1045,7 @@ pub async fn screenshot(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let item = s
-        .store
-        .watch_review_list(&user)
-        .await?
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-        })?;
+    let item = target_parent(&s, &user, &id).await?;
     let image = if item.text_timing == "untimed" {
         None
     } else {
@@ -990,21 +1073,53 @@ struct SelectedTarget {
     quote: String,
     focus: String,
 }
+// The due shelf can omit siblings whose ratings moved their reviews forward.
+pub async fn saved_targets(
+    State(s): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let parent = target_parent(&s, &user, &id).await?;
+    let items = s
+        .store
+        .watch_review_scoped(&user, ReviewScope::Cue(&parent))
+        .await?;
+    let focuses: std::collections::BTreeSet<_> = items
+        .iter()
+        .filter(|i| {
+            i.id != parent.id
+                && !i.dismissed
+                && i.state != "candidate"
+                && i.learning_kind != "listening"
+                && !i.focus.trim().is_empty()
+        })
+        .map(|i| i.focus.trim())
+        .collect();
+    Ok(Json(serde_json::json!({"focuses":focuses})))
+}
+
+async fn target_parent(
+    s: &AppState,
+    user: &str,
+    id: &str,
+) -> ApiResult<WatchItem> {
+    s.store
+        .watch_review_scoped(user, ReviewScope::Id(id))
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
+        })
+}
+
 pub async fn add_targets(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
     Json(body): Json<TargetSelection>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let existing = s.store.watch_review_list(&user).await?;
-    let parent =
-        existing
-            .iter()
-            .find(|i| i.id == id)
-            .cloned()
-            .ok_or_else(|| {
-                ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
-            })?;
+    let parent = target_parent(&s, &user, &id).await?;
     if body.targets.is_empty()
         || body.targets.len() > 8
         || body.targets.iter().any(|t| {
@@ -1018,6 +1133,13 @@ pub async fn add_targets(
             "Select up to eight words or phrases from this subtitle",
         ));
     }
+    let existing = if parent.text_timing == "untimed" {
+        s.store
+            .watch_review_scoped(&user, ReviewScope::Cue(&parent))
+            .await?
+    } else {
+        Vec::new()
+    };
     let mut items = Vec::new();
     for target in body.targets {
         let focus = target.focus.trim();

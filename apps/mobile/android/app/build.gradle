@@ -7,13 +7,13 @@ android {
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     defaultConfig {
         applicationId "com.savilanguages.mobile"
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64' }
         if (project.hasProperty("saviQa")) applicationIdSuffix ".qa"
-        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
+        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Soak QA" : "Soak", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 86018
-        versionName "0.86.18"
+        versionCode 87000
+        versionName "0.87.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

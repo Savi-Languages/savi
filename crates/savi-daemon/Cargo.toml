@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
-savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 # Account-JWT verification (auth_jwt): same crate + major as savi-cloud so the
 # two verifiers behave identically.
 jsonwebtoken = "9"
@@ -39,7 +38,13 @@ tempfile = "3.27.0"
 # desktop shell enables it for shipping builds.
 whisper-rs = { version = "0.14", optional = true }
 
+[dependencies.savi-core]
+path = "../savi-core"
+default-features = false
+features = ["ja", "fr", "de"]
+
 [features]
+default = ["savi-core/bundled-lemmas"]
 whisper = ["dep:whisper-rs"]
 # GPU decode. whisper-rs pulls whisper.cpp with GGML_METAL=OFF by default, so
 # `small` was decoding on CPU (Accelerate) and could not keep up with ambient

@@ -1,0 +1,97 @@
+.coast-history-import,
+.coast-history-import > fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+.coast-history-import > fieldset label,
+.reading-dialog .reading-dialog-body .coast-history-import fieldset label {
+  margin: 0;
+  font:
+    650 15px/1.45 DM,
+    system-ui,
+    sans-serif;
+  gap: 7px;
+}
+.coast-history-import fieldset :is(select, input:not([type="file"])) {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 12px;
+  background-color: var(--coast-surface);
+  border: 1px solid var(--coast-line);
+  color: var(--coast-ink);
+  font-weight: 500;
+}
+.coast-history-import fieldset input[placeholder] {
+  background: var(--coast-soft);
+  border-color: transparent;
+}
+.coast-activity-file {
+  margin-top: 20px;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  row-gap: 16px;
+  border-radius: 18px;
+  background: var(--coast-wash);
+  overflow-wrap: anywhere;
+}
+.coast-activity-file > svg {
+  padding: 16px;
+  width: 60px;
+  height: 60px;
+  background: var(--coast-surface);
+  border-radius: 12px;
+  color: var(--coast-accent);
+}
+.coast-activity-file p {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.coast-activity-file label,
+.coast-history-import fieldset button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  background: var(--coast-accent);
+  border-radius: 30px;
+  cursor: pointer;
+  color: var(--coast-surface);
+}
+.coast-activity-file label:focus-within {
+  outline: 2px solid var(--coast-ink);
+  outline-offset: 3px;
+}
+.coast-activity-file a {
+  justify-content: center;
+  color: var(--coast-accent);
+  font-weight: 650;
+}
+.coast-history-import fieldset button:disabled {
+  opacity: 0.55;
+}
+
+.coast-history-import fieldset > div.grid {
+  gap: 12px;
+}
+.coast-history-import fieldset > div.grid label {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.coast-history-import fieldset select.savi-select {
+  appearance: auto;
+  background-image: none;
+  padding-right: 12px;
+}
+
+.coast-history-import fieldset .coast-activity-file label.coast-sheet-done {
+  flex-direction: row;
+}
+.reading-dialog .coast-history-import fieldset input:not([placeholder]) {
+  background-color: var(--coast-surface);
+}
+
+.coast-history-import fieldset :is(input, select, textarea) {
+  font-size: 16px;
+}

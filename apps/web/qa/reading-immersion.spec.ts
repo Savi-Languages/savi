@@ -1,6 +1,5 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
-import { openReadingImport } from "./openReadingImport";
-import { rainLookup } from "./readingLookups";
 
 test(
   "book flows across the old page boundary and resumes the visible " +
@@ -8,7 +7,6 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
     await expect(
       page.getByRole("navigation", { name: "Book pages" }),
     ).toHaveCount(0);
@@ -28,25 +26,31 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    // The audio URL resolves asynchronously. Check the settled controls,
-    // since the text-only action can appear briefly while audio loads.
-    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
+    const row = page.locator('[data-sentence="0"]');
     await expect(
-      tools.getByRole("button", { name: "Play passage 1", exact: true }),
+      row.getByRole("button", { name: "Play passage 1" }),
     ).toBeVisible();
-    await expect(tools.locator("button")).toHaveCount(1);
-    await page
-      .getByRole("button", { name: "Replay options", exact: true })
-      .click();
-    await page
-      .getByRole("switch", { name: "Pause after each sentence", exact: true })
-      .check();
-    await page
-      .getByRole("button", { name: "Close Replay options", exact: true })
-      .click();
+    await expect(
+      row.getByRole("button", { name: "Open passage 1" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Playback options" }).click();
+    await page.getByLabel("Pause after each passage", { exact: true }).check();
+    await page.getByRole("button", { name: "Close Playback options" }).click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
+    // Separate real media time from the UI response. A busy emulator
+    // can stop rendering for several seconds even while audio is playing.
+    await page.waitForFunction(
+      () => {
+        const audio = document.querySelector("audio");
+        return audio && audio.currentTime > 0 && audio.paused && !audio.ended;
+      },
+      undefined,
+      { timeout: 20_000 },
+    );
     const study = page.getByRole("group", { name: "Sentence study" });
     await expect(study).toBeVisible({ timeout: 7000 });
+    const audio = page.locator("audio").first();
+    await expect(audio).toHaveJSProperty("paused", true);
     await study.getByRole("button", { name: "Study sentence" }).click();
     await expect(page.getByRole("dialog", { name: "Passage 1" })).toBeVisible();
     await page
@@ -55,11 +59,24 @@ test(
     await expect(
       page.getByRole("button", { name: "Remove bookmark for passage 1" }),
     ).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", rainLookup).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+      .click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("noun rain", { exact: true })).toBeVisible();
+    const meanings = page.getByRole("region", { name: "Dictionary meanings" });
+    await expect(meanings.getByRole("heading", { name: "noun" })).toBeVisible();
+    await expect(meanings.getByRole("listitem")).toHaveText("rain");
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await button("Dictionary details").click();
+    await button("Remove saved copy").click();
+    await button("Save offline").click();
+    await expect(button("Remove saved copy")).toBeVisible();
+    await button("Close Dictionary").click();
+    await expect(meanings).toBeVisible();
   },
 );
 
@@ -68,7 +85,7 @@ test(
     "when reading earlier",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await openReadingImport(page);
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({
@@ -86,12 +103,7 @@ test(
       .getByRole("button", { name: "Add to my library", exact: true })
       .click();
     expect(await page.locator("[data-sentence]").count()).toBeLessThan(100);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
-    const tools = page.locator('[data-sentence="0"] .reading-line-tools');
-    await expect(
-      tools.getByRole("button", { name: "Study passage 1", exact: true }),
-    ).toBeVisible();
-    await expect(tools.locator("button")).toHaveCount(1);
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("300");
     await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -105,30 +117,33 @@ test(
   },
 );
 
-test("kanji is visible directly while examples and AI stay expandable", async ({
-  page,
-}) => {
+test("dictionary opens first with details on demand", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", rainLookup).click();
+  await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "Example sentences" }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Kanji and mnemonics")).toContainText("あめ");
+  await page
+    .getByRole("button", { name: "Show examples and AI explanation" })
+    .click();
   await expect(
     page.getByRole("region", { name: "Kanji and mnemonics" }),
-  ).toContainText("雨 · あめ / ウ · rain");
+  ).toContainText("rain");
   await expect(
     page
       .locator("details")
       .getByRole("region", { name: "Kanji and mnemonics" }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Example sentences" }),
-  ).not.toBeVisible();
-  await page.getByText("Examples and AI explanation", { exact: true }).click();
+    page.getByText("Examples and AI explanation", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Example sentences" }),
   ).toContainText("It is raining.");
-  await page
-    .getByRole("button", { name: "Generate explanation with AI", exact: true })
-    .click();
   await expect(
     page.getByText(
       "Dictionary readings and kanji · AI-generated explanations",

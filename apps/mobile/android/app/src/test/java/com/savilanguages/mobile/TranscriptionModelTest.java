@@ -16,4 +16,15 @@ public class TranscriptionModelTest {
   finally {file.delete();}
   assertFalse(TranscriptionModel.valid(file));
  }
+ @Test public void compactTinyFitsAlongsideTheOriginalModel() {
+  TranscriptionModel.Spec original = TranscriptionModel.spec("native-tiny");
+  TranscriptionModel.Spec compact = TranscriptionModel.spec("native-tiny-q5");
+  assertEquals(32152673L, compact.bytes);
+  assertEquals(original.memoryBytes, compact.memoryBytes);
+  assertNotEquals(original.hash, compact.hash);
+  long available = compact.bytes + 64L * 1024 * 1024;
+  TranscriptionModel.requireCapacity("native-tiny-q5", compact.memoryBytes, available, true);
+  assertThrows(IllegalArgumentException.class,
+    () -> TranscriptionModel.requireCapacity("native-tiny", original.memoryBytes, available, true));
+ }
 }

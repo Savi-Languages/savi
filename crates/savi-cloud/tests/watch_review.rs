@@ -1236,9 +1236,26 @@ async fn adds_many_targets_from_one_line_without_resetting_reviews() {
         "Bearer dev:a",
         "PUT",
         &format!("/v2/watch-review/{id}"),
-        serde_json::json!({"rating":"good"}),
+        serde_json::json!({"rating":"good","actionId":uuid::Uuid::new_v4()}),
     )
     .await;
+    assert!(
+        rated["dueAtMs"].as_i64().unwrap()
+            > targets[0]["dueAtMs"].as_i64().unwrap()
+    );
+    let (status, visible) =
+        req(&a, "Bearer dev:a", "GET", &path, serde_json::Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        visible["focuses"],
+        serde_json::json!(["検察官", "義務付ける"])
+    );
+    assert_eq!(
+        req(&a, "Bearer dev:b", "GET", &path, serde_json::Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     let (_, again) = req(&a, "Bearer dev:a", "POST", &path, selected).await;
     assert_eq!(again["items"][0]["dueAtMs"], rated["dueAtMs"]);
     assert_eq!(

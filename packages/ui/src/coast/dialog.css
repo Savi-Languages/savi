@@ -1,0 +1,678 @@
+/* Studio dialogs share the same header, backdrop and action rail.
+   Native dialog handles focus, Escape and focus restoration. */
+dialog.reading-dialog.coast-dialog[open] {
+  width: min(100%, 560px);
+  max-width: 100vw;
+  background: var(--coast-canvas);
+  color: var(--coast-ink);
+  border: none;
+  border-radius: 24px;
+  padding: 0;
+  box-shadow: none;
+  font:
+    15px/1.55 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.014em;
+}
+dialog.reading-dialog.coast-dialog[open]::backdrop {
+  background: color-mix(in srgb, var(--coast-scrim-ink) 38%, transparent);
+  backdrop-filter: none;
+}
+dialog.reading-dialog.coast-dialog[open] > div > header {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  padding: 14px 16px 14px 24px;
+  background: var(--coast-canvas);
+  border: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+dialog.reading-dialog.coast-dialog[open] > div > header h2 {
+  font:
+    680 21px/1.3 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.03em;
+}
+dialog.reading-dialog.coast-dialog[open] > div > header button {
+  border: none;
+  min-width: 48px;
+  color: var(--coast-ink);
+  background: radial-gradient(circle, var(--coast-soft) 17px, transparent 18px);
+}
+dialog.reading-dialog.coast-dialog[open] > div > header button svg {
+  width: 17px;
+  height: 17px;
+}
+dialog.reading-dialog.coast-dialog[open] > div > .reading-dialog-body {
+  padding: 0 24px 20px;
+  overscroll-behavior: contain;
+}
+dialog.reading-dialog.coast-dialog[open] > div > .reading-dialog-footer {
+  padding: 12px 24px max(18px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--coast-line);
+  background: var(--coast-canvas);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-done {
+  gap: 8px;
+  min-height: 48px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  font:
+    650 16px DM,
+    system-ui,
+    sans-serif;
+  border: 0;
+  border-radius: 30px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 64px;
+  text-align: left;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--coast-line);
+  background: none;
+  border-radius: 0;
+  color: var(--coast-ink);
+  font:
+    610 16px/1.35 DM,
+    system-ui,
+    sans-serif;
+  gap: 12px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-row > svg {
+  flex: none;
+  color: var(--coast-focus);
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--coast-focus) 9%, transparent);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-row > span {
+  flex: 1;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-row small {
+  color: var(--coast-muted);
+  display: block;
+  font:
+    400 14px/1.5 DM,
+    system-ui,
+    sans-serif;
+}
+dialog.reading-dialog.coast-dialog[open] button.coast-sheet-row::after {
+  content: "";
+  height: 7px;
+  width: 7px;
+  border: solid var(--coast-muted);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  margin-right: 8px;
+}
+@media (max-width: 767px) {
+  dialog.reading-dialog.coast-dialog[open] {
+    margin: auto 0 0;
+    width: 100%;
+    border-radius: 25px 25px 0 0;
+  }
+  dialog.reading-dialog.coast-dialog[open] > div > header {
+    padding-top: 19px;
+    padding-bottom: 7px;
+  }
+  dialog.reading-dialog.coast-dialog[open] > div > header::before {
+    content: "";
+    position: absolute;
+    inset: 9px 0 auto;
+    margin: auto;
+    width: 40px;
+    height: 5px;
+    background: var(--coast-line);
+    border-radius: 9px;
+  }
+  dialog.reading-dialog.coast-dialog[open]:not(:has(.reading-dialog-footer))
+    > div
+    > .reading-dialog-body {
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.reading-dialog.coast-dialog[open] {
+    animation: coast-rise 190ms ease-out;
+  }
+  @keyframes coast-rise {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+  }
+}
+
+dialog.coast-dialog .reading-dialog-body label.coast-sheet-row {
+  flex-direction: row;
+  margin: 0 0 20px;
+  border-bottom: 0;
+}
+dialog.coast-dialog .reading-dialog-body label.coast-sheet-row select {
+  width: auto;
+  min-width: 128px;
+  max-width: 54%;
+  font-size: 14px;
+  background: var(--coast-surface);
+  border: 1px solid var(--coast-line);
+}
+
+dialog.reading-dialog.coast-dialog[open] .coast-language-help {
+  margin: 0;
+  color: var(--coast-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-languages button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 40px 10px 0;
+  min-height: 56px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+  color: var(--coast-ink);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-languages button + button {
+  border-top: 1px solid var(--coast-line);
+}
+.coast-languages button small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--coast-muted);
+}
+.coast-languages button::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--coast-muted);
+  border-radius: 100%;
+}
+.coast-languages button[aria-pressed="true"]::after {
+  border: 7px solid var(--coast-focus);
+}
+
+.coast-removal-label {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.coast-removal-label svg {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  border-radius: 12px;
+}
+.coast-removal-label small {
+  display: block;
+  margin-top: 3px;
+  color: var(--coast-muted);
+}
+.coast-removal-warning svg {
+  color: var(--coast-danger);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.coast-removal-warning {
+  display: flex;
+  gap: 10px;
+  margin: 20px 0 8px;
+  padding: 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--coast-danger) 9%, transparent);
+  font-size: 14px;
+  line-height: 1.5;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-removal {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-removal button {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  border: 0;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border-radius: 30px;
+  font-weight: 700;
+  padding: 10px 14px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-removal button.confirm {
+  background: var(--coast-destructive-fill);
+  color: var(--coast-on-accent);
+}
+
+.coast-add h3 {
+  font-size: 18px;
+  margin: 12px 0 14px;
+}
+.coast-add button + h3 {
+  margin-top: 28px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-add button.coast-sheet-row {
+  min-height: 67px;
+}
+dialog.coast-dialog textarea.coast-paste {
+  display: block;
+  width: 100%;
+  min-height: 32dvh;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.65;
+  padding: 14px;
+  border-radius: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  border: 1px solid var(--coast-line);
+}
+
+.coast-add h3 {
+  font-weight: 680;
+}
+dialog.coast-dialog .reading-dialog-body .coast-removal-warning {
+  margin: 24px 0 0;
+  color: var(--coast-danger);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-languages button:has(small) {
+  min-height: 72px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-languages {
+  padding: 4px 0 6px;
+}
+
+.position-info,
+.position-owner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--coast-ink);
+  font:
+    600 16px/1.4 DM,
+    system-ui,
+    sans-serif;
+}
+.position-info {
+  margin: 14px 0 26px;
+}
+.coast-recovery-thumb {
+  flex: none;
+  width: 58px;
+  height: 58px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.coast-recovery-thumb svg,
+.coast-recovery-cover svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.coast-recovery-cover {
+  display: none;
+}
+@media (max-width: 767px) and (min-height: 660px) {
+  .playback-screen .coast-recovery-cover {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: var(--coast-surface);
+    padding: 52px 24px 0;
+    color: var(--coast-ink);
+    pointer-events: none;
+  }
+  .coast-recovery-cover > div {
+    width: 100%;
+    height: min(24dvh, 202px);
+    overflow: hidden;
+    border-radius: 18px;
+    flex: none;
+  }
+  .coast-recovery-cover strong {
+    font-size: 26px;
+    line-height: 1.3;
+    letter-spacing: -0.035em;
+  }
+  .coast-recovery-cover small {
+    font-size: 15px;
+    color: var(--coast-muted);
+  }
+}
+.position-info small,
+.position-note {
+  display: block;
+  font:
+    400 14px/1.55 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-muted);
+  margin: 4px 0;
+}
+.position-owner {
+  border: 0;
+  background: none;
+  width: 100%;
+  justify-content: space-between;
+}
+.position-owner i {
+  display: flex;
+  width: 45px;
+  border-radius: 24px;
+  background: var(--coast-switch);
+  padding: 3px;
+}
+.position-owner i:before {
+  content: "";
+  background: var(--coast-on-accent);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.position-owner[aria-checked="true"] i {
+  justify-content: flex-end;
+  background: var(--coast-accent);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-done.position-keep {
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  margin-top: 8px;
+}
+.reading-dialog-footer:has(.position-keep) button:first-child {
+  gap: 8px;
+}
+.reading-dialog-footer:has(.position-keep) button:disabled {
+  opacity: 0.45;
+}
+
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open]:has(.position-info),
+  dialog.reading-dialog.coast-dialog[open]:has(.position-info) > div {
+    height: auto;
+  }
+}
+dialog.coast-dialog[open] button.position-owner {
+  padding: 0;
+  background: none;
+}
+
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open]:has(.voice-missing),
+  dialog.reading-dialog.coast-dialog[open]:has(.voice-missing) > div {
+    height: auto;
+  }
+}
+.voice-missing {
+  font:
+    400 15px/1.55 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-ink);
+}
+.voice-missing > svg {
+  width: 60px;
+  height: 60px;
+  padding: 17px;
+  border-radius: 20px;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+.voice-missing p {
+  margin: 12px 0;
+}
+.voice-missing p + p {
+  border-radius: 17px;
+  padding: 18px;
+  background: var(--coast-soft);
+}
+dialog.coast-dialog[open] .voice-missing small {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] button.voice-dismiss {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 26px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font:
+    650 16px DM,
+    system-ui,
+    sans-serif;
+}
+
+.coast-moment-preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px;
+  background: var(--coast-soft);
+  border-radius: 16px;
+  font-size: 19px;
+  line-height: 1.75;
+}
+.moment-lines h3 {
+  margin: 16px 0 6px;
+  font-weight: 650;
+}
+.moment-lines > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--coast-line);
+}
+dialog.reading-dialog.coast-dialog[open] .moment-lines > div button {
+  padding: 12px 0;
+  background: none;
+  color: var(--coast-ink);
+  text-align: left;
+  border: none;
+  min-width: 44px;
+}
+.moment-lines > div button:first-child {
+  flex: 1;
+}
+.moment-lines small {
+  display: block;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .moment-lines button[aria-pressed="true"] svg {
+  fill: var(--coast-accent);
+  color: var(--coast-accent);
+}
+
+.coast-rating-warning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  color: var(--coast-ink);
+  background: color-mix(in srgb, var(--coast-warning) 16%, transparent);
+}
+.coast-rating-warning > svg {
+  flex: none;
+  color: var(--coast-warning);
+}
+
+dialog.reading-dialog.coast-dialog[open] .file-cancel.coast-sheet-done {
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.coast-dialog .file-contents {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+}
+
+dialog.reading-dialog.coast-dialog[open] .coast-model-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  background: transparent;
+  padding: 0;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--coast-focus);
+  font-weight: 650;
+}
+
+dialog.coast-dialog[open] .coast-moment-preview button {
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--coast-focus);
+  background: var(--coast-surface);
+}
+.player-settings-body .sleep-timer-panel {
+  position: static;
+  width: 100%;
+  max-width: 100%;
+}
+.player-settings-body .sleep-timer {
+  display: block;
+  width: 100%;
+}
+
+.player-settings-body .coast-episode-transcript h3 {
+  margin: 16px 0 8px;
+  font-size: 18px;
+}
+dialog.coast-dialog[open] .coast-episode-transcript label.pref-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 58px;
+  margin: 0;
+  border-bottom: 1px solid var(--coast-line);
+}
+.coast-episode-transcript small {
+  display: block;
+  color: var(--coast-muted);
+}
+.player-settings-body section[aria-label="Target words"] {
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+}
+dialog.coast-dialog[open]
+  .player-settings-body
+  button[aria-controls="target-words-details"] {
+  min-height: 64px;
+  padding: 0;
+  background: none;
+  border-bottom: 1px solid var(--coast-line);
+  border-radius: 0;
+}
+
+.moment-lines > div button:first-child span {
+  font-size: 17px;
+  line-height: 1.75;
+  font-weight: 600;
+}
+.moment-lines > div button:first-child small {
+  font-size: 14px;
+}
+
+dialog.reading-dialog.coast-dialog[open] .coast-sheet-row.show-option {
+  min-height: 66px;
+}
+
+/* A single scroll owner keeps gestures in the active dialog, including
+   a second dialog opened from a scrollable card or its footer. */
+dialog.coast-dialog.reading-dialog[open] {
+  box-sizing: border-box;
+  overflow: hidden;
+}
+dialog.coast-dialog.reading-dialog[open] > div {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  min-height: 0;
+  min-width: 0;
+}
+dialog.coast-dialog.reading-dialog[open] > div > header,
+dialog.coast-dialog.reading-dialog[open] > div > footer {
+  flex: none;
+}
+dialog.coast-dialog.reading-dialog[open] > div > .reading-dialog-body {
+  display: block;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  scroll-padding-block: 12px;
+}
+dialog.coast-dialog.reading-dialog[open] > div > .reading-dialog-footer {
+  max-height: 45dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 767px) {
+  html
+    dialog.coast-dialog.reading-dialog[open][data-coast-sheet]:not(
+      [data-page]
+    ) {
+    inset-block: auto 0;
+    height: var(--coast-sheet-height);
+    min-height: 0;
+    max-height: var(--coast-sheet-height);
+    margin: auto 0 0;
+    border-radius: 25px 25px 0 0;
+  }
+  dialog.coast-dialog.reading-dialog[open] > div {
+    height: 100%;
+  }
+  dialog.coast-dialog.reading-dialog[open] > div > .reading-dialog-footer {
+    max-height: 35dvh;
+  }
+}
+@media (max-height: 540px) {
+  dialog.coast-dialog.reading-dialog[open] > div > header {
+    padding-block: 8px 4px;
+  }
+  dialog.coast-dialog.reading-dialog[open] > div > .reading-dialog-footer {
+    padding-block: 6px max(6px, env(safe-area-inset-bottom));
+  }
+}

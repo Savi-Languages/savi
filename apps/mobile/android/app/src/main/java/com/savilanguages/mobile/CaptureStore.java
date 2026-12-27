@@ -2,6 +2,9 @@ package com.savilanguages.mobile;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.*;
 
@@ -46,9 +49,17 @@ final class CaptureStore {
   }
   private Properties read(String id) throws IOException {Properties p=new Properties();try(InputStream in=new FileInputStream(metadata(id))){p.load(in);}return p;}
   private void save(String id,Properties p) throws IOException {
-    File next=new File(directory,id+".partial");
-    try(FileOutputStream out=new FileOutputStream(next)){p.store(out,null);out.getFD().sync();}
-    if(!next.renameTo(metadata(id)))throw new IOException("Could not save recording details");
+    Path target = metadata(id).toPath();
+    Path next = Files.createTempFile(directory.toPath(), id, ".partial");
+    try {
+      try (FileOutputStream out = new FileOutputStream(next.toFile())) {
+        p.store(out, null);
+        out.getFD().sync();
+      }
+      Files.move(next, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(next);
+    }
   }
   synchronized void finish(String id,long duration,boolean audible,String error) throws IOException {
     Properties p=read(id);p.setProperty("durationMs",Long.toString(duration));

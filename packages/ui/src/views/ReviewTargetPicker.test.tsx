@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn() }));
 vi.mock("../lib/instances", () => ({
+  api: { baseUrl: "local", token: "dev:targets" },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -44,15 +45,16 @@ it(
         .getByRole("button", { name: "Other words I don’t know" })
         .getAttribute("aria-expanded"),
     ).toBe("false");
-    expect(screen.getByText("Expand")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Other words I don’t know" }),
     );
-    expect(screen.getByText("Collapse")).toBeTruthy();
-    expect(screen.getByText(/sentence and audio/)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Other words" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("checkbox", { name: "検察官" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "義務付けられる" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save 2 targets" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add 2 to this session" }),
+    );
     await screen.findByRole("status");
     expect(mocks.save).toHaveBeenCalledWith("/parent/targets", "POST", {
       targets: [
@@ -61,6 +63,17 @@ it(
       ],
     });
     expect(added).toHaveBeenCalledWith([{ id: "a" }, { id: "b" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Close Other words" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Other words I don’t know" }),
+    );
+    const existing = screen.getByRole("checkbox", { name: /検察官/ });
+    expect(existing.hasAttribute("disabled")).toBe(true);
+    expect(existing.textContent).toContain("Saved");
+    fireEvent.click(screen.getByRole("checkbox", { name: "制約" }));
+    expect(
+      screen.getByRole("button", { name: "Add 1 to this session" }),
+    ).toBeTruthy();
   },
 );
 it.each(["timed", "untimed"])(
@@ -76,23 +89,24 @@ it.each(["timed", "untimed"])(
     );
     const status = await screen.findByRole("status");
     expect(status.textContent).toBe(
-      "Word suggestions are unavailable. Enter a phrase from this line.",
+      "Word suggestions are unavailable. You can still enter an " +
+        "expression from the subtitle.",
     );
     const input = screen.getByRole("textbox", {
       name: "Another word or expression",
     });
     const select = screen.getByRole("button", { name: "Select expression" });
-    expect(input.getAttribute("placeholder")).toBe(
-      "Copy a phrase from this line",
-    );
+    expect(input.getAttribute("placeholder")).toBe("Copy from this subtitle");
     fireEvent.change(input, { target: { value: "別の言葉" } });
     fireEvent.click(select);
     expect(screen.getByRole("alert").textContent).toBe(
-      "Use the exact word or phrase from this line.",
+      "Use the exact word or expression shown in the subtitle.",
     );
     fireEvent.change(input, { target: { value: "ありもしない制約" } });
     fireEvent.click(select);
-    fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add 1 to this session" }),
+    );
     await screen.findByRole("alert");
     expect(
       screen
@@ -118,7 +132,9 @@ it("escapes reserved card ID characters for untimed targets", async () => {
     screen.getByRole("button", { name: "Other words I don’t know" }),
   );
   fireEvent.click(await screen.findByRole("checkbox", { name: "制約" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save 1 target" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Add 1 to this session" }),
+  );
   await screen.findByRole("status");
   expect(mocks.save).toHaveBeenCalledWith(
     "/spotify%3Atrack%2Fid%3F%23%25/targets",
@@ -142,4 +158,38 @@ it("describes untimed targets as sentence review", async () => {
     await screen.findByText(/separate review with this sentence/),
   ).toBeTruthy();
   expect(screen.queryByText(/sentence and audio/)).toBeNull();
+});
+
+it("blocks saving the same lemma again by exact quote", async () => {
+  mocks.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      tokens: [{ text: "義務付けられる", lemma: "義務付ける" }],
+    }),
+  });
+  const loadSaved = vi.fn(async () => ["義務付ける", "ありもしない制約"]);
+  render(
+    <ReviewTargetPicker item={item} onAdded={vi.fn()} loadSaved={loadSaved} />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Other words I don’t know" }),
+  );
+  const saved = await screen.findByRole("checkbox", {
+    name: /義務付けられる.*Saved/,
+  });
+  expect(saved.hasAttribute("disabled")).toBe(true);
+  expect(
+    screen
+      .getByRole("checkbox", { name: /ありもしない制約.*Saved/ })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Another word or expression" }),
+    { target: { value: "義務付けられる" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Select expression" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Already saved",
+  );
+  expect(mocks.save).not.toHaveBeenCalled();
 });

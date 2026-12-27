@@ -1,0 +1,78 @@
+.pick-settings p,
+.pick-settings small {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+  font-weight: 510;
+  line-height: 1.55;
+}
+.pick-settings p {
+  margin: 0 0 14px;
+}
+body .pick-settings > label {
+  margin: 0;
+  flex-direction: row;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 660;
+  border-bottom: 1px solid var(--coast-line);
+  padding: 13px 0;
+}
+.pick-settings select {
+  border: 1px solid var(--coast-line);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 510;
+  padding: 8px;
+  min-height: 40px;
+  max-width: 44%;
+  color: var(--coast-ink);
+  background: var(--coast-surface);
+}
+.pick-settings input {
+  appearance: none;
+  flex: none;
+  background: var(--coast-switch);
+  padding: 3px;
+  width: 46px;
+  height: 26px;
+  border-radius: 20px;
+}
+.pick-settings input:before {
+  display: block;
+  content: "";
+  background: var(--coast-on-accent);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.pick-settings input:checked {
+  background: var(--coast-accent);
+}
+.pick-settings input:checked:before {
+  transform: translateX(20px);
+}
+.pick-settings > div {
+  display: flex;
+  gap: 10px;
+  margin: 16px 0 24px;
+}
+.pick-settings button {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 24px;
+  font-weight: 660;
+  background: var(--coast-soft);
+}
+body .pick-settings > div > button[data-picks]:first-child {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+}
+.pick-settings h3 {
+  font-size: 20px;
+  font-weight: 680;
+  margin-bottom: 10px;
+}

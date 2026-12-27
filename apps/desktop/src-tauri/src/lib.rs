@@ -9,6 +9,46 @@ use tauri::{
     Manager, WindowEvent,
 };
 
+#[derive(serde::Serialize)]
+struct PackStatus {
+    bytes: u64,
+    ready: bool,
+}
+
+#[tauri::command]
+async fn language_pack(
+    lang: String,
+    download: bool,
+) -> Result<Option<PackStatus>, String> {
+    let Some(pack) = savi_daemon::language_packs::required(&lang) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if download {
+            pack.install(|url| {
+                let response = ureq::AgentBuilder::new()
+                    .redirects(0)
+                    .timeout(std::time::Duration::from_secs(90))
+                    .build()
+                    .get(url)
+                    .call()
+                    .map_err(std::io::Error::other)?;
+                if response.status() != 200 {
+                    return Err(std::io::Error::other("unexpected status"));
+                }
+                Ok(response.into_reader())
+            })
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(Some(PackStatus {
+            bytes: pack.bytes(),
+            ready: pack.ready(),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn get_today_stats() -> savi_daemon::stats::TodayStats {
     savi_daemon::stats::fake_today_stats()
@@ -495,9 +535,9 @@ fn install_capture_fault_alerts(
             // `blocking_show` from a non-main thread would park it (taking the
             // recorder with it) until the user clicked.
             app.dialog()
-                .message(fault.detail)
+                .message(fault.detail.replace("Savi", "Soak"))
                 .kind(MessageDialogKind::Error)
-                .title(fault.title)
+                .title(fault.title.replacen("Savi", "Soak", 1))
                 .show(|_| {});
         },
     ));
@@ -561,6 +601,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
+            set_background_listening,
+            language_pack,
             record_system_audio,
             get_server_info,
             take_previous_unclean_exit,
@@ -596,6 +638,10 @@ pub fn run() {
             // ── Daemon: the always-on server the whole design hangs off ──
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;
+            savi_daemon::language_packs::configure(
+                data_dir.join("language-packs"),
+            )
+            .map_err(|_| "language pack directory already configured")?;
             // Dogfood builds of the retired shared-sign-in branch published the
             // account's access token to session.json here. That design is gone
             // (the extension owns its sign-in now), but the file it left behind
@@ -673,6 +719,8 @@ pub fn run() {
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
             state.outbox.clear();
+            state.tap_hub.set_ambient_enabled(false);
+            app.manage(state.tap_hub.clone());
             app.manage(state.clone());
             let sync_state = std::sync::Arc::new(cloud_sync::SyncState::new(
                 state.outbox.clone(),
@@ -708,7 +756,7 @@ pub fn run() {
             let show_i = MenuItem::with_id(
                 app,
                 "show",
-                "Show Savi",
+                "Show Soak",
                 true,
                 None::<&str>,
             )?;
@@ -884,4 +932,12 @@ mod log_tests {
         assert_eq!(truncated, "a".repeat(499));
         assert!(truncated.len() <= 500);
     }
+}
+
+#[tauri::command]
+fn set_background_listening(
+    hub: tauri::State<'_, std::sync::Arc<savi_daemon::tap::hub::TapHub>>,
+    enabled: bool,
+) {
+    hub.set_ambient_enabled(enabled);
 }

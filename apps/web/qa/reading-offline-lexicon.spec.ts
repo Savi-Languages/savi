@@ -1,14 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { rainLookup, roofLookup } from "./readingLookups";
 import { readFileSync } from "node:fs";
-
-// Vite serves a JS module at .bin?import&url before the worker fetches
-// the actual pack. Blocking the module prevents the reader from booting.
-const packUrl = (url: URL) =>
-  /\/jmdict-v1(?:-[\w-]+)?\.bin$/.test(url.pathname) &&
-  !url.searchParams.has("import") &&
-  !url.searchParams.has("url");
-
+// Development serves the source name. Release builds add a content hash.
+// Vite also serves a script at the asset URL with ?import&url.
+// Intercept only the binary, so a failed download still boots the app.
+const packUrl = /\/jmdict-v1(?:-[\w-]+)?\.bin(?:\?(?!import(?:&|$)).*)?$/;
 const manifest = JSON.parse(
   readFileSync(
     new URL(
@@ -26,8 +21,12 @@ test(
     test.setTimeout(90000);
     await page.goto("/qa/reading.html?expression=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
+      .click();
+    await page
+      .getByText("Offline Japanese dictionary", { exact: true })
       .click();
     await page
       .getByRole("button", {
@@ -43,12 +42,14 @@ test(
     await page.route(packUrl, (route) => route.abort());
     await page.goto("/qa/reading.html?expression=1&studyOffline=1");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", roofLookup).click();
+    await page
+      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
+      .click();
     await expect(
       page.getByRole("dialog", { name: "屋根裏", exact: true }),
     ).toBeVisible({ timeout: 30000 });
     await expect(
-      page.getByText(/From your offline Japanese dictionary/),
+      page.getByText("Offline dictionary", { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("dialog").getByText(/attic/)).toBeVisible();
     await expect(
@@ -67,8 +68,12 @@ test(
       page.locator(".reading-quote .reading-selected-word"),
     ).toHaveCount(1);
     await page.getByRole("button", { name: "Close 屋根", exact: true }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
+      .click();
+    await page
+      .getByText("Offline Japanese dictionary", { exact: true })
       .click();
     await page
       .getByRole("button", { name: "Remove offline dictionary", exact: true })
@@ -90,9 +95,11 @@ test("a broken dictionary download gives a recoverable error", async ({
   );
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Offline Japanese dictionary", { exact: true }).click();
   await page
     .getByRole("button", { name: "Download Japanese dictionary", exact: true })
     .click();
@@ -122,8 +129,12 @@ test(
     });
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
+      .click();
+    await page
+      .getByText("Offline Japanese dictionary", { exact: true })
       .click();
     await page
       .getByRole("button", {
@@ -141,13 +152,20 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     try {
-      await page.getByRole("button", rainLookup).first().click();
+      await page
+        .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+        .first()
+        .click();
       await expect(
         page.getByRole("dialog", { name: "雨", exact: true }),
       ).toContainText("rain", { timeout: 5000 });
       await page.getByRole("button", { name: "Close 雨", exact: true }).click();
+      await page.getByRole("button", { name: "Book options" }).click();
       await page
         .getByRole("button", { name: "Reader settings", exact: true })
+        .click();
+      await page
+        .getByText("Offline Japanese dictionary", { exact: true })
         .click();
       await page
         .getByRole("button", {
@@ -179,13 +197,18 @@ test("a same-size corrupted pack is rejected before installation", async ({
   );
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
+  await page.getByText("Offline Japanese dictionary", { exact: true }).click();
   await page
     .getByRole("button", { name: "Download Japanese dictionary", exact: true })
     .click();
-  await expect(page.getByText(/Dictionary verification failed/)).toBeVisible();
+  // The worker must receive and hash the entire pack before rejecting it.
+  await expect(page.getByText(/Dictionary verification failed/)).toBeVisible({
+    timeout: 30000,
+  });
   await expect(
     page.getByText("Japanese dictionary available offline", { exact: true }),
   ).toBeHidden();
@@ -201,8 +224,102 @@ test("blocked workers preserve online dictionary lookup", async ({ page }) => {
   });
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", rainLookup).click();
+  await page
+    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
+    .click();
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toContainText("rain");
 });
+
+test(
+  "a delayed expression suggestion " +
+    "preserves a range already being " +
+    "edited",
+  async ({ page }) => {
+    test.setTimeout(90000);
+    await page.addInitScript(() => {
+      const WorkerImpl = window.Worker;
+      window.Worker = class extends WorkerImpl {
+        postMessage(
+          data: { id: number; type: string },
+          ...transfer: unknown[]
+        ) {
+          if (data.type !== "longest") {
+            Reflect.apply(WorkerImpl.prototype.postMessage, this, [
+              data,
+              ...transfer,
+            ]);
+            return;
+          }
+          document.documentElement.dataset.qaPrefixPending = "true";
+          window.addEventListener(
+            "qa-release-prefix",
+            () => {
+              this.dispatchEvent(
+                new MessageEvent("message", {
+                  data: {
+                    id: data.id,
+                    result: {
+                      lang: "ja",
+                      term: "屋根裏",
+                      entries: [
+                        {
+                          kanji: [],
+                          readings: ["やねうら"],
+                          senses: [{ pos: [], glosses: ["attic"] }],
+                        },
+                      ],
+                    },
+                  },
+                }),
+              );
+            },
+            { once: true },
+          );
+        }
+      } as typeof Worker;
+    });
+    await page.goto("/qa/reading.html?expression=1");
+    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    // The prefix reply is held below, but this is an installed dictionary.
+    await page.getByRole("button", { name: "Book options" }).click();
+    await page.getByRole("button", { name: "Reader settings" }).click();
+    await page
+      .getByText("Offline Japanese dictionary", { exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Download Japanese dictionary" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Remove offline dictionary" }),
+    ).toBeVisible({ timeout: 60000 });
+    await page.getByRole("button", { name: "Close Reader settings" }).click();
+    await page
+      .getByRole("button", { name: "屋根 (やね): look up", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "屋根", exact: true });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-qa-prefix-pending",
+      "true",
+    );
+    await dialog.getByText("Choose a word or phrase", { exact: true }).click();
+    const selection = page.getByRole("dialog", { name: "Select a phrase" });
+    const character = selection.getByRole("button", {
+      name: "Character 2: 根",
+      exact: true,
+    });
+    await character.click();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa-release-prefix")),
+    );
+    await expect(character).toHaveAttribute("aria-pressed", "true");
+    await expect(selection.locator(".coast-range-preview strong")).toHaveText(
+      "根",
+    );
+    await page.keyboard.press("Escape");
+    await expect(
+      dialog.getByText("Show examples and AI explanation", { exact: true }),
+    ).toBeVisible();
+  },
+);

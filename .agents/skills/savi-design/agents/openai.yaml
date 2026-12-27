@@ -1,0 +1,6 @@
+interface:
+  display_name: "Savi Design"
+  short_description: "Plan shared Savi changes across client boundaries"
+
+policy:
+  allow_implicit_invocation: false

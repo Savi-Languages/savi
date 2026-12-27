@@ -15,10 +15,14 @@ import { configurePlaybackElement } from "@ui/lib/playbackElement";
 import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
 import { nativeAudio } from "./nativeAudio";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
+import { api } from "@ui/lib/instances";
+import { cachedNativeFetch } from "./nativeFetch";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
 configureReadingAudioStorage(mobileReadingAudioStorage);
 const { installNativeBack } = await import("./nativeBack");
 void installNativeBack();
-await import("../../web/qa/reading");
+const { sampleFetch } = await import("../../web/qa/reading");
+if (new URLSearchParams(location.search).has("nativeReadingCache"))
+  api.setFetchFn(cachedNativeFetch(sampleFetch));
 export {};

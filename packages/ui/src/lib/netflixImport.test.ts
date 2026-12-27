@@ -58,6 +58,18 @@ describe("Netflix CSV", () => {
       expect(dateParts("2026-09-01", "ymd")).toBe("2026-09-01");
     },
   );
+  it("reports incomplete and non-decimal dates in the CSV preview", () => {
+    const dates = ["9/1/", "9/1/0000", "0x9/1/26", "9/1/20260"];
+    const csv = [
+      "Title,Date",
+      ...dates.map((date) => "Invalid," + date),
+      "Valid,9/1/00",
+    ].join("\n");
+    const result = parseNetflixCsv(csv, "mdy");
+    expect(result.errors.map((error) => error.line)).toEqual([2, 3, 4, 5]);
+    expect(result.rows.map((record) => record.date)).toEqual(["2000-09-01"]);
+  });
+
   it(
     "numbers duplicates per title/date so prepended unrelated rows never " +
       "change IDs",
@@ -150,6 +162,13 @@ describe("Netflix CSV", () => {
     "dedupes by row ID, " + "never guesses unknown captured identities",
     async () => {
       const sessions = await buildImportedSessions(row, identity, options);
+      const pending = new Set([`netflix:${await importRowId(row, options)}`]);
+      expect(await classifyImport(row, null, [], {}, options, pending)).toBe(
+        "queued",
+      );
+      expect(
+        await classifyImport(row, null, sessions, {}, options, pending),
+      ).toBe("already-imported");
       expect(await classifyImport(row, identity, sessions, {}, options)).toBe(
         "already-imported",
       );

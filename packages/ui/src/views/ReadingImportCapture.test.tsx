@@ -14,17 +14,48 @@ vi.mock("../lib/readingLocalTools", () => ({
 }));
 vi.mock("../lib/readingImportMedia", () => ({
   READING_MODELS: [],
+  canTranscribeReadingAudio: () => true,
   readingDefaultModel: () => "test",
   readingModelDescription: () => "",
   transcribeReadingAudio: vi.fn(),
 }));
-HTMLDialogElement.prototype.showModal = function () {
-  this.open = true;
-};
-HTMLDialogElement.prototype.close = function () {
-  this.open = false;
-};
 afterEach(cleanup);
+it("keeps a newly chosen file while restoring its companion file", async () => {
+  let finish!: (value: unknown) => void;
+  const cache = {
+    get: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  };
+  const repository = new ReadingRepository("restore", cache as never);
+  render(
+    <ReadingImport
+      lang="ja"
+      repository={repository}
+      onAdded={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Audiobook"), {
+    target: { files: [new File(["new"], "new.wav")] },
+  });
+  const file = { type: "text/plain", bytes: new ArrayBuffer(3) };
+  finish({
+    text: { ...file, name: "existing.txt" },
+    audio: { ...file, name: "previous.wav" },
+    title: "My book",
+    author: "",
+    model: "test",
+    align: false,
+  });
+  await screen.findByText("existing.txt");
+  expect(screen.getByText("new.wav")).toBeTruthy();
+  expect(screen.queryByText("previous.wav")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Add to my library" }),
+  ).toBeTruthy();
+});
 it(
   "preserves device capture provenance when an older transcript draft is " +
     "reviewed",

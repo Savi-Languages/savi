@@ -215,7 +215,7 @@ private final class CapturePickerController: UIViewController {
     picker.heightAnchor.constraint(equalToConstant: 64).isActive = true
     picker.widthAnchor.constraint(equalToConstant: 64).isActive = true
     let done = UIButton(type: .system)
-    done.setTitle("Return to Savi", for: .normal)
+    done.setTitle("Return to Soak", for: .normal)
     done.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     done.addTarget(self, action: #selector(close), for: .touchUpInside)
     let stack = UIStackView(arrangedSubviews: [title, instructions, picker, done])

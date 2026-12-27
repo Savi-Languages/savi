@@ -3,10 +3,33 @@ import {
   parseReadingImport,
   portableReadingJson,
   activeReadingIndex,
+  mostRecentReadingIndex,
   validateReadingDocument,
 } from "./reading";
 
 describe("reading imports", () => {
+  it("preserves wrapped prose, decimals, quotes and headings", () => {
+    const english = parseReadingImport(
+      "book.md",
+      "Intro\n# Morning\nIt costs\n3.50 today. Is that right?",
+      "en",
+    );
+    expect(english.sentences.map((s) => s.text)).toEqual([
+      "Intro",
+      "# Morning",
+      "It costs 3.50 today.",
+      "Is that right?",
+    ]);
+    const japanese = parseReadingImport(
+      "book.txt",
+      "「晴れ\nた。」\n次は雨。",
+      "ja",
+    );
+    expect(japanese.sentences.map((s) => s.text)).toEqual([
+      "「晴れた。」",
+      "次は雨。",
+    ]);
+  });
   it("preserves exact Japanese text, supplied word times and ruby", () => {
     const doc = parseReadingImport(
       "book.json",
@@ -57,6 +80,30 @@ describe("reading imports", () => {
         endMs: 2200,
       });
     }
+  });
+  it("keeps subtitle readings out of the sentence and skips VTT notes", () => {
+    const source = [
+      "WEBVTT",
+      "",
+      "NOTE editing reference",
+      "00:00.100 --> 00:00.500",
+      "Take two.",
+      "",
+      "00:01.100 --> 00:02.200",
+      "<ruby>雨<rt>あめ</rt></ruby> &amp; <ruby>雪<rt>ゆき</rt></ruby>。",
+    ].join("\n");
+    const doc = parseReadingImport("Weather.vtt", source, "ja");
+    expect(doc.sentences).toEqual([
+      {
+        text: "雨 & 雪。",
+        startMs: 1100,
+        endMs: 2200,
+        furigana: [
+          { word: "雨", reading: "あめ" },
+          { word: "雪", reading: "ゆき" },
+        ],
+      },
+    ]);
   });
   it("rejects malformed, oversized, reversed and mismatched timing", () => {
     for (const value of [
@@ -118,6 +165,11 @@ it(
     expect(activeReadingIndex(spans, 150)).toBe(1);
     expect(activeReadingIndex(spans, 350)).toBe(3);
     expect(activeReadingIndex(spans, 250)).toBe(-1);
+    expect(
+      [0, 100, 200, 250, 300, 400, 260, 90].map((t) =>
+        mostRecentReadingIndex(spans, t),
+      ),
+    ).toEqual([-1, 1, 1, 1, 3, 3, 1, -1]);
   },
 );
 it("rejects coerced times and malformed word arrays", () => {

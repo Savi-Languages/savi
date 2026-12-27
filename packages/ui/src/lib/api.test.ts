@@ -604,3 +604,28 @@ it(
     );
   },
 );
+it("shares only successful lookups in one account and context", async () => {
+  let first = true;
+  const { client, calls } = makeClient(() => {
+    if (first) {
+      first = false;
+      return { status: 503 };
+    }
+    return { json: { text: "response", entries: [{}] } };
+  });
+  client.setToken("dev:a");
+  const read = (text = "previous") =>
+    client.translate("本", "en", "ja", text, "sentence");
+  await expect(read()).rejects.toThrow();
+  await Promise.all([read(), read()]);
+  await read();
+  expect(calls).toHaveLength(2);
+  await read("a different episode");
+  await client.getDict("ja", "本");
+  await client.getDict("ja", "本");
+  expect(calls).toHaveLength(4);
+  client.setToken("dev:b");
+  await read();
+  await client.getDict("ja", "本");
+  expect(calls).toHaveLength(6);
+});

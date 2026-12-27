@@ -1,13 +1,14 @@
 import type { ReadingDocument } from "./reading";
+export const READING_SAMPLE_ID = "1049364a-850a-4518-992c-8a1cacff45a8";
 /**
  * Original Savi example. Importing it is presentation state, never learning
  * evidence.
  */
 export function readingSample(): ReadingDocument {
   return {
-    id: "1049364a-850a-4518-992c-8a1cacff45a8",
+    id: READING_SAMPLE_ID,
     title: "雨の日の手紙",
-    author: "Savi · Original short story",
+    author: "Soak · Original short story",
     lang: "ja",
     chapters: [
       { title: "一 · 小さな封筒", sentence: 0 },

@@ -1,6 +1,12 @@
+import { listeningReviewItem, saveReadingTarget } from "./readingStudy";
 import { accountSubject } from "./accountSubject";
 import { api, queue } from "./instances";
-import { flaggedActions, studyEpisode } from "./episodeStudy";
+import {
+  episodeStudyFault,
+  flaggedActions,
+  hasTranscriptFallback,
+  studyEpisode,
+} from "./episodeStudy";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
@@ -12,22 +18,38 @@ export async function flagEpisodeLine(
   sidecar: Sidecar,
   lineId: number,
   analyzed?: { owner: string; lemmas: readonly string[] },
-): Promise<void> {
+  analysisUnavailable = false,
+): Promise<"bookmark" | "words"> {
   const owner = accountSubject(api.token);
   if (episode.source === "daemon") {
     await queue.enqueue("flag", { episodeId: episode.id, lineId });
-    return;
+    return "words";
   }
   if (analyzed && analyzed.owner !== owner)
     throw Error("Account changed. Reopen the episode.");
-  const result = analyzed ? undefined : await studyEpisode(episode, sidecar);
+  const result =
+    analyzed || analysisUnavailable
+      ? undefined
+      : await studyEpisode(episode, sidecar).catch((error: unknown) => {
+          if (!hasTranscriptFallback(error))
+            throw episodeStudyFault(error, "ui.lineFlag");
+          return undefined;
+        });
   if (accountSubject(api.token) !== owner)
     throw Error("Account changed. Reopen the episode.");
   const lemmas =
     analyzed?.lemmas ??
     result?.annotated.lines.find((line) => line.index === lineId)?.flagLemmas;
-  if (!lemmas) throw Error("Review words are unavailable. Please try again.");
-  if (lemmas.length === 0) throw Error("No words in this line need review.");
+  if (!lemmas?.length) {
+    const index = sidecar.lines.findIndex((line) => line.index === lineId);
+    const line = sidecar.lines[index];
+    if (!line?.text.trim()) throw Error("This subtitle has no text to save.");
+    await saveReadingTarget(
+      listeningReviewItem(episode, sidecar.lang, line, sidecar.lines, index),
+      false,
+    );
+    return "bookmark";
+  }
   await queue.enqueue("flaggedWords", {
     account: owner,
     actions: flaggedActions(
@@ -38,4 +60,5 @@ export async function flagEpisodeLine(
       Date.now(),
     ),
   });
+  return "words";
 }

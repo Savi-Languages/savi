@@ -30,6 +30,24 @@ export default function SleepTimerControl({
   onExpire?: () => void;
   audioRef: RefObject<HTMLAudioElement | null>;
 }) {
+  const timer = useSleepTimer(audioRef, onExpire);
+  const { beforePlay, expireIfDue } = timer;
+  useImperativeHandle(playback, () => ({ beforePlay, expireIfDue }), [
+    beforePlay,
+    expireIfDue,
+  ]);
+  return <TimerButton timer={timer} playButton={playButton} />;
+}
+
+export function TimerButton({
+  timer,
+  row = false,
+  playButton,
+}: {
+  timer: ReturnType<typeof useSleepTimer>;
+  row?: boolean;
+  playButton?: RefObject<HTMLButtonElement | null>;
+}) {
   const trigger = useRef<HTMLButtonElement>(null);
   // Expiry and episode end can both remove the focused Cancel button.
   const watchCancel = useCallback((button: HTMLButtonElement | null) => {
@@ -39,12 +57,6 @@ export default function SleepTimerControl({
         trigger.current?.focus({ preventScroll: true });
     };
   }, []);
-  const timer = useSleepTimer(audioRef, onExpire);
-  const { beforePlay, expireIfDue } = timer;
-  useImperativeHandle(playback, () => ({ beforePlay, expireIfDue }), [
-    beforePlay,
-    expireIfDue,
-  ]);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -84,7 +96,11 @@ export default function SleepTimerControl({
       <button
         ref={trigger}
         type="button"
-        className={`speed-btn sleep-timer-trigger${timer.active ? " on" : ""}`}
+        className={
+          row
+            ? "coast-sheet-row"
+            : `speed-btn sleep-timer-trigger${timer.active ? " on" : ""}`
+        }
         aria-label={
           timer.active ? `Sleep timer: ${countdown} remaining` : "Sleep timer"
         }
@@ -94,7 +110,13 @@ export default function SleepTimerControl({
         onClick={(event) => (open ? close(event) : setOpen(true))}
       >
         <Icon name="moon" size={18} />
-        <span aria-hidden="true">{timer.active ? countdown : "Sleep"}</span>
+        {row ? (
+          <span>
+            Sleep timer<small>{timer.active ? countdown : "Off"}</small>
+          </span>
+        ) : (
+          <span aria-hidden="true">{timer.active ? countdown : "Sleep"}</span>
+        )}
       </button>
       {open && (
         <div

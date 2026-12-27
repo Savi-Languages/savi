@@ -1,4 +1,7 @@
 import { studyApi } from "./studyApi";
+import { matchesLanguage } from "./languageTag";
+import { api } from "./instances";
+import { partOfSpeechLabel } from "./partOfSpeech";
 import type { WatchReviewItem } from "./watchReview";
 export interface RichReviewCard {
   html: string;
@@ -30,8 +33,8 @@ const defaults: CardDisplay = {
   pitch: true,
   screenshot: true,
   audio: true,
-  meaning: false,
-  kanji: false,
+  meaning: true,
+  kanji: true,
   examples: false,
   similar: false,
   opposites: false,
@@ -39,6 +42,13 @@ const defaults: CardDisplay = {
   furigana: true,
   context: true,
 };
+export function frontAudioEnabled() {
+  try {
+    return localStorage.getItem("savi.frontAudio") !== "off";
+  } catch {
+    return true;
+  }
+}
 export function readCardDisplay(): CardDisplay {
   try {
     const saved = JSON.parse(
@@ -61,6 +71,8 @@ export function saveCardDisplay(display: CardDisplay): void {
     /* usable for this session even without storage */
   }
 }
+export class MissingCloudCardRoute extends Error {}
+
 async function fetchReviewCard(
   item: WatchReviewItem,
   enrich = false,
@@ -70,7 +82,7 @@ async function fetchReviewCard(
     defaultPrompt?: boolean;
   } = {},
 ): Promise<RichReviewCard> {
-  if (item.lang && item.lang !== "ja")
+  if (item.lang && !matchesLanguage(item.lang, "ja"))
     throw Error("Rich card details currently support Japanese only.");
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(
@@ -84,7 +96,7 @@ async function fetchReviewCard(
       body: JSON.stringify({
         ...options,
         enrich,
-        lang: item.lang ?? "ja",
+        lang: "ja",
         episodeId: item.episodeId,
         lineText: item.lineText,
         term: item.focus,
@@ -93,6 +105,11 @@ async function fetchReviewCard(
     },
   );
   if (!response.ok) {
+    if (
+      daemonApi === api &&
+      (response.status === 404 || response.status === 405)
+    )
+      throw new MissingCloudCardRoute("The cloud card route is unavailable.");
     const detail = await response.json().catch(() => null);
     throw Error(
       detail?.error ??
@@ -105,6 +122,10 @@ export function splitCardSections(
   html: string,
 ): Partial<Record<CardSection, Element[]>> {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const tag of doc.querySelectorAll(".sense > .pos")) {
+    if (!tag.childElementCount)
+      tag.textContent = partOfSpeechLabel(tag.textContent ?? "");
+  }
   const result: Partial<Record<CardSection, Element[]>> = {};
   const selectors: Partial<Record<CardSection, string>> = {
     reading: ".reading",
@@ -165,7 +186,7 @@ export function loadReviewCard(
         // dictionary data.
         const savedKey = JSON.stringify([...identity, false]);
         requests.set(savedKey, request);
-        if (requests.size > 8) requests.delete(requests.keys().next().value!);
+        if (requests.size > 32) requests.delete(requests.keys().next().value!);
       }
       return result;
     })
@@ -174,7 +195,7 @@ export function loadReviewCard(
       throw error;
     });
   requests.set(key, request);
-  if (requests.size > 8) requests.delete(requests.keys().next().value!);
+  if (requests.size > 32) requests.delete(requests.keys().next().value!);
   return request;
 }
 

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Savi Build"
+  short_description: "Repair Savi behavior with paired regression checks"
+
+policy:
+  allow_implicit_invocation: false

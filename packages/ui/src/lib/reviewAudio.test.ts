@@ -1,15 +1,22 @@
 import { expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   episodes: vi.fn(),
-  library: vi.fn(),
+  files: vi.fn(),
+  saved: vi.fn(),
   sidecar: vi.fn(),
   audio: vi.fn(),
 }));
 vi.mock("./instances", () => ({
   api: {},
+  drive: { listReviewEpisodeFiles: mocks.files },
   daemonApi: { hasBaseUrl: true, getEpisodes: mocks.episodes },
 }));
-vi.mock("./immersion", () => ({ immersionLibrary: mocks.library }));
+vi.mock("./episodeDownloads", () => ({
+  nativeEpisodeDownloads: () => ({ list: mocks.saved }),
+}));
+vi.mock("./audioSyncSettings", () => ({
+  getAudioSync: () => ({ enabled: true }),
+}));
 vi.mock("./audioSource", () => ({
   resolveSidecar: mocks.sidecar,
   resolveAudioUrl: mocks.audio,
@@ -29,5 +36,32 @@ it("plays a local matching recording without waiting for Drive", async () => {
       lineStartMs: 788688,
     } as WatchReviewItem),
   ).toEqual({ url: "local-audio", startMs: 185000, endMs: 189000 });
-  expect(mocks.library).not.toHaveBeenCalled();
+  expect(mocks.files).not.toHaveBeenCalled();
 });
+
+it(
+  "requests only the selected episode " +
+    "when there is no downloaded " +
+    "recording",
+  async () => {
+    mocks.episodes.mockResolvedValue({ episodes: [] });
+    mocks.saved.mockResolvedValue([]);
+    const props = { saviCaptureId: "netflix_100", saviEpisodeId: "Violet/E07" };
+    mocks.files.mockResolvedValue(
+      ["audio", "sidecar"].map((kind) => ({
+        id: kind,
+        appProperties: { ...props, saviType: kind },
+      })),
+    );
+    mocks.sidecar.mockResolvedValue({
+      lines: [{ sourceStartMs: 100, startMs: 5, endMs: 55 }],
+    });
+    mocks.audio.mockResolvedValue({ url: "drive-audio" });
+    const result = await reviewAudio({
+      episodeId: "netflix:100",
+      lineStartMs: 100,
+    } as WatchReviewItem);
+    expect(mocks.files).toHaveBeenCalledWith("netflix:100");
+    expect(result).toEqual({ url: "drive-audio", startMs: 5, endMs: 55 });
+  },
+);

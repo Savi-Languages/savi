@@ -1,0 +1,98 @@
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open]:has(.book-display) {
+    height: min(77dvh, 636px);
+  }
+}
+.book-display legend,
+.book-display h3 {
+  font-weight: 650;
+  font-size: 18px;
+  line-height: 24px;
+  letter-spacing: -0.02em;
+  margin-bottom: 13px;
+}
+.book-display h3 {
+  margin-top: 24px;
+  margin-bottom: 18px;
+}
+dialog.reading-dialog.coast-dialog[open] .book-display fieldset label,
+dialog.coast-dialog[open] .book-display button {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  gap: 10px;
+  flex-direction: row;
+  margin: 0;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 550;
+  text-align: left;
+  padding: 0;
+  border-bottom: 1px solid var(--coast-line);
+  color: var(--coast-ink);
+  background: transparent;
+  border-radius: 0;
+}
+dialog.coast-dialog[open] .book-display button {
+  min-height: 68px;
+}
+.book-display label:last-child,
+.book-display button:last-child {
+  border: 0;
+}
+dialog.reading-dialog.coast-dialog[open] .book-display input[type="radio"] {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--coast-muted);
+  border-radius: 50%;
+  background: var(--coast-canvas);
+}
+.book-display small,
+.book-display p {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.book-display button i {
+  width: 45px;
+  height: 26px;
+  flex: none;
+  border-radius: 24px;
+  background: var(--coast-switch);
+  padding: 3px;
+}
+.book-display i:after {
+  display: block;
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: var(--coast-on-accent);
+  border-radius: 50%;
+}
+.book-display button[aria-checked="true"] i {
+  background: var(--coast-accent);
+}
+.book-display button[aria-checked="true"] i:after {
+  margin-left: auto;
+}
+
+dialog.reading-dialog.coast-dialog[open] .book-display input:checked {
+  border: 6px solid var(--coast-accent);
+}
+dialog.reading-dialog.coast-dialog[open]
+  .book-display
+  fieldset
+  label:last-child {
+  border: 0;
+}
+
+dialog.coast-dialog[open] .book-display button:last-child {
+  border-bottom: 0;
+}

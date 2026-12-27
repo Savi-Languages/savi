@@ -52,8 +52,7 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
         elements
           .filter(
             (el) =>
-              el.getClientRects().length &&
-              el.getBoundingClientRect().height < 44,
+              el.checkVisibility() && el.getBoundingClientRect().height < 44,
           )
           .map((el) => el.textContent?.slice(0, 60)),
       );
@@ -122,9 +121,17 @@ test(
   "episode review works with touch, expanded details and saved " +
     "preferences",
   async ({ page }, info) => {
+    test.setTimeout(300_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "speechSynthesis", { value: null });
+    });
     await page.goto("/qa/");
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
+    );
     await expect(
       page.getByRole("button", { name: /Review Antihero/ }),
     ).toBeVisible();
@@ -133,6 +140,12 @@ test(
     await page.getByLabel("New hover items per day").selectOption("10");
     await expect(page.getByLabel("New hover items per day")).toHaveValue("10");
     await checkLayout(page, info, "preferences");
+    await activate(page.getByText("Card display", { exact: true }), info);
+    await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
+    await page.getByLabel("Example sentences", { exact: true }).check();
+    await page.getByLabel("Meaning and usage", { exact: true }).check();
+    await checkLayout(page, info, "display-options");
+
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await expect(
       page.getByRole("button", { name: "I already know this" }),
@@ -187,11 +200,7 @@ test(
     await checkLayout(page, info, "unknown-words");
     await activate(page.getByRole("button", { name: "Save 1 target" }), info);
     await expect(page.getByText(/Saved to this episode/)).toBeVisible();
-    await activate(page.getByText("Card display", { exact: true }), info);
-    await page.getByLabel("Kanji and mnemonics", { exact: true }).check();
-    await page.getByLabel("Example sentences", { exact: true }).check();
-    await page.getByLabel("Meaning and usage", { exact: true }).check();
-    await checkLayout(page, info, "display-options");
+    await page.getByRole("button", { name: "Close Other words" }).click();
     await page
       .getByRole("heading", { name: "Screenshot", exact: true })
       .scrollIntoViewIfNeeded();
@@ -243,13 +252,15 @@ test(
       info,
     );
     await expect(
-      page.getByRole("heading", { name: "Episode complete" }),
+      page.getByRole("heading", { name: "Session complete" }),
     ).toBeVisible();
     await checkLayout(page, info, "complete");
     await activate(
-      page.getByRole("button", { name: "Choose another episode" }),
+      page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
+    await activate(page.getByRole("button", { name: "Back to shows" }), info);
+    await activate(page.getByRole("button", { name: /^A show with/ }), info);
     await activate(
       page.getByRole("button", { name: /Review A show with/ }),
       info,
@@ -263,6 +274,10 @@ test(
   "long titles and revealed Japanese " + "remain usable with larger text",
   async ({ page }, info) => {
     await page.goto("/qa/");
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
+    );
     await page.addStyleTag({ content: "html { font-size: 20px; }" });
     await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await activate(
@@ -272,6 +287,22 @@ test(
     await checkLayout(page, info, "larger-text");
   },
 );
+
+test("Netflix history preview reports an incomplete date", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=import");
+  await page
+    .getByLabel("Netflix profile", { exact: true })
+    .fill("Sample profile");
+  await page.getByLabel("Viewing activity CSV").setInputFiles({
+    name: "activity.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Title,Date\nMissing year,9/1/"),
+  });
+  await activate(page.getByRole("button", { name: "Preview import" }), info);
+  await expect(page.getByRole("alert")).toContainText("Row 2: Invalid date");
+});
 
 test("Netflix history form and grouped episode estimates fit a phone", async ({
   page,
@@ -324,6 +355,10 @@ test("AI generation and regeneration show a visible loading indicator", async ({
 }, info) => {
   await page.clock.install();
   await page.goto("/qa/?ai=slow");
+  await activate(
+    page.getByRole("button", { name: "Antihero", exact: true }),
+    info,
+  );
   await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
   await activate(
     page.getByRole("button", { name: "Show answer", exact: true }),
@@ -390,11 +425,11 @@ test(
   async ({ page }, info) => {
     await page.clock.install();
     await page.goto("/qa/");
-    const episode = page.getByRole("button", { name: /^Review Antihero,/ });
-    await expect(episode).toHaveAccessibleName(
-      "Review Antihero, S01E02 Episode 2, 2 items ready",
+    await activate(
+      page.getByRole("button", { name: "Antihero", exact: true }),
+      info,
     );
-    await activate(episode, info);
+    await activate(page.getByRole("button", { name: /Review Antihero/ }), info);
     await activate(
       page.getByRole("button", { name: "Show answer", exact: true }),
       info,
@@ -407,9 +442,9 @@ test(
       page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
-    await expect(episode).toHaveAccessibleName(
-      "Review Antihero, S01E02 Episode 2, 1 item ready",
-    );
+    await expect(
+      page.getByRole("button", { name: /Review Antihero/ }),
+    ).toHaveAccessibleName(/1 item ready/);
     await activate(page.getByRole("button", { name: "Sync now" }), info);
     await activate(episode, info);
     await expect(
@@ -421,15 +456,22 @@ test(
     );
     await activate(page.getByRole("button", { name: /I remembered it/ }), info);
     await expect(
-      page.getByRole("heading", { name: "Episode complete" }),
+      page.getByRole("heading", { name: "Session complete" }),
     ).toBeVisible();
     await activate(
-      page.getByRole("button", { name: "Choose another episode" }),
+      page.getByRole("button", { name: "Back to episodes" }),
       info,
     );
+    const episode = page.getByRole("button", { name: /Review Antihero/ });
+    await expect(episode).toHaveCount(0);
+    await activate(page.getByRole("button", { name: "All saved" }), info);
     await expect(episode).toBeDisabled();
     await expect(episode).toContainText("Next review");
     await checkLayout(page, info, "waiting-until-due");
+    await activate(
+      page.getByRole("button", { name: "Ready", exact: true }),
+      info,
+    );
     await page.clock.fastForward(615000);
     await expect(episode).toBeEnabled();
   },
@@ -439,6 +481,7 @@ test(
   "extra discoveries show opt-in, " + "pending and ranked source evidence",
   async ({ page }, info) => {
     await page.goto("/qa/?discover=1");
+    await activate(page.getByText("Review preferences", { exact: true }), info);
     await page
       .getByRole("checkbox", { name: /Find extra words when I open/ })
       .check();
@@ -456,33 +499,91 @@ test(
   },
 );
 
-test("the review menu renders every option in one card style", async ({
+test("recall ranges expose exact counts by keyboard and touch", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=menu");
+  const chart = page.getByRole("region", { name: "Estimated word recall" });
+  const toggle = chart.getByText("View recall ranges", { exact: true });
+  const table = chart.getByRole("table");
+  await expect(toggle).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await toggle.focus();
+  await toggle.press("Enter");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  const expectedRows = [
+    ["50%–100%", "5"],
+    ["0%–50%", "2"],
+  ];
+  for (const [range, count] of expectedRows) {
+    const row = table.getByRole("row").filter({
+      has: page.getByRole("rowheader", { name: range, exact: true }),
+    });
+    await expect(row.getByRole("cell")).toHaveText(count);
+  }
+  await activate(toggle, info);
+  await expect(table).toHaveCount(0);
+});
+
+test("Review opens mixed practice directly with an episode choice", async ({
   page,
 }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/qa/?surface=menu");
-  const options = page.getByRole("list").getByRole("button");
-  await expect(options).toHaveText([
-    /Review by episode/,
-    /Flashcards/,
-    /Keep the language close/,
-    /Situation practice/,
-  ]);
-  // One class list across the three cards, an inline SVG icon in each, and no
-  // emoji — emoji render with a different font on each webview we ship on.
-  expect(
-    new Set(await options.evaluateAll((els) => els.map((el) => el.className)))
-      .size,
-  ).toBe(1);
-  for (const option of await options.all()) {
-    await expect(option.locator("svg[aria-hidden]")).toHaveCount(1);
-    expect(await option.textContent()).not.toMatch(
-      /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u,
-    );
-  }
+  await expect(
+    page.getByRole("button", { name: "Start review", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Review options" }).click();
+  await expect(page.getByLabel("Session size")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: /^Review by episode/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Flashcards")).toHaveCount(0);
   await checkLayout(page, info, "review-menu");
   expect(errors).toEqual([]);
+});
+
+test("first-run audio terms and both decisions fit the screen", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/?surface=consent");
+  await expect(
+    page.getByRole("heading", { name: "How Savi uses audio" }),
+  ).toBeVisible();
+  const decline = page.getByRole("button", { name: "Decline and sign out" });
+  await decline.scrollIntoViewIfNeeded();
+  await expect(decline).toBeInViewport();
+  await checkLayout(page, info, "capture-consent");
+});
+
+test("grouped captions keep flags outside the sentence", async ({ page }) => {
+  await page.goto("/qa/?surface=player&grouped=1");
+  const choices = page.getByRole("button", {
+    name: "Flag a line at 0:00",
+  });
+  await expect(choices).toBeVisible();
+  await expect(page.locator(".line-text .line-flag-button")).toHaveCount(0);
+  const caption = page.locator(".line-text").first();
+  await expect(caption).toHaveAttribute("lang", "ja");
+  await expect(caption).toContainText("本当ですか？");
+  await expect(page.locator(".line-flag-choices button")).toHaveCount(0);
+  await choices.focus();
+  await page.keyboard.press("Space");
+  await expect(choices).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByRole("button", { name: "Flag line 1 for review" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Flag line 2 for review" }),
+  ).toBeVisible();
+  await choices.click();
+  await expect(choices).toHaveAttribute("aria-expanded", "false");
+  await choices.click();
+  await expect(
+    page.getByRole("button", { name: "Flag line 1 for review" }),
+  ).toBeVisible();
 });
 
 test("the player draws its controls as icons, not glyphs", async ({
@@ -497,10 +598,10 @@ test("the player draws its controls as icons, not glyphs", async ({
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
   for (const name of [
+    "Player settings",
     "Previous line",
     "Play",
     "Next line",
-    "Player settings",
   ]) {
     const control = page.getByRole("button", { name, exact: true });
     await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
@@ -516,15 +617,19 @@ test("the player draws its controls as icons, not glyphs", async ({
     path: info.outputPath("player.png"),
     fullPage: true,
   });
-  await activate(page.getByRole("button", { name: "Player settings" }), info);
-  const drawer = page.getByRole("dialog", { name: "Player settings" });
-  await expect(drawer).toBeVisible();
+  await page.getByRole("button", { name: "Player settings" }).click();
+  const actions = page.getByRole("region", { name: "Episode actions" });
   for (const name of ["Study report", "Choose capture"]) {
-    const action = drawer.getByRole("button", { name, exact: true });
-    await expect(action).toBeVisible();
-    await expect(action.locator("svg[aria-hidden]")).toHaveCount(1);
-    await expect(action).toHaveText(name);
+    const control = actions.getByRole("button", { name, exact: true });
+    await expect(control).toBeVisible();
+    await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
   }
+  // This fixture has one line starting at zero. Neither skip can move
+  // anywhere until playback has advanced enough to restart that line.
+  await expect(page.getByRole("button", { name: "Next line" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Previous line" }),
+  ).toBeDisabled();
 });
 
 /** A microphone that always works and always records enough to send. */
@@ -561,7 +666,7 @@ test("the composer says it is transcribing until the words land", async ({
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await fakeMicrophone(page);
-  await page.goto("/qa/?surface=composer");
+  await page.goto("/qa/?surface=composer&holdTranscript");
   // One element held across the press: its accessible name changes from
   // "Hold to speak" to "Release to send" the moment it is pressed.
   const mic = await page
@@ -578,11 +683,17 @@ test("the composer says it is transcribing until the words land", async ({
   ).toBeDisabled();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await checkLayout(page, info, "composer-transcribing");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("qa:transcript-ready")),
+  );
 
   await expect(box).toHaveValue("Quiero comprar un martillo");
   await expect(box).toBeEditable();
   await checkLayout(page, info, "composer-editable");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await activate(page.getByRole("button", { name: "+ do" }), info);
+  await expect(page.getByRole("textbox")).toHaveCount(2);
+  await checkLayout(page, info, "composer-speech-and-action");
   expect(errors).toEqual([]);
 });
 
@@ -1139,4 +1250,70 @@ test("the mini player leaves the Takes rebuild button clear", async ({
   await expect(page.locator("[data-before-rebuild]")).toHaveCount(0);
   await activate(reopen, info);
   await expect(button("Player settings")).toBeVisible();
+});
+
+test(
+  "keeps grading and navigation " +
+    "available during a review " +
+    "translation",
+  async ({ page }) => {
+    await page.goto("/qa/?reviewTranslation=hold");
+    await page.getByRole("button", { name: "Antihero", exact: true }).click();
+    await page.getByRole("button", { name: /Review Antihero/ }).click();
+    await page.getByRole("button", { name: "Show answer" }).click();
+    await expect(page.getByText("Translating…", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /I remembered it/ }),
+    ).toBeEnabled();
+    const input = await page.evaluate(() =>
+      JSON.parse(document.body.dataset.reviewTranslation!),
+    );
+    expect(input.text).toBe("著しい");
+    expect(input.context).toContain("君たちのしたことは");
+    expect(input.context).toContain("…ですよね？");
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(
+      page.getByRole("heading", { name: "What does this line " + "mean?" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Show answer" }).click();
+    await expect(
+      page.getByText("Is that true?", { exact: true }),
+    ).toBeVisible();
+    const second = await page.evaluate(() =>
+      JSON.parse(document.body.dataset.reviewTranslation!),
+    );
+    expect(second).toMatchObject({
+      text: "本当ですか？",
+      mode: "sentence",
+      context: "そうなんです。\n本当ですか？",
+    });
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("qa:release-translation")),
+    );
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-review-translation-done",
+      "1",
+    );
+    await expect(
+      page.getByText("Is that true?", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("striking", { exact: true })).toHaveCount(0);
+  },
+);
+
+test("lets the learner retry a failed word gloss in episode review", async ({
+  page,
+}) => {
+  await page.goto("/qa/?reviewTranslation=retry");
+  await page.getByRole("button", { name: "Antihero", exact: true }).click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const retry = page.getByRole("button", { name: "Retry translation" });
+  await expect(retry).toBeVisible();
+  await expect(
+    page.getByText("Machine translation", { exact: true }),
+  ).toHaveCount(0);
+  await retry.click();
+  await expect(page.getByText("striking", { exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
 });

@@ -63,6 +63,10 @@ describe("initialsOf", () => {
     expect(initialsOf("— Ted Lasso")).toBe("TL");
     expect(initialsOf("S.W.A.T.")).toBe("SW");
   });
+  it("keeps an apostrophe inside a title word", () => {
+    expect(initialsOf("Pan's Labyrinth")).toBe("PL");
+    expect(initialsOf("Howl’s Moving Castle")).toBe("HM");
+  });
 
   it("never returns empty", () => {
     expect(initialsOf("")).toBe("?");

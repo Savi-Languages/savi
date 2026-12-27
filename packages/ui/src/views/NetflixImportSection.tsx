@@ -1,8 +1,15 @@
+import "../coast/history-import.css";
+import Icon from "./Icon";
+import ReadingDialog from "./ReadingDialog";
+import LoadingLabel from "./LoadingLabel";
 import { createNetflixAi } from "../lib/netflixAi";
 import NetflixImportPreview from "./NetflixImportPreview";
-import type { NetflixPreviewRow as PreviewRow } from "../lib/netflixPreview";
+import {
+  viewingRecords,
+  type NetflixPreviewRow as PreviewRow,
+} from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import { LANGS, langName, useAppLang } from "../lib/appLang";
@@ -30,12 +37,22 @@ import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
 
 const DAY = 86_400_000;
-export default function NetflixImportSection() {
+const languages = new Intl.DisplayNames(["en"], { type: "language" });
+const zones = Intl.supportedValuesOf?.("timeZone") ?? [];
+
+export default function NetflixImportSection({
+  page = false,
+}: {
+  page?: boolean;
+}) {
   const appLang = useAppLang();
   const [lang, setLang] = useState(appLang);
+  const pickedLanguage = useRef(false);
   const [profile, setProfile] = useState("");
   const [order, setOrder] = useState<DateOrder>("mdy");
   const [zone, setZone] = useState(currentTimeZone);
+  const zoneList = useId();
+  const [filename, setFilename] = useState("");
   const [csv, setCsv] = useState("");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -49,10 +66,12 @@ export default function NetflixImportSection() {
   const [options, setOptions] = useState<ImportOptions | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [checking, showPreview] = useState(false);
   const [matching, setMatching] = useState<number | null>(null);
   const revision = useRef(0);
+  const fileSelection = useRef(0);
   const ai = useRef<ReturnType<typeof createNetflixAi> | null>(null);
-  const reset = () => {
+  const reset = useCallback(() => {
     revision.current++;
     ai.current = null;
     setRows([]);
@@ -61,7 +80,13 @@ export default function NetflixImportSection() {
     setStatus("");
     setErrors([]);
     setFault(null);
-  };
+  }, []);
+  useEffect(() => {
+    if (!pickedLanguage.current && appLang !== lang) {
+      reset();
+      setLang(appLang);
+    }
+  }, [appLang, lang, reset]);
   const input =
     "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border " +
     "bg-surface-2 px-3 text-base text-text";
@@ -89,6 +114,7 @@ export default function NetflixImportSection() {
             "imports.",
         );
       const parsed = parseNetflixCsv(csv, order);
+      const pending = await queue.pendingNetflixImports(opts.account);
       const settings = (await api.getSettings()).settings;
       const map: Record<string, MediaIdentity> = {};
       const stored = settings.mediaIdentity?.value;
@@ -200,7 +226,14 @@ export default function NetflixImportSection() {
         result.push({
           row,
           identity,
-          status: await classifyImport(row, identity, events, map, opts),
+          status: await classifyImport(
+            row,
+            identity,
+            events,
+            map,
+            opts,
+            pending,
+          ),
         });
         if (result.length % 25 === 0)
           setStatus(
@@ -232,12 +265,13 @@ export default function NetflixImportSection() {
         },
       });
       setRows(result);
+      showPreview(true);
       setHistory(events);
       setCaptureMap(map);
       setOptions(opts);
       setErrors(parsed.errors.map((e) => `Row ${e.line}: ${e.message}`));
       setStatus(
-        `${result.length} viewing records checked. Review matches and ` +
+        `${viewingRecords(result.length)} checked. Review matches and ` +
           "runtime estimates before importing." +
           (unavailable
             ? ` Metadata was unavailable for ${unavailable} records; ` +
@@ -276,6 +310,7 @@ export default function NetflixImportSection() {
     setBusy(true);
     try {
       let next = rows;
+      const pending = await queue.pendingNetflixImports(account);
       for (const { index, identity: proposed, onlyMissingRuntime } of changes) {
         const identity = await saveIdentity(
           {
@@ -292,6 +327,8 @@ export default function NetflixImportSection() {
         next = await Promise.all(
           next.map(async (r) =>
             r.row.title === rows[index].row.title &&
+            r.status !== "queued" &&
+            r.status !== "already-imported" &&
             (!onlyMissingRuntime || (r.status === "needs-runtime" && !r.skip))
               ? {
                   ...r,
@@ -302,6 +339,7 @@ export default function NetflixImportSection() {
                     history,
                     captureMap,
                     options,
+                    pending,
                   ),
                 }
               : r,
@@ -327,9 +365,8 @@ export default function NetflixImportSection() {
   const importRows = async () => {
     if (!options) return;
     setBusy(true);
-    setErrors([]);
     setFault(null);
-    let queued = 0;
+    const submitted = new Map<PreviewRow["row"], string>();
     try {
       if (importAccount(api.token) !== options.account)
         throw new Error("Account changed. Preview the file again.");
@@ -350,41 +387,49 @@ export default function NetflixImportSection() {
           options,
         );
         const id = await importRowId(r.row, options);
-        await queue.enqueue(
+        const event = await queue.enqueue(
           "netflixImport",
           { account: options.account, sessions },
           { id: `netflix:${id}` },
         );
-        queued++;
+        submitted.set(r.row, event.id);
       }
-      const drained = await queue.drain(api, daemonApi);
+      await queue.drain(api, daemonApi);
+      const pending = await queue.pendingNetflixImports(options.account);
+      const waiting = [...submitted.values()].filter((id) =>
+        pending.has(id),
+      ).length;
+      const imported = submitted.size - waiting;
       setStatus(
-        drained.remaining
-          ? `${queued} viewing records queued. ${drained.remaining} queued ` +
-              `items are waiting for sync.`
-          : `${queued} viewing records imported. Existing imports and ` +
-              `captured watches were skipped.`,
+        [
+          imported && `${viewingRecords(imported)} imported.`,
+          waiting && `${viewingRecords(waiting)} queued for sync.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       setRows((prev) =>
-        prev.map((r) =>
-          !r.skip &&
-          (r.status === "ready" ||
-            (["needs-capture-match", "already-captured"].includes(r.status) &&
-              r.overrideCapture))
-            ? {
-                ...r,
-                status: drained.remaining ? "queued" : "already-imported",
-              }
-            : r,
-        ),
+        prev.map((r) => {
+          const id = submitted.get(r.row);
+          if (!id) return r;
+          return {
+            ...r,
+            status: pending.has(id) ? "queued" : "already-imported",
+          };
+        }),
       );
     } catch (e) {
-      setErrors([
-        `${queued} records queued. ${toSaviError(e, {
+      setStatus(
+        submitted.size
+          ? `${viewingRecords(submitted.size)} saved. Preview again to check.`
+          : "",
+      );
+      setFault(
+        toSaviError(e, {
           component: "ui.netflixImportSection",
           code: "save_failed",
-        })}`,
-      ]);
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -398,32 +443,16 @@ export default function NetflixImportSection() {
   ).length;
   return (
     <section
-      className={
-        "flex min-w-0 flex-col gap-3 rounded-card border border-border " +
-        "bg-surface p-4"
-      }
+      className="coast-history-import"
       aria-label="Import Netflix history"
     >
-      <h2 className="font-medium">Import Netflix history</h2>
-      <p className="text-sm text-muted">
-        Download your profile’s viewing activity from Netflix, then choose the
-        CSV here. This adds estimated runtime, without changing your vocabulary
-        or review queue.
-      </p>
-      <a
-        className="flex min-h-11 items-center text-sm text-accent"
-        href="https://help.netflix.com/en/node/101917"
-        target="_blank"
-        rel="noreferrer"
-      >
-        How to download viewing activity
-      </a>
+      {!page && <h2 className="font-medium">Import Netflix history</h2>}
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm">
           Netflix profile
           <input
             className={input}
-            placeholder="Profile name used for this file"
+            placeholder="Use the same name each time"
             value={profile}
             onChange={(e) => {
               reset();
@@ -453,22 +482,24 @@ export default function NetflixImportSection() {
               className={`savi-select ${input}`}
               value={lang}
               onChange={(e) => {
+                pickedLanguage.current = true;
                 reset();
                 setLang(e.target.value);
               }}
             >
               {LANGS.map((code) => (
                 <option key={code} value={code}>
-                  {langName(code)}
+                  {languages.of(code) ?? langName(code)}
                 </option>
               ))}
             </select>
           </label>
         </div>
         <label className="flex flex-col gap-1 text-sm">
-          Timezone for this history
+          Time zone
           <input
             className={input}
+            list={zoneList}
             value={zone}
             onChange={(e) => {
               reset();
@@ -476,49 +507,80 @@ export default function NetflixImportSection() {
             }}
           />
         </label>
-        <p className="text-xs text-muted">
-          Use the same profile name when importing again. Choose a file or
-          subset watched in one language. Runtime is an estimate; repeated rows
-          may reflect a replay or a resumed watch.
-        </p>
-        <label className="flex flex-col gap-2 text-sm">
-          Viewing activity CSV
-          <input
-            className="min-h-11 w-full min-w-0 max-w-full text-base"
-            type="file"
-            accept=".csv,text/csv"
-            onChange={(e) => {
-              reset();
-              setCsv("");
-              const file = e.target.files?.[0];
-              if (file) {
-                const generation = revision.current;
-                if (file.size > 10_000_000) {
-                  setErrors(["Choose a CSV smaller than 10 MB."]);
-                  return;
+        <datalist id={zoneList}>
+          {zones.map((id) => (
+            <option key={id} value={id} />
+          ))}
+        </datalist>
+        <div className="coast-activity-file">
+          <Icon name="media" />
+          <strong>Viewing activity</strong>
+          <p>
+            Choose records watched in one language. Runtime is estimated by date
+            and won’t affect your vocabulary or review queue.
+          </p>
+          <label className="coast-sheet-done">
+            <Icon name="copies" size={18} />
+            {filename ? "Change CSV" : "Choose a CSV"}
+            <input
+              aria-label="Viewing activity CSV"
+              className="sr-only"
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                reset();
+                setCsv("");
+                setFilename("");
+                const selection = ++fileSelection.current;
+                const file = e.target.files?.[0];
+                if (file) {
+                  if (file.size > 10_000_000) {
+                    setErrors(["Choose a CSV smaller than 10 MB."]);
+                    return;
+                  }
+                  void file
+                    .text()
+                    .then((text) => {
+                      if (selection !== fileSelection.current) return;
+                      setFilename(file.name);
+                      if (!text.trim()) {
+                        setErrors(["Choose a CSV with viewing activity."]);
+                        return;
+                      }
+                      setCsv(text);
+                    })
+                    .catch(() => {
+                      if (selection === fileSelection.current)
+                        setErrors(["Could not read the file."]);
+                    });
                 }
-                void file
-                  .text()
-                  .then((text) => {
-                    if (generation === revision.current) setCsv(text);
-                  })
-                  .catch(() => setErrors(["Could not read the file."]));
-              }
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          className={input}
-          disabled={!csv || !profile.trim()}
-          onClick={() => void preview()}
-        >
-          Preview import
-        </button>
+              }}
+            />
+          </label>
+          {filename && <p role="status">{filename}</p>}
+          <a
+            className="flex min-h-11 items-center text-sm text-accent"
+            href="https://help.netflix.com/en/node/101917"
+            target="_blank"
+            rel="noreferrer"
+          >
+            How to download viewing activity
+          </a>
+        </div>
+        {csv && (
+          <button
+            type="button"
+            className="coast-sheet-done"
+            disabled={!csv || !profile.trim()}
+            onClick={() => void preview()}
+          >
+            Preview import
+          </button>
+        )}
       </fieldset>
       {status && (
         <p role="status" className="text-sm text-muted">
-          {status}
+          {busy ? <LoadingLabel>{status}</LoadingLabel> : status}
         </p>
       )}
       {fault !== null && <FaultNotice fault={fault} />}
@@ -532,99 +594,114 @@ export default function NetflixImportSection() {
       )}
       {rows.length > 0 && (
         <>
-          <NetflixImportPreview
-            key={revision.current}
-            rows={rows}
-            busy={busy}
-            onMatch={setMatching}
-            onSuggest={async (group) => {
-              const generation = revision.current;
-              const ensureCurrent = () => {
-                if (
-                  !options ||
-                  generation !== revision.current ||
-                  importAccount(api.token) !== options.account
-                )
-                  throw new Error(
-                    "Account or file changed. Preview the file again.",
-                  );
-              };
-              ensureCurrent();
-              if (!ai.current) throw new Error("Preview the file again.");
-              const result = await ai.current(group);
-              ensureCurrent();
-              return result;
-            }}
-            onApplySuggestions={(suggestions) =>
-              updateIdentities(
-                suggestions.filter(
-                  (s) =>
-                    rows[s.index]?.status === "needs-match" &&
-                    !rows[s.index]?.skip,
-                ),
-              )
-            }
-            onRuntime={(index, minutes) => {
-              const identity = rows[index].identity;
-              if (identity)
-                void updateIdentity(index, {
-                  ...identity,
-                  runtimeMinutes: minutes,
-                });
-            }}
-            onRuntimeBatch={(indices, minutes) => {
-              void updateIdentities(
-                indices.flatMap((index) => {
-                  const r = rows[index];
-                  return r?.identity && r.status === "needs-runtime" && !r.skip
-                    ? [
-                        {
-                          index,
-                          identity: { ...r.identity, runtimeMinutes: minutes },
-                          onlyMissingRuntime: true,
-                        },
-                      ]
-                    : [];
-                }),
-              );
-            }}
-            onSkip={(index, skip) =>
-              setRows((prev) =>
-                prev.map((r, i) => (i === index ? { ...r, skip } : r)),
-              )
-            }
-            onOverrideCapture={(index, overrideCapture) =>
-              setRows((prev) =>
-                prev.map((r, i) =>
-                  i === index ? { ...r, overrideCapture } : r,
-                ),
-              )
-            }
-          />
-          {matching !== null && rows[matching] && (
-            <MediaIdentityPicker
-              key={matching}
-              initialTitle={rows[matching].row.title}
-              onChoose={(identity) => void updateIdentity(matching, identity)}
-              onCancel={() => setMatching(null)}
-            />
-          )}
           <button
-            type="button"
-            disabled={busy || !ready}
-            className={
-              "min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg " +
-              "disabled:opacity-50"
-            }
-            onClick={() => void importRows()}
+            className="coast-sheet-done"
+            onClick={() => showPreview(true)}
           >
-            Import {ready} viewing record{ready === 1 ? "" : "s"}
+            Check viewing history
           </button>
-          <p className="text-xs text-muted">
-            Unresolved rows remain here until matched. Confirmed show choices
-            are reused when you preview again. Already imported or captured rows
-            are skipped.
-          </p>
+          {checking && (
+            <ReadingDialog
+              title="Check viewing history"
+              page
+              onClose={() => showPreview(false)}
+            >
+              {errors.length > 0 && <p role="alert">{errors[0]}</p>}
+              <NetflixImportPreview
+                key={revision.current}
+                rows={rows}
+                eligible={ready}
+                source={[profile, langName(lang), zone].join(" · ")}
+                onImport={() => void importRows()}
+                busy={busy}
+                onMatch={setMatching}
+                onSuggest={async (group) => {
+                  const generation = revision.current;
+                  const ensureCurrent = () => {
+                    if (
+                      !options ||
+                      generation !== revision.current ||
+                      importAccount(api.token) !== options.account
+                    )
+                      throw new Error(
+                        "Account or file changed. Preview the file again.",
+                      );
+                  };
+                  ensureCurrent();
+                  if (!ai.current) throw new Error("Preview the file again.");
+                  const result = await ai.current(group);
+                  ensureCurrent();
+                  return result;
+                }}
+                onApplySuggestions={(suggestions) =>
+                  updateIdentities(
+                    suggestions.filter(
+                      (s) =>
+                        rows[s.index]?.status === "needs-match" &&
+                        !rows[s.index]?.skip,
+                    ),
+                  )
+                }
+                onRuntime={(index, minutes) => {
+                  const identity = rows[index].identity;
+                  if (identity)
+                    void updateIdentity(index, {
+                      ...identity,
+                      runtimeMinutes: minutes,
+                    });
+                }}
+                onRuntimeBatch={(indices, minutes) => {
+                  void updateIdentities(
+                    indices.flatMap((index) => {
+                      const r = rows[index];
+                      return r?.identity &&
+                        r.status === "needs-runtime" &&
+                        !r.skip
+                        ? [
+                            {
+                              index,
+                              identity: {
+                                ...r.identity,
+                                runtimeMinutes: minutes,
+                              },
+                              onlyMissingRuntime: true,
+                            },
+                          ]
+                        : [];
+                    }),
+                  );
+                }}
+                onSkip={(index, skip) =>
+                  setRows((prev) =>
+                    prev.map((r, i) => (i === index ? { ...r, skip } : r)),
+                  )
+                }
+                onOverrideCapture={(index, overrideCapture) =>
+                  setRows((prev) =>
+                    prev.map((r, i) =>
+                      i === index ? { ...r, overrideCapture } : r,
+                    ),
+                  )
+                }
+              />
+              {matching !== null && rows[matching] && (
+                <MediaIdentityPicker
+                  key={matching}
+                  initialTitle={rows[matching].row.title}
+                  onChoose={(identity) =>
+                    void updateIdentity(matching, identity)
+                  }
+                  onCancel={() => setMatching(null)}
+                />
+              )}
+              {status && <p role="status">{status}</p>}
+              <p className="text-xs text-muted">
+                Unresolved rows remain here until matched. Confirmed show
+                choices are reused when you preview again. Already imported or
+                captured rows are skipped.
+              </p>
+            </ReadingDialog>
+          )}
         </>
       )}
     </section>

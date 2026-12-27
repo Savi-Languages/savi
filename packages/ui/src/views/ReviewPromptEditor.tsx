@@ -227,7 +227,7 @@ export default function ReviewPromptEditor({
             />
           </label>
           <p className="text-xs text-muted">
-            Applies to this card’s AI details. Leave blank for Savi’s defaults.
+            Applies to this card’s AI details. Leave blank for Soak’s defaults.
           </p>
           <div className="flex flex-wrap gap-3">
             <button

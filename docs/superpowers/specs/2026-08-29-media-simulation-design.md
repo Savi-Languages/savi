@@ -1,5 +1,7 @@
 # Media simulation: movies alongside shows
 
+> **Design decision at the time.** Use this for the original intent. Check today’s callers and tests before applying any steps or assumptions. [Docs guide](../../README.md#which-docs-to-use)
+
 **Status:** approved 2026-08-29 · **Issue:** SV-48 · **Branch:** `sv-48`
 
 ## Why

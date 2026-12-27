@@ -1,42 +1,74 @@
+import "../coast/dialog.css";
 import { useEffect, useRef, type ReactNode } from "react";
+import Icon from "./Icon";
+
+const openDialogs = new Set<HTMLDialogElement>();
+function outsidePanel(dialog: HTMLDialogElement, x: number, y: number) {
+  const { left, top, right, bottom } = dialog.getBoundingClientRect();
+  return x < left || y < top || x >= right || y >= bottom;
+}
 export default function ReadingDialog({
   title,
+  heading,
+  tools,
   onClose,
   children,
   sheet = false,
+  page = false,
+  active = true,
   footer,
+  dismissOnBackdrop = true,
 }: {
   title: string;
+  heading?: string;
+  tools?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   sheet?: boolean;
+  page?: boolean;
+  active?: boolean;
   footer?: ReactNode;
+  dismissOnBackdrop?: boolean;
 }) {
+  const fullPage = page || title === "Search";
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
     const back = (event: Event) => {
       if (event.defaultPrevented || !ref.current?.open) return;
+      if (Array.from(openDialogs).at(-1) !== ref.current) return;
       event.preventDefault();
       close.current();
     };
-    window.addEventListener("savi:native-back", back);
-    return () => window.removeEventListener("savi:native-back", back);
+    window.addEventListener("savi:native-back", back, true);
+    return () => window.removeEventListener("savi:native-back", back, true);
   }, []);
   useEffect(() => {
     const el = ref.current;
     const previous = document.activeElement as HTMLElement | null;
-    if (el && !el.open) el.showModal();
+    if (!el || !active) return;
+    if (!el.open) {
+      if (el.showModal) el.showModal();
+      else el.setAttribute("open", "");
+    }
+    openDialogs.add(el);
     return () => {
-      el?.close();
-      previous?.focus();
+      openDialogs.delete(el);
+      if (el.close) el.close();
+      else el.removeAttribute("open");
+      previous?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [active]);
   return (
     <dialog
       ref={ref}
-      className={`reading-dialog ${sheet ? "reading-dialog-sheet" : ""}`}
+      data-page={fullPage || undefined}
+      data-coast-sheet={!fullPage || undefined}
+      className={
+        "coast-dialog reading-dialog" + (sheet ? " reading-dialog-sheet" : "")
+      }
       aria-label={title}
       onCancel={(e) => {
         // File-input cancellation bubbles too; only a dialog dismissal closes
@@ -45,15 +77,35 @@ export default function ReadingDialog({
         e.preventDefault();
         onClose();
       }}
+      onPointerDownCapture={(e) => {
+        backdropPress.current =
+          dismissOnBackdrop &&
+          e.isPrimary &&
+          e.button === 0 &&
+          e.target === e.currentTarget &&
+          outsidePanel(e.currentTarget, e.clientX, e.clientY);
+      }}
+      onPointerCancel={() => {
+        backdropPress.current = false;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        e.stopPropagation();
+        const startedOutside = backdropPress.current;
+        backdropPress.current = false;
+        if (
+          startedOutside &&
+          e.target === e.currentTarget &&
+          outsidePanel(e.currentTarget, e.clientX, e.clientY)
+        )
+          onClose();
       }}
     >
-      <div onClick={(e) => e.stopPropagation()}>
+      <div>
         <header>
-          <h2>{title}</h2>
+          {heading !== "" && <h2>{heading ?? title}</h2>}
+          {tools}
           <button type="button" aria-label={`Close ${title}`} onClick={onClose}>
-            ×
+            <Icon name={fullPage ? "back" : "x"} size={20} />
           </button>
         </header>
         <div className="reading-dialog-body">{children}</div>

@@ -1,3 +1,6 @@
+import { configureVocabularyImport } from "@ui/lib/vocabularySetup";
+import { readAnkiCollectionFile } from "./ankiCollectionFile";
+configureVocabularyImport(readAnkiCollectionFile);
 import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import { configureAnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
 import { nativeAnkiEvidence } from "./nativeAnkiEvidence";
@@ -31,8 +34,12 @@ import { Browser } from "@capacitor/browser";
 import { Network } from "@capacitor/network";
 import { configureEpisodeDownloads } from "@ui/lib/episodeDownloads";
 import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
-import { nativeRecap } from "./nativeRecap";
+import { nativeRecap, nativeStudyClip } from "./nativeRecap";
+import { configureReadingClip } from "@ui/lib/readingLocalTools";
 import { cachedNativeFetch } from "./nativeFetch";
+import { Capacitor } from "@capacitor/core";
+import { configureEpisodeReadingStorage } from "@ui/lib/readingRepository";
+import { NativeEpisodeReadingStorage } from "./episodeReadingStorage";
 import { sessionStorage } from "./sessionStorage";
 import { useEffect, useState } from "react";
 import { installNativeBack } from "./nativeBack";
@@ -55,7 +62,7 @@ import {
   listenForAppUrls,
   playerEpisodeId,
 } from "./deepLink";
-import { nativeAudio, releaseEpisodeAudio } from "./nativeAudio";
+import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
 import { installNativeListening } from "./nativeListening";
 import { selectPlaybackAccount } from "./playbackAccount";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
@@ -63,14 +70,18 @@ import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
 import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
+import { mobileApiOrigin } from "./buildConfig";
 configurePlaybackElement(nativeAudio);
 configureReadingAudioStorage(mobileReadingAudioStorage);
+if (Capacitor.getPlatform() === "android")
+  configureEpisodeReadingStorage(new NativeEpisodeReadingStorage());
 configureLibraryCache(libraryCache);
 configureEpisodeDownloads(mobileDownloads);
 configureRecapHost(nativeRecap);
+configureReadingClip(nativeStudyClip);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
-api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL);
+api.setBaseUrl(mobileApiOrigin(import.meta.env.VITE_SAVI_API_URL));
 api.setFetchFn(cachedNativeFetch((input, init) => fetch(input, init)));
 drive.setFetchFn((input, init) => fetch(input, init));
 daemonApi.setBaseUrl("");
@@ -106,11 +117,13 @@ auth?.auth.onAuthStateChange((event) => {
 });
 
 function AccountApp({
+  email,
   owner,
   signOut,
   pendingEpisodeId,
   onEpisodeHandled,
 }: {
+  email?: string;
   owner: string;
   signOut: () => void;
   pendingEpisodeId: string | null;
@@ -121,7 +134,7 @@ function AccountApp({
   useEffect(() => {
     if (captureAvailable) void capture.selectOwner({ owner }).catch(() => {});
     return () => {
-      releaseEpisodeAudio();
+      stopAccountPlayback();
       if (captureAvailable)
         void capture.selectOwner({ owner: "" }).catch(() => {});
     };
@@ -200,11 +213,14 @@ function AccountApp({
       <NativeAnkiImportDialog owner={owner} />
       <SaviApp
         accountId={owner}
+        email={email}
         mobile
         mobileCapture={
-          captureAvailable ? (
-            <NativeCapturePanel key={owner} owner={owner} />
-          ) : undefined
+          captureAvailable
+            ? (entry) => (
+                <NativeCapturePanel key={owner} owner={owner} entry={entry} />
+              )
+            : undefined
         }
         onSignOut={() => {
           void selectPlaybackAccount("")
@@ -255,11 +271,13 @@ function MobileApp() {
     );
   return (
     <>
-      <div className="connection" role="status">
-        {offline
-          ? "Offline · Saved audio remains available. Changes that need the " +
-            "cloud will offer retry."
-          : ""}
+      <div className="coast-connection-status" role="status">
+        {offline && (
+          <>
+            <strong>Offline</strong>
+            <span>Downloaded audio can still play.</span>
+          </>
+        )}
       </div>
       <AuthGate
         client={auth}
@@ -268,6 +286,7 @@ function MobileApp() {
           <AccountApp
             key={session.user.id}
             owner={session.user.id}
+            email={session.user.email}
             signOut={signOut}
             pendingEpisodeId={pendingEpisodeId}
             onEpisodeHandled={() => setPendingEpisodeId(null)}
