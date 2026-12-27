@@ -2216,6 +2216,18 @@ async function mountPreview(source: LibraryEpisode["source"] = "drive") {
   return { ...view, audio, media, ownerMedia, props };
 }
 
+it("resumes an untouched preview without seeking first", async () => {
+  positions.save("cap-1", 750_000, 1_200_000, { localOnly: true });
+  const { audio, media, props, rerender } = await mountPreview("daemon");
+  play();
+  expect(audio.play).toHaveBeenCalledOnce();
+  act(() => media.metadata());
+  await flush();
+  expect(props.onPlayRequest).toHaveBeenCalledOnce();
+  rerender(<PlayerView {...props} />);
+  expect(audio.currentTime).toBe(750);
+});
+
 it("preserves the preview line position on local takeover", async () => {
   positions.save("cap-1", 51000, 1200000, { localOnly: true });
   const { audio, media, ownerMedia, props, rerender } =
