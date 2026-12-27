@@ -34,7 +34,7 @@ pnpm extension build:extension
 node scripts/extension-manifest.mjs
 ```
 
-For full checks on Linux, install Bash and jq and run the same commands as
+For full checks on Windows, macOS or Linux, run the same commands as
 [extension CI](../.github/workflows/extension.yml).
 
 ```sh
@@ -44,8 +44,7 @@ pnpm extension workspace @project/client run build
 
 The zip task checks the locales, page scripts, extension, shared components,
 standalone client, TypeScript, ESLint and Prettier before packaging Chrome.
-On Windows use the individual Node commands above or run the full check in
-WSL with its own dependencies. Keep the extension's existing Prettier style
+Keep the extension's existing Prettier style
 within its directory. Savi's 80-column check applies to the integration
 scripts and workflows. Browser assets stay out of the cloud build context.
 

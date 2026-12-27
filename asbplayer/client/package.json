@@ -26,7 +26,7 @@
     "homepage": "https://app.asbplayer.dev",
     "scripts": {
         "start": "VITE_APP_GIT_COMMIT=$(git rev-parse --short HEAD) vite",
-        "verify": "../scripts/loc/loc-keys-match && tsc && jest",
+        "verify": "node ../scripts/check-resources.mjs && tsc && jest --runInBand",
         "build": "yarn run verify && VITE_APP_GIT_COMMIT=$(git rev-parse --short HEAD) vite build",
         "buildFast": "VITE_APP_GIT_COMMIT=$(git rev-parse --short HEAD) vite build",
         "buildStaging": "yarn run verify && VITE_APP_GIT_COMMIT=$(git rev-parse --short HEAD) VITE_APP_BASE_PATH=\"/asbplayer-staging\" vite build",
