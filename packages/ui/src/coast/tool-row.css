@@ -280,6 +280,12 @@ dialog.coast-dialog[open] .coast-jump label {
   font-size: 14px;
   min-width: 0;
 }
+dialog.reading-dialog.coast-dialog[open] .coast-jump :is(input, button) {
+  box-sizing: border-box;
+  height: 48px;
+  min-height: 48px;
+  margin: 0;
+}
 dialog.coast-dialog[open] .coast-jump input {
   max-width: 90px;
 }

@@ -961,6 +961,11 @@ export default function WatchingReview({
                     </div>
                   )}
               </div>
+              {item.textTiming === "untimed" && reviewSourceLink(item) && (
+                <p className="text-sm text-muted">
+                  This track has no timestamps for line replay.
+                </p>
+              )}
               {reviewSourceLink(item) && (
                 <a
                   className="text-accent underline py-2"

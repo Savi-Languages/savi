@@ -74,9 +74,8 @@ it(
     await screen.findByText("Equivalent translated name");
     expect(apply).not.toHaveBeenCalled();
     expect(screen.getByText(/S2E1.*Home.*24 min/)).toBeTruthy();
-    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-      false,
-    );
+    const checkbox = await screen.findByRole<HTMLInputElement>("checkbox");
+    expect(checkbox.checked).toBe(false);
     expect(
       (
         screen.getByRole("button", {
@@ -84,7 +83,7 @@ it(
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(checkbox);
     fireEvent.click(
       screen.getByRole("button", { name: "Apply 1 selected match" }),
     );

@@ -290,26 +290,37 @@ test("resume previews include a show opened in another language", async ({
 test(
   "a slow audio load preserves the " + "saved playback position on resume",
   async ({ page }) => {
-    // The Android QA recording has a real seek table. Delay its normal HTTP
-    // requests so the test covers loading without changing media decoding.
+    // Hold metadata until the first seek is saved. Let the decoder use the
+    // real recording and its seek table when the reader reopens.
+    let releaseAudio!: () => void;
+    const initialLoad = new Promise<void>((resolve) => {
+      releaseAudio = resolve;
+    });
     await page.route(/\/qa-audio(?:-[\w-]+)?\.m4a(?:\?.*)?$/, async (route) => {
+      await initialLoad;
       await new Promise((resolve) => setTimeout(resolve, 1100));
       await route.continue();
     });
-    await openFirst(page, "&slowAudio");
-    await page.getByRole("button", { name: "Play", exact: true }).click();
+    const audio = page.locator("audio");
     const timeline = page.getByLabel("Audio position", { exact: true });
-    await expect
-      .poll(async () => Number(await timeline.getAttribute("max")))
-      .toBeGreaterThan(5000);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await timeline.fill("5000");
-    await expect(timeline).toHaveValue("5000");
-    await page.getByRole("button", { name: "Back to episodes" }).click();
-    await page
-      .getByRole("button", { name: "Back to shows", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Books", exact: true }).click();
+    try {
+      await openFirst(page, "&slowAudio");
+      await expect
+        .poll(async () => Number(await timeline.getAttribute("max")))
+        .toBeGreaterThan(5000);
+      await timeline.fill("5000");
+      await expect(timeline).toHaveValue("5000");
+      expect(
+        await audio.evaluate((media: HTMLMediaElement) => media.readyState),
+      ).toBe(0);
+      await page.getByRole("button", { name: "Back to episodes" }).click();
+      await page
+        .getByRole("button", { name: "Back to shows", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Books", exact: true }).click();
+    } finally {
+      releaseAudio();
+    }
     await page.goto("/qa/reading.html?shows&slowAudio");
     // WebKit may announce a provisional seek during startup. Verify the
     // decoder actually finishes a seek near the saved clock.
@@ -331,8 +342,10 @@ test(
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
-      .poll(async () =>
-        Number(await page.locator("audio").getAttribute("data-restored-at")),
+      .poll(
+        async () =>
+          Number((await audio.getAttribute("data-restored-at")) ?? NaN),
+        { timeout: 15_000 },
       )
       .toBeCloseTo(5, 0);
     await expect

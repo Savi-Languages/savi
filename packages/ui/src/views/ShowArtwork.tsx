@@ -130,8 +130,10 @@ export default function ShowArtwork({
   title,
   captureId,
   coast = false,
+  landscape = !coast,
 }: {
   coast?: boolean;
+  landscape?: boolean;
   fallback?: "Harbor" | "Market" | "Fruit";
   showKey: string;
   title: string;
@@ -151,14 +153,11 @@ export default function ShowArtwork({
       className="show-art"
       data-coast-art=""
       aria-hidden="true"
-      style={coast ? undefined : { background: tile.background }}
+      style={landscape ? { background: tile.background } : undefined}
     >
       {(!art || loaded !== art) &&
-        (coast ? (
-          <span className="coast-cover-placeholder">
-            <Landscape scene={tile.scene} />
-            <span className="show-initials">{tile.initials}</span>
-          </span>
+        (!landscape ? (
+          <span className="coast-cover-placeholder">{tile.initials}</span>
         ) : (
           <>
             <Landscape scene={tile.scene} />

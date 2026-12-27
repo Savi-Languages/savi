@@ -132,6 +132,9 @@ test("an online-only title explains its first offline open", async ({
   await expect(book).toBeVisible();
   await page.goto("/qa/reading.html?failReading=offline");
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Online only" })).toContainText(
+    "雨上がりの散歩",
+  );
   await book.click();
   await expect(page.getByRole("alert")).toHaveText(
     "This book hasn’t downloaded yet.",

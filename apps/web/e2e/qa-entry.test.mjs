@@ -6,7 +6,7 @@ import ts from "typescript";
 
 // QA entries are outside the production tsconfig. Check them before browser
 // workers have to wait on a page that cannot evaluate its module.
-test("QA modules parse without duplicate imports or declarations", () => {
+test("QA modules have unique bindings and valid initialization order", () => {
   const root = new URL("../qa/", import.meta.url);
   const files = readdirSync(root)
     .filter((name) => /\.tsx?$/.test(name))
@@ -19,10 +19,10 @@ test("QA modules parse without duplicate imports or declarations", () => {
     jsx: ts.JsxEmit.ReactJSX,
     target: ts.ScriptTarget.Latest,
   });
-  const duplicates = new Set([2300, 2393, 2440, 2451, 1117]);
+  const errors = new Set([1117, 2300, 2393, 2440, 2448, 2451, 2454]);
   const issues = [
     ...program.getSyntacticDiagnostics(),
-    ...program.getSemanticDiagnostics().filter((d) => duplicates.has(d.code)),
+    ...program.getSemanticDiagnostics().filter((d) => errors.has(d.code)),
   ];
   assert.equal(
     ts.formatDiagnostics(issues, {

@@ -125,6 +125,7 @@ export default function ReadingPage({
   downloads?: boolean;
 }) {
   const [display, openDisplay] = useState(false);
+  const [onlineOnly, setOnlineOnly] = useState<ReadingSummary[]>([]);
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
   const [books, setBooks] = usePageSnapshot<ReadingSummary[]>("books", []),
@@ -187,6 +188,7 @@ export default function ReadingPage({
       return;
     }
     loadInFlight.current = true;
+    setOnlineOnly([]);
     const first = initialLoad.current;
     initialLoad.current = false;
     let showingPreview = false;
@@ -200,7 +202,10 @@ export default function ReadingPage({
         setStatus("");
       };
       if (sync) await repository.syncAll();
-      let r = await repository.list(first ? showCached : undefined);
+      let r = await repository.list(
+        first ? showCached : undefined,
+        first ? setOnlineOnly : undefined,
+      );
       showingPreview = false;
       setBooks(latestEpisodeReadings(r.books));
       if (
@@ -212,6 +217,7 @@ export default function ReadingPage({
         r = await repository.list();
         setBooks(latestEpisodeReadings(r.books));
       }
+      setOnlineOnly(r.onlineOnly ?? []);
       setServiceMissing(!!r.serviceMissing);
       setStatus(
         r.serviceMissing
@@ -221,6 +227,7 @@ export default function ReadingPage({
             : "",
       );
     } catch (e) {
+      setOnlineOnly([]);
       if (showingPreview || readingAccessDenied(e)) setBooks([]);
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
@@ -422,6 +429,14 @@ export default function ReadingPage({
   }
   const shelfSize = shows.size + visible.filter((book) => !book.source).length;
   const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
+  const unavailable = onlineOnly.filter(
+    (b) =>
+      (matchesLanguage(b.lang, lang) || inProgress(b)) &&
+      b.progress.archived === (filter === "archived") &&
+      (filter !== "reading" || !b.progress.finished) &&
+      (filter !== "finished" || b.progress.finished) &&
+      (!needle || librarySearchKey(b.title + " " + b.author).includes(needle)),
+  );
   const emptyShelf = onlyArchived
     ? "Your books are archived"
     : books.length
@@ -435,6 +450,7 @@ export default function ReadingPage({
     !error &&
     !loading &&
     !books.length &&
+    !onlineOnly.length &&
     !needle &&
     filter === "all";
   const offerSample =
@@ -579,6 +595,17 @@ export default function ReadingPage({
               )
               .map((book) => bookRow(book))}
           </div>
+          {unavailable.length > 0 && (
+            <section aria-label="Online only" className="reading-continue">
+              <h2>Online only</h2>
+              {unavailable.map((book) => (
+                <button key={book.id} {...shelfLink({ bookId: book.id })}>
+                  <strong lang={book.lang}>{book.title}</strong>
+                  <Icon name="cloud" size={17} />
+                </button>
+              ))}
+            </section>
+          )}
           {firstBook ? (
             <section className="shelf-empty">
               <div className="book-landscape" />
@@ -600,6 +627,7 @@ export default function ReadingPage({
             </section>
           ) : (
             !visible.length &&
+            !unavailable.length &&
             !continuing.length &&
             !loading &&
             !error && (
@@ -620,14 +648,7 @@ export default function ReadingPage({
                   !books.length && (
                     <p>Add a text, an audiobook, or an aligned transcript.</p>
                   )}
-                {needle ? (
-                  <button
-                    className="reading-primary"
-                    onClick={() => setQuery("")}
-                  >
-                    Clear search
-                  </button>
-                ) : onlyArchived ? (
+                {needle ? null : onlyArchived ? (
                   <button
                     className="reading-primary"
                     onClick={() => setFilter("archived")}

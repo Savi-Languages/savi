@@ -66,8 +66,12 @@ test("one reader offers playback and study together", async ({
   await button("Close Playback options").click();
   await button("Book options").click();
   await button("Book contents").click();
-  const input = (await page.getByLabel("Go to passage").boundingBox())!;
-  const go = (await button("Go").boundingBox())!;
+  // Both controls move with the entering sheet. Measure one layout frame.
+  await expect(button("Go")).toBeVisible();
+  const [input, go] = await page.getByLabel("Go to passage").evaluate((el) => {
+    const submit = el.closest("form")!.querySelector("button")!;
+    return [el, submit].map((node) => node.getBoundingClientRect().toJSON());
+  });
   expect(Math.abs(input.y - go.y)).toBeLessThan(2);
   expect(input.x + input.width).toBeLessThan(go.x);
   await button("Close Book contents").click();

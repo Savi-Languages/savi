@@ -32,6 +32,7 @@ export function ShowHeading({
           title={title}
           captureId={captureId}
           coast
+          landscape
         />
       ) : (
         <span data-coast-art="" className="coast-landscape">

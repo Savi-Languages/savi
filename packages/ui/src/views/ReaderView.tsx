@@ -351,9 +351,7 @@ export function ReaderSession({
   const restoringPosition = useRef(false);
   async function flush() {
     scrollCheckpoint.current?.();
-    const position = controller.current?.positionRestored
-      ? controller.current.snapshot().timeMs
-      : undefined;
+    const position = controller.current?.checkpointPositionMs;
     if (position !== undefined && position !== progress.current.audioMs) {
       progress.current = { ...progress.current, audioMs: position };
       progressRevision.current++;
@@ -623,10 +621,11 @@ export function ReaderSession({
       });
     }
     return () => {
-      if (player.positionRestored)
+      const position = player.checkpointPositionMs;
+      if (position !== undefined)
         progress.current = {
           ...progress.current,
-          audioMs: player.snapshot().timeMs,
+          audioMs: position,
         };
       unsub();
       player.dispose();
