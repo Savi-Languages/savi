@@ -201,7 +201,8 @@ export class NowPlayingStore {
     const autoPlay = options.autoPlay === true;
     let next: NowPlaying;
     if (
-      previous && playerIdentity(previous.episode) === playerIdentity(episode)
+      previous &&
+      playerIdentity(previous.episode) === playerIdentity(episode)
     ) {
       const episodeUnchanged = sameEpisodeDescriptor(previous.episode, episode);
       if (
