@@ -48,4 +48,4 @@ Identical read path to [`/report`](./get-words-lang-report.md) — fetches the u
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — New/WordBox only (Known excluded); the report view for the words UI
 - [`POST /v2/words/mark-known`](./post-words-mark-known.md) — the write that moves a lemma to `known`
 - [`POST /v2/ai/translate`](./post-ai-translate.md) — the per-word (context-aware) gloss the client fetches for each not-yet-Known word
-- `asbplayer/extension/src/savi/cloud-client.ts::wordBuckets` — the extension client seam (glossing)
+- `apps/extension/extension/src/savi/cloud-client.ts::wordBuckets` — the extension client seam (glossing)

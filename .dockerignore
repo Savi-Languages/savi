@@ -11,4 +11,4 @@ node_modules
 **/*.local
 
 # Keep browser sources and build output out of cloud images.
-asbplayer/
+apps/extension/

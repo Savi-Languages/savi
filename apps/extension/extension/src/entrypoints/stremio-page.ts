@@ -26,7 +26,6 @@ export default defineUnlistedScript(() => {
         if (url) {
             const stremioSubtitleMatch = url.match(/https:\/\/subs\d+\.strem\.io\/.+\/file\/\d+/);
             const opensubtitlesMatch = url.match(/https:\/\/opensubtitles\.stremio\.homes\/sub\.vtt/);
-            //const babyBeamupMatch = url.match(/https:\/\/.*baby-beamup\.club\/subtitle\/sub\.vtt/);
 
             let extension = null;
             if (stremioSubtitleMatch) {

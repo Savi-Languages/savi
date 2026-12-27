@@ -1,5 +1,7 @@
 packages:
   - "apps/*"
+  # The browser workspace uses its own pinned Yarn and lockfile.
+  - "!apps/extension"
   - "packages/*"
 # `allowBuilds` (pnpm 10.26+) is the single source of truth for which
 # packages may run install scripts. It replaced `onlyBuiltDependencies`

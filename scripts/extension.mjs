@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const cwd = fileURLToPath(new URL("../asbplayer/", import.meta.url));
+const cwd = fileURLToPath(new URL("../apps/extension/", import.meta.url));
 const tool = ".yarn/releases/yarn-3.2.0.cjs";
 
 // Keep the pinned Yarn workspace isolated from the pnpm workspace, even

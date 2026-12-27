@@ -16,4 +16,4 @@ pnpm-lock.yaml
 *.json
 
 # Formatted by the extension workspace in extension.yml.
-asbplayer/
+apps/extension/

@@ -3,7 +3,7 @@ import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { checkResources } from "../asbplayer/scripts/check-resources.mjs";
+import { checkResources } from "../apps/extension/scripts/check-resources.mjs";
 
 test("browser checks work from a path with spaces", (t) => {
   const root = mkdtempSync(join(tmpdir(), "browser workspace "));
