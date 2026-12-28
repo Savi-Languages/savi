@@ -66,6 +66,17 @@ repository. Translation sync is manual on main and requires the Crowdin
 integration. Credentials stay in the hosting service. Configure and verify
 the relevant integrations before the first manual run.
 
+## Optional tools
+
+The [Anki plugin](../../apps/extension/plugins/anki/asbplayer-plugin/config.md)
+serves one-click mining over WebSocket. The browser client can still connect
+to a separately managed server. For the original Go example and CLI, see
+[the imported sources](https://github.com/Savi-Languages/savi/tree/4548fcd205d3b4cd7072726f0c335b8061644b8b/apps/extension/scripts/web-socket-server).
+
+For Firefox Android development with an attached device, run
+`./scripts/push-firefox-android` from `apps/extension` after building the
+Firefox Android target.
+
 ## History
 
 The source at import was
