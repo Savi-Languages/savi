@@ -2729,9 +2729,18 @@ export default function PlayerView({
         handleTimeUpdate();
       }}
       onPlay={({ currentTarget }) => playbackStarted(currentTarget)}
+      onSeeked={({ currentTarget }) => {
+        subtitleBoundaryRef.current.confirmPause(currentTarget, (ms) =>
+          reanchoredSeek(currentTarget, ms),
+        );
+      }}
       onPause={(event) => {
         // Ignore stale events from a replaced stream or a rapid resume.
         if (preview || !event.currentTarget.paused) return;
+        const paused = event.currentTarget;
+        subtitleBoundaryRef.current.confirmPause(paused, (ms) =>
+          reanchoredSeek(paused, ms),
+        );
         handoff?.cancel();
         if (playAfterFallbackRef.current === null) {
           // An errored browser element can deliver a queued pause while

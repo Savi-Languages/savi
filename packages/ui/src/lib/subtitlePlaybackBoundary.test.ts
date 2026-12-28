@@ -15,6 +15,34 @@ function audio(overrides: Partial<BoundaryAudio> = {}) {
 }
 
 describe("SubtitlePlaybackBoundary", () => {
+  it.each(["settled", "cleared", "resumed", "native", "unseekable"])(
+    "a late decoder stop corrects only the original HTML pause (%s)",
+    (mode) => {
+      const clip = new SubtitlePlaybackBoundary();
+      const element = {
+        ...audio({
+          setPlaybackBoundary: mode === "native" ? vi.fn() : undefined,
+          seekable: { length: 1, start: () => 0, end: () => 5 },
+        }),
+        paused: true,
+        seeking: true,
+      };
+      clip.arm(element, 3200);
+      element.currentTime = 3.24;
+      clip.stopIfReached(element, vi.fn());
+      const seek = vi.fn();
+      clip.confirmPause(element, seek);
+      expect(seek).not.toHaveBeenCalled();
+      element.seeking = false;
+      if (mode === "cleared") clip.clear(element);
+      if (mode === "resumed") clip.observePlay();
+      if (mode === "unseekable") element.seekable = undefined;
+      clip.confirmPause(element, seek);
+      clip.confirmPause(element, seek);
+      expect(seek.mock.calls).toEqual(mode === "settled" ? [[3200]] : []);
+    },
+  );
+
   it("leaves native positioning to the engine and clears the boundary", () => {
     const clip = new SubtitlePlaybackBoundary();
     const element = audio({

@@ -14,6 +14,7 @@ export type BoundaryAudio = Pick<
  */
 export class SubtitlePlaybackBoundary {
   private endMs: number | null = null;
+  private pendingStop: BoundaryAudio | null = null;
   // Native bridges may publish the same ended=true boundary state more than
   // once. Retain the completed boundary until real playback resumes so every
   // copy is consumed as a subtitle stop instead of episode completion.
@@ -40,10 +41,12 @@ export class SubtitlePlaybackBoundary {
     if (this.endMs !== null) audio.setPlaybackBoundary?.(null);
     this.endMs = null;
     this.stoppedAtMs = null;
+    this.pendingStop = null;
   }
 
   /** A confirmed play transition starts a new playback intent. */
   observePlay(): void {
+    this.pendingStop = null;
     if (this.endMs === null) this.stoppedAtMs = null;
   }
 
@@ -63,6 +66,7 @@ export class SubtitlePlaybackBoundary {
     if (audio.ended) return endMs;
     this.endMs = null;
     this.stoppedAtMs = endMs;
+    if (!audio.setPlaybackBoundary) this.pendingStop = audio;
     audio.pause();
     audio.setPlaybackBoundary?.(null);
     // A late frame can leave the media clock past the subtitle. Correct it
@@ -82,6 +86,27 @@ export class SubtitlePlaybackBoundary {
       }
     }
     return endMs;
+  }
+
+  // WebKit can resolve the first seek while the decoder is still pausing
+  // and publish a later clock. Recheck the settled event at most once.
+  confirmPause(
+    audio: BoundaryAudio & { paused: boolean; seeking: boolean },
+    seek: (endMs: number) => void,
+  ): void {
+    if (audio !== this.pendingStop || audio.seeking) return;
+    this.pendingStop = null;
+    const target = this.stoppedAtMs;
+    if (target === null || !audio.paused || audio.ended) return;
+    const late = audio.currentTime * 1000 - target;
+    if (late <= 10 || late > 250) return;
+    const ranges = audio.seekable;
+    for (let i = 0; ranges && i < ranges.length; i++) {
+      if (ranges.start(i) <= target / 1000 && target / 1000 <= ranges.end(i)) {
+        seek(target);
+        return;
+      }
+    }
   }
 
   /**
