@@ -2,7 +2,7 @@ import { Command, Message } from '@/lib';
 import TabRegistry from '../../services/tab-registry';
 import { setExtensionRequestedLocation } from '@/services/side-panel';
 import { isFirefoxBuild } from '@/services/build-flags';
-import { createStatisticsPopup } from '@/services/statistics-util';
+import { createStatisticsPopup } from '@/features/statistics/statistics-popup';
 
 export default class OpenStatisticsHandler {
     private readonly _tabRegistry: TabRegistry;
