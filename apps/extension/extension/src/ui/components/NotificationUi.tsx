@@ -1,3 +1,4 @@
+import { releaseUrl } from '@project/common/project-links';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -94,7 +95,7 @@ const NotificationUi = ({ bridge }: Props) => {
                                     color="primary"
                                     target="_blank"
                                     rel="noreferrer"
-                                    href={`https://github.com/asbplayer/asbplayer/releases/tag/v${newVersion}`}
+                                    href={releaseUrl(newVersion)}
                                 >
                                     release notes
                                 </Link>,

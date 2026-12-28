@@ -28,7 +28,7 @@ const isMacOs = (navigator.userAgentData?.platform ?? navigator.platform)?.toUpp
 const defaultSubtitleTextSettings = {
     // savi defaults tuned to look like Language Reactor: soft white, regular
     // weight, no black outline/shadow, sitting on a dark rounded box (the box
-    // fill is this opacity; video.css rounds it). See the SAVI.md styling note.
+    // fill is this opacity; video.css rounds it). See the extension guide styling note.
     subtitleSize: 24,
     subtitleColor: '#e8e8e8',
     subtitleThickness: 400,

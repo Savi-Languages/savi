@@ -8,23 +8,23 @@ import { checkResources } from "../apps/extension/scripts/check-resources.mjs";
 test("browser checks work from a path with spaces", (t) => {
   const root = mkdtempSync(join(tmpdir(), "browser workspace "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const dir of [
-    "client/public",
-    "common/locales",
-    "extension/src/entrypoints",
-  ]) {
+  for (const dir of ["common/locales", "extension/src/entrypoints"]) {
     mkdirSync(join(root, dir), { recursive: true });
   }
   function set(path, value) {
     writeFileSync(join(root, path), JSON.stringify(value));
   }
-  const config = "client/public/extension.json";
+  const config = "common/supported-languages.json";
   const pages = "extension/src/pages.json";
   const ja = "common/locales/ja.json";
   set("common/locales/en.json", { title: { play: "Play" } });
   set(ja, { title: { play: "再生" } });
-  set(config, { languages: [{ code: "en" }, { code: "ja" }] });
   set(pages, { pages: [{ pageScript: "show.js" }, {}] });
+  set(config, ["en", "ja", "fr"]);
+  assert.throws(() => checkResources(root), /Missing bundled locale: fr/);
+  set(config, ["en", "en"]);
+  assert.throws(() => checkResources(root), /Duplicate language/);
+  set(config, ["en", "ja"]);
   assert.throws(() => checkResources(root), /Missing page script/);
   set("extension/src/entrypoints/show.ts", "");
   assert.deepEqual(checkResources(root), {
@@ -37,6 +37,6 @@ test("browser checks work from a path with spaces", (t) => {
   set(pages, { pages: [{ pageScript: "show.js" }] });
   set(ja, { "title.play": "再生" });
   assert.throws(() => checkResources(root), /translation keys/);
-  set(config, { languages: [{ code: "en" }] });
+  set(config, ["en"]);
   assert.throws(() => checkResources(root), /ja missing/);
 });

@@ -1,4 +1,4 @@
-# savi — immersion workflow (asbplayer fork)
+# Soak browser extension guide
 
 This fork adds **savi capture** to asbplayer: while you watch on Netflix/YouTube,
 it records the tab audio in media-time-keyed segments and ships them to the

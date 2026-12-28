@@ -154,7 +154,7 @@ test("a generic filename can still contain an implementation plan", () => {
   assert.match(errors.join("\n"), /temporary work/);
 });
 
-test("extension tutorials have individual paths and size limits", () => {
+test("only the packaged extension tutorial has a video allowance", () => {
   const path = "apps/extension/extension/public/assets/tutorial.mp4";
   assert.deepEqual(inspect([{ path, size: 2 * 1024 ** 2 }]), []);
   assert.match(inspect([{ path, size: 3 * 1024 ** 2 }])[0], /exceeds/);

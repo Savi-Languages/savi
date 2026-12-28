@@ -9,10 +9,13 @@ function keys(value, path = []) {
 
 export function checkResources(root) {
     const json = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'));
-    const { languages } = json('client/public/extension.json');
-    const { pages } = json('extension/src/pages.json');
-    const codes = new Set(languages.map(({ code }) => code));
+    const languages = json('common/supported-languages.json');
+    const codes = new Set(languages);
     const locales = readdirSync(join(root, 'common/locales')).filter((f) => f.endsWith('.json'));
+    if (codes.size !== languages.length) throw new Error('Duplicate language code');
+    for (const code of codes) {
+        if (!locales.includes(`${code}.json`)) throw new Error(`Missing bundled locale: ${code}`);
+    }
     const expected = keys(json('common/locales/en.json')).sort();
     for (const name of locales) {
         const code = name.slice(0, -5);
@@ -23,6 +26,7 @@ export function checkResources(root) {
         }
     }
 
+    const { pages } = json('extension/src/pages.json');
     const scripts = new Set();
     for (const { pageScript } of pages) {
         if (pageScript == null) continue;
