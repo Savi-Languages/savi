@@ -1,3 +1,6 @@
+import ReadingDialog from "./ReadingDialog";
+import { guardAccount } from "../lib/accountSubject";
+import { streakWindow, type WindowResult } from "../lib/streakWindow";
 import PersonalStats from "./PersonalStats";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
@@ -38,11 +41,9 @@ import {
 } from "../lib/kindPalette";
 import type { ActivityKind } from "../lib/engagementClock";
 import {
-  currentStreak,
   foldToLocalDays,
   foldToLocalHours,
   KIND_ORDER,
-  localDayOf,
   startOfLocalDay,
   type EngagementReport,
   type LocalDay,
@@ -50,14 +51,6 @@ import {
 } from "../lib/localDays";
 import { useLocalDay } from "../lib/useLocalDay";
 import FaultNotice from "./FaultNotice";
-
-/** Days of history to fetch regardless of the selected range.
- *
- *  The streak is computed by walking backwards through the loaded days, so it
- *  can only ever be as long as the window it is given — defaulting the view to
- *  "Today" would otherwise cap the Streak card at 1 and quietly under-report
- *  it. The calendar uses the same independent 90-day history. */
-const STREAK_WINDOW_DAYS = 90;
 
 const RANGES = [
   { days: 1, label: "Today" },
@@ -116,43 +109,38 @@ export default function EngagementStats({
     [todayStart, timeZone, rangeDays],
   );
 
-  // The streak reads its OWN window, not the selected one.
-  //
-  // It is computed by walking backwards through loaded days, so it can only be
-  // as long as the window it is given — with the view defaulting to "Today",
-  // sharing the display request would cap the Streak card at 1. Widening the
-  // display request instead would have been worse: `totals` and `topSources`
-  // are computed server-side over whatever window is asked for, so "Where the
-  // time went" would have reported 30 days under a heading that says today.
-  //
-  // Keyed on the DAY, not the range, so switching 7d/30d/90d never refetches
-  // it — this runs once per day per language.
-  const [streakDays, setStreakDays] = usePageSnapshot<LocalDay[]>(
+  const [history, saveHistory] = usePageSnapshot<WindowResult | undefined>(
     "streak:" + dayKey,
-    [],
+    undefined,
   );
+  const [failed, markFailed] = useState("");
+  const [request, retryStreak] = useState(0);
+  const streakDays = history?.days ?? [];
   useEffect(() => {
-    let cancelled = false;
-
-    const from = startOfLocalDay(todayStart, timeZone, 1 - STREAK_WINDOW_DAYS);
-    api
-      .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
-      .then((r) => {
-        if (cancelled) return;
-        setStreakDays(
-          foldToLocalDays(r.buckets, {
-            timeZone,
-            fillFrom: from,
-            fillTo: toMs,
-          }),
-        );
+    let active = true;
+    const guard = guardAccount(api);
+    markFailed("");
+    void streakWindow(todayStart, timeZone, async (fromMs, toMs) => {
+      guard();
+      if (!active) throw Error();
+      const result = await api.engagementStats({
+        lang: lang || undefined,
+        fromMs,
+        toMs,
+      });
+      guard();
+      return result.buckets;
+    })
+      .then((result) => {
+        if (active) saveHistory(result);
       })
-      // A missing streak is a blank card, not an error state.
-      .catch(() => {});
+      .catch(() => {
+        if (active) markFailed(dayKey);
+      });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [lang, todayStart, toMs, timeZone]);
+  }, [lang, dayKey, todayStart, timeZone, request, saveHistory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -297,12 +285,15 @@ export default function EngagementStats({
   }
 
   const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);
-  const today = localDayOf(Date.now(), timeZone);
   // From its own window — see the effect above.
-  const streak = currentStreak(
-    streakDays.length > 0 ? streakDays : days,
-    today,
-  );
+  const streak = history?.current ?? 0;
+  const streakLabel = history
+    ? streak +
+      (history.lowerBound ? "+" : "") +
+      (streak === 1 ? " day" : " days")
+    : failed === dayKey
+      ? "Unavailable"
+      : "Loading…";
   if (coast && !advanced && days.length) {
     const peak = Math.max(1, ...days.map((d) => d.totalMs));
     const minutes = (ms: number) => Math.round(ms / 60000);
@@ -415,21 +406,46 @@ export default function EngagementStats({
               language: languageLabel(lang),
               days: plot,
               day: Math.min(selected ?? plot.length - 1, plot.length - 1),
-              streak: streak + (streak === 1 ? " day" : " days"),
+              streak: streakLabel,
               total: windowTotal ? formatDuration(windowTotal) : "0 min",
               average: minutes(windowTotal / days.length) + " min / day",
             }}
             activity={activity}
             personal={<PersonalStats lang={lang} from={todayStart} to={toMs} />}
-            week={week.length ? week : plot.slice(-7)}
+            week={week}
             secondary="Watching"
             period={rangeDays}
             table={showTable}
           />
         </CoastPage>
-        {calendar && (
+        {calendar && !history && (
+          <ReadingDialog
+            sheet
+            title="Streak calendar"
+            onClose={() => setCalendar(false)}
+          >
+            {failed === dayKey ? (
+              <>
+                <p role="alert">Streak history unavailable.</p>
+                <button
+                  className="coast-sheet-row"
+                  onClick={() => retryStreak((n) => n + 1)}
+                >
+                  Retry history
+                </button>
+              </>
+            ) : (
+              <p role="status">Loading history…</p>
+            )}
+          </ReadingDialog>
+        )}
+        {calendar && history && (
           <StreakCalendar
-            days={streakDays.length ? streakDays : days}
+            key={dayKey}
+            days={streakDays}
+            lowerBound={history.lowerBound}
+            stale={failed === dayKey}
+            retry={() => retryStreak((n) => n + 1)}
             streak={streak}
             close={() => setCalendar(false)}
           />
@@ -496,12 +512,7 @@ export default function EngagementStats({
               value={`${activeDays} / ${days.length}`}
             />
           )}
-          <Stat
-            label="Streak"
-            value={
-              streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`
-            }
-          />
+          <Stat label="Streak" value={streakLabel} />
         </div>
       )}
       {windowTotal + importedTotal === 0 ? (

@@ -17,6 +17,13 @@ test("calendar paging and activity details keep independent controls", async ({
   const dialog = page.getByRole("dialog", { name: "Streak calendar" });
   await expect(dialog.getByText("Best in 90 days")).toBeVisible();
   await expect(dialog.getByRole("button", { pressed: true })).toHaveCount(1);
+  await expect(dialog.locator('[aria-current="date"]')).toHaveCount(1);
+  const rest = dialog.getByRole("button", { name: /Rest day/ }).first();
+  await rest.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByText("Rest day · No measured activity"),
+  ).toBeVisible();
   for (let i = 0; i < 3; i++) await click("Earlier dates");
   await expect(
     dialog.getByRole("button", { name: "Earlier dates" }),

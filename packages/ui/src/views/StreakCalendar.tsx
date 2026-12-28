@@ -14,10 +14,16 @@ const minutes = (ms: number) =>
 export default function StreakCalendar({
   days,
   streak,
+  lowerBound,
+  stale,
+  retry,
   close,
 }: {
   days: LocalDay[];
   streak: number;
+  lowerBound?: boolean;
+  stale?: boolean;
+  retry?: () => void;
   close: () => void;
 }) {
   const [offset, setOffset] = useState(0);
@@ -25,6 +31,7 @@ export default function StreakCalendar({
   const end = days.length - offset;
   const range = days.slice(Math.max(0, end - 28), end);
   const day = range.find((d) => d.day === selected) ?? range[range.length - 1];
+  const today = days.at(-1)?.day;
   const k = day.byKind;
   const rows: [string, number][] = [
     ["Listening", k.listenMs + k.relistenMs + k.ambientMs],
@@ -45,9 +52,18 @@ export default function StreakCalendar({
   return (
     <ReadingDialog sheet title="Streak calendar" onClose={close}>
       <div className="coast-calendar">
+        {stale && (
+          <div role="status">
+            Last synced history. <button onClick={retry}>Retry history</button>
+          </div>
+        )}
         <div className="calendar-summary">
           <span>
-            Current streak<strong>{count(streak)}</strong>
+            Current streak
+            <strong>
+              {lowerBound ? "At least " : ""}
+              {count(streak)}
+            </strong>
           </span>
           <span>
             Best in {count(days.length)}
@@ -83,7 +99,13 @@ export default function StreakCalendar({
             <button
               key={d.day}
               aria-pressed={d === day}
-              aria-label={label(d.day) + ", " + minutes(d.totalMs)}
+              aria-current={d.day === today ? "date" : undefined}
+              aria-label={
+                (d.day === today ? "Today, " : "") +
+                label(d.day) +
+                ", " +
+                (d.totalMs ? "Active, " + minutes(d.totalMs) : "Rest day")
+              }
               data-active={d.totalMs > 0}
               onClick={() => select(d.day)}
             >
@@ -93,9 +115,15 @@ export default function StreakCalendar({
         </div>
         <div aria-live="polite">
           <div className="calendar-total">
-            <strong>{label(day.day)}</strong>
+            <strong>
+              {day.day === today ? "Today · " : ""}
+              {label(day.day)}
+            </strong>
             <strong>{minutes(day.totalMs)}</strong>
           </div>
+          <p>
+            {day.totalMs ? "Active day" : "Rest day · No measured activity"}
+          </p>
           <div className="calendar-bar" aria-hidden="true">
             {rows.map(([name, ms]) => (
               <i key={name} style={{ flexGrow: ms }} />
@@ -112,8 +140,8 @@ export default function StreakCalendar({
           </div>
         </div>
         <p>
-          Days with learning activity count toward your streak. Imported viewing
-          time stays separate.
+          Any measured activity counts. The current streak ends today in your
+          local time zone. Imported estimates stay separate.
         </p>
       </div>
     </ReadingDialog>
