@@ -1,5 +1,5 @@
-import { bindWatchInterestDrain } from '@/savi/watch-interest-service';
-import { bindTargetFeedbackDrain } from '@/savi/target-service';
+import { bindWatchInterestDrain } from '@/savi/watch-review/watch-interest-service';
+import { bindTargetFeedbackDrain } from '@/savi/watch-review/target-service';
 import TabRegistry, { Asbplayer } from '@/services/tab-registry';
 import ImageCapturer from '@/services/image-capturer';
 import VideoHeartbeatHandler from '@/handlers/video/video-heartbeat-handler';
@@ -83,7 +83,7 @@ import SaviCommandHandler, { finishCaptureForClosedTab } from '@/savi/background
 import { bindSaviAccountRefresh, observeTokenResolution } from '@/savi/account';
 import { bindCredentialWatch } from '@/savi/credential-watch';
 import { SaviCommand } from '@/savi/messages';
-import { requestStartWithFeedback } from '@/savi/request-start';
+import { requestStartWithFeedback } from '@/savi/capture/request-start';
 
 /** Ask a tab to start capturing, and say so on the page when no frame could take
  *  it. `savi-request-start` is broadcast to every frame and only the frame with

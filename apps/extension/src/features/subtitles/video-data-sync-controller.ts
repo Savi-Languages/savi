@@ -31,14 +31,19 @@ import {
     selectNativeTrack,
     selectTrackForLanguage,
     subtitleLanguageForVideo,
-} from '@/savi/track-select';
-import { decideLanguageGate } from '@/savi/language-gate';
-import { titlesOverlap } from '@/savi/subtitle-relevance';
-import { mutedEpisodes } from '@/savi/muted-episodes';
+} from '@/savi/subtitles/track-select';
+import { decideLanguageGate } from '@/savi/subtitles/language-gate';
+import { titlesOverlap } from '@/savi/subtitles/subtitle-relevance';
+import { mutedEpisodes } from '@/savi/watch-review/muted-episodes';
 import { mutedSites, siteKeyForUrl } from '@/savi/muted-sites';
-import { deriveEpisodeId } from '@/savi/episode';
-import { subtitleSourceMatchesUrl } from '@/savi/subtitle-source';
-import { displayNameFor, localVideoName, videoFilenameFromUrl, type ParsedVideoName } from '@/savi/local-video';
+import { deriveEpisodeId } from '@/savi/watch-review/episode';
+import { subtitleSourceMatchesUrl } from '@/savi/subtitles/subtitle-source';
+import {
+    displayNameFor,
+    localVideoName,
+    videoFilenameFromUrl,
+    type ParsedVideoName,
+} from '@/savi/watch-review/local-video';
 import { getCachedRoamingSettings, SaviRoamingSettings } from '@/savi/cloud-settings';
 import {
     SaviCommand,
@@ -755,7 +760,7 @@ export default class VideoDataSyncController {
     }
 
     // savi capture reads the episode language from streamingLastLanguagesSynced
-    // (see src/savi/capture-controller.ts) — the same place the picker's
+    // (see src/savi/capture/capture-controller.ts) — the same place the picker's
     // "remember track choices" writes it. An auto-load never opens the picker, so
     // record the target language here too, or a captured episode would reach the
     // daemon with no language and skip tokenization. Best-effort: the subtitle is

@@ -20,7 +20,7 @@ import Typography from '@mui/material/Typography';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { JimakuClient, JimakuEntry } from '@/features/subtitles/subtitle-sources';
-import { parseShowQuery } from '@/savi/track-select';
+import { parseShowQuery } from '@/savi/subtitles/track-select';
 import type { SaviOpenSubtitlesSearchResult } from '@/savi/messages';
 import type { JimakuCachedWork } from '@/lib/global-state';
 import IconButton from '@mui/material/IconButton';

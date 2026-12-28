@@ -20,7 +20,7 @@ import {
     CardExportedMessage,
 } from '@/lib';
 import type { AsbplayerInstance, Command, Message, OpenStatisticsOverlayMessage } from '@/lib';
-import type { BulkExportStartedPayload } from '../../controllers/bulk-export-controller';
+import type { BulkExportStartedPayload } from '../../features/mining/bulk-export-controller';
 import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
 import { AudioClip } from '@/lib/audio-clip';
 import { ChromeExtension, useCopyHistory } from '@/player';

@@ -19,7 +19,7 @@ import Tooltip from '@/ui/components/Tooltip';
 import { useI18n } from '../hooks/use-i18n';
 import { useTranslation } from 'react-i18next';
 import { useSaviAccount } from '../hooks/use-savi-account';
-import SaviCapturePanel from '@/savi/ui/SaviCapturePanel';
+import SaviCapturePanel from '@/savi/capture/SaviCapturePanel';
 
 interface Props {
     dictionaryProvider: DictionaryProvider;

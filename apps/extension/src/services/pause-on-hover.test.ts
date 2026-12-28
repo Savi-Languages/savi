@@ -1,5 +1,5 @@
 import { shouldPauseForAsbplayerHover, isSubtitleHoverTarget } from './pause-on-hover';
-import { SaviHoverPause } from '../savi/hover-pause';
+import { SaviHoverPause } from '../savi/playback/hover-pause';
 
 describe('shouldPauseForAsbplayerHover', () => {
     it('defers to Savi end-of-line hold while Savi hover pause is active', () => {

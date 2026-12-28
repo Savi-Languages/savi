@@ -1,5 +1,5 @@
-import { SaviWatchInterest } from '../savi/watch-interest';
-import { SaviTargetController } from '@/savi/target-controller';
+import { SaviWatchInterest } from '../savi/watch-review/watch-interest';
+import { SaviTargetController } from '@/savi/watch-review/target-controller';
 import {
     AckMessage,
     AnkiUiSavedState,
@@ -76,14 +76,14 @@ import {
     subtitleTimestampWithDelay,
     surroundingSubtitlesAroundInterval,
 } from '@/lib/util';
-import AnkiUiController from '../controllers/anki-ui-controller';
-import ControlsController from '../controllers/controls-controller';
-import DragController from '../controllers/drag-controller';
-import { MobileGestureController } from '../controllers/mobile-gesture-controller';
-import { MobileVideoOverlayController } from '../controllers/mobile-video-overlay-controller';
-import NotificationController from '../controllers/notification-controller';
-import SubtitleController from '../controllers/subtitle-controller';
-import BulkExportController from '../controllers/bulk-export-controller';
+import AnkiUiController from '../features/mining/anki-ui-controller';
+import ControlsController from '../features/video-controls/controls-controller';
+import DragController from '../features/video-controls/drag-controller';
+import { MobileGestureController } from '../features/video-controls/mobile-gesture-controller';
+import { MobileVideoOverlayController } from '../features/video-controls/mobile-video-overlay-controller';
+import NotificationController from '../features/notifications/notification-controller';
+import SubtitleController from '../features/subtitles/subtitle-controller';
+import BulkExportController from '../features/mining/bulk-export-controller';
 import VideoDataSyncController from '@/features/subtitles/video-data-sync-controller';
 import AudioRecorder, { TimedRecordingInProgressError } from './audio-recorder';
 import { isMobile } from '@/lib/device-detection/mobile';
@@ -98,25 +98,25 @@ import { DictionaryProvider } from '@/lib/dictionary-db/dictionary-provider';
 import { ExtensionDictionaryStorage } from './extension-dictionary-storage';
 import { HoveredToken } from '@/lib/subtitle-annotations';
 import { v4 as uuidv4 } from 'uuid';
-import { SaviCaptureController } from '../savi/capture-controller';
-import { SaviHoverDictionary } from '../savi/hover-dict';
-import { SaviGlossController } from '../savi/gloss';
-import { SaviGlossHover } from '../savi/gloss-hover';
-import { SaviHoverPause } from '../savi/hover-pause';
-import { replayFrom } from '../savi/replay';
-import { SaviControlsClearance } from '../savi/controls-clearance';
-import { SaviEncounterReporter } from '../savi/encounter-reporter';
-import { SaviRecordingGuardBanner } from '../savi/recording-guard-banner';
-import { SaviEngagementReporter } from '../savi/engagement-reporter';
-import { SpeechAccumulator } from '../savi/speech-stats';
-import { SaviInteractionClock } from '../savi/interaction-clock';
-import type { LanguageGateVerdict } from '../savi/language-gate';
-import { SaviLanguageHush } from '../savi/language-hush';
+import { SaviCaptureController } from '../savi/capture/capture-controller';
+import { SaviHoverDictionary } from '../savi/lookup/hover-dict';
+import { SaviGlossController } from '../savi/lookup/gloss';
+import { SaviGlossHover } from '../savi/lookup/gloss-hover';
+import { SaviHoverPause } from '../savi/playback/hover-pause';
+import { replayFrom } from '../savi/playback/replay';
+import { SaviControlsClearance } from '../savi/playback/controls-clearance';
+import { SaviEncounterReporter } from '../savi/lookup/encounter-reporter';
+import { SaviRecordingGuardBanner } from '../savi/capture/recording-guard-banner';
+import { SaviEngagementReporter } from '../savi/playback/engagement-reporter';
+import { SpeechAccumulator } from '../savi/capture/speech-stats';
+import { SaviInteractionClock } from '../savi/playback/interaction-clock';
+import type { LanguageGateVerdict } from '../savi/subtitles/language-gate';
+import { SaviLanguageHush } from '../savi/subtitles/language-hush';
 import { muteSite, siteKeyForUrl } from '../savi/muted-sites';
-import { dismissHushFor, isHushDismissed } from '../savi/hush-dismissed';
+import { dismissHushFor, isHushDismissed } from '../savi/subtitles/hush-dismissed';
 import { getCachedRoamingSettings } from '../savi/cloud-settings';
-import { deriveEpisodeId } from '../savi/episode';
-import { SubtitleLanguageContext } from '../savi/subtitle-language-context';
+import { deriveEpisodeId } from '../savi/watch-review/episode';
+import { SubtitleLanguageContext } from '../savi/subtitles/subtitle-language-context';
 import { shouldPauseForAsbplayerHover, isSubtitleHoverTarget } from './pause-on-hover';
 
 let netflix = false;

@@ -39,7 +39,7 @@ jest.mock('@/savi/cloud-settings', () => ({ getCachedRoamingSettings: jest.fn() 
 
 import VideoDataSyncController, { videoDataMatchesEpisode } from './video-data-sync-controller';
 import { getCachedRoamingSettings } from '@/savi/cloud-settings';
-import { resetMutedEpisodesMemo } from '@/savi/muted-episodes';
+import { resetMutedEpisodesMemo } from '@/savi/watch-review/muted-episodes';
 
 const roamingCacheMock = getCachedRoamingSettings as jest.Mock;
 

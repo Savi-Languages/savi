@@ -1,5 +1,5 @@
-import { spotifyPayloadLines } from '@/savi/spotify';
-import { observeSpotifyMedia } from '@/savi/spotify-media';
+import { spotifyPayloadLines } from '@/savi/spotify/spotify';
+import { observeSpotifyMedia } from '@/savi/spotify/spotify-media';
 /** Passive: inspect responses Spotify itself requested. No credentials leave the page. */
 export default defineContentScript({
     matches: ['https://open.spotify.com/*'],
