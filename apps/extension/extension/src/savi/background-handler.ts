@@ -1,3 +1,4 @@
+import { studySubtitle } from './video-study-service';
 import { watchInterestConfig, queueWatchInterest, setImmersionMode } from './watch-interest-service';
 import { prepareTargets, queueTargetFeedback, queueTargetMines, drainTargetMines } from './target-service';
 // Background-side orchestration for savi capture, registered as one
@@ -141,6 +142,13 @@ export default class SaviCommandHandler implements CommandHandler {
                     .then(({ saviCloudUrl }) => setImmersionMode(saviCloudUrl, command.message.mode))
                     .then(sendResponse)
                     .catch(() => sendResponse({ ok: false }));
+                return true;
+            case 'savi-study-subtitle':
+                this._settings
+                    .get(['saviCloudUrl'])
+                    .then(({ saviCloudUrl }) => studySubtitle(saviCloudUrl, command.message))
+                    .then(sendResponse)
+                    .catch(() => sendResponse('offline'));
                 return true;
             case 'savi-watch-interest-config':
                 this._settings

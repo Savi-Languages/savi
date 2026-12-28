@@ -3430,3 +3430,22 @@ async fn bookmark_changes_leave_review_and_knowledge_independent() {
     assert_eq!(review["items"][0]["id"], first["id"]);
     assert_eq!(review["items"][0]["bookmarked"], false);
 }
+
+#[tokio::test]
+async fn bookmark_study_reuses_an_existing_exact_target() {
+    let a = app();
+    let user = "Bearer dev:video";
+    let path = "/v2/watch-review";
+    let (_, target) = req(&a, user, "POST", path, item()).await;
+    let mut source = item();
+    source["kind"] = "bookmark".into();
+    source["bookmarked"] = false.into();
+    let (status, study) = req(&a, user, "POST", path, source.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(study["id"], target["id"]);
+    assert_eq!(study["state"], "scheduled");
+    source["bookmarked"] = true.into();
+    let (_, saved) = req(&a, user, "POST", path, source).await;
+    assert_ne!(saved["id"], target["id"]);
+    assert_eq!(saved["state"], "bookmark");
+}

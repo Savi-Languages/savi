@@ -348,6 +348,25 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
         document.body.innerHTML = '';
     });
 
+    it('opens details from the current cue when the lemma repeats', async () => {
+        const open = jest.spyOn(dict, '_openWordDetail').mockImplementation(() => {});
+        await show();
+        line.textContent = '裏工作です。';
+        await dict._applyTokens(
+            line,
+            line.textContent,
+            210,
+            410,
+            [tok('裏工作', '裏工作'), tok('です。')],
+            dict._generation
+        );
+        const details = Array.from(surface('popup').querySelectorAll('button')).find((button) =>
+            button.textContent?.includes('Details')
+        );
+        details!.click();
+        expect(open).toHaveBeenCalledWith('裏工作です。', expect.anything());
+    });
+
     it('renders the latest prepared word once per animation frame', () => {
         line.className = 'asbplayer-subtitle-text';
         jest.spyOn(dict, '_tokenize').mockReturnValue([{ text: '裏工作裏工作', lemma: '裏工作' }]);

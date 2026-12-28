@@ -231,3 +231,40 @@ test('toolbar is opt-in and disabling it restores Listen subtitles across config
     controller.setToolbarEnabled(true);
     expect(document.querySelector('[data-savi-immersion]')).toBeNull();
 });
+
+test('a tapped cue retains its time, language and pause ownership', async () => {
+    const video = document.createElement('video');
+    video.currentTime = 6;
+    const rows = [...cues, { ...cues[0], start: 5000, end: 8000 }];
+    const play = jest.fn();
+    const seek = jest.fn();
+    const send = jest.fn(async (message: any) =>
+        message.command === 'savi-watch-interest-config' ? { account: 'u' } : 'saved'
+    );
+    const service = new SaviWatchInterest({
+        video,
+        play,
+        seek,
+        subtitles: () => rows,
+        metadata: () => ({ episodeId: 'ep', title: 'Two' }),
+        send,
+    });
+    try {
+        service.start('ja');
+        await flush();
+        const study = service.studySelection(cues[0].text)!;
+        expect(study.cue.lineStartMs).toBe(5000);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(await study.apply('準備', '', false, 'save_bookmark', 'attempt')).toBe('saved');
+        expect(video.currentTime).toBe(6);
+        expect(video.paused).toBe(true);
+        expect(play).not.toHaveBeenCalled();
+        expect(seek).not.toHaveBeenCalled();
+        service.start('es');
+        await flush();
+        expect(await study.apply('準備', '', false, 'admit', 'other')).toBe('changed');
+        expect(send.mock.calls.filter(([m]) => m.command === 'savi-study-subtitle')).toHaveLength(1);
+    } finally {
+        service.stop();
+    }
+});

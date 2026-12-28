@@ -382,7 +382,8 @@ export default class Binding {
                 pause: () => this.pause(),
                 play: () => void this.play(true),
                 pauseAlreadyOwned: () => this.saviHoverPause.hasOwnedPause || this.pausedDueToHover,
-            }
+            },
+            (text) => this.saviWatchInterest.studySelection(text)
         );
         // Glossing (SV-12/13): supplies gloss-ruby HTML to the subtitle controller;
         // a resolved gloss asks the controller to re-render the showing lines. The

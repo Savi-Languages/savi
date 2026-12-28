@@ -429,6 +429,36 @@ async fn save_inner(
             ));
         }
     }
+    // Explicit study actions should reuse a matching learning target.
+    // A separate Save still owns its bookmark and never schedules a card.
+    if b.kind == "bookmark"
+        && b.bookmarked == Some(false)
+        && b.text_timing == "timed"
+        && !b.focus.trim().is_empty()
+    {
+        let existing = s
+            .store
+            .watch_review_scoped(&user, ReviewScope::Capture(&b))
+            .await?
+            .into_iter()
+            .filter(|item| {
+                item.line_text == b.line_text
+                    && item.line_end_ms == b.line_end_ms
+                    && item.focus == b.focus
+                    && item.learning_kind == "vocabulary"
+                    && item.kind != "discovery"
+            })
+            .min_by_key(|item| {
+                (
+                    item.state != "scheduled",
+                    item.created_at_ms,
+                    item.id.clone(),
+                )
+            });
+        if let Some(item) = existing {
+            return Ok(Json(serde_json::to_value(item).unwrap()));
+        }
+    }
     let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
     let screenshot = b.screenshot_data_url.take();
     let (id, legacy_id) = if b.text_timing == "untimed" {

@@ -316,7 +316,9 @@ function renderFullKanji(container: HTMLElement, list: SaviKanjiFull[]) {
     });
 }
 
+import { studyControls, type VideoStudy } from './video-study';
 export interface WordPanelInput {
+    study?: VideoStudy;
     term: string;
     token: SaviToken;
     entries: SaviDictEntry[];
@@ -418,6 +420,14 @@ export class SaviWordPanel {
         scroll.appendChild(breakdown.root);
         this._breakdownBody = bd;
 
+        if (input.study)
+            scroll.prepend(
+                studyControls(input.study, {
+                    text: input.token.text,
+                    lemma: input.term,
+                    meaning: input.entries[0]?.senses?.[0]?.glosses?.[0] ?? '',
+                })
+            );
         const mine = document.createElement('button');
         mine.textContent = '+ Add to Anki';
         Object.assign(mine.style, {

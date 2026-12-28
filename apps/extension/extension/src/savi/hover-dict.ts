@@ -67,6 +67,7 @@ import { hostOverlay } from '@/services/top-layer';
 export const SUBTITLE_CONTAINER = '.asbplayer-subtitles, .asbplayer-fullscreen-subtitles';
 // The embedded dictionary is Japanese; lines without any Japanese (e.g. the
 // English translation track) are skipped so we never box or tokenize them.
+import type { VideoStudy } from './video-study';
 const LANG = 'ja';
 // Hiragana, katakana, CJK (+ Ext. A), compatibility ideographs, halfwidth kana.
 const JAPANESE = /[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]/;
@@ -457,6 +458,7 @@ export class SaviHoverDictionary {
     private _toastTimer: number | null = null;
     private _cursorLine: HTMLElement | null = null; // line we set cursor:pointer on
     private _currentTerm: string | null = null;
+    private _currentCue?: string;
     private _hideTimer: ReturnType<typeof setTimeout> | undefined; // delayed hide, cancellable
     private _generation = 0; // bumps to cancel stale async work
     private _bound = false;
@@ -488,7 +490,8 @@ export class SaviHoverDictionary {
         private readonly _onRevealEnd?: (lineText: string, word: string) => void,
         private readonly _onRetract?: (lineText: string, word: string) => void,
         private readonly _adapter?: SaviHoverAdapter,
-        private readonly _playbackControl?: SaviPlaybackControl
+        private readonly _playbackControl?: SaviPlaybackControl,
+        private readonly _studySelection?: (text: string) => VideoStudy | undefined
     ) {}
 
     private _episodeId() {
@@ -702,7 +705,7 @@ export class SaviHoverDictionary {
         // Look up the dictionary form — fall back to the surface so words without
         // a lemma (しかし, そこ, 東京) get defined instead of skipped.
         const term = lookupTermFor(span.token);
-        if (term === this._currentTerm) {
+        if (term === this._currentTerm && text === this._currentCue) {
             // The same word can occur elsewhere in the cue — or this one moved.
             // Its definition is already on screen; re-aim the popup and bridge
             // at where it is now.
@@ -730,6 +733,7 @@ export class SaviHoverDictionary {
             return;
         }
         this._currentTerm = term;
+        this._currentCue = text;
         const popup = this._ensurePopup();
         this._popupContent!.replaceChildren(
             renderEntry(
@@ -923,10 +927,11 @@ export class SaviHoverDictionary {
         const lifecycle = this._lifecycle;
         const episode = this._episodeId();
         try {
+            const study = this._studySelection?.(text);
             const tokens = await this._tokenize(text);
             if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
             const span = tokenSpanAtPoint(line, tokens, x, y, hitPadFor(line));
-            if (span) await this._openWordDetail(text, span);
+            if (span) await this._openWordDetail(text, span, study ?? null);
         } catch {
             if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
             this._clear();
@@ -938,14 +943,18 @@ export class SaviHoverDictionary {
      *  immediately, then the AI in-context reading + whole-line breakdown fetched
      *  on demand. This is the ONLY place the segmentation LLM runs, so a slow or
      *  failed call only ever affects this panel — never the hover popup. */
-    private async _openWordDetail(text: string, span: TokenSpan) {
+    private async _openWordDetail(
+        text: string,
+        span: TokenSpan,
+        study: VideoStudy | null | undefined = this._studySelection?.(text)
+    ) {
         const lifecycle = this._lifecycle;
         const episode = this._episodeId();
         if (!JAPANESE.test(span.token.text)) {
             return;
         }
         const term = lookupTermFor(span.token);
-        const dict = await this._lookupDict(term);
+        const dict = await Promise.resolve(this._lookupDict(term)).catch(() => ({ entries: [], kanji: [] }));
         if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
         this._hidePopup(); // the small hover popup gives way to the full panel
         // Opening the study panel is MINING intent, not a failure to recall —
@@ -956,6 +965,7 @@ export class SaviHoverDictionary {
         this._onRetract?.(text, span.token.text);
         const panel = this._ensureWordPanel();
         panel.show({
+            study: study?.cue.lang.split('-')[0] === 'ja' ? study : undefined,
             term,
             token: span.token,
             entries: dict.entries,
@@ -1416,6 +1426,7 @@ export class SaviHoverDictionary {
     private _hidePopup() {
         this._endReveal();
         this._currentTerm = null;
+        this._currentCue = undefined;
         this._pointerOnSurface = false;
         this._generation++;
         if (this._popup) this._popup.style.display = 'none';
