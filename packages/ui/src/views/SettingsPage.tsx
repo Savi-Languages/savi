@@ -1,3 +1,4 @@
+import AssistantAccess from "./AssistantAccess";
 import BackgroundListening from "./BackgroundListening";
 import ConnectionHelp from "./ConnectionHelp";
 import AccountSettings from "./AccountSettings";
@@ -215,7 +216,16 @@ export default function SettingsPage({
       )}
     </section>
   );
-  const privacy = transcriptControl("savi-transcript-privacy");
+  const privacy = (
+    <>
+      {transcriptControl("savi-transcript-privacy")}
+      {typeof location !== "undefined" &&
+        (location.hostname === "tauri.localhost" ||
+          location.protocol === "tauri:") && (
+          <AssistantAccess key={lang} lang={lang} />
+        )}
+    </>
+  );
   const recovery = (
     <>
       {recoverable > 0 && (

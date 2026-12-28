@@ -6,7 +6,7 @@ import {
 } from "./reviewPreferences";
 import type { WatchReviewItem } from "./watchReview";
 
-it("shares the chosen size and direction only with this learner and language", () => {
+it("shares size and direction by account and language", () => {
   const values = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
@@ -26,7 +26,7 @@ it("shares the chosen size and direction only with this learner and language", (
   }
 });
 
-it("fills a large set across pages without replaying an offline grade", async () => {
+it("pages a large set, skipping offline grades", async () => {
   const batch = await episodeSet(
     async ({ limit, after }) => {
       expect(limit).toBeLessThanOrEqual(24);

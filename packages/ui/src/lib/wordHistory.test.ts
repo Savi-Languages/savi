@@ -34,7 +34,7 @@ const item = {
 } as WatchReviewItem;
 
 describe("word history", () => {
-  it("keeps senses with identical timestamps and excludes other languages", () => {
+  it("keeps senses separate by meaning and language", () => {
     const items = [
       item,
       item,
@@ -88,7 +88,7 @@ describe("word history", () => {
     mocks.scope = "a";
   });
 
-  it("bounds the offline cache, excludes source text and forgets one word", async () => {
+  it("limits offline history and forgets one word", async () => {
     const rows = new Map();
     const store = {
       get: async (key: string) => rows.get(key),
