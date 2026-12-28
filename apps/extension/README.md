@@ -1,4 +1,4 @@
-**Savi maintainers** — Start with the [browser extension guide](../../docs/browser-extension.md).
+**Savi maintainers** — Start with the [browser extension guide](../../docs/development/browser-extension.md).
 Run the commands there from the Savi repository root. The upstream reference follows.
 
 <p align="center">

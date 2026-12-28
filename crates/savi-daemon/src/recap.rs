@@ -1,6 +1,6 @@
 //! Recap reel: a generated audio outro for a condensed episode.
 //!
-//! Milestone-3 "magic" (docs/immersion-loop-design.md): after passive
+//! Milestone-3 "magic" (docs/learning/immersion-loop-design.md): after passive
 //! listening, a short (~2-minute) reel replays each word-box word's best
 //! line straight from the condensed audio — the line ×2 with a breath
 //! between repeats and a longer pause between words — so the day's hard

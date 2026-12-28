@@ -5,6 +5,6 @@
 # asked for; adding them would widen a reformat that is already large.
 #
 # `wrap_comments` is what would finish the job automatically and it is
-# NIGHTLY-ONLY, so comments are wrapped by scripts/wrap-comments.mjs instead
+# NIGHTLY-ONLY. Comments are wrapped by scripts/format/wrap-comments.mjs
 # and held there by scripts/line-width.mjs.
 max_width = 80

@@ -336,7 +336,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // every such build is ≥ 0.53 — the release that introduced
         // /v2/media/*, and so the first whose clients stop needing these
         // aliases (tracked separately, see
-        // docs/superpowers/specs/2026-08-29-media-simulation-design.md's
+        // docs/architecture/decisions/2026-08-29-media-simulation-design.md's
         // Risks section).
         .route("/v2/shows/search", get(shows::get_shows_search))
         .route(

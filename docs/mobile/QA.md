@@ -440,7 +440,7 @@ both native builds reject a mismatch with the synced web bundle identity.
 | Final combined browser suite | 144 Playwright checks pass across 320px phone, iPhone WebKit, Android, landscape, tablet and desktop; 12 opt-in local-audio/model cases skipped; `/tmp/savi-native-final-browser-suite.log` |
 
 The final combined browser suite includes the integrated reader. The separately
-completed [Reading visual audit](../reading-visual-qa.md) adds 109 distinct passing
+completed [Reading visual audit](../testing/reading-visual-qa.md) adds 109 distinct passing
 browser checks across six viewports: reader state, imports, PDF extraction, JSON
 export/audio replacement, and one real desktop Tiny Japanese transcription. Five
 non-desktop transcription cases were skipped. These are not claims that desktop

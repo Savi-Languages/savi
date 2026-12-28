@@ -1518,8 +1518,8 @@ fn run_translate(
 
 /// SV-20 fallback gloss: a short English label for a single word with no
 /// stored gloss history (context-free v1 — the encounter's line text is not
-/// stored in the cloud; see docs/review-algorithm.md → Future work). Runs the
-/// same DeepL-first chain as `/v2/ai/translate`. Blocking — call from
+/// stored in the cloud; see docs/learning/review-algorithm.md → Future work).
+/// Runs the same DeepL-first chain as `/v2/ai/translate`. Blocking — call from
 /// `spawn_blocking`.
 pub fn gloss_word(
     ai: &AiState,

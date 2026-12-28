@@ -30,4 +30,4 @@ lives in `savi-core` rather than `savi-cloud`:
   form→lemma dictionary maps one form to several lemmas and offers no ordering.
 
 The two datasets are read together but never merged into a committed artifact;
-`docs/third-party-data.md` explains why that boundary matters.
+`docs/data/third-party-data.md` explains why that boundary matters.

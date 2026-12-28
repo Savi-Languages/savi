@@ -93,5 +93,5 @@ This is a real trade, not a formality. Today a projection change re-derives for 
 Snapshot restore now reads the cursor and all components in one read-only
 REPEATABLE READ transaction. Publication uses a per-user/language transaction
 advisory lock and rejects stale or incomparable cursor metadata before replacing
-rows. See [egress controls](../egress-controls.md) for the ordering safeguards,
+rows. See [egress controls](../operations/egress-controls.md) for the ordering safeguards,
 connection budget and isolated concurrency tests. No schema change is required.

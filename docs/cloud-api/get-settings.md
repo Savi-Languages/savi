@@ -66,4 +66,4 @@ The shared SDK coalesces concurrent reads, caches successful results for five
 seconds, and applies one failure cooldown across consumers. Settings writes and
 account/backend changes invalidate this state and fence older responses. Errors
 remain errors, including capture-consent failures. The HTTP response contract is
-unchanged; see [egress controls](../egress-controls.md).
+unchanged; see [egress controls](../operations/egress-controls.md).

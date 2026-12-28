@@ -33,7 +33,7 @@ pub(super) struct Spec {
     ///
     /// The fold happens HERE rather than in the vendored file on purpose: our
     /// copy stays byte-verbatim, which keeps ODbL share-alike dormant. See
-    /// `docs/third-party-data.md`.
+    /// `docs/data/third-party-data.md`.
     pub fold_case: bool,
     pub stopwords: fn() -> &'static HashSet<&'static str>,
     /// Language-specific rules tried when the dictionary misses, before giving

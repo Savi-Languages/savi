@@ -1,11 +1,23 @@
 # Savi docs
 
-[Browser extension](browser-extension.md) covers development, tests,
+## Where to start
+
+| I want to… | Start here |
+| --- | --- |
+| Set up a checkout or run checks | [Workspaces](workspaces.md) · [Development](development/) · [Tools](../scripts/README.md) · [Testing](testing/) |
+| Understand the product and data | [Architecture](architecture/) · [Learning](learning/) · [Reading](reading/) |
+| Work on an app | [Mobile](mobile/) · [Web](../apps/web/) · [Desktop](../apps/desktop/) · [Extension](../apps/extension/) |
+| Check a request or a table | [Cloud](cloud-api/) · [Desktop daemon](daemon-api/) · [Database](database/) |
+| Run a service or integration | [Operations](operations/) · [Integrations](integrations/) · [Data sources](data/) |
+
+Use the [ownership table](#the-docs) for individual references.
+
+[Browser extension](development/browser-extension.md) covers development, tests,
 packaging and release coordination for `apps/extension/`.
 
 For historical plans and one-off QA reports, search Git history with
 `git log --all -- docs/`. To read a deleted file, use
-`git show <deletion-commit>^:<path>`. Check [design decisions](superpowers/specs/)
+`git show <deletion-commit>^:<path>`. Check [design decisions](architecture/decisions/)
 against the current implementation before relying on them.
 
 Savi is a language-learning tool that turns what you listen to, watch, and read
@@ -14,16 +26,16 @@ practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
-and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
-scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+and [`immersion-loop-design.md`](learning/immersion-loop-design.md); the reviewer's
+scheduling model is specified in [`review-algorithm.md`](learning/review-algorithm.md);
 the Savi-owned vocabulary and background Review implementation status is tracked
-in [`review-knowledge-roadmap.md`](review-knowledge-roadmap.md);
+in [`review-knowledge-roadmap.md`](learning/review-knowledge-roadmap.md);
 the show-selector's learning simulation in
-[`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
+[`show-simulation.md`](learning/show-simulation.md); the vendored linguistic datasets
 and the attribution they oblige us to show before shipping are in
-[`third-party-data.md`](third-party-data.md); how the cloud logs and what the
-clients report is in [`observability.md`](observability.md); what the Windows
-desktop build needs and does differently is in [`windows.md`](windows.md).
+[`third-party-data.md`](data/third-party-data.md); how the cloud logs and what the
+clients report is in [`observability.md`](operations/observability.md); what the Windows
+desktop build needs and does differently is in [`windows.md`](development/windows.md).
 This page is the orientation;
 the per-endpoint and per-table pages are the detail.)
 
@@ -204,7 +216,7 @@ serving it back as condensed, dialogue-only audio. Its nouns:
   touches the audio bytes), which keeps captured media off Savi's servers.
   Afterwards the **Drive library** is a third read source (below): any signed-in
   device lists it from a flat Drive query and **streams** each episode from
-  Drive. See [immersion-loop-design.md](immersion-loop-design.md) (Open Q7).
+  Drive. See [immersion-loop-design.md](learning/immersion-loop-design.md) (Open Q7).
 
 Two **capture paths** feed all this:
 
@@ -277,30 +289,29 @@ cloud's is unauthenticated text.
 | --- | --- | --- |
 | [scripts/review-eval](../scripts/review-eval) | Evaluating review quality | [TRIALS](../scripts/review-eval/TRIALS.md) |
 | [scripts/workspace.mjs](../scripts/workspace.mjs) | Managing local development workspaces | [workspaces](workspaces.md) |
-| [scripts/repair.mjs](../scripts/repair.mjs) | Reproducing and verifying fixes | [repair](repair.md) |
-| [apps/mobile](../apps/mobile) | Mobile study features and storage | [mobile study](mobile-study.md) |
-| [packages/ui/src/lib/episodeStudy.ts](../packages/ui/src/lib/episodeStudy.ts) | Analysis cache and freshness | [episode analysis cache](episode-analysis-cache.md) |
-| [packages/ui/src/coast](../packages/ui/src/coast) | Shared interaction and layout guidelines | [coast migration](coast-migration.md) |
-| [packages/ui/src/lib/accountProgress.ts](../packages/ui/src/lib/accountProgress.ts) | Account progress and retry semantics | [account progress](account-progress.md) |
+| [scripts/repair.mjs](../scripts/repair.mjs) | Reproducing and verifying fixes | [repair](development/repair.md) |
+| [apps/mobile](../apps/mobile) | Mobile study features and storage | [mobile study](mobile/mobile-study.md) |
+| [packages/ui/src/lib/episodeStudy.ts](../packages/ui/src/lib/episodeStudy.ts) | Analysis cache and freshness | [episode analysis cache](architecture/episode-analysis-cache.md) |
+| [packages/ui/src/coast](../packages/ui/src/coast) | Shared interaction and layout guidelines | [coast migration](development/coast-migration.md) |
+| [packages/ui/src/lib/accountProgress.ts](../packages/ui/src/lib/accountProgress.ts) | Account progress and retry semantics | [account progress](architecture/account-progress.md) |
 | [Cloud](../crates/savi-cloud/) | HTTP contract | [Endpoints](cloud-api/README.md) |
 | [Daemon](../crates/savi-daemon/) | Local HTTP contract | [Endpoints](daemon-api/README.md) |
 | [Storage](../crates/savi-cloud/migrations/) | SQLite and Postgres schema | [Tables](database/README.md) |
-| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](auth-architecture-decision.md), [Observability](observability.md) |
-| [Learning UI](../packages/ui/) | Learning and capture decisions | [Capture](immersion-loop-design.md), [Scope](immersion-learning-scope.md), [Targets](target-words-design.md), [Discovery](episode-discovery-design.md) |
-| [Core](../crates/savi-core/) | Vocabulary and scheduling | [Review](review-algorithm.md), [Licenses](third-party-data.md), [Depth weights](superpowers/specs/2026-07-31-depth-weight-training-design.md), [Hover grading](superpowers/specs/2026-08-18-hover-gloss-as-partial-again-design.md) |
-| [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](chat-scenes.md), [Shows](show-simulation.md), [Media design](superpowers/specs/2026-08-29-media-simulation-design.md) |
-| [Learning UI](../packages/ui/) | Reading and playback | [Reading parity](ondoku-reading-parity.md), [Visual checks](reading-visual-qa.md) |
-| [Cloud](../crates/savi-cloud/) | Reading synchronization and service costs | [Rollout](reading-cloud-rollout.md), [Compatibility](live-backend-compat.md), [Egress](egress-controls.md) |
-| [Mobile](../apps/mobile/) | Native acceptance and platform differences | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md), [Playback history](mobile/PR-RECONCILIATION-2026-10-02.md) |
+| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](architecture/auth-architecture-decision.md), [Observability](operations/observability.md) |
+| [Learning UI](../packages/ui/) | Learning and capture decisions | [Capture](learning/immersion-loop-design.md), [Scope](learning/immersion-learning-scope.md), [Targets](learning/target-words-design.md), [Discovery](architecture/episode-discovery-design.md) |
+| [Core](../crates/savi-core/) | Vocabulary and scheduling | [Review](learning/review-algorithm.md), [Licenses](data/third-party-data.md), [Depth weights](architecture/decisions/2026-07-31-depth-weight-training-design.md), [Hover grading](architecture/decisions/2026-08-18-hover-gloss-as-partial-again-design.md) |
+| [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](learning/chat-scenes.md), [Shows](learning/show-simulation.md), [Media design](architecture/decisions/2026-08-29-media-simulation-design.md) |
+| [Learning UI](../packages/ui/) | Reading and playback | [Reading parity](reading/ondoku-reading-parity.md), [Visual checks](testing/reading-visual-qa.md) |
+| [Cloud](../crates/savi-cloud/) | Reading synchronization and service costs | [Rollout](operations/reading-cloud-rollout.md), [Compatibility](development/live-backend-compat.md), [Egress](operations/egress-controls.md) |
+| [Mobile](../apps/mobile/) | Native acceptance and platform differences | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md) |
 | [Mobile](../apps/mobile/) | Recording and playback | [Capture](mobile/CAPTURE.md), [iOS](mobile/IOS-CAPTURE.md), [Listening time](mobile/LISTENING-ACCOUNTING.md), [Transcription](mobile/LOCAL-TRANSCRIPTION.md), [Rollout](mobile/CLOUD-ROLLOUT.md) |
 | [Mobile](../apps/mobile/) | Anki integration | [Evidence](mobile/ANKI-EVIDENCE.md), [Deck export](mobile/ANKI-EXPORT.md) |
-| [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading-from-shows.md), [Device results](reading-phone-qa-2026-09-22.md), [Validation](reading-validation.md), [Spotify](spotify-web.md) |
-| [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](review-knowledge-roadmap.md), [Provider pilot](review-provider-pilot.md) |
-| [Cloud](../crates/savi-cloud/) | Prior review evidence | [Coverage](study-coverage-review-2026-10-11.md), [Findings](review-79-adversarial-review.md), [Acceptance](review-79-completion.md) |
-| [Cloud](../crates/savi-cloud/) | Network and deployment evidence | [Hosting](firebase-egress.md), [Latency](egress-latency-2026-10-11.md), [October 10](egress-verification-2026-10-10.md), [October 11](egress-verification-2026-10-11.md), [Release checks](egress-final-readiness-2026-10-11.md) |
-| [Browser](../apps/extension/extension/) | Development and packaging | [Build guide](browser-extension.md), [Integration](../apps/extension/SAVI.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
-| [Browser](../apps/extension/extension/) | Design decisions | [Layout](../apps/extension/docs/design/savi-extension-redesign.md), [Language selection](../apps/extension/docs/superpowers/specs/2026-08-06-language-gate-design.md) |
-| [CI](../.github/workflows/) | Build and release checks | [CI](ci-cd.md), [Windows](windows.md), [Runbook](manual-verification.md), [Phone QA](mobile-review-qa.md) |
+| [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading/reading-from-shows.md), [Validation](testing/reading-validation.md), [Spotify](integrations/spotify-web.md) |
+| [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](learning/review-knowledge-roadmap.md), [Provider pilot](operations/review-provider-pilot.md) |
+| [Cloud](../crates/savi-cloud/) | Episode analysis traffic | [Hosting](operations/firebase-egress.md) |
+| [Browser](../apps/extension/extension/) | Development and packaging | [Build guide](development/browser-extension.md), [Integration](../apps/extension/SAVI.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
+| [Browser](../apps/extension/extension/) | Design decisions | [Layout](../apps/extension/docs/design/savi-extension-redesign.md), [Language selection](architecture/decisions/2026-08-06-language-gate-design.md) |
+| [CI](../.github/workflows/) | Build and release checks | [CI](development/ci-cd.md), [Windows](development/windows.md), [Runbook](testing/manual-verification.md), [Phone QA](testing/mobile-review-qa.md) |
 
 The owning module maintains these references. Keep each endpoint or table
 in its section index. READMEs, licenses, skills and repository instructions
@@ -460,4 +471,4 @@ Re-capturing or rebuilding an affected episode regenerates it correctly.
 
 - [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [review cards](cloud-api/post-review-card.md).
 - [Reading routes](cloud-api/get-reading.md) and [reading_documents](database/reading_documents.md).
-- [Live backend compatibility](live-backend-compat.md) and the [request and database egress controls](egress-controls.md).
+- [Live backend compatibility](development/live-backend-compat.md) and the [request and database egress controls](operations/egress-controls.md).

@@ -40,7 +40,7 @@ test("a CRLF checkout is not a repo-wide failure", () => {
 test("checks code, and leaves prose and data alone", () => {
   for (const ext of EXTENSIONS) assert.ok(isChecked(`src/a${ext}`));
   // Hard-wrapping markdown makes a one-word edit reflow a paragraph.
-  assert.equal(isChecked("docs/chat-scenes.md"), false);
+  assert.equal(isChecked("docs/learning/chat-scenes.md"), false);
   assert.equal(isChecked("package.json"), false);
 });
 

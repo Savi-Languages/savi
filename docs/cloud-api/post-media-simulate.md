@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The staged pipeline's final compute call, widened to films (SV-48): run the FSRS learning simulation — combined watch+reviews AND a reviews-only counterfactual — over the posted per-episode (or per-film) payloads against the user's current deck; persist and answer the watchlist detail. The algorithm is specified in [`../show-simulation.md`](../show-simulation.md). **This route and [`POST /v2/shows/simulate`](./post-shows-simulate.md) are the exact same handler, registered at two paths** — a body with no `mediaType` field defaults to `"tv"` (so every pre-SV-48 client, which never sends the field, keeps working untouched), but a body posted to EITHER path that explicitly sets `mediaType: "movie"` is simulated as a film; the path itself carries no special-casing. See the [alias table](./README.md#legacy-v2shows-aliases-sv-48).
+> The staged pipeline's final compute call, widened to films (SV-48): run the FSRS learning simulation — combined watch+reviews AND a reviews-only counterfactual — over the posted per-episode (or per-film) payloads against the user's current deck; persist and answer the watchlist detail. The algorithm is specified in [`../show-simulation.md`](../learning/show-simulation.md). **This route and [`POST /v2/shows/simulate`](./post-shows-simulate.md) are the exact same handler, registered at two paths** — a body with no `mediaType` field defaults to `"tv"` (so every pre-SV-48 client, which never sends the field, keeps working untouched), but a body posted to EITHER path that explicitly sets `mediaType: "movie"` is simulated as a film; the path itself carries no special-casing. See the [alias table](./README.md#legacy-v2shows-aliases-sv-48).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -83,7 +83,7 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 | --- | --- |
 | `mediaType`/`seasonNumber` | Echo the request (SV-48). `seasonNumber` is `null` for a film. |
 | `knownRatio` | `[0,1]` token-weighted expected UN-glossed recall at watch time (red < 0.7 in the UI). The metric's definition is glossing-independent; the glossing switch changes the learning *dynamics* feeding it. |
-| `gainPerHour` | Title-attributable gained lemmas per RUNTIME hour — combined minus the reviews-only counterfactual, stability ≥ 21 days, **counted after a 60-day reviews-only settle period** (new words can't reach 21d inside a viewing window; see [`../show-simulation.md`](../show-simulation.md)). The headline metric. |
+| `gainPerHour` | Title-attributable gained lemmas per RUNTIME hour — combined minus the reviews-only counterfactual, stability ≥ 21 days, **counted after a 60-day reviews-only settle period** (new words can't reach 21d inside a viewing window; see [`../show-simulation.md`](../learning/show-simulation.md)). The headline metric. |
 | `seededCount` | New words the title introduces into the review pipeline (no prior card); `gainedCount` is the subset predicted to mature within the horizon. |
 | `wordsPerMinute` | Raw tokens ÷ merged speaking minutes (silences excluded). |
 | `distributionAvailable` | False for languages without frequency data — `gainBands`/`gainOffList` empty/0, core metrics still stand. |
@@ -102,4 +102,4 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 
 - [`POST /v2/shows/simulate`](./post-shows-simulate.md) — the legacy alias (same handler; `mediaType` defaults to `"tv"` when omitted, but an explicit value is honored)
 - [`GET /v2/media/simulations`](./get-media-simulations.md), [`GET /v2/media/simulations/{id}`](./get-media-simulations-id.md), [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md)
-- [`../show-simulation.md`](../show-simulation.md) — the algorithm
+- [`../show-simulation.md`](../learning/show-simulation.md) — the algorithm

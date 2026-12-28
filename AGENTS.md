@@ -1,6 +1,6 @@
 # Working in Savi
 
-Follow [the development guide](CLAUDE.md) and [PR checks](docs/ci-cd.md#pr-checks).
+Follow [the development guide](CLAUDE.md) and [PR checks](docs/development/ci-cd.md#pr-checks).
 Keep package and storage identifiers compatible across hosts.
 Run `pnpm lint:architecture` when changing dependencies and
 `pnpm typecheck` for TypeScript. Keep shared code independent of host SDKs.
@@ -33,7 +33,7 @@ for edits or commands that need a separate working directory.
 - Use Soak for new product copy. Keep Savi package and storage identifiers.
 - Build shared controls in `packages/ui/src/coast/`. Reuse them from screens.
   Screens own routing, data and side effects. Check the target branch
-  for the foundation and `docs/coast-migration.md` before starting.
+  for the foundation and `docs/development/coast-migration.md` before starting.
   If missing, locate the existing work before creating a new component.
 - Use `.coast-*` classes and `--coast-*` variables from `coast/tokens.css`.
   Scope light and dark with `data-coast`. Keep the palette in one place.
@@ -43,7 +43,7 @@ for edits or commands that need a separate working directory.
   Keep dynamic measurements in markup and visual styles in shared CSS.
 - Run `pnpm lint:ui` while editing. It checks Coast CSS and JSX/TSX in
   app and package source, including new files. Run the owning tests and
-  [mobile checks](docs/mobile-review-qa.md). Inspect phone and desktop in
+  [mobile checks](docs/testing/mobile-review-qa.md). Inspect phone and desktop in
   both themes, long labels, keyboard navigation and reduced motion.
   Run `pnpm test:visual` for the migrated Library and Stats choices.
   Add a reference for each newly migrated surface from the reviewed
@@ -80,14 +80,14 @@ for edits or commands that need a separate working directory.
   If the original failure cannot be reproduced safely, record the gap and
   exercise the closest safe behavior. For visible changes, inspect the
   running feature and keep any screenshots or recordings private.
-- See [the repair workflow](docs/repair.md) for scoped source lookup and
+- See [the repair workflow](docs/development/repair.md) for scoped source lookup and
   a paired Vitest runner. Native and other suites use their normal tools.
   The repo skills `$savi-design` and `$savi-build` are optional.
 
 ## Before requesting review
 
 - Run `pnpm lint:architecture` for dependency changes and `pnpm typecheck`
-  for TypeScript changes. Follow the [PR checks](docs/ci-cd.md#pr-checks).
+  for TypeScript changes. Follow the [PR checks](docs/development/ci-cd.md#pr-checks).
 - For a PR, fill in the template with a reviewed synthetic video, the
   tested head SHA, scope, commands and compatibility evidence. Recheck
   after new commits and obtain independent approval on the latest head.

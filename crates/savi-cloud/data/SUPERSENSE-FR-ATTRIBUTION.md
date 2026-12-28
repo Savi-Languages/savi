@@ -18,13 +18,13 @@ pair per line. A derived join of two upstream databases:
 
 ## How it was built
 
-`scripts/build-supersenses.mjs`, run offline; the output is committed and the
+`scripts/data/build-supersenses.mjs`, run offline; the output is committed and the
 raw inputs are not. It joins each French lemma's synset id against that
 synset's `lex_filenum` in English WordNet's `data.{noun,verb,adj,adv}` — which
 *is* the supersense (WordNet's 45 lexicographer files).
 
 ```
-node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-fra.tab>
+node scripts/data/build-supersenses.mjs <wn30-dict-dir> <wn-data-fra.tab>
 ```
 
 The language is derived from the `.tab` filename's ISO 639-3 code, which is also

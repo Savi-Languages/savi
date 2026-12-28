@@ -1486,7 +1486,8 @@ async fn gloss_threshold(state: &AppState, user: &str) -> f64 {
 /// `POST /v2/shows/simulate` — the staged pipeline's final compute call: run
 /// the combined + counterfactual FSRS simulation over the posted per-episode
 /// payloads against the user's current deck, persist the result (REPLACE on
-/// user+lang+show+season), answer the full detail. See docs/show-simulation.md.
+/// user+lang+show+season), answer the full detail. See
+/// docs/learning/show-simulation.md.
 pub async fn post_simulate(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,

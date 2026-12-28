@@ -4,7 +4,7 @@
 //! UUIDs. Buckets are never stored — they are COMPUTED from the event log,
 //! so two users' devices converge without sync conflicts.
 //!
-//! Bucket semantics (design doc: docs/immersion-loop-design.md):
+//! Bucket semantics (design doc: docs/learning/immersion-loop-design.md):
 //! - `New` ("bucket"): exactly one exposure, no explicit evidence yet
 //! - `WordBox`: seen-but-not-known — 2+ exposures, or explicit
 //!   flagged/mined, or young/suspended Anki evidence

@@ -8045,7 +8045,8 @@ mod pg {
                         // publisher or an intentional event repair. Keep the
                         // fence, but surface every regressing dimension with an
                         // actionable server-log key. Server logs permit account
-                        // IDs (docs/observability.md); this is never sent to
+                        // IDs (docs/operations/observability.md); this is never
+                        // sent to
                         // product analytics.
                         savi_warn!(
                             "snapshot_publication_rejected \

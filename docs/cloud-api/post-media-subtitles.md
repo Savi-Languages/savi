@@ -77,4 +77,4 @@ A film's payload reports `"episodeNumber": 1` by convention — the same "one el
 - [`POST /v2/shows/episode-subtitles`](./post-shows-episode-subtitles.md) — the legacy TV-only alias (same route, different name and body shape)
 - [`POST /v2/media/parse-subtitles`](./post-media-parse-subtitles.md) — the upload fallback with the same response shape
 - [`api_keys`](../database/api_keys.md), [`GET /v2/api-keys`](./get-api-keys.md)
-- [`../show-simulation.md`](../show-simulation.md) — what the payload feeds
+- [`../show-simulation.md`](../learning/show-simulation.md) — what the payload feeds

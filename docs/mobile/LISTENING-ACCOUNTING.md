@@ -69,6 +69,5 @@ The native event/state distinctions follow the Android
 - iOS background accounting is unchanged and needs its own native producer.
 - Regular Pixel and desktop 0.79.0 installations must not be downgraded to this
   subset branch. QA installation does not constitute regular-app delivery.
-- Fresh device acceptance and broad regression results are recorded separately
-  in `PR-RECONCILIATION-2026-10-02.md`; historical checks are not evidence for
-  this change.
+- Run the [device checks](QA.md) on the current build. Record the device,
+  app version and result in the pull request.

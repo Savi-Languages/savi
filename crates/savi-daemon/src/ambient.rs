@@ -8,7 +8,7 @@
 //! This file starts with the pure pieces (resampler + speech gate); the
 //! engine wiring lives below them.
 
-// ── Tuning (spec: docs/superpowers/specs — window/gap/min-speech values) ──
+// Tuning in docs/architecture/decisions (window, gap and speech limits)
 
 /// A window never grows past this — long monologues cut into chunks whisper
 /// handles comfortably.
