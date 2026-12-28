@@ -40,4 +40,7 @@ test("Android-only runs are opt-in and never suppress iOS on main", () => {
   assert.doesNotMatch(android, /android_only/);
   const condition = "github.event_name == 'push' || !inputs.android_only";
   assert.equal(ios.split("\n")[0].trim(), "if: " + condition);
+  assert.match(triggers, /default: macos-latest/);
+  assert.match(ios, /'macos-15-intel' && 'macos-15-intel'/);
+  assert.match(ios, /\|\| 'macos-latest'/);
 });

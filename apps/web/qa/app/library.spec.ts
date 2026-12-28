@@ -356,6 +356,7 @@ test("remove only a download without losing the episode", async ({ page }) => {
 
 test("Downloads filters and opens the saved transcript offline", async ({
   page,
+  browserName,
 }, info) => {
   const calls: string[] = [];
   await page.route("**/v2/episodes/**", (route) => {
@@ -432,7 +433,13 @@ test("Downloads filters and opens the saved transcript offline", async ({
     }
   }, Buffer.from(readingWavBytes()).toString("base64"));
   calls.length = 0;
-  await page.context().setOffline(true);
+  // WebKit's offline emulation can block local blob media. Deny every
+  // HTTP request directly so local playback still has to use saved bytes.
+  await page.route(/^https?:/, (route) => {
+    calls.push(route.request().url());
+    return route.abort();
+  });
+  if (browserName !== "webkit") await page.context().setOffline(true);
   await button("Offline mix").click();
   await button("Build mix").click();
   await expect(page.getByText("0:08 total · 0:00 saved")).toBeVisible();
