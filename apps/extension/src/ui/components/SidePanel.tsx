@@ -56,7 +56,7 @@ import StatisticsDrawer from '@/ui/components/StatisticsDrawer';
 import { useSidePanelRequestedLocation } from '../hooks/use-side-panel-requested-location';
 import { clearExtensionRequestedLocation } from '@/services/side-panel';
 import { uiTabRegistry } from '../hooks/use-media-id';
-import { createStatisticsPopup } from '@/services/statistics-util';
+import { createStatisticsPopup } from '@/features/statistics/statistics-popup';
 
 interface Props {
     dictionaryProvider: DictionaryProvider;

@@ -6,7 +6,7 @@ import { SettingsProvider } from '@/lib/settings';
 import { FrameInfoBroadcaster, FrameInfoListener } from '@/services/frame-info';
 import { cropAndResize } from '@/lib/image-transformer';
 import { TabAnkiUiController } from '@/controllers/tab-anki-ui-controller';
-import { StatisticsOverlayController } from '@/controllers/statistics-overlay-controller';
+import { StatisticsOverlayController } from '@/features/statistics/statistics-overlay-controller';
 import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';
 import { DefaultKeyBinder } from '@/lib/key-binder';
 import { incrementallyFindShadowRoots, shadowRootHosts } from '@/services/shadow-roots';
