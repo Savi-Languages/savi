@@ -131,6 +131,7 @@ it(
     );
     const refresh = history.refresh(true);
     expect(history.checking).toBe(true);
+    await saveReadingTarget(target, false);
     await saveReadingTarget(target, true);
     release({ items: [] });
     await refresh;

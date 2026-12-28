@@ -85,7 +85,7 @@ export default function FindBook({
     );
   }, [rows, query, bookmarks, tab]);
   function go(index: number) {
-    open({ query, filter: tab, limit });
+    if (query.trim()) open({ query, filter: tab, limit });
     choose(index);
   }
   return (
@@ -101,7 +101,7 @@ export default function FindBook({
             e.preventDefault();
             const n = Number(new FormData(e.currentTarget).get("passage"));
             if (Number.isInteger(n) && n >= 1 && n <= doc.sentences.length)
-              go(n - 1);
+              choose(n - 1);
           }}
         >
           <label>

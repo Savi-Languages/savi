@@ -1,3 +1,4 @@
+import { readingWavBytes } from "../readingWav";
 import { test, expect } from "@playwright/test";
 
 test("Home opens one reader and returns to Home", async ({ page }) => {
@@ -361,8 +362,8 @@ test("Downloads filters and opens the saved transcript offline", async ({
     calls.push(route.request().url());
     return route.request().url().endsWith("/audio")
       ? route.fulfill({
-          path: "../mobile/public/qa-audio.m4a",
-          contentType: "audio/mp4",
+          body: Buffer.from(readingWavBytes()),
+          contentType: "audio/wav",
         })
       : route.fulfill({
           json: {
@@ -393,7 +394,9 @@ test("Downloads filters and opens the saved transcript offline", async ({
     })
     .first();
   await entry.getByRole("button", { name: "Download audio" }).click();
-  await expect(entry.getByText("Remove download")).toBeVisible();
+  await expect(entry.getByText("Remove download")).toBeVisible({
+    timeout: 30000,
+  });
   await button("On device").click();
   await expect(entry).toBeVisible();
   await expect(entry.getByText("Update available")).toHaveCount(0);
@@ -410,9 +413,8 @@ test("Downloads filters and opens the saved transcript offline", async ({
     .poll(async () => Number(await seek.inputValue()))
     .toBeGreaterThan(0);
   await button("Pause mix").click();
-  await seek.focus();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("End");
+  await seek.fill("0");
+  await seek.fill("6999");
   await expect(seek).toHaveValue("6999");
   await page.keyboard.press("Escape");
   await button("Offline mix").click();

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
+  hasNativePlayback,
 } from "../lib/playbackElement";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { ResolvedAudio } from "../lib/audioSource";
@@ -66,7 +67,18 @@ export default function OfflineMix({
   const [length, minutes] = useState("5");
   const [share, portion] = useState<"0" | "0.5" | "1">("0");
   const [error, fail] = useState("");
-  const [playing, run] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const playIntent = useRef(false);
+  function run(next: boolean) {
+    playIntent.current = next;
+    setPlaying(next);
+  }
+  const [ready, setReady] = useState(false);
+  const [attempt, retry] = useState(0);
+  const start = useRef<() => void>(undefined);
+  // WebKit grants playback permission to the element used in the click.
+  // Reuse it for subsequent browser clips. Native clips own their boundaries.
+  const browserAudio = useRef<HTMLAudioElement>(null);
   const [busy, wait] = useState(false);
   const [finished, finish] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -87,6 +99,7 @@ export default function OfflineMix({
     return () => {
       live = false;
       load.current?.abort();
+      disposePlaybackAudio(browserAudio.current);
       source.current?.file.revoke?.();
       window.dispatchEvent(
         new CustomEvent("savi:mix-audio", { detail: false }),
@@ -153,8 +166,11 @@ export default function OfflineMix({
     } else store({ mix, position: { index: Math.max(0, to), offset: 0 } });
   }
   useEffect(() => {
-    if (!playing || !clip || !copy) return;
+    setReady(false);
+    if (!clip || !copy) return;
     let current: HTMLAudioElement | null = null;
+    let detach: (() => void) | undefined;
+    const native = hasNativePlayback();
     const request = new AbortController();
     let ended = false;
     const active = () => !request.signal.aborted && !ended;
@@ -176,11 +192,12 @@ export default function OfflineMix({
         source.current = { key: clip.source, file };
       }
       checkMix(owner);
-      const start = clip.start + latest.current.position.offset;
-      const player = createPlaybackAudio(source.current.file.url, {
-        startMs: start,
-        endMs: clip.end,
-      });
+      const firstMs = clip.start + latest.current.position.offset;
+      const url = source.current.file.url;
+      const player = native
+        ? createPlaybackAudio(url, { startMs: firstMs, endMs: clip.end })
+        : (browserAudio.current ??= createPlaybackAudio(url));
+      if (!native && player.src !== url) player.src = url;
       current = player;
       audio.current = player;
       const complete = () => {
@@ -190,7 +207,7 @@ export default function OfflineMix({
         move(index + 1);
       };
       const tick = () => {
-        if (!active()) return;
+        if (!active() || !playIntent.current) return;
         try {
           checkMix(owner);
         } catch {
@@ -209,34 +226,52 @@ export default function OfflineMix({
         )
           store({ mix, position: { index, offset: ms - clip.start } });
       };
-      player.addEventListener("timeupdate", tick);
-      player.addEventListener("ended", () => {
+      const onEnded = () => {
         if (Math.round(player.currentTime * 1000) + 80 < clip.end)
           handleError();
         else complete();
-      });
-      player.addEventListener("pause", () => {
+      };
+      const onPause = () => {
         if (!active()) return;
         tick();
         if (active()) run(false);
-      });
-      player.addEventListener("error", handleError);
-      const startPlaying = () => {
-        if (!active()) return;
-        player.currentTime = start / 1000;
-        void player.play().catch(handleError);
       };
-      if (player.readyState >= 1) startPlaying();
-      else
-        player.addEventListener("loadedmetadata", startPlaying, { once: true });
+      const prepare = () => {
+        if (!active()) return;
+        player.currentTime = firstMs / 1000;
+        const startPlaying = () => {
+          if (!active()) return;
+          run(true);
+          void player.play().catch(handleError);
+        };
+        start.current = startPlaying;
+        setReady(true);
+        if (playIntent.current) startPlaying();
+      };
+      player.addEventListener("timeupdate", tick);
+      player.addEventListener("ended", onEnded);
+      player.addEventListener("pause", onPause);
+      player.addEventListener("error", handleError);
+      detach = () => {
+        player.removeEventListener("timeupdate", tick);
+        player.removeEventListener("ended", onEnded);
+        player.removeEventListener("pause", onPause);
+        player.removeEventListener("error", handleError);
+        player.removeEventListener("loadedmetadata", prepare);
+      };
+      if (player.readyState >= 1) prepare();
+      else player.addEventListener("loadedmetadata", prepare, { once: true });
     }
     void play().catch(handleError);
     return () => {
       request.abort();
+      start.current = undefined;
       audio.current = null;
-      disposePlaybackAudio(current);
+      detach?.();
+      if (native) disposePlaybackAudio(current);
+      else current?.pause();
     };
-  }, [playing, clip, copy, index, mix, owner]);
+  }, [clip, copy, index, mix, owner, attempt]);
   useEffect(() => {
     if (playing && !copy) run(false);
   }, [playing, copy]);
@@ -326,14 +361,20 @@ export default function OfflineMix({
                 Back
               </button>
               <button
-                disabled={busy || !copy}
+                disabled={busy || (!ready && (!copy || !error))}
                 onClick={() => {
                   finish(false);
                   fail("");
-                  run(!playing);
+                  if (playing) audio.current?.pause();
+                  else if (ready) start.current?.();
+                  else {
+                    source.current?.file.revoke?.();
+                    source.current = undefined;
+                    retry(attempt + 1);
+                  }
                 }}
               >
-                {playing ? "Pause mix" : "Play mix"}
+                {playing ? "Pause mix" : !ready && error ? "Retry" : "Play mix"}
               </button>
               <button disabled={busy} onClick={() => move(index + 1)}>
                 Skip

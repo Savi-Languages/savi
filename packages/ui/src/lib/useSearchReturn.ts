@@ -31,14 +31,28 @@ export function useSearchList(scope: string, ready: boolean) {
   const saved = useRef(restoredSearch(scope)).current;
   const pending = useRef(saved?.scroll);
   useLayoutEffect(() => {
-    const body = container.current?.closest(".reading-dialog-body");
-    if (!body || pending.current === undefined) return;
-    const position = pending.current;
-    const frame = requestAnimationFrame(() => {
-      body.scrollTop = position;
-      if (ready || body.scrollTop >= position) pending.current = undefined;
-    });
-    return () => cancelAnimationFrame(frame);
+    const content = container.current;
+    const body = content?.closest(".reading-dialog-body");
+    if (!content || !body || pending.current === undefined) return;
+    let frame: number | undefined;
+    const restore = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const position = pending.current;
+        if (position === undefined) return;
+        body.scrollTop = position;
+        if (ready && Math.abs(body.scrollTop - position) < 1)
+          pending.current = undefined;
+      });
+    };
+    const observer = new ResizeObserver(restore);
+    observer.observe(content);
+    observer.observe(body);
+    restore();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   });
   function open(state: Omit<SearchState, "scope" | "scroll">, route?: Route) {
     const scroll =

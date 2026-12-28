@@ -229,7 +229,12 @@ function SavedLibrary({ lang }: { lang: string }) {
           lang={lang}
           items={items}
           selected={selected}
-          remove={remove}
+          remove={async (item) => {
+            await remove(item);
+            setSelected((current) =>
+              current === selected ? undefined : current,
+            );
+          }}
           onClose={() => setSelected(undefined)}
         />
       )}
