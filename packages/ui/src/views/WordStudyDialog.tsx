@@ -430,9 +430,18 @@ export default function WordStudyDialog(props: StudyProps) {
             <button
               aria-busy={action === "save" || undefined}
               data-completed={status.saved || undefined}
-              disabled={checking || busy || status.saved}
+              aria-pressed={status.saved}
+              disabled={checking || busy}
               onClick={() =>
                 void run("save", async () => {
+                  if (status.saved) {
+                    await progress.write(
+                      { ...reviewItem, id: "" },
+                      "remove_bookmark",
+                    );
+                    saved("Removed from Saved.");
+                    return;
+                  }
                   await saveReadingTarget(
                     isRange
                       ? { ...reviewItem, reason: "Saved phrase" }
@@ -446,7 +455,7 @@ export default function WordStudyDialog(props: StudyProps) {
               {action === "save" ? (
                 <LoadingLabel>Saving…</LoadingLabel>
               ) : status.saved ? (
-                "Saved"
+                "Remove from Saved"
               ) : isRange ? (
                 "Save selection"
               ) : (
@@ -469,14 +478,19 @@ export default function WordStudyDialog(props: StudyProps) {
                 className="coast-sheet-done"
                 aria-pressed={!!props.bookmarked || savedPassage}
                 data-completed={savedPassage || undefined}
-                disabled={checking || busy || savedPassage}
+                disabled={checking || busy}
                 onClick={() =>
                   void run("save", async () => {
                     if (props.onBookmark) {
                       props.onBookmark();
+                    } else if (savedPassage) {
+                      await progress.write(
+                        { ...item, id: "" },
+                        "remove_bookmark",
+                      );
                     } else await saveReadingTarget(item, false);
                     saved(
-                      props.bookmarked
+                      props.bookmarked || savedPassage
                         ? "Removed from Saved."
                         : "Passage saved.",
                     );
@@ -488,7 +502,7 @@ export default function WordStudyDialog(props: StudyProps) {
                 ) : action === "save" ? (
                   <LoadingLabel>Saving…</LoadingLabel>
                 ) : savedPassage ? (
-                  "Passage saved"
+                  "Remove saved passage"
                 ) : props.bookmarked ? (
                   "Remove saved passage"
                 ) : (

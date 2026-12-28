@@ -1,3 +1,4 @@
+import SavedSourceActions from "./SavedSourceActions";
 import { useState, useEffect } from "react";
 import type { WatchReviewItem } from "../lib/watchReview";
 import type { WordListRow } from "../lib/types";
@@ -10,6 +11,7 @@ import "../coast/encounter.css";
 
 export default function EncounterHistory({
   selected,
+  remove,
   lang,
   items,
   details,
@@ -17,6 +19,7 @@ export default function EncounterHistory({
   close,
 }: {
   selected: WatchReviewItem;
+  remove?: (item: WatchReviewItem) => Promise<void>;
   items: WatchReviewItem[];
   lang: string;
   openRoute?: typeof navigate;
@@ -45,9 +48,9 @@ export default function EncounterHistory({
       active = false;
     };
   }, [lang, term]);
-  const entries = items.filter(
-    (i) => i.focus === term && i.lang === selected.lang,
-  );
+  const entries = items
+    .filter((i) => i.focus === term && i.lang === selected.lang)
+    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
   const lines = Array.from(
     new Map(
       entries.map((i) => [
@@ -97,22 +100,6 @@ export default function EncounterHistory({
         </dl>
         <h3>In your library</h3>
         {lines.map((item) => {
-          const source = /^reading:([0-9a-f-]{36}):(\d+)$/i.exec(
-            item.episodeId,
-          );
-          const start = (listen: boolean) => {
-            if (!source) return;
-            close();
-            openRoute({
-              page: "reading",
-              bookId: source[1],
-              encounter: {
-                listen,
-                index: Number(source[2]),
-                text: item.lineText,
-              },
-            });
-          };
           const time = Math.floor(item.lineStartMs / 1000);
           return (
             <article key={item.id}>
@@ -126,19 +113,12 @@ export default function EncounterHistory({
                     ":" +
                     String(time % 60).padStart(2, "0")}
               </small>
-              {source && (
-                <div>
-                  <button onClick={() => start(false)}>
-                    Read <Icon name="book" size={16} />
-                  </button>
-                  {item.textTiming !== "untimed" &&
-                    item.lineEndMs > item.lineStartMs && (
-                      <button onClick={() => start(true)}>
-                        Listen <Icon name="headphones" size={16} />
-                      </button>
-                    )}
-                </div>
-              )}
+              <SavedSourceActions
+                item={item}
+                close={close}
+                openRoute={openRoute}
+                remove={remove ? () => remove(item) : undefined}
+              />
             </article>
           );
         })}

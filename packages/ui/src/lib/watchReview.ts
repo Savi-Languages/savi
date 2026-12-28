@@ -6,6 +6,7 @@ import { recordingSources } from "./recordingSources";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
+  bookmarked?: boolean;
   learningPoint?: {
     id: string;
     term: string;
@@ -40,6 +41,17 @@ export interface WatchReviewItem {
   dueAtMs: number;
   dismissed: boolean;
 }
+export function isSaved(item: WatchReviewItem) {
+  // Older records predate the independent switch and were listed in Saved.
+  return (
+    item.bookmarked ??
+    (!item.dismissed &&
+      (item.kind === "bookmark" ||
+        item.state === "bookmark" ||
+        item.state === "scheduled"))
+  );
+}
+
 export async function watchReviewRequest<T>(
   path = "",
   method = "GET",

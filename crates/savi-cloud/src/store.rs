@@ -755,6 +755,14 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<crate::watch_shelf::Page> {
         Ok(query.in_memory(self.watch_review_list(user).await?, now))
     }
+    async fn saved_review_items(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let mut items = self.watch_review_list(user).await?;
+        items.retain(crate::watch_review::is_saved);
+        Ok(items)
+    }
     async fn watch_review_list(
         &self,
         user: &str,
@@ -1518,6 +1526,7 @@ impl InMemoryStore {
 impl InMemoryStore {
     fn watch_review_snapshot(
         &self,
+        saved_only: bool,
         user: &str,
         scope: Option<crate::watch_review::ReviewScope<'_>>,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
@@ -1538,13 +1547,17 @@ impl InMemoryStore {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let known = memory_knowledge(&inner, user, &[]);
         let retired = memory_retired(&inner, user);
         rows.retain(|item| {
             !retired.contains(
                 &crate::review_pipeline::content::item_source_key(item),
             )
         });
+        if saved_only {
+            rows.retain(crate::watch_review::is_saved);
+            return Ok(rows);
+        }
+        let known = memory_knowledge(&inner, user, &[]);
         crate::review_pipeline::filter_known(&mut rows, &known);
         rows.sort_by(|a, b| {
             a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))
@@ -2615,14 +2628,20 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
         self.review_snapshot_reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.watch_review_snapshot(user, None)
+        self.watch_review_snapshot(false, user, None)
+    }
+    async fn saved_review_items(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        self.watch_review_snapshot(true, user, None)
     }
     async fn watch_review_scoped(
         &self,
         user: &str,
         scope: crate::watch_review::ReviewScope<'_>,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-        self.watch_review_snapshot(user, Some(scope))
+        self.watch_review_snapshot(false, user, Some(scope))
     }
     async fn watch_review_is_bookmark(
         &self,
@@ -2713,7 +2732,7 @@ impl Store for InMemoryStore {
                 &crate::review_pipeline::content::item_source_key(&rows[index])
             ) || matches!(
                 action.action.as_str(),
-                "dismiss" | "already_known" | "undo_known"
+                "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
             ),
             "The source transcript changed; sync reviews before continuing"
         );
@@ -4147,6 +4166,44 @@ mod pg {
     }
 
     impl PgStore {
+        async fn review_rows(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let rows = sqlx::query(
+                "SELECT payload,due_at_ms,dismissed FROM \
+                 watch_review WHERE user_id=$1 ORDER BY due_at_ms",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?;
+            let mut items: Vec<crate::watch_review::WatchItem> = rows
+                .iter()
+                .map(|r| -> anyhow::Result<_> {
+                    let mut item =
+                        serde_json::from_str::<crate::watch_review::WatchItem>(
+                            r.get::<&str, _>("payload"),
+                        )?;
+                    item.due_at_ms = r.get("due_at_ms");
+                    item.dismissed = r.get("dismissed");
+                    Ok(item)
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let raw: Vec<String> = sqlx::query_scalar(
+                "SELECT payload FROM \
+                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await?;
+            let actions = raw
+                .iter()
+                .map(|r| serde_json::from_str(r))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::watch_review::fold_actions(&mut items, &actions);
+            Ok(items)
+        }
+
         /// A store whose pool holds at most ONE connection — for tests.
         ///
         /// The pooler's cap is on TOTAL clients across every process, and
@@ -6577,41 +6634,25 @@ mod pg {
         ) -> anyhow::Result<crate::watch_shelf::Page> {
             shelf::browse(self, user, query, now).await
         }
+        async fn saved_review_items(
+            &self,
+            user: &str,
+        ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+            let mut items = self.review_rows(user).await?;
+            let retired =
+                retired_ids(&mut *self.pool.acquire().await?, user, None)
+                    .await?;
+            items.retain(|item| {
+                !retired.contains(&item.id)
+                    && crate::watch_review::is_saved(item)
+            });
+            Ok(items)
+        }
         async fn watch_review_list(
             &self,
             user: &str,
         ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-            let rows = sqlx::query(
-                "SELECT payload,due_at_ms,dismissed FROM \
-                 watch_review WHERE user_id=$1 ORDER BY due_at_ms",
-            )
-            .bind(user)
-            .fetch_all(&self.pool)
-            .await?;
-            let mut items: Vec<crate::watch_review::WatchItem> = rows
-                .iter()
-                .map(|r| -> anyhow::Result<_> {
-                    let mut item =
-                        serde_json::from_str::<crate::watch_review::WatchItem>(
-                            r.get::<&str, _>("payload"),
-                        )?;
-                    item.due_at_ms = r.get("due_at_ms");
-                    item.dismissed = r.get("dismissed");
-                    Ok(item)
-                })
-                .collect::<anyhow::Result<_>>()?;
-            let raw: Vec<String> = sqlx::query_scalar(
-                "SELECT payload FROM \
-                 watch_review_actions WHERE user_id=$1 ORDER BY seq",
-            )
-            .bind(user)
-            .fetch_all(&self.pool)
-            .await?;
-            let actions = raw
-                .iter()
-                .map(|r| serde_json::from_str(r))
-                .collect::<Result<Vec<_>, _>>()?;
-            crate::watch_review::fold_actions(&mut items, &actions);
+            let mut items = self.review_rows(user).await?;
             let forms = items
                 .iter()
                 .filter_map(|i| i.learning_point.as_ref())
@@ -6876,7 +6917,10 @@ mod pg {
                 !source_retired(&mut tx, user, &items[index]).await?
                     || matches!(
                         action.action.as_str(),
-                        "dismiss" | "already_known" | "undo_known"
+                        "dismiss"
+                            | "already_known"
+                            | "undo_known"
+                            | "remove_bookmark"
                     ),
                 "The source transcript changed; sync reviews before continuing"
             );

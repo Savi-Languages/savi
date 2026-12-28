@@ -352,6 +352,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     };
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
+        bookmarked: None,
         text_timing: "timed".into(),
         learning_point: None,
         id: "test-line".into(),
@@ -3387,4 +3388,45 @@ async fn focused_legacy_bookmark_never_absorbs_learning_or_picker_retries() {
     assert_eq!(saved["id"], old.id);
     assert_eq!(saved["dismissed"], true);
     assert_eq!(store.watch_review_list("a").await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn bookmark_changes_leave_review_and_knowledge_independent() {
+    let a = app();
+    let path = "/v2/watch-review";
+    let saved = "/v2/watch-review?saved=true";
+    let user = "Bearer dev:bookmarks";
+    let mut body = item();
+    body["bookmarked"] = false.into();
+    let (_, first) = req(&a, user, "POST", path, body).await;
+    let id = first["id"].as_str().unwrap();
+    let edit = format!("{path}/{id}");
+    for (action, count) in [
+        ("save_bookmark", 1),
+        ("save_bookmark", 1),
+        ("remove_bookmark", 0),
+        ("remove_bookmark", 0),
+    ] {
+        let mutation = serde_json::json!({"rating":action});
+        let (status, current) = req(&a, user, "PUT", &edit, mutation).await;
+        assert_eq!(status, StatusCode::OK);
+        for field in ["schedule", "dueAtMs", "state", "feedback", "dismissed"] {
+            assert_eq!(current[field], first[field]);
+        }
+        let (_, list) =
+            req(&a, user, "GET", saved, serde_json::Value::Null).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), count);
+        let (_, other) = req(
+            &a,
+            "Bearer dev:other",
+            "GET",
+            saved,
+            serde_json::Value::Null,
+        )
+        .await;
+        assert!(other["items"].as_array().unwrap().is_empty());
+    }
+    let (_, review) = req(&a, user, "GET", path, serde_json::Value::Null).await;
+    assert_eq!(review["items"][0]["id"], first["id"]);
+    assert_eq!(review["items"][0]["bookmarked"], false);
 }

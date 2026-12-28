@@ -1,9 +1,18 @@
+import SavedSourceActions from "./SavedSourceActions";
+import { exactSavedLine, savedPassages } from "../lib/savedSources";
+import type { ReadingDocument } from "../lib/reading";
+import {
+  ReadingRepository,
+  readingAccountScope,
+} from "../lib/readingRepository";
+import { isSaved } from "../lib/watchReview";
+import { studyProgress } from "../lib/studyProgress";
 import Picker from "./Picker";
 import LoadMore from "./LoadMore";
 import LoadingLabel from "./LoadingLabel";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import EncounterHistory from "./EncounterHistory";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 import { Glyph } from "../coast/studio/Glyph";
 import ReadingDialog from "./ReadingDialog";
@@ -18,7 +27,34 @@ import "../coast/home.css";
 function Passages({ query }: { query: string }) {
   const lang = useAppLang();
   const { books, error } = useReadingSummaries();
-  if (error)
+  const repo = useMemo(() => new ReadingRepository(), []);
+  const [docs, update] = useState(new Map<string, ReadingDocument>());
+  const [issue, report] = useState("");
+  const [limit, more] = useState(24);
+  useEffect(() => {
+    let active = true;
+    async function read() {
+      const map = new Map<string, ReadingDocument>();
+      for (const book of books ?? []) {
+        if (!active) return;
+        if (
+          !matchesLanguage(book.lang, lang) ||
+          !book.progress.bookmarks.length
+        )
+          continue;
+        const doc = await repo.cachedDocument(book.id);
+        if (doc) map.set(doc.id, doc);
+      }
+      if (active) update(map);
+    }
+    void read().catch(() => {
+      if (active) report("Some saved lines are unavailable.");
+    });
+    return () => {
+      active = false;
+    };
+  }, [books, repo, lang]);
+  if (error && !books)
     return (
       <p role="alert">Couldn’t load saved passages. Reopen Saved to retry.</p>
     );
@@ -28,31 +64,45 @@ function Passages({ query }: { query: string }) {
         <LoadingLabel>Loading saved passages…</LoadingLabel>
       </p>
     );
-  const saved = books.filter(
-    (book) =>
-      matchesLanguage(book.lang, lang) &&
-      book.progress.bookmarks.length > 0 &&
-      book.title.toLocaleLowerCase().includes(query),
+  const saved = savedPassages(
+    books.filter((book) => matchesLanguage(book.lang, lang)),
+    docs,
+    query,
   );
+  async function open(row: (typeof saved)[number]) {
+    report("");
+    try {
+      const doc =
+        (await repo.cachedDocument(row.id)) ??
+        (await repo.open(row.id)).record.document;
+      if (repo.scope !== readingAccountScope() || doc.id !== row.id) return;
+      const text = row.line?.text ?? doc.sentences[row.index]?.text;
+      navigate(exactSavedLine(doc, row.index, text, false));
+    } catch {
+      report("Source unavailable. Reconnect or restore it and retry.");
+    }
+  }
   return (
     <section className="coast-saved" aria-label="Saved passages">
       <h2>Saved passages</h2>
       {!saved.length && <p>Save a passage in the reader to find it here.</p>}
-      {saved.map((book) => {
-        const count = book.progress.bookmarks.length;
-        return (
-          <button
-            key={book.id}
-            type="button"
-            onClick={() => navigate({ page: "reading", bookId: book.id })}
-          >
-            <strong lang={book.lang}>{book.title}</strong>
-            <span>
-              {count} {count === 1 ? "saved passage" : "saved passages"}
-            </span>
-          </button>
-        );
-      })}
+      {issue && <p role="alert">{issue}</p>}
+      {saved.slice(0, limit).map((row) => (
+        <button
+          type="button"
+          key={row.id + ":" + row.index}
+          onClick={() => void open(row)}
+        >
+          <strong lang={row.lang}>{row.line?.text || row.title}</strong>
+          <span>
+            {row.line ? row.title + " · " : ""}
+            {row.label}
+          </span>
+        </button>
+      ))}
+      {saved.length > limit && (
+        <LoadMore count={limit} load={() => more(limit + 24)} />
+      )}
       <button
         type="button"
         onClick={() => navigate({ page: "review", section: "episodes" })}
@@ -73,7 +123,7 @@ function category(item: WatchReviewItem) {
 }
 export default function SavedPassages() {
   const lang = useAppLang();
-  return <SavedLibrary key={lang} lang={lang} />;
+  return <SavedLibrary key={readingAccountScope() + lang} lang={lang} />;
 }
 function SavedLibrary({ lang }: { lang: string }) {
   const [tab, setTab] = useState<(typeof sections)[number]>("Words");
@@ -82,13 +132,13 @@ function SavedLibrary({ lang }: { lang: string }) {
   const [filter, setFilter] = useState("");
   useEffect(() => setLimit(24), [q, filter, tab]);
   const [selected, setSelected] = useState<WatchReviewItem>();
-  const { items, failed, setRetry } = useSavedItems(lang);
+  const { items, failed, setRetry, remove } = useSavedItems(lang, true);
   const query = q.trim().toLocaleLowerCase();
   const rows = items?.filter(
     (i) =>
       category(i) === tab &&
-      (!filter || i.state === filter) &&
-      [i.focus, i.lineText, i.meaning, i.episodeTitle]
+      (!filter || (filter === "bookmark" ? isSaved(i) : i.state === filter)) &&
+      [i.focus, i.lineText, i.meaning, i.show, i.episodeTitle]
         .join(" ")
         .toLocaleLowerCase()
         .includes(query),
@@ -179,6 +229,7 @@ function SavedLibrary({ lang }: { lang: string }) {
           lang={lang}
           items={items}
           selected={selected}
+          remove={remove}
           onClose={() => setSelected(undefined)}
         />
       )}
@@ -186,9 +237,9 @@ function SavedLibrary({ lang }: { lang: string }) {
   );
 }
 
-export function useSavedItems(lang: string) {
+export function useSavedItems(lang: string, savedOnly = false) {
   const [items, setItems] = usePageSnapshot<WatchReviewItem[] | undefined>(
-    "saved:" + lang,
+    (savedOnly ? "bookmarks:" : "saved:") + lang,
     undefined,
   );
   const [failed, setFailed] = useState(false);
@@ -197,7 +248,7 @@ export function useSavedItems(lang: string) {
     const request = new AbortController();
     setFailed(false);
     void watchReviewRequest<{ items: WatchReviewItem[] }>(
-      "",
+      savedOnly ? "?saved=true" : "",
       "GET",
       undefined,
       request.signal,
@@ -209,10 +260,9 @@ export function useSavedItems(lang: string) {
               .filter(
                 (i) =>
                   matchesLanguage(i.lang, lang) &&
-                  !i.dismissed &&
-                  (i.kind === "bookmark" ||
-                    i.state === "bookmark" ||
-                    i.state === "scheduled"),
+                  (savedOnly
+                    ? isSaved(i)
+                    : isSaved(i) || (!i.dismissed && i.state === "scheduled")),
               )
               .sort((a, b) => b.createdAtMs - a.createdAtMs),
           );
@@ -221,8 +271,13 @@ export function useSavedItems(lang: string) {
         if (!request.signal.aborted) setFailed(true);
       });
     return () => request.abort();
-  }, [lang, retry]);
-  return { items, failed, retry, setRetry };
+  }, [lang, retry, savedOnly]);
+  async function remove(item: WatchReviewItem) {
+    await studyProgress().write(item, "remove_bookmark");
+    setItems(items?.filter((i) => i.id !== item.id));
+    setRetry((v) => v + 1);
+  }
+  return { items, failed, retry, setRetry, remove };
 }
 export function SavedDetail({
   items,
@@ -230,8 +285,10 @@ export function SavedDetail({
   lang,
   onClose,
   openRoute = navigate,
+  remove,
 }: {
   openRoute?: typeof navigate;
+  remove?: (item: WatchReviewItem) => Promise<void>;
   items?: WatchReviewItem[];
   selected: WatchReviewItem;
   lang: string;
@@ -245,6 +302,7 @@ export function SavedDetail({
         lang={lang}
         items={items ?? [selected]}
         close={onClose}
+        remove={remove}
         openRoute={openRoute}
         details={() => showHistory(false)}
       />
@@ -256,6 +314,16 @@ export function SavedDetail({
       sheet
     >
       <p lang={lang}>{selected.lineText}</p>
+      <div className="encounter">
+        <article>
+          <SavedSourceActions
+            item={selected}
+            close={onClose}
+            openRoute={openRoute}
+            remove={remove ? () => remove(selected) : undefined}
+          />
+        </article>
+      </div>
       {selected.focus && (
         <ReviewCardDetails display={readCardDisplay()} item={selected} />
       )}

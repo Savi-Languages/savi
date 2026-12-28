@@ -17,6 +17,8 @@ use std::sync::Arc;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmarked: Option<bool>,
     #[serde(default)]
     pub learning_point: Option<crate::review_pipeline::Point>,
     pub id: String,
@@ -49,6 +51,13 @@ pub struct WatchItem {
     #[serde(default)]
     pub feedback: Option<String>,
 }
+pub(crate) fn is_saved(item: &WatchItem) -> bool {
+    item.bookmarked.unwrap_or_else(|| {
+        !item.dismissed
+            && (item.kind == "bookmark"
+                || matches!(item.state.as_str(), "bookmark" | "scheduled"))
+    })
+}
 fn timed() -> String {
     "timed".into()
 }
@@ -62,6 +71,8 @@ fn vocabulary() -> String {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bookmarked: Option<bool>,
     pub(crate) lang: String,
     pub(crate) episode_id: String,
     #[serde(default)]
@@ -164,6 +175,7 @@ impl ReviewScope<'_> {
 
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
+    pub saved: Option<bool>,
     pub previous: Option<String>,
 }
 pub async fn list(
@@ -171,6 +183,10 @@ pub async fn list(
     AuthUser(user): AuthUser,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if query.saved == Some(true) {
+        let items = s.store.saved_review_items(&user).await?;
+        return Ok(Json(serde_json::json!({"items": items})));
+    }
     let settings = s.store.settings(&user).await?;
     let enabled = settings
         .get("saviSavePausedHovers")
@@ -578,6 +594,7 @@ async fn save_inner(
         "scheduled"
     };
     let item = WatchItem {
+        bookmarked: b.bookmarked,
         learning_point: None,
         id,
         lang: b.lang,
@@ -718,6 +735,8 @@ pub fn apply_action(
     action: &WatchAction,
 ) -> Result<(), &'static str> {
     match action.action.as_str() {
+        "save_bookmark" => item.bookmarked = Some(true),
+        "remove_bookmark" => item.bookmarked = Some(false),
         "dismiss" => item.dismissed = true,
         "restore" => item.dismissed = false,
         "already_known" | "too_hard" | "interesting" => {
@@ -950,6 +969,8 @@ pub async fn rate(
             | "easy"
             | "dismiss"
             | "restore"
+            | "save_bookmark"
+            | "remove_bookmark"
             | "bookmark"
             | "candidate"
             | "admit"
@@ -973,6 +994,7 @@ pub async fn rate(
             return Ok(Json(source));
         }
         let mut listening = source.clone();
+        listening.bookmarked = Some(false);
         listening.id = format!("{}:listening", source.id);
         listening.state = "candidate".into();
         listening.learning_kind = "listening".into();
@@ -1152,6 +1174,7 @@ pub async fn add_targets(
             continue;
         }
         let mut child = parent.clone();
+        child.bookmarked = Some(false);
         child.id = if parent.text_timing == "untimed" {
             untimed_target_id(
                 &existing,

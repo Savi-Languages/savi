@@ -151,12 +151,12 @@ const cueText = (n: number) =>
   fixtureOptions.has("repeatCue") && (n === 0 || n === 2)
     ? "同じ言葉をもう一度。"
     : practiceFixture
-    ? n === 0
-      ? "「今日は何にしますか。」"
-      : "「紅茶をお願いします。」"
-    : soundCues && n === 2
-      ? "（エンジン音）"
-      : `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
+      ? n === 0
+        ? "「今日は何にしますか。」"
+        : "「紅茶をお願いします。」"
+      : soundCues && n === 2
+        ? "（エンジン音）"
+        : `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
 const showSidecar = {
   title: fixtureOptions.has("legacyPosition") ? "夕暮れの灯台" : "QA episode",
   source: "fixture",
@@ -1444,6 +1444,18 @@ export const sampleFetch: typeof fetch = async (input, init) => {
     return respond(item);
   }
   if (path.startsWith("/v2/watch-review/") && method === "PUT") {
+    if (["save_bookmark", "remove_bookmark"].includes(body.rating)) {
+      if (failBookmark) {
+        failBookmark = false;
+        return respond({ error: "Fixture bookmark outage" }, 503);
+      }
+      const row = items.find(
+        (v) => (v as { id: string }).id === path.split("/").at(-1),
+      ) as { bookmarked?: boolean } | undefined;
+      if (!row) return respond({ error: "Unknown bookmark" }, 404);
+      row.bookmarked = body.rating === "save_bookmark";
+      return respond(row);
+    }
     const item = items.at(-1) as { focus?: string } | undefined;
     if (fixtureOptions.has("colorStates") && body.rating === "already_known") {
       if (item?.focus) knownFixtureWords.add(item.focus);

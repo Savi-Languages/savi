@@ -1,9 +1,14 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { guardAccount } from "./accountSubject";
 import { api } from "./instances";
-import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
+import {
+  isSaved,
+  watchReviewRequest,
+  type WatchReviewItem,
+} from "./watchReview";
 
-type Action = "bookmark" | "admit" | "already_known" | "listening";
+type Action =
+  "remove_bookmark" | "bookmark" | "admit" | "already_known" | "listening";
 type Source = Pick<
   WatchReviewItem,
   "lang" | "episodeId" | "focus" | "lineStartMs" | "lineText" | "textTiming"
@@ -37,6 +42,7 @@ export function scheduled(row: WatchReviewItem) {
 class StudyProgress {
   readonly check = guardAccount(api);
   private rows = new Map<string, WatchReviewItem>();
+  private bookmarks = new Map<string, WatchReviewItem>();
   private listening = new Map<string, WatchReviewItem>();
   private known = new Map<string, WatchReviewItem>();
   private learning = new Map<string, WatchReviewItem>();
@@ -74,7 +80,24 @@ class StudyProgress {
       return;
     }
     const key = sourceKey(row);
+    const mark = this.bookmarks.get(key);
+    if (
+      isSaved(row) &&
+      (!mark ||
+        mark.id === row.id ||
+        (mark.kind !== "bookmark" && row.kind === "bookmark"))
+    )
+      this.bookmarks.set(key, row);
+    else if (!isSaved(row) && mark?.id === row.id) this.bookmarks.delete(key);
     const previous = this.rows.get(key);
+    if (
+      previous &&
+      previous.id !== row.id &&
+      (scheduled(previous) || previous.feedback === "already_known") &&
+      !scheduled(row) &&
+      row.feedback !== "already_known"
+    )
+      return;
     if (previous && this.learning.get(pointKey(previous))?.id === previous.id)
       this.learning.delete(pointKey(previous));
     if (previous && this.known.get(wordKey(previous))?.id === previous.id)
@@ -107,6 +130,7 @@ class StudyProgress {
         this.check();
         if (!Array.isArray(items)) throw Error("Review history unavailable");
         this.rows.clear();
+        this.bookmarks.clear();
         this.listening.clear();
         this.known.clear();
         this.learning.clear();
@@ -132,7 +156,7 @@ class StudyProgress {
     const row = this.rows.get(key);
     const audio = this.listening.get(key);
     return {
-      saved: !!row && !row.dismissed && row.state !== "candidate",
+      saved: this.bookmarks.has(key),
       learning:
         (!!row && scheduled(row)) ||
         (!!item.focus && this.learning.has(pointKey(row ?? item))),
@@ -171,7 +195,16 @@ class StudyProgress {
       this.confirm(restored);
       return restored;
     }
-    let saved = this.rows.get(key);
+    const bookmark = this.bookmarks.get(key);
+    if (action === "bookmark" && bookmark) return bookmark;
+    let saved =
+      action === "remove_bookmark"
+        ? item.id
+          ? item
+          : bookmark
+        : this.rows.get(key);
+    if (action === "remove_bookmark" && !saved) throw Error("Reopen Saved.");
+
     if (item.focus && (action === "admit" || action === "already_known")) {
       const known = this.known.get(wordKey(item));
       if (known) return known;
@@ -184,18 +217,14 @@ class StudyProgress {
       saved = await watchReviewRequest<WatchReviewItem>("", "POST", {
         ...item,
         kind: "bookmark",
+        bookmarked: action === "bookmark",
       });
       this.check();
       if (!saved.id) throw Error("Could not confirm this save.");
       saved = { ...item, ...saved };
       this.confirm(saved);
     }
-    if (
-      action === "bookmark" &&
-      !saved.dismissed &&
-      saved.state !== "candidate"
-    )
-      return saved;
+    if (action === "bookmark" && isSaved(saved)) return saved;
     if (
       action === "admit" &&
       (scheduled(saved) || saved.feedback === "already_known")
@@ -208,7 +237,7 @@ class StudyProgress {
     const result = await watchReviewRequest<WatchReviewItem>(
       "/" + encodeURIComponent(saved.id),
       "PUT",
-      { rating: action, actionId },
+      { rating: action === "bookmark" ? "save_bookmark" : action, actionId },
     );
     this.check();
     this.attempts.delete(intent);

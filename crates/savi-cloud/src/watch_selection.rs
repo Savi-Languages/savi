@@ -761,6 +761,7 @@ mod tests {
 
     fn item(lang: &str) -> WatchItem {
         WatchItem {
+            bookmarked: None,
             text_timing: "timed".into(),
             learning_point: None,
             id: "one".into(),

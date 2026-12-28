@@ -51,7 +51,7 @@ export function shelfProgress(book: ReadingSummary) {
 }
 export function useReadingLibraryState(active: boolean) {
   const scope = readingAccountScope();
-  const group = true;
+  const [group, setGroup] = useState(true);
   const [order, sort] = useState<Order>("Recently opened");
   const [filter, setFilter] = useState("all");
   const [details, setDetails] = useState(false);
@@ -63,6 +63,7 @@ export function useReadingLibraryState(active: boolean) {
         JSON.parse(localStorage.getItem("soak.shelf." + scope) || "{}") || {};
     } catch {}
 
+    setGroup(prefs.group !== false);
     setDetails(prefs.details === true);
     sort(
       prefs.order && ["Title", "Progress", "Level"].includes(prefs.order)
@@ -91,6 +92,7 @@ export function useReadingLibraryState(active: boolean) {
   }, [active]);
   return {
     group,
+    setGroup,
     order,
     sort,
     expandedShow,
@@ -109,6 +111,7 @@ export default function ReadingPage({
   downloads = false,
   allowBookImport = false,
   group,
+  setGroup,
   order,
   sort,
   expandedShow,
@@ -462,7 +465,9 @@ export default function ReadingPage({
       </section>
     );
   }
-  const shelfSize = shows.size + visible.filter((book) => !book.source).length;
+  const shelfSize = group
+    ? shows.size + visible.filter((book) => !book.source).length
+    : visible.length;
   const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
   const unavailable = onlineOnly.filter(
     (b) =>
@@ -529,6 +534,8 @@ export default function ReadingPage({
             <BookDisplay
               order={order}
               sort={sort}
+              group={group}
+              setGroup={setGroup}
 
               details={details}
               show={setDetails}
@@ -619,16 +626,16 @@ export default function ReadingPage({
             </h2>
           )}
           <div className="reading-grid">
-            {[...shows]
-              .filter(([key]) => !continuingShows.has(key))
-              .map(([key, episodes]) => showRow(key, episodes))}
-            {visible
-              .filter(
-                (book) =>
-                  (!group || !book.source) &&
-                  !continuing.some((c) => c.id === book.id),
-              )
-              .map((book) => bookRow(book))}
+            {visible.map((book) => {
+              if (group && book.source) {
+                const key = book.source.showKey;
+                const episodes = shows.get(key)!;
+                return episodes[0] === book && !continuingShows.has(key)
+                  ? showRow(key, episodes)
+                  : null;
+              }
+              return continuing.includes(book) ? null : bookRow(book);
+            })}
           </div>
           {unavailable.length > 0 && (
             <section aria-label="Online only" className="reading-continue">
