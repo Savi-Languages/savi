@@ -27,7 +27,7 @@
 - Replace recurring full transcript analysis with conditional coverage refresh, bounded caches, and retry cooldowns.
 - Preserve Android listening and word encounters while the WebView is suspended, using account-scoped local journals and strict receipt-gated uploads. Keep pending uploads across long offline periods within the local storage limits.
 - Retain deterministic sentence replay, translation error recovery, native successor playback, and sleep deadlines. iOS background learning parity is not claimed.
-- See docs/history/egress/egress-final-readiness-2026-10-11.md for tests, source identities, consent approval and release order.
+- The [October verification record](https://github.com/Savi-Languages/savi/blob/v0.87.0/docs/egress-final-readiness-2026-10-11.md) preserves the test results, consent decision and release order.
 
 ## 0.86.7 — Conditional study coverage
 

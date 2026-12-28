@@ -84,4 +84,8 @@ Rejected same-version snapshots emit **WARNING** with `reason=cursor_regressed`,
 
 Do not automatically accept a smaller snapshot: it can be a stale in-flight publisher. An operator should first verify an intentional event repair, stop concurrent publishers, and invalidate that account/language's derived snapshot cursor/components transactionally before rebuilding from the append-only log. Such live repair requires explicit scope approval; no event deletion or derived-state reset was run here.
 
-The regional snapshot latency gate is measured and the serial-restore regression is addressed. See [the detailed benchmark](../history/egress/egress-latency-2026-10-11.md). This is read-only regional query evidence and real local SQLx correctness testing, not an unmerged backend deployment or a production billing result.
+Recheck snapshot latency with the [read benchmark](../../scripts/benchmarks/benchmark-snapshot-reads.py)
+and its [baseline queries](../../scripts/benchmarks/snapshot-baseline-queries.json).
+Compare cold and warm restores under the same conditions. Record the region,
+dataset size and query timings. Measure production transfer and billing
+separately.

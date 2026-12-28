@@ -9,11 +9,8 @@
 | Work on an app | [Mobile](mobile/) · [Web](../apps/web/) · [Desktop](../apps/desktop/) · [Extension](../apps/extension/) |
 | Check a request or a table | [Cloud](cloud-api/) · [Desktop daemon](daemon-api/) · [Database](database/) |
 | Run a service or integration | [Operations](operations/) · [Integrations](integrations/) · [Data sources](data/) |
-| Find an old verification result | [Historical reports](history/) |
 
-Use the [ownership table](#the-docs) for individual references. Historical
-reports describe specific builds. Check current behavior in the owning module.
-
+Use the [ownership table](#the-docs) for individual references.
 
 [Browser extension](development/browser-extension.md) covers development, tests,
 packaging and release coordination for `apps/extension/`.
@@ -306,13 +303,12 @@ cloud's is unauthenticated text.
 | [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](learning/chat-scenes.md), [Shows](learning/show-simulation.md), [Media design](architecture/decisions/2026-08-29-media-simulation-design.md) |
 | [Learning UI](../packages/ui/) | Reading and playback | [Reading parity](reading/ondoku-reading-parity.md), [Visual checks](testing/reading-visual-qa.md) |
 | [Cloud](../crates/savi-cloud/) | Reading synchronization and service costs | [Rollout](operations/reading-cloud-rollout.md), [Compatibility](development/live-backend-compat.md), [Egress](operations/egress-controls.md) |
-| [Mobile](../apps/mobile/) | Native acceptance and platform differences | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md), [Playback history](history/mobile/PR-RECONCILIATION-2026-10-02.md) |
+| [Mobile](../apps/mobile/) | Native acceptance and platform differences | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md) |
 | [Mobile](../apps/mobile/) | Recording and playback | [Capture](mobile/CAPTURE.md), [iOS](mobile/IOS-CAPTURE.md), [Listening time](mobile/LISTENING-ACCOUNTING.md), [Transcription](mobile/LOCAL-TRANSCRIPTION.md), [Rollout](mobile/CLOUD-ROLLOUT.md) |
 | [Mobile](../apps/mobile/) | Anki integration | [Evidence](mobile/ANKI-EVIDENCE.md), [Deck export](mobile/ANKI-EXPORT.md) |
-| [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading/reading-from-shows.md), [Device results](history/reading/reading-phone-qa-2026-09-22.md), [Validation](testing/reading-validation.md), [Spotify](integrations/spotify-web.md) |
+| [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading/reading-from-shows.md), [Validation](testing/reading-validation.md), [Spotify](integrations/spotify-web.md) |
 | [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](learning/review-knowledge-roadmap.md), [Provider pilot](operations/review-provider-pilot.md) |
-| [Cloud](../crates/savi-cloud/) | Prior review evidence | [Coverage](history/review/study-coverage-review-2026-10-11.md), [Findings](history/review/review-79-adversarial-review.md), [Acceptance](history/review/review-79-completion.md) |
-| [Cloud](../crates/savi-cloud/) | Network and deployment evidence | [Hosting](operations/firebase-egress.md), [Latency](history/egress/egress-latency-2026-10-11.md), [October 10](history/egress/egress-verification-2026-10-10.md), [October 11](history/egress/egress-verification-2026-10-11.md), [Release checks](history/egress/egress-final-readiness-2026-10-11.md) |
+| [Cloud](../crates/savi-cloud/) | Episode analysis traffic | [Hosting](operations/firebase-egress.md) |
 | [Browser](../apps/extension/extension/) | Development and packaging | [Build guide](development/browser-extension.md), [Integration](../apps/extension/SAVI.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
 | [Browser](../apps/extension/extension/) | Design decisions | [Layout](../apps/extension/docs/design/savi-extension-redesign.md), [Language selection](architecture/decisions/2026-08-06-language-gate-design.md) |
 | [CI](../.github/workflows/) | Build and release checks | [CI](development/ci-cd.md), [Windows](development/windows.md), [Runbook](testing/manual-verification.md), [Phone QA](testing/mobile-review-qa.md) |

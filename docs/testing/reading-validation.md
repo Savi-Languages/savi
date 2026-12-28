@@ -1,4 +1,4 @@
-> Historical verification record. For current release order and final checks, see `docs/history/egress/egress-final-readiness-2026-10-11.md`.
+> Historical verification record. Follow the [release guide](../development/ci-cd.md) for current checks.
 
 # PR #60 refresh: show-reading sync
 

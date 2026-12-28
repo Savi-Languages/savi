@@ -1,6 +1,7 @@
 # Savi Review: end-to-end status and next steps
 
-Current October 11 implementation and acceptance: [PR #79 completion](../history/review/review-79-completion.md). That report supersedes historical status and open-item lists below.
+For implementation and release evidence, see [Review #79](https://github.com/Savi-Languages/savi/pull/79) and the [worker guide](../operations/review-worker.md).
+The planning notes below describe an earlier version.
 
 Historical planning record checked September 30, 2026. This is the reference for the agreed product
 behavior, what the implementation draft contains, and what remains. Update it

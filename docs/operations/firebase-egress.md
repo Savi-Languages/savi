@@ -1,4 +1,4 @@
-> Historical report. Current release status: [October 11 final readiness](../history/egress/egress-final-readiness-2026-10-11.md).
+> Historical incident. See [egress controls](egress-controls.md) for ongoing verification.
 
 # Episode analysis egress fix
 
@@ -32,7 +32,9 @@ The local 0.79.1 integration build preserves newer features for regular desktop 
 Pixel delivery. Do not merge/deploy the whole integration branch. Production remains
 controlled by user merge and repository workflows. No migrations are added.
 
-Desktop and physical Pixel tests use the regular 0.79.1 integration app, not a downgraded standalone PR build. Existing accounts, recordings and progress are preserved. The first installed test passed four minutes of desktop playback and native Android playback across backgrounding, without library-refresh resets. Final artifact and review evidence is recorded in [the verification handoff](../history/egress/egress-verification-2026-10-10.md).
+When validating a new release, verify that background playback and library
+refreshes preserve the current playback position on desktop and Android.
+Use an isolated QA install to protect existing recordings and progress.
 
 The reader branch includes the Reading-aware coverage implementation. Keep
 its optional `status` field when reconciling #90 into #72. A regression
