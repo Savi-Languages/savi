@@ -132,7 +132,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             style={{ background: tile.background }}
             className={
               "flex h-16 w-full items-center justify-center " +
-              "rounded-md text-lg font-semibold text-white/80"
+              "rounded-md text-lg font-semibold text-on-art"
             }
           >
             {tile.initials}

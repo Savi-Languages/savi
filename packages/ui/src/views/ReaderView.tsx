@@ -1223,6 +1223,7 @@ export function ReaderSession({
   return (
     <div
       data-mode={listen ? "listen" : "read"}
+      data-coast={prefs.night ? "dark" : undefined}
       data-face={prefs.typeface}
       data-spacing={prefs.spacing}
       data-listening-focus={followingAudio || undefined}

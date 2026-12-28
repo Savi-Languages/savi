@@ -16,8 +16,8 @@ test("only the shared palette can define Coast tokens", async () => {
   .coast-label { color: var(--coast-ink, #1355e5) }
   [data-coast] strong { color: var(--accent) }`;
   const issues = await lint(view, mixed);
-  assert.equal(issues.length, 2);
-  assert.match(issues[0], /card.css:4:/);
+  assert.equal(issues.length, 3);
+  assert.match(issues[1], /card.css:4:/);
 });
 
 test("protect focus and respect the motion preference", async () => {
@@ -34,7 +34,51 @@ test("protect focus and respect the motion preference", async () => {
   assert.equal(issues.length, 2);
   assert.match(issues[0], /focus/);
   assert.match(issues[1], /motion/);
-  assert.deepEqual(await lint(view, ".old { color: red }"), []);
+  assert.deepEqual(await lint(view, ".old { color: var(--text) }"), []);
+});
+
+test("contrast applies before a screen imports Coast", async () => {
+  const bad = [
+    ".old { color: var(--coast-accent) }",
+    "input::placeholder { opacity: .5 }",
+    ".label, button:disabled { opacity: 0.8 }",
+    ".meta { color: #aabbcc }",
+    "rt { opacity: 83% }",
+  ];
+  for (const css of bad) {
+    const { issues } = await scan([view], () => css);
+    assert.match(issues.join(" "), /opaque/);
+  }
+  for (const attr of [
+    'className="text-red-300"',
+    'className="text-muted/60"',
+    'className="hover:opacity-90"',
+    'className="text-[#333]"',
+    'style={{color: "white"}}',
+    "style={{opacity: 0.65}}",
+  ]) {
+    const issues = await lint(host, "<p " + attr + "/>");
+    assert.match(issues[0], /opaque/);
+  }
+  const shared = 'const labels = { age: "text-red-300" };';
+  assert.match((await lint(host, shared))[0], /opaque/);
+  const ok = '<p className="text-sm/6 text-muted disabled:opacity-50"/>';
+  assert.deepEqual(await lint(host, ok), []);
+  assert.deepEqual(await lint(view, "button:disabled {opacity: .4}"), []);
+});
+
+test("pair accent fills with readable foregrounds", async () => {
+  const fill = "background-color: var(--coast-accent)";
+  const wrong = "color: var(--coast-surface)";
+  for (const rule of [
+    fill + "; " + wrong,
+    wrong + "; " + fill.replace("-color", ""),
+  ]) {
+    const issues = await lint(view, "button { " + rule + " }");
+    assert.match(issues.join(" "), /--coast-on-accent/);
+  }
+  const valid = "button { " + fill + "; color: var(--coast-on-accent) }";
+  assert.deepEqual(await lint(view, valid), []);
 });
 
 test("follow Coast markup through wrappers and aliased imports", async () => {

@@ -100,7 +100,7 @@ summary {
   align-items: center;
   padding: 4px 12px;
   background: #4a3610;
-  color: #fff;
+  color: var(--coast-on-art);
   flex-wrap: wrap;
 }
 .qa-toolbar + div {

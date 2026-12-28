@@ -61,7 +61,7 @@ dialog.reading-dialog .subtitle-pref input[role="switch"] {
 }
 .coast-practice > label.practice-autoplay input[role="switch"]:checked,
 dialog.reading-dialog .subtitle-pref input[role="switch"]:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .subtitle-pref input[role="switch"]:checked::before {
   transform: translateX(19px);
@@ -225,7 +225,7 @@ dialog.reading-dialog.coast-dialog .subtitle-pref input[role="switch"] {
   background: var(--coast-switch);
 }
 dialog.reading-dialog.coast-dialog .subtitle-pref input[role="switch"]:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 @media (min-width: 768px) {
   dialog.reading-dialog.coast-dialog[open]:has(

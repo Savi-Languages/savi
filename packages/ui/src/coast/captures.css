@@ -166,7 +166,7 @@
   margin: 0 0 0 auto;
 }
 .capture-controls input:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .capture-controls input:before {
   content: "";

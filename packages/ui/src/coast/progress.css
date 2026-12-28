@@ -47,7 +47,7 @@
 }
 .progress-link,
 .coast-progress select {
-  color: var(--coast-accent);
+  color: var(--coast-link);
   background: transparent;
   min-height: 48px;
   font-weight: 600;
@@ -242,7 +242,7 @@ dialog.reading-dialog .coast-progress select {
 }
 .words-controls select {
   background: transparent;
-  color: var(--coast-accent);
+  color: var(--coast-link);
   min-height: 48px;
   font-size: 14px;
   max-width: 49%;
@@ -310,7 +310,7 @@ dialog.reading-dialog .coast-progress select {
 }
 .recall-word button {
   margin-left: auto;
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 .progress-card .progress-heading {
   margin-bottom: 15px;
@@ -358,14 +358,14 @@ dialog.reading-dialog .coast-progress select {
   padding: 10px;
   background: var(--coast-wash);
   border-radius: 13px;
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 dialog.reading-dialog.coast-dialog
   .coast-progress
   .recall-word
   button.progress-toggle {
   background: var(--coast-wash);
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 @media (max-width: 767px) {
   dialog.reading-dialog.coast-dialog[open][data-page]:has(.coast-progress)

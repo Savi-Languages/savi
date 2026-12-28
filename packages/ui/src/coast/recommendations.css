@@ -50,7 +50,7 @@ body .pick-settings > label {
   border-radius: 50%;
 }
 .pick-settings input:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .pick-settings input:checked:before {
   transform: translateX(20px);

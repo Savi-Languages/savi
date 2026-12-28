@@ -330,7 +330,7 @@
   .settings-group-body
   label
   > input[type="checkbox"]:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .pref-toggle input:checked::before,
 .settings-page
