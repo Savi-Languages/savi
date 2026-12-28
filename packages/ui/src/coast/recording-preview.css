@@ -1,0 +1,30 @@
+.coast-recording-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 12px 20px;
+  padding: 12px;
+  background: var(--coast-wash);
+  border-radius: 16px;
+  color: var(--coast-ink);
+  font-variant-numeric: tabular-nums;
+}
+.coast-recording-preview input[type="range"] {
+  width: 100%;
+  min-height: 36px;
+  accent-color: var(--coast-focus);
+}
+dialog.coast-dialog[open] .coast-recording-preview button {
+  width: auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  margin: 0;
+  background: var(--coast-surface);
+  border-radius: 14px;
+  color: var(--coast-focus);
+  font-size: 14px;
+}
+.coast-recording-preview [role="alert"] {
+  color: var(--coast-danger);
+}

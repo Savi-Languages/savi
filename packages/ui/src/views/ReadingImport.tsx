@@ -1,5 +1,5 @@
 import SpeechModelChoices from "./SpeechModelChoices";
-import TranscriptClip from "./TranscriptClip";
+import { RecordingPreview, type PreviewHandle } from "./TranscriptClip";
 import { readingSample } from "../lib/readingSample";
 import "./bookImport.css";
 import LoadingLabel from "./LoadingLabel";
@@ -174,7 +174,8 @@ export default function ReadingImport({
   const [resume, setResume] = useState(false);
   const preview = !text && !resume && draft?.document;
   const count = draft?.document?.sentences.length ?? 0;
-  const clips = useRef<HTMLAudioElement | null>(null);
+  const clips = useRef<PreviewHandle>(null);
+  const [playingRow, setPlayingRow] = useState<number | null>(null);
   const needsTranscript = !!audio && !text && !draft?.document;
   const needsTextFile = needsTranscript && !canTranscribeReadingAudio();
   useEffect(() => {
@@ -705,6 +706,14 @@ export default function ReadingImport({
             {count === 1 ? "passage" : "passages"}
           </p>
           <p>Edits stay in the local draft until you save.</p>
+          {audio && !busy && discard === "none" && (
+            <RecordingPreview
+              key={legacyKey}
+              ref={clips}
+              file={audio}
+              onRow={setPlayingRow}
+            />
+          )}
           {draft.document.sentences.map((sentence, index) => (
             <div key={index}>
               <label>
@@ -744,17 +753,29 @@ export default function ReadingImport({
                 />
               </label>
               {audio && sentence.startMs !== undefined && (
-                <TranscriptClip
-                  file={audio}
-                  start={sentence.startMs}
-                  end={
-                    sentence.endMs ??
-                    draft.document?.sentences[index + 1]?.startMs
+                <button
+                  type="button"
+                  aria-label={
+                    (playingRow === index + 1 ? "Pause" : "Play") +
+                    " passage " +
+                    (index + 1)
                   }
-                  number={index + 1}
-                  disabled={busy}
-                  group={clips}
-                />
+                  disabled={busy || discard !== "none"}
+                  onClick={() =>
+                    clips.current?.passage({
+                      row: index + 1,
+                      start: sentence.startMs!,
+                      end:
+                        sentence.endMs ??
+                        draft.document?.sentences[index + 1]?.startMs,
+                    })
+                  }
+                >
+                  <Icon
+                    name={playingRow === index + 1 ? "pause" : "play"}
+                    size={16}
+                  />
+                </button>
               )}
             </div>
           ))}

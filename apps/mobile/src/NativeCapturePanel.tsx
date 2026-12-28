@@ -1,3 +1,4 @@
+import { RecordingPreview } from "@ui/views/TranscriptClip";
 import type { CaptureEntryPoint } from "@ui/views/AddToSoak";
 import "../../../packages/ui/src/coast/device-audio.css";
 import Icon from "../../../packages/ui/src/views/Icon";
@@ -25,6 +26,47 @@ const recordingState: Record<CaptureEntry["state"], string> = {
 const time = (ms: number) =>
   `${Math.floor(ms / 60000)}:` +
   `${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+function PartPreview({ owner, item }: { owner: string; item: CaptureEntry }) {
+  const [file, setFile] = useState<File>();
+  const [error, fail] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const job = useRef<AbortController | null>(null);
+  useEffect(() => () => job.current?.abort(), []);
+  async function load() {
+    job.current?.abort();
+    const ctrl = new AbortController();
+    job.current = ctrl;
+    setLoading(true);
+    fail(false);
+    try {
+      const result = await captureFile(
+        owner,
+        item.id,
+        ctrl.signal,
+        item.partNumber,
+      );
+      if (!ctrl.signal.aborted) setFile(result);
+    } catch {
+      if (!ctrl.signal.aborted) fail(true);
+    } finally {
+      if (!ctrl.signal.aborted) setLoading(false);
+    }
+  }
+  if (file) return <RecordingPreview file={file} />;
+  return (
+    <>
+      {error && (
+        <p role="alert">
+          This part may be missing or incomplete. Retry or choose another part.
+        </p>
+      )}
+      <button type="button" disabled={loading} onClick={() => void load()}>
+        {loading ? "Opening…" : error ? "Retry preview" : "Preview recording"}
+      </button>
+    </>
+  );
+}
+
 export default function NativeCapturePanel({
   owner,
   entry,
@@ -271,6 +313,18 @@ export default function NativeCapturePanel({
                       </button>
                       {entry.id === selected && entry.state !== "recording" && (
                         <>
+                          {entry.state !== "silent" &&
+                            !pending &&
+                            !busy &&
+                            !prompt &&
+                            parts &&
+                            !state.requesting && (
+                              <PartPreview
+                                key={JSON.stringify([owner, entry.id])}
+                                owner={owner}
+                                item={entry}
+                              />
+                            )}
                           {entry.state === "silent" && (
                             <p>
                               No audible audio. Check playback or try another

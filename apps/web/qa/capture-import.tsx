@@ -1,9 +1,11 @@
+import { sampleAudio } from "./sampleAudio";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import ReadingImport from "../../../packages/ui/src/views/ReadingImport";
 import { ReadingRepository } from "@ui/lib/readingRepository";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
-import "../../../packages/ui/src/styles.css";
+import "../src/index.css";
+import "@ui/coast/tokens.css";
 const values = new Map<string, unknown>();
 const repository = new ReadingRepository("isolated-capture-fixture", {
   async get<T>(key: string) {
@@ -25,11 +27,14 @@ configureReadingTranscription({
       lang: "ja",
       title: "Recording",
       author: "",
-      sentences: [{ text: "雨です。", startMs: 0, endMs: 1000 }],
+      sentences: [
+        { text: "雨です。", startMs: 0, endMs: 2400 },
+        { text: "雨でした。", startMs: 2400, endMs: 5200 },
+      ],
     };
   },
 });
-const recording = new File(["fixture"], "Device recording.wav", {
+const recording = new File([sampleAudio(6)], "Device recording.wav", {
   type: "audio/wav",
 });
 function Fixture() {

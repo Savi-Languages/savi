@@ -353,7 +353,7 @@ test("remove only a download without losing the episode", async ({ page }) => {
   await expect(remove).toContainText("夕暮れの灯台");
 });
 
-test("Downloads filters recordings and opens the saved transcript offline", async ({
+test("Downloads filters and opens the saved transcript offline", async ({
   page,
 }, info) => {
   const calls: string[] = [];
