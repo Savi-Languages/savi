@@ -117,3 +117,13 @@ for (const night of [false, true]) {
     },
   );
 }
+
+test("current library tools and fallback artwork", async ({ page }) => {
+  await page.goto("/qa/coast-five.html#shows");
+  await expect(page.getByRole("button", { name: "Downloads" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Discover/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page.locator(".heroart .coast-cover-placeholder")).toHaveText(
+    "夕暮",
+  );
+});
