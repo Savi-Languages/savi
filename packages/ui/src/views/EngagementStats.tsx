@@ -1,3 +1,4 @@
+import PersonalStats from "./PersonalStats";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
@@ -419,6 +420,7 @@ export default function EngagementStats({
               average: minutes(windowTotal / days.length) + " min / day",
             }}
             activity={activity}
+            personal={<PersonalStats lang={lang} from={todayStart} to={toMs} />}
             week={week.length ? week : plot.slice(-7)}
             secondary="Watching"
             period={rangeDays}

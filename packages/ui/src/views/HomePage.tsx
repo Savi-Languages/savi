@@ -1,3 +1,4 @@
+import { useLocalDay } from "../lib/useLocalDay";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { readingPercent } from "../lib/reading";
 import { languageLabel } from "./languageLabel";
@@ -50,19 +51,19 @@ export default function HomePage() {
   const lang = useAppLang();
   const { books, error } = useReadingSummaries();
   const [find, setFind] = useState(false);
+  const { start } = useLocalDay();
   const [minutes, setMinutes] = usePageSnapshot<number | undefined>(
-    "minutes:" + lang + new Date().toDateString(),
+    "minutes:" + lang + start,
     undefined,
   );
   useEffect(() => {
     let active = true;
 
-    const now = new Date();
     void api
       .engagementStats({
         lang,
-        toMs: now.getTime(),
-        fromMs: now.setHours(0, 0, 0, 0),
+        toMs: Date.now(),
+        fromMs: start,
       })
       .then(({ totals }) => {
         if (active)
@@ -72,7 +73,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [lang]);
+  }, [lang, start]);
   const [ready, setReady] = usePageSnapshot<string | undefined>(
     "ready:" + lang,
     undefined,
@@ -83,8 +84,7 @@ export default function HomePage() {
     void api
       .getReviewOverview(lang)
       .then(({ backlogSize: n }) => {
-        if (active && Number.isFinite(n))
-          setReady(n === 1 ? "1 card ready" : n + " cards ready");
+        if (active && Number.isFinite(n)) setReady(n + " in word backlog");
       })
       .catch(() => {});
     return () => {

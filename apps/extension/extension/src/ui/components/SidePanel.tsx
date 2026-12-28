@@ -663,6 +663,7 @@ export default function SidePanel({ dictionaryProvider, settingsProvider, settin
                     />
                     {subtitles === undefined ? (
                         <SidePanelHome
+                            cloudUrl={settings.saviCloudUrl ?? ''}
                             extension={extension}
                             videoElementCount={videoElementCount}
                             miningHistoryCount={copyHistoryItems.length}

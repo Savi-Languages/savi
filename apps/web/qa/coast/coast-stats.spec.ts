@@ -127,3 +127,22 @@ test("current library tools and fallback artwork", async ({ page }) => {
     "夕暮",
   );
 });
+
+test("personal stats separate saved totals and due cards", async ({
+  page,
+}, info) => {
+  const button = page.getByRole("button", { name: /Personal stats/ });
+  await button.click();
+  await expect(page.getByText("Measured today · 14 min")).toBeVisible();
+  await expect(page.getByText("Known words · 38")).toBeVisible();
+  await expect(page.getByText("Saved · 7", { exact: true })).toBeVisible();
+  const due = page.getByText("Episode cards due · 3");
+  await due.scrollIntoViewIfNeeded();
+  await expect(due).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("personal.png"),
+    animations: "disabled",
+  });
+  await button.click();
+  await expect(due).toHaveCount(0);
+});

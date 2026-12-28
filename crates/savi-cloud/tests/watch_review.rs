@@ -3555,3 +3555,35 @@ async fn episode_recall_is_private_immutable_and_listening_first() {
         1
     );
 }
+
+#[tokio::test]
+async fn personal_stats_separate_bookmarks_from_due_and_omit_content() {
+    use serde_json::{json, Value::Null};
+    let app = app();
+    let user = "Bearer dev:stats";
+    let mut i = item();
+    i["bookmarked"] = false.into();
+    let (_, first) = req(&app, user, "POST", "/v2/watch-review", i).await;
+    let url = "/v2/stats/personal?lang=ja&fromMs=0&toMs=82800000";
+    let (_, stats) = req(&app, user, "GET", url, Null).await;
+    assert_eq!(stats["saved"], 0);
+    assert_eq!(stats["due"], 1);
+    assert_eq!(stats["measuredMs"], 0);
+    let edit = format!("/v2/watch-review/{}", first["id"].as_str().unwrap());
+    req(&app, user, "PUT", &edit, json!({"rating":"save_bookmark"})).await;
+    let (_, mine) = req(&app, user, "GET", url, Null).await;
+    assert_eq!(mine["saved"], 1);
+    assert_eq!(mine["due"], 1);
+    assert!(!mine.to_string().contains("手間"));
+    let (_, other) = req(&app, "Bearer dev:other", "GET", url, Null).await;
+    assert_eq!(other["saved"], 0);
+    assert_eq!(other["due"], 0);
+    let (_, es) = req(&app, user, "GET", &url.replace("ja", "es"), Null).await;
+    assert_eq!(es["saved"], 0);
+    assert_eq!(
+        req(&app, user, "GET", &url.replace("82800000", "0"), Null)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}

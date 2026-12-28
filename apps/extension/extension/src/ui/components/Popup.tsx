@@ -1,3 +1,4 @@
+import PersonalStats from '@/savi/ui/PersonalStats';
 import SavedClips from '@/savi/ui/SavedClips';
 import PlayerHelp from '@project/common/app/components/PlayerHelp';
 import type { Problem } from '@project/common/app/services/player-recovery';
@@ -93,6 +94,7 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
             <Box sx={{ my: 2 }}>
                 <SaviCapturePanel settings={settings} />
                 <SavedClips />
+                <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} />
                 <Button
                     fullWidth
                     onClick={() => {
