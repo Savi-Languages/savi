@@ -19,7 +19,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { JimakuClient, JimakuEntry } from '@/services/subtitle-sources';
+import { JimakuClient, JimakuEntry } from '@/features/subtitles/subtitle-sources';
 import { parseShowQuery } from '@/savi/track-select';
 import type { SaviOpenSubtitlesSearchResult } from '@/savi/messages';
 import type { JimakuCachedWork } from '@/lib/global-state';

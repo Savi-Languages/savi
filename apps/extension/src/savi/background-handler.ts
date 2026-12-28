@@ -113,7 +113,7 @@ import {
     putCachedTokens,
 } from './persistent-cache';
 import { captureVisibleTab } from '@/services/capture-visible-tab';
-import { OpenSubtitlesClient } from '@/services/subtitle-sources';
+import { OpenSubtitlesClient } from '@/features/subtitles/subtitle-sources';
 import { getCachedRoamingSettings, loadRoamingSettings, putRoamingSetting } from './cloud-settings';
 import { mutedSites, resetMutedSitesMemo } from './muted-sites';
 import { isStaleCaptureSession } from './capture-staleness';

@@ -10,21 +10,21 @@
 
 const fakeFrame = { hidden: true, clientIfLoaded: undefined };
 
-jest.mock('../services/binding', () => ({ __esModule: true, default: class {} }));
-jest.mock('../services/ui-frame', () => ({
+jest.mock('@/services/binding', () => ({ __esModule: true, default: class {} }));
+jest.mock('@/services/ui-frame', () => ({
     __esModule: true,
     default: class {},
     uiFrameForHtml: () => fakeFrame,
 }));
 let pageKey = 'netflix';
-jest.mock('../services/pages', () => ({
+jest.mock('@/services/pages', () => ({
     currentPageDelegate: async () => ({
         isVideoPage: () => true,
         canAutoSync: () => false,
         config: { key: pageKey },
     }),
 }));
-jest.mock('../services/localization-fetcher', () => ({ fetchLocalization: async () => ({}) }));
+jest.mock('@/services/localization-fetcher', () => ({ fetchLocalization: async () => ({}) }));
 jest.mock('@/services/extension-global-state-provider', () => ({
     ExtensionGlobalStateProvider: class {
         async get() {

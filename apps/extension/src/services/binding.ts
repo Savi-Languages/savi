@@ -84,7 +84,7 @@ import { MobileVideoOverlayController } from '../controllers/mobile-video-overla
 import NotificationController from '../controllers/notification-controller';
 import SubtitleController from '../controllers/subtitle-controller';
 import BulkExportController from '../controllers/bulk-export-controller';
-import VideoDataSyncController from '../controllers/video-data-sync-controller';
+import VideoDataSyncController from '@/features/subtitles/video-data-sync-controller';
 import AudioRecorder, { TimedRecordingInProgressError } from './audio-recorder';
 import { isMobile } from '@/lib/device-detection/mobile';
 import { OffsetAnchor } from './element-overlay';
