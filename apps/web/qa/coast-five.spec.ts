@@ -15,7 +15,7 @@ test("Android Coast screens match Studio at 412 by 892", async ({
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const id of ["home", "shows", "reader", "answer", "stats"]) {
     await page.goto("about:blank");
-    await page.goto("/qa/coast-five.html#" + id);
+    await page.goto("/qa/coast-five.html?review#" + id);
     await page.addStyleTag({
       content:
         "#root {width:412px;height:892px;position:absolute;" +

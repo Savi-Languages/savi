@@ -3,6 +3,7 @@ import { Glyph } from "../../coast/studio/Glyph";
 import type { ScreenData } from "../../coast/studio/model";
 export function Shows({
   data,
+  tools,
   tail,
   books = false,
   empty = false,
@@ -13,6 +14,7 @@ export function Shows({
   books?: boolean;
   empty?: boolean;
   details?: boolean;
+  tools?: import("react").ReactNode;
   tail?: import("react").ReactNode;
   query?: string;
   onQuery?: (value: string) => void;
@@ -36,6 +38,7 @@ export function Shows({
             <div className="titlepair">
               <h1>Library</h1>
               <div className="flex ">
+                {tools}
                 <button
                   type="button"
                   className="ib soft"

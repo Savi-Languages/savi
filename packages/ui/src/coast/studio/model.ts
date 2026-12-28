@@ -1,5 +1,6 @@
 export type Screen = "home" | "shows" | "reader" | "answer" | "stats";
 type Entry = {
+  cover?: import("react").ReactNode;
   source?: import("../../lib/reading").EpisodeReadingSource;
   title: string;
   series: string;

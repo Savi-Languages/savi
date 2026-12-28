@@ -109,7 +109,7 @@ export function Home({
           >
             <span className="heroButton">
               <span className="art heroart" data-art="0" aria-hidden="true">
-                <BookCover {...data.resume} />
+                {data.resume.cover ?? <BookCover {...data.resume} />}
               </span>
               <span
                 className="meter "
@@ -170,7 +170,7 @@ export function Home({
                   data-command={"next:" + i}
                 >
                   <span className="art thumb" aria-hidden="true">
-                    <BookCover {...entry} />
+                    {entry.cover ?? <BookCover {...entry} />}
                   </span>
                   <span className="itemtext">
                     <strong>
