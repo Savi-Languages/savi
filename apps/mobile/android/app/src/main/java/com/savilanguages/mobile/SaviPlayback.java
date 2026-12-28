@@ -127,7 +127,8 @@ public class SaviPlayback extends Plugin {
                   "seek".equals(action) || "stop".equals(action)) playRequest++;
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
-              else if (s == null && ("stop".equals(action) || "queue".equals(action) || "play".equals(action))) {
+              else if (s == null && ("stop".equals(action) || "queue".equals(action)
+                  || "info".equals(action) || "play".equals(action))) {
                 android.content.SharedPreferences prefs=getContext().getSharedPreferences(PlaybackResume.PREFERENCES, 0);
                 PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
                     prefs.getString(PlaybackResume.OWNER, ""));
@@ -148,6 +149,14 @@ public class SaviPlayback extends Plugin {
                   return;
                 }
                 if (saved != null && saved.id.equals(call.getString("id"))) {
+                  if ("info".equals(action)) {
+                    if (saved.episodeId.equals(call.getString("episodeId"))) {
+                      saved.hasSuccessor=call.getBoolean("hasSuccessor", false);
+                      prefs.edit().putString(PlaybackResume.TRACK, saved.encode()).commit();
+                    }
+                    call.resolve();
+                    return;
+                  }
                   if ("queue".equals(action)) {
                     updateSavedQueue(call, prefs, saved);
                     return;
