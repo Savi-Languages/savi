@@ -17,7 +17,6 @@ const tutorials = new Map([
 const budgets = new Map([
   ...tutorials,
   ["apps/extension/.yarn/releases/yarn-3.2.0.cjs", 3],
-  ["apps/extension/docs/package-lock.json", 2],
   ["crates/savi-cloud/data/supersense-es.tsv", 2],
   ["crates/savi-core/data/lemmatization-de.txt", 9],
   ["crates/savi-core/data/lemmatization-es.txt", 11],

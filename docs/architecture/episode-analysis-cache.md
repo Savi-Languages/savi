@@ -15,4 +15,6 @@ it is not confused with the player's token-only overlay.
 On servers without coverage support, remember a 404 or 501 for five minutes.
 Only an explicit correction or retry may fall back to full analysis.
 
-Keep the optional Reading `status` field in coverage revisions. Grammar changes alone leave the revision unchanged. See [device checks](../history/egress/egress-verification-2026-10-11.md) for the measured scope.
+Include the optional Reading `status` field when computing coverage revisions.
+A status change must invalidate cached coverage. Changing only the grammar
+metadata must leave that revision unchanged.
