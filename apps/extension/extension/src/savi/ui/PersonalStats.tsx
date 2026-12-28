@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Stack, Typography } from '@mui/material';
 import { currentAccessToken, storedAccount } from '../account';
-import { getCachedRoamingSettings, ROAMING_CACHE_KEY } from '../cloud-settings';
+import { ROAMING_CACHE_KEY } from '../cloud-settings';
 import { resolveCloudBase } from '../cloud-client';
 import { localStatsDay, personalStats } from '../personal-stats';
 
@@ -26,7 +26,6 @@ export default function PersonalStats({ cloudUrl }: { cloudUrl: string }) {
                 resolveCloudBase(cloudUrl),
                 async () => ({
                     owner: (await storedAccount())?.userId,
-                    language: (await getCachedRoamingSettings()).targetLanguage,
                 }),
                 currentAccessToken,
                 signal

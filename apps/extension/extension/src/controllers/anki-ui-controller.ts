@@ -453,7 +453,13 @@ export default class AnkiUiController {
                     source === episode(),
                 {
                     get: async (key) => (await browser.storage.local.get(key))[key] as Stored | undefined,
-                    put: async (key, value) => browser.storage.local.set({ [key]: value }),
+                    write: async (change) => {
+                        const result = await browser.runtime.sendMessage({
+                            sender: 'savi-video',
+                            message: { command: 'savi-write-clip', change },
+                        });
+                        if (result?.ok !== true) throw Error('Preview again.');
+                    },
                 }
             );
         }

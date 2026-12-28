@@ -1,4 +1,4 @@
-import { clipSession, mapClips, type Stored, type Change, type ClipNote } from './clip-notes';
+import { clipWriter, clipSession, mapClips, type Stored, type Change, type ClipNote } from './clip-notes';
 const subtitle = { start: 100, end: 1600, track: 0, text: 'one', originalStart: 100, originalEnd: 1600 };
 const draft = {
     word: '朝',
@@ -37,12 +37,16 @@ function setup() {
     let active = true;
     const rows = new Map<string, Stored>();
     let fail = false;
-    const send = clipSession('user', 'episode', async () => active, {
-        get: async (key) => rows.get(key),
-        put: async (key, value) => {
+    const store = {
+        get: async (key: string) => rows.get(key),
+        put: async (key: string, value: Stored) => {
             rows.set(key, value);
             if (fail) throw Error('lost');
         },
+    };
+    const send = clipSession('user', 'episode', async () => active, {
+        get: store.get,
+        write: clipWriter(async () => 'user', store),
     });
     const preview = async (n: ClipNote = note) => (await send({ op: 'preview', note: n })) as Change;
     const write = (o: Change, asNew = false) => send({ op: 'write', ticket: o.ticket, asNew });
@@ -84,4 +88,28 @@ it('retries a failed separate copy without duplicating it', async () => {
     await expect(write(dup, true)).rejects.toThrow('lost');
     expect(await write(dup, true)).toBe(true);
     expect(rows.size).toBe(2);
+});
+
+it('serializes competing edits to the same clip from separate tabs', async () => {
+    const rows = new Map<string, Stored>();
+    const database = {
+        get: async (key: string) => rows.get(key),
+        put: async (key: string, value: Stored) => {
+            rows.set(key, value);
+        },
+    };
+    const write = clipWriter(async () => 'user', database);
+    const session = () => clipSession('user', 'episode', async () => true, { get: database.get, write });
+    const a = session();
+    const b = session();
+    const preview = (await a({ op: 'preview', note })) as Change;
+    await a({ op: 'write', ticket: preview.ticket, asNew: false });
+    const x = (await a({ op: 'preview', note: { ...note, word: 'a' } })) as Change;
+    const y = (await b({ op: 'preview', note: { ...note, word: 'b' } })) as Change;
+    const results = await Promise.allSettled([
+        a({ op: 'write', ticket: x.ticket, asNew: false }),
+        b({ op: 'write', ticket: y.ticket, asNew: false }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(rows.size).toBe(1);
 });

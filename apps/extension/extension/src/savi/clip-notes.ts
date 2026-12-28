@@ -96,9 +96,39 @@ export interface LocalStore {
     put: (key: string, value: Stored) => Promise<void>;
 }
 
+type Write = { owner: string; next: Stored; separate: boolean; expected?: string };
+const clipKey = (owner: string, source: string, note: ClipNote) =>
+    'soak.clip.' + JSON.stringify([owner, source, note.collection, note.start, note.end, note.track]);
+
+// One background writer serves every tab. Compare the preview revision
+// inside the queue and derive storage keys here, never from the message.
+export function clipWriter(account: () => Promise<string | undefined>, store: LocalStore) {
+    let tail: Promise<void> = Promise.resolve();
+    return ({ owner, next, separate, expected }: Write) => {
+        const write = tail.then(async () => {
+            validate(next.note);
+            if (!owner || !next.source || !next.revision || (await account()) !== owner)
+                throw Error('Reopen the clip.');
+            const key = clipKey(owner, next.source, next.note) + (separate ? '.' + next.revision : '');
+            const current = await store.get(key);
+            if (current?.revision === next.revision) return;
+            if (current?.revision !== (separate ? undefined : expected)) throw Error('Preview changed.');
+            if ((await account()) !== owner) throw Error('Reopen the clip.');
+            await store.put(key, next);
+        });
+        tail = write.catch(() => {});
+        return write;
+    };
+}
+
 /** Only the controller holding the original clip knows the account and source. */
-export function clipSession(owner: string, source: string, check: () => Promise<boolean>, store: LocalStore) {
-    const tickets = new Map<string, { original?: Stored; next: Stored; key: string }>();
+export function clipSession(
+    owner: string,
+    source: string,
+    check: () => Promise<boolean>,
+    store: Pick<LocalStore, 'get'> & { write: (change: Write) => Promise<void> }
+) {
+    const tickets = new Map<string, { original?: Stored; next: Stored }>();
     const guard = async () => {
         if (!owner || !source || !(await check())) throw Error('Reopen the clip.');
     };
@@ -107,14 +137,13 @@ export function clipSession(owner: string, source: string, check: () => Promise<
         if (command.op === 'preview') {
             const note = command.note;
             validate(note);
-            const key =
-                'soak.clip.' + JSON.stringify([owner, source, note.collection, note.start, note.end, note.track]);
+            const key = clipKey(owner, source, note);
             const original = await store.get(key);
             await guard();
             const ticket = uuidv4();
             const next = { note, source, revision: ticket };
             if (tickets.size >= 100) tickets.delete(tickets.keys().next().value!);
-            tickets.set(ticket, { original, next, key });
+            tickets.set(ticket, { original, next });
             const changes = (Object.keys(note) as (keyof ClipNote)[]).filter(
                 (k) => JSON.stringify(original?.note?.[k]) !== JSON.stringify(note[k])
             );
@@ -122,13 +151,12 @@ export function clipSession(owner: string, source: string, check: () => Promise<
         }
         const offer = tickets.get(command.ticket);
         if (!offer || command.op !== 'write') throw Error('Preview again.');
-        const extra = command.asNew && offer.original;
-        const key = extra ? offer.key + '.' + command.ticket : offer.key;
-        const current = await store.get(key);
-        await guard();
-        if (current?.revision === command.ticket) return true;
-        if (current?.revision !== (extra ? undefined : offer.original?.revision)) throw Error('Preview changed.');
-        await store.put(key, offer.next);
+        await store.write({
+            owner,
+            next: offer.next,
+            separate: !!(command.asNew && offer.original),
+            expected: offer.original?.revision,
+        });
         await guard();
         return true;
     };

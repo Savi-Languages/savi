@@ -117,7 +117,13 @@ import { captureVisibleTab } from '@/services/capture-visible-tab';
 import { OpenSubtitlesClient } from '@/services/subtitle-sources';
 import { getCachedRoamingSettings, loadRoamingSettings, putRoamingSetting } from './cloud-settings';
 import { mutedSites, resetMutedSitesMemo } from './muted-sites';
+import { clipWriter, type Stored } from './clip-notes';
 import { isStaleCaptureSession } from './capture-staleness';
+
+const writeClip = clipWriter(async () => (await storedAccount())?.userId, {
+    get: async (key) => (await browser.storage.local.get(key))[key] as Stored | undefined,
+    put: async (key, value) => browser.storage.local.set({ [key]: value }),
+});
 
 export default class SaviCommandHandler implements CommandHandler {
     private readonly _settings: SettingsProvider;
@@ -136,6 +142,12 @@ export default class SaviCommandHandler implements CommandHandler {
 
     handle(command: any, sender: Browser.runtime.MessageSender, sendResponse: (response?: any) => void) {
         switch (command.message.command) {
+            case 'savi-write-clip':
+                if (command.sender !== 'savi-video' || !sender.tab || !command.message.change) return false;
+                writeClip(command.message.change)
+                    .then(() => sendResponse({ ok: true }))
+                    .catch(() => sendResponse({ ok: false }));
+                return true;
             case 'savi-set-immersion-mode':
                 this._settings
                     .get(['saviCloudUrl'])
