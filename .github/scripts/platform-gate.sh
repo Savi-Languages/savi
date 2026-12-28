@@ -19,7 +19,8 @@
 # Usage:  platform-gate.sh <base-rev> <head-rev>
 # Env:    GATE_EVENT   push | pull_request | workflow_dispatch
 #         GATE_LABELS  current PR labels, one per line (may be empty)
-#         GATE_REF and GATE_WINDOWS_ONLY select hosts on manual branch runs.
+#         GATE_REF, GATE_WINDOWS_ONLY and GATE_MACOS_PROBE select hosts on
+#         manual branch runs.
 #         The hosts output is a JSON array for the platform matrix.
 # Output: `platforms=true|false` and `reason=…` — appended to $GITHUB_OUTPUT
 #         when it is set, printed to stdout otherwise (which is how the
@@ -74,6 +75,16 @@ emit() {
 }
 
 if [ "$event" = "workflow_dispatch" ]; then
+  if [[ ${GATE_REF:-} == refs/heads/* && $GATE_REF != refs/heads/main ]]; then
+    case ${GATE_MACOS_PROBE:-} in
+      macos-15)
+        hosts='["macos-15"]'
+        emit true "manual macOS Rust probe on Apple silicon"; exit 0 ;;
+      macos-15-intel)
+        hosts='["macos-15-intel"]'
+        emit true "manual macOS Rust probe on Intel"; exit 0 ;;
+    esac
+  fi
   if [[ ${GATE_WINDOWS_ONLY:-} == true && ${GATE_REF:-} == refs/heads/* \
     && $GATE_REF != refs/heads/main ]]; then
     hosts='["windows-latest"]'

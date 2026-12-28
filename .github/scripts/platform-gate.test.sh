@@ -112,6 +112,7 @@ expect_hosts() {
   local output="$work/hosts.txt"
   : > "$output"
   GATE_EVENT="$event" GATE_REF="$ref" GATE_WINDOWS_ONLY="$windows" \
+    GATE_MACOS_PROBE="${5:-}" \
     GITHUB_OUTPUT="$output" bash "$gate" "$base" "$main_tip" > /dev/null
   if grep -Fxq "hosts=$want" "$output" \
     && grep -Fxq platforms=true "$output"; then
@@ -126,6 +127,13 @@ expect_hosts workflow_dispatch refs/heads/topic "" "$both"
 expect_hosts workflow_dispatch refs/heads/main true "$both"
 expect_hosts workflow_dispatch refs/tags/v1 true "$both"
 expect_hosts push refs/heads/main true "$both"
+expect_hosts workflow_dispatch refs/heads/topic false '["macos-15"]' macos-15
+expect_hosts workflow_dispatch refs/heads/topic false '["macos-15-intel"]' \
+  macos-15-intel
+expect_hosts workflow_dispatch refs/heads/main false "$both" macos-15-intel
+expect_hosts workflow_dispatch refs/tags/v1 false "$both" macos-15-intel
+expect_hosts workflow_dispatch refs/heads/topic false "$both" arbitrary-label
+expect_hosts push refs/heads/main false "$both" macos-15-intel
 expect "label 'platform tests'" true "$base" "$head_docs" pull_request \
   $'other\nplatform tests'
 expect "an unrelated label" false "$base" "$head_docs" pull_request \
