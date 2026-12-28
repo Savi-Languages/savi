@@ -9,9 +9,6 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const guide = "docs/README.md";
 const MiB = 1024 ** 2;
 const tutorials = new Map([
-  ["apps/extension/docs/static/video/asbplayer-1.mp4", 1],
-  ["apps/extension/docs/static/video/asbplayer-2.mp4", 1],
-  ["apps/extension/docs/static/video/asbplayer-3.mp4", 2],
   ["apps/extension/extension/public/assets/tutorial.mp4", 2],
 ]);
 const budgets = new Map([
@@ -40,13 +37,9 @@ const transient = [
   /(^|[-/])(bugfix|hotfix|changelog-entry)(-|$)/,
 ];
 
-const blog = /^apps\/extension\/docs\/blog\/[^/]+\.mdx?$/;
 const adjacent = [
   /^\.github\/ISSUE_TEMPLATE\/[^/]+\.md$/,
   /^apps\/extension\/CONTRIBUTING\.md$/,
-  blog,
-  // Docusaurus generates its sidebar directly from this directory.
-  /^apps\/extension\/docs\/docs\/.+\.mdx?$/,
   /^apps\/extension\/(docs\/)?LICENSE\.md$/,
   /^(AGENTS|CLAUDE|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)\.md$/,
   /^\.github\/pull_request_template\.md$/,
@@ -104,11 +97,7 @@ function checkDocs(docs, files, errors) {
       }
       for (const path of targets(file, line)) {
         refs.add(path);
-        const route =
-          file.startsWith("apps/extension/docs/") &&
-          path.startsWith("apps/extension/docs/docs/") &&
-          (docs.has(path + ".md") || docs.has(path + ".mdx"));
-        if (!known.has(path) && !route)
+        if (!known.has(path))
           errors.push(file + ":" + (i + 1) + ": missing path " + path);
       }
       if (file !== guide || !line.startsWith("|")) continue;
@@ -137,7 +126,6 @@ function checkDocs(docs, files, errors) {
     if (
       transient.some((re) => re.test(stem)) ||
       (dated &&
-        !blog.test(file) &&
         !stem.endsWith("-design") &&
         !text.includes("> **Historical evidence."))
     )
