@@ -256,6 +256,9 @@ function AppContent({
   // background completion never reaches a stale end-of-show boundary.
   useEffect(() => {
     if (owner === null || !useLibraryQueue || library.loading) return;
+    // PlayerView may have advanced a pending completion in this same effect
+    // pass. Never write the finished episode back over its successor.
+    if (getNowPlaying(accountId) !== ownerSnapshot) return;
     setNowPlaying(accountId, owner.episode, {
       showKey: ownerShowKey,
       episodeQueue: ownerQueue,
@@ -263,6 +266,7 @@ function AppContent({
     });
   }, [
     accountId,
+    ownerSnapshot,
     owner?.episode,
     owner?.autoPlay,
     useLibraryQueue,
