@@ -1093,7 +1093,7 @@ function playerLines(timer: boolean, passages = false) {
       : {
           index: 1,
           startMs: 600,
-          endMs: 1200,
+          endMs: params.has("boundaryCue") ? 3200 : 1200,
           sourceStartMs: 852600,
           text: "著しく低下させたんだぞ。",
         },

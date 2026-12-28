@@ -851,19 +851,12 @@ test(
   async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto("/qa/?surface=player");
+    // Give a real gesture time to finish without changing playbackRate.
+    // The Linux WebKit decoder can stall when a WAV starts at half speed.
+    const end = 3.2;
+    await page.goto("/qa/?surface=player&boundaryCue");
     const audio = page.locator("audio");
     await expect(audio).toHaveCount(1);
-    // Leave room for a real tap on a busy runner. Only slow this first
-    // play. Keep the real media clock, seekable ranges and pause events.
-    // Set the rate after metadata, before Play. Changing the rate
-    // during WebKit's first playing event can stall its decoder.
-    await expect
-      .poll(() => audio.evaluate((el) => (el as HTMLAudioElement).readyState))
-      .toBeGreaterThan(0);
-    await audio.evaluate((node) => {
-      (node as HTMLAudioElement).playbackRate = 0.5;
-    });
     await activate(
       page.getByRole("button", { name: "Play", exact: true }),
       info,
@@ -872,7 +865,7 @@ test(
       .poll(() =>
         audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
       )
-      .toBeGreaterThan(0.025);
+      .toBeGreaterThan(0.6);
 
     await activate(
       page.getByRole("button", { name: "著しく", exact: true }),
@@ -893,37 +886,32 @@ test(
       .toBe(true);
     // WebKit can report paused before its final correction seek lands.
     const position = () =>
-      audio.evaluate((node) => {
+      audio.evaluate((node, target) => {
         const el = node as HTMLAudioElement;
         const ranges = el.seekable;
         const seekable = Array.from(
           { length: ranges.length },
-          (_, i) => ranges.start(i) <= 1.2 && ranges.end(i) >= 1.2,
+          (_, i) => ranges.start(i) <= target && ranges.end(i) >= target,
         ).some(Boolean);
         return { stoppedAt: el.currentTime, seekable, seeking: el.seeking };
-      });
+      }, end);
     await expect
       .poll(async () => {
         const state = await position();
         return (
           !state.seeking &&
-          (!state.seekable || Math.abs(state.stoppedAt - 1.2) <= 0.01)
+          (!state.seekable || Math.abs(state.stoppedAt - end) <= 0.01)
         );
       })
       .toBe(true);
     const { stoppedAt, seekable } = await position();
     if (seekable) {
-      expect(Math.abs(Math.round(stoppedAt * 1000) - 1200)).toBeLessThanOrEqual(
-        10,
-      );
+      expect(Math.abs(stoppedAt - end)).toBeLessThanOrEqual(0.01);
     } else {
-      expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
-      expect(stoppedAt).toBeLessThanOrEqual(1.3);
+      expect(stoppedAt).toBeGreaterThanOrEqual(end - 0.05);
+      expect(stoppedAt).toBeLessThanOrEqual(end + 0.1);
     }
 
-    await audio.evaluate((node) => {
-      (node as HTMLAudioElement).playbackRate = 1;
-    });
     // Dismissing the sheet removes its temporary guard. The learner explicitly
     // chose to return to the episode, so ordinary Play can continue onward.
     await dialog.getByRole("button", { name: "Close 著しく" }).click();
@@ -932,7 +920,7 @@ test(
       .poll(() =>
         audio.evaluate((node) => (node as HTMLAudioElement).currentTime),
       )
-      .toBeGreaterThan(1.4);
+      .toBeGreaterThan(end + 0.2);
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     expect(errors).toEqual([]);
   },
