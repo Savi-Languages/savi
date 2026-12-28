@@ -14,7 +14,8 @@ test("Saved opens each bookmark and retries removal independently", async ({
       : route.abort(),
   );
   await page.goto(
-    "/qa/reading.html?shows&library&coastHome&searchItems&savedOrigin&failBookmarkOnce",
+    "/qa/reading.html?shows&library&coastHome&searchItems" +
+      "&savedOrigin&failBookmarkOnce",
     { waitUntil: "commit" },
   );
   const button = (name: string) =>

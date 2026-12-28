@@ -54,7 +54,7 @@ it("keeps repeated passages distinct and finds the exact occurrence", () => {
   expect(() => exactSavedLine(doc, 1, "雪。", true)).toThrow();
 });
 
-it("rejects a removed source and a late read from another account", async () => {
+it("rejects deleted sources and reads from another account", async () => {
   api.setToken("dev:late");
   const read = vi
     .spyOn(ReadingRepository.prototype, "cachedDocument")
@@ -70,7 +70,7 @@ it("rejects a removed source and a late read from another account", async () => 
   await expect(savedDestination(item, true)).rejects.toThrow("Account");
 });
 
-it("does not unschedule a word when removing or restoring its save", async () => {
+it("keeps scheduling when removing or restoring a save", async () => {
   api.setToken("dev:review");
   const store = studyProgress();
   const row = { ...item, state: "scheduled" as const, bookmarked: true };

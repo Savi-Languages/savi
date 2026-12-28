@@ -43,7 +43,7 @@ export default function SavedSourceActions({
         report(
           mode === "remove"
             ? "Couldn’t remove this save. Reconnect and try again."
-            : "Source unavailable. Reconnect or restore the original and try again.",
+            : "Source unavailable. Reconnect or restore the original.",
         );
         setBusy(false);
       }

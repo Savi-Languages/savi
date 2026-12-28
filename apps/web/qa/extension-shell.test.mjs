@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { chromium } from "@playwright/test";
 
-test("the unpacked extension starts and renders settings offline", async (t) => {
+test("unpacked extension shows settings offline", async (t) => {
   const folder = new URL(
     "../../extension/extension/.output/chrome-mv3/",
     import.meta.url,
