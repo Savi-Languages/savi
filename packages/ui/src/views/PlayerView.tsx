@@ -1,3 +1,8 @@
+import {
+  CaptionOptions,
+  ListeningCaptions,
+  useCaptionMode,
+} from "./ListeningCaptions";
 import { startRecall, type RecallSession } from "../lib/episodeRecall";
 import EpisodeRecall from "./EpisodeRecall";
 import { createPortal } from "react-dom";
@@ -494,6 +499,9 @@ export default function PlayerView({
     sidecar?.lang && sidecar.lang !== "und" ? sidecar.lang : episode.lang;
   const sourceLang =
     reportedLang && reportedLang !== "und" ? reportedLang : appLang;
+  const captionControl = useCaptionMode(
+    JSON.stringify([learnerKey(), sourceLang]),
+  );
   const translationTarget = sourceLang.toLowerCase().startsWith("en")
     ? null
     : "en";
@@ -2547,6 +2555,29 @@ export default function PlayerView({
   const displayedIndex = dialogue?.[activeIndex] ?? activeIndex;
   const selectedCue = sidecar?.lines[displayedIndex];
   const lineToReplay = selectedCue ?? sidecar?.lines[0];
+  const captionTranslation = useMemo(() => {
+    if (
+      !listen ||
+      !showTranslations ||
+      !translationTarget ||
+      captionControl.mode === "full"
+    )
+      return;
+    const group = transcriptGroups.find((g) =>
+      g.positions.includes(displayedIndex),
+    );
+    if (!group || group.lines.length !== 1) return;
+    const entry = translations.get(transcriptGroupText(group.lines));
+    return entry?.status === "ready" ? entry.text : undefined;
+  }, [
+    listen,
+    showTranslations,
+    translationTarget,
+    captionControl.mode,
+    transcriptGroups,
+    displayedIndex,
+    translations,
+  ]);
   const closeMoment = () => {
     sentencePreviewRef.current?.cancel();
     saveMoment(undefined);
@@ -3346,9 +3377,22 @@ export default function PlayerView({
             </div>
             <h1>{titleForView}</h1>
             {showLabelForView && <p>{showLabelForView}</p>}
-            <button lang={sourceLang ?? "und"} onClick={() => setListen(false)}>
-              {selectedCue?.text ?? sidecar.lines[0]?.text}
-            </button>
+            {lineToReplay && (
+              <ListeningCaptions
+                key={JSON.stringify([
+                  sidecarKey,
+                  lineToReplay.index,
+                  seekCountRef.current,
+                ])}
+                now={currentMs}
+                control={captionControl}
+                line={lineToReplay}
+                tokens={displayAnnotations.get(lineToReplay.index)}
+                translation={captionTranslation}
+                lang={sourceLang}
+                read={() => setListen(false)}
+              />
+            )}
           </section>
         )}
         {sidecar !== null && (
@@ -3693,6 +3737,7 @@ export default function PlayerView({
                 aria-label="Transcript display"
               >
                 <SettingsGroup title="Transcript display" icon="captions">
+                  <CaptionOptions control={captionControl} />
                   <AnkiExportPreference
                     prefs={studyPreferences.preferences}
                     update={studyPreferences.update}
