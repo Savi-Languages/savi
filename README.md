@@ -31,6 +31,34 @@ The desktop app builds on **macOS and Windows** — see
 [docs/development/windows.md](docs/development/windows.md) for the Windows toolchain, what the port
 does differently, and what it cannot do.
 
+### Build and check clients together
+
+Use Node 22 and the root package's pnpm 10.33.0 pin. Run
+`pnpm install --frozen-lockfile` from a clean checkout. For the extension
+also run `pnpm extension install --immutable`. Its pinned Yarn workspace
+keeps its own dependency tree and lockfile.
+
+| Client | Host and configuration | Local build | Smoke check |
+| --- | --- | --- | --- |
+| [Web](apps/web/) | Windows, macOS or Linux, [shared settings](apps/.env.example) | `pnpm build:web` | `pnpm --filter @savi/web test:offline` |
+| [Desktop](apps/desktop/) | Windows or macOS, [desktop settings](apps/desktop/.env.example) | `pnpm build:desktop` | `pnpm test:desktop-shell` and launch the bundle |
+| [Android](apps/mobile/) | Windows, macOS or Linux, SDK 36 and JDK 21 | `pnpm build:android --qa` | [Device flows](docs/mobile/QA.md) |
+| [iOS](apps/mobile/) | macOS with Xcode and iOS Simulator | `pnpm build:ios --qa` | [Simulator flows](docs/mobile/QA.md) |
+| [Extension](docs/development/browser-extension.md) | Windows, macOS or Linux, pinned Yarn and Chrome | `pnpm extension build:extension` | Load the unpacked build and capture a synthetic line |
+
+To check several clients from the same revision, run
+`pnpm check:clients web desktop android` or supply any combination of
+`web`, `desktop`, `android`, `ios` and `extension`. Install Chromium
+with `pnpm --filter @savi/web exec playwright install chromium` for web.
+The command checks versions first, runs builds serially and prints the
+commit, dirty flag, host, build and smoke results. Mobile uses the isolated
+QA variant. Native and extension launches remain explicit checks.
+
+For cross-client verification use a disposable test account. Capture the
+same phrase at two times, open the second occurrence on desktop and save
+its position. Resume and review on mobile. Repeat after upgrading a copy
+of the fixture library and check the timestamp, bookmarks and item count.
+
 Setup & testing:
 
 ```sh

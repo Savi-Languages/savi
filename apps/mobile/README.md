@@ -34,7 +34,10 @@ build may omit them because it never authenticates or writes the personal
 account. The QA health check uses the configured origin when present and
 defaults to `https://savi.tianxiaocao.com`.
 
-Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
+Use Node 22 and the root pnpm pin. For Android on Windows, macOS or
+Linux use SDK 36, NDK 28.2.13676358 and JDK 21. For iOS use macOS
+with Xcode and iOS Simulator. Choose `pnpm build:android --qa` or
+`pnpm build:ios --qa` for one isolated QA app.
 Runtime minimums: iOS 16.4 (the bundled native speech engine minimum) and Android 8.0 (API 26).
 Set `JAVA_HOME` and `ANDROID_HOME` for your installation. On this Mac:
 
@@ -49,8 +52,8 @@ Use `ios` or `android` instead of `all` to build one platform. The script syncs
 bundled assets before compiling, produces debug APKs and ad-hoc signed simulator
 ZIPs in `artifacts/mobile/{app,qa}`, and propagates build failures.
 
-Normal app: `com.savilanguages.mobile`, **Savi**. QA app:
-`com.savilanguages.mobile.qa`, **Savi QA**. QA is compiled separately, uses
+Normal app: `com.savilanguages.mobile`, **Soak**. QA app:
+`com.savilanguages.mobile.qa`, **Soak QA**. QA is compiled separately, uses
 synthetic local review data and spoken media, and never authenticates or writes
 the personal account. Its only public request is the read-only health check.
 Normal auth uses `savi://`; QA uses `savi-qa://` so it cannot steal normal callbacks.

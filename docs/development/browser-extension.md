@@ -75,3 +75,12 @@ branch and the original paths.
 git fetch origin history/asbplayer
 git log FETCH_HEAD -- extension/src/savi
 ```
+
+For a later upstream update, compare the last imported revision and the
+chosen upstream commit in the independent asbplayer repository. Review
+changes to permissions, packaged assets, licenses and dependencies before
+porting the selected changes under `apps/extension/`. Preserve the Savi
+bridge, root version sync, pinned Yarn and upstream notices in About.
+Record the new upstream revision and any excluded paths with the change.
+Run the checks above and compare the packaged manifest and credits with
+the previous build before testing capture with a matching desktop app.
