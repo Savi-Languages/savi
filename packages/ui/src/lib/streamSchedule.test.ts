@@ -121,6 +121,13 @@ describe(
       expect(planFetch(layout, [[0, 19.98]], 15, opts)).toBeNull();
     });
 
+    it("fetches a short final fragment inside the rounding tolerance", () => {
+      const brief = { ...layout, duration: 18.03 };
+      expect(planFetch(brief, [[0, 18]], 17, opts)?.first).toBe(9);
+      expect(planFetch(brief, [[0, 18]], 18, opts)?.first).toBe(9);
+      expect(planFetch(brief, [[0, 18.03]], 17, opts)).toBeNull();
+    });
+
     it(
       "a buffered edge a hair short of a fragment " +
         "boundary doesn't re-fetch the fragment before it",

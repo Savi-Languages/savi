@@ -32,6 +32,7 @@ import {
 } from "./clipPlayback";
 import {
   chunkBudget,
+  hasFinalFragment,
   planEviction,
   planFetch,
   streamDuration,
@@ -79,6 +80,7 @@ const BEHIND_SEC = 60;
 const AHEAD_KEEP_SEC = 600;
 /** Re-check cadence, on top of the media events that drive it. */
 const TICK_MS = 2000;
+const RANGE_TIMEOUT_MS = 30_000;
 /** Backoff between failed fetches; past the last, the caller falls back. */
 const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
 
@@ -299,6 +301,7 @@ export class StreamingAudio {
 
   private detach(): void {
     this.generation++;
+    this.busy = false;
     this.inflight?.abort();
     this.inflight = null;
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
@@ -366,17 +369,37 @@ export class StreamingAudio {
   /** The last fragment is buffered: tell the element the stream is complete,
    *  so playback ends there instead of waiting for more. */
   private maybeEnd(ms: MediaSource, sb: SourceBuffer): void {
-    const { starts } = this.layout!;
-    const lastStart = starts[starts.length - 1] + 0.05;
-    const haveLast = rangesOf(sb.buffered).some(
-      ([s, e]) => s <= lastStart && e > lastStart,
-    );
+    const haveLast = hasFinalFragment(this.layout!, rangesOf(sb.buffered));
     if (haveLast && ms.readyState === "open" && !sb.updating) {
       try {
         ms.endOfStream();
       } catch {
         // already ended / closing
       }
+    }
+  }
+
+  // A suspended network request may never settle, even after abort. Release
+  // the pump on seek or timeout so normal backoff and fallback still work.
+  private async fetchChunk(start: number, end: number) {
+    const ac = new AbortController();
+    this.inflight = ac;
+    const timeout = setTimeout(
+      () => ac.abort(new Error("Audio range request timed out")),
+      RANGE_TIMEOUT_MS,
+    );
+    try {
+      return await Promise.race([
+        this.fetchRange(start, end, ac.signal),
+        new Promise<never>((_, reject) => {
+          ac.signal.addEventListener("abort", () => reject(ac.signal.reason), {
+            once: true,
+          });
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+      if (this.inflight === ac) this.inflight = null;
     }
   }
 
@@ -419,14 +442,8 @@ export class StreamingAudio {
         if (managed === false && !starving) return;
 
         await this.evict(sb, BEHIND_SEC);
-        const ac = new AbortController();
-        this.inflight = ac;
-        const { bytes } = await this.fetchRange(
-          plan.start,
-          plan.endByte,
-          ac.signal,
-        );
-        if (this.inflight === ac) this.inflight = null;
+        if (generation !== this.generation || this.destroyed) return;
+        const { bytes } = await this.fetchChunk(plan.start, plan.endByte);
         if (generation !== this.generation || this.destroyed) return;
         try {
           await this.append(sb, bytes);
@@ -451,7 +468,7 @@ export class StreamingAudio {
       if (this.audio.error || (ms.readyState as string) === "closed") return;
       this.failed(e);
     } finally {
-      this.busy = false;
+      if (generation === this.generation) this.busy = false;
     }
   }
 

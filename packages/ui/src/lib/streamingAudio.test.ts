@@ -21,6 +21,9 @@ class TestMediaSource extends EventTarget {
   }
 
   readyState = "open";
+  endOfStream = vi.fn(() => {
+    this.readyState = "ended";
+  });
   private length = NaN;
   readonly buffer = new TestBuffer();
 
@@ -53,11 +56,16 @@ describe("StreamingAudio duration hints", () => {
 
   afterEach(() => {
     stream?.destroy();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  async function open(sidx: { ticks: number; timescale: number } | null) {
+  async function open(
+    sidx: { ticks: number; timescale: number } | null,
+    fetchRange: ConstructorParameters<typeof StreamingAudio>[1] = () =>
+      new Promise(() => {}),
+  ) {
     vi.mocked(readEpisodeAudioMeta).mockResolvedValue({
       init: new Uint8Array(),
       index: {
@@ -76,7 +84,7 @@ describe("StreamingAudio duration hints", () => {
     const onFatal = vi.fn();
     stream = new StreamingAudio(
       audio as unknown as HTMLAudioElement,
-      () => new Promise(() => {}),
+      fetchRange,
       { knownDurationMs: 20_000, onFatal },
     );
     expect(await stream.start()).toBe(true);
@@ -99,6 +107,31 @@ describe("StreamingAudio duration hints", () => {
 
     expect(source.duration).toBe(180);
     expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it("signals completion for a buffered final AAC frame", async () => {
+    vi.useFakeTimers();
+    await open({ ticks: 30, timescale: 1000 });
+    source.buffer.buffered = Object.assign(
+      { length: 1 },
+      { start: () => 0, end: () => 0.03 },
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(source.endOfStream).toHaveBeenCalledOnce();
+  });
+
+  it("retries a stuck range and releases the pump on restart", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() => new Promise<never>(() => {}));
+    await open(null, fetch);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(22_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    stream.restart();
+    source.dispatchEvent(new Event("sourceopen"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("keeps duration declared by the file", async () => {

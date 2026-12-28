@@ -198,6 +198,23 @@ const NativeElement = forwardRef<HTMLAudioElement, PlaybackProps>(
       // very state listener that `play()` was waiting on.
     }, [audio, keepAlive]);
     useEffect(() => {
+      if (!keepAlive || !requestedSrc) return;
+      // The WebView can miss a pause or an entire track change without
+      // remounting. Reconcile before the next transport action.
+      const onVisible = () => {
+        if (document.hidden || audio.src !== requestedSrc || audio.error)
+          return;
+        const retained = audio as HTMLAudioElement & {
+          refresh?: () => Promise<void>;
+        };
+        void retained.refresh?.().catch(() => {
+          // A later native event or explicit Play can restore the session.
+        });
+      };
+      document.addEventListener("visibilitychange", onVisible);
+      return () => document.removeEventListener("visibilitychange", onVisible);
+    }, [audio, keepAlive, requestedSrc]);
+    useEffect(() => {
       // A retained native player may already be playing when the learner
       // navigates back to its transcript. Adopt it only when it still owns this
       // recording: refreshing a previous episode before the source-change
@@ -209,6 +226,13 @@ const NativeElement = forwardRef<HTMLAudioElement, PlaybackProps>(
       // Metadata may have arrived before this keyed view mounted. Tell it to
       // adopt the clock without replaying an autoplay/restore seek from zero.
       if (audio.readyState > 0) callbacks.current.onNativeAdopt?.(audio);
+      if (keepAlive && audio.readyState > 0 && audio.ended) {
+        callbacks.current.onEnded?.({
+          currentTarget: audio,
+          target: audio,
+        } as never);
+        return;
+      }
       // Pull once as well as listening for events. Android keeps playback alive
       // outside the WebView, so the `play` event can have happened before this
       // screen remounted. `refresh` emits the regular media events afterwards.
@@ -223,7 +247,7 @@ const NativeElement = forwardRef<HTMLAudioElement, PlaybackProps>(
           target: audio,
         } as never);
       }
-    }, [audio, requestedSrc]);
+    }, [audio, keepAlive, requestedSrc]);
     useEffect(() => {
       // A retained native player already owns this recording after the learner
       // leaves the transcript. Retry may resolve the same cached file URI;

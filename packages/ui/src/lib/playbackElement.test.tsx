@@ -31,6 +31,32 @@ afterEach(() => {
 });
 
 describe("retained native playback", () => {
+  it("resyncs the mounted player on foreground and detaches", () => {
+    const audio = retainedAudio("file:///episode-a.m4a", true);
+    configurePlaybackElement(() => audio);
+    const view = render(<PlaybackElement keepAlive src={audio.src} />);
+    audio.refresh.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(audio.refresh).toHaveBeenCalledOnce();
+    view.unmount();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(audio.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("delivers completion missed before the successor mounted", () => {
+    const audio = retainedAudio("file:///episode-b.m4a", true);
+    Object.defineProperty(audio, "ended", { value: true });
+    configurePlaybackElement(() => audio);
+    const onEnded = vi.fn();
+    const element = (
+      <PlaybackElement keepAlive src={audio.src} onEnded={onEnded} />
+    );
+    const view = render(element);
+    view.rerender(element);
+    expect(onEnded).toHaveBeenCalledOnce();
+    expect(audio.load).not.toHaveBeenCalled();
+  });
+
   it("does not adopt playback state from a different recording", () => {
     const audio = retainedAudio("file:///episode-a.m4a", false);
     configurePlaybackElement(() => audio);

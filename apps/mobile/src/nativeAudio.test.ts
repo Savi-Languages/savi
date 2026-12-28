@@ -712,6 +712,54 @@ function playing(id: string, episodeId: string) {
   };
 }
 
+it("ignores a stale foreground read after a newer native pause", async () => {
+  const audio = await stagedAudio();
+  const prior = playing(audio.id, "a");
+  mock.callback!(prior);
+  mock.status.mockResolvedValueOnce(prior);
+  const pending = audio.refresh();
+  mock.callback!({ ...prior, playing: false, position: 24 });
+  await pending;
+  expect(audio.paused).toBe(true);
+  expect(audio.currentTime).toBe(24);
+  audio.dispose();
+});
+
+it("reserves a missed successor end for the view adopting it", async () => {
+  const audio = await stagedAudio();
+  const ended = vi.fn();
+  const changed = vi.fn();
+  audio.addEventListener("ended", ended);
+  audio.addEventListener("trackchange", changed);
+  const state = {
+    ...playing(audio.id, "b"),
+    position: 500,
+    playing: false,
+    ended: true,
+  };
+  mock.status.mockResolvedValueOnce(state);
+  await audio.refresh();
+  mock.callback!(state);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(ended).not.toHaveBeenCalled();
+  expect(audio.ended).toBe(true);
+  audio.dispose();
+});
+
+it("leaves an ended episode at EOF for native Play to advance", async () => {
+  const audio = await stagedAudio();
+  mock.callback!({
+    ...playing(audio.id, "a"),
+    position: 500,
+    playing: false,
+    ended: true,
+  });
+  await audio.play();
+  expect(mock.seek).not.toHaveBeenCalled();
+  expect(mock.play).toHaveBeenCalledWith({ id: audio.id });
+  audio.dispose();
+});
+
 it("does not restore a withdrawn successor during reload", async () => {
   const audio = await stagedAudio();
   let finish!: () => void;

@@ -40,8 +40,10 @@ public class PlaybackResumptionTest {
         "asset:///public/qa-audio.m4a", "Resumption test episode", "Savi QA", "", 11_000, 1.25f,
         new long[] {0, 3000, 7000});
     context.getSharedPreferences(PlaybackResume.PREFERENCES, 0).edit()
+        .remove(PlaybackResume.NEXT)
         .putString(PlaybackResume.TRACK, saved.encode()).commit();
     context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0).edit()
+        .remove(PlaybackResume.SESSION)
         .putLong(PlaybackCheckpoint.key(saved.owner, saved.episodeId), 4000).commit();
   }
   private void connect() throws Exception {
@@ -396,7 +398,7 @@ public class PlaybackResumptionTest {
     assertTrue(controller.getPlaybackState().getPosition()<3500);
   }
 
-  @Test public void lateQueueDoesNotOverrideExplicitPause() throws Exception {
+  private void pauseAtEndThenQueue() throws Exception {
     seed(); connect(); foregroundApp();
     controller.getTransportControls().play();
     waitFor("Playing", () -> controller.getPlaybackState().getState()==PlaybackState.STATE_PLAYING);
@@ -406,8 +408,91 @@ public class PlaybackResumptionTest {
     Thread.sleep(200);
     queueSuccessor();
     Thread.sleep(700);
+  }
+
+  @Test public void lateQueueDoesNotOverrideExplicitPause() throws Exception {
+    pauseAtEndThenQueue();
     assertEquals("qa-episode-8", savedEpisode());
     assertFalse(nativeState().optBoolean("playing"));
+  }
+
+  @Test public void playAfterPausedCompletionStartsTheLateSuccessor() throws Exception {
+    pauseAtEndThenQueue();
+    controller.getTransportControls().play();
+    waitFor("Play should start B instead of rewinding A", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
+  }
+
+  @Test public void playWhileNextFileIsDownloadingKeepsTheHandoff() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> nativeState().optBoolean("playing"));
+    controller.getTransportControls().seekTo(29900);
+    waitFor("Completed", () -> nativeState().optBoolean("ended"));
+    main(() -> PlaybackService.instance.action("play", call("play", new JSObject())));
+    assertTrue("Still at the end of A", nativeState().optBoolean("ended"));
+    queueSuccessor();
+    waitFor("Play still moves to B", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
+  }
+
+  @Test public void coldPlayAfterCompletionStartsTheLateSuccessor() throws Exception {
+    pauseAtEndThenQueue();
+    releaseService();
+    connect();
+    assertEquals(PlaybackState.STATE_PAUSED, controller.getPlaybackState().getState());
+    controller.getTransportControls().play();
+    waitFor("Cold Play should start B", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
+  }
+
+  @Test public void coldPlayDoesNotRestoreWithdrawnSuccessor() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    queueSuccessor();
+    main(() -> PlaybackService.instance.action("queue", call("queue", new JSObject()
+        .put("url", "").put("episodeId", "qa-next"))));
+    releaseService();
+    connect();
+    controller.getTransportControls().play();
+    waitFor("Resumed A", () -> nativeState().optBoolean("playing"));
+    controller.getTransportControls().seekTo(29900);
+    waitFor("No successor after withdrawal", () -> nativeState().optBoolean("ended"));
+    assertEquals("qa-episode-8", savedEpisode());
+  }
+
+  @Test public void withdrawalWhileServiceIsGoneClearsTheRecentQueue() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    queueSuccessor();
+    releaseService();
+    main(() -> {
+      android.app.Activity activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+          .getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+          .iterator().next();
+      SaviPlayback plugin = (SaviPlayback) ((MainActivity) activity).getBridge()
+          .getPlugin("SaviPlayback").getInstance();
+      plugin.queue(call("queue", new JSObject().put("id", "qa-native")
+          .put("url", "").put("episodeId", "qa-next")));
+    });
+    assertFalse(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0)
+        .contains(PlaybackResume.NEXT));
+    assertEquals("qa-episode-8", savedEpisode());
+  }
+
+  @Test public void coldPlayPreservesPausedTailAndSuccessor() throws Exception {
+    seed(); connect(); foregroundApp(); playAndPause();
+    queueSuccessor();
+    controller.getTransportControls().seekTo(28000);
+    waitFor("Paused in the last three seconds", () -> controller.getPlaybackState().getPosition() >= 27900);
+    // Release the service just as Android can after its ten-minute idle timeout.
+    releaseService();
+    connect();
+    assertEquals(PlaybackState.STATE_PAUSED, controller.getPlaybackState().getState());
+    assertTrue("SystemUI must show the paused position", controller.getPlaybackState().getPosition() >= 27900);
+    controller.getTransportControls().play();
+    waitFor("Resumed the paused tail", () -> controller.getPlaybackState().getPosition() >= 27900
+        && nativeState().optBoolean("playing"));
+    waitFor("Next episode survived service retirement", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
   }
 
   @Test public void sentencePreviewAtFileEndDoesNotAdvance() throws Exception {
@@ -607,9 +692,15 @@ public class PlaybackResumptionTest {
   }
 
   @After public void cleanup() throws Exception {
+    releaseService();
+  }
+
+  private void releaseService() throws Exception {
     if (controller != null) controller.getTransportControls().pause();
     main(() -> { if (browser != null) browser.disconnect(); });
     context.stopService(new Intent(context, PlaybackService.class));
     waitFor("Service released", () -> PlaybackService.instance==null);
+    browser=null;
+    controller=null;
   }
 }

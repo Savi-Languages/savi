@@ -80,18 +80,46 @@ public class SaviPlayback extends Plugin {
     new Handler(Looper.getMainLooper()).postDelayed(() -> waitService(call, n + 1), 50);
   }
 
+  // The WebView can outlive a paused service. Keep its queue changes scoped
+  // to the matching saved session without starting audio or a new service.
+  private void updateSavedQueue(PluginCall call, android.content.SharedPreferences prefs,
+      PlaybackResume saved) {
+    try {
+      if (call.getString("url", "").isEmpty()) {
+        PlaybackResume next=PlaybackResume.decode(
+            prefs.getString(PlaybackResume.NEXT, null), saved.owner);
+        String target=call.getString("episodeId", "");
+        if (next != null && (target.isEmpty() || target.equals(next.episodeId)))
+          prefs.edit().remove(PlaybackResume.NEXT).commit();
+      } else {
+        PlaybackResume next=PlaybackService.readSuccessor(getContext(), call,
+            saved.owner, saved.episodeId, saved.id, saved.speed);
+        if (!next.valid()) throw new IllegalArgumentException();
+        prefs.edit().putString(PlaybackResume.NEXT, next.encode()).commit();
+      }
+      call.resolve();
+    } catch (Exception unavailable) {
+      call.reject("Playback action failed");
+    }
+  }
+
   private void action(PluginCall call, String action) {
     getActivity()
         .runOnUiThread(
             () -> {
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
-              else if (s == null && "stop".equals(action)) {
+              else if (s == null && ("stop".equals(action) || "queue".equals(action))) {
                 android.content.SharedPreferences prefs=getContext().getSharedPreferences(PlaybackResume.PREFERENCES, 0);
                 PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
                     prefs.getString(PlaybackResume.OWNER, ""));
                 if (saved != null && saved.id.equals(call.getString("id"))) {
-                  prefs.edit().remove(PlaybackResume.TRACK).commit();
+                  if ("queue".equals(action)) {
+                    updateSavedQueue(call, prefs, saved);
+                    return;
+                  }
+                  prefs.edit().remove(PlaybackResume.TRACK)
+                      .remove(PlaybackResume.NEXT).commit();
                   getContext().getSystemService(android.app.NotificationManager.class).cancel(4031);
                 }
                 call.resolve();
