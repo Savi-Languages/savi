@@ -58,8 +58,9 @@
   --accent: var(--coast-focus);
   --accent-ink: var(--coast-inverse);
   --accent-dim: var(--coast-wash);
-  --flag: #ffb454;
-  --flag-ink: #2e1d05;
+  --flag: var(--coast-warning);
+  --flag-ink: var(--coast-inverse);
+  --danger: var(--coast-danger);
   --radius: var(--coast-control-radius);
 }
 
@@ -201,7 +202,7 @@ button {
 
 .state-detail {
   font-size: 13px;
-  opacity: 0.8;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -479,7 +480,7 @@ button {
 /* Furigana ruby above kanji */
 .line-text rt {
   font-size: 0.6em;
-  color: var(--muted);
+  color: inherit;
   font-weight: 500;
   line-height: 1;
 }
@@ -487,15 +488,15 @@ button {
 /* Word-status coloring (toggled by the Colors chip): new = highlight,
    learning = amber, known = dimmed so new words stand out. */
 .line-text .w-new {
-  color: var(--accent);
+  color: var(--coast-study-blue);
 }
 
 .line-text .w-learning {
-  color: var(--flag);
+  color: var(--coast-study-amber);
 }
 
 .line-text .w-known {
-  color: var(--muted);
+  color: var(--coast-study-slate);
 }
 
 /* Tappable content word → definition popup. Colors come from the .w-* rules
@@ -624,7 +625,7 @@ button {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: #07141d;
+  color: var(--accent-ink);
   background: var(--accent);
 }
 
@@ -664,7 +665,7 @@ button {
 }
 
 .def-reading {
-  color: var(--accent);
+  color: var(--coast-study-blue);
   font-size: 14px;
 }
 
@@ -719,14 +720,14 @@ button {
 }
 
 .line-text [aria-current="true"] {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: var(--coast-soft);
   border-radius: 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
 
 .line-text .speaking-cue {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--coast-wash);
 }
 
 .line.flagged {
@@ -1172,7 +1173,7 @@ button.line-translation.retry {
 }
 
 .syn-reading {
-  color: var(--muted);
+  color: var(--coast-study-slate);
   font-size: 12px;
 }
 
@@ -1883,23 +1884,23 @@ button.line-translation.retry {
 }
 
 .drawer-status.error {
-  color: var(--danger, #d9534f);
+  color: var(--coast-danger);
 }
 
 .drawer-status.success {
-  color: var(--success, #2e9e5b);
+  color: var(--coast-success);
 }
 
 /* Persistent "vault saved / here's where it's going" confirmation. */
 .drive-saved {
   margin: 0;
   font-size: 13px;
-  color: var(--success, #2e9e5b);
+  color: var(--coast-success);
 }
 
 /* Prompt when connected but no vault is chosen yet. */
 .hint.warn {
-  color: var(--warning, #c9821a);
+  color: var(--coast-warning);
 }
 
 .drive-sync .primary-btn {
@@ -2367,25 +2368,21 @@ button.line-translation.retry {
   border-radius: 8px;
   background: none;
   color: var(--muted);
-  opacity: 0.85;
   font-size: 13px;
   cursor: pointer;
 }
 
 .episode-delete:hover {
-  opacity: 1;
   background: var(--surface-2);
 }
 
 .episode-delete.confirm {
-  opacity: 1;
   color: var(--danger);
   border-color: var(--danger);
   font-size: 12px;
 }
 
 .episode-delete.error {
-  opacity: 1;
   color: var(--danger);
   border-color: var(--danger);
   font-weight: 700;

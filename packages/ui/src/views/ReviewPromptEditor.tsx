@@ -184,7 +184,7 @@ export default function ReviewPromptEditor({
         />
       )}
       {error && (
-        <p role="alert" className="mt-3 text-red-300">
+        <p role="alert" className="mt-3 text-danger">
           {error}
         </p>
       )}

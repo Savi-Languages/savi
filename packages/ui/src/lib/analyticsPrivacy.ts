@@ -53,6 +53,28 @@ function stripHrefs(chain: string): string {
   return chain.replace(HREF_IN_CHAIN, "");
 }
 
+const privateKeys = new Set([
+  "text",
+  "detail",
+  "transcript",
+  "transcripttext",
+  "episodetitle",
+  "episodeid",
+  "libraryid",
+  "lemma",
+  "path",
+  "filepath",
+  "audiobytes",
+  "rawaudio",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+]);
+
+function isPrivate(key: string) {
+  return privateKeys.has(key.replace(/[^a-z]/gi, "").toLowerCase());
+}
+
 /** Is this property one that holds a URL or path? Matches posthog-js's own
  *  names (`$current_url`, `$pathname`, `$referrer`, `$initial_current_url`,
  *  `$initial_pathname`, `$initial_referrer`, `$prev_pageview_pathname`, …). */
@@ -94,7 +116,7 @@ export function redactProperties(
   if (!props) return props;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
-    if (TEXT_PROPERTIES.has(key)) continue;
+    if (TEXT_PROPERTIES.has(key) || isPrivate(key)) continue;
     if (key === "$exception_list" && Array.isArray(value)) {
       // `$exception` events: each entry's `value` is the error message.
       out[key] = value.map((ex) =>
@@ -124,7 +146,7 @@ export function redactProperties(
     } else if (typeof value === "string" && isUrlProperty(key))
       out[key] = redactUrl(value);
     else if (
-      (key === "$set" || key === "$set_once") &&
+      (key === "$set" || key === "$set_once" || key === "facts") &&
       value &&
       typeof value === "object"
     ) {

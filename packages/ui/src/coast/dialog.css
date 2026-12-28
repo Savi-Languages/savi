@@ -402,7 +402,7 @@ dialog.reading-dialog.coast-dialog[open] .coast-languages {
 }
 .position-owner[aria-checked="true"] i {
   justify-content: flex-end;
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 dialog.reading-dialog.coast-dialog[open] .coast-sheet-done.position-keep {
   background: var(--coast-soft);
@@ -509,8 +509,8 @@ dialog.reading-dialog.coast-dialog[open] .moment-lines > div button {
   color: var(--coast-muted);
 }
 dialog.coast-dialog[open] .moment-lines button[aria-pressed="true"] svg {
-  fill: var(--coast-accent);
-  color: var(--coast-accent);
+  fill: currentColor;
+  color: var(--coast-link);
 }
 
 .coast-rating-warning {

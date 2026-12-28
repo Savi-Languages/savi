@@ -20,11 +20,7 @@
 # WARNING here — a dev terminal wants what broke, not a line per request —
 # where the same binary defaults to INFO on Cloud Run.
 #
-# Ensures a LOCAL savi-cloud is serving on :8080, then starts the chosen app
-# wired to it:
-#   - a cloud already listening there is REUSED as-is (and left running
-#     afterwards) — the --db flag can't change an already-running cloud;
-#   - otherwise one is spawned and stopped again when the app exits:
+# Start our own cloud. Refuse to attach to another agent's server.
 #       default → in-memory store (fresh data each run, prod untouched), REAL
 #                 JWT verification via the project's public JWKS (derived from
 #                 apps/.env's VITE_SUPABASE_URL). AI provider keys are loaded
@@ -118,7 +114,7 @@ if [[ -z "$use_sw" ]]; then
   if [[ "$app" == "web" ]]; then use_sw=1; else use_sw=0; fi
 fi
 
-port="${SAVI_CLOUD_PORT:-8080}"
+port="$(node scripts/guard.mjs cloud)"
 cloud_url="${remote_cloud:-http://localhost:$port}"
 cloud_pid=""
 
@@ -185,35 +181,8 @@ if [[ -n "$remote_cloud" ]]; then
   echo "[dev-local] using the remote cloud at $cloud_url —" \
     "REAL Supabase database (writes are LIVE)"
 elif curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
-  echo "[dev-local] reusing the cloud already serving at $cloud_url"
-  if [[ "$use_db" == 1 ]]; then
-    echo "[dev-local] note: --db ignored — can't change an" \
-      "already-running cloud"
-  fi
-  # /v2/health is a bare liveness probe, so "reuse" would happily attach to a
-  # cloud left running from another session — or another WORKTREE — and never
-  # rebuild it. That has cost real debugging time (an SV-30 upload 500 that was
-  # only a stale binary), so compare what it is running against this checkout.
-  # A warning, not a kill: the process isn't ours, and it may be deliberate.
-  running_sha="$(curl -fsS --max-time 2 "$cloud_url/v2/info" 2>/dev/null |
-    sed -n 's/.*"gitSha":"\([^"]*\)".*/\1/p')"
-  head_sha="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
-  if [[ -n "$running_sha" && "$running_sha" != "$head_sha"* ]]; then
-    echo "[dev-local] ⚠ that cloud is running $running_sha but this" \
-      "checkout is at $head_sha."
-    echo "[dev-local]   It will NOT pick up your local changes. To rebuild:"
-    echo "[dev-local]     kill the process on port $port, then" \
-      "re-run this command"
-    if command -v lsof >/dev/null 2>&1; then
-      echo "[dev-local]   (find it with: lsof -ti tcp:$port)"
-    else
-      echo "[dev-local]   (find it with: netstat -ano | findstr :$port)"
-    fi
-  elif [[ "$running_sha" == *-dirty ]]; then
-    echo "[dev-local] note: that cloud was built from uncommitted" \
-      "changes ($running_sha);"
-    echo "[dev-local]   restart it if you have edited code since."
-  fi
+  echo "[dev-local] $cloud_url is occupied. Set SAVI_CLOUD_PORT." >&2
+  exit 1
 elif [[ "$use_db" == 1 ]]; then
   if [[ ! -f crates/savi-cloud/.env ]]; then
     echo "[dev-local] --db needs crates/savi-cloud/.env" \
@@ -226,6 +195,7 @@ elif [[ "$use_db" == 1 ]]; then
     set -a
     # shellcheck disable=SC1091
     . ./crates/savi-cloud/.env
+    export PORT="$port"
     set +a
     exec cargo run -p savi-cloud --features postgres
   ) &
@@ -281,5 +251,5 @@ else
   # daemon's AI-proxy target (SV-16), so segment/explain/mine relay to the LOCAL
   # cloud instead of the prod default.
   VITE_SAVI_API_URL="$cloud_url" SAVI_CLOUD_URL="$cloud_url" \
-    pnpm --filter @savi/desktop tauri dev
+    node scripts/desktop-dev.mjs
 fi

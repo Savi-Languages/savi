@@ -482,7 +482,7 @@ export default function ChatComposer({
           disabled={busy || transcribing || text.trim() === ""}
           className={
             "min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] " +
-            "font-medium text-accent-ink transition-opacity hover:opacity-90 " +
+            "font-medium text-accent-ink hover:underline " +
             "disabled:opacity-50"
           }
         >

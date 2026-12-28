@@ -168,7 +168,7 @@ export default function SceneDebrief({
           disabled={busy}
           className={
             "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
-            "text-accent-ink transition-opacity hover:opacity-90 " +
+            "text-accent-ink hover:underline " +
             "disabled:opacity-50"
           }
         >

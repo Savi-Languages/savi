@@ -241,7 +241,7 @@ dialog.coast-dialog[open]
   .reader-study-prefs
   label
   input[type="checkbox"]:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .reader-study-prefs input:checked::before {
   transform: translateX(19px);

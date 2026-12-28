@@ -105,7 +105,7 @@ fieldset.recording-words > div:not(:empty),
   border-radius: 50%;
 }
 .discovery-page .discovery-toggle input:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .discovery-toggle input:checked:before {
   margin-left: auto;

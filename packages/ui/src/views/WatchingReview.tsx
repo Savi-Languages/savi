@@ -723,7 +723,7 @@ export default function WatchingReview({
     "disabled:opacity-50";
   const primaryButton =
     "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink " +
-    "transition-opacity hover:opacity-90 disabled:opacity-50";
+    "hover:underline disabled:opacity-50";
   return (
     <div
       data-review-stage={session ? "session" : show ? "episodes" : "shows"}

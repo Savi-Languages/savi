@@ -170,9 +170,8 @@ mod real {
             // hw.perflevel0 is the performance cluster. Absent on Intel Macs,
             // which have no clusters — fall through to the physical count.
             for key in ["hw.perflevel0.physicalcpu", "hw.physicalcpu"] {
-                if let Ok(out) = std::process::Command::new("sysctl")
-                    .args(["-n", key])
-                    .output()
+                if let Ok(out) =
+                    crate::proc::tool_path("sysctl").args(["-n", key]).output()
                 {
                     if let Ok(n) = String::from_utf8_lossy(&out.stdout)
                         .trim()
