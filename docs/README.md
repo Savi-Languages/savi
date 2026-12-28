@@ -288,6 +288,7 @@ cloud's is unauthenticated text.
 | Owning code | Purpose | References |
 | --- | --- | --- |
 | [scripts/review-eval](../scripts/review-eval) | Evaluating review quality | [TRIALS](../scripts/review-eval/TRIALS.md) |
+| [Assistant adapter](../scripts/savi-mcp.mjs) | Read-only setup and consent | [Local pilot](assistant-pilot.md) |
 | [scripts/workspace.mjs](../scripts/workspace.mjs) | Managing local development workspaces | [workspaces](workspaces.md) |
 | [scripts/repair.mjs](../scripts/repair.mjs) | Reproducing and verifying fixes | [repair](development/repair.md) |
 | [apps/mobile](../apps/mobile) | Mobile study features and storage | [mobile study](mobile/mobile-study.md) |
