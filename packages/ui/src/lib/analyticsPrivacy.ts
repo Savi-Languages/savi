@@ -168,11 +168,17 @@ export interface CapturedEvent {
  *  right before it leaves the device. */
 export function redactCapturedEvent<T extends CapturedEvent | null>(
   event: T,
+  projectKey?: string,
 ): T {
   if (!event) return event;
+  const properties = redactProperties(event.properties);
+  // The SDK rejects events without its public project identifier.
+  // Never accept an arbitrary token from event or person properties.
+  if (properties && projectKey && event.properties?.token === projectKey)
+    properties.token = projectKey;
   return {
     ...event,
-    properties: redactProperties(event.properties),
+    properties,
     ...(event.$set ? { $set: redactProperties(event.$set) } : {}),
     ...(event.$set_once
       ? { $set_once: redactProperties(event.$set_once) }
