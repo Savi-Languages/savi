@@ -125,6 +125,7 @@ class NativeAudio extends EventTarget {
   paused = true;
   ended = false;
   private lastNativeEnded = false;
+  private stateRevision = 0;
   readyState = 0;
   error: { code: number; message: string } | null = null;
   diagnostic = "";
@@ -179,6 +180,7 @@ class NativeAudio extends EventTarget {
     return this.position;
   }
   set currentTime(value: number) {
+    this.stateRevision++;
     this.position = value;
     this.ended = false;
     this.lastSeek = player.seek({ id: this.id, position: value });
@@ -208,6 +210,7 @@ class NativeAudio extends EventTarget {
       s.episodeId !== this.queued?.info.episodeId
     )
       return;
+    this.stateRevision++;
     this.heardTracking = s.heardTracking === true;
     this.heardEpisodeId = s.episodeId;
     if (s.resumePositionMs !== undefined)
@@ -276,7 +279,10 @@ class NativeAudio extends EventTarget {
     // producing an unbounded pause -> state -> timeupdate feedback loop.
     if (this.position !== previousPosition || adoptedTrack)
       this.dispatchEvent(new Event("timeupdate"));
-    if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
+    // A single status read can cover two endings. The retiring view owns
+    // trackchange, and the next view will see its own EOF on adoption.
+    if (!adoptedTrack && s.ended && !wasEnded)
+      this.dispatchEvent(new Event("ended"));
   }
   /** Pull the foreground service's state when a retained player gets a new
    * React view.  Events are lossy across a WebView remount, so this makes the
@@ -285,6 +291,7 @@ class NativeAudio extends EventTarget {
     if (!this.src || this.disposed) return;
     const episode = this.options.resumeEpisodeId;
     const generation = this.generation;
+    const revision = this.stateRevision;
     const state = await player
       .status({ id: this.id })
       .catch((error) =>
@@ -292,6 +299,7 @@ class NativeAudio extends EventTarget {
       );
     if (
       generation !== this.generation ||
+      revision !== this.stateRevision ||
       episode !== this.options.resumeEpisodeId
     )
       return;
@@ -477,7 +485,9 @@ class NativeAudio extends EventTarget {
       }
       if (generation !== this.generation || intent !== this.playIntent)
         throw playbackAbort();
-      if (this.ended) {
+      // A staged episode belongs to the service. Rewinding here erases its
+      // EOF before Play can consume the successor. Clips still replay in place.
+      if (this.ended && !this.queued) {
         await player.seek({
           id: this.id,
           position: (this.options.startMs ?? 0) / 1000,
@@ -615,6 +625,7 @@ class NativeAudio extends EventTarget {
   }
   pause() {
     this.playIntent++;
+    this.stateRevision++;
     if (!this.paused) {
       this.paused = true;
       this.dispatchEvent(new Event("pause"));

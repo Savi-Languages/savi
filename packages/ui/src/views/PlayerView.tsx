@@ -253,6 +253,7 @@ interface Props {
   repeatOnEnded?: boolean;
   /** Successor staged in Android's native service for lock-screen playback. */
   nextEpisode?: LibraryEpisode;
+  queueLoading?: boolean;
   onEnded?(): void;
   episodeNavigation?: {
     position: number;
@@ -285,6 +286,7 @@ export default function PlayerView({
   onTakes,
   repeatOnEnded = false,
   nextEpisode,
+  queueLoading = false,
   onEnded,
   episodeNavigation,
 }: Props) {
@@ -2279,6 +2281,27 @@ export default function PlayerView({
     nextEpisode?.drive?.audioRevision,
   ]);
 
+  // An episode opened by notification may finish before the library resolves.
+  // Carry only that completion across the load, never a seek or a takeover.
+  const waitingForQueue = useRef(false);
+  const continueQueue = useCallback(
+    (audio: HTMLAudioElement | null) => {
+      waitingForQueue.current = false;
+      if (repeatOnEnded && audio) {
+        audio.currentTime = 0;
+        void audio.play().catch(reportPlayFailure);
+      } else if (onEnded) onEnded();
+      else waitingForQueue.current = queueLoading;
+    },
+    [onEnded, queueLoading, repeatOnEnded, reportPlayFailure],
+  );
+  useEffect(() => {
+    if (!waitingForQueue.current) return;
+    const audio = audioRef.current;
+    if (competing.current || !audio?.ended) waitingForQueue.current = false;
+    else if (onEnded || !queueLoading) continueQueue(audio);
+  }, [continueQueue, onEnded, queueLoading, audioBlocked]);
+
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (preview || audioBlocked || !("mediaSession" in navigator)) return;
@@ -2833,24 +2856,7 @@ export default function PlayerView({
         dirtyRef.current = false;
         lastGoodRef.current = null;
         pendingSeekRef.current = null;
-        if (repeatOnEnded && audio) {
-          audio.currentTime = 0;
-          void audio.play().catch((error: unknown) => {
-            const detail =
-              error instanceof Error
-                ? `${error.name}: ${error.message}`
-                : String(error);
-            setError(
-              fault({
-                component: "ui.playerView",
-                code: "playback_failed",
-                detail: `Couldn't replay this recording: ${detail}`,
-              }),
-            );
-          });
-          return;
-        }
-        onEnded?.();
+        continueQueue(audio);
       }}
       onTrackChange={() => {
         // Native Android can advance while the WebView is frozen. Finish the

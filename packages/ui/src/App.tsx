@@ -190,25 +190,28 @@ function AppContent({
     if (fullBleed || retained?.lang !== lang) retain(undefined);
   }, [fullBleed, lang, retained]);
 
-  const libraryContainsOwner =
+  // Drive, saved audio and the daemon resolve independently. A partial list
+  // containing only the current episode must not overwrite a known queue.
+  const useLibraryQueue =
     owner !== null &&
+    !(library.loading && (owner.episodeQueue?.length ?? 0) > 1) &&
     continuousQueue.some(
       (candidate) => playerIdentity(candidate) === ownerIdentity,
     );
   const ownerQueue =
     owner === null
       ? []
-      : libraryContainsOwner
+      : useLibraryQueue
         ? continuousQueue
         : (owner.episodeQueue ?? []);
   const ownerShowKey =
     owner === null
       ? undefined
-      : libraryContainsOwner
+      : useLibraryQueue
         ? continuousShowKey(continuousQueue, owner.episode)
         : owner.showKey;
   const nextEpisode =
-    owner === null
+    owner === null || (library.loading && ownerQueue.length < 2)
       ? undefined
       : nextContinuousEpisode(ownerQueue, owner.episode);
   const nextShowKey =
@@ -252,7 +255,7 @@ function AppContent({
   // as the library is available, upgrade it to the full circular queue so a
   // background completion never reaches a stale end-of-show boundary.
   useEffect(() => {
-    if (owner === null || !libraryContainsOwner) return;
+    if (owner === null || !useLibraryQueue || library.loading) return;
     setNowPlaying(accountId, owner.episode, {
       showKey: ownerShowKey,
       episodeQueue: ownerQueue,
@@ -262,7 +265,8 @@ function AppContent({
     accountId,
     owner?.episode,
     owner?.autoPlay,
-    libraryContainsOwner,
+    useLibraryQueue,
+    library.loading,
     ownerShowKey,
     ownerQueue,
   ]);
@@ -330,6 +334,7 @@ function AppContent({
         ownerQueue,
       )}
       repeatOnEnded={repeatsCurrent}
+      queueLoading={library.loading}
       nextEpisode={!repeatsCurrent ? nextEpisode : undefined}
       onEnded={
         nextEpisode && !repeatsCurrent

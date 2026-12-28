@@ -11,11 +11,20 @@ import java.util.stream.Collectors;
 final class PlaybackResume {
   static final String PREFERENCES = "savi-playback-resume";
   static final String OWNER = "owner", TRACK = "track", ROOT = "recent";
+  static final String NEXT = "next";
+  static final String SESSION = "session", POSITION = "cursor";
+  static final long COMPLETED = -1;
   final String owner, episodeId, id, uri, title, artist, artwork;
   final long duration;
   final float speed;
   final long[] lineStarts;
   String lang="";
+
+  // A playlist keeps the bridge id across transitions, so an exact resume
+  // point must match both the session and its account-scoped episode.
+  static String session(String owner, String episode, String id) {
+    return id.length() + ":" + id + PlaybackCheckpoint.key(owner, episode);
+  }
 
   PlaybackResume(String owner, String episodeId, String id, String uri, String title,
       String artist, String artwork, long duration, float speed, long[] lineStarts) {

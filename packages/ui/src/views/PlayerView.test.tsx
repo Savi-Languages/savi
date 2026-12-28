@@ -361,6 +361,7 @@ async function mount({
   ...extra
 }: {
   autoPlay?: boolean;
+  queueLoading?: boolean;
   handoff?: PlaybackHandoff;
   selected?: LibraryEpisode;
 } = {}) {
@@ -377,6 +378,25 @@ async function mount({
   await flush();
   return { ...view, media };
 }
+
+it("continues once when the queue arrives after the episode ends", async () => {
+  const { media, rerender } = await mount({ queueLoading: true });
+  const onEnded = vi.fn();
+  act(() => {
+    media.metadata();
+    media.end();
+  });
+  const props = {
+    episode,
+    onBack: () => {},
+    onSynthesis: () => {},
+    nextEpisode: { ...episode, id: "next", captureId: "second" },
+    onEnded,
+  };
+  rerender(<PlayerView {...props} />);
+  rerender(<PlayerView {...props} minimized />);
+  expect(onEnded).toHaveBeenCalledOnce();
+});
 
 const heard = () =>
   h.state.enqueued.filter((e) => e.kind === "heardText").length;

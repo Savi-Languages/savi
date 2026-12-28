@@ -56,6 +56,17 @@ function merged(ranges: Array<[number, number]>): Array<[number, number]> {
   return out;
 }
 
+/** Probe inside the last fragment. It can be just one AAC frame, shorter
+ * than the rounding tolerance used at ordinary fragment boundaries. */
+export function hasFinalFragment(
+  layout: StreamLayout,
+  ranges: Array<[number, number]>,
+): boolean {
+  const last = layout.starts[layout.starts.length - 1];
+  const probe = last + Math.min(EDGE_SLACK_SEC, (layout.duration - last) / 2);
+  return ranges.some(([s, e]) => s <= probe && e > probe);
+}
+
 /** The next request to make, or `null` when nothing is needed right now. */
 export function planFetch(
   layout: StreamLayout,
@@ -69,7 +80,11 @@ export function planFetch(
   const ranges = merged(buffered);
   const here = ranges.find(([s, e]) => s <= t + EDGE_SLACK_SEC && e > t);
   const edge = here ? here[1] : t;
-  if (edge >= duration - EDGE_SLACK_SEC) return null;
+  if (
+    edge >= duration ||
+    (edge >= duration - EDGE_SLACK_SEC && hasFinalFragment(layout, ranges))
+  )
+    return null;
   if (here && edge - t >= opts.lookaheadSec) return null;
 
   let first: number;

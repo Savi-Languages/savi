@@ -16,6 +16,7 @@ import {
 import type { LibraryEpisode } from "./lib/driveLibrary";
 const state = vi.hoisted(() => ({
   route: {} as any,
+  library: { episodes: [] as LibraryEpisode[], loading: false },
   mounts: 0,
   unmounts: 0,
   pages: 0,
@@ -34,9 +35,10 @@ vi.mock("./lib/navigation", async (original) => ({
   navigate: vi.fn(),
   resetRoute: vi.fn(),
 }));
-vi.mock("./lib/showLibrary", () => ({
+vi.mock("./lib/showLibrary", async (original) => ({
+  ...(await original<typeof import("./lib/showLibrary")>()),
   ShowLibraryProvider: ({ children }: any) => children,
-  useShowLibrary: () => ({ episodes: [] }),
+  useShowLibrary: () => state.library,
 }));
 vi.mock("./lib/instances", async () => {
   const { PlaybackPositions } = await import("./lib/playbackPosition");
@@ -150,6 +152,7 @@ import App from "./App";
 afterEach(() => {
   cleanup();
   clearNowPlaying("a");
+  state.library = { episodes: [], loading: false };
   state.realPlayer = false;
   vi.restoreAllMocks();
 });
@@ -279,6 +282,18 @@ it("promotes a different capture without replacing its audio node", () => {
   expect(getNowPlaying("a")?.episode.captureId).toBe("replacement");
   expect(view.getByTestId("persistent-audio")).toBe(preview);
   expect(oldAudio.isConnected).toBe(false);
+});
+
+it("keeps the known successor while the library is still loading", () => {
+  const next = { ...state.ep, id: "next", captureId: "next" };
+  const queue = [state.ep, next];
+  setNowPlaying("a", state.ep, { episodeQueue: queue });
+  state.route = { page: "relisten" };
+  state.library = { episodes: [state.ep], loading: true };
+  const view = render(<App accountId="a" />);
+  expect(getNowPlaying("a")?.episodeQueue).toEqual(queue);
+  fireEvent.click(view.getByRole("button", { name: "End episode" }));
+  expect(getNowPlaying("a")).toMatchObject({ episode: next, autoPlay: true });
 });
 
 it("autoplays a queued successor that was open as a preview", () => {
