@@ -1,15 +1,27 @@
 import { expect, type Locator } from "@playwright/test";
 
+import {
+  minimumContrast,
+  type ContrastRole,
+} from "../../../packages/ui/src/coast/contrast";
+
 // Measure resolved colors after the browser has applied layout, theme,
 // inheritance and alpha. Reject unsupported surfaces instead of guessing.
-export async function contrast(
-  target: Locator,
-  minimum: number,
-  placeholder = false,
-) {
+export async function contrast(target: Locator, role: ContrastRole) {
   await expect(target).toBeVisible();
-  const result = await target.evaluate((el, hint) => {
+  const result = await target.evaluate((el, role) => {
     const ctx = document.createElement("canvas").getContext("2d")!;
+    const style = getComputedStyle(
+      el,
+      role === "placeholder" ? "::placeholder" : null,
+    );
+    const focus = role === "focus";
+    if (
+      focus &&
+      (!el.matches(":focus-visible") || !parseFloat(style.outlineWidth))
+    ) {
+      throw Error("Missing visible focus indicator");
+    }
     const layers: string[] = [];
     let opaque = false;
     for (let p: Element | null = el; p;) {
@@ -17,7 +29,8 @@ export async function contrast(
       if (css.opacity !== "1") {
         throw Error("Content dimmed by " + p.tagName + "." + p.className);
       }
-      if (!opaque) {
+      // The offset outline sits outside the control, on its parent.
+      if (!opaque && !(focus && p === el)) {
         if (css.backgroundImage !== "none") {
           throw Error("Use a pixel reference for artwork");
         }
@@ -40,14 +53,14 @@ export async function contrast(
       ctx.fillRect(0, 0, 1, 1);
     }
     const bg = luminance() + 0.05;
-    const text = getComputedStyle(el, hint ? "::placeholder" : null);
-    if (text.opacity !== "1") throw Error("Dimmed foreground");
-    ctx.fillStyle = text.color;
+    if (style.opacity !== "1") throw Error("Dimmed foreground");
+    const color = focus ? style.outlineColor : style.color;
+    ctx.fillStyle = color;
     ctx.fillRect(0, 0, 1, 1);
     const fg = luminance() + 0.05;
-    return { color: text.color, ratio: Math.max(bg / fg, fg / bg) };
-  }, placeholder);
+    return { color, ratio: Math.max(bg / fg, fg / bg) };
+  }, role);
   expect
-    .soft(result.ratio, target + " " + result.color)
-    .toBeGreaterThanOrEqual(minimum);
+    .soft(result.ratio, target + " " + role + " " + result.color)
+    .toBeGreaterThanOrEqual(minimumContrast[role]);
 }

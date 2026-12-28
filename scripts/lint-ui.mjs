@@ -54,6 +54,13 @@ async function css(file, text, report, tokens) {
           (q) => preference.test(q.value) && !/\bnot\b/i.test(q.value),
         );
     }
+    // Check explicit pairs in either declaration order. A fill alone
+    // can be a graphic or inherit its text color from another selector.
+    const accentFill = node.nodes?.some(
+      (decl) =>
+        /^(background|background-color)$/.test(decl.prop) &&
+        /^var\(\s*--coast-accent\s*\)$/.test(decl.value?.text),
+    );
     for (const child of node.nodes ?? []) {
       if (child.type !== "css-decl") {
         visit(child, active, motion, interactive);
@@ -70,6 +77,13 @@ async function css(file, text, report, tokens) {
         if (tokens && !tokens.has(name)) warn("Unknown Coast token " + name);
       }
       if (prop === "opacity" && dimmed(selector, v)) warn(textRule);
+      if (
+        accentFill &&
+        prop === "color" &&
+        !/^var\(\s*--coast-on-accent\s*\)$/.test(v)
+      ) {
+        warn("Use --coast-on-accent on --coast-accent fills");
+      }
       if (
         prop === "color" &&
         !neutral.test(v) &&

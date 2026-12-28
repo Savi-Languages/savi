@@ -74,16 +74,16 @@ for (const theme of ["dark", "light"]) {
     const url = "/qa/coast-five.html" + (theme === "dark" ? "?night" : "");
     await page.emulateMedia({ reducedMotion: "reduce" });
     const cases = [
-      ["shows", ".search input", 4.5, true],
-      ["reader", ".token rt", 7, false],
-      ["answer", ".rating3 small", 4.5, false],
+      ["shows", ".search input", "placeholder"],
+      ["reader", ".token rt", "study"],
+      ["answer", ".rating3 small", "text"],
     ] as const;
-    for (const [id, selector, minimum, hint] of cases) {
+    for (const [id, selector, role] of cases) {
       await page.goto("about:blank");
       await page.goto(url + "#" + id);
       const screen = page.locator("#device");
       await expect(screen).toHaveAttribute("data-theme", theme);
-      await contrast(screen.locator(selector).first(), minimum, hint);
+      await contrast(screen.locator(selector).first(), role);
     }
   });
 }

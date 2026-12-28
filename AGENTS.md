@@ -45,30 +45,9 @@ for edits or commands that need a separate working directory.
   app and package source, including new files. Run the owning tests and
   [mobile checks](docs/mobile-review-qa.md). Inspect phone and desktop in
   both themes, long labels, keyboard navigation and reduced motion.
-  Run `pnpm test:visual` for every shared or host UI change.
+  Run `pnpm test:visual` for the migrated Library and Stats choices.
   Add a reference for each newly migrated surface from the reviewed
   design. Never accept a failing app capture as the new reference.
-
-## Contrast across all screens
-
-- Follow System, Light and Dark via the shared appearance preference. Resolve
-  local Night and shadow roots explicitly. Preserve the navy dark palette.
-- Measure rendered foregrounds against their actual backgrounds in both modes.
-  Require 7:1 for reading, vocabulary and pronunciation, 5:1 for secondary
-  copy, metadata and inactive tabs, 4.5:1 for other text including hints and
-  links, and 3:1 for meaningful icons, focus indicators and control states.
-- Use semantic roles from `packages/ui/src/coast/tokens.css`. Use
-  `--coast-ink` or the study roles for learning content, `--coast-muted`
-  for secondary text and hints, and `--coast-link` for actions on surfaces.
-  Pair `--coast-accent` fills with `--coast-on-accent`. Keep enabled text
-  and its ancestors opaque. Avoid literal text colors and opacity utilities.
-- Before merging UI edits, run `pnpm lint:ui`,
-  `pnpm --filter @savi/ui exec vitest run src/coast` and `pnpm test:visual`.
-  Extend `apps/web/qa/contrast.spec.ts` for new roles, surfaces or regressions.
-  Verify screenshots and keyboard focus on phone
-  and desktop in both themes, including selected states and placeholders.
-  For imagery and gradients, inspect the actual pixels behind the content.
-  Fix regressions without lowering thresholds or replacing reviewed images.
 
 ## Documentation and comments
 

@@ -69,26 +69,26 @@ for (const mode of ["dark", "light"] as const) {
         page.getByRole("button", { name, exact: true });
       await button("Saved").click();
       await expect(page.locator("html")).toHaveAttribute("data-coast", mode);
-      await contrast(button("Phrases"), 5);
+      await contrast(button("Phrases"), "secondary");
       const field = page.getByPlaceholder("Search words or titles");
-      await contrast(field, 4.5, true);
+      await contrast(field, "placeholder");
       await checkSearchImage(field, mode === "dark");
       await field.focus();
-      await expect(field).toHaveCSS("outline-style", "solid");
-      await contrast(field, 4.5, true);
+      await contrast(field, "focus");
+      await contrast(field, "placeholder");
       await button("Vocabulary").click();
-      await contrast(button("Browse all words"), 4.5);
-      await contrast(button("Details"), 4.5);
+      await contrast(button("Browse all words"), "text");
+      await contrast(button("Details"), "text");
     });
 
     test("Practice actions, metadata and icons", async ({ page }) => {
       await page.goto("/qa/reading.html?shows&library&coastHome&practice");
       await openSection(page, "Practice");
       const hero = page.locator(".practice-hero");
-      await contrast(hero.locator("small"), 4.5);
-      await contrast(hero.locator("strong"), 7);
-      await contrast(hero.locator("span"), 5);
-      await contrast(hero.locator("svg"), 3);
+      await contrast(hero.locator("small"), "text");
+      await contrast(hero.locator("strong"), "study");
+      await contrast(hero.locator("span"), "secondary");
+      await contrast(hero.locator("svg"), "control");
     });
 
     test("reading text and pronunciation", async ({ page }) => {
@@ -99,28 +99,30 @@ for (const mode of ["dark", "light"] as const) {
       const guide = page
         .locator(".reading-word rt")
         .filter({ hasText: "うみ" });
-      await contrast(guide.first().locator(".."), 7);
-      await contrast(guide.first(), 7);
+      await contrast(guide.first().locator(".."), "study");
+      await contrast(guide.first(), "study");
       await page
         .getByRole("button", { name: /^丘.*look up/i })
         .first()
         .click();
-      await contrast(page.locator(".study-entry > span[lang]").first(), 7);
-      await contrast(page.locator(".coast-kanji-tile").first(), 7);
+      await contrast(
+        page.locator(".study-entry > span[lang]").first(),
+        "study",
+      );
+      await contrast(page.locator(".coast-kanji-tile").first(), "study");
     });
 
     test("viewing history fields and actions", async ({ page }) => {
       await page.goto("/qa/?surface=import");
       await contrast(
         page.getByPlaceholder("Use the same name each time"),
-        4.5,
-        true,
+        "placeholder",
       );
-      await contrast(page.locator("select").first(), 4.5);
+      await contrast(page.locator("select").first(), "text");
       const card = page.locator(".coast-activity-file");
-      await contrast(card.locator("label"), 4.5);
-      await contrast(card.locator("a"), 4.5);
-      await contrast(card.locator("p").first(), 5);
+      await contrast(card.locator("label"), "text");
+      await contrast(card.locator("a"), "text");
+      await contrast(card.locator("p").first(), "secondary");
     });
   });
 }
@@ -135,9 +137,9 @@ test("Appearance follows System and respects explicit choices", async ({
   const root = page.locator("html");
   const check = async (mode: string) => {
     await expect(root).toHaveAttribute("data-coast", mode);
-    await contrast(field, 4.5, true);
+    await contrast(field, "placeholder");
   };
-  await contrast(field, 4.5, true);
+  await contrast(field, "placeholder");
   await page
     .getByRole("button", { name: "Review settings", exact: true })
     .click();

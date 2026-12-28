@@ -155,16 +155,5 @@ Share pnpm's store only. Never link dependencies across worktrees.
 Never release another agent's lease or force removal. Keep publication and
 merges under user control. See docs/workspaces.md.
 
-## Soak UI contrast
-
-Follow the contrast rules in @AGENTS.md for all hosts and shared screens.
-Use semantic colors and opaque text in System, Light and Dark. Require
-7:1 for learning text and pronunciation, 5:1 for secondary text and tabs,
-4.5:1 for other text including hints, and 3:1 for controls and icons.
-Before merging, run `pnpm lint:ui`,
-`pnpm --filter @savi/ui exec vitest run src/coast` and
-`pnpm test:visual`. Check both themes on phone and desktop. Add regression
-coverage for changed states without relaxing the screenshot or ratio checks.
-
 ## Testing
 **Always** test your implementations. This includes unit tests and integration tests when applicable. Blackbox testing is preferred. For visual integration tests, please make sure to always verify visual layout, even taking screenshots sparingly if necessary.

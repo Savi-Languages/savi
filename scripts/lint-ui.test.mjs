@@ -67,6 +67,20 @@ test("contrast applies before a screen imports Coast", async () => {
   assert.deepEqual(await lint(view, "button:disabled {opacity: .4}"), []);
 });
 
+test("pair accent fills with readable foregrounds", async () => {
+  const fill = "background-color: var(--coast-accent)";
+  const wrong = "color: var(--coast-surface)";
+  for (const rule of [
+    fill + "; " + wrong,
+    wrong + "; " + fill.replace("-color", ""),
+  ]) {
+    const issues = await lint(view, "button { " + rule + " }");
+    assert.match(issues.join(" "), /--coast-on-accent/);
+  }
+  const valid = "button { " + fill + "; color: var(--coast-on-accent) }";
+  assert.deepEqual(await lint(view, valid), []);
+});
+
 test("follow Coast markup through wrappers and aliased imports", async () => {
   const viewCode = `import { ChoiceGroup as Pick } from "@ui/coast/ChoiceGroup";
   const msg = '<div className="coast-fake" onClick={f}/>';
