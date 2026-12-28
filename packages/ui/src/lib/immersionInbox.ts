@@ -89,7 +89,7 @@ export class ImmersionInbox {
     const existing = await this.cache.get<InboxItem>(key);
     this.guard();
     if (existing) return existing;
-    const item = {
+    const item: InboxItem = {
       id,
       kind,
       title: file.name,

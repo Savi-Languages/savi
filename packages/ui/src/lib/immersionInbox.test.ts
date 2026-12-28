@@ -4,8 +4,8 @@ import type { ReadingCache } from "./readingRepository";
 
 function fixture() {
   const rows = new Map<string, unknown>();
-  const cache: ReadingCache = {
-    async putMany(batch) {
+  const cache = {
+    async putMany(batch: ReadonlyArray<readonly [string, unknown]>) {
       for (const [k, v] of batch) rows.set(k, v);
     },
     async put(k, v) {
@@ -22,7 +22,7 @@ function fixture() {
         .filter(([k]) => k.startsWith(prefix))
         .map(([, v]) => v as T);
     },
-  };
+  } satisfies ReadingCache;
   let current = "a";
   return {
     inbox: (owner = "a") => new ImmersionInbox(cache, owner, () => current),
