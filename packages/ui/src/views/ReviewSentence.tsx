@@ -3,6 +3,9 @@ import { hiraganaReading } from "../lib/readingFurigana";
 import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
+import { matchesLanguage } from "../lib/languageTag";
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import { segmentReadingText } from "../lib/readingStudy";
 import { studyApi } from "../lib/studyApi";
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
@@ -10,8 +13,9 @@ type Entry = {
   readings: string[];
   senses: { glosses: string[]; pos: string[] }[];
 };
-type Lookup = { entries: Entry[]; kanji: KanjiData[] };
+type Lookup = { entries: Entry[]; kanji: KanjiData[]; offline?: boolean };
 async function request(path: string, body?: unknown) {
+  if (navigator.onLine === false) throw Error("Offline");
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -52,6 +56,14 @@ export default function ReviewSentence({
     setTokenError(false);
     cache.current.clear();
     request("tokenize", { lang, text })
+      .catch(async (error) => {
+        if (
+          !matchesLanguage(lang, "ja") ||
+          !(await offlineReadingDictionary.available())
+        )
+          throw error;
+        return { tokens: segmentReadingText(text, lang) };
+      })
       .then((result) => {
         if (
           !Array.isArray(result.tokens) ||
@@ -81,11 +93,17 @@ export default function ReviewSentence({
       return;
     }
     request(`dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`)
+      .catch(async (error) => {
+        const local = await offlineReadingDictionary.lookup(lang, term);
+        if (!local) throw error;
+        return { ...local, offline: true };
+      })
       .then((result) => {
         if (!Array.isArray(result.entries)) throw Error();
         if (current) {
           const found = {
             entries: result.entries,
+            offline: result.offline === true,
             kanji: Array.isArray(result.kanji) ? result.kanji : [],
           };
           cache.current.set(term, found);
@@ -218,7 +236,9 @@ export default function ReviewSentence({
             )}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Dictionary meanings · choose the sense that fits the sentence.
+            {lookup?.offline && <span>Offline dictionary</span>}
+            {lookup?.offline ? " · " : "Dictionary meanings · "}
+            Choose the sense that fits the sentence.
           </p>
           {!!lookup?.kanji.length && (
             <section className="coast-kanji-grid" aria-label="Kanji breakdown">

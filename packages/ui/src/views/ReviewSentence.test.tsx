@@ -17,10 +17,12 @@ vi.mock("../lib/instances", () => ({
     fetchRaw,
   },
 }));
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import ReviewSentence from "./ReviewSentence";
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 const tokens = [
   { text: "手中", lemma: "手中", reading: "しゅちゅう" },
@@ -173,4 +175,39 @@ it("keeps the spoken surface separate from the dictionary headword", async () =>
   expect(panel.querySelector("strong")?.textContent).toBe("来た");
   expect(panel.textContent).toContain("きた");
   expect(panel.textContent).toContain("Dictionary form 来る");
+});
+
+it("looks up a new word in the installed pack with no requests", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(offlineReadingDictionary, "available").mockResolvedValue(true);
+  const lookup = vi
+    .spyOn(offlineReadingDictionary, "lookup")
+    .mockResolvedValue({
+      term: "電車",
+      lang: "ja",
+      entries: [
+        {
+          kanji: ["電車"],
+          readings: ["でんしゃ"],
+          senses: [{ pos: [], glosses: ["electric train"] }],
+        },
+      ],
+    });
+  render(<ReviewSentence text="電車 に乗る。" lang="ja" />);
+  const word = await screen.findByRole("button", { name: "Look up 電車" });
+  expect(word.closest("p")?.textContent).toBe("電車 に乗る。");
+  fireEvent.click(word);
+  expect(await screen.findByText("electric train")).toBeTruthy();
+  expect(screen.getByText("Offline dictionary")).toBeTruthy();
+  expect(lookup).toHaveBeenCalledWith("ja", "電車");
+  expect(fetchRaw).not.toHaveBeenCalled();
+});
+
+it("keeps an offline sentence readable without a pack", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(offlineReadingDictionary, "available").mockResolvedValue(false);
+  render(<ReviewSentence text="電車" lang="ja" />);
+  await screen.findByRole("button", { name: /Word lookup unavailable/ });
+  expect(screen.getByText("電車")).toBeTruthy();
+  expect(fetchRaw).not.toHaveBeenCalled();
 });
