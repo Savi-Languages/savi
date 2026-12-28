@@ -166,6 +166,8 @@ enum TutorialStep {
 }
 
 export interface AnkiDialogState {
+    tags?: string[];
+    selectedSubtitles?: SubtitleModel[];
     text: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
@@ -191,6 +193,7 @@ interface AnkiDialogProps {
     onProceed: (params: ExportParams) => Promise<void>;
     onRerecord?: () => void;
     onCancel: () => void;
+    onSoakNotes?: () => void;
     onOpenSettings?: () => void;
     onCopyToClipboard: (blob: Blob) => void;
     settings: AnkiSettings;
@@ -220,6 +223,7 @@ const AnkiDialog = ({
     card,
     onProceed,
     onCancel,
+    onSoakNotes,
     onOpenSettings,
     onRerecord,
     onCopyToClipboard,
@@ -299,6 +303,8 @@ const AnkiDialog = ({
 
     if (stateRef) {
         stateRef.current = {
+            tags,
+            selectedSubtitles,
             text,
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
@@ -1063,6 +1069,11 @@ const AnkiDialog = ({
                                     </Tooltip>
                                 </Grid>
                             </Grid>
+                        )}
+                        {onSoakNotes && !inTutorial && (
+                            <Button type="button" disabled={disabled} onClick={onSoakNotes}>
+                                Save Soak notes
+                            </Button>
                         )}
                     </form>
                     {showQuickSelectFtue && lastSelectedExportMode !== undefined && (

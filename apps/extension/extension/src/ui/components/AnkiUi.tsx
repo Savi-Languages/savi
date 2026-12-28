@@ -1,3 +1,4 @@
+import ClipNotes from '@/savi/ui/ClipNotes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     MediaFragmentModel,
@@ -89,6 +90,8 @@ export default function AnkiUi({ bridge }: Props) {
         () => (settings ? new Anki(settings, new BridgeFetcher(bridge)) : undefined),
         [settings, bridge]
     );
+    const [draft, setDraft] = useState<AnkiDialogState>();
+    const [noteSession, setNoteSession] = useState<string>();
     const dialogStateRef = useRef<AnkiDialogState>(undefined);
     const openCardSelectDialogActionRef = useRef<() => void>(undefined);
     const [initialCardSelectDialogOpen, setInitialCardSelectDialogOpen] = useState<boolean>(false);
@@ -123,7 +126,9 @@ export default function AnkiUi({ bridge }: Props) {
                 return;
             }
 
-            const s = (message as UpdateStateMessage).state as AnkiUiState;
+            const s = (message as UpdateStateMessage).state as AnkiUiState & { noteSession?: string };
+            setNoteSession(s.noteSession);
+            setDraft(undefined);
 
             if (s.type === 'initial') {
                 setTimestampInterval((s.audio?.start && s.audio?.end && [s.audio.start, s.audio.end]) || undefined);
@@ -391,11 +396,24 @@ export default function AnkiUi({ bridge }: Props) {
                         showQuickSelectFtue={showAnkiDialogQuickSelectFtue}
                         onDismissShowQuickSelectFtue={handleDismissShowQuickSelectFtue}
                         stateRef={dialogStateRef}
+                        onSoakNotes={() => setDraft(dialogStateRef.current)}
                         openCardSelectDialogActionRef={openCardSelectDialogActionRef}
                         initialCardSelectDialogOpen={initialCardSelectDialogOpen}
                         mp3Encoder={mp3Encoder}
                         lastSelectedExportMode={settings.lastSelectedAnkiExportMode}
                         inTutorial={inTutorial}
+                    />
+                )}
+                {open && draft && (
+                    <ClipNotes
+                        draft={draft}
+                        close={() => setDraft(undefined)}
+                        send={async (operation) => {
+                            const msg = { command: 'soak-clip', messageId: uuidv4(), noteSession, operation };
+                            const result = await bridge.sendMessageFromServerAndExpectResponse(msg);
+                            if (!result.answer) throw Error('Sign in and reopen the video clip to retry.');
+                            return result.answer;
+                        }}
                     />
                 )}
             </ThemeProvider>

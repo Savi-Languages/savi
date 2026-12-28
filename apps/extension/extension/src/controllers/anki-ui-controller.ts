@@ -1,3 +1,7 @@
+import { storedAccount } from '../savi/account';
+import { deriveEpisodeId } from '../savi/episode';
+import { clipSession, type Command as ClipCommand, type Stored } from '../savi/clip-notes';
+import { v4 as uuidv4 } from 'uuid';
 import {
     ActiveProfileMessage,
     AnkiDialogSettings,
@@ -55,6 +59,8 @@ async function html(language: string) {
 const globalStateProvider = new ExtensionGlobalStateProvider();
 
 export default class AnkiUiController {
+    private _notes?: ReturnType<typeof clipSession>;
+    private _noteSession?: string;
     private readonly frame: UiFrame;
 
     private fullscreenElement?: Element;
@@ -254,6 +260,19 @@ export default class AnkiUiController {
 
             client.onMessage(async (message) => {
                 switch (message.command) {
+                    case 'soak-clip': {
+                        const { operation, noteSession, messageId } = message as unknown as {
+                            operation: ClipCommand;
+                            noteSession: string;
+                            messageId: string;
+                        };
+                        const answer =
+                            noteSession &&
+                            noteSession === this._noteSession &&
+                            (await this._notes?.(operation).catch(() => false));
+                        client.sendMessage({ messageId, answer });
+                        return;
+                    }
                     case 'openSettings':
                         const openSettingsCommand: VideoToExtensionCommand<OpenAsbplayerSettingsMessage> = {
                             sender: 'asbplayer-video',
@@ -415,10 +434,34 @@ export default class AnkiUiController {
     }
 
     private async _additionalUiState(context: Binding) {
+        const noteSession = uuidv4();
+        this._noteSession = noteSession;
+        this._notes = undefined;
+        const media = context.registeredVideoSrc;
+        const episode = () => deriveEpisodeId(window.location.href, document.title);
+        const source = episode();
+        const owner = (await storedAccount().catch(() => undefined))?.userId;
+        if (source && owner && noteSession === this._noteSession) {
+            this._notes = clipSession(
+                owner,
+                source,
+                async () =>
+                    (await storedAccount())?.userId === owner &&
+                    noteSession === this._noteSession &&
+                    !this.frame.hidden &&
+                    media === context.registeredVideoSrc &&
+                    source === episode(),
+                {
+                    get: async (key) => (await browser.storage.local.get(key))[key] as Stored | undefined,
+                    put: async (key, value) => browser.storage.local.set({ [key]: value }),
+                }
+            );
+        }
         const profilesPromise = context.settings.profiles();
         const activeProfilePromise = context.settings.activeProfile();
         const globalStatePromise = globalStateProvider.getAll();
         return {
+            noteSession,
             profiles: await profilesPromise,
             activeProfile: (await activeProfilePromise)?.name,
             ftueHasSeenAnkiDialogQuickSelect: (await globalStatePromise).ftueHasSeenAnkiDialogQuickSelectV2,
@@ -426,6 +469,8 @@ export default class AnkiUiController {
     }
 
     unbind() {
+        this._noteSession = undefined;
+        this._notes = undefined;
         this.frame.unbind();
 
         if (this.focusInListener) {

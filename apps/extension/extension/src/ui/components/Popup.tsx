@@ -1,3 +1,4 @@
+import SavedClips from '@/savi/ui/SavedClips';
 import PlayerHelp from '@project/common/app/components/PlayerHelp';
 import type { Problem } from '@project/common/app/services/player-recovery';
 import { dismissProblems, recentProblems } from '@/savi/player-problems';
@@ -91,6 +92,7 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
             )}
             <Box sx={{ my: 2 }}>
                 <SaviCapturePanel settings={settings} />
+                <SavedClips />
                 <Button
                     fullWidth
                     onClick={() => {
