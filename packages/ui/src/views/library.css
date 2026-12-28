@@ -152,7 +152,7 @@
   place-items: center;
   width: 38px;
   height: 48px;
-  color: #ddceff;
+  color: var(--coast-on-art);
   background: #362e50;
   border-radius: 4px 8px 8px 4px;
   border-inline-start: 3px solid #8270ac;

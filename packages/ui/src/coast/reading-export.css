@@ -36,7 +36,7 @@ dialog.coast-dialog .reading-export .audio-cover strong span {
   padding: 10px;
   border-radius: 12px;
   background: var(--coast-surface);
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 .coast-dialog .export-book strong {
   font-size: 17px;

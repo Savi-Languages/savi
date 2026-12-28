@@ -462,7 +462,7 @@ output {
 .search input::placeholder {
   letter-spacing: -0.006em;
   color: var(--coast-studio-muted);
-  opacity: 0.92;
+  opacity: 1;
 }
 .field:focus-within input,
 .field:focus-within textarea,
@@ -1487,13 +1487,13 @@ input[type="range"]::-webkit-slider-thumb {
   line-height: 1.05;
   font-weight: 600;
   letter-spacing: 0.035em;
-  opacity: 0.83;
   user-select: none;
 }
 .jtext button.token:hover,
 .jtext button.token:focus-visible,
 .jtext .token.targeted {
-  color: var(--coast-studio-sea);
+  color: var(--coast-studio-ink);
+  text-decoration: underline;
   background: var(--coast-studio-wash2);
   box-shadow: 0 0 0 0.08em var(--coast-studio-wash2);
 }
@@ -2176,7 +2176,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .rateKey.rating3 small {
   color: var(--coast-studio-color-0);
-  opacity: 0.93;
 }
 @container reviewStage (max-height: 700px) {
   .sessionStage .questionBody {

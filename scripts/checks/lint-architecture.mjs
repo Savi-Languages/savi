@@ -11,7 +11,32 @@ const ts = createRequire(
 )("typescript");
 const read = (file) => readFileSync(posix.join(root, file), "utf8");
 
+const adapters = new Set([
+  "apps/web/src/posthog.ts",
+  "apps/mobile/src/analytics.ts",
+  "apps/desktop/src/posthog.ts",
+]);
+const forbiddenPackages = [
+  "electron",
+  "powersync",
+  "@powersync",
+  "electric-sql",
+  "@electric-sql",
+  "automerge",
+  "@automerge",
+  "yjs",
+];
 export function forbidden(file, spec) {
+  if (
+    forbiddenPackages.some((dep) => spec === dep || spec.startsWith(dep + "/"))
+  )
+    return true;
+  if (
+    /^posthog-js(\/|$)/.test(spec) &&
+    !file.endsWith("package.json") &&
+    !adapters.has(file)
+  )
+    return true;
   const [area, owner] = file.split("/");
   const target = spec.startsWith(".")
     ? posix.join(posix.dirname(file), spec)
@@ -42,6 +67,13 @@ export function imports(file, text) {
   const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
   function visit(node) {
     let arg;
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText(src) === "posthog.capture" &&
+      !adapters.has(file) &&
+      file !== "apps/desktop/src/App.tsx"
+    )
+      issues.push(file + ": use the shared analytics adapter");
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
       arg = node.moduleSpecifier;
     if (ts.isExternalModuleReference(node)) arg = node.expression;
@@ -97,6 +129,7 @@ export function scan() {
       "--others",
       "--exclude-standard",
       "--",
+      "package.json",
       "packages/*/src/*",
       "apps/*/src/*",
       ":(glob)packages/*/package.json",
@@ -107,6 +140,7 @@ export function scan() {
   let checked = 0;
   for (const file of files) {
     if (
+      file !== "package.json" &&
       !/^(apps|packages)\/[^/]+\/(src\/.*\.[cm]?[jt]sx?|package\.json)$/.test(
         file,
       )
@@ -123,6 +157,7 @@ export function scan() {
       const pkg = JSON.parse(text);
       for (const spec of Object.keys({
         ...pkg.dependencies,
+        ...pkg.devDependencies,
         ...pkg.optionalDependencies,
         ...pkg.peerDependencies,
       })) {

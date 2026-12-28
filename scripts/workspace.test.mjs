@@ -69,6 +69,7 @@ test(
     const expectedRoot = join(realpathSync.native(home), ".codex", "worktrees");
     assert.ok(realpathSync.native(other.path).startsWith(expectedRoot));
     assert.equal(other.parent, main.parent);
+    assert.ok(Math.abs(other.port - main.port) >= 6);
     const clean = () => cli("cleanup", "--apply");
     const review = cli("start", "readonly", "--parallel");
     const released = cli("finish", review.id);

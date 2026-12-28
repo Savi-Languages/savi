@@ -77,7 +77,7 @@ dialog.reading-dialog.coast-dialog[open] .book-display input[type="radio"] {
   border-radius: 50%;
 }
 .book-display button[aria-checked="true"] i {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .book-display button[aria-checked="true"] i:after {
   margin-left: auto;

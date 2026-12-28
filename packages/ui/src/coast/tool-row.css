@@ -137,7 +137,7 @@ dialog.coast-dialog[open] label.coast-after input[type="checkbox"] {
   cursor: pointer;
 }
 dialog.coast-dialog[open] label.coast-after input:checked {
-  background: var(--coast-accent);
+  background: var(--coast-switch-active);
 }
 .coast-after input::before {
   display: block;

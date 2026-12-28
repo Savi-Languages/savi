@@ -34,8 +34,8 @@ import {
 } from "../lib/reviewCard";
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 const styles: Record<string, string> = {
-  reading: "text-lg text-accent",
-  pitch: "text-sm text-muted",
+  reading: "text-lg text-study",
+  pitch: "text-sm text-text",
   section: "space-y-3",
   "section-title": "hidden",
   "kanji-block": "rounded-lg bg-surface-2 p-3 space-y-2 mb-3",
@@ -45,16 +45,16 @@ const styles: Record<string, string> = {
   "kanji-reading-chips": "flex flex-wrap gap-2",
   "kanji-story": "text-sm leading-relaxed",
   "kanji-story-src": "font-semibold mr-2",
-  "kanji-comp": "text-sm text-muted",
-  "kanji-examples": "text-sm text-muted",
+  "kanji-comp": "text-sm text-text",
+  "kanji-examples": "text-sm text-text",
   example: "rounded-lg bg-surface-2 p-3 space-y-1",
   "example-jp": "text-lg",
-  "example-reading": "text-sm text-muted",
+  "example-reading": "text-sm text-text",
   "example-en": "text-sm",
   related: "mb-2",
-  "related-word": "text-accent",
+  "related-word": "text-study",
   furigana: "text-xl leading-loose",
-  "furigana-target": "text-accent",
+  "furigana-target": "text-study",
   "ctx-label": "block font-medium mb-1",
   "ctx-block": "mt-3",
   "ctx-translation": "italic text-muted",
@@ -579,7 +579,7 @@ export default function ReviewCardDetails({
         />
       )}
       {generationError && (
-        <p role="alert" className="text-sm text-red-300">
+        <p role="alert" className="text-sm text-danger">
           {generationError}
         </p>
       )}

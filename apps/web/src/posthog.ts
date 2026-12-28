@@ -55,7 +55,7 @@ export function startWebAnalytics(
       // The SDK can retain an ID after the app session ends.
       const sdkUserId = persistedUserId();
       if (sdkUserId && sdkUserId !== activeUserId) return null;
-      return POSTHOG_PRIVACY_CONFIG.before_send(event);
+      return POSTHOG_PRIVACY_CONFIG.before_send(event, key);
     },
     // Exceptions can contain arbitrary study text.
     capture_exceptions: false,

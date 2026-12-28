@@ -51,7 +51,7 @@
   height: 52px;
   border-radius: 14px;
   background: var(--coast-surface);
-  color: var(--coast-focus);
+  color: var(--coast-study-blue);
   font:
     600 27px/1.2 "Yu Mincho",
     serif;
@@ -94,6 +94,7 @@
   font-weight: 500;
 }
 .coast-kanji-reading span[lang] {
+  color: var(--coast-ink);
   min-width: 0;
   flex: 1 1 5em;
   word-break: keep-all;

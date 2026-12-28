@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -40,8 +40,14 @@ jobs:
             '*.ts' '*.tsx' '*.mjs' '*.js' '*.css' '*.yml' '*.yaml' |
             xargs -0 -r pnpm exec prettier --check --
       - run: pnpm lint:architecture
+      - run: pnpm lint:ui
       - run: pnpm test:scripts
       - run: pnpm typecheck
+      - name: Verify each commit, platform contracts and privacy
+        env:
+          SAVI_VERIFY_BASE: ${{ github.event.pull_request.base.sha }}
+          SAVI_VERIFY_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: pnpm verify --ci
       - name: Check affected frontend paths against the merge base parent
         id: frontend
         run: |
@@ -50,16 +56,17 @@ jobs:
             scripts/lint-ui.mjs .github/workflows/preflight.yml; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Check UI contrast and required visual suites
+        if: steps.frontend.outputs.changed == 'true'
+        run: |
+          test -s packages/ui/src/coast/contract.test.ts
+          pnpm --filter @savi/ui exec vitest run src/coast
       - name: Browser checks on small phones and desktops
         if: steps.frontend.outputs.changed == 'true'
         run: |
           pnpm --filter @savi/web exec playwright install --with-deps chromium
-          pnpm --filter @savi/web exec playwright test \
+          SAVI_REQUIRED_VISUAL=1 pnpm --filter @savi/web exec playwright test \
             --project=small-phone --project=desktop --workers=1
-          if test -d packages/ui/src/coast; then
-            pnpm --filter @savi/ui exec vitest run src/coast
-            test -f apps/web/qa/coast.visual.spec.ts
-          fi
       - uses: actions/upload-artifact@v4
         if: failure() && steps.frontend.outputs.changed == 'true'
         with:
@@ -67,3 +74,23 @@ jobs:
           path: .test-runtime/mobile-review/results
           include-hidden-files: true
           retention-days: 7
+
+  contracts:
+    name: Offline capture and sync contracts
+    if: github.event.pull_request.draft == false
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-contracts
+      - run: node scripts/verify.mjs --native

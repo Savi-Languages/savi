@@ -271,7 +271,7 @@ dialog.coast-dialog .forecast-duration label {
 .forecast-preparing h3 small {
   padding: 5px 10px;
   border-radius: 12px;
-  color: var(--coast-accent);
+  color: var(--coast-link);
   background: var(--coast-wash);
   font-size: 13px;
   font-weight: 650;
@@ -288,7 +288,7 @@ dialog.coast-dialog .forecast-lines li :is(button, label) {
   min-height: 44px;
   justify-content: center;
   background: transparent;
-  color: var(--coast-accent);
+  color: var(--coast-link);
   border: none;
 }
 .forecast-lines label:focus-within {

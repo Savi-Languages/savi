@@ -379,7 +379,7 @@ export default function EpisodeDiscoveryPanel({
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-300">
+        <p role="alert" className="mt-3 text-sm text-danger">
           {error}
         </p>
       )}
