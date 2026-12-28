@@ -13,12 +13,14 @@ final class PlaybackResume {
   static final String OWNER = "owner", TRACK = "track", ROOT = "recent";
   static final String NEXT = "next";
   static final String SESSION = "session", POSITION = "cursor";
+  static final String END_POSITION = "endPosition";
   static final long COMPLETED = -1, PAUSED_AT_END = -2;
   final String owner, episodeId, id, uri, title, artist, artwork;
   final long duration;
   final float speed;
   final long[] lineStarts;
   String lang="";
+  boolean hasSuccessor;
 
   // A playlist keeps the bridge id across transitions, so an exact resume
   // point must match both the session and its account-scoped episode.
@@ -48,6 +50,7 @@ final class PlaybackResume {
     Properties p = new Properties();
     p.setProperty("version", "1"); p.setProperty("owner", owner);
     p.setProperty("lang",lang);
+    if (hasSuccessor) p.setProperty("hasSuccessor", "true");
     p.setProperty("episode", episodeId); p.setProperty("id", id); p.setProperty("uri", uri);
     p.setProperty("title", title); p.setProperty("artist", artist); p.setProperty("artwork", artwork);
     p.setProperty("duration", Long.toString(duration)); p.setProperty("speed", Float.toString(speed));
@@ -68,6 +71,7 @@ final class PlaybackResume {
           Long.parseLong(p.getProperty("duration")), Float.parseFloat(p.getProperty("speed")),
           lines.isEmpty() ? new long[0] : Arrays.stream(lines.split(",")).mapToLong(Long::parseLong).toArray());
       result.lang=p.getProperty("lang", "");
+      result.hasSuccessor=Boolean.parseBoolean(p.getProperty("hasSuccessor"));
       return result.valid() ? result : null;
     } catch (Exception invalid) { return null; }
   }

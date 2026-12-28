@@ -139,6 +139,8 @@ public class PlaybackService extends MediaBrowserService {
   private PlaybackResume queued;
   private boolean advancingQueued=false;
   private boolean awaitingSuccessor;
+  // Only an explicit Play after retirement can arm this. Never persist it.
+  private boolean waitingForFile;
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
@@ -184,6 +186,7 @@ public class PlaybackService extends MediaBrowserService {
     PlaybackResume saved=new PlaybackResume(owner, episodeId, id, currentUri.toString(), title,
         artist, artworkUri, catalogDurationMs, speed, lineStarts);
     saved.lang=lang;
+    saved.hasSuccessor=awaitingSuccessor;
     if (!saved.valid()) return; // Dictionary/preview clips must never replace the episode.
     SharedPreferences.Editor edit=resumePreferences().edit()
         .putString(PlaybackResume.TRACK, saved.encode()).remove(PlaybackResume.NEXT);
@@ -197,6 +200,7 @@ public class PlaybackService extends MediaBrowserService {
     title=saved.title; artist=saved.artist; artworkUri=saved.artwork;
     catalogDurationMs=saved.duration; speed=saved.speed; lineStarts=saved.lineStarts;
     lang=saved.lang;
+    awaitingSuccessor=saved.hasSuccessor;
     currentUri=android.net.Uri.parse(saved.uri);
     PlaybackResume next=resumable(PlaybackResume.NEXT);
     queued=next != null && id.equals(next.id) && !episodeId.equals(next.episodeId) ? next : null;
@@ -217,11 +221,17 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   static JSObject retiredSnapshot(Context context, PlaybackResume saved) {
-    long cursor=resumeCursor(context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0),
-        saved.owner, saved.episodeId, saved.id);
+    SharedPreferences prefs=context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0);
+    long cursor=resumeCursor(prefs, saved.owner, saved.episodeId, saved.id);
+    long position=cursor < 0 ? prefs.getLong(PlaybackResume.END_POSITION, saved.duration) : cursor;
     return new JSObject().put("id", saved.id).put("episodeId", saved.episodeId)
-        .put("position", Math.max(0, cursor) / 1000d).put("duration", saved.duration / 1000d)
+        .put("position", position / 1000d).put("duration", saved.duration / 1000d)
         .put("playing", false).put("ready", true).put("ended", cursor == PlaybackResume.COMPLETED);
+  }
+
+  private long pausedPosition() {
+    long cursor=resumeCursor();
+    return cursor < 0 ? checkpoints().getLong(PlaybackResume.END_POSITION, catalogDurationMs) : cursor;
   }
 
   private void ensureForeground() {
@@ -293,6 +303,7 @@ public class PlaybackService extends MediaBrowserService {
         .putString(PlaybackResume.SESSION, PlaybackResume.session(owner, episodeId, id))
         .putLong(PlaybackResume.POSITION, exact)
         .putLong(PlaybackCheckpoint.key(owner, episodeId), position);
+    if (exact < 0) edit.putLong(PlaybackResume.END_POSITION, cursor);
     if (force) edit.commit(); else edit.apply();
     lastCheckpointAt = now;
   }
@@ -380,7 +391,7 @@ public class PlaybackService extends MediaBrowserService {
       metadata();
       session.setPlaybackState(new PlaybackState.Builder()
           .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
-          .setState(PlaybackState.STATE_PAUSED, Math.max(0, resumeCursor()), 0).build());
+          .setState(PlaybackState.STATE_PAUSED, pausedPosition(), 0).build());
     }
     timer.post(tick);
   }
@@ -507,13 +518,14 @@ public class PlaybackService extends MediaBrowserService {
   private final Runnable tick =
       new Runnable() {
         public void run() {
+          if ((waitingForFile || (player != null && ready)) &&
+              sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
+            sleepDeadline = -1;
+            pause();
+          }
           if (player != null && ready) {
             sampleListening();
             boolean wasPlaying = player.isPlaying();
-            if (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
-              sleepDeadline = -1;
-              pause();
-            }
             if (endMs >= 0 && wasPlaying && player.getCurrentPosition() >= endMs)
               finishBoundary(player, endMs);
             // Paused positions do not change. Keep the native deadline check,
@@ -522,9 +534,11 @@ public class PlaybackService extends MediaBrowserService {
               saveCheckpoint(false);
               publish(null);
             }
-            if (player.isPlaying()) idleSince=-1;
+          }
+          if (foreground && (ready || player == null)) {
+            if (player != null && player.isPlaying()) idleSince=-1;
             else if (idleSince < 0) idleSince=SystemClock.elapsedRealtime();
-            else if (foreground && SystemClock.elapsedRealtime()-idleSince >= IDLE_TIMEOUT_MS) {
+            else if (SystemClock.elapsedRealtime()-idleSince >= IDLE_TIMEOUT_MS) {
               saveCheckpoint(true);
               stopForeground(STOP_FOREGROUND_DETACH); foreground=false;
               // Android may reclaim us now; the browser descriptor remains resumable.
@@ -770,6 +784,13 @@ public class PlaybackService extends MediaBrowserService {
           startSuccessor();
           return;
         }
+        if (cursor < 0 && awaitingSuccessor) {
+          // A finished file needs no decoder. The WebView may still be
+          // downloading B when SystemUI recreates the service.
+          waitingForFile=true;
+          publish(null);
+          return;
+        }
         prepare(playbackUri(saved.uri), Math.max(0, cursor), true);
         metadata();
       } catch (Exception unavailable) {
@@ -800,6 +821,7 @@ public class PlaybackService extends MediaBrowserService {
 
   public void pauseForSpeech(){pause();}
   private void pause() {
+    waitingForFile=false;
     // A seek can buffer while playWhenReady is still true. Pause must also
     // cancel that pending playback when audio focus/headphones are lost.
     if (player != null) player.pause();
@@ -848,6 +870,7 @@ public class PlaybackService extends MediaBrowserService {
           sampleListening();
           lang=call.getString("lang","");
           awaitingSuccessor=call.getBoolean("hasSuccessor", false);
+          if (!awaitingSuccessor) waitingForFile=false;
           title=call.getString("title","Soak");
           String episode=call.getString("episodeId","");
           episodeId=episode==null?"":episode;
@@ -890,7 +913,9 @@ public class PlaybackService extends MediaBrowserService {
           saveResume();
           // A slow download can finish after the decoder's one-shot ENDED
           // callback. Resume the handoff only while play intent is still live.
-          scheduleAdvance(player);
+          if (waitingForFile && endMs < 0 &&
+              (sleepDeadline < 0 || System.currentTimeMillis() < sleepDeadline)) startSuccessor();
+          else scheduleAdvance(player);
           break;
         case "next":navigate(true);break;
         case "previous":navigate(false);break;
@@ -941,7 +966,7 @@ public class PlaybackService extends MediaBrowserService {
     data.put("id", id);
     long position = player != null && ready ? player.getCurrentPosition() : 0;
     if (player == null && PlaybackCheckpoint.validIdentity(owner, episodeId))
-      position = Math.max(0, resumeCursor());
+      position = pausedPosition();
     data.put("position", position / 1000d);
     data.put("duration", PlaybackDuration.milliseconds(engineDuration, catalogDurationMs) / 1000d);
     data.put("playing", player != null && ready && player.isPlaying());
@@ -976,13 +1001,14 @@ public class PlaybackService extends MediaBrowserService {
                   player != null && ready && player.isPlaying()
                       ? PlaybackState.STATE_PLAYING
                       : PlaybackState.STATE_PAUSED,
-                  player != null && ready ? player.getCurrentPosition() : 0,
+                  Math.round(data.optDouble("position", 0) * 1000),
                   playing ? speed : 0)
               .build());
     }
   }
 
   private void releasePlayer() {
+    waitingForFile=false;
     sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     setBoundary(-1);
