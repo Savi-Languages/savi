@@ -218,7 +218,12 @@ it("only labels an explanation after card details exist", async () => {
 
 const episodeCard = (id: string) => (
   <ReviewCardDetails
-    item={{ ...item, id, episodeTitle: "Episode 1" }}
+    item={{
+      ...item,
+      id,
+      episodeTitle: "Episode 1",
+      context: ["Before", "After"],
+    }}
     episodeCard
     display={readCardDisplay()}
   />
@@ -272,6 +277,7 @@ it.each([true, false])(
     await showFollowUp();
     fireEvent.click(screen.getByRole("button", { name: "Another example" }));
     await screen.findByRole("status");
+    expect(mocks.answer.mock.calls.at(-1)?.[1].context).toBe("Before\nAfter");
     closeFollowUp();
     if (!sameCard) rerender(episodeCard("second"));
     await act(async () => finish("An answer for the first card."));

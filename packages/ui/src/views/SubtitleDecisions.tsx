@@ -2,9 +2,9 @@ import { studyProgress } from "../lib/studyProgress";
 import LoadMore from "./LoadMore";
 import type { DiscoveryStatus } from "../lib/episodeDiscovery";
 import SubtitleContext from "./SubtitleContext";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
-import { optionalAccountSubject } from "../lib/accountSubject";
+import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 import ReadingDialog from "./ReadingDialog";
@@ -26,18 +26,36 @@ interface Assessment {
     priorExposureDays: number;
     reviews: number;
   }[];
-  pick?: { focus: string; meaning: string } | null;
+  pick?: {
+    focus: string;
+    meaning: string;
+    quote?: string;
+    targetLemmas?: string[];
+  } | null;
 }
 type Row = { event?: Assessment; item?: WatchReviewItem };
 function state({ event, item }: Row) {
-  if (item?.dismissed || event?.status === "skipped") return "Dismissed";
+  if (item?.dismissed || (!item && event?.status === "skipped"))
+    return "Dismissed";
   if (item?.state === "candidate") return "Pending";
   if (item?.state === "scheduled" || event?.status === "saved")
     return "Accepted";
   return "Pending";
 }
 
-export default function SubtitleDecisions({
+export default function SubtitleDecisions(props: {
+  lang: string;
+  hoverLimit: number;
+  close: () => void;
+}) {
+  const key = JSON.stringify([
+    props.lang,
+    api.baseUrl,
+    optionalAccountSubject(api.token),
+  ]);
+  return <DecisionList {...props} key={key} />;
+}
+function DecisionList({
   lang,
   hoverLimit,
   close,
@@ -57,6 +75,7 @@ export default function SubtitleDecisions({
   const pending = useRef<
     { id: string; rating: string; actionId: string } | undefined
   >(undefined);
+  const [guard] = useState(() => guardAccount(api));
   const [owner] = useState(() => optionalAccountSubject(api.token));
   useEffect(() => {
     const request = new AbortController();
@@ -70,6 +89,7 @@ export default function SubtitleDecisions({
         request.signal,
       )
         .then((result) => {
+          guard();
           if (
             request.signal.aborted ||
             owner !== optionalAccountSubject(api.token)
@@ -103,6 +123,7 @@ export default function SubtitleDecisions({
       items: WatchReviewItem[];
     }>("", "GET", undefined, request.signal)
       .then(({ aiDecisions = [], items }) => {
+        guard();
         if (
           request.signal.aborted ||
           owner !== optionalAccountSubject(api.token)
@@ -135,10 +156,16 @@ export default function SubtitleDecisions({
     return () => request.abort();
   }, [lang, revision, owner]);
   async function act(item: WatchReviewItem, rating: "admit" | "dismiss") {
-    if (busy || owner !== optionalAccountSubject(api.token)) return;
+    if (
+      busy ||
+      item.lang !== lang ||
+      owner !== optionalAccountSubject(api.token)
+    )
+      return;
     setBusy(true);
     message("");
     try {
+      guard();
       if (
         pending.current?.id !== item.id ||
         pending.current.rating !== rating
@@ -156,6 +183,7 @@ export default function SubtitleDecisions({
         { rating, actionId: pending.current.actionId },
       );
       if (updated.id !== item.id || updated.lang !== lang) throw Error();
+      guard();
       progress.confirm(updated);
       pending.current = undefined;
       setRows((old) =>
@@ -187,9 +215,15 @@ export default function SubtitleDecisions({
   function content(row: Row, full = false) {
     const { event, item } = row;
     const focus = item?.focus || event?.pick?.focus || "Subtitle";
-    const evidence = event?.evidence?.find(
-      (e) => e.lemma === focus || e.surface === focus,
-    );
+    const targets = event?.pick?.targetLemmas;
+    const line = item?.lineText || event?.lineText || "";
+    const quote = event?.pick?.quote;
+    const evidence =
+      event?.evidence?.filter((e) =>
+        targets?.length
+          ? targets.includes(e.lemma)
+          : e.lemma === focus || e.surface === focus,
+      ) ?? [];
     const start = item?.lineStartMs;
     return (
       <>
@@ -203,9 +237,9 @@ export default function SubtitleDecisions({
         <small>{item?.meaning || event?.pick?.meaning}</small>
         <p>{item?.reason || event?.reason}</p>
         <SubtitleContext
-          line={item?.lineText || event?.lineText || ""}
+          line={line}
           lang={lang}
-          focus={focus}
+          focus={quote && line.includes(quote) ? quote : focus}
         />
         {full ? (
           <>
@@ -226,16 +260,18 @@ export default function SubtitleDecisions({
                   </dd>
                 </>
               )}
-              {evidence && (
-                <>
+              {evidence.map((evidence, i) => (
+                <Fragment key={i}>
+                  <dt>Word</dt>
+                  <dd lang={lang}>{evidence.lemma}</dd>
                   <dt>Prior exposure days</dt>
                   <dd>{evidence.priorExposureDays}</dd>
                   <dt>Reviews</dt>
                   <dd>{evidence.reviews}</dd>
                   <dt>Soak vocabulary</dt>
                   <dd>{evidence.status}</dd>
-                </>
-              )}
+                </Fragment>
+              ))}
               {event?.model && (
                 <>
                   <dt>Model</dt>
@@ -243,7 +279,7 @@ export default function SubtitleDecisions({
                 </>
               )}
             </dl>
-            {!evidence && (
+            {!evidence.length && (
               <p>
                 No earlier vocabulary evidence was recorded for this suggestion.
               </p>

@@ -15,6 +15,7 @@ export default function ReviewDetailsSheet({
   word,
   reading,
   sentence,
+  context,
   source,
   meaning,
   children,
@@ -28,6 +29,7 @@ export default function ReviewDetailsSheet({
   word: string;
   reading?: string;
   sentence: string;
+  context?: string;
   source: string;
   meaning: string;
   children: ReactNode;
@@ -63,7 +65,7 @@ export default function ReviewDetailsSheet({
             input={{
               lang,
               sentence,
-              context: sentence,
+              context: context || sentence,
               selected: word,
             }}
             notes={meaning}

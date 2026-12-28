@@ -628,6 +628,9 @@ export default function ReviewCardDetails({
             reading={reading}
             source={item.episodeTitle || item.show}
             sentence={item.lineText}
+            context={Array.from(studyContext || item.context?.join("\n") || "")
+              .slice(0, 6000)
+              .join("")}
             meaning={item.meaning ?? ""}
           >
             <div className="review-followup episode-detail-content">
