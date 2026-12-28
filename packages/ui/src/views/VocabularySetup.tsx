@@ -35,6 +35,13 @@ const initial = [
 const pageSize = 30;
 
 export default function VocabularySetup({ welcome = false }) {
+  const scope = JSON.stringify([
+    api.baseUrl,
+    optionalAccountSubject(api.token),
+  ]);
+  return <ScopedSetup key={scope} welcome={welcome} />;
+}
+function ScopedSetup({ welcome = false }) {
   const owner = optionalAccountSubject(api.token);
   const eventIds = useRef(new Map<string, string>());
   const [checkOwner] = useState(() => guardAccount(api));
@@ -59,6 +66,8 @@ export default function VocabularySetup({ welcome = false }) {
   const [page, setPage] = useState(0);
   const [all, setAll] = useState<string[]>([]);
   const [strong, setStrong] = useState<string[]>([]);
+  const [summary, setSummary] = useState("");
+  const [failedFile, retryFile] = useState<File>();
   const task = useRef<AbortController | null>(null);
   useEffect(() => () => task.current?.abort(), [key]);
 
@@ -76,7 +85,22 @@ export default function VocabularySetup({ welcome = false }) {
     setSelected(new Set(preselect ? words : []));
     setPage(0);
   }
+  function cancel() {
+    task.current?.abort();
+    setBusy("");
+    setOpen(false);
+    setNote("");
+    setAll([]);
+    setStrong([]);
+    setSummary("");
+    setText("");
+    setPaste(false);
+    retryFile(undefined);
+    show([]);
+  }
   async function prepare(file?: File) {
+    setSummary("");
+    retryFile(undefined);
     eventIds.current.clear();
     task.current?.abort();
     const check = guardAccount(api);
@@ -91,7 +115,21 @@ export default function VocabularySetup({ welcome = false }) {
         const result = await importVocabulary(file, signal);
         check();
         signal.throwIfAborted();
+        function describe(fresh: number) {
+          setSummary(
+            [
+              "New targets · " + fresh,
+              "Already known · " + (result.mature.length - fresh),
+              "Duplicate targets · " + result.duplicates,
+              "Unsupported or ineligible " +
+                result.unit +
+                " · " +
+                result.excluded,
+            ].join("\n"),
+          );
+        }
         if (!result.mature.length) {
+          describe(0);
           setNote("No matching Japanese targets. Try one word per line.");
           return;
         }
@@ -101,6 +139,7 @@ export default function VocabularySetup({ welcome = false }) {
         const pending = (word: string) => !known.has(word);
         const mature = result.mature.filter(pending);
         const durable = result.strong.filter(pending);
+        describe(mature.length);
         setAll(mature);
         setStrong(durable);
         show(durable.length ? durable : mature, true);
@@ -122,8 +161,10 @@ export default function VocabularySetup({ welcome = false }) {
         setNote("Select only words you can understand without a hint.");
       }
     } catch {
-      if (!signal.aborted)
+      if (!signal.aborted) {
+        retryFile(file);
         setNote("Couldn’t prepare your list. Check the file or connection.");
+      }
     } finally {
       if (!signal.aborted) setBusy("");
     }
@@ -145,6 +186,7 @@ export default function VocabularySetup({ welcome = false }) {
         },
         eventIds.current,
       );
+      setSummary("");
       setNote(count + " marked known. Your other words haven’t changed.");
       show([]);
       setStrong([]);
@@ -154,7 +196,10 @@ export default function VocabularySetup({ welcome = false }) {
         show([...pending], true);
         setStrong([]);
         setAll([]);
-        setNote(count + " saved. Retry the remaining words.");
+        setSummary("");
+        setNote(
+          count + " saved. Retry the remaining " + pending.size + " words.",
+        );
       }
     } finally {
       if (!signal.aborted) setBusy("");
@@ -200,6 +245,7 @@ export default function VocabularySetup({ welcome = false }) {
                 accept={acceptsCollection() ? ".colpkg,.txt" : ".txt"}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = "";
                   if (!file) return;
                   importCards(false);
                   setPlacing(false);
@@ -282,7 +328,7 @@ export default function VocabularySetup({ welcome = false }) {
           title="Starting vocabulary"
           onClose={() => {
             if (placing) setPlacing(false);
-            else setOpen(false);
+            else cancel();
           }}
         >
           <div className="vocab-setup">
@@ -338,6 +384,8 @@ export default function VocabularySetup({ welcome = false }) {
                       value={text}
                       onChange={(e) => {
                         setText(e.target.value);
+                        setSummary("");
+                        retryFile(undefined);
                         setAll([]);
                         setStrong([]);
                         show([]);
@@ -400,6 +448,25 @@ export default function VocabularySetup({ welcome = false }) {
                     21+ days ({all.length})
                   </button>
                 </div>
+              )}
+              {summary && (
+                <section aria-label="Import preview">
+                  {summary.split("\n").map((row) => (
+                    <p key={row}>{row}</p>
+                  ))}
+                  <small>
+                    Only checked words will be marked known. Your file and card
+                    schedules stay unchanged.
+                  </small>
+                </section>
+              )}
+              {failedFile && (
+                <button
+                  className={link}
+                  onClick={() => void prepare(failedFile)}
+                >
+                  Retry preview
+                </button>
               )}
               <div role="status">
                 {busy ? <LoadingLabel>{busy}</LoadingLabel> : note}

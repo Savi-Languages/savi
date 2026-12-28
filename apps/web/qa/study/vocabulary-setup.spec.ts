@@ -56,3 +56,44 @@ test("recording suggestions use one episode with its own audio timing", async ({
     });
   }
 });
+
+test("Settings previews and cancels repeat imports without saving", async ({
+  page,
+}, info) => {
+  await page.goto("/qa/reading.html?shows&library&vocabulary");
+  const more = page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: /More/ });
+  const settings = page
+    .getByRole("button", { name: "Settings", exact: true })
+    .first();
+  await more.or(settings).first().waitFor();
+  if (await more.isVisible()) await more.click();
+  await page
+    .getByRole("button", { name: "Settings", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Study and vocabulary" }).click();
+  const file = {
+    name: "local.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("学校\n時間\n時間\n猫\n[sound:test.mp3]"),
+  };
+  for (const attempt of [1, 2]) {
+    await page.getByRole("button", { name: /Import from Anki/ }).click();
+    await page.getByLabel("Choose Anki file").setInputFiles(file);
+    const region = page.getByRole("region", { name: "Import preview" });
+    await expect(region).toContainText("New targets · 2");
+    await expect(region).toContainText("Already known · 1");
+    await expect(region).toContainText("Duplicate targets · 1");
+    await expect(region).toContainText("Unsupported or ineligible lines · 1");
+    await region.scrollIntoViewIfNeeded();
+    if (attempt === 1)
+      await page.screenshot({
+        path: info.outputPath("import.png"),
+        animations: "disabled",
+      });
+    await page.keyboard.press("Escape");
+    await expect(region).toHaveCount(0);
+  }
+});
