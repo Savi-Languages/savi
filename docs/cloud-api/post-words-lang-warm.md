@@ -48,4 +48,4 @@ Calls the same shared `routes::projections()` fold every other Level-2 read rout
 
 - [`GET /v2/words/{lang}/buckets`](./get-words-lang-buckets.md) — the read this warms; same shared fold
 - [`POST /v2/ai/translate`](./post-ai-translate.md) — the per-word gloss the extension fetches after the projection is warm
-- `apps/extension/extension/src/savi/cloud-client.ts::warmProjections` — the extension client seam, fired once per video bind
+- `apps/extension/src/savi/cloud-client.ts::warmProjections` — the extension client seam, fired once per video bind

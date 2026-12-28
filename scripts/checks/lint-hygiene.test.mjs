@@ -155,7 +155,7 @@ test("a generic filename can still contain an implementation plan", () => {
 });
 
 test("only the packaged extension tutorial has a video allowance", () => {
-  const path = "apps/extension/extension/public/assets/tutorial.mp4";
+  const path = "apps/extension/public/assets/tutorial.mp4";
   assert.deepEqual(inspect([{ path, size: 2 * 1024 ** 2 }]), []);
   assert.match(inspect([{ path, size: 3 * 1024 ** 2 }])[0], /exceeds/);
   const extra = { path: "apps/extension/docs/static/video/asbplayer-1.mp4" };

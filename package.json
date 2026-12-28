@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "extension": "node scripts/extension.mjs",
+    "extension": "pnpm --filter @savi/extension run",
     "repair": "node scripts/guard.mjs && node scripts/repair.mjs",
     "workspace:start": "node scripts/workspace.mjs start",
     "workspace:finish": "node scripts/workspace.mjs finish",

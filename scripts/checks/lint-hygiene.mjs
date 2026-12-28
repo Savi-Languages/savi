@@ -8,12 +8,9 @@ import { isMain } from "../is-main.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const guide = "docs/README.md";
 const MiB = 1024 ** 2;
-const tutorials = new Map([
-  ["apps/extension/extension/public/assets/tutorial.mp4", 2],
-]);
+const tutorials = new Map([["apps/extension/public/assets/tutorial.mp4", 2]]);
 const budgets = new Map([
   ...tutorials,
-  ["apps/extension/.yarn/releases/yarn-3.2.0.cjs", 3],
   ["crates/savi-cloud/data/supersense-es.tsv", 2],
   ["crates/savi-core/data/lemmatization-de.txt", 9],
   ["crates/savi-core/data/lemmatization-es.txt", 11],

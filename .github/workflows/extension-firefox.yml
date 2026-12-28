@@ -27,21 +27,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
       - name: Verify release tag
         run: |
           node ../../scripts/set-version.mjs --check
-          version=$(node -p 'require("./extension/package.json").version')
+          version=$(node -p 'require("./package.json").version')
           test "$GITHUB_REF_NAME" = "v$version"
-      - run: node ../../scripts/extension.mjs install --immutable
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
       - name: Package and verify
+        run: pnpm run "zip:$TARGET"
+      # WXT's per-package source zip omits the monorepo lock and patch rules.
+      - name: Collect reproducible sources from the release tag
+        working-directory: .
         run: |
-          node ../../scripts/extension.mjs workspace @project/extension \
-            run "zip:$TARGET"
+          git archive --format=zip --output=apps/extension/.output/source.zip \
+            HEAD apps/extension package.json pnpm-lock.yaml \
+            pnpm-workspace.yaml scripts/install-hooks.mjs scripts/is-main.mjs
       - name: Submit the selected package
-        working-directory: apps/extension/extension
         env:
           FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
           FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
@@ -51,7 +58,7 @@ jobs:
             firefox-android) export FIREFOX_EXTENSION_ID=asbplayer-android ;;
             *) exit 1 ;;
           esac
-          node ../.yarn/releases/yarn-3.2.0.cjs run wxt submit \
+          pnpm exec wxt submit \
             --firefox-zip .output/*-"$TARGET".zip \
-            --firefox-sources-zip .output/*-sources.zip \
+            --firefox-sources-zip .output/source.zip \
             --firefox-channel listed

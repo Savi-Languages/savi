@@ -48,4 +48,4 @@ If the user has stored their own DeepL keys, those are tried **before** savi's, 
 
 - [`POST /v2/api-keys`](./post-api-keys.md) — where a user stores their own DeepL or LLM key
 - [`POST /v2/ai/chat`](./post-ai-chat.md) — the LLM chat proxy this falls back to
-- `packages/ui/src/lib/api.ts::translate` and `apps/extension/extension/src/savi/cloud-client.ts::translate` — the client seams
+- `packages/ui/src/lib/api.ts::translate` and `apps/extension/src/savi/cloud-client.ts::translate` — the client seams

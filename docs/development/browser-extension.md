@@ -1,8 +1,7 @@
 # Browser extension
 
-[apps/extension](../../apps/extension) contains the browser package
-(`extension/`), shared components (`common/`) and standalone player
-(`client/`). A normal Savi checkout contains all three.
+[apps/extension](../../apps/extension) is the `@savi/extension`
+workspace. It includes the side-panel player.
 Start work here for changes spanning the daemon, cloud, app and extension.
 Use one branch and one pull request for a coordinated change.
 
@@ -13,42 +12,31 @@ includes the extension screenshots.
 ## Develop
 
 Use Node 22 and the pnpm version in the root package. Install the Savi
-workspace as usual, then run these commands at the repository root.
+workspace and run WXT from the repository root.
 
 ```sh
-pnpm extension install --immutable
-pnpm extension dev:extension
+pnpm install --frozen-lockfile
+pnpm extension dev
 ```
 
-The second command starts WXT in a dedicated developer browser profile.
-For a local Chrome build, run `pnpm extension build:extension` and load
-`apps/extension/extension/.output/chrome-mv3` as an unpacked extension.
-
-The `extension` command runs the pinned Yarn 3.2.0 in `apps/extension`.
-Keep this directory excluded from the root pnpm workspace. Yarn owns
-its packages, patches, WXT and lockfile.
-Keep both dependency trees local to the working directory. Only install the
-extension dependencies when working on the browser workspace.
+WXT starts a dedicated developer browser profile. For a local Chrome build,
+run `pnpm extension build` and load `apps/extension/.output/chrome-mv3`
+as an unpacked extension. The patch for lamejs lives in
+`apps/extension/patches` and is registered in the root pnpm workspace.
 
 ## Verify and package
 
 ```sh
-pnpm extension test:extension --runInBand
-pnpm extension workspace @project/extension run compile
-pnpm extension build:extension
+pnpm extension test
+pnpm extension typecheck
+pnpm extension build
 node scripts/extension-manifest.mjs
 ```
 
-For full checks on Windows, macOS or Linux, run the same commands as
-[extension CI](../../.github/workflows/extension.yml).
-
-```sh
-pnpm extension workspace @project/extension run zip
-pnpm extension workspace @project/client run build
-```
-
-The zip task checks the locales, page scripts, extension, shared components,
-standalone client, TypeScript, ESLint and Prettier before packaging Chrome.
+Run `pnpm extension zip` for the full [CI check](../../.github/workflows/extension.yml)
+and Chrome package. This checks locales, page scripts, Jest, TypeScript,
+ESLint and Prettier. Use `pnpm extension zip:firefox` or
+`pnpm extension zip:firefox-android` for the corresponding Firefox build.
 Keep the extension's existing Prettier style
 within its directory. Savi's 80-column check applies to the integration
 scripts and workflows. Browser assets stay out of the cloud build context.
@@ -68,9 +56,9 @@ the relevant integrations before the first manual run.
 
 ## Languages
 
-The browser reads `common/supported-languages.json` and packages the matching
-files under `common/locales/`. Run `node apps/extension/scripts/check-resources.mjs`
-from the repository root after adding a language. The standalone client's
+The browser reads `src/supported-languages.json` and packages the matching
+files under `public/asbplayer-locales/`. Run `node apps/extension/scripts/check-resources.mjs`
+from the repository root after adding a language. The optional companion player's
 release feed is separate. Enabling the companion player lets it offer extra
 languages. Bundled translations always take priority over cached strings.
 

@@ -39,4 +39,4 @@ Example: `GET /v2/words/es/proficiency`
 
 - [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — retrievability + aggregation derivation
 - [`GET /v2/words/{lang}/buckets`](./get-words-lang-buckets.md) — the binary predecessor; the extension's fallback when this endpoint is unavailable
-- `apps/extension/extension/src/savi/cloud-client.ts` — the extension client seam (glossing)
+- `apps/extension/src/savi/cloud-client.ts` — the extension client seam (glossing)

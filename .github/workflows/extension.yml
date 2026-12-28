@@ -8,6 +8,8 @@ on:
       - "scripts/extension*.mjs"
       - "scripts/set-version.mjs"
       - "package.json"
+      - "pnpm-workspace.yaml"
+      - "pnpm-lock.yaml"
       - ".github/workflows/extension*.yml"
   push:
     branches: [main]
@@ -16,6 +18,8 @@ on:
       - "scripts/extension*.mjs"
       - "scripts/set-version.mjs"
       - "package.json"
+      - "pnpm-workspace.yaml"
+      - "pnpm-lock.yaml"
       - ".github/workflows/extension*.yml"
 
 permissions:
@@ -33,11 +37,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
       - run: node scripts/set-version.mjs --check
-      - run: node scripts/extension.mjs install --immutable
-      - run: node scripts/extension.mjs workspace @project/extension run zip
-      - run: node scripts/extension.mjs workspace @project/client run build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @savi/extension zip
       - run: node scripts/extension-manifest.mjs

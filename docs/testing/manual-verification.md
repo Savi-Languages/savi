@@ -27,13 +27,13 @@ It prints the library path, the URL (`http://localhost:4030`), and a **token**
 **B. Build + load the extension**
 
 ```sh
-cd ~/Projects/asbplayer-savi
-node .yarn/releases/yarn-3.2.0.cjs install
-node .yarn/releases/yarn-3.2.0.cjs workspace @project/extension run build
+cd ~/Projects/savi
+pnpm install --frozen-lockfile
+pnpm extension build
 ```
 
 Chrome → `chrome://extensions` → enable **Developer mode** → **Load unpacked** →
-select `~/Projects/asbplayer-savi/extension/.output/chrome-mv3`.
+select `~/Projects/savi/apps/extension/.output/chrome-mv3`.
 
 **C. Point the extension at the daemon**
 

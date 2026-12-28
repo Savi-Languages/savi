@@ -310,8 +310,8 @@ cloud's is unauthenticated text.
 | [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading/reading-from-shows.md), [Validation](testing/reading-validation.md), [Spotify](integrations/spotify-web.md) |
 | [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](learning/review-knowledge-roadmap.md), [Provider pilot](operations/review-provider-pilot.md) |
 | [Cloud](../crates/savi-cloud/) | Episode analysis traffic | [Hosting](operations/firebase-egress.md) |
-| [Browser](../apps/extension/extension/) | Development and packaging | [Build guide](development/browser-extension.md), [Integration](browser-extension/guide.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
-| [Browser](../apps/extension/extension/) | Design decisions | [Documentation license](browser-extension/upstream-license.md), [Layout](browser-extension/design/savi-extension-redesign.md), [Language selection](architecture/decisions/2026-08-06-language-gate-design.md) |
+| [Browser](../apps/extension/) | Development and packaging | [Build guide](development/browser-extension.md), [Integration](browser-extension/guide.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
+| [Browser](../apps/extension/) | Design decisions | [Documentation license](browser-extension/upstream-license.md), [Layout](browser-extension/design/savi-extension-redesign.md), [Language selection](architecture/decisions/2026-08-06-language-gate-design.md) |
 | [CI](../.github/workflows/) | Build and release checks | [CI](development/ci-cd.md), [Windows](development/windows.md), [Runbook](testing/manual-verification.md), [Phone QA](testing/mobile-review-qa.md) |
 
 The owning module maintains these references. Keep each endpoint or table

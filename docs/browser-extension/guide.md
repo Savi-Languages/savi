@@ -152,7 +152,7 @@ above support _live watching_.
 ## Subtitle styling (Language Reactor look)
 
 savi ships Language Reactor-style subtitle defaults (in
-`common/settings/settings-provider.ts`): **soft white**, **regular weight**,
+`src/lib/settings/settings-provider.ts`): **soft white**, **regular weight**,
 **no black outline/shadow**, on a **dark rounded box** (the box fill is
 `subtitleBackgroundOpacity`; `video.content/video.css` rounds it). Hovering a
 word draws a **gray box** around it and shows a **pointer** cursor, and
@@ -225,8 +225,8 @@ outboxes make no cloud settings request.
 The built-in reviewer continues to use the captured encounter context.
 
 Validation covers Watch-mode gating, preparation backoff, daemon authentication,
-mining retry limits, and hover-pause ownership. Run `yarn verify`, the extension
-TypeScript compile, and the Chrome production build before review. Real Netflix
+mining retry limits, and hover-pause ownership. Run `pnpm extension check`
+and `pnpm extension build` before review. Real Netflix
 playback with the matching cloud/daemon and AnkiConnect remains a separate live
 integration check; automated tests do not establish that result.
 
@@ -276,7 +276,7 @@ item in the tab; saving selected lines persists them. Language-matched timed
 lines alone can contribute heard evidence. An imported file should match the
 learning language selected in Savi.
 
-QA: `node extension/qa/spotify/build.mjs`, then serve `extension/qa/spotify/` on
+In `apps/extension`, run `node qa/spotify/build.mjs`, then serve `qa/spotify/` on
 localhost. It uses the production panel with a synthetic media clock and fake
 API responses, never the personal account, database, or real audio. This fixture
 is not evidence of live Spotify capture. Live verification needs Spotify sign-in
