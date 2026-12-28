@@ -1281,6 +1281,33 @@ mod tests {
     }
 
     #[test]
+    fn offline_outbox_survives_restart_and_conflicting_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("offline.db");
+        let mut e = enc_at("es", "casa", 1000);
+        let mut a = LearningAction::flagged("es", "casa", None);
+        assert_ne!(a.id, e.id);
+        {
+            let store = EventStore::open(&path).unwrap();
+            let queue = store.outbox(None);
+            queue.insert_encounter(&e).unwrap();
+            queue.insert_action(&a).unwrap();
+            // The process exits without an upload or acknowledgement.
+        }
+        let store = EventStore::open(&path).unwrap();
+        let queue = store.outbox(None);
+        e.surface = "other".into();
+        a.lemma = "other".into();
+        queue.insert_encounter(&e).unwrap();
+        queue.insert_action(&a).unwrap();
+        let events = queue.pending_encounters(10).unwrap();
+        let actions = queue.pending_actions(10).unwrap();
+        assert_eq!((events.len(), actions.len()), (1, 1));
+        assert_eq!(events[0].surface, "casa");
+        assert_eq!(actions[0].lemma, "casa");
+    }
+
+    #[test]
     fn insert_encounter_is_idempotent_on_id() {
         let store = EventStore::open_in_memory().unwrap();
         let e = enc_at("ja", "黙秘", 1000);

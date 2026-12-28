@@ -24,8 +24,13 @@ and works before installing dependencies. Each command also has a
 The first writer can use the primary development branch in place. Other
 writers receive unique branches under work/ and separate directories under
 ~/.codex/worktrees. A short shared lock protects registry updates. Use the
-reported path for all source changes, builds and tests. Choose a separate
-SAVI_QA_PORT for each browser suite. Keep service ports, databases and device
+reported path for all source changes, builds and tests. New leases reserve distinct web,
+cloud, browser test, mobile, desktop and hot reload ports. The guarded commands use them
+automatically. Set SAVI_QA_PORT for additional suites in the same lease.
+A busy port fails instead of attaching to another writer's service.
+SAVI_WEB_PORT, SAVI_CLOUD_PORT, SAVI_DESKTOP_PORT, SAVI_MOBILE_PORT and
+SAVI_HMR_PORT override defaults.
+Use SAVI_LEASE_ID to assert a specific ID in a shell without agent identity. Keep service ports, databases and device
 deployments separate. Do not run two deployments against one connected phone.
 
 A task starts from a commit. If another task needs a change in progress,

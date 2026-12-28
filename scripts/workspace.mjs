@@ -2,7 +2,7 @@
 // Serialize allocation and retirement across Claude, Codex and shells.
 // A lease is released by its owner, never by a timeout.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -135,8 +135,16 @@ function start(items, save, args) {
     "--end-of-options",
     ref + "^{commit}",
   );
+  // Reserve non-overlapping ports under the same lock as the lease.
+  const taken = new Set(items.filter((i) => !i.finished).map((i) => i.port));
+  const free = Array.from({ length: 4000 }, (_, i) => 20000 + 6 * i).filter(
+    (p) => !taken.has(p),
+  );
+  requireThat(free.length, "No free workspace port ranges");
   const item = {
     id,
+    port: free[randomInt(free.length)],
+    session: process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID,
     task,
     parent,
     started: Date.now(),
@@ -170,6 +178,12 @@ function finish(items, save, args) {
   const index = items.findIndex((item) => item.id === id);
   const item = items[index];
   requireThat(item && !item.finished, "Unknown or released lease");
+  const session =
+    process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID;
+  requireThat(
+    !session || !item.session || session === item.session,
+    "This lease belongs to a different session.",
+  );
   const p = workdir(item);
   requireThat(
     branch(p) === item.branch && !pending(p),

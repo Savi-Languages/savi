@@ -18,12 +18,31 @@ const visual = /color|background|shadow|border|outline|font|^--coast-/i;
 const effects = /animation|transition|transform|scale|rotate|translate/i;
 const preference = /\(prefers-reduced-motion:\s*no-preference\)/i;
 
+const hosts = /^(packages\/ui|apps\/(web|desktop|mobile))\/src\//;
+const fillAsInk = /var\(\s*--coast-accent\s*[,)]/;
+const utilityColor =
+  /\btext-(?:white\b|black\b|[a-z]+-\d{2,3}\b|\[(?:#|rgb|hsl|oklch|red\]))/;
+const fadedText =
+  /\btext-(?!(?:xs|sm|base|lg|\d?xl)\/)[\w-]+\/(?:\d{1,2}\b|\[)/;
+const fadedBlock = /(?:^|[\s:])(?<!disabled:)opacity-[1-9]\d?\b/;
+const textRule = "Keep text opaque and use a semantic foreground token";
+
+function dimmed(selector, value) {
+  if (!/^(?:0?\.\d+|[1-9]\d?%)$/.test(value)) return false;
+  const decorative = /(?:^|\s)(?:svg|img|from|to|\d+%)$/;
+  const disabled = /:disabled|\[aria-disabled=["']?true/;
+  return !selector.split(",").every((part) => {
+    return disabled.test(part) || decorative.test(part.trim());
+  });
+}
+
 async function css(file, text, report, tokens) {
   const ast = await styles.css.parse(text, { filepath: file });
   function visit(node, active, motion, interactive) {
+    let selector = "";
     if (node.type === "css-rule") {
       const start = node.source.start.offset;
-      const selector = text.slice(start, text.indexOf("{", start));
+      selector = text.slice(start, text.indexOf("{", start));
       active ||= /\.coast-|\[data-coast\b/.test(selector);
       interactive ||= /:(hover|active|focus)/.test(selector);
     }
@@ -35,6 +54,13 @@ async function css(file, text, report, tokens) {
           (q) => preference.test(q.value) && !/\bnot\b/i.test(q.value),
         );
     }
+    // Check explicit pairs in either declaration order. A fill alone
+    // can be a graphic or inherit its text color from another selector.
+    const accentFill = node.nodes?.some(
+      (decl) =>
+        /^(background|background-color)$/.test(decl.prop) &&
+        /^var\(\s*--coast-accent\s*\)$/.test(decl.value?.text),
+    );
     for (const child of node.nodes ?? []) {
       if (child.type !== "css-decl") {
         visit(child, active, motion, interactive);
@@ -49,6 +75,22 @@ async function css(file, text, report, tokens) {
       const v = value.text ?? "";
       for (const [, name] of v.matchAll(/var\(\s*(--coast-[\w-]+)/g)) {
         if (tokens && !tokens.has(name)) warn("Unknown Coast token " + name);
+      }
+      if (prop === "opacity" && dimmed(selector, v)) warn(textRule);
+      if (
+        accentFill &&
+        prop === "color" &&
+        !/^var\(\s*--coast-on-accent\s*\)$/.test(v)
+      ) {
+        warn("Use --coast-on-accent on --coast-accent fills");
+      }
+      if (
+        prop === "color" &&
+        !neutral.test(v) &&
+        (!v.startsWith("var(") || fillAsInk.test(v) || literal.test(v))
+      ) {
+        warn(textRule);
+        continue;
       }
       if (!active && !/var\(\s*--coast-/.test(v)) continue;
       if (prop.startsWith("--") && file === palette) continue;
@@ -94,6 +136,19 @@ async function jsx(file, text, report) {
   }
   const raw = (node) => text.slice(...node.range);
   function visit(node, active) {
+    // Include class strings in maps, template literals and shared constants.
+    const value =
+      node.type === "TemplateElement" ? node.value.cooked : node.value;
+    if (
+      (node.type === "Literal" || node.type === "TemplateElement") &&
+      typeof value === "string" &&
+      (utilityColor.test(value) ||
+        fadedText.test(value) ||
+        fadedBlock.test(value) ||
+        (value.includes("text-[") && fillAsInk.test(value)))
+    ) {
+      report(node.loc.start.line, textRule);
+    }
     if (node?.type === "JSXElement") {
       const tag = node.openingElement;
       const name = raw(tag.name);
@@ -107,6 +162,23 @@ async function jsx(file, text, report) {
         (!!cls && marker.test(raw(cls))) ||
         (!!style && marker.test(raw(style)));
       const warn = (msg) => report(tag.loc.start.line, msg);
+      if (style) {
+        const props = style.value?.expression?.properties ?? [];
+        for (const prop of props) {
+          const key = prop.key?.name ?? prop.key?.value;
+          const value = prop.value?.value;
+          if (key === "opacity" && value > 0 && value < 1) warn(textRule);
+          if (key !== "color") continue;
+          if (
+            !active &&
+            typeof value === "string" &&
+            !neutral.test(value) &&
+            (!value.startsWith("var(") || fillAsInk.test(value))
+          ) {
+            warn(textRule);
+          }
+        }
+      }
       if (active) {
         if (
           theme &&
@@ -195,6 +267,7 @@ export async function scan(
 ) {
   const issues = [];
   let checked = 0;
+  let usesCoast = false;
   const tokens = new Set();
   if (files.includes(palette)) {
     const ast = await styles.css.parse(read(palette), { filepath: palette });
@@ -217,11 +290,13 @@ export async function scan(
       if (e.code === "ENOENT") continue;
       throw e;
     }
-    if (!file.startsWith(kit) && !marker.test(text)) continue;
+    const coast = file.startsWith(kit) || marker.test(text);
+    if (!coast && !hosts.test(file)) continue;
+    usesCoast ||= coast;
     checked++;
     issues.push(...(await lint(file, text, tokens)));
   }
-  if (checked && ![...tokens].some((name) => name.startsWith("--coast-"))) {
+  if (usesCoast && ![...tokens].some((name) => name.startsWith("--coast-"))) {
     issues.push(palette + ": Missing shared Coast palette");
   }
   return { checked, issues };
@@ -229,7 +304,7 @@ export async function scan(
 
 if (isMain(import.meta.url)) {
   const { checked, issues } = await scan();
-  console.log("Soak Coast source files matched: " + checked);
+  console.log("Soak UI source files checked: " + checked);
   if (issues.length) {
     console.error(issues.join("\n"));
     process.exitCode = 1;

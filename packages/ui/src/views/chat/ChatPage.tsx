@@ -374,8 +374,7 @@ export default function ChatPage({
                 onClick={() => setShowDebrief(true)}
                 className={
                   "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] " +
-                  "font-medium text-accent-ink transition-opacity " +
-                  "hover:opacity-90"
+                  "font-medium text-accent-ink hover:underline"
                 }
               >
                 See how it went

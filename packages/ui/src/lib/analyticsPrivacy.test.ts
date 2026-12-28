@@ -317,3 +317,17 @@ describe("the PostHog init config both hosts spread", () => {
     }
   });
 });
+
+it("discards sensitive fields in custom events and nested fault facts", () => {
+  const data = redactCapturedEvent({
+    properties: {
+      episode_id: "id",
+      transcript: "text",
+      lemma: "casa",
+      path: "/home",
+      facts: { detail: "raw", count: 2, libraryId: "id" },
+    },
+    $set: { refreshToken: "secret", transcript_text: "private" },
+  });
+  expect(data).toEqual({ properties: { facts: { count: 2 } }, $set: {} });
+});

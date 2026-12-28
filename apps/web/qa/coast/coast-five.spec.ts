@@ -1,3 +1,4 @@
+import { contrast } from "../contrast";
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -67,3 +68,22 @@ test("Android Coast screens match Studio at 412 by 892", async ({
     expect.soft(differences, id).toBe(0);
   }
 });
+
+for (const theme of ["dark", "light"]) {
+  test("Studio defaults keep " + theme + " text opaque", async ({ page }) => {
+    const url = "/qa/coast-five.html" + (theme === "dark" ? "?night" : "");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const cases = [
+      ["shows", ".search input", "placeholder"],
+      ["reader", ".token rt", "study"],
+      ["answer", ".rating3 small", "text"],
+    ] as const;
+    for (const [id, selector, role] of cases) {
+      await page.goto("about:blank");
+      await page.goto(url + "#" + id);
+      const screen = page.locator("#device");
+      await expect(screen).toHaveAttribute("data-theme", theme);
+      await contrast(screen.locator(selector).first(), role);
+    }
+  });
+}

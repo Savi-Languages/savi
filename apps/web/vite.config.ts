@@ -46,6 +46,8 @@ export default defineConfig({
     ),
   },
   server: {
+    port: Number(process.env.SAVI_WEB_PORT ?? 5173),
+    strictPort: true,
     proxy: {
       "/v2": { target: cloudProxy, changeOrigin: true },
     },

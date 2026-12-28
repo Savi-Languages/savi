@@ -135,6 +135,29 @@ async fn read_endpoints_require_auth() {
 }
 
 #[tokio::test]
+async fn replayed_ids_cannot_replace_saved_events() {
+    let app = app();
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../savi-core/tests/wire.json"))
+            .unwrap();
+    let mut batch = data["batch"].clone();
+    batch["reviews"] = serde_json::json!([]);
+    batch["sessions"] = serde_json::json!([]);
+    for stored in [2, 0] {
+        let request = post("/v2/events", batch.clone());
+        let (status, body) = send(&app, request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["stored"], stored);
+        batch["actions"][0]["lemma"] = "other".into();
+        batch["encounters"][0]["surface"] = "other".into();
+    }
+    let (status, report) = send(&app, get("/v2/words/es/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["wordBox"][0]["lemma"], "casa", "{report}");
+    assert!(!report.to_string().contains("other"));
+}
+
+#[tokio::test]
 async fn ingest_then_report_projects_in_the_cloud() {
     let app = app();
     // 黙秘 heard twice (→ word box); 容疑者 flagged (→ word box).

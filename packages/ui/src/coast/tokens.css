@@ -3,7 +3,8 @@
 :root,
 [data-coast="dark"] {
   color-scheme: dark;
-  --coast-switch: #576e89;
+  --coast-switch: #728aa9;
+  --coast-switch-active: #3c7be6;
   --coast-capture-alt: #126d8d;
   --coast-danger: #ff9fa8;
   --coast-success: #72deb5;
@@ -17,6 +18,10 @@
   --coast-soft: #192b42;
   --coast-ink: #f4f8ff;
   --coast-muted: #aec3dc;
+  --coast-study-blue: #a9ddff;
+  --coast-study-amber: #ffcf86;
+  --coast-study-slate: #d4dcee;
+  --coast-speaking: #8ec0ff;
   --coast-focus: #8ec0ff;
   --coast-accent: #2462de;
   --coast-on-accent: #ffffff;
@@ -32,20 +37,39 @@
   --coast-warning-surface: #fff3bd;
   --coast-line: #e1e9f2;
   --coast-inverse: #ffffff;
-  --coast-switch: #afc0d5;
+  --coast-switch: #7085a0;
+  --coast-switch-active: #1355e5;
   --coast-wash: #eaf2ff;
   --coast-canvas: #ffffff;
   --coast-surface: #ffffff;
   --coast-soft: #f1f5f9;
   --coast-ink: #101e33;
   --coast-muted: #4b617e;
+  --coast-study-blue: #074293;
+  --coast-study-amber: #713b00;
+  --coast-study-slate: #344f6a;
+  --coast-speaking: #1045b8;
   --coast-focus: #1658df;
   --coast-accent: #1355e5;
   --coast-on-accent: #ffffff;
   --coast-selected-shadow: 0 1px 5px #132e4c12, 0 1px 2px #132e4c14;
 }
 
+/* Filled controls and links need different blues on dark surfaces.
+ * Resolve the alias again inside local theme boundaries (e.g. Night). */
+:root,
+[data-coast] {
+  --coast-link: var(--coast-focus);
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--coast-muted);
+  opacity: 1;
+}
+
 :root {
+  --coast-on-art: #ffffff;
+  --coast-on-paper: #1045b8;
   --coast-destructive-fill: #bd3548;
   --coast-chart-watch: #90bfff;
   --coast-chart-review: #009f8c;

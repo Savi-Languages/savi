@@ -1,0 +1,104 @@
+# Engineering decisions and verification
+
+## Running checks
+
+Install dependencies with `pnpm install --frozen-lockfile`. The root prepare
+script installs a pre-commit check when no hook already exists. Existing
+custom hooks stay intact. To integrate a custom hook, run
+`node scripts/verify.mjs --staged` from it. Checks in CI run independently.
+Use the [workspace manager](../workspaces.md) before editing.
+
+| Command | Coverage |
+| --- | --- |
+| `pnpm verify --staged` | Staged file widths, whitespace, reference changes and new error handling |
+| `pnpm verify` | Changes since the local main merge base, uncommitted files, shared checks and relevant test suites |
+| `pnpm verify --native` | Wire compatibility, offline outbox, duplicate events and disclosure |
+| `pnpm test` | Full [test suite](../../scripts/README.md) |
+| `pnpm test:visual` | Coast references and appearance on configured browsers |
+
+Check [CI and release](ci-cd.md), [mobile QA](../testing/mobile-review-qa.md)
+and [repair](repair.md) when preparing changes. Run focused tests first.
+Automated checks identify known mistakes. Inspect each changed behavior,
+including unsupported clients and differences between native webviews.
+Use private synthetic fixtures. Never upload personal recordings, credentials,
+migration data, user databases or private diagnostics.
+
+## Architecture and compatibility
+
+The shared UI is a source library. Run it through a host. Use the existing
+Coast controls, including the shared choice control for mutually exclusive
+options. Keep dynamic measurements in markup and visual styles in shared CSS.
+Verify the [current migration](coast-migration.md) and reviewed references
+before starting a new implementation. Test WebKitGTK, WKWebView and WebView2
+compatibility when selecting browser APIs. Keep the desktop app in the Dock
+and app switcher. Preserve the tray, local sidecars and operating system
+permission flows. Use the platform adapters for capture and local processes.
+
+Use `pnpm dev:local:web` or `pnpm dev:local:desktop` for local development.
+Web uses the service worker by default. Use `--no-sw` to test the fallback.
+A local cloud still verifies real logins. Local `--db`, remote development
+and production commands can write live data. Keep these out of routine tests.
+Build the desktop bundle on its target OS. The root version is shared across
+the workspace, including the packaged extension. Use `pnpm version:set X.Y.Z`
+and review whether the change is a feature or a patch.
+
+Keep savi-core lean and independent of host SDKs. Share study presentation
+through savi-study. The Rust axum cloud owns aggregate projections, AI calls
+and scene prompts. Keep provider-specific work behind the server interface
+and Postgres portable. Keep the daemon free of cloud credentials. The client
+provisions trust and drains the SQLite outbox. LAN query tokens remain
+LAN-only. Keep API keys out of distributed builds. Preserve existing
+transcript processing and account deletion guarantees. Changes to encryption,
+cloud providers, sync platforms, UI frameworks or capture scope need explicit
+founder review.
+
+Keep Rust and TypeScript wire contracts compatible with older clients.
+Document each changed route or table in its own reference in the same commit.
+The checks recognize literal Axum route registrations and common SQL table
+statements. Review payload semantics, generated routes, data migrations,
+indexes and handler-only changes separately. Check [cloud](../cloud-api/README.md),
+[daemon](../daemon-api/README.md) and [database](../database/README.md)
+references and their indexes.
+
+## Consent and event integrity
+
+Keep ambient audio on the device. Transcribe locally. Aggregate short windows
+into session and source events before upload. Capture writes first to SQLite
+and must continue offline. Preserve immutable client UUIDs and retry-safe
+push-only ingestion. Corrections append events. Derive knowledge, SRS,
+streaks and other projections from the log. Mutable profile settings have
+their own update semantics.
+
+Keep ambient capture separate from explicitly initiated playback capture.
+The extension handles attended subtitled playback. Never enable ambient
+browser or mobile capture. Android MediaProjection and iOS ReplayKit require
+system consent. Respect protected content, exclude the app's own Android
+playback, bound private storage and require review before transcript import.
+Keep personal-only capture out of product builds. Deliberately saved library
+audio is local first with optional sync disabled by default. Transcripts have
+a separate preference. Preserve the disclosure for stored practice sessions.
+Review [the immersion loop](../learning/immersion-loop-design.md) and
+[observability](../operations/observability.md) for the relevant data flows.
+
+## Diagnostics
+
+Use the existing fault model and shared summaries. Normalize unexpected
+failures with `toSaviError`. Preserve the underlying cause and distinguish
+the activity from the reason it failed. Keep actionable summaries stable
+across screens. Display the deepest cause and make local diagnostics
+available on demand. Report once at creation, including retried failures.
+Use expected faults only for intentional control flow. Record a reason
+for exceptions. Keep server logs structured and separate from analytics.
+Send only approved codes, fixed summaries and numeric or boolean facts.
+Never send raw details, user text, identifiers, paths or episode titles.
+Review telemetry fields and data provenance whenever adding an event.
+
+## Product direction
+
+Preserve spaced retrieval, the Anki bridge, motivation through autonomy
+and competence, and evidence-based progression toward conversation.
+Choose language-specific analyzers and preserve current Japanese and
+Spanish learning behavior. Explain design tradeoffs with evidence.
+Record durable decisions in the owning reference. Keep temporary plans,
+fix logs and QA reports in issues or pull requests. Explain constraints
+and surprising failures in comments. Remove obsolete implementations.

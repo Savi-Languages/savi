@@ -228,7 +228,7 @@
   height: 30px;
   background: linear-gradient(
       90deg,
-      var(--coast-accent) var(--played),
+      var(--coast-focus) var(--played),
       var(--coast-line) var(--played)
     )
     center/100% 4px no-repeat;
@@ -238,7 +238,7 @@
   border-radius: 50%;
   width: 10px;
   height: 10px;
-  background: var(--coast-accent);
+  background: var(--coast-focus);
 }
 .reading-reader[data-mode] .reading-passage.is-active {
   box-shadow: none;
@@ -291,7 +291,7 @@
   letter-spacing: 0.02em;
 }
 .playback-screen[data-mode] .line.active {
-  color: var(--coast-focus);
+  color: var(--coast-study-blue);
 }
 
 .playback-screen[data-mode] .line .line-text {
@@ -374,17 +374,17 @@
   border-radius: 9px;
   overflow: hidden;
   background: var(--coast-line);
-  color: var(--coast-accent);
+  color: var(--coast-link);
   pointer-events: none;
 }
 .playback-screen[data-mode] .seek-row progress::-webkit-progress-bar {
   background: var(--coast-line);
 }
 .playback-screen[data-mode] .seek-row progress::-webkit-progress-value {
-  background: var(--coast-accent);
+  background: var(--coast-focus);
 }
 .playback-screen[data-mode] .seek-row progress::-moz-progress-bar {
-  background: var(--coast-accent);
+  background: var(--coast-focus);
 }
 .playback-screen[data-mode] .seek-row input[type="range"] {
   height: 44px;
@@ -396,7 +396,7 @@
   width: 11px;
   height: 11px;
   border-radius: 100%;
-  background: var(--coast-accent);
+  background: var(--coast-focus);
 }
 .playback-screen[data-mode] .controls .buttons-row {
   width: 100%;
@@ -595,7 +595,6 @@ dialog.coast-dialog[open] .pref-find + p {
   font: inherit;
 }
 .reading-reader[data-mode="read"] .reading-word rt {
-  opacity: 0.83;
   font:
     600 0.44em/1.05 "Hiragino Kaku Gothic ProN",
     sans-serif;

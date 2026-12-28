@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import ts from "typescript";
+import { minimumContrast, type ContrastRole } from "./contrast";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,19 +98,58 @@ it.each(["light", "dark"])("keeps %s text and focus legible", (mode) => {
       ([, name, hex]) => [name, luminance(hex) + 0.05],
     ),
   );
-  function pair(a: string, b: string, minimum = 4.5) {
+  function pair(a: string, b: string, role: ContrastRole = "text") {
     const ratio = colors.get(a)! / colors.get(b)!;
     expect(Math.max(ratio, 1 / ratio), a + " on " + b).toBeGreaterThanOrEqual(
-      minimum,
+      minimumContrast[role],
     );
   }
+  if (mode === "dark") {
+    expect(block).toContain("--coast-canvas: #091524;");
+  }
+  expect(tokens).toContain("--coast-link: var(--coast-focus);");
   pair("on-accent", "accent");
-  for (const surface of ["canvas", "soft", "surface"]) {
-    pair("ink", surface);
-    pair("muted", surface);
+  pair("inverse", "speaking", "study");
+  pair("inverse", "warning");
+  pair("inverse", "focus");
+  pair("on-accent", "switch", "control");
+  pair("on-accent", "switch-active", "control");
+  for (const surface of ["canvas", "soft", "surface", "wash"]) {
+    pair("ink", surface, "study");
+    pair("study-blue", surface, "study");
+    pair("study-amber", surface, "study");
+    pair("study-slate", surface, "study");
+    pair("muted", surface, "secondary");
+    pair("switch", surface, "control");
+    pair("switch-active", surface, "control");
     pair("danger", surface);
     pair("success", surface);
     pair("warning", surface);
-    pair("focus", surface, 3);
+    pair("focus", surface);
+  }
+});
+
+it.each(["light", "dark"])("keeps the %s Studio palette in sync", (mode) => {
+  const app = tokens.split(`[data-coast="${mode}"]`)[1].split("}")[0];
+  const selector =
+    mode === "light"
+      ? "[data-coast-studio] {"
+      : '[data-coast-studio][data-theme="dark"]';
+  const studio = tokens.split(selector)[1].split("}")[0];
+  function value(block: string, role: string) {
+    const hex = block.split("--coast-" + role + ": #")[1].split(";")[0];
+    return hex.length === 3 ? hex.replace(/./g, "$&$&") : hex;
+  }
+  for (const [local, shared] of Object.entries({
+    bg: "canvas",
+    surface: "surface",
+    soft: "soft",
+    wash: "wash",
+    ink: "ink",
+    muted: "muted",
+    sea: "focus",
+    bright: "accent",
+  })) {
+    expect(value(studio, "studio-" + local), local).toBe(value(app, shared));
   }
 });

@@ -4,7 +4,7 @@
   "version": "0.87.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5196",
+    "dev": "node ../../scripts/web-dev.mjs --mobile",
     "build": "tsc --noEmit && vite build",
     "sync": "pnpm build && cap sync",
     "ios": "cap open ios",

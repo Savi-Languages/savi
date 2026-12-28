@@ -42,7 +42,7 @@
   height: 60px;
   background: var(--coast-surface);
   border-radius: 12px;
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 .coast-activity-file p {
   font-size: 14px;
@@ -57,7 +57,7 @@
   background: var(--coast-accent);
   border-radius: 30px;
   cursor: pointer;
-  color: var(--coast-surface);
+  color: var(--coast-on-accent);
 }
 .coast-activity-file label:focus-within {
   outline: 2px solid var(--coast-ink);
@@ -65,7 +65,7 @@
 }
 .coast-activity-file a {
   justify-content: center;
-  color: var(--coast-accent);
+  color: var(--coast-link);
   font-weight: 650;
 }
 .coast-history-import fieldset button:disabled {

@@ -112,6 +112,7 @@
 }
 
 .discover-page > article p.coast-pick-preview {
+  color: var(--coast-ink);
   margin-bottom: 8px;
   overflow: hidden;
   text-overflow: ellipsis;

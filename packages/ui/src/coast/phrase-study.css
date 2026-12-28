@@ -5,7 +5,7 @@ dialog.coast-dialog[open] [data-phrase] .study-entry span {
   width: auto;
   margin: 0;
   font-size: 15px;
-  color: var(--coast-muted);
+  color: var(--coast-study-blue);
 }
 dialog.coast-dialog[open] [data-phrase] .reader-meanings > div {
   justify-content: flex-end;

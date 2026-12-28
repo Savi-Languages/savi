@@ -1,0 +1,64 @@
+{
+  "batch": {
+    "encounters": [
+      {
+        "id": "7552a112-b93d-46a9-ad0a-4767cc7d07d0",
+        "lang": "es",
+        "surface": "casa",
+        "reading": null,
+        "pos": null,
+        "source": null,
+        "encounterContext": "hover_glossed",
+        "gloss": "house",
+        "hoverDwellMs": 1010,
+        "occurredAtMs": 12,
+        "createdAtMs": 13
+      }
+    ],
+    "actions": [
+      {
+        "id": "9d0aa86c-1b46-4f1a-a6cc-3c217984cccd",
+        "kind": "flagged",
+        "lang": "es",
+        "lemma": "casa",
+        "pos": null,
+        "source": null,
+        "intervalDays": null,
+        "occurredAtMs": 18,
+        "createdAtMs": 19
+      }
+    ],
+    "sessions": [
+      {
+        "id": "b8cdd2ae-bd34-4535-84fb-4969b5837d58",
+        "lang": "es",
+        "kind": "ambient",
+        "source": "ambient:example",
+        "engagedMs": 2450,
+        "startedAtMs": 1,
+        "endedAtMs": 2451,
+        "tzOffsetMin": 0,
+        "speakingMs": 1700,
+        "spokenTokenCount": 2,
+        "createdAtMs": 2452
+      }
+    ],
+    "reviews": [
+      {
+        "id": "7c2629c2-ba14-4fc0-8362-838e342f99d2",
+        "lang": "es",
+        "lemma": "casa",
+        "senseKey": "house",
+        "gloss": "house",
+        "direction": "comprehension",
+        "rating": 3,
+        "occurredAtMs": 2500,
+        "createdAtMs": 2501
+      }
+    ]
+  },
+  "response": {
+    "stored": 4,
+    "maxSeq": 7
+  }
+}

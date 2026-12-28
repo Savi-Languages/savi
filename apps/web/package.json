@@ -7,7 +7,7 @@
     "test": "node --test e2e/native-playback-wait.test.mjs e2e/qa-entry.test.mjs",
     "test:mobile": "playwright test",
     "test:offline": "pnpm build && node --test qa/offline-shell.test.mjs",
-    "dev": "vite",
+    "dev": "node ../../scripts/web-dev.mjs",
     "build": "vite build && vite build --config vite.sw.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

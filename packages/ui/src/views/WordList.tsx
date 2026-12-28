@@ -304,11 +304,11 @@ function WordRow({ word }: { word: WordListRow }) {
             >
               <span>
                 met{" "}
-                <span className={"tabular-nums text-text/80"}>
+                <span className={"tabular-nums text-text"}>
                   {word.exposures}×
                 </span>{" "}
                 over{" "}
-                <span className="tabular-nums text-text/80">
+                <span className="tabular-nums text-text">
                   {word.exposureDays}
                 </span>{" "}
                 day
@@ -384,7 +384,7 @@ function Figure({
         "cursor-help decoration-dotted underline-offset-2 hover:underline"
       }
     >
-      {label} <span className="tabular-nums text-text/80">{value}</span>
+      {label} <span className="tabular-nums text-text">{value}</span>
     </span>
   );
 }

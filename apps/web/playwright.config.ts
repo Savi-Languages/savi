@@ -1,5 +1,14 @@
 import { defineConfig } from "@playwright/test";
-const port = Number(process.env.SAVI_QA_PORT ?? 5194);
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const guard = fileURLToPath(
+  new URL("../../scripts/guard.mjs", import.meta.url),
+);
+const port = Number(execFileSync(process.execPath, [guard, "qa"]));
+if (!Number.isInteger(port) || port < 1 || port > 65535)
+  throw Error("Invalid workspace QA port");
+process.env.SAVI_QA_PORT = String(port);
 export default defineConfig({
   // Twice Playwright's default. Which tests hit 30s on a loaded Windows VM
   // changed from run to run, Chromium included, and one timed out in
@@ -19,11 +28,13 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   outputDir: "../../.test-runtime/mobile-review/results",
-  reporter: [["list"]],
+  reporter: process.env.SAVI_REQUIRED_VISUAL
+    ? [["list"], ["./qa/required-visual.ts"]]
+    : [["list"]],
   webServer: {
     command: `pnpm dev --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}/qa/`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
   },
   projects: [
     {
