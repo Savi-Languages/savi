@@ -49,10 +49,13 @@ keeps its own dependency tree and lockfile.
 To check several clients from the same revision, run
 `pnpm check:clients web desktop android` or supply any combination of
 `web`, `desktop`, `android`, `ios` and `extension`. Install Chromium
-with `pnpm --filter @savi/web exec playwright install chromium` for web.
+with `pnpm --filter @savi/web exec playwright install chromium` for the
+web and extension checks.
 The command checks versions first, runs builds serially and prints the
 commit, dirty flag, host, build and smoke results. Mobile uses the isolated
-QA variant. Native and extension launches remain explicit checks.
+QA variant. Chromium launches the offline web shell and the unpacked
+extension settings in temporary profiles. Native launch, video capture
+and cross-client playback still need separate checks.
 
 For cross-client verification use a disposable test account. Capture the
 same phrase at two times, open the second occurrence on desktop and save

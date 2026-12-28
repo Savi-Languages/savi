@@ -38,7 +38,7 @@ test("builds the QA pair once, keeping device smoke open", async () => {
   );
 });
 
-test("version drift stops builds and individual failures remain visible", async () => {
+test("stops on version drift and records failures", async () => {
   const skipped = await checkClients(["web"], "linux", () => 1);
   assert.equal(skipped.checks[0].build, "unrun");
   const report = await checkClients(["extension", "web"], "linux", (args) =>
@@ -50,7 +50,7 @@ test("version drift stops builds and individual failures remain visible", async 
   assert.equal(report.checks[1].smoke, "offline shell passed");
 });
 
-test("distinguishes failed smoke and shell tests from compilation", async () => {
+test("reports test and build failures separately", async () => {
   const result = await checkClients(
     ["web", "desktop", "android"],
     "win32",
@@ -66,4 +66,15 @@ test("distinguishes failed smoke and shell tests from compilation", async () => 
   assert.equal(desktop.tests, "failed");
   assert.equal(desktop.build, "unrun");
   assert.equal(android.build, "passed");
+});
+
+test("launches the unpacked extension after building it", async () => {
+  const calls = [];
+  const { checks } = await checkClients(["extension"], "win32", (args) => {
+    calls.push(args);
+    return Number(args.includes("qa/extension-shell.test.mjs"));
+  });
+  assert.ok(calls.some((args) => args.includes("build:extension")));
+  assert.equal(checks[0].build, "passed");
+  assert.equal(checks[0].smoke, "failed");
 });

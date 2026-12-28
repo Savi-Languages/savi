@@ -21,6 +21,14 @@ const tasks = {
     ["extension", "build:extension"],
     ["exec", "node", "scripts/extension-manifest.mjs"],
     ["extension", "workspace", "@project/client", "run", "build"],
+    [
+      "--filter",
+      "@savi/web",
+      "exec",
+      "node",
+      "--test",
+      "qa/extension-shell.test.mjs",
+    ],
   ],
   desktop: [["test:desktop-shell"], ["build:desktop"]],
   android: [["build:android", "--qa"]],
@@ -51,7 +59,7 @@ export async function checkClients(targets, platform, run) {
   for (const [index, { commands }] of clients.entries()) {
     const check = checks[index];
     for (const args of commands) {
-      const phase = args.includes("qa/offline-shell.test.mjs")
+      const phase = args.includes("--test")
         ? "smoke"
         : args.includes("test:desktop-shell") ||
             args.includes("test:extension") ||
