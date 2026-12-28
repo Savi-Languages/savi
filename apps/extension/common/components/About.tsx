@@ -1,3 +1,4 @@
+import { releaseUrl, repositoryUrl } from '@project/common/project-links';
 import React from 'react';
 import Box from '@mui/material/Box';
 import MuiLink, { type LinkProps } from '@mui/material/Link';
@@ -221,7 +222,7 @@ const About = ({ appVersion, extensionVersion }: Props) => {
             <Box style={{ width: '100%', textAlign: 'center' }}>
                 <LogoIcon style={{ width: 48, height: 48 }} />
                 <br />
-                <Link variant="h5" href="https://github.com/Savi-Languages/asbplayer">
+                <Link variant="h5" href={repositoryUrl}>
                     Savi
                 </Link>
                 <br />
@@ -229,9 +230,7 @@ const About = ({ appVersion, extensionVersion }: Props) => {
                     <>
                         <Typography variant="caption">
                             {t('about.appVersion')}{' '}
-                            <Link href={`https://github.com/Savi-Languages/asbplayer/commit/${appVersion}`}>
-                                {appVersion}
-                            </Link>
+                            <Link href={`${repositoryUrl}/commit/${appVersion}`}>{appVersion}</Link>
                         </Typography>
                         <br />
                     </>
@@ -239,9 +238,7 @@ const About = ({ appVersion, extensionVersion }: Props) => {
                 {extensionVersion && (
                     <Typography variant="caption">
                         {t('about.extensionVersion')}{' '}
-                        <Link href={`https://github.com/Savi-Languages/asbplayer/releases/tag/v${extensionVersion}`}>
-                            {extensionVersion}
-                        </Link>
+                        <Link href={releaseUrl(extensionVersion)}>{extensionVersion}</Link>
                     </Typography>
                 )}
             </Box>

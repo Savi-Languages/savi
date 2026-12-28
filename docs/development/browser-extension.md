@@ -66,6 +66,14 @@ repository. Translation sync is manual on main and requires the Crowdin
 integration. Credentials stay in the hosting service. Configure and verify
 the relevant integrations before the first manual run.
 
+## Languages
+
+The browser reads `common/supported-languages.json` and packages the matching
+files under `common/locales/`. Run `node apps/extension/scripts/check-resources.mjs`
+from the repository root after adding a language. The standalone client's
+release feed is separate. Enabling the companion player lets it offer extra
+languages. Bundled translations always take priority over cached strings.
+
 ## Optional tools
 
 The [Anki plugin](../../apps/extension/plugins/anki/asbplayer-plugin/config.md)

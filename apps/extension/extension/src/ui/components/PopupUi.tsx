@@ -1,3 +1,4 @@
+import { guideUrl } from '@project/common/project-links';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import CssBaseline from '@mui/material/CssBaseline';
 import ThemeProvider from '@mui/material/styles/ThemeProvider';
@@ -75,7 +76,7 @@ export function PopupUi({ commands }: Props) {
     }, []);
 
     const handleOpenUserGuide = useCallback(() => {
-        browser.tabs.create({ active: true, url: 'https://github.com/Savi-Languages/asbplayer/blob/main/SAVI.md' });
+        browser.tabs.create({ active: true, url: guideUrl });
     }, []);
 
     const { requestingActiveTabPermission, tabRequestingActiveTabPermission } = useRequestingActiveTabPermission();

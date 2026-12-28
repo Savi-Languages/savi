@@ -1,5 +1,9 @@
 import { LocalizationConfig, fetchExtensionConfig } from './extension-config';
-import { SettingsProvider, supportedLanguages as defaultSupportedLanguages } from '@project/common/settings';
+import {
+    SettingsProvider,
+    SubtitleListPreference,
+    supportedLanguages as defaultSupportedLanguages,
+} from '@project/common/settings';
 import { ExtensionSettingsStorage } from './extension-settings-storage';
 import type { PublicPath } from 'wxt/browser';
 
@@ -23,19 +27,22 @@ export const fetchLocalization = async (lang: string): Promise<Localization> => 
     );
 };
 
+const companionEnabled = async () =>
+    (await settings.getSingle('streamingSubtitleListPreference')) === SubtitleListPreference.app;
+
 export const fetchSupportedLanguages = async (): Promise<string[]> => {
+    if (!(await companionEnabled())) return defaultSupportedLanguages;
+
     const config = await fetchExtensionConfig();
-
-    if (config === undefined) {
-        return defaultSupportedLanguages;
-    }
-
-    return config.languages.map((c) => c.code);
+    const extra = config?.languages.map(({ code }) => code) ?? [];
+    return [...new Set([...defaultSupportedLanguages, ...extra])];
 };
 
 export const primeLocalization = async (lang: string): Promise<void> => {
     try {
-        let config = await fetchExtensionConfig();
+        if (defaultSupportedLanguages.includes(lang) || !(await companionEnabled())) return;
+
+        const config = await fetchExtensionConfig();
 
         if (config === undefined) {
             return;

@@ -2,7 +2,7 @@
 //
 // The Record button and the speed selector are `position: fixed`, which on a
 // full-bleed player (Netflix, YouTube fullscreen/theater) puts them over the
-// video — the intent SAVI.md describes. On YouTube's default watch page it does
+// video — as described in the extension guide. On YouTube's default watch page it does
 // not: the viewport is much wider than the video, so
 //
 //   - `right: 18px; top: 18px`  lands the Record button on YouTube's own

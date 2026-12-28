@@ -1,3 +1,4 @@
+import { guideUrl } from '@project/common/project-links';
 import { useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -213,7 +214,7 @@ const FinishedDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open
                             Settings
                         </Link>,
                         <p key={1} />,
-                        <Link href="https://docs.asbplayer.dev/docs/intro/" target="_blank" rel="noreferrer" key={2}>
+                        <Link href={guideUrl} target="_blank" rel="noreferrer" key={2}>
                             user guide
                         </Link>,
                     ]}

@@ -1,3 +1,4 @@
+import { guideUrl } from '@project/common/project-links';
 import Box from '@mui/material/Box';
 import {
     AsbPlayerToTabCommand,
@@ -564,7 +565,7 @@ export default function SidePanel({ dictionaryProvider, settingsProvider, settin
     );
 
     const handleOpenUserGuide = useCallback(() => {
-        browser.tabs.create({ active: true, url: 'https://github.com/Savi-Languages/asbplayer/blob/main/SAVI.md' });
+        browser.tabs.create({ active: true, url: guideUrl });
     }, []);
     const noOp = useCallback(() => {}, []);
 
