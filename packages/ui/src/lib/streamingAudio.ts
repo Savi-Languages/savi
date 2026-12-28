@@ -454,6 +454,14 @@ export class StreamingAudio {
           this.lookaheadScale = Math.max(0.25, this.lookaheadScale / 2);
           await this.append(sb, bytes);
         }
+        if (generation !== this.generation || this.destroyed) return;
+        if (plan.end === layout.starts.length && this.usesDurationHint()) {
+          // The catalog can overestimate the final fragment. Only trust a
+          // measured end after the last bytes have actually been appended.
+          const ranges = sb.buffered;
+          const end = ranges.length ? ranges.end(ranges.length - 1) : 0;
+          if (end > layout.starts[plan.end - 1]) layout.measuredEnd = end;
+        }
         this.failures = 0;
       }
     } catch (e) {

@@ -436,6 +436,17 @@ public class PlaybackResumptionTest {
         && nativeState().optBoolean("playing"));
   }
 
+  @Test public void remotePlayCanReplayAStandaloneEpisode() throws Exception {
+    seed(); connect(); foregroundApp();
+    controller.getTransportControls().play();
+    waitFor("Playing", () -> nativeState().optBoolean("playing"));
+    controller.getTransportControls().seekTo(29900);
+    waitFor("Completed", () -> nativeState().optBoolean("ended"));
+    controller.getTransportControls().play();
+    waitFor("Standalone replay", () -> nativeState().optBoolean("playing")
+        && controller.getPlaybackState().getPosition() < 5000);
+  }
+
   @Test public void coldPlayAfterCompletionStartsTheLateSuccessor() throws Exception {
     pauseAtEndThenQueue();
     releaseService();
@@ -460,17 +471,45 @@ public class PlaybackResumptionTest {
     assertEquals("qa-episode-8", savedEpisode());
   }
 
+  private SaviPlayback playbackPlugin() {
+    android.app.Activity activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+        .getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+        .iterator().next();
+    return (SaviPlayback) ((MainActivity) activity).getBridge()
+        .getPlugin("SaviPlayback").getInstance();
+  }
+
+  @Test public void retiredStatusAndLateClearReturnTheAdoptedTrack() throws Exception {
+    pauseAtEndThenQueue();
+    controller.getTransportControls().play();
+    waitFor("Next episode playing", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
+    controller.getTransportControls().seekTo(8000);
+    waitFor("Moved", () -> controller.getPlaybackState().getPosition() >= 7900);
+    releaseService();
+    for (String method : new String[]{"status", "queue"}) {
+      java.util.concurrent.atomic.AtomicReference<JSObject> result=new java.util.concurrent.atomic.AtomicReference<>();
+      main(() -> {
+        PluginCall request=new PluginCall(null, "SaviPlayback", "test", method, new JSObject()
+            .put("id", "qa-native").put("url", "").put("episodeId", "qa-next")) {
+          @Override public void resolve(JSObject state) { result.set(state); }
+        };
+        if (method.equals("status")) playbackPlugin().status(request);
+        else playbackPlugin().queue(request);
+      });
+      assertNotNull(method, result.get());
+      assertEquals("qa-next", result.get().getString("episodeId"));
+      assertTrue(result.get().optDouble("position") >= 7.9);
+      assertFalse(result.get().optBoolean("playing"));
+    }
+  }
+
   @Test public void withdrawalWhileServiceIsGoneClearsTheRecentQueue() throws Exception {
     seed(); connect(); foregroundApp(); playAndPause();
     queueSuccessor();
     releaseService();
     main(() -> {
-      android.app.Activity activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-          .getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
-          .iterator().next();
-      SaviPlayback plugin = (SaviPlayback) ((MainActivity) activity).getBridge()
-          .getPlugin("SaviPlayback").getInstance();
-      plugin.queue(call("queue", new JSObject().put("id", "qa-native")
+      playbackPlugin().queue(call("queue", new JSObject().put("id", "qa-native")
           .put("url", "").put("episodeId", "qa-next")));
     });
     assertFalse(context.getSharedPreferences(PlaybackResume.PREFERENCES, 0)

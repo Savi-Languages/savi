@@ -19,6 +19,8 @@ export interface StreamLayout {
   mediaEnd: number;
   /** The episode's length, seconds. */
   duration: number;
+  /** Actual end of the last append when the length was an estimate. */
+  measuredEnd?: number;
 }
 
 export interface FetchOptions {
@@ -63,7 +65,8 @@ export function hasFinalFragment(
   ranges: Array<[number, number]>,
 ): boolean {
   const last = layout.starts[layout.starts.length - 1];
-  const probe = last + Math.min(EDGE_SLACK_SEC, (layout.duration - last) / 2);
+  const duration = layout.measuredEnd ?? layout.duration;
+  const probe = last + Math.min(EDGE_SLACK_SEC, (duration - last) / 2);
   return ranges.some(([s, e]) => s <= probe && e > probe);
 }
 
@@ -74,7 +77,8 @@ export function planFetch(
   t: number,
   opts: FetchOptions,
 ): FetchPlan | null {
-  const { starts, offsets, mediaEnd, duration } = layout;
+  const { starts, offsets, mediaEnd } = layout;
+  const duration = layout.measuredEnd ?? layout.duration;
   const n = starts.length;
   if (n === 0) return null;
   const ranges = merged(buffered);

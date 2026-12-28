@@ -732,7 +732,9 @@ export default function PlayerView({
     return true;
   }, []);
   const stopGeneration = useRef(0);
+  const waitingForQueue = useRef(false);
   const stopPendingPlayback = useCallback(() => {
+    waitingForQueue.current = false;
     stopGeneration.current++;
     nativeTakeover.current = false;
     wantPlayRef.current = false;
@@ -2283,7 +2285,6 @@ export default function PlayerView({
 
   // An episode opened by notification may finish before the library resolves.
   // Carry only that completion across the load, never a seek or a takeover.
-  const waitingForQueue = useRef(false);
   const continueQueue = useCallback(
     (audio: HTMLAudioElement | null) => {
       waitingForQueue.current = false;
@@ -2298,9 +2299,10 @@ export default function PlayerView({
   useEffect(() => {
     if (!waitingForQueue.current) return;
     const audio = audioRef.current;
-    if (competing.current || !audio?.ended) waitingForQueue.current = false;
+    if (competing.current || !audio?.ended || expireSleepTimer())
+      waitingForQueue.current = false;
     else if (onEnded || !queueLoading) continueQueue(audio);
-  }, [continueQueue, onEnded, queueLoading, audioBlocked]);
+  }, [continueQueue, onEnded, queueLoading, audioBlocked, expireSleepTimer]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {

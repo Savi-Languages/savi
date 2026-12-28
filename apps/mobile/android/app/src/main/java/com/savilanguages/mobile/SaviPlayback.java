@@ -89,6 +89,12 @@ public class SaviPlayback extends Plugin {
         PlaybackResume next=PlaybackResume.decode(
             prefs.getString(PlaybackResume.NEXT, null), saved.owner);
         String target=call.getString("episodeId", "");
+        // The service may have promoted this file just before retirement.
+        // Return its clock so the bridge adopts it instead of disposing it.
+        if (saved.episodeId.equals(target)) {
+          call.resolve(PlaybackService.retiredSnapshot(getContext(), saved));
+          return;
+        }
         if (next != null && (target.isEmpty() || target.equals(next.episodeId)))
           prefs.edit().remove(PlaybackResume.NEXT).commit();
       } else {
@@ -124,7 +130,7 @@ public class SaviPlayback extends Plugin {
                 }
                 call.resolve();
               }
-              else if (s == null && "play".equals(action))
+              else if (s == null && ("play".equals(action) || "seek".equals(action)))
                 call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
               else if ("play".equals(action))
                 call.reject("Another recording replaced this player", "PLAYER_REPLACED");
@@ -169,8 +175,21 @@ public class SaviPlayback extends Plugin {
   @PluginMethod public void status(PluginCall call) {
     getActivity().runOnUiThread(() -> {
       PlaybackService s = PlaybackService.instance;
-      if (s != null && s.id.equals(call.getString("id"))) s.status(call);
-      else call.reject("Native playback is not available", "PLAYER_UNAVAILABLE");
+      if (s != null && s.id.equals(call.getString("id"))) {
+        s.status(call);
+        return;
+      }
+      if (s == null) {
+        android.content.SharedPreferences prefs=getContext().getSharedPreferences(
+            PlaybackResume.PREFERENCES, 0);
+        PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
+            prefs.getString(PlaybackResume.OWNER, ""));
+        if (saved != null && saved.id.equals(call.getString("id"))) {
+          call.resolve(PlaybackService.retiredSnapshot(getContext(), saved));
+          return;
+        }
+      }
+      call.reject("Native playback is not available", "PLAYER_UNAVAILABLE");
     });
   }
   @PluginMethod public void next(PluginCall call) {action(call,"next");}

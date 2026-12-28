@@ -23,7 +23,11 @@ final class PlaybackResume {
   // A playlist keeps the bridge id across transitions, so an exact resume
   // point must match both the session and its account-scoped episode.
   static String session(String owner, String episode, String id) {
-    return id.length() + ":" + id + PlaybackCheckpoint.key(owner, episode);
+    return sessionPrefix(id) + PlaybackCheckpoint.key(owner, episode);
+  }
+
+  static String sessionPrefix(String id) {
+    return id.length() + ":" + id;
   }
 
   PlaybackResume(String owner, String episodeId, String id, String uri, String title,
