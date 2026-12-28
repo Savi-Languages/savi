@@ -1,0 +1,26 @@
+.coast-reply {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: var(--coast-soft);
+  border-radius: 16px;
+}
+.coast-reply audio {
+  max-width: 100%;
+}
+.coast-reply p {
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.coast-reply > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.coast-reply button {
+  padding-inline: 12px;
+  min-height: var(--coast-control);
+  border-radius: 16px;
+  background: var(--coast-surface);
+  color: var(--coast-focus);
+}

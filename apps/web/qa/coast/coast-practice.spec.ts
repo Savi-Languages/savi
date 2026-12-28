@@ -94,6 +94,8 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
     .waitFor({ timeout: 8000 });
   await action("Back to Practice");
   await jump(/Try a reply/);
+  await action("Skip speaking");
+  await action("Practice aloud");
   await action("Give me a situation");
   await p.getByText("Order a cup of tea.").waitFor({ timeout: 8000 });
   await p.getByLabel("Your response").fill("紅茶をお願いします。");

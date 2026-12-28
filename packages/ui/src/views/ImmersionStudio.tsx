@@ -1,3 +1,5 @@
+import LocalReply from "./LocalReply";
+import { optionalAccountSubject } from "../lib/accountSubject";
 import { useStudyProgress } from "../lib/studyProgress";
 import { listeningReviewItem } from "../lib/readingStudy";
 import LoadingLabel from "./LoadingLabel";
@@ -873,6 +875,17 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   {practicePrompt && (
                     <p className="text-lg">{practicePrompt}</p>
                   )}
+                  <LocalReply
+                    key={JSON.stringify([
+                      api.baseUrl,
+                      optionalAccountSubject(api.token),
+                      episodeId,
+                      index,
+                      practicePrompt,
+                      line.text,
+                    ])}
+                    pause={() => player.current?.pause()}
+                  />
                   <label className="flex flex-col gap-2">
                     Your response
                     <textarea

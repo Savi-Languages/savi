@@ -65,7 +65,10 @@ vi.mock("../lib/audioSource", () => ({
     ],
   })),
 }));
-vi.mock("../lib/watchReview", () => ({ watchReviewRequest: mocks.request }));
+vi.mock("../lib/watchReview", async (original) => ({
+  ...(await original<typeof import("../lib/watchReview")>()),
+  watchReviewRequest: mocks.request,
+}));
 import ImmersionStudio from "./ImmersionStudio";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { api } from "../lib/instances";
@@ -164,7 +167,11 @@ it(
     "bookmark creates no grade",
   async () => {
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    mocks.request.mockResolvedValue({ id: "moment" });
+    mocks.request.mockResolvedValue({
+      id: "moment",
+      kind: "bookmark",
+      bookmarked: true,
+    });
     const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
     fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
     // The first render resolves the library, settings, and audio in separate
