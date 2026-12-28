@@ -138,6 +138,7 @@ public class PlaybackService extends MediaBrowserService {
    *  even while Android has frozen the WebView behind the lock screen. */
   private PlaybackResume queued;
   private boolean advancingQueued=false;
+  private Runnable replayIfStillAlone;
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
@@ -202,11 +203,25 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private long resumeCursor() {
-    SharedPreferences prefs=checkpoints();
-    if (PlaybackResume.session(owner, episodeId, id).equals(
-        prefs.getString(PlaybackResume.SESSION, null)))
+    return resumeCursor(checkpoints(), owner, episodeId, id);
+  }
+
+  private static long resumeCursor(SharedPreferences prefs, String owner, String episodeId, String id) {
+    String savedSession=prefs.getString(PlaybackResume.SESSION, "");
+    if (PlaybackResume.session(owner, episodeId, id).equals(savedSession))
       return prefs.getLong(PlaybackResume.POSITION, 0);
+    // Only an automatic transition reuses the bridge ID. Between publishing
+    // B and its first checkpoint, ignore any old library bookmark for B.
+    if (savedSession.startsWith(PlaybackResume.sessionPrefix(id))) return 0;
     return prefs.getLong(PlaybackCheckpoint.key(owner, episodeId), 0);
+  }
+
+  static JSObject retiredSnapshot(Context context, PlaybackResume saved) {
+    long cursor=resumeCursor(context.getSharedPreferences(PlaybackCheckpoint.PREFERENCES, 0),
+        saved.owner, saved.episodeId, saved.id);
+    return new JSObject().put("id", saved.id).put("episodeId", saved.episodeId)
+        .put("position", Math.max(0, cursor) / 1000d).put("duration", saved.duration / 1000d)
+        .put("playing", false).put("ready", true).put("ended", cursor == PlaybackResume.COMPLETED);
   }
 
   private void ensureForeground() {
@@ -426,6 +441,7 @@ public class PlaybackService extends MediaBrowserService {
   }
   private void seek(long position) {
     if(player==null||!ready)return;
+    cancelReplay();
     sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
     player.seekTo(PlaybackSeek.target(position,player.getDuration()));
@@ -632,11 +648,8 @@ public class PlaybackService extends MediaBrowserService {
     ended=false;endMs=-1;advancingQueued=false;
     metadata();updateNotification();
     getSystemService(AudioManager.class).requestAudioFocus(focus);
-    // A cold Play during buffering must not use this episode's old bookmark.
+    // Keep the exact completion of A until B is ready to checkpoint.
     lastCheckpointAt=-1;
-    checkpoints().edit()
-        .putString(PlaybackResume.SESSION, PlaybackResume.session(owner, episodeId, id))
-        .putLong(PlaybackResume.POSITION, 0).commit();
     prepare(android.net.Uri.parse(next.uri),0,true);
     saveResume();
   }
@@ -738,6 +751,11 @@ public class PlaybackService extends MediaBrowserService {
     }
   }
 
+  private void cancelReplay() {
+    if (replayIfStillAlone != null) timer.removeCallbacks(replayIfStillAlone);
+    replayIfStillAlone=null;
+  }
+
   private void play() {
     if (player == null) {
       PlaybackResume saved=resumable();
@@ -769,6 +787,19 @@ public class PlaybackService extends MediaBrowserService {
       // Replay and repeat deliberately seek first, as do bounded clips.
       if (ended && endMs < 0 && !episodeId.isEmpty()) {
         player.play();
+        // An explicit remote Play must also work for a standalone recording
+        // with no WebView. Give the first successor retry (2 s) a chance.
+        if (replayIfStillAlone == null) {
+          ExoPlayer completed=player;
+          replayIfStillAlone=() -> {
+            replayIfStillAlone=null;
+            if (player != completed || !ended || queued != null || endMs >= 0
+                || !completed.getPlayWhenReady() || completed.getPlaybackState() != Player.STATE_ENDED
+                || (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline)) return;
+            seek(0);
+          };
+          timer.postDelayed(replayIfStillAlone, 2500);
+        }
         return;
       }
       player.seekTo(0);
@@ -781,6 +812,7 @@ public class PlaybackService extends MediaBrowserService {
 
   public void pauseForSpeech(){pause();}
   private void pause() {
+    cancelReplay();
     // A seek can buffer while playWhenReady is still true. Pause must also
     // cancel that pending playback when audio focus/headphones are lost.
     if (player != null) player.pause();
@@ -963,6 +995,7 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private void releasePlayer() {
+    cancelReplay();
     sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     setBoundary(-1);

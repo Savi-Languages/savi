@@ -120,6 +120,22 @@ describe("StreamingAudio duration hints", () => {
     expect(source.endOfStream).toHaveBeenCalledOnce();
   });
 
+  it("uses the final frame over a duration estimate", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async () => {
+      if (request.mock.calls.length > 1) throw Error("Repeated final frame");
+      source.buffer.buffered = Object.assign(
+        { length: 1 },
+        { start: () => 0, end: () => 0.03 },
+      );
+      return { bytes: new Uint8Array(10), totalSize: 20 };
+    });
+    await open(null, request);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(request).toHaveBeenCalledOnce();
+    expect(source.endOfStream).toHaveBeenCalledOnce();
+  });
+
   it("retries a stuck range and releases the pump on restart", async () => {
     vi.useFakeTimers();
     const fetch = vi.fn(() => new Promise<never>(() => {}));

@@ -2249,6 +2249,29 @@ for (const fallback of [false, true]) {
   });
 }
 
+it("sleep cancels an episode end waiting for the library", async () => {
+  const { media, rerender } = await mount({ queueLoading: true });
+  media.metadata();
+  play();
+  armSleepTimer();
+  act(() => {
+    media.end();
+    vi.setSystemTime(Date.now() + 301_000);
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  await flush();
+  const onEnded = vi.fn();
+  rerender(
+    <PlayerView
+      episode={episode}
+      onBack={() => {}}
+      onSynthesis={() => {}}
+      onEnded={onEnded}
+    />,
+  );
+  expect(onEnded).not.toHaveBeenCalled();
+});
+
 it("explicit Play supersedes an overdue suspended timer", async () => {
   const { media } = await mount();
   media.metadata();
