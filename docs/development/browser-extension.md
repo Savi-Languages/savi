@@ -6,6 +6,10 @@
 Start work here for changes spanning the daemon, cloud, app and extension.
 Use one branch and one pull request for a coordinated change.
 
+See the [user guide](../browser-extension/guide.md) for capture, playback and
+optional integrations. The [design reference](../browser-extension/design/savi-extension-redesign.md)
+includes the extension screenshots.
+
 ## Develop
 
 Use Node 22 and the pnpm version in the root package. Install the Savi

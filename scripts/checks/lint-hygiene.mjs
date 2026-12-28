@@ -39,8 +39,7 @@ const transient = [
 
 const adjacent = [
   /^\.github\/ISSUE_TEMPLATE\/[^/]+\.md$/,
-  /^apps\/extension\/CONTRIBUTING\.md$/,
-  /^apps\/extension\/(docs\/)?LICENSE\.md$/,
+  /^apps\/extension\/LICENSE\.md$/,
   /^(AGENTS|CLAUDE|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)\.md$/,
   /^\.github\/pull_request_template\.md$/,
   /^\.agents\/skills\/[^/]+\/SKILL\.md$/,

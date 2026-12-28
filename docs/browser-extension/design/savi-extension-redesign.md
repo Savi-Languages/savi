@@ -27,7 +27,7 @@ The main interaction changes are:
 4. **Failure modes:** preserve transparent iframe backgrounds; avoid a toolbar covering transcript content; keep optional settings panel indices and ARIA relationships aligned; do not allow old cached upstream strings to erase new branding; preserve stored theme and subtitle preferences.
 5. **Verification:** build both browser targets, run all existing tests plus regressions, check types/lint/localization contracts, and inspect the production extension in a disposable browser profile.
 
-The visual redesign does not change data schemas, cloud deployment, permissions, capture protocols, or subtitle serialization. Shared UI changes also apply to the fork's local player client. Internal `asbplayer` message identifiers and asset paths remain compatibility contracts. The full branch also preserves the Spotify Web adapter and capture support from PR #38; its behavior and fixture limitations are documented in [SAVI.md](../../SAVI.md#spotify-web-060).
+The visual redesign does not change data schemas, cloud deployment, permissions, capture protocols, or subtitle serialization. Shared UI changes also apply to the fork's local player client. Internal `asbplayer` message identifiers and asset paths remain compatibility contracts. The full branch also preserves the Spotify Web adapter and capture support from PR #38; its behavior and fixture limitations are documented in [extension guide](../guide.md#spotify-web-060).
 
 ## Verification evidence
 
