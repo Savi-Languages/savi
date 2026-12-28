@@ -76,5 +76,8 @@ test("launches the unpacked extension after building it", async () => {
   });
   assert.ok(calls.some((args) => args.includes("build:extension")));
   assert.equal(checks[0].build, "passed");
+  assert.ok(
+    calls.some((args) => args.includes("qa/extension-reading.test.mjs")),
+  );
   assert.equal(checks[0].smoke, "failed");
 });

@@ -28,6 +28,7 @@ const tasks = {
       "node",
       "--test",
       "qa/extension-shell.test.mjs",
+      "qa/extension-reading.test.mjs",
     ],
   ],
   desktop: [["test:desktop-shell"], ["build:desktop"]],
