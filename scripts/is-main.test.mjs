@@ -55,7 +55,7 @@ test("every CLI in scripts/ uses it", async () => {
   // script that silently does nothing on Windows.
   const { readdirSync, readFileSync } = await import("node:fs");
   const offenders = [];
-  for (const name of readdirSync(DIR)) {
+  for (const name of readdirSync(DIR, { recursive: true })) {
     if (!name.endsWith(".mjs") || name.endsWith(".test.mjs")) continue;
     if (name === "is-main.mjs") continue;
     const src = readFileSync(resolve(DIR, name), "utf8");

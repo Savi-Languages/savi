@@ -17,7 +17,7 @@ For a visible change or PR, proceed to a local proof of the working feature. Do 
 
 ## Compatibility
 
-Pair the reproduction with one already-passing example from a different caller or state. Rerun the same pair after the last edit. For Vitest, use the repair command in docs/repair.md from the repository root. State whether incomplete input may be staged, published, or neither when the distinction matters.
+Pair the reproduction with one already-passing example from a different caller or state. Rerun the same pair after the last edit. For Vitest, use the repair command in docs/development/repair.md from the repository root. State whether incomplete input may be staged, published, or neither when the distinction matters.
 
 ## Persistence
 

@@ -52,4 +52,4 @@
 
 - [`POST /v2/chat/sessions`](../cloud-api/post-chat-sessions.md) — the writer
 - [`GET /v2/chat/sessions`](../cloud-api/get-chat-sessions.md), [`GET /v2/chat/sessions/{id}`](../cloud-api/get-chat-sessions-id.md), [`DELETE /v2/chat/sessions/{id}`](../cloud-api/delete-chat-sessions-id.md)
-- [Scene practice](../chat-scenes.md) — the feature
+- [Scene practice](../learning/chat-scenes.md) — the feature

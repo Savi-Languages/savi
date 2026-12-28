@@ -16,4 +16,4 @@ Same handler as `/v2/media/simulate`, so the same request/response shape, status
 
 - [`POST /v2/media/simulate`](./post-media-simulate.md) — the canonical route (also handles films)
 - [`GET /v2/shows/simulations`](./get-shows-simulations.md), [`GET /v2/shows/simulations/{id}`](./get-shows-simulations-id.md), [`DELETE /v2/shows/simulations/{id}`](./delete-shows-simulations-id.md)
-- [`../show-simulation.md`](../show-simulation.md) — the algorithm
+- [`../show-simulation.md`](../learning/show-simulation.md) — the algorithm

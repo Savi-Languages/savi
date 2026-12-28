@@ -1,11 +1,12 @@
-//! SV-20: the modified-FSRS review scheduler (see docs/review-algorithm.md).
+//! SV-20: the modified-FSRS review scheduler (see
+//! docs/learning/review-algorithm.md).
 //!
 //! A pure, recomputable Level-2 projection: replaying (encounters + review
 //! events) yields per-card memory state — **nothing scheduled is ever stored**
 //! (hard constraint #3). Cards are (lemma, sense_key, direction) pairs; passive
 //! encounters apply *confidence-weighted fractional* FSRS updates (bare
-//! exposure scaled by retrievability — see docs/review-algorithm.md), explicit
-//! reviewer ratings apply the full FSRS-4.5 update.
+//! exposure scaled by retrievability — see docs/learning/review-algorithm.md),
+//! explicit reviewer ratings apply the full FSRS-4.5 update.
 //!
 //! Everything here is deterministic: callers pass `now_ms` and an RNG seed.
 
@@ -67,7 +68,8 @@ pub fn plausible_instant(at_ms: i64) -> bool {
 /// FSRS-4.5 pre-trained default weights (open-spaced-repetition defaults,
 /// fitted on large public Anki review datasets). w0..w3 are the initial
 /// stabilities per first grade; the rest parameterize the D/S update loop.
-/// Per-user optimization is future work — see docs/review-algorithm.md.
+/// Per-user optimization is future work — see
+/// docs/learning/review-algorithm.md.
 pub const FSRS_WEIGHTS: [f64; 17] = [
     0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474,
     0.1367, 1.0461, 2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755,
@@ -86,7 +88,7 @@ const FACTOR: f64 = 19.0 / 81.0;
 /// vector, parsed from `data/depth_weights.json`, which SV-23's trainer
 /// (`cargo run -p savi-cloud --bin train-weights`) rewrites when a fit clears
 /// its evidence bar. Parameters the data cannot identify keep their ANCHORED
-/// value — see `docs/review-algorithm.md` → Fitting the depth weights.
+/// value — see `docs/learning/review-algorithm.md` → Fitting the depth weights.
 /// Missing fields fall back to [`DepthWeights::ANCHORED`], NOT to
 /// `Default` — `Default` parses this very file, so pointing serde at it would
 /// re-enter the `LazyLock` mid-initialization. Anchored-as-default is also the
@@ -1797,7 +1799,7 @@ pub fn expected_post_review_stability(state: &PairState, at_ms: i64) -> f64 {
 /// Urgency = benefit(review now) − benefit(review at the expected alternate
 /// time). T_alt point-estimates the wait under random selection:
 /// backlog/(throughput·2). (Exact EV over the wait distribution is future
-/// work — Jensen's inequality note in docs/review-algorithm.md.)
+/// work — Jensen's inequality note in docs/learning/review-algorithm.md.)
 pub fn urgency(state: &PairState, now_ms: i64, t_alt_ms: i64) -> f64 {
     expected_post_review_stability(state, now_ms)
         - expected_post_review_stability(state, t_alt_ms.max(now_ms))

@@ -16,8 +16,8 @@ name: Tests
 #     path, a file with a platform `cfg` on either side of the merge's diff,
 #     or a manual run. The rule is .github/scripts/platform-gate.sh.
 #
-# The trade named in docs/ci-cd.md: on an ordinary merge the daemon is
-# compiled but its tests are not run, and a change OUTSIDE the gate's paths
+# As described in docs/development/ci-cd.md, ordinary merges compile the
+# daemon and skip its tests. A change outside the platform gate
 # that breaks only on a real macOS or Windows host is found at release time
 # (the release workflow compiles both). Manual runs default to both hosts.
 on:
@@ -82,7 +82,7 @@ jobs:
           ARGS="--shard=${{ matrix.shard }}/12 --workers=1"
           ARGS="$ARGS --global-timeout=660000"
           if [ "$BROWSER_PROBE" = "true" ]; then
-            pnpm test:mobile qa/reading-playback-tools.spec.ts $ARGS
+            pnpm test:mobile qa/reading/reading-playback-tools.spec.ts $ARGS
           else
             pnpm test:mobile $ARGS
           fi
@@ -107,8 +107,7 @@ jobs:
     # the gate says so; on every other push it is still COMPILED here, for
     # Windows, by the cross-check at the end: `whisper` is an optional
     # non-default feature, so the daemon type-checks for x86_64-pc-windows-gnu
-    # with nothing but mingw's gcc (docs/windows.md — the same check that
-    # verified the port before any Windows machine saw it), which covers every
+    # with mingw's gcc (docs/development/windows.md). This covers every
     # `cfg(windows)` arm and everything shared.
     #
     # savi-cloud belongs here and nowhere else: it deploys to Cloud Run

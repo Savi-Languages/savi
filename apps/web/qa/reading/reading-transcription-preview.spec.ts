@@ -1,0 +1,91 @@
+import { openBookImport } from "../openBookImport";
+import { test, expect } from "@playwright/test";
+test("discard a failed text draft and start an audiobook", async ({ page }) => {
+  await page.goto("/qa/reading.html");
+  const open = { click: () => openBookImport(page) };
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Add a book" });
+  await dialog.getByLabel("Text or aligned transcript").setInputFiles({
+    name: "broken-book.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{broken"),
+  });
+  await dialog.getByRole("button", { name: "Add to my library" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close Add a book" }).click();
+  await open.click();
+  await expect(dialog.getByText("broken-book.json")).toBeVisible();
+  const discard = dialog.getByRole("button", {
+    name: "Discard draft",
+    exact: true,
+  });
+  await expect(discard).toBeVisible();
+  await discard.click();
+  await dialog.getByRole("button", { name: "Keep draft" }).click();
+  await expect(dialog.getByText("broken-book.json")).toBeVisible();
+  await discard.click();
+  await dialog.getByRole("button", { name: "Discard draft and close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await open.click();
+  await dialog.getByLabel("Audiobook", { exact: true }).setInputFiles({
+    name: "chapter.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from("fixture"),
+  });
+  await expect(dialog.getByText("broken-book.json")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Transcribe and preview" }),
+  ).toBeVisible();
+});
+
+test(
+  "generated transcript stays local " + "until reviewed and explicitly saved",
+  async ({ page }) => {
+    await page.goto("/qa/reading.html?transcriptionPreview");
+    await openBookImport(page);
+    await page
+      .locator("input[type=file]")
+      .nth(1)
+      .setInputFiles({
+        name: "Transcript.wav",
+        mimeType: "audio/wav",
+        buffer: Buffer.from("fixture"),
+      });
+    await page.getByRole("button", { name: "Transcribe and preview" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Check the transcript" }),
+    ).toBeVisible();
+    const remote = () =>
+      page.evaluate(() =>
+        JSON.parse(localStorage.getItem("savi.qa.reading.remote") ?? "[]").some(
+          (r: any) => r.document.title === "Transcript",
+        ),
+      );
+    expect(await remote()).toBe(false);
+    await page.getByLabel("Passage 1 · 0.0s").fill("晴れです。");
+    await page.getByRole("button", { name: "Close Add a book" }).click();
+    await openBookImport(page);
+    await page
+      .getByRole("dialog", { name: "Unfinished import" })
+      .getByRole("button", { name: "Resume import" })
+      .click();
+    await expect(page.getByLabel("Passage 1 · 0.0s")).toHaveValue("晴れです。");
+    await page
+      .getByRole("button", { name: "Save reviewed transcript" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Transcript", exact: true }),
+    ).toBeVisible();
+    const book = page.getByRole("article", { name: "Book text" });
+    await expect
+      .poll(() =>
+        book.evaluate((article) => {
+          const copy = article.cloneNode(true) as HTMLElement;
+          copy.querySelectorAll("rt").forEach((reading) => reading.remove());
+          return copy.textContent;
+        }),
+      )
+      .toContain("晴れです。");
+    expect(await remote()).toBe(true);
+  },
+);

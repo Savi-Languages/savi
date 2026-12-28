@@ -184,7 +184,7 @@ describe('SaviWordPanel.setExplanation', () => {
         // never reaches the cloud, so no provider was ever involved; the old copy
         // blamed one and sent debugging after rate limits that did not exist.
         // The extension owns its sign-in, so signed-out means exactly that and
-        // the fix is signing in HERE (docs/auth-architecture-decision.md).
+        // the fix is signing in HERE (docs/architecture/auth-architecture-decision.md).
         const panel = openPanel();
         panel.setExplanation(null, 'noAccount');
         const text = explainText();

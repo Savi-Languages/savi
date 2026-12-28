@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Assemble a **ranked review session** (SV-20, the Anki-style word reviewer; re-ranked by SV-45): the top-N (lemma, direction) cards most in need of review, each with up to 3 sense cards (word ↔ previously-shown gloss label pairs). Scheduling is the modified-FSRS replay described in [docs/review-algorithm.md](../review-algorithm.md) — **no schedule state is stored anywhere**; every session is recomputed from the event streams.
+> Assemble a **ranked review session** (SV-20, the Anki-style word reviewer; re-ranked by SV-45): the top-N (lemma, direction) cards most in need of review, each with up to 3 sense cards (word ↔ previously-shown gloss label pairs). Scheduling is the modified-FSRS replay described in [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — **no schedule state is stored anywhere**; every session is recomputed from the event streams.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -83,7 +83,7 @@ Replays the user's `token_encounters` (bare/glossed/hover contexts) + `review_ev
 
 ## Related
 
-- [docs/review-algorithm.md](../review-algorithm.md) — the modified-FSRS spec this endpoint implements
+- [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — the modified-FSRS spec this endpoint implements
 - [`GET /v2/review/{lang}/overview`](./get-review-lang-overview.md) — backlog + urgency histogram (SV-22 Review page)
 - [`GET /v2/words/{lang}/proficiency`](./get-words-lang-proficiency.md) — the glossing-decision by-product
 - [`POST /v2/events`](./post-events.md) — where ratings (the `reviews` stream) are written

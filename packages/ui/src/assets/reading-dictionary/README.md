@@ -11,7 +11,7 @@ Source: the repository's pinned `jmdict` Rust crate, version 2.0.0 in Cargo.lock
 Review upstream JMdict/crate updates during reading releases. After deliberately updating the pinned dependency when appropriate, run from the repository root:
 
 ```sh
-python3 scripts/build-reading-dictionary.py
+python3 scripts/data/build-reading-dictionary.py
 pnpm --filter @savi/ui test src/lib/readingLexicon.test.ts src/lib/readingExpression.test.ts
 pnpm --filter @savi/web exec playwright test reading-offline-lexicon.spec.ts
 ```
@@ -26,7 +26,7 @@ The pack covers dictionary definitions and expression matching. Kanji/RTK detail
 
 ## Episode suggestions
 
-Run `python3 scripts/build-study-terms.py` after regenerating the pack.
+Run `python3 scripts/data/build-study-terms.py` after regenerating the pack.
 The optional `study-terms.bin` index contains sorted written forms of
 dictionary entries with kanji, restricted to two through seven characters
 and selected parts of speech. It is derived from the same JMdict pack

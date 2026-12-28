@@ -46,7 +46,7 @@ JSON body:
 
 Note on timing: the extension finalizes a line's event when the NEXT line starts showing (not at line start), so late-settling inline labels and hover reveals during the end-of-line hover-hold are all captured — neither the passive nor the active bucket is inflated. A reveal still on screen at finalize has its dwell closed there, which is the *only* way the hover-hold's dwell gets recorded at all: the hold pauses playback precisely so the line can be finished reading, and that reveal has no end event of its own.
 
-**Why the dwell exists (2026-08-18).** Nobody hovers a word they can read, so a deliberate reveal is the strongest evidence the log carries that recall failed — and until this field existed the scheduler read it as *reinforcement*, pushing a hovered card's next review further out. Level 2 now folds a reveal held past `savi_core::review::HOVER_LAPSE_MIN_DWELL_MS` (1000 ms) as a partial "Again". The threshold lives at Level 2, not here: the client reports what it measured and the projection judges it, so retuning the number is a cloud deploy rather than a browser-extension release. An omitted `dwellMs` keeps a row on the pre-2026-08 treatment — which is what lets the correction ship without re-reading every accidental cursor crossing in the existing log as a failure. See [docs/review-algorithm.md](../review-algorithm.md).
+**Why the dwell exists (2026-08-18).** Nobody hovers a word they can read, so a deliberate reveal is the strongest evidence the log carries that recall failed — and until this field existed the scheduler read it as *reinforcement*, pushing a hovered card's next review further out. Level 2 now folds a reveal held past `savi_core::review::HOVER_LAPSE_MIN_DWELL_MS` (1000 ms) as a partial "Again". The threshold lives at Level 2, not here: the client reports what it measured and the projection judges it, so retuning the number is a cloud deploy rather than a browser-extension release. An omitted `dwellMs` keeps a row on the pre-2026-08 treatment — which is what lets the correction ship without re-reading every accidental cursor crossing in the existing log as a failure. See [docs/learning/review-algorithm.md](../learning/review-algorithm.md).
 
 ## Behaviour
 
@@ -62,6 +62,6 @@ Callers are expected to post fire-and-forget: a failed or dropped call loses onl
 
 - [`POST /v2/events/heard`](post-events-heard.md) — the re-listen (stored-episode) exposure write.
 - [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md) — global bucket view these feed.
-- [docs/review-algorithm.md](../review-algorithm.md) — how gloss labels + contexts feed the SV-20 reviewer.
+- [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — how gloss labels + contexts feed the SV-20 reviewer.
 - [`../database/`](../database/) — `token_encounters` storage (incl. the `gloss` column).
 - [`README.md`](README.md) — daemon endpoint index.

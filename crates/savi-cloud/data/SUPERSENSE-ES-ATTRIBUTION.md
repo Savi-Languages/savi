@@ -14,14 +14,14 @@ pair per line. A derived join of two upstream databases:
 
 ## How it was built
 
-`scripts/build-supersenses.mjs`, run offline; the output is committed and the
+`scripts/data/build-supersenses.mjs`, run offline; the output is committed and the
 16 MB of raw inputs are not. It joins each Spanish lemma's synset id against
 that synset's `lex_filenum` in English WordNet's `data.{noun,verb,adj,adv}` —
 which *is* the supersense (WordNet's 45 lexicographer files: `noun.food`,
 `verb.motion`, `noun.person`, …).
 
 ```
-node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-spa.tab>
+node scripts/data/build-supersenses.mjs <wn30-dict-dir> <wn-data-spa.tab>
 ```
 
 ⚠️ **WordNet 3.0, not 3.1.** MCR's Spanish data keys on 3.0 synset offsets and

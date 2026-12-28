@@ -13,7 +13,7 @@
 //! keys. That trick isn't available here: the domain of a word is a *fact
 //! about the word*, recoverable only from a 16 MB join of Spanish WordNet
 //! against English WordNet's lexicographer assignments. So the join runs
-//! offline (`scripts/build-supersenses.mjs`) and its output is committed.
+//! offline (`scripts/data/build-supersenses.mjs`) and its output is committed.
 //!
 //! The cost of that choice is exactly the risk the frequency bands avoid:
 //! OMW's lemma spelling and our analyzer's lemma output can disagree, and

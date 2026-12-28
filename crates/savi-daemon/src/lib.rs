@@ -3059,8 +3059,8 @@ async fn get_outbox(
     let actions = store.pending_actions(limit)?;
     let sessions = store.pending_sessions(limit)?;
     // No review stream here — reviews originate in the UI and go straight to
-    // the cloud (see docs/review-algorithm.md), unlike engaged time, which the
-    // extension writes through the daemon.
+    // the cloud (see docs/learning/review-algorithm.md), unlike engaged time,
+    // which the extension writes through the daemon.
     let batch = savi_core::sync::EventBatch {
         encounters,
         actions,
