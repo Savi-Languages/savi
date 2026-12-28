@@ -222,11 +222,7 @@ function AccountApp({
               )
             : undefined
         }
-        onSignOut={() => {
-          void selectPlaybackAccount("")
-            .then(signOut)
-            .catch(() => setError(true));
-        }}
+        onSignOut={signOut}
         openExternal={(url) => void Browser.open({ url })}
       />
     </>
@@ -281,6 +277,10 @@ function MobileApp() {
       </div>
       <AuthGate
         client={auth}
+        beforeSignOut={async () => {
+          await selectPlaybackAccount("");
+          return true;
+        }}
         signOutSession={authCallback?.signOut}
         signedIn={(session, signOut) => (
           <AccountApp

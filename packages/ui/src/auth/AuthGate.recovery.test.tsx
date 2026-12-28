@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
     user: { id: string };
   } | null,
   settings: vi.fn(),
+  startup: null as string | null,
+  pending: vi.fn(),
   delay: vi.fn(),
   reconnect: vi.fn(),
   audio: vi.fn(),
@@ -29,9 +31,14 @@ vi.mock("./useSession", () => ({
   useSession: () => ({
     session: mocks.session,
     ready: true,
-    error: null,
+    error: mocks.startup,
     retry: vi.fn(),
   }),
+}));
+vi.mock("../lib/accountProgress", () => ({
+  onProgressSync: () => () => {},
+  pendingProgress: mocks.pending,
+  syncAccountProgress: vi.fn(),
 }));
 vi.mock("../lib/instances", () => ({
   api: {
@@ -92,6 +99,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
   mocks.session = { access_token: "first", user: { id: "alice" } };
+  mocks.startup = null;
+  mocks.pending.mockResolvedValue({
+    activity: 2,
+    reading: 1,
+    listening: 0,
+    deviceOnly: 0,
+  });
   mocks.settings.mockRejectedValue(new Error("offline"));
   mocks.delay.mockReturnValue(0);
   mocks.audio.mockResolvedValue("loaded");
@@ -177,6 +191,33 @@ it("retries immediately on reconnect and coalesces wake events", async () => {
   await act(async () => {
     resolve(accepted);
   });
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("ignores late reconnects at Welcome and retries on return", async () => {
+  await mount();
+  let finish!: (settings: typeof accepted) => void;
+  mocks.settings.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to welcome" }));
+  await act(async () => finish(accepted));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60000);
+  });
+  expect(screen.getByText("Try a Japanese story")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  mocks.settings.mockResolvedValue(accepted);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reconnect to this account" }),
+  );
+  await act(async () => {});
   expect(screen.getByText("Library and upload loop")).toBeTruthy();
 });
 
@@ -436,10 +477,47 @@ it("keeps sign-out visible while mobile finishes a pending login", async () => {
   expect(mocks.signOut).not.toHaveBeenCalled();
 });
 
+it("keeps a startup guest separate when a saved session arrives", async () => {
+  mocks.session = null;
+  mocks.startup = "Offline";
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Back to welcome" }));
+  mocks.session = { access_token: "first", user: { id: "alice" } };
+  mocks.startup = null;
+  mocks.settings.mockResolvedValue(accepted);
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.getByText("Try a Japanese story")).toBeTruthy();
+  expect(mocks.settings).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry sign-in" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("can cancel sign-out and reconnect before sending queued work", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(screen.getByText(/1 book.*2 study events/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await act(async () => {});
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  mocks.settings.mockResolvedValue(accepted);
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect to sync" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
 it("shows a failed sign-out instead of silently ignoring it", async () => {
   await mount();
   mocks.signOut.mockResolvedValue({ error: new Error("offline") });
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" }));
   await act(async () => {});
   expect(screen.getByText(/Sign out could not finish/)).toBeTruthy();
 });

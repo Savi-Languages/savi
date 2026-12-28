@@ -5,6 +5,7 @@ import { useAppLang } from "../lib/appLang";
 import { goBack, navigate } from "../lib/navigation";
 import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
+import ConnectionHelp from "./ConnectionHelp";
 import ProgressSyncPanel from "./ProgressSyncPanel";
 import "../coast/account.css";
 
@@ -256,11 +257,7 @@ export default function AccountSettings({
           )}
           {action === "Help with connections" && (
             <ReadingDialog title={action} onClose={close}>
-              <p>
-                Check your network and confirm you’re signed in to the same
-                account on both devices. Check progress to retry pending
-                uploads.
-              </p>
+              <ConnectionHelp drive />
               <button
                 className="coast-sheet-row"
                 onClick={() => show("Check progress")}
@@ -301,22 +298,7 @@ export default function AccountSettings({
                 Recordings and local data stay on this device. Unsent changes
                 stay with this account.
               </p>
-              {changes !== 0 && (
-                <button
-                  className="coast-pending-progress"
-                  onClick={() => show("Check progress")}
-                >
-                  <Icon name="warning" />
-                  <span>
-                    {changes == null
-                      ? changes === null
-                        ? "Couldn’t check sync status"
-                        : "Checking sync status…"
-                      : summary + " to sync."}
-                    <small>Check progress</small>
-                  </span>
-                </button>
-              )}
+              <ProgressSyncPanel />
             </ReadingDialog>
           )}
         </ReadingDialog>

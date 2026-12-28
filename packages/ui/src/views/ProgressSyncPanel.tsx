@@ -49,7 +49,9 @@ export function usePendingProgress() {
   return pending;
 }
 
-export default function ProgressSyncPanel() {
+export default function ProgressSyncPanel({
+  reconnect,
+}: { reconnect?: () => void } = {}) {
   const pending = usePendingProgress();
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState("");
@@ -102,10 +104,16 @@ export default function ProgressSyncPanel() {
           type="button"
           className="coast-sheet-done"
           disabled={busy}
-          onClick={() => void sync()}
+          onClick={reconnect ?? (() => void sync())}
         >
           <Icon name="refresh" size={17} />
-          {busy ? <LoadingLabel>Syncing…</LoadingLabel> : "Sync now"}
+          {busy ? (
+            <LoadingLabel>Syncing…</LoadingLabel>
+          ) : reconnect ? (
+            "Reconnect to sync"
+          ) : (
+            "Sync now"
+          )}
         </button>
       </div>
       <h3 className="coast-account-section">On this device</h3>
