@@ -17,10 +17,10 @@ import {
 } from '@/lib';
 import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
 import { base64ToBlob, bufferToBase64 } from '@/lib/base64';
-import Binding from '../services/binding';
-import { currentPageDelegate } from '../services/pages';
-import UiFrame, { uiFrameForHtml } from '../services/ui-frame';
-import { fetchLocalization } from '../services/localization-fetcher';
+import Binding from '@/services/binding';
+import { currentPageDelegate } from '@/services/pages';
+import UiFrame, { uiFrameForHtml } from '@/services/ui-frame';
+import { fetchLocalization } from '@/services/localization-fetcher';
 import i18n from 'i18next';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
 import { isOnTutorialPage } from '@/services/tutorial';
