@@ -32,6 +32,7 @@ import {
     selectTrackForLanguage,
     subtitleLanguageForVideo,
 } from '@/savi/track-select';
+import { alignTranslations, captionLabel, rememberedCaption } from '@/savi/caption-source';
 import { decideLanguageGate } from '@/savi/language-gate';
 import { titlesOverlap } from '@/savi/subtitle-relevance';
 import { mutedEpisodes } from '@/savi/muted-episodes';
@@ -135,6 +136,7 @@ export default class VideoDataSyncController {
     private _emptySubtitle: VideoDataSubtitleTrack;
     private _syncedData?: VideoData;
     private _syncedDataRequestId?: string;
+    private _selectionVersion = 0;
     /** Filename-derived identity for a delegate-less page (SV-44). Set only on
      *  that path; a streaming page leaves it undefined and keeps using the
      *  site's own basename. */
@@ -188,6 +190,7 @@ export default class VideoDataSyncController {
 
         this._dataReceivedListener = undefined;
         this._syncedDataRequestId = undefined;
+        this._selectionVersion++;
         this._resetEpisodeSyncRetry();
         this._syncedData = undefined;
         this._cleanupPlayBlocker();
@@ -274,7 +277,8 @@ export default class VideoDataSyncController {
         if (pageDelegate.config.key === 'youtube') {
             const targetTranslationLanguageCodes =
                 (await this._settings.getSingle('streamingPages')).youtube.targetLanguages ?? [];
-            let payload = { targetTranslationLanguageCodes };
+            this._syncedDataRequestId = nextSyncRequestId();
+            let payload = { targetTranslationLanguageCodes, requestId: this._syncedDataRequestId };
             if (typeof cloneInto === 'function') {
                 payload = cloneInto(payload, document.defaultView);
             }
@@ -472,7 +476,10 @@ export default class VideoDataSyncController {
                     if (language === '-') {
                         matches++;
                         break;
-                    } else if (language === subtitleTrackChoices[j].language) {
+                    } else if (
+                        language === rememberedCaption(subtitleTrackChoices[j]) ||
+                        language === subtitleTrackChoices[j].language
+                    ) {
                         tracks.autoSelectedTracks[i] = subtitleTrackChoices[j];
                         matches++;
                         break;
@@ -484,6 +491,15 @@ export default class VideoDataSyncController {
             }
         }
 
+        const choices = alignTranslations(
+            subtitleTrackChoices,
+            tracks.autoSelectedTracks.map((t) => t.id)
+        );
+        tracks.autoSelectedTracks = choices.map((id, i) => {
+            const choice = subtitleTrackChoices.find((t) => t.id === id);
+            if (!choice && tracks.autoSelectedTracks[i].translationOf) tracks.completeMatch = false;
+            return choice ?? this._emptySubtitle;
+        });
         return tracks;
     }
 
@@ -493,7 +509,7 @@ export default class VideoDataSyncController {
         }
 
         if (basename) {
-            return `${basename} - ${subtitleTrack.label}`;
+            return `${basename} - ${captionLabel(subtitleTrack)}`;
         }
 
         return subtitleTrack.label;
@@ -1043,7 +1059,7 @@ export default class VideoDataSyncController {
 
                     if (dataWasSynced && confirmMessage.shouldRememberTrackChoices) {
                         this.lastLanguagesSynced = confirmMessage.data
-                            .map((track) => track.language)
+                            .map(rememberedCaption)
                             .filter((language) => language !== undefined) as string[];
                         await this._context.settings
                             .set({ streamingLastLanguagesSynced: this._lastLanguagesSynced })
@@ -1166,7 +1182,13 @@ export default class VideoDataSyncController {
         language?: string
     ) {
         const { episodeId, sourceUrl } = this._syncedData ?? {};
-        const isCurrent = this._subtitleDownloadGuard();
+        for (const track of data) {
+            if (track.translationOf && track.translationOf !== data[0]?.id) return false;
+            if (track.captionSource && !this._syncedData?.subtitles?.some((t) => t.id === track.id)) return false;
+        }
+        const pageIsCurrent = this._subtitleDownloadGuard();
+        const selection = ++this._selectionVersion;
+        const isCurrent = () => pageIsCurrent() && selection === this._selectionVersion;
 
         try {
             const subtitles: SerializedSubtitleFile[] = [];

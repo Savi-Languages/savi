@@ -193,6 +193,11 @@ export interface AnkiUiSavedState {
 }
 
 export interface VideoDataSubtitleTrackDef {
+    captionSource?: 'creator' | 'automatic' | 'unknown';
+    canTranslate?: boolean;
+    translationOf?: string;
+    translationSourceLanguage?: string;
+    translatedLanguage?: string;
     label: string;
     language?: string;
     url: string | string[];
@@ -215,9 +220,9 @@ export interface VideoData {
     /** Netflix player identity, compared only with another player identity.
      * It need not equal the title id in the watch URL (e.g. trailers/extras). */
     episodeId?: string;
-    /** Correlates Netflix page-script replies with their originating request. */
+    /** Correlates page-script replies with their originating request. */
     requestId?: string;
-    /** Page URL captured synchronously when the Netflix request arrives. */
+    /** Page URL captured synchronously when the request arrives. */
     sourceUrl?: string;
     /** The player or page changed while producing this Netflix reply. */
     stale?: boolean;

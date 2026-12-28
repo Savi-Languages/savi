@@ -1,3 +1,4 @@
+import { withTranslations, youtubeOrigin } from '@/savi/caption-source';
 import { VideoData, VideoDataSubtitleTrack } from '@project/common';
 import { poll, trackFromDef, trackId } from '@/pages/util';
 import { decodePoToken, fetchPlayerContextForPage } from '@/services/youtube';
@@ -49,6 +50,8 @@ const trackToSubtitleTrack = (track: any): VideoDataSubtitleTrack | undefined =>
 
     const def = {
         label: trackLabel(track),
+        captionSource: youtubeOrigin(track, url),
+        canTranslate: track.isTranslatable !== false,
         language,
         url: url.toString(),
         extension: 'ytsrv3',
@@ -126,6 +129,7 @@ const androidInnerTubeTracks = async (videoId: string) => {
     }
 
     const payload = await response.json();
+    if (payload.videoDetails?.videoId && payload.videoDetails.videoId !== videoId) return;
     const basename = payload.videoDetails?.title;
 
     if (typeof payload?.captions?.playerCaptionsTracklistRenderer?.captionTracks !== 'object') {
@@ -145,6 +149,7 @@ const timedTextTracksUsingPot = async (videoId: string) => {
     }
 
     const playerContext = await fetchPlayerContextForPage();
+    if (playerContext?.videoDetails?.videoId && playerContext.videoDetails.videoId !== videoId) return;
     const tracks = playerContext?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
     const tracksWithPot = tracks.map((track: any) => {
         const baseUrl = track.baseUrl as string;
@@ -158,38 +163,10 @@ const timedTextTracksUsingPot = async (videoId: string) => {
     return { basename, subtitles, spokenLanguage: spokenLanguageFromTracks(tracks) };
 };
 
-const includeTranslationsForLanguageCodes = async (tracks: VideoDataSubtitleTrack[], languageCodes: string[]) => {
-    const tracksIncludingTranslations: VideoDataSubtitleTrack[] = [];
-
-    for (const track of tracks) {
-        tracksIncludingTranslations.push(track);
-
-        for (const languageCode of languageCodes) {
-            if (track.language !== languageCode) {
-                const translationUrl = `${track.url}&tlang=${encodeURIComponent(languageCode)}`;
-                const newTrack = {
-                    ...track,
-                    language: `${languageCode}_from_${track.language}`,
-                    label: `${track.label} >> ${languageCode}`,
-                    url: translationUrl,
-                };
-                tracksIncludingTranslations.push({
-                    ...newTrack,
-                    id: trackId(newTrack),
-                });
-            }
-        }
-    }
-
-    return tracksIncludingTranslations;
-};
-
-const publishCurrentTracks = async ({
-    targetTranslationLanguageCodes,
-}: {
-    targetTranslationLanguageCodes: string[];
-}) => {
-    const response: VideoData = { error: '', basename: '', subtitles: [] };
+let generation = 0;
+const publishCurrentTracks = async (targetTranslationLanguageCodes: string[], requestId?: string) => {
+    const current = ++generation;
+    const response: VideoData = { error: '', basename: '', subtitles: [], sourceUrl: window.location.href, requestId };
     let videoId: string | undefined;
 
     try {
@@ -229,7 +206,7 @@ const publishCurrentTracks = async ({
         }
 
         if (subtitles !== undefined) {
-            subtitles = await includeTranslationsForLanguageCodes(subtitles, targetTranslationLanguageCodes);
+            subtitles = withTranslations(subtitles, targetTranslationLanguageCodes, trackId);
         }
 
         response.basename = basename || document.title;
@@ -244,7 +221,7 @@ const publishCurrentTracks = async ({
         }
     } finally {
         // Do not publish subs if the video ID changed during track extraction - e.g. likely to happen on Shorts
-        if (videoId === inferVideoId()) {
+        if (current === generation && videoId === inferVideoId()) {
             document.dispatchEvent(
                 new CustomEvent('asbplayer-synced-data', {
                     detail: response,
@@ -256,13 +233,17 @@ const publishCurrentTracks = async ({
 
 export default defineUnlistedScript(() => {
     let lastVideoIdDispatched: string | undefined;
+    let targets: string[] = [];
+    let requestId: string | undefined;
 
     document.addEventListener(
         'asbplayer-get-synced-data',
         async (e) => {
-            const targetTranslationLanguageCodes: string[] =
-                ((e as CustomEvent).detail?.targetTranslationLanguageCodes as string[] | undefined) ?? [];
-            lastVideoIdDispatched = await publishCurrentTracks({ targetTranslationLanguageCodes });
+            const detail = (e as CustomEvent).detail;
+            targets = detail?.targetTranslationLanguageCodes ?? [];
+            requestId = detail?.requestId;
+            const id = await publishCurrentTracks(targets, requestId);
+            if (id && id === inferVideoId() && requestId === detail?.requestId) lastVideoIdDispatched = id;
         },
         false
     );
@@ -279,7 +260,8 @@ export default defineUnlistedScript(() => {
             publishing = true;
             const videoId = inferVideoId();
             if (lastVideoIdDispatched && videoId && lastVideoIdDispatched !== videoId) {
-                lastVideoIdDispatched = await publishCurrentTracks({ targetTranslationLanguageCodes: [] });
+                const id = await publishCurrentTracks(targets, requestId);
+                if (id && id === inferVideoId()) lastVideoIdDispatched = id;
             }
         } finally {
             publishing = false;

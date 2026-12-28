@@ -453,6 +453,51 @@ describe("PlayerView transcript tools", () => {
     },
   );
 
+  it("keeps only the replacement transcript's translation", async () => {
+    const source = await import("../lib/audioSource");
+    const { SubtitleTranslationLoader } =
+      await import("../lib/subtitleTranslation");
+    const sidecar = await source.resolveSidecar(episode);
+    const load = vi.spyOn(SubtitleTranslationLoader.prototype, "load");
+    const fetch = vi.spyOn(source, "resolveSidecar");
+    let finish!: (value: string) => void;
+    const first = new Promise<string>((resolve) => (finish = resolve));
+    try {
+      fetch
+        .mockResolvedValueOnce({ ...sidecar, captionTrust: "auto" })
+        .mockResolvedValueOnce({ ...sidecar, captionTrust: "human" });
+      load.mockReturnValueOnce(first).mockResolvedValue("New translation");
+      localStorage.removeItem("savi.player.translations");
+      const { rerender } = await mount({
+        selected: { ...episode, lang: "en" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+      fireEvent.click(screen.getByText("Transcript display"));
+      expect(await screen.findByText("Auto-generated captions")).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("switch", { name: "Show translations" }),
+      );
+      expect(load).toHaveBeenCalledWith("es", "en", "hola");
+      load.mockClear();
+      rerender(
+        <PlayerView
+          episode={{ ...episode, captureId: "cap-2" }}
+          onBack={() => {}}
+          onSynthesis={() => {}}
+        />,
+      );
+      await flush();
+      expect(load).toHaveBeenCalledWith("es", "en", "hola");
+      await act(async () => finish("Old translation"));
+      expect(screen.queryByText("Old translation")).toBeNull();
+      expect(screen.getAllByText("New translation")).toHaveLength(3);
+    } finally {
+      localStorage.removeItem("savi.player.translations");
+      load.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
   it("excludes sound labels from synced listening history", async () => {
     h.state.firstLine = "（エンジン音）";
     const { media } = await mount({ selected: { ...episode, lang: "ja" } });
@@ -516,11 +561,11 @@ describe("PlayerView transcript tools", () => {
       expect(dialog.textContent).toContain("Show examples and AI explanation");
       expect(dialog.textContent).toContain("Learn this word");
       fireEvent.click(screen.getByRole("button", { name: "Save word" }));
-      expect(
-        (await screen.findByRole("button", { name: "Saved" })).hasAttribute(
-          "disabled",
-        ),
-      ).toBe(true);
+      const bookmark = await screen.findByRole("button", {
+        name: "Remove from Saved",
+      });
+      expect(bookmark.getAttribute("aria-pressed")).toBe("true");
+      expect(bookmark.hasAttribute("disabled")).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: "Learn this word" }));
       expect(
         (await screen.findByRole("button", { name: "In review" })).hasAttribute(

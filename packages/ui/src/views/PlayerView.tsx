@@ -479,7 +479,8 @@ export default function PlayerView({
   const audioBlocked = competingAudio || hideCompactControls;
   const competing = useRef(audioBlocked);
   const appLang = useAppLang();
-  const reportedLang = episode.lang ?? sidecar?.lang;
+  const reportedLang =
+    sidecar?.lang && sidecar.lang !== "und" ? sidecar.lang : episode.lang;
   const sourceLang =
     reportedLang && reportedLang !== "und" ? reportedLang : appLang;
   const translationTarget = sourceLang.toLowerCase().startsWith("en")
@@ -678,7 +679,7 @@ export default function PlayerView({
       new SubtitleTranslationLoader(translationCache, (text, target, source) =>
         api.translate(text, target, source),
       ),
-    [translationCache],
+    [translationCache, sidecar],
   );
 
   useEffect(
@@ -1429,11 +1430,14 @@ export default function PlayerView({
     }
   }, [showTranslations]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     translationRevisionRef.current += 1;
     translationsRef.current = new Map();
     setTranslations(new Map());
-  }, [episode.id, sourceLang]);
+    return () => {
+      translationRevisionRef.current += 1;
+    };
+  }, [episode.id, sourceLang, sidecar, studyRepository.scope]);
 
   const setTranslationState = useCallback(
     (text: string, state: TranslationState) => {
@@ -3676,13 +3680,24 @@ export default function PlayerView({
                       }}
                     />
                   </label>
+                  {sidecar?.captionTrust && (
+                    <p className="text-sm text-muted">
+                      {
+                        {
+                          human: "Creator-provided captions",
+                          auto: "Auto-generated captions",
+                          autoTranslated: "Auto-translated captions",
+                        }[sidecar.captionTrust]
+                      }
+                    </p>
+                  )}
                   {translationTarget ? (
                     <label className="player-setting-toggle">
                       <span>
                         <strong>Show translations</strong>
                         <small>
-                          Display an English translation below each subtitle
-                          thought.
+                          Show an English machine translation of this
+                          transcript.
                         </small>
                       </span>
                       <input

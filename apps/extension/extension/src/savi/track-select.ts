@@ -58,7 +58,11 @@ export const selectTrackForLanguage = (
 
     const targetPrimary = primarySubtag(target);
     const candidates = subtitles.filter(
-        (track) => isLoadable(track) && primarySubtag(track.language ?? '') === targetPrimary
+        (track) =>
+            isLoadable(track) &&
+            !track.translationOf &&
+            !track.language?.includes('_from_') &&
+            primarySubtag(track.language ?? '') === targetPrimary
     );
 
     if (candidates.length === 0) {
@@ -69,7 +73,8 @@ export const selectTrackForLanguage = (
     const score = (track: VideoDataSubtitleTrack): number => {
         const exact = (track.language ?? '').toLowerCase() === target ? 2 : 0;
         const notCc = isClosedCaptions(track) ? 0 : 1;
-        return exact + notCc;
+        const creator = track.captionSource === 'creator' ? 4 : 0;
+        return creator + exact + notCc;
     };
 
     return candidates.reduce((best, track) => (score(track) > score(best) ? track : best), candidates[0]);
@@ -108,7 +113,17 @@ export const selectNativeTrack = (
 
     const track = selectTrackForLanguage(subtitles, native);
 
-    return track === targetTrack ? undefined : track;
+    if (track === targetTrack && track) return;
+    return (
+        track ??
+        subtitles?.find(
+            (candidate) =>
+                isLoadable(candidate) &&
+                !!targetTrack &&
+                candidate.translationOf === targetTrack.id &&
+                primarySubtag(candidate.translatedLanguage ?? '') === primarySubtag(native)
+        )
+    );
 };
 
 /**
