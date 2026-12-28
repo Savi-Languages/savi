@@ -4,7 +4,10 @@ import { readingSample } from "../lib/readingSample";
 import "./bookImport.css";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
-import { ReadingRepository } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  readingAccountScope,
+} from "../lib/readingRepository";
 import {
   parseReadingImport,
   validateReadingDocument,
@@ -124,6 +127,8 @@ export default function ReadingImport({
   onClose,
   onAdded,
   initialAudio,
+  initialText,
+  inboxId,
   pasteFirst = false,
   origin,
   draftId,
@@ -135,6 +140,8 @@ export default function ReadingImport({
   onAdded: (id: string) => void;
   /** Native captures keep their corrections separate from ordinary imports. */
   initialAudio?: File;
+  initialText?: File;
+  inboxId?: string;
   pasteFirst?: boolean;
   origin?: ReadingDocument["origin"];
   draftId?: string;
@@ -149,7 +156,7 @@ export default function ReadingImport({
   const draftKey = useRef<string | null>(null);
   const [paste, setPaste] = useState(pasteFirst);
   const [passage, setPassage] = useState("");
-  const [file, setText] = useState<File | null>(null),
+  const [file, setText] = useState<File | null>(initialText ?? null),
     [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
     [author, setAuthor] = useState(""),
@@ -339,6 +346,7 @@ export default function ReadingImport({
       doc = {
         ...doc,
         ...(origin ? { origin } : {}),
+        ...(inboxId ? { id: inboxId } : {}),
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
@@ -404,6 +412,8 @@ export default function ReadingImport({
       await repository.cache.put(key, saved);
       setDraft(saved);
       setPhase("Saving your reading library…");
+      if (inboxId && readingAccountScope() !== repository.scope)
+        throw Error("Account changed. Reopen your inbox.");
       await repository.add(doc, audio ?? undefined);
       await clearDraft(key);
       if (!controller.signal.aborted) onAdded(doc.id);

@@ -1,0 +1,140 @@
+import type { ReadingCache } from "./readingRepository";
+
+type Kind = "Text" | "Subtitles" | "PDF" | "Audio" | "Screenshot" | "Link";
+export interface InboxItem {
+  id: string;
+  title: string;
+  kind: Kind;
+  size: number;
+  at: number;
+}
+interface InboxFile {
+  name: string;
+  type: string;
+  bytes: ArrayBuffer;
+}
+
+function classify(name: string, bytes: ArrayBuffer) {
+  const ext = name.split(".").pop()?.toLowerCase();
+  const data = new Uint8Array(bytes);
+  const header = String.fromCharCode(...data.subarray(0, 16));
+  if (ext === "pdf" && header.startsWith("%PDF-")) return "PDF";
+  if (
+    (ext === "png" && header.startsWith("\x89PNG\r\n\x1a\n")) ||
+    (["jpg", "jpeg"].includes(ext!) && header.startsWith("\xff\xd8\xff"))
+  )
+    return "Screenshot";
+  if (
+    (ext === "wav" && /^RIFF....WAVE/s.test(header)) ||
+    (ext === "flac" && header.startsWith("fLaC")) ||
+    (ext === "ogg" && header.startsWith("OggS")) ||
+    (ext === "m4a" && header.slice(4, 8) === "ftyp") ||
+    (ext === "mp3" &&
+      (header.startsWith("ID3") || (data[0] === 255 && data[1] >= 224)))
+  )
+    return "Audio";
+  if (ext && ["txt", "md", "srt", "vtt"].includes(ext)) {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+    if (text && !text.includes("\0")) {
+      if (ext === "srt" || ext === "vtt") return "Subtitles";
+      if (/^https?:\/\/\S+$/i.test(text)) return "Link";
+      return "Text";
+    }
+  }
+  throw Error("Unsupported or empty file. Check the format and try again.");
+}
+
+export class ImmersionInbox {
+  private readonly prefix: string;
+  constructor(
+    private readonly cache: ReadingCache,
+    private readonly scope: string,
+    private readonly current: () => string,
+  ) {
+    this.prefix = "account:" + scope + ":inbox:";
+  }
+  private guard() {
+    if (!this.scope || this.current() !== this.scope)
+      throw Error("Account changed. Reopen your inbox.");
+  }
+  async list() {
+    this.guard();
+    const rows = await this.cache.all<InboxItem>(this.prefix + "item:");
+    this.guard();
+    return rows.sort((a, b) => b.at - a.at);
+  }
+  async add(file: File): Promise<InboxItem> {
+    this.guard();
+    const mb = /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 32 : 16;
+    if (file.size > mb * 1048576) throw Error("File exceeds " + mb + " MiB.");
+    const bytes = await file.arrayBuffer();
+    const kind = classify(file.name, bytes);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const scoped = new TextEncoder().encode(this.scope + ":" + hash.join("."));
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", scoped),
+    );
+    const hex = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
+    const id = [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      "4" + hex.slice(13, 16),
+      "8" + hex.slice(17, 20),
+      hex.slice(20, 32),
+    ].join("-");
+    this.guard();
+    const key = this.prefix + "item:" + id;
+    const existing = await this.cache.get<InboxItem>(key);
+    this.guard();
+    if (existing) return existing;
+    const item = {
+      id,
+      kind,
+      title: file.name,
+      size: file.size,
+      at: Date.now(),
+    };
+    const data: InboxFile = { bytes, type: file.type, name: file.name };
+    if (!this.cache.putMany) throw Error("Local storage is unavailable.");
+    await this.cache.putMany([
+      [this.prefix + "data:" + id, data],
+      [key, item],
+    ]);
+    this.guard();
+    return item;
+  }
+  async file(id: string) {
+    this.guard();
+    const file = await this.cache.get<InboxFile>(this.prefix + "data:" + id);
+    this.guard();
+    if (!file) throw Error("File missing. Share it again or remove it.");
+    return new File([file.bytes], file.name, { type: file.type });
+  }
+  async remove(id: string) {
+    this.guard();
+    if (!this.cache.delete) throw Error("Cannot remove this item. Retry.");
+    await this.cache.delete(
+      "account:" + this.scope + ":import-draft:inbox-" + id,
+    );
+    await this.cache.delete(this.prefix + "data:" + id);
+    await this.cache.delete(this.prefix + "item:" + id);
+    this.guard();
+  }
+}
+
+export interface IncomingShare {
+  id: string;
+  label: string;
+  read(): Promise<File>;
+  discard(): Promise<void>;
+}
+type Incoming = () => Promise<IncomingShare[]>;
+let incoming: Incoming | undefined;
+export function configureIncomingShares(reader?: Incoming) {
+  incoming = reader;
+}
+export function incomingShares(): Promise<IncomingShare[]> {
+  return incoming?.() ?? Promise.resolve([]);
+}

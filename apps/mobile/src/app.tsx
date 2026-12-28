@@ -5,6 +5,7 @@ import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import { configureAnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
 import { nativeAnkiEvidence } from "./nativeAnkiEvidence";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
+import { listenForShares } from "./nativeInbox";
 import NativeCapturePanel from "./NativeCapturePanel";
 import { capture, captureAvailable } from "./nativeCapture";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
@@ -132,8 +133,10 @@ function AccountApp({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    const stopSharing = listenForShares(owner);
     if (captureAvailable) void capture.selectOwner({ owner }).catch(() => {});
     return () => {
+      stopSharing();
       stopAccountPlayback();
       if (captureAvailable)
         void capture.selectOwner({ owner: "" }).catch(() => {});

@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(SaviMedia.class);
     registerPlugin(SaviSpeech.class);
     registerPlugin(SaviShare.class);
+    registerPlugin(SaviInbox.class);
     registerPlugin(SaviTranscription.class);
     registerPlugin(SaviCapture.class);
     registerPlugin(SaviAnki.class);
