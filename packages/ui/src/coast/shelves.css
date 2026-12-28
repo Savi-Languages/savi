@@ -197,7 +197,7 @@
   color: var(--coast-muted);
 }
 .saved-entry svg {
-  color: var(--coast-accent);
+  color: var(--coast-link);
   fill: currentColor;
   flex: none;
 }

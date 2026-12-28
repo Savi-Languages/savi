@@ -40,6 +40,7 @@ jobs:
             '*.ts' '*.tsx' '*.mjs' '*.js' '*.css' '*.yml' '*.yaml' |
             xargs -0 -r pnpm exec prettier --check --
       - run: pnpm lint:architecture
+      - run: pnpm lint:ui
       - run: pnpm test:scripts
       - run: pnpm typecheck
       - name: Check affected frontend paths against the merge base parent
@@ -59,6 +60,7 @@ jobs:
           if test -d packages/ui/src/coast; then
             pnpm --filter @savi/ui exec vitest run src/coast
             test -f apps/web/qa/coast.visual.spec.ts
+            test -f apps/web/qa/contrast.spec.ts
           fi
       - uses: actions/upload-artifact@v4
         if: failure() && steps.frontend.outputs.changed == 'true'

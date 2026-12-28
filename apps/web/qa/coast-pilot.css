@@ -61,3 +61,15 @@
 .reviewKanji .kanjiTip {
   text-wrap: pretty;
 }
+
+/* The historical light-mode pilot included translucent secondary type.
+ * Only ?review loads these inputs. Live themes are tested independently. */
+#device[data-theme="light"] .search input::placeholder {
+  opacity: 0.92;
+}
+#device[data-theme="light"] .token rt {
+  opacity: 0.83;
+}
+#device[data-theme="light"] .rateKey.rating3 small {
+  opacity: 0.93;
+}

@@ -181,7 +181,9 @@ Open `/qa/coast-five.html?review#home` on the web dev server. The other entries 
 `#shows`, `#reader`, `#answer` and `#stats`. These views use the shared React
 components in `packages/ui/src/coast/studio`. The preview adapter supplies
 the Japanese data in `apps/web/qa/coast-five.json`. The review query selects
-the original illustrated covers, Discover shortcut and plain mnemonic.
+the original illustrated covers, Discover shortcut, plain mnemonic and
+the three historical light-mode text opacities in `coast-pilot.css`.
+The unmodified Studio previews run separate contrast tests in both themes.
 Omit the query to exercise current defaults including the shared kanji
 card. Keep the fixture and simulated Android bars out of production.
 

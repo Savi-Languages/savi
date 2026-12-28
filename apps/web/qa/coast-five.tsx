@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Reader } from "@ui/coast/studio/Reader";
 import { Glyph } from "@ui/coast/studio/Glyph";
 import { Answer } from "@ui/views/studio/Answer";
 import { Shows } from "@ui/views/studio/Shows";
@@ -130,18 +131,26 @@ function Preview() {
     >
       {pilot && page === "answer" ? (
         <Answer data={data} extra={<PilotMnemonic card={data.card} />} />
+      ) : pilot && page === "reader" ? (
+        <>
+          <style>{pilotStyles}</style>
+          <Reader data={data} />
+        </>
       ) : pilot && page === "shows" ? (
         <Shows
           data={data}
           tools={
-            <button
-              type="button"
-              className="ib soft"
-              data-command="go:media"
-              aria-label="Discover shows, movies and podcasts"
-            >
-              <Glyph name="Discover" />
-            </button>
+            <>
+              <style>{pilotStyles}</style>
+              <button
+                type="button"
+                className="ib soft"
+                data-command="go:media"
+                aria-label="Discover shows, movies and podcasts"
+              >
+                <Glyph name="Discover" />
+              </button>
+            </>
           }
         />
       ) : undefined}

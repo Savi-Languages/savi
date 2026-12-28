@@ -159,7 +159,7 @@
   left: 61px;
   top: 1px;
   background: var(--coast-on-accent);
-  color: var(--coast-accent);
+  color: var(--coast-on-paper);
   font:
     620 48px "Yu Mincho",
     serif;

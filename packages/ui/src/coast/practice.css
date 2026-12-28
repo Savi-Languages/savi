@@ -101,7 +101,7 @@
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.08em;
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 .practice-hero strong {
   display: block;
@@ -113,7 +113,7 @@
   position: absolute;
   top: calc(50% - 10px);
   right: 18px;
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 .practice-item,
 .practice-selection {
@@ -128,7 +128,7 @@
 }
 .practice-item > svg {
   background: var(--coast-wash);
-  color: var(--coast-accent);
+  color: var(--coast-link);
   width: 40px;
   height: 40px;
   border-radius: 13px;
@@ -180,7 +180,7 @@
   background: var(--coast-accent);
 }
 .practice-soft {
-  color: var(--coast-accent);
+  color: var(--coast-link);
   background: var(--coast-wash);
 }
 .practice-episode small {
@@ -244,7 +244,7 @@
   flex-wrap: wrap;
   gap: 11px;
   margin-top: -15px;
-  color: var(--coast-accent);
+  color: var(--coast-link);
   font-size: 14px;
   font-weight: 600;
 }
@@ -274,7 +274,7 @@
   padding: 14px 17px;
 }
 .coast-practice > .decision-context button {
-  color: var(--coast-accent);
+  color: var(--coast-link);
   font-weight: 600;
   font-size: 14px;
   min-height: 40px;
@@ -291,7 +291,7 @@
   font: 500 21px/1.6 serif;
 }
 .practice-dialogue p[aria-current="true"] {
-  color: var(--coast-accent);
+  color: var(--coast-link);
 }
 
 dialog.reading-dialog.coast-dialog .subtitle-pref input[type="radio"] {
@@ -513,8 +513,8 @@ dialog.reading-dialog.coast-dialog .subtitle-pref small {
 }
 .scene-room .scene-player > span {
   border-bottom-right-radius: 5px;
-  background: var(--coast-accent);
-  color: var(--coast-on-accent);
+  background: var(--coast-speaking);
+  color: var(--coast-inverse);
 }
 .scene-room .scene-other > p:not(.italic) {
   width: fit-content;

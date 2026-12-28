@@ -104,12 +104,47 @@ it.each(["light", "dark"])("keeps %s text and focus legible", (mode) => {
     );
   }
   pair("on-accent", "accent");
-  for (const surface of ["canvas", "soft", "surface"]) {
-    pair("ink", surface);
-    pair("muted", surface);
+  pair("inverse", "speaking", 7);
+  pair("inverse", "warning");
+  pair("inverse", "focus");
+  pair("on-accent", "switch", 3);
+  pair("on-accent", "switch-active", 3);
+  for (const surface of ["canvas", "soft", "surface", "wash"]) {
+    pair("ink", surface, 7);
+    pair("study-blue", surface, 7);
+    pair("study-amber", surface, 7);
+    pair("study-slate", surface, 7);
+    pair("muted", surface, 5);
+    pair("switch", surface, 3);
+    pair("switch-active", surface, 3);
     pair("danger", surface);
     pair("success", surface);
     pair("warning", surface);
-    pair("focus", surface, 3);
+    pair("focus", surface);
+  }
+});
+
+it.each(["light", "dark"])("keeps the %s Studio palette in sync", (mode) => {
+  const app = tokens.split(`[data-coast="${mode}"]`)[1].split("}")[0];
+  const selector =
+    mode === "light"
+      ? "[data-coast-studio] {"
+      : '[data-coast-studio][data-theme="dark"]';
+  const studio = tokens.split(selector)[1].split("}")[0];
+  function value(block: string, role: string) {
+    const hex = block.split("--coast-" + role + ": #")[1].split(";")[0];
+    return hex.length === 3 ? hex.replace(/./g, "$&$&") : hex;
+  }
+  for (const [local, shared] of Object.entries({
+    bg: "canvas",
+    surface: "surface",
+    soft: "soft",
+    wash: "wash",
+    ink: "ink",
+    muted: "muted",
+    sea: "focus",
+    bright: "accent",
+  })) {
+    expect(value(studio, "studio-" + local), local).toBe(value(app, shared));
   }
 });

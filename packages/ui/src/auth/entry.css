@@ -325,7 +325,7 @@
   width: 60px;
   height: 60px;
   background: var(--coast-wash);
-  color: var(--coast-accent);
+  color: var(--coast-link);
   border-radius: 20px;
 }
 .entry-actions {
