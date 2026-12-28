@@ -16,9 +16,12 @@ const NeedRefreshDialog = ({ open, onRefresh, onClose }: Props) => {
     return (
         <Dialog open={open} onClose={onClose}>
             <DialogTitle>{t('app.pwaUpdatePromptTitle')}</DialogTitle>
-            <DialogContent>{t('app.pwaUpdatePromptBody')}</DialogContent>
+            <DialogContent>
+                {t('app.pwaUpdatePromptBody')} After updating, choose Restore last session to resume local files. If
+                permission expired, reselect the media and subtitles.
+            </DialogContent>
             <DialogActions>
-                <Button onClick={onClose}>{t('action.cancel')}</Button>
+                <Button onClick={onClose}>Later</Button>
                 <Button onClick={onRefresh}>{t('action.ok')}</Button>
             </DialogActions>
         </Dialog>

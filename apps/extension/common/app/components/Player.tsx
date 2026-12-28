@@ -128,6 +128,8 @@ interface PlayerProps {
     keyBinder: KeyBinder;
     extension: ChromeExtension;
     videoFrameRef?: MutableRefObject<HTMLIFrameElement | null>;
+    readPosition?: MutableRefObject<(() => number) | null>;
+    restorePoint?: MutableRefObject<{ file: File; ms: number } | null>;
     videoChannelRef?: MutableRefObject<VideoChannel | null>;
     drawerOpen: boolean;
     appBarHidden: boolean;
@@ -175,6 +177,8 @@ const Player = React.memo(function Player({
     extension,
     videoFrameRef,
     videoChannelRef,
+    readPosition,
+    restorePoint,
     drawerOpen,
     appBarHidden,
     showCopyButton,
@@ -267,6 +271,13 @@ const Player = React.memo(function Player({
     const appBarHeight = useAppBarHeight();
     const classes = useStyles({ appBarHidden, appBarHeight });
     const calculateLength = () => trackLength(channelRef.current, subtitlesRef.current);
+    useEffect(() => {
+        if (!readPosition) return;
+        readPosition.current = () => clock.time(calculateLength());
+        return () => {
+            readPosition.current = null;
+        };
+    }, [readPosition, clock]);
 
     useEffect(() => {
         playModesRef.current = playModes;
@@ -783,7 +794,15 @@ const Player = React.memo(function Player({
         () =>
             channel?.onReady((paused) => {
                 if (channel) {
-                    clock.setTime(channel.currentTime * 1000);
+                    const point = restorePoint?.current;
+                    if (point && restorePoint && point.file === videoFile) {
+                        restorePoint.current = null;
+                        void seek(point.ms, clock, true).catch(() =>
+                            onError('Could not restore playback. Seek to resume.')
+                        );
+                    } else {
+                        clock.setTime(channel.currentTime * 1000);
+                    }
                 }
 
                 if (paused) {

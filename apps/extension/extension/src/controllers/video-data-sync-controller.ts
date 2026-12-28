@@ -1,3 +1,4 @@
+import { noteProblem } from '@/savi/player-problems';
 import {
     ActiveProfileMessage,
     ConfirmedVideoDataSubtitleTrack,
@@ -1351,7 +1352,9 @@ export default class VideoDataSyncController {
         return tracks;
     }
 
-    private async _reportError(error: string) {
+    private async _reportError(_error: string) {
+        noteProblem('subtitles');
+        const error = 'Could not load captions. Check the track, try again or open a local file.';
         const client = await this._client();
         const themeType = await this._context.settings.getSingle('themeType');
 

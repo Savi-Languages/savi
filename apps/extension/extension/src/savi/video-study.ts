@@ -1,3 +1,4 @@
+import { noteProblem } from './player-problems';
 export type StudyAction = 'save_bookmark' | 'admit' | 'already_known';
 export type StudyStatus =
     | 'saved'
@@ -125,6 +126,8 @@ export function studyControls(study: VideoStudy, word?: { text: string; lemma: s
                 const attempt = ids.get(id) ?? crypto.randomUUID();
                 ids.set(id, attempt);
                 const result = await study.apply(focus, meaning, phrase, action, attempt);
+                if (result === 'offline' || result === 'unavailable') noteProblem('save');
+                if (result === 'signed-out') noteProblem('connection');
                 status.textContent = states[result];
                 if (['saved', 'learning', 'known'].includes(result)) completed.add(id);
                 if (result === 'known' || result === 'already-known') {
@@ -132,6 +135,7 @@ export function studyControls(study: VideoStudy, word?: { text: string; lemma: s
                     completed.add(key('already_known'));
                 }
             } catch {
+                noteProblem('save');
                 status.textContent = states.offline;
             } finally {
                 pending = false;

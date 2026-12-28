@@ -32,12 +32,12 @@ interface BarProps {
     hidden: boolean;
     title: string;
     subtitleFiles?: File[];
-    lastError?: any;
+    onPlayerHelp: () => void;
     onFileSelector?: () => void;
     onDownloadSubtitleFilesAsSrt: () => void;
     onOpenSettings: () => void;
     onOpenCopyHistory: () => void;
-    onCopyLastError: (error: string) => void;
+
     onOpenStatistics?: () => void;
 }
 
@@ -129,11 +129,11 @@ export default function Bar({
     hidden,
     title,
     subtitleFiles,
-    lastError,
+    onPlayerHelp,
     onOpenSettings,
     onOpenCopyHistory,
     onDownloadSubtitleFilesAsSrt,
-    onCopyLastError,
+
     onOpenStatistics,
 }: BarProps) {
     const classes = useStyles({ drawerWidth });
@@ -154,22 +154,6 @@ export default function Bar({
         setMenuAnchorEl(e.currentTarget as HTMLElement);
         setMenuOpen(true);
     }, []);
-    const handleCopyLastError = useCallback(async () => {
-        if (!lastError) {
-            return;
-        }
-
-        let errorString: string;
-
-        if (lastError instanceof Error) {
-            errorString = `${lastError.message}\n${lastError.stack}`;
-        } else {
-            errorString = String(lastError);
-        }
-
-        await navigator.clipboard.writeText(errorString);
-        onCopyLastError(errorString);
-    }, [lastError, onCopyLastError]);
 
     return (
         <>
@@ -196,6 +180,9 @@ export default function Bar({
                     <Typography variant="h6" noWrap className={classes.title}>
                         {title}
                     </Typography>
+                    <IconButton aria-label="Player help and recent alerts" color="inherit" onClick={onPlayerHelp}>
+                        <ErrorIcon />
+                    </IconButton>
                     <IconButton edge="end" color="inherit" onClick={handleMenuOpen}>
                         <GitHubIcon />
                     </IconButton>
@@ -269,16 +256,6 @@ export default function Bar({
                             </ListItemButton>
                         </ListItem>
                     </Link>
-                    {lastError && (
-                        <ListItem disablePadding>
-                            <ListItemButton onClick={handleCopyLastError}>
-                                <ListItemIcon>
-                                    <ErrorIcon />
-                                </ListItemIcon>
-                                <ListItemText primary={t('bar.copyLastError')!} />
-                            </ListItemButton>
-                        </ListItem>
-                    )}
                 </List>
             </Popover>
         </>

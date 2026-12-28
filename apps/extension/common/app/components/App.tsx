@@ -70,6 +70,8 @@ import pgsParserWorkerFactory from '../../subtitle-reader/pgs-parser-worker.ts?w
 import CssBaseline from '@mui/material/CssBaseline';
 import { StyledEngineProvider } from '@mui/material/styles';
 import { useServiceWorker } from '../hooks/use-service-worker';
+import PlayerHelp from './PlayerHelp';
+import { checkpoint, readCheckpoint, type Problem } from '../services/player-recovery';
 import NeedRefreshDialog from './NeedRefreshDialog';
 import { DictionaryProvider } from '../../dictionary-db';
 import { isFirefox } from '../../browser-detection';
@@ -419,14 +421,21 @@ function App({
     const [statisticsOverlayOpen, setStatisticsOverlayOpen] = useState<boolean>(false);
     const [statisticsOverlayDismissed, setStatisticsOverlayDismissed] = useState<boolean>(false);
     const { canRestoreLastSession, saveSession: saveFileSession, fetchSession, clearSession } = useFileSession();
-    const [lastError, setLastError] = useState<any>();
+    const [problems, setProblems] = useState<Problem[]>([]);
+    const [help, setHelp] = useState(false);
+    const readPosition = useRef<(() => number) | null>(null);
+    const restorePoint = useRef<{ file: File; ms: number } | null>(null);
+    const remember = useCallback((code: Problem) => {
+        setProblems((prev) => [code, ...prev.filter((x) => x !== code)]);
+    }, []);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const { subtitleFiles } = sources;
 
     const handleError = useCallback(
         (message: any) => {
             console.error(message);
-            setLastError(message);
+            const key = message instanceof LocalizedError ? message.locKey : '';
+            remember(/subtitle/i.test(key) ? 'subtitles' : /connection/i.test(key) ? 'connection' : 'files');
             setAlertSeverity('error');
 
             if (message instanceof LocalizedError) {
@@ -439,25 +448,6 @@ function App({
                 setAlert(String(message));
             }
 
-            setAlertOpen(true);
-        },
-        [t]
-    );
-
-    const handleCopyLastError = useCallback(
-        (error: string) => {
-            setAlertSeverity('info');
-
-            let truncatedError: string;
-            const maxErrorLength = 32;
-
-            if (error.length >= maxErrorLength) {
-                truncatedError = `${error.substring(0, maxErrorLength)}...`;
-            } else {
-                truncatedError = error;
-            }
-
-            setAlert(t('info.copiedSubtitle', { text: truncatedError })!);
             setAlertOpen(true);
         },
         [t]
@@ -1089,7 +1079,11 @@ function App({
                 return;
             }
 
-            if (!handleFiles({ files })) {
+            const restored = await readCheckpoint(files);
+            const media = extractSources(files).videoFile;
+            restorePoint.current = restored && media ? { file: media, ms: restored.ms } : null;
+            if (!handleFiles({ files, flattenSubtitleFiles: restored?.flatten })) {
+                restorePoint.current = null;
                 await clearSession();
             }
         } catch (e) {
@@ -1610,7 +1604,11 @@ function App({
     const showAnkiDialogQuickSelectFtue = !isMobile && globalState?.ftueHasSeenAnkiDialogQuickSelectV2 === false;
 
     const [needRefreshDialogOpen, setNeedRefreshDialogOpen] = useState<boolean>(false);
-    const handleOpenNeedRefreshDialog = useCallback(() => setNeedRefreshDialogOpen(true), []);
+    const [updatePending, setUpdatePending] = useState(false);
+    const handleOpenNeedRefreshDialog = useCallback(() => {
+        setUpdatePending(true);
+        setNeedRefreshDialogOpen(true);
+    }, []);
     const handleCloseNeedRefreshDialog = useCallback(() => setNeedRefreshDialogOpen(false), []);
     const handleOfflineReady = useCallback(() => {}, []);
     const { doUpdate: updateFromServiceWorker } = useServiceWorker({
@@ -1752,7 +1750,24 @@ function App({
                             />
                             <NeedRefreshDialog
                                 open={needRefreshDialogOpen}
-                                onRefresh={updateFromServiceWorker}
+                                onRefresh={async () => {
+                                    setNeedRefreshDialogOpen(false);
+                                    try {
+                                        const files = [
+                                            ...(sources.videoFile ? [sources.videoFile] : []),
+                                            ...sources.subtitleFiles,
+                                        ];
+                                        await checkpoint(
+                                            files,
+                                            readPosition.current?.() ?? 0,
+                                            !!sources.flattenSubtitleFiles
+                                        );
+                                        await updateFromServiceWorker();
+                                    } catch {
+                                        remember('update');
+                                        setHelp(true);
+                                    }
+                                }}
                                 onClose={handleCloseNeedRefreshDialog}
                             />
                             <Bar
@@ -1765,8 +1780,18 @@ function App({
                                 onOpenStatistics={supportsDictionaryStatistics ? handleOpenStatistics : undefined}
                                 onDownloadSubtitleFilesAsSrt={handleDownloadSubtitleFilesAsSrt}
                                 onOpenSettings={handleOpenSettings}
-                                lastError={lastError}
-                                onCopyLastError={handleCopyLastError}
+                                onPlayerHelp={() => setHelp(true)}
+                            />
+                            <PlayerHelp
+                                open={help}
+                                onClose={() => setHelp(false)}
+                                version={extension.version}
+                                problems={problems}
+                                dismiss={(codes) => setProblems((prev) => prev.filter((x) => !codes.includes(x)))}
+                                onSettings={handleOpenSettings}
+                                onFiles={handleFileSelector}
+                                onUpdate={updatePending ? handleOpenNeedRefreshDialog : undefined}
+                                formats={inputAcceptFileExtensions.split(',').join(', ')}
                             />
                             <input
                                 ref={fileInputRef}
@@ -1845,6 +1870,8 @@ function App({
                                     onJumpToSubtitleHandled={handleJumpToSubtitleHandled}
                                     rewindSubtitle={rewindSubtitle}
                                     videoFrameRef={videoFrameRef}
+                                    readPosition={readPosition}
+                                    restorePoint={restorePoint}
                                     videoChannelRef={videoChannelRef}
                                     extension={extension}
                                     drawerOpen={effectiveDrawerOpen}

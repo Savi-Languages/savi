@@ -1,3 +1,4 @@
+import { noteProblem } from './player-problems';
 // Content-script side of savi capture.
 //
 // Owns the segment-cutting state machine and feeds it the video
@@ -417,6 +418,7 @@ export class SaviCaptureController {
             // The LAN token opens the daemon; the account JWT covers a setup
             // that never configured one (the JWT doubles as the bearer then).
             if (!saviDaemonUrl.trim() || !(await daemonCredentials(saviDaemonToken)).bearer) {
+                noteProblem('connection');
                 this._host.notify('Savi: sign in (or set a daemon token) in the extension settings');
                 return;
             }
@@ -425,6 +427,7 @@ export class SaviCaptureController {
 
             if (subtitles.length === 0) {
                 if (manuallyRequested) {
+                    noteProblem('subtitles');
                     this._host.notify('Savi: no subtitle track loaded to capture');
                 }
                 return;
@@ -496,7 +499,8 @@ export class SaviCaptureController {
                 }
             } else {
                 if (manuallyRequested) {
-                    this._host.notify(`Savi: capture failed — ${response?.errorMessage ?? 'unknown error'}`);
+                    noteProblem('capture');
+                    this._host.notify('Soak capture failed. Check recording status before retrying.');
                 } else if (saviRecordingGuard && !this._guardShownEpisodes.has(episodeId)) {
                     // A silently-failing auto-start (daemon down, signed out):
                     // nudge once per episode instead of toasting every reload.
@@ -506,7 +510,8 @@ export class SaviCaptureController {
             }
         } catch (e) {
             console.error('savi: failed to start capture', e);
-            this._host.notify(`Savi: capture failed — ${e instanceof Error ? e.message : String(e)}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         } finally {
             this._starting = false;
         }
@@ -710,11 +715,13 @@ export class SaviCaptureController {
                 // finish summary can confirm that the recording was saved.
                 this._host.notify('Savi: recording already stopped.');
             } else {
-                this._host.notify(`Savi: capture failed — ${response?.errorMessage ?? 'unknown error'}`);
+                noteProblem('capture');
+                this._host.notify('Soak capture failed. Check recording status before retrying.');
             }
         } catch (e) {
             console.error('savi: failed to stop capture', e);
-            this._host.notify(`Savi: capture failed — ${e instanceof Error ? e.message : String(e)}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         }
     }
 
@@ -761,7 +768,8 @@ export class SaviCaptureController {
                 console.warn(`savi: ${result.failedSegments} segment(s) failed to upload and were dropped`);
             }
         } else {
-            this._host.notify(`Savi: capture failed — ${result.errorMessage ?? 'unknown error'}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         }
     }
 

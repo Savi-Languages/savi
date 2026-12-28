@@ -1,3 +1,4 @@
+import { noteProblem } from './player-problems';
 import { subtitleTokens } from './token-cache';
 // Live-subtitle hover dictionary: hover a word on the video's asbplayer
 // subtitle overlay and see (a) the word boxed under the cursor, Language
@@ -954,7 +955,10 @@ export class SaviHoverDictionary {
             return;
         }
         const term = lookupTermFor(span.token);
-        const dict = await Promise.resolve(this._lookupDict(term)).catch(() => ({ entries: [], kanji: [] }));
+        const dict = await Promise.resolve(this._lookupDict(term)).catch(() => {
+            noteProblem('dictionary');
+            return { entries: [], kanji: [] };
+        });
         if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
         this._hidePopup(); // the small hover popup gives way to the full panel
         // Opening the study panel is MINING intent, not a failure to recall —
@@ -1134,12 +1138,14 @@ export class SaviHoverDictionary {
                 this._toast(`✓ Added to Anki${suffix}`, degraded ? 'warn' : 'success');
             } else {
                 button.disabled = false;
+                noteProblem('save');
                 const msg = friendlySaviError(res.errorMessage);
                 button.textContent = msg;
                 this._toast(`✗ ${msg}`, 'error');
             }
         } catch (e) {
             button.disabled = false;
+            noteProblem('save');
             button.textContent = 'Failed — click to retry';
             this._toast('✗ Couldn’t reach savi — try again', 'error');
         }
