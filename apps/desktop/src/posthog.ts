@@ -20,6 +20,11 @@ if (analyticsOn) {
     // URLs carry show/episode titles since every screen has one; autocapture
     // would send clicked text. Redact both — see lib/analyticsPrivacy.ts.
     ...POSTHOG_PRIVACY_CONFIG,
+    before_send: (event) =>
+      POSTHOG_PRIVACY_CONFIG.before_send(
+        event,
+        import.meta.env.VITE_POSTHOG_KEY,
+      ),
     api_host: import.meta.env.VITE_POSTHOG_HOST,
     capture_exceptions: {
       capture_unhandled_errors: true,

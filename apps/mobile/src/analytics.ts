@@ -1,9 +1,19 @@
 import posthog from "posthog-js";
 import { Capacitor } from "@capacitor/core";
-import { analyticsEnabled, subscribeToAnalyticsEvents } from "@savi/ui";
+import {
+  analyticsEnabled,
+  POSTHOG_PRIVACY_CONFIG,
+  subscribeToAnalyticsEvents,
+} from "@savi/ui";
 const enabled = analyticsEnabled(import.meta.env);
 if (enabled) {
   posthog.init(import.meta.env.VITE_POSTHOG_KEY, {
+    ...POSTHOG_PRIVACY_CONFIG,
+    before_send: (event) =>
+      POSTHOG_PRIVACY_CONFIG.before_send(
+        event,
+        import.meta.env.VITE_POSTHOG_KEY,
+      ),
     api_host: import.meta.env.VITE_POSTHOG_HOST,
     autocapture: false,
     capture_pageview: false,

@@ -299,9 +299,10 @@ describe("the PostHog init config both hosts spread", () => {
     },
   );
 
-  it("is actually wired into both hosts' posthog.init", () => {
+  it("is actually wired into all three hosts' posthog.init", () => {
     const hosts = import.meta.glob<string>(
       [
+        "../../../../apps/mobile/src/analytics.ts",
         "../../../../apps/web/src/posthog.ts",
         "../../../../apps/desktop/src/posthog.ts",
       ],
@@ -311,7 +312,7 @@ describe("the PostHog init config both hosts spread", () => {
         eager: true,
       },
     );
-    expect(Object.keys(hosts)).toHaveLength(2);
+    expect(Object.keys(hosts)).toHaveLength(3);
     for (const [path, src] of Object.entries(hosts)) {
       expect(src, path).toMatch(INIT_SPREADS_PRIVACY_CONFIG);
     }
@@ -330,4 +331,20 @@ it("discards sensitive fields in custom events and nested fault facts", () => {
     $set: { refreshToken: "secret", transcript_text: "private" },
   });
   expect(data).toEqual({ properties: { facts: { count: 2 } }, $set: {} });
+});
+
+it("retains only the configured public project key on SDK events", () => {
+  const key = "phc_synthetic";
+  const event = {
+    properties: { token: key, accessToken: "private", count: 1 },
+    $set: { token: key },
+    $set_once: { refresh_token: "private" },
+  };
+  const safe = { properties: { count: 1 }, $set: {}, $set_once: {} };
+  expect(redactCapturedEvent(event)).toEqual(safe);
+  expect(redactCapturedEvent(event, "other")).toEqual(safe);
+  expect(redactCapturedEvent(event, key)).toEqual({
+    ...safe,
+    properties: { count: 1, token: key },
+  });
 });
