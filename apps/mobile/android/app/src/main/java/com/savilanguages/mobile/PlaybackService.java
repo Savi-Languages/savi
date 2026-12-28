@@ -138,7 +138,7 @@ public class PlaybackService extends MediaBrowserService {
    *  even while Android has frozen the WebView behind the lock screen. */
   private PlaybackResume queued;
   private boolean advancingQueued=false;
-  private Runnable replayIfStillAlone;
+  private boolean awaitingSuccessor;
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
@@ -284,11 +284,14 @@ public class PlaybackService extends MediaBrowserService {
     long cursor = Math.max(0, player.getCurrentPosition());
     boolean atEnd = player.getPlaybackState() == Player.STATE_ENDED;
     long position = PlaybackCheckpoint.position(cursor, duration, atEnd);
+    long exact = cursor;
+    if (atEnd && endMs < 0)
+      exact = player.getPlayWhenReady() ? PlaybackResume.COMPLETED : PlaybackResume.PAUSED_AT_END;
     // The library deliberately resets positions near the edges. System Play
     // resumes this exact session, including a pause during the final seconds.
     SharedPreferences.Editor edit = checkpoints().edit()
         .putString(PlaybackResume.SESSION, PlaybackResume.session(owner, episodeId, id))
-        .putLong(PlaybackResume.POSITION, atEnd && endMs < 0 ? PlaybackResume.COMPLETED : cursor)
+        .putLong(PlaybackResume.POSITION, exact)
         .putLong(PlaybackCheckpoint.key(owner, episodeId), position);
     if (force) edit.commit(); else edit.apply();
     lastCheckpointAt = now;
@@ -441,7 +444,6 @@ public class PlaybackService extends MediaBrowserService {
   }
   private void seek(long position) {
     if(player==null||!ready)return;
-    cancelReplay();
     sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
     player.seekTo(PlaybackSeek.target(position,player.getDuration()));
@@ -646,6 +648,7 @@ public class PlaybackService extends MediaBrowserService {
     catalogDurationMs=next.duration;lineStarts=next.lineStarts;
     adoptedResumePositionMs=null;
     ended=false;endMs=-1;advancingQueued=false;
+    awaitingSuccessor=false;
     metadata();updateNotification();
     getSystemService(AudioManager.class).requestAudioFocus(focus);
     // Keep the exact completion of A until B is ready to checkpoint.
@@ -675,6 +678,9 @@ public class PlaybackService extends MediaBrowserService {
   private void finishBoundary(ExoPlayer source, long position) {
     if (player != source || endMs != position || ended
         || !source.getPlayWhenReady()) return;
+    // Media3 may deliver a message beyond the file at its last sample.
+    // Let STATE_ENDED report the preview, keeping the queue suppressed.
+    if (source.getDuration() > 0 && position >= source.getDuration()) return;
     source.pause();
     // Leave both the decoder and the visible playhead at the clip end.
     source.seekTo(position);
@@ -722,7 +728,7 @@ public class PlaybackService extends MediaBrowserService {
         id=next; restoredFromSystem=false; saveResume();
         call.resolve(); publish(null); return;
       }
-      queued=null;advancingQueued=false;
+      queued=null;advancingQueued=false;awaitingSuccessor=false;
       releasePlayer();
       adoptedResumePositionMs=null;
       id = next;
@@ -751,11 +757,6 @@ public class PlaybackService extends MediaBrowserService {
     }
   }
 
-  private void cancelReplay() {
-    if (replayIfStillAlone != null) timer.removeCallbacks(replayIfStillAlone);
-    replayIfStillAlone=null;
-  }
-
   private void play() {
     if (player == null) {
       PlaybackResume saved=resumable();
@@ -765,7 +766,7 @@ public class PlaybackService extends MediaBrowserService {
         if (!foregroundForPlay()) return;
         ended=false; endMs=-1; sleepDeadline=-1; restoredFromSystem=true;
         long cursor=resumeCursor();
-        if (cursor == PlaybackResume.COMPLETED && queued != null) {
+        if (cursor < 0 && queued != null) {
           startSuccessor();
           return;
         }
@@ -785,21 +786,8 @@ public class PlaybackService extends MediaBrowserService {
       // A second Play from SystemUI can arrive while the next file is
       // downloading. Leave a natural episode end intact for scheduleAdvance.
       // Replay and repeat deliberately seek first, as do bounded clips.
-      if (ended && endMs < 0 && !episodeId.isEmpty()) {
+      if (awaitingSuccessor && endMs < 0 && !episodeId.isEmpty()) {
         player.play();
-        // An explicit remote Play must also work for a standalone recording
-        // with no WebView. Give the first successor retry (2 s) a chance.
-        if (replayIfStillAlone == null) {
-          ExoPlayer completed=player;
-          replayIfStillAlone=() -> {
-            replayIfStillAlone=null;
-            if (player != completed || !ended || queued != null || endMs >= 0
-                || !completed.getPlayWhenReady() || completed.getPlaybackState() != Player.STATE_ENDED
-                || (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline)) return;
-            seek(0);
-          };
-          timer.postDelayed(replayIfStillAlone, 2500);
-        }
         return;
       }
       player.seekTo(0);
@@ -812,7 +800,6 @@ public class PlaybackService extends MediaBrowserService {
 
   public void pauseForSpeech(){pause();}
   private void pause() {
-    cancelReplay();
     // A seek can buffer while playWhenReady is still true. Pause must also
     // cancel that pending playback when audio focus/headphones are lost.
     if (player != null) player.pause();
@@ -860,6 +847,7 @@ public class PlaybackService extends MediaBrowserService {
               !episodeId.equals(call.getString("episodeId", ""))) break;
           sampleListening();
           lang=call.getString("lang","");
+          awaitingSuccessor=call.getBoolean("hasSuccessor", false);
           title=call.getString("title","Soak");
           String episode=call.getString("episodeId","");
           episodeId=episode==null?"":episode;
@@ -995,7 +983,6 @@ public class PlaybackService extends MediaBrowserService {
   }
 
   private void releasePlayer() {
-    cancelReplay();
     sampleListening(); listening(this).finish();finishHeard();
     saveCheckpoint(true);
     setBoundary(-1);

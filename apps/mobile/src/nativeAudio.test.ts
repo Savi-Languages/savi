@@ -760,6 +760,27 @@ it("leaves an ended episode at EOF for native Play to advance", async () => {
   audio.dispose();
 });
 
+it("keeps EOF while a known successor is still downloading", async () => {
+  const audio = await stagedAudio();
+  await audio.clearNext();
+  audio.setMediaInfo({
+    episodeId: "a",
+    title: "A",
+    lineStartsMs: [],
+    hasSuccessor: true,
+  });
+  mock.callback!({
+    ...playing(audio.id, "a"),
+    position: 500,
+    playing: false,
+    ended: true,
+  });
+  await audio.play();
+  expect(mock.seek).not.toHaveBeenCalled();
+  expect(mock.play).toHaveBeenCalledWith({ id: audio.id });
+  audio.dispose();
+});
+
 it("does not restore a withdrawn successor during reload", async () => {
   const audio = await stagedAudio();
   let finish!: () => void;

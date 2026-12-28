@@ -744,7 +744,12 @@ export default function PlayerView({
     handoff?.cancel();
     stopPendingPlayback();
   }, [handoff, stopPendingPlayback]);
-  const sleepTimer = useSleepTimer(audioRef, onSleepExpired, !preview);
+  const sleepTimer = useSleepTimer(
+    audioRef,
+    onSleepExpired,
+    !preview,
+    queueLoading,
+  );
   const { beforePlay: beforeSleepPlay, expireIfDue: expireSleepTimer } =
     sleepTimer;
   // The fallback's own source release: without a service worker (the desktop
@@ -2192,6 +2197,7 @@ export default function PlayerView({
       durationMs: knownDurationMs,
       lineStartsMs: transportLines.map((line) => line.startMs),
       episodeId: episode.id,
+      hasSuccessor: !!nextEpisode || queueLoading,
       lang: sourceLang,
       heardCues:
         hasNativeHeard() && episode.source !== "daemon" && sidecar
@@ -2205,6 +2211,8 @@ export default function PlayerView({
     episode.title,
     showLabel,
     episode.id,
+    nextEpisode?.id,
+    queueLoading,
     knownDurationMs,
     artworkUrl,
     sourceLang,

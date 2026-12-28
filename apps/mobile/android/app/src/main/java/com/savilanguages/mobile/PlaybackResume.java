@@ -13,7 +13,7 @@ final class PlaybackResume {
   static final String OWNER = "owner", TRACK = "track", ROOT = "recent";
   static final String NEXT = "next";
   static final String SESSION = "session", POSITION = "cursor";
-  static final long COMPLETED = -1;
+  static final long COMPLETED = -1, PAUSED_AT_END = -2;
   final String owner, episodeId, id, uri, title, artist, artwork;
   final long duration;
   final float speed;
