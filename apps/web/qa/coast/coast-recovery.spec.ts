@@ -18,11 +18,10 @@ test("account checks isolate retries and allow a cancelled sign-out", async ({
   });
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  if (phone)
-    await page
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("button", { name: /More/ })
-      .click();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav).toBeVisible();
+  const more = nav.getByRole("button", { name: /More/ });
+  if (await more.isVisible()) await more.click();
   await button("Settings").first().click();
   await button("Account").click();
   await button("Help with connections").click();

@@ -1367,7 +1367,12 @@ async fn sv10_tables_have_row_level_security_on() {
     };
     let url = std::env::var("DATABASE_URL").unwrap();
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    for table in ["chat_sessions", "api_keys", "lemma_scene_lapse"] {
+    for table in [
+        "chat_sessions",
+        "api_keys",
+        "lemma_scene_lapse",
+        "episode_recall",
+    ] {
         let on: bool = sqlx::query_scalar(
             "SELECT relrowsecurity FROM pg_class WHERE relname = $1",
         )
@@ -1377,4 +1382,50 @@ async fn sv10_tables_have_row_level_security_on() {
         .unwrap();
         assert!(on, "{table} must have row-level security enabled");
     }
+}
+
+#[tokio::test]
+async fn recall_and_word_history_are_private_on_postgres() {
+    let Some(store) = connect().await else {
+        return;
+    };
+    let user = format!("recall-history-{}", uuid::Uuid::new_v4());
+    let other = format!("{user}-other");
+    let key = "a".repeat(64);
+    for (slot, value) in [(0, "baseline"), (1, "first"), (1, "retry")] {
+        store.recall(&user, &key, slot, Some(value)).await.unwrap();
+    }
+    assert_eq!(
+        store.recall(&user, &key, 0, None).await.unwrap(),
+        ["baseline", "first"]
+    );
+    assert!(store
+        .recall(&other, &key, 0, None)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let mut exact = TokenEncounter::new("ja", "食べる", None);
+    exact.occurred_at_ms = 10;
+    let mut related = TokenEncounter::new("ja", "食べた", None);
+    related.occurred_at_ms = 20;
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                encounters: vec![exact, related],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (rows, ratings) =
+        store.word_history(&user, "ja", "食べる").await.unwrap();
+    let surfaces: Vec<_> =
+        rows.iter().map(|row| row.surface.as_str()).collect();
+    assert_eq!(surfaces, ["食べた", "食べる"]);
+    assert!(ratings.is_empty());
+    let (rows, ratings) =
+        store.word_history(&other, "ja", "食べる").await.unwrap();
+    assert!(rows.is_empty() && ratings.is_empty());
 }

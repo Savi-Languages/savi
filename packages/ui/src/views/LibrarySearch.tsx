@@ -173,7 +173,7 @@ function SearchResults({ lang, close }: { lang: string; close: () => void }) {
               setLimit(12);
             }}
           >
-            {unfamiliar ? "✓ " : ""}One unfamiliar word
+            One unfamiliar word
           </button>
           <p>Use … between words to match a pattern, like もし…なら.</p>
           {onlyOne && !search.pending && !search.classified && (

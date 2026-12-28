@@ -7,3 +7,5 @@ CREATE TABLE IF NOT EXISTS episode_recall (
     record TEXT NOT NULL,
     PRIMARY KEY (user_id, version_key, slot)
 );
+
+ALTER TABLE episode_recall ENABLE ROW LEVEL SECURITY;

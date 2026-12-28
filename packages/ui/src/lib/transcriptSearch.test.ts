@@ -98,3 +98,17 @@ it("uses lemmas, readings, saved translations and current knowledge", () => {
   const unassessed = indexPassage({ text: "雨が降った" }, 1, "ja");
   expect(searchPassages([unassessed], "雨", new Set())).toHaveLength(0);
 });
+
+it("keeps imported readings when analyzer coverage is partial", () => {
+  const row = indexPassage(
+    {
+      text: "銀色の鏡",
+      words: [{ text: "鏡", reading: "かがみ" }],
+    },
+    0,
+    "ja",
+    [{ text: "銀色", reading: "ぎんいろ" }, { text: "の鏡" }],
+  );
+  expect(searchPassages([row], "カガミ")[0]?.match).toBe("Reading");
+  expect(searchPassages([row], "ぎんいろ")[0]?.match).toBe("Reading");
+});

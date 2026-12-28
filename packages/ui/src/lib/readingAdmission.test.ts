@@ -10,7 +10,10 @@ const mock = vi.hoisted(() => ({
   api: { token: "dev:reading", baseUrl: "local" },
 }));
 vi.mock("./instances", () => ({ api: mock.api }));
-vi.mock("./watchReview", () => ({ watchReviewRequest: mock.request }));
+vi.mock("./watchReview", async (original) => ({
+  ...(await original<typeof import("./watchReview")>()),
+  watchReviewRequest: mock.request,
+}));
 const doc = {
   id: "test",
   lang: "ja",

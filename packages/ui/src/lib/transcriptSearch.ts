@@ -16,7 +16,7 @@ export type Passage = Pick<
   index: number;
   lang: string;
   surface: string;
-  reading: string;
+  readings: string[];
   translation?: string;
   translated: string;
   lemmas: string[];
@@ -53,13 +53,16 @@ export function indexPassage(
   const { text, startMs, endMs, sourceCue } = line;
   const tokens =
     annotations?.map((t) => t.text).join("") === text ? annotations : undefined;
-  const guides = (tokens ?? line.words ?? []).flatMap((t) =>
-    t.reading ? [{ word: t.text, reading: t.reading }] : [],
+  // An analyzer can cover only part of an imported line's readings.
+  const readings = [tokens, line.words].map((row) =>
+    pronunciation(
+      text,
+      (row ?? []).flatMap((t) =>
+        t.reading ? [{ word: t.text, reading: t.reading }] : [],
+      ),
+    ),
   );
-  const reading = pronunciation(
-    text,
-    guides.length ? guides : (line.furigana ?? []),
-  );
+  if (line.furigana?.length) readings.push(pronunciation(text, line.furigana));
   const surface = searchKey(text);
   const lemmas = tokens
     ? tokens.flatMap((t) =>
@@ -77,7 +80,13 @@ export function indexPassage(
     sourceCue,
     translation,
     surface,
-    reading: reading === text ? "" : searchKey(reading).replace(/\s/g, ""),
+    readings: [
+      ...new Set(
+        readings
+          .filter((reading) => reading !== text)
+          .map((reading) => searchKey(reading).replace(/\s/g, "")),
+      ),
+    ],
     translated: searchKey(translation ?? ""),
     lemmas: [...new Set(lemmas)],
     baseForms: tokens ? lemmas.map(searchKey) : [],
@@ -157,7 +166,8 @@ export function searchPassages(
       }
       return "Pattern";
     }
-    if (line.reading.includes(kana)) return "Reading";
+    if (line.readings.some((reading) => reading.includes(kana)))
+      return "Reading";
     if (line.baseForms.includes(needle)) return "Base form";
     if (
       !line.baseForms.length &&
