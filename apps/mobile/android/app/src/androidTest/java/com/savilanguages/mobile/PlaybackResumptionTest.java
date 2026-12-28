@@ -503,7 +503,7 @@ public class PlaybackResumptionTest {
     assertTrue("Keep the actual endpoint", result.get().optDouble("position") >= 29.9);
   }
 
-  @Test public void pendingDownloadSurvivesRetirement() throws Exception {
+  private void resumeDuringDownload() throws Exception {
     seed(); connect(); foregroundApp();
     controller.getTransportControls().play();
     waitFor("Playing", () -> nativeState().optBoolean("playing"));
@@ -517,9 +517,22 @@ public class PlaybackResumptionTest {
     Thread.sleep(1500);
     assertFalse("Do not restart A", nativeState().optBoolean("playing"));
     assertTrue("Show the endpoint", nativeState().optDouble("position") >= 29.9);
+  }
+
+  @Test public void pendingDownloadSurvivesRetirement() throws Exception {
+    resumeDuringDownload();
     queueSuccessor();
     waitFor("Cold Play continues to B", () -> savedEpisode().equals("qa-next")
         && nativeState().optBoolean("playing"));
+  }
+
+  @Test public void seekWhileWaitingAfterRetirementReturnsToA() throws Exception {
+    resumeDuringDownload();
+    main(() -> PlaybackService.instance.action("seek", call("seek", new JSObject().put("position", 8))));
+    queueSuccessor();
+    waitFor("Seek resumes A", () -> nativeState().optBoolean("playing"));
+    assertEquals("qa-episode-8", savedEpisode());
+    assertTrue("Seek kept its target", nativeState().optDouble("position") >= 7.9);
   }
 
   @Test public void retiredStatusAndLateClearReturnTheAdoptedTrack() throws Exception {

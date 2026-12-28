@@ -454,6 +454,14 @@ public class PlaybackService extends MediaBrowserService {
     return PendingIntent.getService(this,request,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   }
   private void seek(long position) {
+    if (player == null && waitingForFile && currentUri != null) {
+      // Cold Play was holding at EOF for B. A deliberate seek back into A
+      // takes precedence, even if B finishes downloading during preparation.
+      waitingForFile=false;
+      ended=false;
+      prepare(currentUri, Math.max(0, position), true);
+      return;
+    }
     if(player==null||!ready)return;
     sampleListening(); listening(this).clock.discontinuity();finishHeard();
     ended=false;
@@ -926,9 +934,7 @@ public class PlaybackService extends MediaBrowserService {
           pause();
           break;
         case "seek":
-          if (player != null && ready) {
-            seek((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
-          }
+          seek((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
           break;
         case "rate":
           sampleListening();
