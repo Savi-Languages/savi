@@ -1,3 +1,8 @@
+import { readingAccountScope } from "../lib/readingRepository";
+import {
+  reviewPreferences,
+  saveReviewPreferences,
+} from "../lib/reviewPreferences";
 import RatingRecovery, { storeRating } from "./RatingRecovery";
 import ReviewHome from "./ReviewHome";
 import ReviewDetailsSheet from "./ReviewDetailsSheet";
@@ -77,7 +82,6 @@ import {
   currentCard,
   DEFAULT_SESSION_SIZE,
   flip,
-  GRADES,
   currentSenses,
   focusedSenseIndex,
   isDone,
@@ -256,8 +260,21 @@ export default function ReviewView({
     playing: () => false,
   });
   const [phase, setPhase] = useState<Phase>({ name: "setup" });
-  const [mode, setMode] = useState<ReviewDirection>("comprehension");
-  const [size, setSize] = useState(previousSize);
+  const initial = () => {
+    try {
+      return reviewPreferences(readingAccountScope(), lang);
+    } catch {
+      return undefined;
+    }
+  };
+  const [mode, changeMode] = useState<ReviewDirection>(
+    () => initial()?.mode ?? "comprehension",
+  );
+  const setMode = (mode: ReviewDirection) => {
+    changeMode(mode);
+    saveReviewPreferences(readingAccountScope(), lang, { mode });
+  };
+  const [size, setSize] = useState(() => initial()?.size ?? previousSize());
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
@@ -818,12 +835,10 @@ export default function ReviewView({
           ? () => record.commit(card, rating)
           : undefined;
       pendingRef.current = { owner, payload, score };
-      const done = isDone(state);
-      if (done) flushPending();
       if (state.pos !== session.pos) cancelAudio();
       setPhase({
         name: "review",
-        session: done ? { ...state, past: [] } : state,
+        session: state,
       });
     },
     [cancelAudio, checkOwner, lang, flushPending],
@@ -1021,7 +1036,9 @@ export default function ReviewView({
                 }}
                 onChange={(e) => {
                   sizeTouched.current = true;
-                  setSize(clampSessionSize(Number(e.target.value)));
+                  const size = clampSessionSize(Number(e.target.value));
+                  setSize(size);
+                  saveReviewPreferences(readingAccountScope(), lang, { size });
                 }}
                 aria-label="Session size"
               />
@@ -1136,8 +1153,16 @@ export default function ReviewView({
       {phase.name === "review" && isDone(phase.session) && (
         <Summary
           session={phase.session}
-          onAgain={() => setPhase({ name: "setup" })}
-          onBack={onBack}
+          onAgain={exitSession}
+          onUndo={() => applyUndo(phase.session)}
+          onBack={
+            onBack
+              ? () => {
+                  flushPending();
+                  onBack();
+                }
+              : undefined
+          }
         />
       )}
     </Container>
@@ -1565,11 +1590,13 @@ function CardStage({
 
 function Summary({
   session,
+  onUndo,
   onAgain,
   onBack,
 }: {
   session: SessionState;
   onAgain(): void;
+  onUndo(): void;
   /** Absent in the shell: Review is a top-level destination, so "back to
    *  episodes" isn't where finishing a session should send you — the sidebar
    *  is right there. */
@@ -1594,15 +1621,20 @@ function Summary({
         {s.total !== words && <> · {s.total} ratings</>}
       </p>
       <dl>
-        {GRADES.filter(
-          (g) => g.rating === 1 || g.rating === 3 || s.byRating[g.rating],
-        ).map((g) => (
-          <div key={g.rating}>
-            <dt>{g.label}</dt>
-            <dd>{s.byRating[g.rating] ?? 0}</dd>
-          </div>
-        ))}
+        <div>
+          <dt>Forgot</dt>
+          <dd>{s.byRating[1] ?? 0}</dd>
+        </div>
+        <div>
+          <dt>Remembered</dt>
+          <dd>{s.total - (s.byRating[1] ?? 0)}</dd>
+        </div>
       </dl>
+      {session.past.length > 0 && (
+        <button className="linklike" onClick={onUndo}>
+          Undo last rating
+        </button>
+      )}
       <button className="primary-btn" onClick={onBack ?? onAgain}>
         Done
       </button>

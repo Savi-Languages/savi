@@ -837,6 +837,14 @@ pub trait Store: Send + Sync {
         batch: EventBatch,
     ) -> anyhow::Result<PushResponse>;
 
+    /// Newest exact surface and lemma events for the vocabulary timeline.
+    async fn word_history(
+        &self,
+        user: &str,
+        lang: &str,
+        term: &str,
+    ) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)>;
+
     /// Raw encounter + action streams for one user + language.
     async fn streams(
         &self,
@@ -3047,6 +3055,39 @@ impl Store for InMemoryStore {
             },
         );
         Ok(SnapshotSave::Saved)
+    }
+
+    async fn word_history(
+        &self,
+        user: &str,
+        lang: &str,
+        term: &str,
+    ) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)> {
+        let inner = self.inner.lock().unwrap();
+        let mut encounters = inner
+            .encounters
+            .iter()
+            .filter(|(u, _, e)| {
+                u == user && e.lang == lang && e.surface == term
+            })
+            .map(|(_, _, e)| e)
+            .collect::<Vec<_>>();
+        let mut ratings = inner
+            .reviews
+            .iter()
+            .filter(|(u, _, r)| u == user && r.lang == lang && r.lemma == term)
+            .map(|(_, _, r)| r)
+            .collect::<Vec<_>>();
+        encounters.sort_by(|a, b| {
+            (b.occurred_at_ms, &b.id).cmp(&(a.occurred_at_ms, &a.id))
+        });
+        ratings.sort_by(|a, b| {
+            (b.occurred_at_ms, &b.id).cmp(&(a.occurred_at_ms, &a.id))
+        });
+        Ok((
+            encounters.into_iter().take(100).cloned().collect(),
+            ratings.into_iter().take(100).cloned().collect(),
+        ))
     }
 
     async fn streams(
@@ -6842,7 +6883,11 @@ mod pg {
             // history.
             let admission = matches!(
                 action.action.as_str(),
-                "admit" | "episode_good" | "episode_again"
+                "admit"
+                    | "episode_good"
+                    | "episode_again"
+                    | "episode_hard"
+                    | "episode_easy"
             );
             let day = action.at_ms.div_euclid(86_400_000) * 86_400_000;
             let rows = sqlx::query(
@@ -6859,7 +6904,7 @@ mod pg {
                     (payload::jsonb->>'atMs')::bigint >= $4 AND \
                     (payload::jsonb->>'atMs')::bigint < $4+86400000 AND \
                     payload::jsonb->>'action' IN ('admit','episode_good',\
-                    'episode_again')))))",
+                    'episode_again','episode_hard','episode_easy')))))",
             )
             .bind(user)
             .bind(&action.item_id)
@@ -7464,6 +7509,40 @@ mod pg {
             .unwrap_or(0);
             tx.commit().await?;
             Ok(PushResponse { stored, max_seq })
+        }
+
+        async fn word_history(
+            &self,
+            user: &str,
+            lang: &str,
+            term: &str,
+        ) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)> {
+            let encounters = sqlx::query(
+                "SELECT id,lang,surface,reading,pos,source,encounter_context,
+                    gloss,hover_dwell_ms,occurred_at_ms,created_at_ms
+                 FROM token_encounters
+                 WHERE user_id=$1 AND lang=$2 AND surface=$3
+                 ORDER BY occurred_at_ms DESC, id DESC LIMIT 100",
+            )
+            .bind(user)
+            .bind(lang)
+            .bind(term)
+            .fetch_all(&self.pool)
+            .await?;
+            let ratings = sqlx::query(
+                "SELECT id,lang,lemma,sense_key,gloss,direction,rating,
+                    selection,
+                    occurred_at_ms,created_at_ms
+                 FROM review_events
+                 WHERE user_id=$1 AND lang=$2 AND lemma=$3
+                 ORDER BY occurred_at_ms DESC, id DESC LIMIT 100"
+            )
+            .bind(user).bind(lang).bind(term)
+            .fetch_all(&self.pool).await?;
+            Ok((
+                encounters.iter().map(row_to_encounter).collect(),
+                ratings.iter().map(row_to_review).collect(),
+            ))
         }
 
         async fn streams(

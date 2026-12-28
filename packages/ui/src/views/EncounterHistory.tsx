@@ -1,5 +1,14 @@
 import SavedSourceActions from "./SavedSourceActions";
 import { useState, useEffect } from "react";
+import { guardAccount } from "../lib/accountSubject";
+import { ReadingRepository } from "../lib/readingRepository";
+import {
+  historyCache,
+  historyGroups,
+  historyLine,
+  timeline as evidenceTimeline,
+  type Evidence,
+} from "../lib/wordHistory";
 import type { WatchReviewItem } from "../lib/watchReview";
 import type { WordListRow } from "../lib/types";
 import { navigate } from "../lib/navigation";
@@ -30,17 +39,70 @@ export default function EncounterHistory({
   const [word, update] = useState<WordListRow>();
   const [reading, pronounce] = useState("");
   const [timeline, setTimeline] = useState(false);
+  const [evidence, setEvidence] = useState<Evidence[]>([]);
+  const [offline, setOffline] = useState(false);
+  const [cleared, setCleared] = useState(false);
+  const [message, setMessage] = useState("");
+  const [seen, setSeen] = useState(3);
+  useEffect(() => {
+    if (!timeline) return;
+    const check = guardAccount(api);
+    let active = true;
+    const cache = historyCacheFor(lang);
+    async function load() {
+      try {
+        const { events } = await api.postJson<{ events: Evidence[] }>(
+          "/v2/words/" + encodeURIComponent(lang) + "/history",
+          { term },
+        );
+        check();
+        if (!active || !Array.isArray(events)) return;
+        setEvidence(events);
+        setOffline(false);
+        await cache.save(term, events).catch(() => {});
+      } catch {
+        const records = await cache.load(term).catch(() => undefined);
+        check();
+        if (!active) return;
+        setOffline(true);
+        setEvidence(records ?? []);
+      }
+    }
+    void load().catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [lang, term, timeline]);
+  async function clearCache() {
+    try {
+      await historyCacheFor(lang).save(term);
+      setCleared(true);
+      setMessage("Offline timeline removed from this device.");
+      if (offline) setEvidence([]);
+    } catch {
+      setMessage("Couldn’t remove the offline timeline. Try again.");
+    }
+  }
   useEffect(() => {
     let active = true;
+    const check = guardAccount(api);
+    update(undefined);
+    pronounce("");
+    setEvidence([]);
+    setCleared(false);
+    setMessage("");
+    setSeen(3);
     void api
       .wordsList(lang, { q: term })
       .then((data) => {
+        check();
         if (active) update(data.words.find((w) => w.lemma === term));
       })
       .catch(() => {});
     void api
       .getDict(lang, term)
       .then((data) => {
+        check();
         if (active) pronounce(data.entries[0]?.readings[0] ?? "");
       })
       .catch(() => {});
@@ -48,17 +110,8 @@ export default function EncounterHistory({
       active = false;
     };
   }, [lang, term]);
-  const entries = items
-    .filter((i) => i.focus === term && i.lang === selected.lang)
-    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
-  const lines = Array.from(
-    new Map(
-      entries.map((i) => [
-        JSON.stringify([i.episodeId, i.lineStartMs, i.lineText]),
-        i,
-      ]),
-    ).values(),
-  );
+  const groups = historyGroups(items, term, selected.lang);
+  const lines = groups.flat();
   return (
     <ReadingDialog sheet title="Encounter history" onClose={close}>
       <div className="encounter">
@@ -99,52 +152,61 @@ export default function EncounterHistory({
           </div>
         </dl>
         <h3>In your library</h3>
-        {lines.map((item) => {
-          const time = Math.floor(item.lineStartMs / 1000);
-          return (
-            <article key={item.id}>
-              <strong lang={lang}>{item.lineText}</strong>
-              <small>
-                {item.episodeTitle}
-                {Number.isFinite(time) &&
-                  item.textTiming !== "untimed" &&
-                  " · " +
-                    String(Math.floor(time / 60)).padStart(2, "0") +
-                    ":" +
-                    String(time % 60).padStart(2, "0")}
-              </small>
-              <SavedSourceActions
-                item={item}
-                close={close}
-                openRoute={openRoute}
-                remove={remove ? () => remove(item) : undefined}
-              />
-            </article>
-          );
-        })}
+        {lines.slice(0, seen).map((item) => (
+          <article key={item.id}>
+            <strong>
+              {item.learningPoint?.meaning ||
+                item.meaning ||
+                "Meaning unconfirmed"}
+            </strong>
+            <HistorySource item={item} />
+            <SavedSourceActions
+              item={item}
+              close={close}
+              openRoute={openRoute}
+              remove={remove ? () => remove(item) : undefined}
+            />
+          </article>
+        ))}
+        {lines.length > seen && (
+          <button onClick={() => setSeen((n) => n + 5)}>More sources</button>
+        )}
         <button aria-expanded={timeline} onClick={() => setTimeline(!timeline)}>
           <Icon name="clock" />
           Vocabulary timeline
           <Icon name="forward" />
         </button>
         {timeline && (
-          <ol>
-            {entries.map((i) => (
-              <li key={i.id}>
-                {new Date(i.createdAtMs).toLocaleDateString()} ·{" "}
-                {i.episodeTitle} ·{" "}
-                {
-                  {
-                    bookmark: "Saved",
-                    hover: "Looked up",
-                    learn: "Learning",
-                    discovery: "Discovered",
-                    refresh: "Reviewed",
-                  }[i.kind]
-                }
-              </li>
-            ))}
-          </ol>
+          <>
+            <p>
+              {offline && "Offline copy. "}
+              Encounters show where you met a word. Only ratings show recall.
+            </p>
+            <ol>
+              {lines.map((i) => (
+                <li key={i.id}>
+                  {new Date(i.createdAtMs).toLocaleDateString()} ·{" "}
+                  {i.episodeId.startsWith("reading:")
+                    ? "Saved while reading"
+                    : i.kind === "hover"
+                      ? "Looked up"
+                      : "Saved"}
+                </li>
+              ))}
+              {evidenceTimeline(evidence).map((event) => (
+                <li key={event.kind + event.id}>
+                  {new Date(event.at).toLocaleDateString()} · {event.text}
+                  <small>{event.meaning || "Meaning unconfirmed"}</small>
+                </li>
+              ))}
+            </ol>
+            {!cleared && evidence.length > 0 && (
+              <button onClick={() => void clearCache()}>
+                Remove offline timeline
+              </button>
+            )}
+            {message && <p role="status">{message}</p>}
+          </>
         )}
         <button onClick={details}>
           <Icon name="cards" />
@@ -153,5 +215,56 @@ export default function EncounterHistory({
         </button>
       </div>
     </ReadingDialog>
+  );
+}
+
+function historyCacheFor(lang: string) {
+  const repo = new ReadingRepository();
+  return historyCache(repo.cache, repo.scope, lang);
+}
+
+function HistorySource({ item }: { item: WatchReviewItem }) {
+  const [valid, setValid] = useState<boolean>();
+  useEffect(() => {
+    let live = true;
+    let version = 0;
+    const check = () => {
+      const id = ++version;
+      setValid(undefined);
+      void historyLine(item)
+        .catch(() => false)
+        .then((ok) => {
+          if (live && id === version) setValid(ok);
+        });
+    };
+    check();
+    window.addEventListener("focus", check);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", check);
+    };
+  }, [item]);
+  if (!valid)
+    return (
+      <small>
+        {valid === false
+          ? "Source unavailable on this device"
+          : "Checking source…"}
+      </small>
+    );
+  const time = Math.floor(item.lineStartMs / 1000);
+  return (
+    <>
+      <span lang={item.lang}>{item.lineText}</span>
+      <small>
+        {item.episodeTitle}
+        {Number.isFinite(time) &&
+          item.textTiming !== "untimed" &&
+          " · " +
+            Math.floor(time / 60) +
+            ":" +
+            String(time % 60).padStart(2, "0")}
+      </small>
+    </>
   );
 }

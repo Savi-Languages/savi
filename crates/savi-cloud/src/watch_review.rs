@@ -817,7 +817,7 @@ pub fn apply_action(
                 item.state = "candidate".into();
             }
         }
-        "episode_again" | "episode_good" => {
+        "episode_again" | "episode_hard" | "episode_good" | "episode_easy" => {
             if item.dismissed {
                 return Err("Restore this item before reviewing it");
             }
@@ -899,7 +899,10 @@ pub fn check_admission(
         && !(discovery
             && matches!(
                 action.action.as_str(),
-                "episode_good" | "episode_again"
+                "episode_good"
+                    | "episode_again"
+                    | "episode_hard"
+                    | "episode_easy"
             ))
     {
         return Ok(());
@@ -947,7 +950,10 @@ pub fn check_admission(
                 || (discovery
                     && matches!(
                         a.action.as_str(),
-                        "episode_good" | "episode_again"
+                        "episode_good"
+                            | "episode_again"
+                            | "episode_hard"
+                            | "episode_easy"
                     )
                     && items.iter().any(|i| {
                         i.id == a.item_id && i.admitted_at_ms == Some(a.at_ms)
@@ -992,6 +998,8 @@ pub async fn rate(
     if !matches!(
         b.rating.as_str(),
         "episode_again"
+            | "episode_hard"
+            | "episode_easy"
             | "episode_good"
             | "again"
             | "hard"

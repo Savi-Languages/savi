@@ -3449,3 +3449,67 @@ async fn bookmark_study_reuses_an_existing_exact_target() {
     assert_ne!(saved["id"], target["id"]);
     assert_eq!(saved["state"], "bookmark");
 }
+
+#[tokio::test]
+async fn episode_grade_hard_and_easy_are_idempotent() {
+    for rating in ["episode_hard", "episode_easy"] {
+        let a = app();
+        let user = "Bearer dev:four";
+        let mut input = item();
+        input["kind"] = "bookmark".into();
+        let (_, row) = req(&a, user, "POST", "/v2/watch-review", input).await;
+        let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
+        let action = serde_json::json!({"rating":rating,
+            "actionId":uuid::Uuid::new_v4()});
+        for _ in 0..2 {
+            let (status, graded) =
+                req(&a, user, "PUT", &path, action.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(graded["state"], "scheduled");
+            assert_eq!(graded["schedule"]["reviews"], 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn word_history_is_scoped_bounded_and_omits_raw_sources() {
+    use savi_core::encounter::TokenEncounter;
+    use savi_core::review::{Direction, ReviewEvent};
+    use serde_json::json;
+    let a = app();
+    let user = "Bearer dev:alice";
+    let rows: Vec<_> = (0..105)
+        .map(|i| {
+            let mut e = TokenEncounter::new(
+                "ja",
+                "声",
+                Some("chat:spoken:private-id".into()),
+            );
+            e.occurred_at_ms = i;
+            e
+        })
+        .collect();
+    let rating =
+        ReviewEvent::new("ja", "声", "voice", Direction::Production, 3);
+    let batch = json!({"encounters":rows,"reviews":[rating]});
+    assert_eq!(
+        req(&a, user, "POST", "/v2/events", batch).await.0,
+        StatusCode::OK
+    );
+    let path = "/v2/words/ja/history";
+    let query = json!({"term":"声"});
+    let (status, result) = req(&a, user, "POST", path, query.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = result["events"].as_array().unwrap();
+    assert_eq!(events.len(), 101);
+    assert_eq!(events[0]["kind"], "reply");
+    assert_eq!(events[0]["at"], 104);
+    assert_eq!(events[100]["rating"], 3);
+    assert!(!result.to_string().contains("private-id"));
+    for (account, route) in
+        [("Bearer dev:bob", path), (user, "/v2/words/es/history")]
+    {
+        let (_, empty) = req(&a, account, "POST", route, query.clone()).await;
+        assert_eq!(empty["events"], json!([]));
+    }
+}

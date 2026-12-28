@@ -19,7 +19,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
-  queue: { currentOwner: () => null },
+  drainSoon: vi.fn(),
+  queue: {
+    currentOwner: () => "test",
+    currentScope: () => '["http://local","test"]',
+    pendingEpisodeGrades: async () => new Set(),
+    enqueue: async () => {},
+  },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -28,6 +34,8 @@ vi.mock("../lib/instances", () => ({
     getEpisodes: async () => ({ episodes: [], warnings: [] }),
   },
   api: {
+    baseUrl: "http://local",
+    token: "dev:test",
     showPoster: async () => ({ posterUrl: null, backdropUrl: null }),
     getSettings: async () => ({
       settings: { saviRecordedHistoryComplete: { value: true } },
@@ -205,11 +213,14 @@ it(
       screen.queryByRole("button", { name: /^Review Trillion Game/ }),
     ).toBeNull();
     await openShow();
-    const rows = await screen.findAllByRole("button", {
-      name: /Review Trillion Game/,
+    const list = await screen.findByRole("list", { name: "Trillion Game" });
+    await waitFor(() => {
+      const rows = Array.from(list.querySelectorAll("li > button"));
+      expect(
+        rows.map((row) => row.querySelector("strong")?.textContent),
+      ).toEqual(["Episode 2", "Episode 10"]);
+      expect(rows[1].textContent).toContain("2 items");
     });
-    expect(rows[0].textContent).toContain("Episode 2");
-    expect(rows[1].textContent).toContain("2 items");
     expect(screen.queryByRole("article")).toBeNull();
     expect(screen.queryByText("Today’s practice")).toBeNull();
     expect(screen.queryByText("Saved from watching")).toBeNull();
@@ -231,7 +242,9 @@ it(
     expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
     expect(
-      screen.getByRole("button", { name: /Review Trillion Game.*Episode 2/ }),
+      await screen.findByRole("button", {
+        name: /Review Trillion Game.*Episode 2/,
+      }),
     ).toBeTruthy();
   },
 );
@@ -243,18 +256,21 @@ it(
     mocks.request.mockImplementation(async (_p = "", method = "GET") => {
       if (method !== "PUT")
         return { items: [first, second], savePausedHovers: false };
-      if (++attempts === 1) throw Error("Temporary failure");
+      if (++attempts === 1)
+        throw Object.assign(Error("Rejected"), { status: 409 });
       return { ...first, dueAtMs: Date.now() + 600000 };
     });
     await enter();
     await grade();
+    await screen.findByRole("heading", { name: "Second moment" });
+    await grade();
     await screen.findByRole("alert");
-    expect(screen.getByText("Item 1 of 2")).toBeTruthy();
+    expect(screen.getByText("Item 2 of 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
     await screen.findByRole("heading", { name: "Second moment" });
     const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
     expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
-    expect(document.activeElement).toBe(screen.getByRole("article"));
+    expect(writes).toHaveLength(2);
   },
 );
 it("rates a candidate directly without an admission step", async () => {
@@ -267,6 +283,9 @@ it("rates a candidate directly without an admission step", async () => {
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
   await screen.findByRole("heading", { name: "Session complete" });
+  expect(mocks.request.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await screen.findByRole("button", { name: "Back to shows" });
   expect(mocks.request.mock.calls.find((c) => c[1] === "PUT")?.[2].rating).toBe(
     "episode_good",
   );

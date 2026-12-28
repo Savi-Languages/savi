@@ -51,6 +51,7 @@ pub mod watch_discovery;
 pub mod watch_review;
 pub mod watch_selection;
 mod watch_shelf;
+mod word_history;
 
 use std::sync::Arc;
 
@@ -263,6 +264,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::get_words_proficiency),
         )
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
+        .route("/v2/words/{lang}/history", post(word_history::history))
         // The per-line glossing decision (SV-40): lemmatize server-side, then
         // decide + translate in one round trip. Replaces the extension's
         // surface-keyed local filter, which could never match a conjugation

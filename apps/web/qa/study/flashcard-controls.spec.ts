@@ -121,3 +121,44 @@ test("recall estimates are opt-in and only appear on answers", async ({
     "Estimated recall 0%",
   ]);
 });
+
+test("the last mixed card stays undoable until Done", async ({ page }) => {
+  await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&singleCard");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await page.keyboard.press("3");
+  const summary = page.locator(".due-finish");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await summary.getByRole("button", { name: "Undo last rating" }).click();
+  await expect(page.getByText("単語1", { exact: true }).first()).toBeVisible();
+  await page.keyboard.press("3");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await summary.getByRole("button", { name: "Done" }).click();
+  await expect(summary).toHaveCount(0);
+});
+
+test("episode summary undo changes a grade without a second write", async ({
+  page,
+}) => {
+  await page.goto("/qa/?singleCard");
+  await page.evaluate(() => localStorage.setItem("soak.review.grades", "full"));
+  await page.getByRole("button", { name: "Antihero", exact: true }).click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const grades = page.locator(".episode-grades button");
+  await expect(grades).toHaveText(["Forgot", "Hard", "Remembered", "Easy"]);
+  await page.keyboard.press("1");
+  const summary = page.locator(".due-finish");
+  await expect(summary.locator("dd")).toHaveText(["1", "0"]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(grades).toHaveCount(4);
+  await page.keyboard.press("2");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await expect(page.locator("body")).not.toHaveAttribute("data-grade-count");
+  await page.getByRole("button", { name: "Back to episodes" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-grade-count", "1");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-episode-grade",
+    "hard",
+  );
+});

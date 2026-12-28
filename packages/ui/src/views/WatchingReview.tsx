@@ -1,3 +1,11 @@
+import {
+  episodeSet,
+  reviewPreferences,
+  saveReviewPreferences,
+} from "../lib/reviewPreferences";
+import { episodeRating } from "../lib/episodeRating";
+import { visibleGrades } from "../lib/gradeDisplay";
+import type { ReviewDirection } from "../lib/types";
 import ReviewPreparationOptions from "./ReviewPreparationOptions";
 import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import { studyProgress } from "../lib/studyProgress";
@@ -93,24 +101,20 @@ export default function WatchingReview({
   downloadForSession?: boolean;
 }) {
   const lang = useAppLang();
-  const sizeKey = () =>
-    "soak.review.set-size:" + readingAccountScope() + ":" + lang;
-  const [episodeSize, setEpisodeSize] = useState(() => {
+  const defaults = () => {
     try {
-      const n = Number(localStorage.getItem(sizeKey()));
-      if ([5, 10, 15, 20, 24].includes(n)) return n;
+      return reviewPreferences(readingAccountScope(), lang);
     } catch {
-      /* Private storage disabled. */
+      return { mode: "comprehension" as const, size: undefined };
     }
-    return 10;
-  });
+  };
+  const [episodeSize, setEpisodeSize] = useState(() => defaults().size ?? 10);
+  const [direction, setDirection] = useState(() => defaults().mode);
   useEffect(() => {
-    try {
-      localStorage.setItem(sizeKey(), String(episodeSize));
-    } catch {
-      /* Keep the current session's selection. */
-    }
-  }, [episodeSize, lang]);
+    const settings = defaults();
+    setEpisodeSize(settings.size ?? 10);
+    setDirection(settings.mode);
+  }, [lang]);
   const speaking = useRef(false);
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
@@ -149,7 +153,7 @@ export default function WatchingReview({
       if (event.defaultPrevented) return;
       event.preventDefault();
       if (!busyRef.current) {
-        if (session) setSession(null);
+        if (session) void leaveSession();
         else setShow(undefined);
       }
     };
@@ -180,7 +184,7 @@ export default function WatchingReview({
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
   const pageLifetime = useRef(new AbortController());
-  const fetchPage = useCallback(
+  const fetchBatch = useCallback(
     async (
       query: ShelfQuery,
       signal = pageLifetime.current.signal,
@@ -208,6 +212,23 @@ export default function WatchingReview({
       }
     },
     [downloadForSession],
+  );
+  const fetchPage = useCallback(
+    async (
+      query: ShelfQuery,
+      signal?: AbortSignal,
+      onPreparing?: () => void,
+    ) => {
+      if (!query.episode || query.ids)
+        return fetchBatch(query, signal, onPreparing);
+      const pending = await queue.pendingEpisodeGrades();
+      return episodeSet(
+        (part) => fetchBatch(part, signal, onPreparing),
+        query,
+        pending,
+      );
+    },
+    [fetchBatch],
   );
   function refreshAfterAdding() {
     if (legacyItems.current)
@@ -295,6 +316,10 @@ export default function WatchingReview({
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
+  const production =
+    direction === "production" &&
+    item?.learningKind !== "listening" &&
+    Boolean(item?.meaning.trim() && item.focus.trim());
   useEffect(() => {
     if (!session || busy || legacyItems.current) return;
     const controller = new AbortController();
@@ -388,6 +413,89 @@ export default function WatchingReview({
       };
     });
   }
+  const held = useRef<ReturnType<typeof episodeRating> | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const showingAnswer = useRef<string | undefined>(undefined);
+  const commit = useCallback(async () => {
+    const pending = held.current;
+    if (!pending) return;
+    const updated = await pending.save();
+    if (pending !== held.current || !pending.current()) return;
+    held.current = null;
+    setCanUndo(false);
+    if (!updated) {
+      setError("Rating saved on this device. Sync when connected.");
+      return;
+    }
+    if (legacyItems.current)
+      legacyItems.current = legacyItems.current.map((i) =>
+        i.id === updated.id ? updated : i,
+      );
+    setItems((old) => old.map((i) => (i.id === updated.id ? updated : i)));
+  }, []);
+  useEffect(() => {
+    const persist = () => {
+      const pending = held.current;
+      if (!pending) return;
+      held.current = null;
+      setCanUndo(false);
+      void pending.save(true).catch(() => {
+        if (pending.current() && alive.current) {
+          held.current = pending;
+          setCanUndo(true);
+          setError("Couldn’t save that grade. Retry or undo it.");
+        }
+      });
+    };
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, [lang]);
+  function undoGrade() {
+    const pending = held.current;
+    if (!pending?.current() || busyRef.current) return;
+    held.current = null;
+    setCanUndo(false);
+    showingAnswer.current = pending.target.id;
+    setCompleted((ids) => ids.filter((id) => id !== pending.target.id));
+    setSessionReviewed((n) => n - 1);
+    if (pending.grade === 1) setSessionAgain((n) => n - 1);
+    setError("");
+  }
+  async function afterCommit(next: () => void) {
+    if (busyRef.current) return;
+    const current = guardAccount(api);
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await commit();
+      current();
+      if (alive.current) next();
+    } catch {
+      setError("Couldn’t save that grade. Retry or undo it.");
+    } finally {
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  function leaveSession() {
+    return afterCommit(() => setSession(null));
+  }
+  function gradeCard(grade: number) {
+    if (!item || !revealed || item.dismissed) return;
+    void afterCommit(() => {
+      held.current = episodeRating(item, grade);
+      ratingVersion.current++;
+      finishItem(item.id);
+      setSessionReviewed((n) => n + 1);
+      if (grade === 1) setSessionAgain((n) => n + 1);
+      setCanUndo(true);
+      player.current?.pause();
+    });
+  }
   function finishItem(id: string) {
     setRevealed(false);
     setTranslation(null);
@@ -400,7 +508,8 @@ export default function WatchingReview({
     playGeneration.current++;
     if (speaking.current) stopSpeaking();
     speaking.current = false;
-    setRevealed(false);
+    setRevealed(!!item && showingAnswer.current === item.id);
+    showingAnswer.current = undefined;
     setTranslation(null);
     setAudioMessage("");
     setAudioState("idle");
@@ -417,16 +526,15 @@ export default function WatchingReview({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
-        !item ||
         !session ||
+        busyRef.current ||
         event.defaultPrevented ||
         document.querySelector("dialog[open]") ||
         event.repeat ||
         event.isComposing ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey ||
-        event.key.toLowerCase() !== "s"
+        event.altKey
       )
         return;
       const target = event.target;
@@ -438,8 +546,33 @@ export default function WatchingReview({
         )
       )
         return;
-      event.preventDefault();
-      void play(true);
+      const key = event.key;
+      if (key === "ArrowLeft" && held.current) {
+        event.preventDefault();
+        undoGrade();
+        return;
+      }
+      if (!item) return;
+      if (
+        (key === " " || key === "Enter") &&
+        target instanceof Element &&
+        target.closest('button, a[href], [role="button"]')
+      )
+        return;
+      if (["s", "p", "o"].includes(key.toLowerCase())) {
+        event.preventDefault();
+        void play(true);
+      } else if (!revealed && (key === " " || key === "Enter")) {
+        event.preventDefault();
+        void reveal();
+      } else if (revealed) {
+        const grade = visibleGrades().find(
+          (g) => g.key === (key === " " ? "3" : key),
+        );
+        if (!grade) return;
+        event.preventDefault();
+        gradeCard(grade.rating);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -447,6 +580,7 @@ export default function WatchingReview({
   async function play(restart = false, afterReveal = false) {
     if (
       !item ||
+      (!revealed && !afterReveal && production) ||
       (!revealed &&
         !afterReveal &&
         item.learningKind !== "listening" &&
@@ -595,6 +729,8 @@ export default function WatchingReview({
     setBusy(true);
     setError("");
     try {
+      if (held.current) await commit();
+      checkAccount();
       if (
         pendingAction.current?.item !== target.id ||
         pendingAction.current.rating !== rating
@@ -640,21 +776,7 @@ export default function WatchingReview({
         player.current?.pause();
         return;
       }
-      if (
-        [
-          "again",
-          "hard",
-          "good",
-          "easy",
-          "episode_again",
-          "episode_good",
-        ].includes(rating)
-      ) {
-        finishItem(target.id);
-        setSessionReviewed((count) => count + 1);
-        if (rating === "again" || rating === "episode_again")
-          setSessionAgain((count) => count + 1);
-      } else if (!["admit", "listening", "restore"].includes(rating)) {
+      if (!["admit", "listening", "restore"].includes(rating)) {
         finishItem(target.id);
         setSessionSkipped((count) => count + 1);
       }
@@ -756,12 +878,22 @@ export default function WatchingReview({
                 : "Back to Review"
           }
           onBack={() =>
-            session ? setSession(null) : show ? setShow(undefined) : onBack()
+            session ? void leaveSession() : show ? setShow(undefined) : onBack()
           }
           backDisabled={busy}
         />
       )}
 
+      {session && canUndo && (
+        <button
+          className="linklike self-end"
+          disabled={busy}
+          onClick={undoGrade}
+          aria-keyshortcuts="ArrowLeft"
+        >
+          Undo last rating
+        </button>
+      )}
       {lastKnown && (
         <div
           className={
@@ -861,7 +993,11 @@ export default function WatchingReview({
                   {!revealed &&
                     item.focus &&
                     item.learningKind !== "listening" && (
-                      <p className="due-prompt">What does this mean?</p>
+                      <p className="due-prompt">
+                        {production
+                          ? "How do you say this?"
+                          : "What does this mean?"}
+                      </p>
                     )}
                   <div className="due-word flex flex-wrap items-center gap-2">
                     <h2
@@ -872,7 +1008,9 @@ export default function WatchingReview({
                     >
                       {item.learningKind === "listening" && !revealed
                         ? "What did you hear?"
-                        : item.focus || "What does this line mean?"}
+                        : production && !revealed
+                          ? item.meaning
+                          : item.focus || "What does this line mean?"}
                     </h2>
                     {!revealed && (
                       <button
@@ -903,7 +1041,7 @@ export default function WatchingReview({
 
                 {(revealed ||
                   item.learningKind === "listening" ||
-                  frontAudioEnabled()) &&
+                  (!production && frontAudioEnabled())) &&
                   (hasReviewTiming(item) || speechAvailable()) && (
                     <div className="due-audio grid gap-2">
                       {hasReviewTiming(item) && (
@@ -1060,10 +1198,12 @@ export default function WatchingReview({
                   "disabled:opacity-50"
                 }
                 disabled={busy}
-                onClick={() => {
-                  finishItem(item.id);
-                  setSessionSkipped((n) => n + 1);
-                }}
+                onClick={() =>
+                  void afterCommit(() => {
+                    finishItem(item.id);
+                    setSessionSkipped((n) => n + 1);
+                  })
+                }
               >
                 Skip for now
               </button>
@@ -1091,35 +1231,27 @@ export default function WatchingReview({
                 <div className="episode-grades">
                   {!item.dismissed && (
                     <div className="coast-grades">
-                      <button
-                        data-grade="1"
-                        aria-label="Forgot. Review again soon, about 10 minutes"
-                        disabled={busy}
-                        onClick={() =>
-                          void rate(
-                            (item.state ?? "scheduled") === "scheduled"
-                              ? "again"
-                              : "episode_again",
-                          )
-                        }
-                      >
-                        Forgot
-                        <small>About 10 minutes</small>
-                      </button>
-                      <button
-                        data-grade="3"
-                        aria-label="I remembered it"
-                        disabled={busy}
-                        onClick={() =>
-                          void rate(
-                            (item.state ?? "scheduled") === "scheduled"
-                              ? "good"
-                              : "episode_good",
-                          )
-                        }
-                      >
-                        Remembered
-                      </button>
+                      {visibleGrades().map(({ rating, key, label }) => (
+                        <button
+                          key={rating}
+                          data-grade={rating}
+                          aria-keyshortcuts={key}
+                          aria-label={
+                            rating === 3
+                              ? "I remembered it"
+                              : rating === 1
+                                ? "Forgot. Review again soon, about 10 minutes"
+                                : label
+                          }
+                          disabled={busy}
+                          onClick={() => gradeCard(rating)}
+                        >
+                          {label}
+                          {rating === 1 && visibleGrades().length === 2 && (
+                            <small>About 10 minutes</small>
+                          )}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1159,6 +1291,7 @@ export default function WatchingReview({
                     setBusy(true);
                     setError("");
                     try {
+                      await commit();
                       const batch = await fetchPage({
                         lang,
                         all: false,
@@ -1198,7 +1331,8 @@ export default function WatchingReview({
               )}
               <button
                 className={primaryButton}
-                onClick={() => setSession(null)}
+                disabled={busy}
+                onClick={() => void leaveSession()}
               >
                 Back to episodes
               </button>
@@ -1237,16 +1371,37 @@ export default function WatchingReview({
               expanded={preferencesOpen}
             />
           )}
+          <h3>Review mode</h3>
+          <ChoiceGroup
+            kind="filter"
+            label="Review mode"
+            value={direction}
+            options={[
+              { value: "comprehension", label: "Comprehension" },
+              { value: "production", label: "Production" },
+            ]}
+            onChange={(v) => {
+              const mode = v as ReviewDirection;
+              setDirection(mode);
+              saveReviewPreferences(readingAccountScope(), lang, { mode });
+            }}
+          />
           <h3>Cards per episode set</h3>
           <ChoiceGroup
             kind="filter"
             label="Cards per episode set"
             value={String(episodeSize)}
-            options={[5, 10, 15, 20, 24].map((n) => ({
-              value: String(n),
-              label: String(n),
-            }))}
-            onChange={(v) => setEpisodeSize(Number(v))}
+            options={Array.from(new Set([5, 10, 15, 20, 24, episodeSize]))
+              .sort((a, b) => a - b)
+              .map((n) => ({
+                value: String(n),
+                label: String(n),
+              }))}
+            onChange={(v) => {
+              const size = Number(v);
+              setEpisodeSize(size);
+              saveReviewPreferences(readingAccountScope(), lang, { size });
+            }}
           />
           <CardDisplayOptions
             value={cardDisplay}

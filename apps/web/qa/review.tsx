@@ -142,7 +142,9 @@ const legacyReview = new URLSearchParams(location.search).has("legacyReview");
 const largeShelf = new URLSearchParams(location.search).has("largeShelf");
 const coastReview = new URLSearchParams(location.search).has("coastReview");
 const coastMirror = new URLSearchParams(location.search).has("coastMirror");
-const fixtureCardCount = coastReview ? 15 : 30;
+const singleCard = new URLSearchParams(location.search).has("singleCard");
+if (singleCard) items = [base];
+const fixtureCardCount = singleCard ? 1 : coastReview ? 15 : 30;
 if (coastReview) {
   items = Array.from({ length: fixtureCardCount }, (_, i) => {
     const show = i < 10 ? "海辺の手紙" : i < 13 ? "町の声" : "市場の日本語";
@@ -985,6 +987,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}`,
     );
     if (old) {
+      if (singleCard) {
+        document.body.dataset.episodeGrade = body.rating;
+        document.body.dataset.gradeCount = String(
+          Number(document.body.dataset.gradeCount ?? 0) + 1,
+        );
+      }
       const updated = {
         ...old,
         state: body.rating === "admit" ? "scheduled" : old.state,
