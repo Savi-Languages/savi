@@ -40,7 +40,7 @@ export const EXCLUDED = [
 ];
 
 export function isChecked(path) {
-  // Only this imported Yarn project uses its upstream 120-column formatter.
+  // The extension runs its own 120-column formatter in CI.
   if (path.startsWith("apps/extension/")) return false;
   if (EXCLUDED.some((bad) => `/${path}`.includes(bad))) return false;
   return EXTENSIONS.some((ext) => path.endsWith(ext));

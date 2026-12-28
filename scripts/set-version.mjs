@@ -30,7 +30,7 @@ const PACKAGE_JSONS = [
   "package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
-  "apps/extension/extension/package.json",
+  "apps/extension/package.json",
   "apps/mobile/package.json",
   "packages/ui/package.json",
   "packages/shared/package.json",

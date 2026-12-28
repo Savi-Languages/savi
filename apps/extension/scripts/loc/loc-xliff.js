@@ -6,7 +6,7 @@ import {
     readFlattenedUntranslatedKeysByNamespace,
     flattenedNotesJsonByNamespace,
 } from './locales.js';
-import { XMLParser, XMLBuilder } from 'fast-xml-parser';
+import { XMLParser, XMLBuilder } from 'fast-xml-parser-loc';
 
 async function xliffJsonByNamespace(locale) {
     const source = await flattenedLocJsonByNamespace('en');

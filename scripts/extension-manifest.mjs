@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { checkResources } from "../apps/extension/scripts/check-resources.mjs";
 import { isMain } from "./is-main.mjs";
@@ -15,9 +15,28 @@ export function verifyManifest(manifest, release) {
   }
 }
 
+export function verifyPublicFiles(root, output) {
+  for (const dir of ["asbplayer-locales", "assets"]) {
+    const source = join(root, "public", dir);
+    for (const name of readdirSync(source, { recursive: true })) {
+      const file = join(dir, name);
+      const original = join(source, name);
+      if (!statSync(original).isFile()) continue;
+      const target = join(output, file);
+      if (
+        !existsSync(target) ||
+        !readFileSync(original).equals(readFileSync(target))
+      ) {
+        throw new Error("Missing or modified browser resource: " + file);
+      }
+    }
+  }
+}
+
 if (isMain(import.meta.url)) {
   const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-  const output = "apps/extension/extension/.output/chrome-mv3";
+  const output = "apps/extension/.output/chrome-mv3";
+  verifyPublicFiles("apps/extension", output);
   verifyManifest(
     read(join(output, "manifest.json")),
     read("package.json").version,

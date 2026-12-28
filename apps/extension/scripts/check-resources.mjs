@@ -9,30 +9,30 @@ function keys(value, path = []) {
 
 export function checkResources(root) {
     const json = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'));
-    const languages = json('common/supported-languages.json');
+    const languages = json('src/supported-languages.json');
     const codes = new Set(languages);
-    const locales = readdirSync(join(root, 'common/locales')).filter((f) => f.endsWith('.json'));
+    const locales = readdirSync(join(root, 'public/asbplayer-locales')).filter((f) => f.endsWith('.json'));
     if (codes.size !== languages.length) throw new Error('Duplicate language code');
     for (const code of codes) {
         if (!locales.includes(`${code}.json`)) throw new Error(`Missing bundled locale: ${code}`);
     }
-    const expected = keys(json('common/locales/en.json')).sort();
+    const expected = keys(json('public/asbplayer-locales/en.json')).sort();
     for (const name of locales) {
         const code = name.slice(0, -5);
         if (!codes.has(code)) throw new Error(`${code} missing from extension config`);
-        const actual = keys(json(`common/locales/${name}`)).sort();
+        const actual = keys(json(`public/asbplayer-locales/${name}`)).sort();
         if (actual.length !== expected.length || actual.some((key, i) => key !== expected[i])) {
             throw new Error(`${name} has mismatching translation keys`);
         }
     }
 
-    const { pages } = json('extension/src/pages.json');
+    const { pages } = json('src/pages.json');
     const scripts = new Set();
     for (const { pageScript } of pages) {
         if (pageScript == null) continue;
         if (!/^[\w.-]+\.js$/.test(pageScript)) throw new Error(`Invalid page script: ${pageScript}`);
         const source = pageScript.replace(/\.js$/, '.ts');
-        if (!existsSync(join(root, 'extension/src/entrypoints', source))) {
+        if (!existsSync(join(root, 'src/entrypoints', source))) {
             throw new Error(`Missing page script: ${source}`);
         }
         scripts.add(pageScript);

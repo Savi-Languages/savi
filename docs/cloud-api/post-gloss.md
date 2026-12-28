@@ -96,4 +96,4 @@ Per-word fields — `word` is echoed verbatim so the client matches without orde
 - [`GET /v2/words/{lang}/buckets`](./get-words-lang-buckets.md) — the Known-inclusive bucket map, the second signal consulted here
 - [`POST /v2/words/{lang}/warm`](./post-words-lang-warm.md) — call this once per bind so the first line here never absorbs the cold fold
 - [`POST /v2/ai/translate`](./post-ai-translate.md) — the translation chain this reuses; still the seam for hover glossing, which deliberately translates words the learner *does* know
-- `apps/extension/extension/src/savi/gloss.ts` — the client seam
+- `apps/extension/src/savi/gloss.ts` — the client seam

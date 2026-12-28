@@ -1,7 +1,7 @@
 import { targetOfjs, xliff2js } from 'xliff';
 import { readFile } from 'fs/promises';
 import { supportedLocales, flattenedLocJsonByNamespace, updateWithFlattenedLocJsonByNamespace } from './locales.js';
-import { XMLParser, XMLBuilder } from 'fast-xml-parser';
+import { XMLParser, XMLBuilder } from 'fast-xml-parser-loc';
 
 async function toJson(path) {
     const options = { ignoreAttributes: false, attributeNamePrefix: '@_', format: true };

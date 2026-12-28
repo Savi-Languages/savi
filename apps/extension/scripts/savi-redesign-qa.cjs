@@ -8,7 +8,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 (async () => {
     const root = path.resolve(__dirname, '..');
-    const extensionPath = path.join(root, 'extension/.output/chrome-mv3');
+    const extensionPath = path.join(root, '.output/chrome-mv3');
     const output = path.join(root, '../../docs/browser-extension/design/screenshots');
     fs.mkdirSync(output, { recursive: true });
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'savi-ui-qa-'));

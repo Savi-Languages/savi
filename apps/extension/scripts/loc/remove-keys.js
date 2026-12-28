@@ -4,7 +4,7 @@ import * as url from 'url';
 import { flatten } from 'flat';
 import { updateFlattenedUntranslatedKeys, merge } from './locales.js';
 const dirname = url.fileURLToPath(new URL('.', import.meta.url));
-const localesPath = path.join(dirname, '../../common/locales');
+const localesPath = path.join(dirname, '../../public/asbplayer-locales');
 
 const removeKey = (locale, key) => {
     const path = key.split('.');

@@ -1,8 +1,15 @@
 packages:
   - "apps/*"
-  # The browser workspace uses its own pinned Yarn and lockfile.
-  - "!apps/extension"
   - "packages/*"
+
+# Keep WXT and its React module on the extension toolchain.
+overrides:
+  "wxt@0.20.19>vite": "8.0.0"
+  "@wxt-dev/module-react@1.2.2>@vitejs/plugin-react": "6.0.1"
+
+patchedDependencies:
+  lamejs@1.2.0: apps/extension/patches/lamejs@1.2.0.patch
+
 # `allowBuilds` (pnpm 10.26+) is the single source of truth for which
 # packages may run install scripts. It replaced `onlyBuiltDependencies`
 # and `ignoredBuiltDependencies`, and the `pnpm` field in package.json

@@ -45,9 +45,9 @@ test("checks code, and leaves prose and data alone", () => {
 });
 
 test("the extension owns its formatter only inside its workspace", () => {
-  assert.equal(isChecked("apps/extension/extension/src/a.ts"), false);
+  assert.equal(isChecked("apps/extension/src/a.ts"), false);
   assert.equal(isChecked("apps/extension-tools/src/a.ts"), true);
-  assert.equal(isChecked("scripts/extension.mjs"), true);
+  assert.equal(isChecked("scripts/extension-manifest.mjs"), true);
   assert.equal(isChecked(".github/workflows/extension.yml"), true);
 });
 
