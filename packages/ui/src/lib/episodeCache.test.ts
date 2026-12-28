@@ -501,3 +501,16 @@ it("preserves offline playback and metadata if refreshing fails", async () => {
   expect(await after?.text()).toBe(saved);
   expect(await original.isDownloaded("ep-1")).toBe(true);
 });
+
+it("keeps the capture id and refuses to open an incomplete copy", async () => {
+  const cs = new FakeCacheStorage();
+  const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+  const ec = makeEpisodeCache({ cs, fetchFn });
+  await ec.downloadEpisode("ep-1", "one/日本");
+  expect((await ec.listDownloadedSummaries())[0].captureId).toBe("one/日本");
+  expect(await (await ec.saved("ep-1", "sidecar")).json()).toEqual(
+    sidecarFixture,
+  );
+  await ec.removeDownload("ep-1");
+  await expect(ec.saved("ep-1", "audio")).rejects.toThrow(/unavailable/);
+});

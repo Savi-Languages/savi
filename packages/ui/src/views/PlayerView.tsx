@@ -841,7 +841,12 @@ export default function PlayerView({
     }
     void (async () => {
       // A native foreground service owns its own media pipeline: no MSE there.
-      if (audio && !hasNativePlayback() && StreamingAudio.supported()) {
+      if (
+        audio &&
+        latestEpisodeRef.current.playback !== "saved" &&
+        !hasNativePlayback() &&
+        StreamingAudio.supported()
+      ) {
         const episode = latestEpisodeRef.current;
         const stream = new StreamingAudio(audio, episodeRangeFetcher(episode), {
           knownDurationMs: Math.max(

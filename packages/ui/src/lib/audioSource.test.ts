@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 const getMedia = vi.fn();
+const saved = vi.fn();
 const fetchRaw = vi.fn();
 vi.mock("./instances", () => ({
+  episodeCache: { saved: (...a: unknown[]) => saved(...a) },
   daemonApi: {
     audioUrl: (id: string) => `http://127.0.0.1:4030/audio/${id}`,
     fetchRaw: (...a: unknown[]) => fetchRaw(...a),
@@ -13,7 +15,11 @@ vi.mock("./instances", () => ({
     renewAccessToken: async () => "new",
   },
 }));
-import { episodeRangeFetcher, resolveAudioUrl } from "./audioSource";
+import {
+  episodeRangeFetcher,
+  resolveAudioUrl,
+  resolveSidecar,
+} from "./audioSource";
 import { driveAudioFileId } from "./driveAudioPath";
 import { DRIVE_AUDIO_SCOPE } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
@@ -282,4 +288,26 @@ describe("episodeRangeFetcher", () => {
       expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
     },
   );
+});
+
+it("uses only the cached pair when On device is selected", async () => {
+  const ep = { ...daemonEpisode, playback: "saved" as const };
+  saved
+    .mockResolvedValueOnce(new Response("audio"))
+    .mockResolvedValueOnce(Response.json({ lines: [] }));
+  const audio = await resolveAudioUrl(ep);
+  try {
+    expect(audio.url).toMatch(/^blob:/);
+    expect(await resolveSidecar(ep)).toEqual({ lines: [] });
+    expect(saved.mock.calls).toEqual([
+      [ep.id, "audio"],
+      [ep.id, "sidecar"],
+    ]);
+  } finally {
+    audio.revoke?.();
+  }
+  saved.mockRejectedValueOnce(Error("Unavailable"));
+  await expect(resolveAudioUrl(ep)).rejects.toThrow("Unavailable");
+  const original = await resolveAudioUrl({ ...ep, playback: "original" });
+  expect(original.url).toContain("?original=1");
 });

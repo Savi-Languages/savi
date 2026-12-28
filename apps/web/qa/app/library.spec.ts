@@ -330,6 +330,15 @@ test("remove only a download without losing the episode", async ({ page }) => {
   const download = info.getByRole("button", { name: "Download for offline" });
   await download.click();
   await expect(info.getByRole("button", { name: /Downloaded/ })).toBeVisible();
+  await info.getByRole("button", { name: /Playback source/ }).click();
+  const source = page.getByRole("dialog", { name: "Playback source" });
+  await expect(
+    source.getByRole("button", { name: /^On device/ }),
+  ).toBeEnabled();
+  await expect(
+    source.getByRole("button", { name: /^Original capture/ }),
+  ).toBeEnabled();
+  await source.getByRole("button", { name: /Close Playback source/ }).click();
   const open = info.getByRole("button", { name: /^Delete / });
   await open.click();
   const remove = page.getByRole("dialog", { name: "Remove recording" });
@@ -342,4 +351,53 @@ test("remove only a download without losing the episode", async ({ page }) => {
   await open.click();
   await expect(only).toHaveCount(0);
   await expect(remove).toContainText("夕暮れの灯台");
+});
+
+test("Downloads filters recordings and opens the saved transcript offline", async ({
+  page,
+}, info) => {
+  const calls: string[] = [];
+  await page.route("**/v2/episodes/**", (route) => {
+    calls.push(route.request().url());
+    return route.request().url().endsWith("/audio")
+      ? route.fulfill({
+          path: "../mobile/public/qa-audio.m4a",
+          contentType: "audio/mp4",
+        })
+      : route.fulfill({
+          json: {
+            title: "夕暮れの灯台",
+            lang: "ja",
+            lines: [{ index: 0, text: "灯台の光", startMs: 0, endMs: 9000 }],
+          },
+        });
+  });
+  await page.goto("/qa/reading.html?shows&library&coastShelf");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Downloads").click();
+  const filter = page.getByRole("group", { name: "Show downloads" });
+  await expect(filter.getByRole("button", { pressed: true })).toHaveText(
+    "On device",
+  );
+  await button("Updates").click();
+  await expect(page.getByText("No updates found.")).toBeVisible();
+  await button("All").click();
+  const entry = page
+    .locator(".download-page article")
+    .filter({
+      hasText: "夕暮れの灯台",
+    })
+    .first();
+  await entry.getByRole("button", { name: "Download audio" }).click();
+  await expect(entry.getByText("Remove download")).toBeVisible();
+  await button("On device").click();
+  await expect(entry).toBeVisible();
+  await expect(entry.getByText("Update available")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("downloads.png") });
+  calls.length = 0;
+  await page.context().setOffline(true);
+  await entry.getByRole("button", { name: /夕暮れの灯台/ }).click();
+  await expect(page.getByText("灯台の光").first()).toBeVisible();
+  expect(calls.filter((url) => url.endsWith("/audio"))).toEqual([]);
 });

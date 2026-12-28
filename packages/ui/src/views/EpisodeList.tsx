@@ -475,7 +475,7 @@ export function EpisodeRows({
     setDownloadError(null);
     (nativeDownloads && ep.source === "drive"
       ? nativeDownloads.download(ep)
-      : episodeCache.downloadEpisode(ep.id)
+      : episodeCache.downloadEpisode(ep.id, ep.captureId, ep.createdAtMs)
     )
       .then(() => {
         setDownload(ep.id, "downloaded");
@@ -712,6 +712,10 @@ export function EpisodeRows({
                     {progress ? "Continue" : "Open episode"}
                   </button>
                   <PlaybackSource
+                    remote={remote.find(
+                      (d) =>
+                        d.captureId === (ep.captureId ?? "ingest:" + ep.id),
+                    )}
                     downloaded={downloads.get(ep.id) === "downloaded"}
                     episode={{ ...ep, drive: driveCopyOf(ep, available) }}
                     title={subtitle || title}

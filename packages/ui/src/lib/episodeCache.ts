@@ -86,7 +86,11 @@ export class EpisodeCache {
    * Fetch both responses before changing a download. If the audio write
    * fails, restore the previous metadata alongside the untouched audio.
    */
-  async downloadEpisode(episodeId: string): Promise<void> {
+  async downloadEpisode(
+    episodeId: string,
+    captureId?: string | null,
+    revision?: number | null,
+  ): Promise<void> {
     const cs = this.requireCaches();
     const base = this.deps.getBaseUrl();
     const token = this.deps.getToken();
@@ -107,11 +111,17 @@ export class EpisodeCache {
     const previous = sidecar && audio && (await cache.match(sidecar));
     let wroteMetadata = false;
     try {
-      const sidecarRes = await this.deps.fetchFn(sidecarUrl, { headers });
+      const sidecarRes = await this.deps.fetchFn(sidecarUrl, {
+        headers,
+        cache: "reload",
+      });
       if (!sidecarRes.ok) {
         throw new Error(`Sidecar download failed: HTTP ${sidecarRes.status}`);
       }
-      const audioRes = await this.deps.fetchFn(audioUrl, { headers });
+      const audioRes = await this.deps.fetchFn(audioUrl, {
+        headers,
+        cache: "reload",
+      });
       if (!audioRes.ok) {
         throw new Error(`Audio download failed: HTTP ${audioRes.status}`);
       }
@@ -120,7 +130,12 @@ export class EpisodeCache {
         // must never be cached as if it were the whole file.
         throw new Error(`Audio download was partial: HTTP ${audioRes.status}`);
       }
-      await cache.put(sidecar ?? new Request(sidecarUrl), sidecarRes);
+      const metadata = new Headers(sidecarRes.headers);
+      if (captureId)
+        metadata.set("x-savi-capture", encodeURIComponent(captureId));
+      if (revision) metadata.set("x-savi-revision", String(revision));
+      const snapshot = new Response(sidecarRes.body, { headers: metadata });
+      await cache.put(sidecar ?? new Request(sidecarUrl), snapshot);
       wroteMetadata = true;
       await cache.put(audio ?? new Request(audioUrl), audioRes);
     } catch (e) {
@@ -139,6 +154,18 @@ export class EpisodeCache {
     const sidecar = await matchByPathname(cache, sidecarPath(episodeId));
     const audio = await matchByPathname(cache, audioPath(episodeId));
     return sidecar !== undefined && audio !== undefined;
+  }
+
+  async saved(episodeId: string, kind: "audio" | "sidecar") {
+    if (await this.isDownloaded(episodeId)) {
+      const cache = await this.requireCaches().open(
+        episodeCacheName(episodeId),
+      );
+      const path = kind === "audio" ? audioPath : sidecarPath;
+      const res = await matchByPathname(cache, path(episodeId));
+      if (res?.ok) return res;
+    }
+    throw Error("Saved recording unavailable. Retry the download.");
   }
 
   async removeDownload(episodeId: string): Promise<boolean> {
@@ -175,8 +202,12 @@ export class EpisodeCache {
         const res = await matchByPathname(cache, sidecarPath(id));
         if (!res) continue;
         const sidecar = (await res.json()) as Sidecar;
+        const stamp = Number(res.headers.get("x-savi-revision"));
+        const capture = res.headers.get("x-savi-capture");
         summaries.push({
           id,
+          ...(stamp > 0 ? { createdAtMs: stamp } : {}),
+          ...(capture ? { captureId: decodeURIComponent(capture) } : {}),
           title: sidecar.title,
           lang: sidecar.lang,
           lineCount: sidecar.lines.length,

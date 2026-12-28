@@ -14,9 +14,7 @@
 //                               real 206 range slices from it (iOS <audio>
 //                               sends Range requests — see rangeResponse.ts);
 //                               otherwise plain network passthrough.
-//   /v2/*                    → network-first; offline fallback to the cached
-//                               sidecar for downloaded episodes (and refresh
-//                               the cached sidecar on successful fetches).
+//   /v2/*                    → prefer a saved transcript alongside its audio.
 //   same-origin /assets/*     → cache-first (Vite content-hashes these).
 //   same-origin navigations   → network-first with cached-shell fallback.
 //   everything else           → untouched (falls through to the network).
@@ -140,6 +138,11 @@ sw.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (
+    (url.searchParams.get("original") === "1" || request.cache === "reload") &&
+    (AUDIO_RE.test(url.pathname) || SIDECAR_RE.test(url.pathname))
+  )
+    return;
   const audioMatch = AUDIO_RE.exec(url.pathname);
   if (audioMatch) {
     event.respondWith(serveAudio(request, decodeURIComponent(audioMatch[1])));
@@ -233,53 +236,20 @@ async function serveAudio(
   return fetch(request);
 }
 
-/**
- * JSON API: network-first. Successful sidecar fetches refresh an existing
- * download's copy (never create one); offline sidecar requests fall back to
- * the downloaded copy.
- */
+/** A saved transcript belongs to the same revision as its audio. */
 async function serveApi(request: Request, pathname: string): Promise<Response> {
-  const sidecarMatch = SIDECAR_RE.exec(pathname);
-  const episodeId = sidecarMatch ? decodeURIComponent(sidecarMatch[1]) : null;
-
-  try {
-    const response = await fetch(request);
-    if (episodeId !== null && response.ok) {
-      await refreshSidecar(episodeId, response.clone());
-    }
-    return response;
-  } catch (err) {
-    if (episodeId !== null) {
-      const fallback = await cachedSidecar(episodeId);
-      if (fallback) return fallback;
-    }
-    throw err;
+  const match = SIDECAR_RE.exec(pathname);
+  if (match) {
+    const saved = await cachedSidecar(decodeURIComponent(match[1]));
+    if (saved) return saved;
   }
+  return fetch(request);
 }
 
 async function cachedSidecar(episodeId: string): Promise<Response | undefined> {
   if (!(await sw.caches.has(episodeCacheName(episodeId)))) return undefined;
   const cache = await sw.caches.open(episodeCacheName(episodeId));
   return matchByPathname(cache, sidecarPath(episodeId));
-}
-
-async function refreshSidecar(
-  episodeId: string,
-  response: Response,
-): Promise<void> {
-  try {
-    if (!(await sw.caches.has(episodeCacheName(episodeId)))) return;
-    const cache = await sw.caches.open(episodeCacheName(episodeId));
-    // Re-put under the existing (normalized, token-free) key.
-    for (const key of await cache.keys()) {
-      if (new URL(key.url).pathname === sidecarPath(episodeId)) {
-        await cache.put(key, response);
-        return;
-      }
-    }
-  } catch {
-    // Refresh is best-effort; the page already has the network response.
-  }
 }
 
 /** Hashed build assets are immutable: cache hit wins, misses fill the cache. */

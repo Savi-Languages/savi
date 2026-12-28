@@ -139,18 +139,28 @@ export async function localFile(
   pending.set(pendingKey, task);
   return task;
 }
+async function playbackFile(
+  ep: LibraryEpisode,
+  file: [string, ".m4a" | ".json", string | undefined],
+) {
+  if (ep.playback === "drive") return localFile(...file);
+  if (ep.playback !== "saved") return savedOrCached(...file);
+  return serial(async (owner, check) => {
+    if (!(await indexed(ep, owner).catch(() => false)))
+      throw Error("Saved recording unavailable. Retry the download.");
+    check();
+    const uri = await savedOrCached(...file, true);
+    check();
+    return uri;
+  });
+}
 export async function mobileAudio(episode: LibraryEpisode) {
   if (!episode.drive)
     throw Error("This recording must be synced from Savi desktop first.");
-  return {
-    url: Capacitor.convertFileSrc(
-      await savedOrCached(
-        episode.drive.audioFileId,
-        ".m4a",
-        episode.drive.audioRevision,
-      ),
-    ),
-  };
+  const check = accountGuard();
+  const uri = await playbackFile(episode, episodeFiles(episode)[0]);
+  check();
+  return { url: Capacitor.convertFileSrc(uri) };
 }
 export async function mobileSidecar(
   episode: LibraryEpisode,
@@ -159,11 +169,9 @@ export async function mobileSidecar(
   const check = accountGuard();
   if (!episode.drive)
     throw Error("This transcript must be synced from Savi desktop first.");
-  const uri = await savedOrCached(
-    episode.drive.sidecarFileId,
-    ".json",
-    episode.drive.sidecarRevision,
-    savedOnly,
+  const uri = await playbackFile(
+    savedOnly ? { ...episode, playback: "saved" } : episode,
+    episodeFiles(episode)[1],
   );
   const { data } = await Filesystem.readFile({
     path: uri,
@@ -409,7 +417,7 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
           await localFile(id, ext, rev, Directory.Data, transfer);
           check();
         }
-        await mobileSidecar(ep);
+        await mobileSidecar({ ...ep, playback: undefined });
         check();
         const sizes = await fileSizes(ep, owner);
         check();
@@ -432,6 +440,16 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
   }
   return {
     savedSidecar: (episode: LibraryEpisode) => mobileSidecar(episode, true),
+    storageBytes() {
+      return serial(async (owner, check) => {
+        const saved = await readSaved(owner);
+        check();
+        return saved.reduce(
+          (sum, row) => row.sizes.reduce((n, size) => n + size, sum),
+          0,
+        );
+      });
+    },
     list(
       matches?: (episode: DriveEpisode) => boolean,
     ): Promise<DriveEpisode[]> {

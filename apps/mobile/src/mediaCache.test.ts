@@ -443,3 +443,29 @@ it(
     expect(tail.next).toBeUndefined();
   },
 );
+
+it("pins a complete pair across an interrupted refresh and retry", async () => {
+  const { mobileSidecar } = await import("./mediaCache");
+  const saved = { ...ep, playback: "saved" as const };
+  const next = {
+    ...saved,
+    drive: { ...ep.drive!, audioRevision: "v2", sidecarRevision: "s2" },
+  };
+  await mobileDownloads.download(ep);
+  const first = await mobileAudio(saved);
+  const normal = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(normal).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(next)).rejects.toThrow();
+  m.download.mockClear();
+  await expect(mobileAudio(next)).rejects.toThrow(/unavailable/);
+  await expect(mobileSidecar(next)).rejects.toThrow(/unavailable/);
+  expect((await mobileAudio(saved)).url).toBe(first.url);
+  expect((await mobileSidecar(saved)).lines).toEqual([]);
+  expect(m.download).not.toHaveBeenCalled();
+  await mobileDownloads.download(next);
+  expect((await mobileAudio(next)).url).not.toBe(first.url);
+  await expect(mobileAudio(saved)).rejects.toThrow(/unavailable/);
+  const live = { ...next, playback: "drive" as const };
+  expect((await mobileAudio(live)).url).toContain("/CACHE/");
+  expect((await mobileSidecar(live)).lines).toEqual([]);
+});

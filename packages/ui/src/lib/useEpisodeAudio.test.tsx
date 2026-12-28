@@ -41,6 +41,16 @@ it(
     expect(revoke).toHaveBeenCalledTimes(2);
   },
 );
+it("changes transport with the same file and revision", async () => {
+  resolve.mockImplementation(async (e) => ({ url: "blob:" + e.playback }));
+  const { rerender, result } = renderHook(
+    ({ playback }) => useEpisodeAudio({ ...ep, playback }, "a", 0, vi.fn()),
+    { initialProps: { playback: "saved" } },
+  );
+  await waitFor(() => expect(result.current).toBe("blob:saved"));
+  rerender({ playback: "drive" });
+  await waitFor(() => expect(result.current).toBe("blob:drive"));
+});
 it("revokes a late prior-account result and never publishes it", async () => {
   let finish!: (x: any) => void;
   const revoke = vi.fn();

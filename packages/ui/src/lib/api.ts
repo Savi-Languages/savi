@@ -556,9 +556,10 @@ export class ApiClient {
     );
   }
 
-  getSidecar(episodeId: string): Promise<Sidecar> {
+  getSidecar(episodeId: string, original = false): Promise<Sidecar> {
     return this.getJson<Sidecar>(
-      `/v2/episodes/${encodeURIComponent(episodeId)}`,
+      `/v2/episodes/${encodeURIComponent(episodeId)}` +
+        (original ? "?original=1" : ""),
     );
   }
 
