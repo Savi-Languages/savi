@@ -33,9 +33,6 @@ yarn-error.log*
 
 .idea/
 
-# local binaries
-/scripts/web-socket-server/asbplayer-ws
-
 .vscode/
 
 # Generated standalone Spotify QA bundle
