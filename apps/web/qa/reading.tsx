@@ -1621,6 +1621,20 @@ const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(coastHome ? 42 : coastListen ? 37 : 12))
   .then(async () => {
+    if (fixtureOptions.has("repeatCue")) {
+      const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
+      await new ReadingStudyCache(repository).saveDictionary("ja", "言葉", {
+        lang: "ja",
+        term: "言葉",
+        entries: [
+          {
+            kanji: ["言葉"],
+            readings: ["ことば"],
+            senses: [{ pos: [], glosses: ["word", "expression"] }],
+          },
+        ],
+      });
+    }
     if (fixtureOptions.has("restoreV3Translation")) {
       const key = `account:${repository.scope}:reading-study-v1:translations`;
       const rows =

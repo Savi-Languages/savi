@@ -127,6 +127,29 @@ export class ReadingStudyCache {
   dictionary(lang: string, word: string) {
     return this.read<DictResponse>("dictionary", [lang, word]);
   }
+  async dictionaryMeanings(lang: string) {
+    this.checkAccount();
+    const rows = await this.repository.cache.get<Row[]>(this.key("dictionary"));
+    this.checkAccount();
+    const meanings = new Map<string, string[]>();
+    for (const row of rows ?? []) {
+      try {
+        const [source, term] = JSON.parse(row.key);
+        if (source !== lang || typeof term !== "string" || !term.trim())
+          continue;
+        const dict = row.value as DictResponse;
+        if (dict.lang !== lang) continue;
+        const glosses = dict.entries.flatMap((entry) =>
+          entry.senses.flatMap((s) => s.glosses),
+        );
+        if (glosses.length && glosses.every((g) => typeof g === "string"))
+          meanings.set(term, glosses);
+      } catch {
+        // A malformed cache entry must not block text search.
+      }
+    }
+    return meanings;
+  }
   async removeDictionary(lang: string, word: string) {
     this.checkAccount();
     const key = this.key("dictionary");

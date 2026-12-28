@@ -35,6 +35,13 @@ for (const appearance of ["light", "dark"]) {
         name: /同じ言葉.*S01E02.*0:04/,
       });
       await expect(second).toBeVisible();
+      await page.context().setOffline(true);
+      await field.fill("expression");
+      await expect(second).toContainText("言葉 · expression");
+      await expect(second).toContainText("Dictionary hint");
+      await field.fill("同じ言葉");
+      await expect(second).not.toContainText("Dictionary hint");
+      await page.context().setOffline(false);
       await expect(dialog).toBeInViewport();
       expect(
         await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),

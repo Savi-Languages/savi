@@ -6,7 +6,7 @@ import { localPassages, type PassageSource } from "./libraryPassages";
 import type { ReadingSummary } from "./reading";
 import { ReadingRepository } from "./readingRepository";
 import { ReadingStudyCache } from "./readingStudyCache";
-import { searchPassages, searchKey } from "./transcriptSearch";
+import { definitionHints, searchPassages, searchKey } from "./transcriptSearch";
 import type { WatchReviewItem } from "./watchReview";
 
 export function useLibraryPassages(
@@ -28,6 +28,7 @@ export function useLibraryPassages(
     request: typeof request;
     sources: PassageSource[];
     incomplete: boolean;
+    meanings?: Map<string, string[]>;
     known?: ReturnType<typeof searchVocabulary>;
   }>();
   const [readings, setReadings] = useState(new Map<string, string[]>());
@@ -89,6 +90,10 @@ export function useLibraryPassages(
     };
   }, [request, lang, unfamiliar]);
   const ready = index?.request === request ? index : undefined;
+  const hints = useMemo(
+    () => definitionHints(ready?.meanings, query),
+    [ready, query],
+  );
   const results = useMemo(
     () =>
       !active || !ready
@@ -106,9 +111,10 @@ export function useLibraryPassages(
               source.lines,
               query,
               unfamiliar ? known : undefined,
+              hints,
             ).map((line) => ({ source, line }));
           }),
-    [active, ready, query, unfamiliar],
+    [active, ready, query, unfamiliar, hints],
   );
   const term = searchKey(query);
   function matchesReading(word: string) {

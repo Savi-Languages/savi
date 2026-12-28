@@ -249,6 +249,7 @@ function SearchResults({ lang, close }: { lang: string; close: () => void }) {
             >
               <span>
                 <span lang={line.lang}>{line.text}</span>
+                {line.hint && <small>{line.hint}</small>}
                 {line.match === "Translation" && (
                   <small lang="en">{line.translation}</small>
                 )}

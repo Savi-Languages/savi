@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, daemonApi } from "./instances";
 import { localPassages, passageDestination } from "./libraryPassages";
-import { searchPassages } from "./transcriptSearch";
+import { definitionHints, searchPassages } from "./transcriptSearch";
 import {
   emptyReadingProgress,
   readingSummary,
@@ -151,4 +151,47 @@ it("updates local lemmas after capture or deletion", async () => {
   episodes.mockResolvedValue({ episodes: [] });
   bumpLibrary();
   expect((await localPassages(repo, [], "es", signal)).sources).toHaveLength(0);
+});
+
+it("searches local definitions without fetching", async () => {
+  const cache = new TestCache();
+  const repo = new ReadingRepository(undefined, cache);
+  const fetch = vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));
+  await storeReadingCopy(cache, repo.scope, { record, pending: false });
+  const { ReadingStudyCache } = await import("./readingStudyCache");
+  const study = new ReadingStudyCache(repo);
+  const meaning = {
+    lang: "ja",
+    term: "雨",
+    entries: [
+      {
+        kanji: ["雨"],
+        readings: ["あめ"],
+        senses: [{ glosses: ["rainfall", "rain shower"], pos: [] }],
+      },
+    ],
+  };
+  await study.saveDictionary("ja", "雨", meaning);
+  const search = () => localPassages(repo, books, "ja", signal);
+  const result = await search();
+  const lines = result.sources[0].lines;
+  const find = (query: string) =>
+    searchPassages(
+      lines,
+      query,
+      undefined,
+      definitionHints(result.meanings, query),
+    );
+  const hits = find("shower");
+  expect(hits).toHaveLength(2);
+  expect(hits[1]).toMatchObject({
+    index: 1,
+    match: "Dictionary hint",
+    hint: "雨 · rain shower",
+  });
+  expect(find("fall")).toEqual([]);
+  expect(find("雨")[0].match).toBe("Text");
+  await study.removeDictionary("ja", "雨");
+  expect((await search()).meanings.size).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
 });

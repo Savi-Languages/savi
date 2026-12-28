@@ -61,9 +61,11 @@ export async function localPassages(
   };
   check();
   let incomplete = false;
-  const translations = await new ReadingStudyCache(
-    repository,
-  ).translationIndex();
+  const cache = new ReadingStudyCache(repository);
+  const [translations, meanings] = await Promise.all([
+    cache.translationIndex(),
+    cache.dictionaryMeanings(lang).catch(() => new Map<string, string[]>()),
+  ]);
   const catalog = latestEpisodeReadings(
     books.filter((b) => matchesLanguage(b.lang, lang)),
   );
@@ -166,7 +168,7 @@ export async function localPassages(
     }
   }
   check();
-  return { sources: [...sources.values()], incomplete };
+  return { sources: [...sources.values()], incomplete, meanings };
 }
 
 export async function passageDestination(
