@@ -1,3 +1,5 @@
+import { startRecall, type RecallSession } from "../lib/episodeRecall";
+import EpisodeRecall from "./EpisodeRecall";
 import { createPortal } from "react-dom";
 import { learnerKey, observe } from "../lib/localEvidence";
 import { passageWords } from "../lib/vocabularyEvidence";
@@ -350,6 +352,15 @@ export default function PlayerView({
     ids: ReadonlySet<number>;
   }>();
   const [playing, setPlaying] = useState(false);
+  const [recall, offerRecall] = useState<{
+    session: RecallSession;
+    source: Sidecar;
+  }>();
+  const [attempt, showAttempt] = useState<RecallSession>();
+  const availableRecall =
+    recall && recall.source === sidecar && recall.session.owner === learnerKey()
+      ? recall.session
+      : undefined;
   const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(() =>
@@ -928,6 +939,20 @@ export default function PlayerView({
       .then(async (s) => {
         if (cancelled) return;
         linesRef.current = s.lines;
+        const seen =
+          !!positions.loadLocal(episodeKey(episode), episode.id) ||
+          !!audioRef.current?.played?.length;
+        void startRecall(episode, s, seen)
+          .then((session) => {
+            if (cancelled || !session) return;
+            offerRecall({ session, source: s });
+            void session.sync().catch(() => {
+              /* Offline copy remains. */
+            });
+          })
+          .catch(() => {
+            /* Storage is optional for playback. */
+          });
         void prepareEpisodeVocabulary(episode, s).catch(() => {
           /* Durable retry occurs on next open; playback must not wait. */
         });
@@ -2553,6 +2578,7 @@ export default function PlayerView({
   const modalOpen =
     definition !== null ||
     playerSettingsOpen ||
+    (!!attempt && availableRecall === attempt) ||
     moment !== undefined ||
     finding;
   useLayoutEffect(() => {
@@ -3505,6 +3531,7 @@ export default function PlayerView({
               setFinding(false);
             }}
             seek={(ms) => {
+              setListen(false);
               setFinding(false);
               seekToMs(ms);
             }}
@@ -3516,6 +3543,20 @@ export default function PlayerView({
                 : undefined
             }
             annotations={annotated}
+          />
+        )}
+        {attempt && availableRecall === attempt && sidecar && (
+          <EpisodeRecall
+            key={attempt.key}
+            session={attempt}
+            lang={episodeLang ?? sidecar.lang}
+            lines={sidecar.lines}
+            play={playSentencePreview}
+            stop={pausePlayback}
+            close={() => {
+              pausePlayback();
+              showAttempt(undefined);
+            }}
           />
         )}
         {moment !== undefined && sidecar && (
@@ -3829,6 +3870,19 @@ export default function PlayerView({
                     <small>{formatDuration(lineToReplay?.startMs ?? 0)}</small>
                   </span>
                 </button>
+                {availableRecall && (
+                  <button
+                    className="coast-sheet-row"
+                    type="button"
+                    onClick={() => {
+                      setPlayerSettingsOpen(false);
+                      pausePlayback();
+                      showAttempt(availableRecall);
+                    }}
+                  >
+                    <Icon name="book" size={18} /> Episode recall
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

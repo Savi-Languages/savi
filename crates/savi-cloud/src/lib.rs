@@ -272,6 +272,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/gloss", post(gloss::post_gloss))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
+        .route("/v2/episode-recall/{key}", post(routes::episode_recall))
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))
         .route("/v2/history/sessions", get(routes::get_session_history))
         // Show artwork for the Re-listen grid (SV-22). Cached globally —

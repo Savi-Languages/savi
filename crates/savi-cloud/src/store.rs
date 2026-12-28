@@ -1084,6 +1084,15 @@ pub trait Store: Send + Sync {
         updated_at_ms: i64,
     ) -> anyhow::Result<SettingRow>;
 
+    /// INSERT once per sample. Reads after conflicts return the same winner.
+    async fn recall(
+        &self,
+        user: &str,
+        key: &str,
+        slot: i16,
+        record: Option<&str>,
+    ) -> anyhow::Result<Vec<String>>;
+
     /// The stored resume point for one episode, if any.
     async fn playback_position(
         &self,
@@ -1406,6 +1415,7 @@ struct Inner {
     /// scalar leaves (SV-16), same as the Postgres table; reads reassemble
     /// them.
     settings: HashMap<(String, String), Leaf>,
+    recall: HashMap<(String, String, i16), String>,
     /// (user_id, episode_key) → resume point.
     playback_positions: HashMap<(String, String), PlaybackPositionRow>,
     drive_tokens: HashMap<String, DriveTokenRow>,
@@ -3347,6 +3357,27 @@ impl Store for InMemoryStore {
         ))
     }
 
+    async fn recall(
+        &self,
+        user: &str,
+        key: &str,
+        slot: i16,
+        record: Option<&str>,
+    ) -> anyhow::Result<Vec<String>> {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(value) = record {
+            inner
+                .recall
+                .entry((user.into(), key.into(), slot))
+                .or_insert_with(|| value.into());
+        }
+        Ok((0..=10)
+            .filter_map(|i| {
+                inner.recall.get(&(user.into(), key.into(), i)).cloned()
+            })
+            .collect())
+    }
+
     async fn playback_position(
         &self,
         user_id: &str,
@@ -4054,6 +4085,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0044_review_reading_sources.sql",
         include_str!("../migrations/0044_review_reading_sources.sql"),
+    ),
+    (
+        "0045_episode_recall.sql",
+        include_str!("../migrations/0045_episode_recall.sql"),
     ),
 ];
 
@@ -7535,10 +7570,13 @@ mod pg {
                     occurred_at_ms,created_at_ms
                  FROM review_events
                  WHERE user_id=$1 AND lang=$2 AND lemma=$3
-                 ORDER BY occurred_at_ms DESC, id DESC LIMIT 100"
+                 ORDER BY occurred_at_ms DESC, id DESC LIMIT 100",
             )
-            .bind(user).bind(lang).bind(term)
-            .fetch_all(&self.pool).await?;
+            .bind(user)
+            .bind(lang)
+            .bind(term)
+            .fetch_all(&self.pool)
+            .await?;
             Ok((
                 encounters.iter().map(row_to_encounter).collect(),
                 ratings.iter().map(row_to_review).collect(),
@@ -8539,6 +8577,37 @@ mod pg {
                 new_version,
                 updated_at_ms,
             ))
+        }
+
+        async fn recall(
+            &self,
+            user: &str,
+            key: &str,
+            slot: i16,
+            record: Option<&str>,
+        ) -> anyhow::Result<Vec<String>> {
+            self.deallocate_all().await?;
+            if let Some(value) = record {
+                sqlx::query(
+                    "INSERT INTO episode_recall
+                    (user_id,version_key,slot,record) VALUES ($1,$2,$3,$4)
+                    ON CONFLICT DO NOTHING",
+                )
+                .bind(user)
+                .bind(key)
+                .bind(slot)
+                .bind(value)
+                .execute(&self.pool)
+                .await?;
+            }
+            Ok(sqlx::query_scalar::<_, String>(
+                "SELECT record FROM episode_recall WHERE user_id = $1
+                 AND version_key = $2 ORDER BY slot",
+            )
+            .bind(user)
+            .bind(key)
+            .fetch_all(&self.pool)
+            .await?)
         }
 
         async fn playback_position(

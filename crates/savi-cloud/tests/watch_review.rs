@@ -3513,3 +3513,45 @@ async fn word_history_is_scoped_bounded_and_omits_raw_sources() {
         assert_eq!(empty["events"], json!([]));
     }
 }
+
+#[tokio::test]
+async fn episode_recall_is_private_immutable_and_listening_first() {
+    use serde_json::json;
+    let a = app();
+    let path = format!("/v2/episode-recall/{}", "a".repeat(64));
+    let base = json!({"slot":0,"anchor":10,"at":10,
+        "samples":[{"cue":4,"reading":5500}]});
+    let post = |user: &'static str, b| req(&a, user, "POST", &path, b);
+    let mut forged = base.clone();
+    forged["text"] = json!("transcript");
+    assert!(!post("Bearer dev:a", forged).await.0.is_success());
+    let (_, first) = post("Bearer dev:a", base.clone()).await;
+    assert_eq!(first[0]["samples"][0]["reading"], 5500);
+    let mut other = base.clone();
+    other["samples"][0]["reading"] = json!(3100);
+    assert_eq!(post("Bearer dev:a", other.clone()).await.1, first);
+    assert_eq!(
+        post("Bearer dev:b", other).await.1[0]["samples"][0]["reading"],
+        3100
+    );
+    let answer =
+        |slot, hit| json!({"slot":slot,"at":12,"anchor":10,"result":hit});
+    assert_eq!(
+        post("Bearer dev:a", answer(2, true)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        post("Bearer dev:a", answer(1, false)).await.1[1]["result"],
+        false
+    );
+    assert_eq!(
+        post("Bearer dev:a", answer(1, true)).await.1[1]["result"],
+        false
+    );
+    let (_, both) = post("Bearer dev:a", answer(2, true)).await;
+    assert_eq!(both[2]["result"], true);
+    assert_eq!(
+        post("Bearer dev:b", base).await.1.as_array().unwrap().len(),
+        1
+    );
+}
