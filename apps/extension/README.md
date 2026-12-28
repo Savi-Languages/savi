@@ -8,7 +8,12 @@ The extension is the `@savi/extension` workspace. It uses the root pnpm
 lockfile and the MP3 encoder patch in [patches](patches).
 
 - [src/entrypoints](src/entrypoints) defines WXT browser entry points.
-- [src/savi](src/savi) connects capture, identity and cloud services to Savi.
+- [src/features](src/features) groups browser controllers and services for
+  mining, notifications, statistics, subtitles and video controls.
+- [src/savi](src/savi) owns Savi integrations and workflows for capture,
+  lookup, playback, Spotify, subtitles and watch review.
+- [src/services](src/services) and [src/handlers](src/handlers) link browser
+  APIs and message routing to those features.
 - [src/ui](src/ui) contains extension surfaces and reusable React controls.
 - [src/player](src/player) owns side-panel playback, its hooks and services.
 - [src/lib](src/lib) contains the extension's settings, message types,

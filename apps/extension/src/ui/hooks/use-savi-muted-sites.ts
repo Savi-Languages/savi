@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { mutedSites, resetMutedSitesMemo, unmuteSite } from '@/savi/muted-sites';
-import { clearHushDismissal } from '@/savi/hush-dismissed';
+import { clearHushDismissal } from '@/savi/subtitles/hush-dismissed';
 import { loadRoamingSettings, putRoamingSetting } from '@/savi/cloud-settings';
 import { resolveCloudBase } from '@/savi/cloud-client';
 

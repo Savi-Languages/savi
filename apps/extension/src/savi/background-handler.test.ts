@@ -1,7 +1,10 @@
 jest.mock('./account', () => ({ daemonCredentials: jest.fn(), storedAccount: jest.fn() }));
-jest.mock('./daemon-client', () => ({ ...jest.requireActual('./daemon-client'), postWatchedLine: jest.fn() }));
+jest.mock('./capture/daemon-client', () => ({
+    ...jest.requireActual('./capture/daemon-client'),
+    postWatchedLine: jest.fn(),
+}));
 import { daemonCredentials, storedAccount } from './account';
-import { postWatchedLine, SaviDaemonHttpError } from './daemon-client';
+import { postWatchedLine, SaviDaemonHttpError } from './capture/daemon-client';
 // Direct coverage of SaviCommandHandler._warmProjections (SV-40 bind-time warm
 // follow-up). The finding this closes: cloud-client.ts's warmProjections never
 // checked response.ok, so a 401 (expired JWT), 404 (a cloud predating the

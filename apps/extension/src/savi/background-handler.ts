@@ -1,5 +1,5 @@
-import { watchInterestConfig, queueWatchInterest, setImmersionMode } from './watch-interest-service';
-import { prepareTargets, queueTargetFeedback, queueTargetMines, drainTargetMines } from './target-service';
+import { watchInterestConfig, queueWatchInterest, setImmersionMode } from './watch-review/watch-interest-service';
+import { prepareTargets, queueTargetFeedback, queueTargetMines, drainTargetMines } from './watch-review/target-service';
 // Background-side orchestration for savi capture, registered as one
 // extra CommandHandler in asbplayer's background handler list.
 //
@@ -83,7 +83,7 @@ import {
     setCaptureSession,
     CaptureSessionRecord,
     SaviCaptureAudio,
-} from './capture-session';
+} from './capture/capture-session';
 import {
     browserHintFromUserAgent,
     captureState,
@@ -103,7 +103,7 @@ import {
     isDaemonResponseError,
     startCapture,
     tokenizeWithAnalysis,
-} from './daemon-client';
+} from './capture/daemon-client';
 import {
     getCachedDict,
     getCachedSegment,
@@ -116,7 +116,7 @@ import { captureVisibleTab } from '@/services/capture-visible-tab';
 import { OpenSubtitlesClient } from '@/features/subtitles/subtitle-sources';
 import { getCachedRoamingSettings, loadRoamingSettings, putRoamingSetting } from './cloud-settings';
 import { mutedSites, resetMutedSitesMemo } from './muted-sites';
-import { isStaleCaptureSession } from './capture-staleness';
+import { isStaleCaptureSession } from './capture/capture-staleness';
 
 export default class SaviCommandHandler implements CommandHandler {
     private readonly _settings: SettingsProvider;

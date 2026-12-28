@@ -1,4 +1,4 @@
-import type { SaviToken } from './daemon-client';
+import type { SaviToken } from './capture/daemon-client';
 import type { SaviTokenizeResponse } from './messages';
 
 type Tokenizations = { tokens: SaviToken[]; rawTokens?: SaviToken[]; nextRawProbeAt?: number };

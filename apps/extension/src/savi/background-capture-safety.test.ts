@@ -1,7 +1,7 @@
 import SaviCommandHandler from './background-handler';
-import { captureState, finishCapture, startCapture, postSubtitles, postPlaybackState } from './daemon-client';
-jest.mock('./watch-interest-service', () => ({}));
-jest.mock('./target-service', () => ({}));
+import { captureState, finishCapture, startCapture, postSubtitles, postPlaybackState } from './capture/daemon-client';
+jest.mock('./watch-review/watch-interest-service', () => ({}));
+jest.mock('./watch-review/target-service', () => ({}));
 jest.mock('./account', () => ({}));
 jest.mock('./cloud-client', () => ({}));
 jest.mock('./persistent-cache', () => ({}));
@@ -9,7 +9,7 @@ jest.mock('@/services/capture-visible-tab', () => ({}));
 jest.mock('@/features/subtitles/subtitle-sources', () => ({}));
 jest.mock('./cloud-settings', () => ({}));
 jest.mock('./muted-sites', () => ({}));
-jest.mock('./daemon-client', () => ({
+jest.mock('./capture/daemon-client', () => ({
     isDaemonResponseError: () => false,
     captureState: jest.fn(),
     finishCapture: jest.fn(),

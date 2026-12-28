@@ -1,4 +1,4 @@
-import { SpotifyPanel } from '../../src/savi/spotify-panel';
+import { SpotifyPanel } from '../../src/savi/spotify/spotify-panel';
 const events = document.querySelector('#events')!;
 let failed = false,
     audioFailure = false;

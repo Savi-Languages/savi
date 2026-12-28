@@ -1,7 +1,7 @@
 import { VideoData, VideoDataSubtitleTrack } from '@/lib';
 import { poll, trackFromDef, trackId } from '@/pages/util';
 import { decodePoToken, fetchPlayerContextForPage } from '@/services/youtube';
-import { spokenLanguageFromTracks } from '@/savi/language-gate';
+import { spokenLanguageFromTracks } from '@/savi/subtitles/language-gate';
 
 declare global {
     interface Window {

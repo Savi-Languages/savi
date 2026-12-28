@@ -8,7 +8,7 @@ jest.mock('../savi/account', () => ({ daemonCredentials: jest.fn() }));
     runtime: { getURL: (path: string) => path },
 };
 import Binding from './binding';
-import { SaviHoverPause } from '../savi/hover-pause';
+import { SaviHoverPause } from '../savi/playback/hover-pause';
 import { PauseOnHoverMode } from '@/lib/settings';
 
 it('binding defers an actual subtitle mousemove to the line-end hold and clears hover ownership on play', async () => {

@@ -10,9 +10,9 @@
 // (SV-18 removed the offscreen-document senders: audio is recorded by the
 // daemon's own system tap now, so no tab-capture recorder exists.)
 
-import { SegmentMeta } from './segmenter';
-import { CaptureFinishInfo, SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from './daemon-client';
-import { SaviCaptureAudio } from './capture-session';
+import { SegmentMeta } from './lookup/segmenter';
+import { CaptureFinishInfo, SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from './capture/daemon-client';
+import { SaviCaptureAudio } from './capture/capture-session';
 
 // ── content script → background ─────────────────────────────────────────
 
@@ -625,11 +625,11 @@ export interface SaviEpisodeTargetsMessage {
 export interface SaviTargetFeedbackMessage {
     command: 'savi-target-feedback';
     account: string;
-    actions: import('./target-types').TargetFeedback[];
+    actions: import('./watch-review/target-types').TargetFeedback[];
 }
 
 export interface SaviMineTargetsMessage {
     command: 'savi-mine-targets';
     account: string;
-    mines: import('./target-types').HeardTargetMine[];
+    mines: import('./watch-review/target-types').HeardTargetMine[];
 }

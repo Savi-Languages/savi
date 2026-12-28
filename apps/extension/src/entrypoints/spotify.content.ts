@@ -1,5 +1,5 @@
-import { SpotifyPanel } from '@/savi/spotify-panel';
-import { SpotifyMediaBridge } from '@/savi/spotify-media';
+import { SpotifyPanel } from '@/savi/spotify/spotify-panel';
+import { SpotifyMediaBridge } from '@/savi/spotify/spotify-media';
 import { getCachedRoamingSettings } from '@/savi/cloud-settings';
 import { SettingsProvider } from '@/lib/settings';
 import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';

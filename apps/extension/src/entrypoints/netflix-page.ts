@@ -1,6 +1,6 @@
 import { VideoData, VideoDataSubtitleTrack } from '@/lib';
 import { poll, trackFromDef } from '@/pages/util';
-import { subtitleSourceMatchesUrl } from '@/savi/subtitle-source';
+import { subtitleSourceMatchesUrl } from '@/savi/subtitles/subtitle-source';
 
 declare const netflix: any | undefined;
 
