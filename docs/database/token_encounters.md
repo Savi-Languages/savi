@@ -51,4 +51,4 @@
 - Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
 - Cloud Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
 - Companion streams: [`learning_actions`](./learning_actions.md), [`review_events`](./review_events.md); sequence: [`events_seq`](./events_seq.md)
-- Reviewer replay over this stream: [docs/review-algorithm.md](../review-algorithm.md) — including how `hover_dwell_ms` turns a reveal into a partial "Again".
+- Reviewer replay over this stream: [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — including how `hover_dwell_ms` turns a reveal into a partial "Again".

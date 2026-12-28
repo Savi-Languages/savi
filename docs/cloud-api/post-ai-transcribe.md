@@ -52,4 +52,4 @@ Two obligations follow, and both are enforced by tests rather than by memory:
 
 - [`POST /v2/ai/chat`](./post-ai-chat.md) — the same user-keys-first ordering
 - [`POST /v2/api-keys`](./post-api-keys.md) — where a user stores their own Groq or OpenAI key
-- [Scene practice](../chat-scenes.md) — the feature this serves
+- [Scene practice](../learning/chat-scenes.md) — the feature this serves

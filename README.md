@@ -2,9 +2,9 @@
 
 The product is called Soak. The repository, package names and existing installations still use Savi. Start with the [docs guide](docs/README.md#which-docs-to-use) or the [contributor instructions](AGENTS.md).
 
-Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. It also closes the loop the other way: subtitle-fidelity capture of what you watch (browser extension), condensed into dialogue-only audio you re-listen to on your phone — with passive listening counted back into your vocabulary model. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths, and [docs/immersion-loop-design.md](docs/immersion-loop-design.md) for the approved capture + re-listen design (2026-06-10).
+Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. It also closes the loop the other way: subtitle-fidelity capture of what you watch (browser extension), condensed into dialogue-only audio you re-listen to on your phone — with passive listening counted back into your vocabulary model. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths, and [docs/learning/immersion-loop-design.md](docs/learning/immersion-loop-design.md) for the approved capture + re-listen design (2026-06-10).
 
-The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports. Its Japanese reader combines hiragana furigana, offline JMdict lookup, RTK kanji stories, sentence playback and translation, known-word actions, and Anki/JSON export while keeping reading and listening positions in the same Savi account. See the [Reading parity and delivery record](docs/ondoku-reading-parity.md) for the feature matrix, verification evidence, and explicit limits.
+The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports. Its Japanese reader combines hiragana furigana, offline JMdict lookup, RTK kanji stories, sentence playback and translation, known-word actions, and Anki/JSON export while keeping reading and listening positions in the same Savi account. See the [Reading parity and delivery record](docs/reading/ondoku-reading-parity.md) for the feature matrix, verification evidence, and explicit limits.
 
 ## Layout
 
@@ -15,7 +15,7 @@ The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports
 - `apps/desktop` — Tauri 2 shell: the shared UI as a cloud client + the embedded daemon (re-listen + outbox push)
 - `apps/mobile` — Capacitor iOS/Android hosts: the shared UI plus native session, media, storage, transcription, capture, and sharing bridges
 - `apps/web` — browser client: the shared UI pointed at the cloud
-- [`apps/extension/`](docs/browser-extension.md) — browser extension, shared
+- [`apps/extension/`](docs/development/browser-extension.md) — browser extension, shared
   controls and standalone player. Run `pnpm extension install --immutable`
   and `pnpm extension dev:extension` from the root.
 - `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; all three app hosts render it)
@@ -28,7 +28,7 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
 
 The desktop app builds on **macOS and Windows** — see
-[docs/windows.md](docs/windows.md) for the Windows toolchain, what the port
+[docs/development/windows.md](docs/development/windows.md) for the Windows toolchain, what the port
 does differently, and what it cannot do.
 
 Setup & testing:
@@ -89,8 +89,8 @@ pnpm dev:remote:web --db      # run web app
 
 - **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
-- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS (Apple Silicon), Windows x64, and optionally Windows on Arm into one GitHub Release tagged `v<version>`. Not notarized (macOS is ad-hoc signed, see [docs/ci-cd.md](docs/ci-cd.md)) — keep platform security checks enabled.
-- **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).
+- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS (Apple Silicon), Windows x64, and optionally Windows on Arm into one GitHub Release tagged `v<version>`. Not notarized (macOS is ad-hoc signed, see [docs/development/ci-cd.md](docs/development/ci-cd.md)) — keep platform security checks enabled.
+- **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/development/ci-cd.md](docs/development/ci-cd.md).
 
 ## Domains & URLs
 

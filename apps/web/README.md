@@ -9,6 +9,24 @@ follow the same compose pattern as the cloud read contract grows.
 Same `@savi/ui` code as the desktop — only the backend (cloud vs local daemon)
 and the composed view set differ.
 
+## Which tests to run
+
+| Change | Location | Command from the repository root |
+| --- | --- | --- |
+| Browser behavior | [Playwright scenarios](qa/) | `pnpm test:mobile` |
+| Playback waits and the QA entry page | [Node tests](e2e/) | `pnpm --filter @savi/web test` |
+| Offline shell and cached pages | [Offline test](qa/offline-shell.test.mjs) | `pnpm --filter @savi/web test:offline` |
+
+Browser scenarios are grouped by [reading](qa/reading/), [study](qa/study/),
+[playback](qa/playback/), [Coast](qa/coast/) and [app behavior](qa/app/).
+For a focused run, use `pnpm test:mobile qa/study/ --project=desktop`.
+The shared HTML pages and fixture modules stay at the top of `qa/` so their
+development URLs stay stable. The visual smoke test there also runs in CI.
+
+The remaining scripts in `e2e/` exercise native playback, listening history,
+sentence translation and word study. They require their own setup. The Node
+test command above runs only the two `.test.mjs` files.
+
 ## Local QA
 
 From the repository root, install the pinned dependencies and start the web

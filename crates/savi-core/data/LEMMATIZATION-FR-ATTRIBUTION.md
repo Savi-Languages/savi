@@ -15,7 +15,7 @@ git normalizes to LF, and the parser accepts both), content-verbatim from:
 (`analyzer.rs::fr`) as a read-only lookup at runtime. If this file is ever
 modified (not just consumed), ODbL share-alike obligations apply to the
 modified database — prefer an exceptions map in the analyzer, per
-`docs/third-party-data.md`.
+`docs/data/third-party-data.md`.
 
 ## Case
 

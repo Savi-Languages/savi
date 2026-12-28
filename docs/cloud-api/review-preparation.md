@@ -1,7 +1,7 @@
 # Background vocabulary preparation
 
 For the end-to-end component status, provider health check and proposed automatic
-ingestion/failure handling, see the [Review roadmap](../review-knowledge-roadmap.md).
+ingestion/failure handling, see the [Review roadmap](../learning/review-knowledge-roadmap.md).
 
 Opt-in Japanese review path. `saviBackgroundReview=true` selects it; existing
 accounts keep the legacy path until deliberately enabled. Preparation sends
@@ -59,7 +59,7 @@ All routes require the normal account JWT. Jobs and vocabulary are account-scope
   unreviewed and sentence-only entries are not promoted into word mastery.
 - `GET /v2/watch-review`: includes the latest 100 background job summaries.
 
-`scripts/prepare_review_baseline.py` converts an existing frozen baseline and
+`scripts/review-eval/prepare_review_baseline.py` converts an existing frozen baseline and
 optional family confirmations without contacting Anki, the network or a database.
 It produces a private import payload for the intended account/environment. The
 original baseline remains the detailed provenance artifact. Importing sets

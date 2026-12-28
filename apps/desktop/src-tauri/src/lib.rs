@@ -178,7 +178,7 @@ async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
 
 /// Daemon settings persisted in the app config dir. First run generates a
 /// token and sensible paths; users edit the JSON to add TLS cert paths
-/// (scripts/setup-tls.sh) or point at a player build.
+/// (scripts/operations/setup-tls.sh) or point at a player build.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct DaemonSettings {
     port: u16,

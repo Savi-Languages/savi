@@ -58,7 +58,7 @@ Example: `GET /v2/review/es/overview?reviewedSinceMs=1753488000000`
 ## Related
 
 - [`GET /v2/review/{lang}/session`](./get-review-lang-session.md) — the session this overview summarizes
-- [docs/review-algorithm.md](../review-algorithm.md) — urgency derivation
+- [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — urgency derivation
 
 ## `throughputIsDefault` (added on the SV-22 merge)
 

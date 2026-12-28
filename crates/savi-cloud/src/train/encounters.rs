@@ -266,7 +266,7 @@ pub fn report(fit: &Fit, horizon_days: f64) -> String {
          encounter\n\
          \x20 DOES, not how many arrive, and its ground truth is review \
           outcomes.\n\
-         \x20 See docs/review-algorithm.md.\n",
+         \x20 See docs/learning/review-algorithm.md.\n",
     );
     s
 }

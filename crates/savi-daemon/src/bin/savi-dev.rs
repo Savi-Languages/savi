@@ -7,7 +7,7 @@
 //! Defaults: library `~/savi-library` (created), port 4030, no static dir.
 //! Prints the URL + token to paste into the player's settings drawer.
 //! Plain HTTP — fine for same-machine/dev use; the iPhone PWA path needs
-//! the TLS setup (scripts/setup-tls.sh) and the Tauri shell.
+//! the TLS setup (scripts/operations/setup-tls.sh) and the Tauri shell.
 
 use std::path::PathBuf;
 

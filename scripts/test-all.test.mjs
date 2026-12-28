@@ -86,8 +86,8 @@ test("playwright: the list reporter's tail", () => {
   // those names as a count.
   const red = [
     "  6 failed",
-    "    [small-phone] › qa/review.spec.ts:403:1 › the review menu …",
-    "    [desktop] › qa/review.spec.ts:403:1 › the review menu …",
+    "    [small-phone] › qa/study/review.spec.ts:403:1 › the review menu …",
+    "    [desktop] › qa/study/review.spec.ts:403:1 › the review menu …",
     "  48 passed (43.3s)",
   ].join("\n");
   assert.deepEqual(COUNTERS.playwright(red), { passed: 48, failed: 6 });

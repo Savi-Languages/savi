@@ -419,8 +419,8 @@ export default function MediaPage({ tab }: Props) {
  *  is no modals (see SimulationRow), a native tooltip is unreachable on touch,
  *  and this is several sentences of genuine explanation rather than a label.
  *
- *  The claims here are the ones docs/show-simulation.md and simulate.rs
- *  actually support — a day-by-day FSRS run over the season's real subtitles
+ *  The claims here are the ones docs/learning/show-simulation.md and
+ *  simulate.rs support — a day-by-day FSRS run over actual episode subtitles
  *  against a reviews-only counterfactual. It says "predicts" and names its
  *  assumptions, because the numbers are a forecast about a deck that is still
  *  moving, and overselling them is the sort of ease-of-effort claim the brand

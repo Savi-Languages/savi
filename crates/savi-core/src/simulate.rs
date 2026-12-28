@@ -17,7 +17,7 @@
 //! (urgency ranking over the FULL deck via [`assemble_session`]), sized by the
 //! user's stated reviews/day; grades are not observed, so each selected card
 //! gets the expected-value update ([`apply_expected_review`]). See
-//! docs/show-simulation.md.
+//! docs/learning/show-simulation.md.
 
 use std::collections::HashSet;
 

@@ -8,7 +8,7 @@ export default defineConfig({
   timeout: 60_000,
   workers: 3,
   testDir: "./qa",
-  testMatch: "*.spec.ts",
+  testMatch: "**/*.spec.ts",
   fullyParallel: true,
   use: {
     // Bound missing-control waits within a shard. Keep navigation and

@@ -348,7 +348,7 @@ jobs:
           # that falls inside a `${{ … }}`.
           WINDOWS_DOC: >-
             https://github.com/${{ github.repository }}/blob/${{
-            needs.gate.outputs.tag }}/docs/windows.md
+            needs.gate.outputs.tag }}/docs/development/windows.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Both platforms stamp the SAME sha into `GET /v2/info`. Left to the
           # build script's own `git rev-parse` they would agree anyway, but
@@ -397,7 +397,7 @@ jobs:
 
             Ambient capture needs the Screen & System Audio Recording permission
             on macOS 14.4+, and nothing at all on Windows 10 build 20348+
-            (see [docs/windows.md](${{ env.WINDOWS_DOC }})).
+            (see [docs/development/windows.md](${{ env.WINDOWS_DOC }})).
 
             Speech decoding uses the GPU on macOS (Metal) and the CPU on
             Windows; `GET /v2/info` on the running daemon reports the exact

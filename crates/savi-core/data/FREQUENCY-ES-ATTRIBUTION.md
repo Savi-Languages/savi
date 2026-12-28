@@ -39,7 +39,7 @@ Two consumers, both in-repo:
   exact mismatch the runtime-lemmatization design below exists to prevent.
 
 Note that the two datasets are read together but never merged into a committed
-artifact — see `docs/third-party-data.md` for why that boundary matters.
+artifact — see `docs/data/third-party-data.md` for why that boundary matters.
 
 ## Why surface forms, not lemmas
 

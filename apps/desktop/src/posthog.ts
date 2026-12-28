@@ -92,7 +92,7 @@ if (analyticsOn) {
  *
  * REMOVE AT LAUNCH — SV-42. Left in, it would tag every real user as internal
  * and every insight would read zero, a failure that looks like "nobody uses
- * the app" rather than like a bug. See docs/observability.md.
+ * the app" rather than like a bug. See docs/operations/observability.md.
  */
 export function markInternalPreRelease(): void {
   if (!analyticsOn) return;

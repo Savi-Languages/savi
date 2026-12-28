@@ -4,7 +4,7 @@
 //! feature-gated so Leon's fast `cargo test -p savi-core` loop stays light.
 //! Japanese (`ja` feature) embeds lindera + IPADIC — pure Rust, dictionary
 //! compiled into the binary, no external runtime (decided in the
-//! 2026-06-10 lemmatization spike; see docs/immersion-loop-design.md).
+//! 2026-06-10 lemmatization spike; see docs/learning/immersion-loop-design.md).
 //!
 //! The synthesis noise policy lives HERE as `AnalyzedToken::is_reportable`:
 //! per-language POS knowledge stays with the analyzer so synthesis and

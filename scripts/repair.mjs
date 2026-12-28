@@ -11,7 +11,7 @@ const usage = [
   "pnpm repair context <target-file> <identifier>",
   "pnpm repair before <test-file> <bug-title> <guard-title>",
   "pnpm repair after  <test-file> <bug-title> <guard-title> <baseline>",
-  "See docs/repair.md. Titles are unique literal parts of test names.",
+  "See docs/development/repair.md. Use a unique part of a test name.",
 ].join("\n");
 
 function select(tests, title) {

@@ -27,7 +27,7 @@ PRIMARY KEY `(simulation_id, lemma)`.
   is re-derived from the stored lemma and current frequency list so simulations
   created before a language gained bands (or before a list correction) remain
   coherent without rewriting historical rows. Supersense remains a snapshot.
-- The gain predicate and the counterfactual subtraction are specified in [`../show-simulation.md`](../show-simulation.md).
+- The gain predicate and the counterfactual subtraction are specified in [`../show-simulation.md`](../learning/show-simulation.md).
 
 ## Related
 

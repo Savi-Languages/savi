@@ -65,7 +65,7 @@ function wrongPlatformMessage(requested, wanted, platform) {
     `Windows\n` +
     `      into a GitHub Release (.github/workflows/release-desktop.yml)\n` +
     `\n  To build for THIS machine instead: pnpm build:desktop\n` +
-    `  Details: docs/windows.md\n`
+    `  Details: docs/development/windows.md\n`
   );
 }
 

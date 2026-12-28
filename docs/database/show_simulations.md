@@ -45,7 +45,7 @@
 
 ## Semantics
 
-- **Re-run replaces, per glossing variant, per media type.** `simulation_put` deletes any row matching the identity tuple (children cascade), then inserts — so re-running the glossed simulation of a season leaves its unglossed sibling untouched, a film and a series sharing a `tmdb_id` never disturb each other, and the watchlist shows at most two rows per (show × season × media type): the latest of each glossing variant. Determinism (see [`show-simulation.md`](../show-simulation.md)) is what makes that sound: a changed result means changed word data or algorithms, never noise.
+- **Re-run replaces, per glossing variant, per media type.** `simulation_put` deletes any row matching the identity tuple (children cascade), then inserts — so re-running the glossed simulation of a season leaves its unglossed sibling untouched, a film and a series sharing a `tmdb_id` never disturb each other, and the watchlist shows at most two rows per (show × season × media type): the latest of each glossing variant. Determinism (see [`show-simulation.md`](../learning/show-simulation.md)) is what makes that sound: a changed result means changed word data or algorithms, never noise.
 - **The in-memory store mirrors the SQL exactly**: its replacement key compares `season_number.unwrap_or(-1)`, the same sentinel the Postgres index's `COALESCE` uses, so both backends agree on which rows collide.
 - **Show metadata is client-supplied** (from the TMDB season endpoint) and persisted unverified — display data for the owner's own watchlist, nothing else reads it.
 - Children: [`show_simulation_genres`](./show_simulation_genres.md), [`show_simulation_gains`](./show_simulation_gains.md), both `ON DELETE CASCADE`.
@@ -55,4 +55,4 @@
 
 - [`POST /v2/media/simulate`](../cloud-api/post-media-simulate.md) — the only writer (`/v2/shows/simulate` is the same handler, kept as a legacy alias — see [the alias table](../cloud-api/README.md#legacy-v2shows-aliases-sv-48))
 - [`GET /v2/media/simulations`](../cloud-api/get-media-simulations.md), [`GET /v2/media/simulations/{id}`](../cloud-api/get-media-simulations-id.md), [`DELETE /v2/media/simulations/{id}`](../cloud-api/delete-media-simulations-id.md)
-- [`../show-simulation.md`](../show-simulation.md) — the algorithm
+- [`../show-simulation.md`](../learning/show-simulation.md) — the algorithm

@@ -23,4 +23,4 @@ Same status vocabulary, response body shape, closed-caption scrubbing, upload-ca
 - [`POST /v2/media/subtitles`](./post-media-subtitles.md) — the canonical route (also handles films)
 - [`POST /v2/shows/parse-subtitles`](./post-shows-parse-subtitles.md) — the upload fallback with the same response shape
 - [`api_keys`](../database/api_keys.md), [`GET /v2/api-keys`](./get-api-keys.md)
-- [`../show-simulation.md`](../show-simulation.md) — what the payload feeds
+- [`../show-simulation.md`](../learning/show-simulation.md) — what the payload feeds

@@ -16,7 +16,7 @@ Leave a concise decision with the affected callers, an invariant, one failure ex
 
 ## Compatibility
 
-Identify where a reference platform differs from the target. State which rule to share and which behavior to preserve, citing an existing caller or test. For example, a native input limit alone says nothing about the language tags a shared reader must accept. Use the context command in docs/repair.md to look for the other consumers.
+Identify where a reference platform differs from the target. State which rule to share and which behavior to preserve, citing an existing caller or test. For example, a native input limit alone says nothing about the language tags a shared reader must accept. Use the context command in docs/development/repair.md to look for the other consumers.
 
 ## Persistence
 

@@ -4,7 +4,7 @@
 // On x64 Windows the VS C++ workload plus CMake is the whole story. On Arm it
 // is not: whisper.cpp will not build with MSVC, and every way it fails does so
 // AFTER a long compile, in a message that names something other than the cause.
-// `docs/windows.md` has the full reasoning; the short version is four things:
+// See `docs/development/windows.md` for the Windows on Arm toolchain.
 //
 //   1. ggml hard-refuses MSVC on Arm ("MSVC is not supported for ARM, use
 //      clang"), so CC/CXX must be clang-cl. clang-cl is MSVC-ABI, so the Rust
@@ -98,7 +98,7 @@ export function resolveWinArmToolchain({
           "clang-cl not found, and ggml cannot be built for Arm with MSVC.\n" +
           "  Install LLVM (winget install LLVM.LLVM), or set CC/CXX " +
           "yourself.\n" +
-          "  See docs/windows.md → Windows on Arm needs a different C " +
+          "  See docs/development/windows.md → Windows on Arm needs a C " +
           "toolchain.",
       };
     }

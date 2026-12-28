@@ -1386,9 +1386,9 @@ pub async fn post_mark_known(
 // ── SV-20: the Anki-style word reviewer ─────────────────────────────────────
 
 /// The replay + filter shared by the three review endpoints: fold this user's
-/// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
-/// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
-/// already dropped by the analyzer's reportable-lemma filter).
+/// streams into the modified-FSRS deck (docs/learning/review-algorithm.md) and
+/// build the lemma-exclusion predicate using the Spanish proper-noun heuristic.
+/// The analyzer's reportable-lemma filter already drops grammar words.
 /// SV-45 scoring inputs, derived from the projections the caller already holds.
 ///
 /// The reviewer ranks by expected comprehension gained, which needs two things

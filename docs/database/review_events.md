@@ -31,7 +31,7 @@ Indexes: `idx_rev_user_seq (user_id, seq)`, `idx_rev_user_lang (user_id, lang, o
 ## Semantics
 
 - Written ONLY through [`POST /v2/events`](../cloud-api/post-events.md) (`reviews` array, `ON CONFLICT (id) DO NOTHING`).
-- Each rating is accompanied by a paired `TokenEncounter` with `encounter_context` `review_comprehension`/`review_production` (same `POST /v2/events` batch) so exposure counting sees reviewer activity. The FSRS replay **ignores** those encounters and consumes the review event itself — no double-count (see [docs/review-algorithm.md](../review-algorithm.md)).
+- Each rating is accompanied by a paired `TokenEncounter` with `encounter_context` `review_comprehension`/`review_production` (same `POST /v2/events` batch) so exposure counting sees reviewer activity. The FSRS replay **ignores** those encounters and consumes the review event itself — no double-count (see [docs/learning/review-algorithm.md](../learning/review-algorithm.md)).
 - A rating whose gloss was AI-generated at session time (`generated: true` in the session response) **persists that label** — from then on it is stored gloss history for the word.
 
 ## Why `selection` exists (SV-23)
@@ -62,6 +62,6 @@ those ratings findable afterwards.
 
 ## Related
 
-- [docs/review-algorithm.md](../review-algorithm.md) — how ratings fold into scheduling state
+- [docs/learning/review-algorithm.md](../learning/review-algorithm.md) — how ratings fold into scheduling state
 - [`token_encounters`](./token_encounters.md) — the encounter stream (incl. the `gloss` column + review contexts, same migration)
 - [`GET /v2/review/{lang}/session`](../cloud-api/get-review-lang-session.md) — the read side
