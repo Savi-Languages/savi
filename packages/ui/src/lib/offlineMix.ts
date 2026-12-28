@@ -130,12 +130,25 @@ export function plan(
   const sorted = [...all].sort(
     (a, b) => a.source.localeCompare(b.source) || a.start - b.start,
   );
+  // Keep whole cues. A neighbouring line may overlap a saved cue but
+  // must never extend it or replay the same audio in both categories.
+  const bookmarks = sorted.filter((c) => c.saved);
+  let next = 0;
   const union: Clip[] = [];
   for (const c of sorted) {
+    if (!c.saved) {
+      while (next < bookmarks.length) {
+        const b = bookmarks[next];
+        const order = b.source.localeCompare(c.source);
+        if (order > 0 || (!order && b.end > c.start)) break;
+        next++;
+      }
+      const b = bookmarks[next];
+      if (b?.source === c.source && b.start < c.end) continue;
+    }
     const last = union.at(-1);
     if (last && last.source === c.source && last.end > c.start) {
       last.end = Math.max(last.end, c.end);
-      last.saved ||= c.saved;
     } else union.push({ ...c });
   }
   const clips: Clip[] = [];

@@ -78,3 +78,20 @@ it("clamps progress inside the mix and scopes stored positions", () => {
   expect(mixStorage("a", "ja")).not.toBe(mixStorage("b", "ja"));
   expect(mixStorage("a", "ja")).not.toBe(mixStorage("a", "es"));
 });
+
+it("never promotes overlapping dialogue to Saved", () => {
+  const overlap = { ...a, start: 1000, end: 10000, saved: false };
+  const next = { ...overlap, start: 10000, end: 11000 };
+  const rows = [overlap, next, a];
+  expect(plan(rows, 12000, 1)).toMatchObject({
+    clips: [a],
+    saved: 2000,
+    total: 2000,
+  });
+  expect(plan(rows, 24000, 0.5)).toMatchObject({
+    clips: [a, next],
+    saved: 2000,
+    total: 3000,
+  });
+  expect(plan(rows, 12000, 0).clips).toEqual([next]);
+});
