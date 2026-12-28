@@ -123,13 +123,14 @@ test("word study keeps a long transcript in place", async ({ page }) => {
     button.scrollIntoView({ block: "center", behavior: "instant" });
   });
   await expect(word).toBeInViewport({ ratio: 1 });
-  // As a long transcript scrolls, the browser replaces offscreen row
-  // estimates with measured heights. Capture the layout at the actual tap.
+  // A jump into an unvisited stretch of transcript must keep the tapped
+  // word in place, including during the frames before pointerdown.
   const geometry = () =>
     word.evaluate((el) => {
       const list = el.closest(".transcript")!;
       return [list.scrollTop, list.scrollHeight, el.getBoundingClientRect().y];
     });
+  const afterJump = await geometry();
   await word.evaluate((el) =>
     el.addEventListener(
       "pointerdown",
@@ -158,13 +159,12 @@ test("word study keeps a long transcript in place", async ({ page }) => {
     await expect(middle).not.toHaveAttribute("data-study-offscreen", "");
   }
   const original = JSON.parse((await root.getAttribute("data-tap-layout"))!);
+  expect(original).toEqual(afterJump);
   expect(await geometry()).toEqual(original);
   const close = page.getByRole("button", { name: "Close 雨" });
   await close.click();
   await expect(distant).toHaveCount(0);
-  // Releasing offscreen rows lets the browser refine their estimated
-  // heights. Check that scroll anchoring compensates for those changes
-  // without moving the word by even one visible pixel.
+  // Restoring distant rows must also preserve the visible word.
   const [top, height, y] = await geometry();
   expect(Math.abs(y - original[2])).toBeLessThan(1);
   const reflow = height - original[1];

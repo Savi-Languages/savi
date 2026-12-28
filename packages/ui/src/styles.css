@@ -701,11 +701,10 @@ button {
   min-height: 48px;
 }
 
-/* Keep distant captions searchable and accessible without painting every
-   word whenever the playback clock advances. Remember measured row heights. */
+/* Isolate repaints while keeping real row heights. Estimated heights can
+   move a word between pointerdown and click after a jump in WebKit. */
 .transcript-long .line {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 70px;
+  contain: content;
 }
 
 .line.active {
