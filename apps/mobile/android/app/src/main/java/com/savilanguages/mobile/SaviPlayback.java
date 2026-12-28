@@ -8,6 +8,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SaviPlayback")
 public class SaviPlayback extends Plugin {
+  private int playRequest;
   @PluginMethod public void heardEvents(PluginCall call) {heardAction(call,false);}
   @PluginMethod public void acknowledgeHeard(PluginCall call) {heardAction(call,true);}
   private void heardAction(PluginCall call,boolean acknowledge) {
@@ -37,6 +38,7 @@ public class SaviPlayback extends Plugin {
   }
   @PluginMethod public void selectOwner(PluginCall call) {
     getActivity().runOnUiThread(() -> {
+      playRequest++;
       PlaybackService.selectOwner(getContext(), call.getString("owner", ""));
       call.resolve();
     });
@@ -51,6 +53,7 @@ public class SaviPlayback extends Plugin {
     getActivity()
         .runOnUiThread(
             () -> {
+              playRequest++;
               PlaybackService service = PlaybackService.instance;
               if (service != null) {
                 service.load(call);
@@ -58,7 +61,7 @@ public class SaviPlayback extends Plugin {
               }
               try {
                 getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
-                waitService(call, 0);
+                waitService(call, 0, null);
               } catch (IllegalStateException | SecurityException error) {
                 call.reject(
                     "Open Savi before starting playback",
@@ -68,16 +71,23 @@ public class SaviPlayback extends Plugin {
             });
   }
 
-  private void waitService(PluginCall call, int n) {
-    if (PlaybackService.instance != null) {
-      PlaybackService.instance.load(call);
+  private void waitService(PluginCall call, int n, Integer request) {
+    PlaybackService service=PlaybackService.instance;
+    if (request != null && request != playRequest) {
+      call.resolve();
+      return;
+    }
+    if (service != null) {
+      if (request == null) service.load(call);
+      else if (service.id.equals(call.getString("id"))) service.action("play", call);
+      else call.reject("Another recording replaced this player", "PLAYER_REPLACED");
       return;
     }
     if (n > 40) {
       call.reject("Player could not start");
       return;
     }
-    new Handler(Looper.getMainLooper()).postDelayed(() -> waitService(call, n + 1), 50);
+    new Handler(Looper.getMainLooper()).postDelayed(() -> waitService(call, n + 1, request), 50);
   }
 
   // The WebView can outlive a paused service. Keep its queue changes scoped
@@ -113,12 +123,30 @@ public class SaviPlayback extends Plugin {
     getActivity()
         .runOnUiThread(
             () -> {
+              if ("play".equals(action) || "pause".equals(action) ||
+                  "seek".equals(action) || "stop".equals(action)) playRequest++;
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
-              else if (s == null && ("stop".equals(action) || "queue".equals(action))) {
+              else if (s == null && ("stop".equals(action) || "queue".equals(action) || "play".equals(action))) {
                 android.content.SharedPreferences prefs=getContext().getSharedPreferences(PlaybackResume.PREFERENCES, 0);
                 PlaybackResume saved=PlaybackResume.decode(prefs.getString(PlaybackResume.TRACK, null),
                     prefs.getString(PlaybackResume.OWNER, ""));
+                if ("play".equals(action)) {
+                  // Resume via the same native cursor and staged file as SystemUI.
+                  // A normal JS reload would lose the completed episode boundary.
+                  if (saved == null || !saved.id.equals(call.getString("id"))) {
+                    call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
+                    return;
+                  }
+                  try {
+                    getContext().startService(new Intent(getContext(), PlaybackService.class)
+                        .setAction("restore"));
+                    waitService(call, 0, playRequest);
+                  } catch (IllegalStateException | SecurityException unavailable) {
+                    call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
+                  }
+                  return;
+                }
                 if (saved != null && saved.id.equals(call.getString("id"))) {
                   if ("queue".equals(action)) {
                     updateSavedQueue(call, prefs, saved);
@@ -130,7 +158,7 @@ public class SaviPlayback extends Plugin {
                 }
                 call.resolve();
               }
-              else if (s == null && ("play".equals(action) || "seek".equals(action)))
+              else if (s == null && "seek".equals(action))
                 call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
               else if ("play".equals(action))
                 call.reject("Another recording replaced this player", "PLAYER_REPLACED");
@@ -233,6 +261,7 @@ public class SaviPlayback extends Plugin {
   @PluginMethod
   public void stopCurrent(PluginCall call) {
     getActivity().runOnUiThread(() -> {
+      playRequest++;
       PlaybackService service = PlaybackService.instance;
       if (service != null) service.action("stop", call);
       else call.resolve();

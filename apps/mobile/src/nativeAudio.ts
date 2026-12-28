@@ -487,7 +487,7 @@ class NativeAudio extends EventTarget {
         throw playbackAbort();
       // A staged episode belongs to the service. Rewinding here erases its
       // EOF before Play can consume the successor. Clips still replay in place.
-      if (this.ended && !this.queued) {
+      if (this.ended && !this.queued && !this.currentInfo()?.hasSuccessor) {
         await player.seek({
           id: this.id,
           position: (this.options.startMs ?? 0) / 1000,

@@ -19,6 +19,7 @@ export function useSleepTimer(
   audioRef: RefObject<HTMLAudioElement | null>,
   onExpire?: () => void,
   ownsPlayback = true,
+  queueLoading = false,
 ) {
   const deadlineRef = useRef<number | null>(null);
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -103,7 +104,8 @@ export function useSleepTimer(
     const ended = () => {
       // A retained episode player is about to hand off to its successor. Its
       // wall-clock timer belongs to that listening session, not this view.
-      if (!retained()) {
+      // A completion waiting for library data can still start another track.
+      if (!retained() && !queueLoading) {
         clear();
         setMessage("");
       }
@@ -126,7 +128,7 @@ export function useSleepTimer(
       window.removeEventListener("pageshow", sample);
       window.removeEventListener("focus", sample);
     };
-  }, [audioRef, clear, ownsPlayback, sample]);
+  }, [audioRef, clear, ownsPlayback, queueLoading, sample]);
 
   return {
     beforePlay,

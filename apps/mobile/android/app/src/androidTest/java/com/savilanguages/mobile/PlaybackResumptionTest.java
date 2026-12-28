@@ -83,6 +83,7 @@ public class PlaybackResumptionTest {
       @Override public void resolve() {}
       @Override public void resolve(JSObject value) {}
       @Override public void reject(String message) { throw new AssertionError(message); }
+      @Override public void reject(String message, String code) { throw new AssertionError(code + ": " + message); }
     };
   }
 
@@ -427,9 +428,12 @@ public class PlaybackResumptionTest {
     seed(); connect(); foregroundApp();
     controller.getTransportControls().play();
     waitFor("Playing", () -> nativeState().optBoolean("playing"));
+    main(() -> PlaybackService.instance.action("info", call("info", new JSObject()
+        .put("episodeId", "qa-episode-8").put("hasSuccessor", true))));
     controller.getTransportControls().seekTo(29900);
     waitFor("Completed", () -> nativeState().optBoolean("ended"));
     main(() -> PlaybackService.instance.action("play", call("play", new JSObject())));
+    Thread.sleep(3000);
     assertTrue("Still at the end of A", nativeState().optBoolean("ended"));
     queueSuccessor();
     waitFor("Play still moves to B", () -> savedEpisode().equals("qa-next")
@@ -477,6 +481,25 @@ public class PlaybackResumptionTest {
         .iterator().next();
     return (SaviPlayback) ((MainActivity) activity).getBridge()
         .getPlugin("SaviPlayback").getInstance();
+  }
+
+  @Test public void inAppPlayAfterRetirementUsesTheStagedEpisode() throws Exception {
+    pauseAtEndThenQueue();
+    releaseService();
+    main(() -> playbackPlugin().play(call("play", new JSObject().put("id", "qa-native"))));
+    waitFor("Bridge Play should start B", () -> savedEpisode().equals("qa-next")
+        && nativeState().optBoolean("playing"));
+  }
+
+  @Test public void retiredPausedEndIsNotAnAutoplaySignal() throws Exception {
+    pauseAtEndThenQueue();
+    releaseService();
+    java.util.concurrent.atomic.AtomicReference<JSObject> result=new java.util.concurrent.atomic.AtomicReference<>();
+    main(() -> playbackPlugin().status(new PluginCall(null, "SaviPlayback", "test", "status",
+        new JSObject().put("id", "qa-native")) {
+      @Override public void resolve(JSObject value) { result.set(value); }
+    }));
+    assertFalse("A pause must outlive the service", result.get().optBoolean("ended"));
   }
 
   @Test public void retiredStatusAndLateClearReturnTheAdoptedTrack() throws Exception {

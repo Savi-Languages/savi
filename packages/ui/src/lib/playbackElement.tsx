@@ -23,6 +23,8 @@ export interface PlaybackMediaInfo {
   durationMs?: number;
   lineStartsMs: number[];
   episodeId?: string;
+  // Android needs the queue intent before the next file is available.
+  hasSuccessor?: boolean;
   lang?: string;
   heardCues?: HeardCue[];
 }
