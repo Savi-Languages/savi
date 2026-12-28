@@ -309,6 +309,15 @@ it(
   },
 );
 
+it("never downloads a missing transcript during local search", async () => {
+  await expect(mobileDownloads.savedSidecar(ep)).rejects.toThrow(/unavailable/);
+  expect(m.download).not.toHaveBeenCalled();
+  await mobileDownloads.download(ep);
+  m.download.mockClear();
+  expect((await mobileDownloads.savedSidecar(ep)).lines).toBeDefined();
+  expect(m.download).not.toHaveBeenCalled();
+});
+
 it(
   "does not publish a recording whose " + "verified sidecar cannot be read",
   async () => {

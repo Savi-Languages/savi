@@ -229,7 +229,9 @@ export function SavedDetail({
   selected,
   lang,
   onClose,
+  openRoute = navigate,
 }: {
+  openRoute?: typeof navigate;
   items?: WatchReviewItem[];
   selected: WatchReviewItem;
   lang: string;
@@ -243,6 +245,7 @@ export function SavedDetail({
         lang={lang}
         items={items ?? [selected]}
         close={onClose}
+        openRoute={openRoute}
         details={() => showHistory(false)}
       />
     );
@@ -258,7 +261,7 @@ export function SavedDetail({
       )}
       <button
         className="reading-primary"
-        onClick={() => navigate({ page: "review", section: "episodes" })}
+        onClick={() => openRoute({ page: "review", section: "episodes" })}
       >
         Review by episode
       </button>

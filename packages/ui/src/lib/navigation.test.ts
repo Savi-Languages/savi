@@ -746,7 +746,7 @@ function fakeBrowser(initialPath: string) {
       entries.push({ state, path });
       index++;
     },
-    replaceState(state: unknown, _t: string, path: string) {
+    replaceState(state: unknown, _t: string, path = entries[index].path) {
       entries[index] = { state, path };
     },
     back() {
@@ -764,6 +764,9 @@ function fakeBrowser(initialPath: string) {
   };
   const window = {
     location: {
+      get href() {
+        return entries[index].path;
+      },
       get pathname() {
         return entries[index].path.split(/[?#]/)[0];
       },
@@ -798,6 +801,33 @@ async function loadWithBrowser(path: string) {
 }
 
 describe("the route store in a browser", () => {
+  it("restores search on Back and hides it on Forward", async () => {
+    const { nav, b } = await loadWithBrowser("/home");
+    const saved = {
+      scope: "alice",
+      query: "private phrase",
+      filter: "Lines",
+      limit: 25,
+      scroll: 140,
+    };
+    nav.openSearchResult(saved);
+    expect(nav.showingSearchResult("alice")).toBe(true);
+    expect(JSON.stringify(b.history.state)).not.toContain(saved.query);
+    b.history.back();
+    await Promise.resolve();
+    expect(nav.restoredSearch("bob")).toBeUndefined();
+    expect(nav.restoredSearch("alice")).toEqual(saved);
+    b.history.forward();
+    await Promise.resolve();
+    expect(nav.showingSearchResult("alice")).toBe(true);
+    expect(nav.restoredSearch("alice")).toBeUndefined();
+    b.history.back();
+    await Promise.resolve();
+    nav.dismissSearch("alice");
+    b.history.forward();
+    await Promise.resolve();
+    expect(nav.showingSearchResult("alice")).toBe(false);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();

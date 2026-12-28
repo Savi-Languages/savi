@@ -148,39 +148,47 @@ export class ReadingStudyCache {
   }
   // One bounded read even for a book with thousands of passages.
   async bookTranslations(doc: ReadingDocument) {
+    const translations = await this.translationIndex();
+    return translations(doc);
+  }
+
+  async translationIndex() {
     this.checkAccount();
     const rows = await this.repository.cache.get<Row[]>(
       this.key("translations"),
     );
     this.checkAccount();
-    const result = new Map<number, string>();
-    for (const row of rows ?? []) {
-      if (typeof row.value !== "string" || !row.value.trim()) continue;
-      try {
-        const [source, target, key] = JSON.parse(row.key);
-        if (source !== doc.lang || target !== "en") continue;
-        const [version, id, index, input] = JSON.parse(key);
-        if (
-          version !== "contextual-translation-v4" ||
-          !Number.isInteger(index) ||
-          id !== "reading:" + doc.id + ":" + index ||
-          input.lang !== doc.lang ||
-          !doc.sentences[index] ||
-          doc.sentences[index].text !== input.sentence
-        )
-          continue;
-        if (
-          [false, true].some(
-            (full) =>
-              readingContext(doc.sentences, index, full) === input.context,
+    return (doc: ReadingDocument) => {
+      this.checkAccount();
+      const result = new Map<number, string>();
+      for (const row of rows ?? []) {
+        if (typeof row.value !== "string" || !row.value.trim()) continue;
+        try {
+          const [source, target, key] = JSON.parse(row.key);
+          if (source !== doc.lang || target !== "en") continue;
+          const [version, id, index, input] = JSON.parse(key);
+          if (
+            version !== "contextual-translation-v4" ||
+            !Number.isInteger(index) ||
+            id !== "reading:" + doc.id + ":" + index ||
+            input.lang !== doc.lang ||
+            !doc.sentences[index] ||
+            doc.sentences[index].text !== input.sentence
           )
-        )
-          result.set(index, row.value);
-      } catch {
-        // Older versions also stored plain sentences without a book ID.
+            continue;
+          if (
+            [false, true].some(
+              (full) =>
+                readingContext(doc.sentences, index, full) === input.context,
+            )
+          )
+            result.set(index, row.value);
+        } catch {
+          // Older versions also stored plain sentences without a book ID.
+        }
       }
-    }
-    return result;
+      return result;
+    };
   }
 
   translation(source: string, target: string, sentence: string) {

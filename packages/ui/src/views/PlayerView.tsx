@@ -22,6 +22,7 @@ import {
 } from "../lib/readingStudy";
 import SettingsGroup from "./SettingsGroup";
 import BookCover from "./BookCover";
+import { useSearchReturn } from "../lib/useSearchReturn";
 import EpisodeFind from "./EpisodeFind";
 import { Glyph } from "../coast/studio/Glyph";
 import "../coast/book.css";
@@ -340,6 +341,8 @@ export default function PlayerView({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [listen, setListen] = useState(false);
   const [finding, setFinding] = useState(false);
+  const findScope = "episode:" + sidecarKey;
+  const dismissFind = useSearchReturn(findScope, setFinding);
   const [moment, saveMoment] = useState<number>();
   const [flagGroup, setFlagGroup] = useState<number>();
   const [sessionFlags, setSessionFlags] = useState<{
@@ -2400,6 +2403,16 @@ export default function PlayerView({
     () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
     [sidecar, dialogue],
   );
+  const searchTranslations = useMemo(() => {
+    const result = new Map<number, string>();
+    if (finding)
+      for (const group of transcriptGroups) {
+        const entry = translations.get(transcriptGroupText(group.lines));
+        if (entry?.status === "ready")
+          for (const line of group.lines) result.set(line.index, entry.text);
+      }
+    return result;
+  }, [finding, transcriptGroups, translations]);
   const openDefinition = useCallback(
     (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
       const audio = audioRef.current;
@@ -3476,10 +3489,14 @@ export default function PlayerView({
         {finding && sidecar && (
           <EpisodeFind
             lines={sidecar.lines}
-            close={() => setFinding(false)}
+            scope={findScope}
+            translations={searchTranslations}
+            close={() => {
+              dismissFind();
+              setFinding(false);
+            }}
             seek={(ms) => {
               setFinding(false);
-              setListen(false);
               seekToMs(ms);
             }}
             lang={sourceLang}

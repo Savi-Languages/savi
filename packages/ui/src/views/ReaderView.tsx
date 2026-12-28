@@ -12,6 +12,7 @@ import BookAudio from "./BookAudio";
 import ReadingCredits from "./ReadingCredits";
 import ReadingConflict from "./ReadingConflict";
 import BookDetails from "./BookDetails";
+import { useSearchReturn } from "../lib/useSearchReturn";
 import FindBook from "./FindBook";
 import { languageLabel } from "./languageLabel";
 import { ToolRow } from "./ToolRow";
@@ -303,6 +304,13 @@ export function ReaderSession({
     [settings, setSettings] = useState(false),
     [options, setOptions] = useState(showOptions),
     [contents, setContents] = useState(showBookmarks);
+  const findScope = JSON.stringify([
+    "book",
+    repository.scope,
+    doc.lang,
+    doc.id,
+  ]);
+  const dismissFind = useSearchReturn(findScope, setContents);
   const [selection, setSelection] = useState<{
       index: number;
       token?: ReadingToken;
@@ -1068,18 +1076,18 @@ export function ReaderSession({
     return total ? Math.round((known / total) * 100) : null;
   }, [evidence]);
   const [listen, setListen] = useState(false);
-  const openedEncounter = useRef(false);
+  const openedEncounter = useRef<typeof encounter>(undefined);
   useEffect(() => {
-    if (!encounter || openedEncounter.current) return;
+    if (!encounter || openedEncounter.current === encounter) return;
     const { index, text, listen: requested } = encounter;
     const sentence = doc.sentences[index];
     if (!sentence || sentence.text !== text) {
-      openedEncounter.current = true;
+      openedEncounter.current = encounter;
       setNotice("The saved line has changed. Showing your last position.");
       return;
     }
     if (requested && !audioUrl && !audioStatus) return;
-    openedEncounter.current = true;
+    openedEncounter.current = encounter;
     const timed = requested && !!audioUrl && sentence.startMs !== undefined;
     jump(index, timed, false);
     setListen(timed);
@@ -2233,6 +2241,9 @@ export function ReaderSession({
       )}
       {contents && (
         <FindBook
+          scope={findScope}
+          annotations={evidenceByIndex}
+          repository={repository}
           doc={doc}
           bookmarks={record.progress.bookmarks}
           bookmarkTab={showBookmarks}
@@ -2240,7 +2251,10 @@ export function ReaderSession({
           current={listen && currentPassage >= 0 ? currentPassage : location}
           known={knownPercent}
           format={time}
-          close={() => setContents(false)}
+          close={() => {
+            dismissFind();
+            setContents(false);
+          }}
           choose={(index, resume) => {
             const timed = doc.sentences[index]?.startMs !== undefined;
             if (listen && (resume || !timed)) setListen(false);

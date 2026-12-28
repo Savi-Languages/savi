@@ -148,7 +148,9 @@ if (fixtureOptions.has("looseRecording")) {
 }
 const soundCues = fixtureOptions.has("soundCues");
 const cueText = (n: number) =>
-  practiceFixture
+  fixtureOptions.has("repeatCue") && (n === 0 || n === 2)
+    ? "同じ言葉をもう一度。"
+    : practiceFixture
     ? n === 0
       ? "「今日は何にしますか。」"
       : "「紅茶をお願いします。」"

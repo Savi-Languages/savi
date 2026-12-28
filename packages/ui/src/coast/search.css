@@ -59,6 +59,17 @@
   color: var(--coast-canvas);
   background: var(--coast-ink);
 }
+.coast-search-knowledge {
+  min-height: 44px;
+  border-radius: 12px;
+  padding: 0 12px;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+}
+.coast-search-knowledge[aria-pressed="true"] {
+  background: var(--coast-ink);
+  color: var(--coast-canvas);
+}
 .coast-search-page h2 {
   font-weight: 680;
   font-size: 21px;

@@ -152,7 +152,10 @@ export async function mobileAudio(episode: LibraryEpisode) {
     ),
   };
 }
-export async function mobileSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+export async function mobileSidecar(
+  episode: LibraryEpisode,
+  savedOnly = false,
+): Promise<Sidecar> {
   const check = accountGuard();
   if (!episode.drive)
     throw Error("This transcript must be synced from Savi desktop first.");
@@ -160,6 +163,7 @@ export async function mobileSidecar(episode: LibraryEpisode): Promise<Sidecar> {
     episode.drive.sidecarFileId,
     ".json",
     episode.drive.sidecarRevision,
+    savedOnly,
   );
   const { data } = await Filesystem.readFile({
     path: uri,
@@ -202,6 +206,7 @@ export async function savedOrCached(
   fileId: string,
   extension: ".m4a" | ".json",
   revision?: string,
+  savedOnly = false,
 ) {
   const check = accountGuard();
   const path = await mediaPath(fileId, extension, revision);
@@ -214,6 +219,7 @@ export async function savedOrCached(
     /* Not explicitly saved. */
   }
   check();
+  if (savedOnly && !saved) throw Error("The saved transcript is unavailable.");
   const uri = saved ?? (await localFile(fileId, extension, revision));
   check();
   return uri;
@@ -425,6 +431,7 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
     });
   }
   return {
+    savedSidecar: (episode: LibraryEpisode) => mobileSidecar(episode, true),
     list(
       matches?: (episode: DriveEpisode) => boolean,
     ): Promise<DriveEpisode[]> {

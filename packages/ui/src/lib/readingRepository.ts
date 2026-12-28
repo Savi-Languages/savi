@@ -492,6 +492,14 @@ export class ReadingRepository {
     });
   }
 
+  async cachedDocument(id: string) {
+    if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
+    const saved = await this.cache.get<Cached>(this.key(id));
+    if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
+    const doc = saved?.record.document;
+    return doc?.id === id ? doc : undefined;
+  }
+
   async recommendationSample(id: string) {
     const words = new Set<string>();
     let count = 0,

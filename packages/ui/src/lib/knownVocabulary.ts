@@ -139,6 +139,12 @@ export async function refreshKnownVocabulary(): Promise<void> {
     if (pending?.task === task) pending = null;
   }
 }
+export function searchVocabulary(lang: string) {
+  if (!/^ja(-|$)/i.test(lang)) return;
+  const owner = scope();
+  return owner ? snapshot(owner)?.entries : undefined;
+}
+
 const originals = new WeakMap<AnnotatedResponse, AnnotatedResponse>();
 /**
  * Apply canonical lemmas, never substrings, stems, or components of

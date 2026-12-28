@@ -7,13 +7,8 @@ import "../coast/episode-find.css";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 
-function normalize(value: string) {
-  return value
-    .trim()
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96));
-}
+import { useSearchList } from "../lib/useSearchReturn";
+import { indexPassage, searchPassages } from "../lib/transcriptSearch";
 
 export default function EpisodeFind({
   lines,
@@ -23,6 +18,8 @@ export default function EpisodeFind({
   current,
   flags,
   annotations,
+  translations,
+  scope = "episode",
 }: {
   lines: SidecarLine[];
   close: () => void;
@@ -30,36 +27,49 @@ export default function EpisodeFind({
   lang?: string;
   current?: number;
   flags?: ReadonlySet<number>;
+  scope?: string;
+  translations?: ReadonlyMap<number, string>;
   annotations: ReadonlyMap<number, AnnotatedToken[]>;
 }) {
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(30);
-  const [filter, setFilter] = useState<"all" | "flags">("all");
-  const terms = normalize(query);
+  const { saved, container, open } = useSearchList(scope, true);
+  const [query, setQuery] = useState(saved?.query ?? "");
+  const [limit, setLimit] = useState(saved?.limit ?? 30);
+  const [filter, setFilter] = useState<"all" | "flags">(
+    saved?.filter === "flags" ? "flags" : "all",
+  );
+  const terms = query.trim();
+  const rows = useMemo(
+    () =>
+      lines.map((line) =>
+        indexPassage(
+          line,
+          line.index,
+          lang ?? "und",
+          annotations.get(line.index),
+          translations?.get(line.index),
+        ),
+      ),
+    [lines, lang, annotations, translations],
+  );
   const results = useMemo(
     () =>
-      lines.filter((line) => {
-        if (filter === "flags" && !flags?.has(line.index)) return false;
-        if (!terms || normalize(line.text).includes(terms)) return true;
-        const tokens = annotations.get(line.index);
-        return (
-          tokens &&
-          normalize(tokens.map((t) => t.reading || t.text).join("")).includes(
-            terms,
-          )
-        );
-      }),
-    [lines, terms, filter, annotations, flags],
+      searchPassages(
+        filter === "flags"
+          ? rows.filter((line) => flags?.has(line.index))
+          : rows,
+        terms,
+      ),
+    [rows, terms, filter, flags],
   );
   return (
     <ReadingDialog title="Find in episode" onClose={close} sheet>
-      <div className="coast-episode-find">
+      <div ref={container} className="coast-episode-find">
         <div className="pref-find">
           <Icon name="search" size={18} />
           <input
             type="search"
             aria-label="Search transcript"
-            placeholder="Word or reading"
+            placeholder="Word, reading or translation"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -93,10 +103,14 @@ export default function EpisodeFind({
             className="coast-episode-hit"
             key={line.index}
             aria-current={line.index === current ? "true" : undefined}
-            onClick={() => seek(line.startMs)}
+            onClick={() => {
+              open({ query, filter, limit });
+              seek(line.startMs!);
+            }}
           >
             <small>
-              {formatDuration(line.startMs).padStart(5, "0")}
+              {formatDuration(line.startMs!).padStart(5, "0")}
+              {terms && " · " + line.match}
               {line.index === current && <strong>Current</strong>}
               {flags?.has(line.index) && (
                 <span role="img" aria-label="Flagged">
@@ -105,6 +119,9 @@ export default function EpisodeFind({
               )}
             </small>
             <span lang={lang}>{line.text}</span>
+            {line.match === "Translation" && (
+              <small lang="en">{line.translation}</small>
+            )}
           </button>
         ))}
         {results.length > limit && (

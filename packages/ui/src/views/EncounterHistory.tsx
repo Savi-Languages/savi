@@ -13,11 +13,13 @@ export default function EncounterHistory({
   lang,
   items,
   details,
+  openRoute = navigate,
   close,
 }: {
   selected: WatchReviewItem;
   items: WatchReviewItem[];
   lang: string;
+  openRoute?: typeof navigate;
   details(): void;
   close(): void;
 }) {
@@ -101,7 +103,7 @@ export default function EncounterHistory({
           const start = (listen: boolean) => {
             if (!source) return;
             close();
-            navigate({
+            openRoute({
               page: "reading",
               bookId: source[1],
               encounter: {
