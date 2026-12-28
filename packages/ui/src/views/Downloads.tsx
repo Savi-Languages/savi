@@ -1,3 +1,4 @@
+import OfflineMix from "./OfflineMix";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import ShowArtwork from "./ShowArtwork";
 import BookCover from "./BookCover";
@@ -82,6 +83,7 @@ export default function Downloads({
     Awaited<ReturnType<typeof recordings>> | undefined
   >("downloads", undefined);
   const [error, fail] = useState("");
+  const [mix, showMix] = useState(false);
   const [selected, select] = useState<Entry>();
   const [filter, setFilter] = useState<"saved" | "updates" | "all">("saved");
   const [busy, lock] = useState("");
@@ -156,6 +158,24 @@ export default function Downloads({
         <Icon name="back" />
       </button>
       <h1>Downloads</h1>
+      {list && (
+        <button
+          type="button"
+          className="coast-sheet-row"
+          onClick={() => showMix(true)}
+        >
+          Offline mix
+        </button>
+      )}
+      {mix && (
+        <OfflineMix
+          key={JSON.stringify([repository.scope, lang])}
+          episodes={entries.flatMap((e) => (e.copy && e.ep ? [e.ep] : []))}
+          owner={repository.scope}
+          lang={lang}
+          close={() => showMix(false)}
+        />
+      )}
       <div className="download-info">
         <strong>
           {pending

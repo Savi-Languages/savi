@@ -80,6 +80,13 @@ function AppContent({
   mobileCapture,
 }: Props) {
   const route = useRoute();
+  const [mix, setMix] = useState(false);
+  useEffect(() => {
+    const changed = (event: Event) =>
+      setMix((event as CustomEvent).detail === true);
+    window.addEventListener("savi:mix-audio", changed);
+    return () => window.removeEventListener("savi:mix-audio", changed);
+  }, []);
   const lang = useAppLang();
   const scrollPositions = useMemo(() => new Map<string, number>(), [lang]);
   const showSearch = useState("");
@@ -286,9 +293,9 @@ function AppContent({
       takeRevision={takeRevision}
       handoff={handoff}
       covered={ownerOnScreen && routeEpisode?.view === "synthesis"}
-      competingAudio={route.page === "review" || !!reader}
+      competingAudio={route.page === "review" || !!reader || mix}
       minimized={!ownerOnScreen}
-      hideCompactControls={!!reader}
+      hideCompactControls={!!reader || mix}
       withSidebar={shellVisible}
       dockHost={host}
       onBack={goBack}

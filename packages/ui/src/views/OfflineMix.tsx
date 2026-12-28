@@ -1,0 +1,347 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  createPlaybackAudio,
+  disposePlaybackAudio,
+} from "../lib/playbackElement";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import type { ResolvedAudio } from "../lib/audioSource";
+import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
+import {
+  candidates,
+  checkMix,
+  clampCursor,
+  copies,
+  lengthMs,
+  mixStorage,
+  openMixSource,
+  plan,
+  type Cursor,
+  type Mix,
+} from "../lib/offlineMix";
+import ChoiceGroup from "../coast/ChoiceGroup";
+import ReadingDialog from "./ReadingDialog";
+import "../coast/offline-mix.css";
+
+const zero = { index: 0, offset: 0 };
+function time(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+type Saved = { mix: Mix; position: Cursor };
+const empty: Saved = {
+  mix: { clips: [], total: 0, saved: 0, missing: 0 },
+  position: zero,
+};
+
+export default function OfflineMix({
+  episodes,
+  owner,
+  lang,
+  close,
+}: {
+  episodes: LibraryEpisode[];
+  owner: string;
+  lang: string;
+  close: () => void;
+}) {
+  const key = mixStorage(owner, lang);
+  const [saved, update] = useState<Saved>(() => {
+    try {
+      const value = JSON.parse(
+        localStorage.getItem(key) ?? "null",
+      ) as Saved | null;
+      if (value?.mix.clips.length)
+        return {
+          mix: value.mix,
+          position: clampCursor(value.mix, value.position),
+        };
+    } catch {
+      /* No resume point. */
+    }
+    return empty;
+  });
+  const { mix, position } = saved;
+  const [inputs] = useState(episodes);
+  const [local, setLocal] = useState<Awaited<ReturnType<typeof copies>>>();
+  const [length, minutes] = useState("5");
+  const [share, portion] = useState("0");
+  const [error, fail] = useState("");
+  const [playing, run] = useState(false);
+  const [busy, wait] = useState(false);
+  const [finished, finish] = useState(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const clip = mix.clips[position.index];
+  const copy = local?.ready.find((c) => c.source === clip?.source);
+  const load = useRef<AbortController>(undefined);
+  const source = useRef<{ key: string; file: ResolvedAudio }>(undefined);
+  useEffect(() => {
+    let live = true;
+    window.dispatchEvent(new CustomEvent("savi:mix-audio", { detail: true }));
+    void copies(inputs, owner, lang)
+      .then((r) => {
+        if (live) setLocal(r);
+      })
+      .catch(() => {
+        if (live) close();
+      });
+    return () => {
+      live = false;
+      load.current?.abort();
+      source.current?.file.revoke?.();
+      window.dispatchEvent(
+        new CustomEvent("savi:mix-audio", { detail: false }),
+      );
+    };
+  }, [inputs, owner, lang]);
+  const latest = useRef(saved);
+  function store(value: Saved) {
+    checkMix(owner);
+    latest.current = value;
+    update(value);
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      fail("No room to store this mix. Keep this window open.");
+    }
+  }
+  async function build() {
+    if (busy || !local) return;
+    wait(true);
+    fail("");
+    run(false);
+    const request = new AbortController();
+    load.current = request;
+    try {
+      checkMix(owner);
+      const rows =
+        share === "0"
+          ? []
+          : (
+              await watchReviewRequest<{ items: WatchReviewItem[] }>(
+                "?saved=true",
+                "GET",
+                undefined,
+                request.signal,
+              )
+            ).items;
+      if (request.signal.aborted) return;
+      checkMix(owner);
+      const { all, missing } = candidates(local.ready, rows, lang);
+      const result = plan(all, Number(length) * 60000, Number(share), missing);
+      if (!result.total) throw Error();
+      finish(false);
+      store({ mix: result, position: zero });
+    } catch {
+      if (!request.signal.aborted)
+        fail(
+          share === "0"
+            ? "No matching downloaded dialogue fits."
+            : "No matching saved lines or sync unavailable. Your previous mix is unchanged.",
+        );
+    } finally {
+      if (!request.signal.aborted) wait(false);
+    }
+  }
+  const index = position.index;
+  function move(to: number) {
+    finish(false);
+    fail("");
+    if (to >= mix.clips.length) {
+      run(false);
+      finish(true);
+      store({ mix, position: zero });
+    } else store({ mix, position: { index: Math.max(0, to), offset: 0 } });
+  }
+  useEffect(() => {
+    if (!playing || !clip || !copy) return;
+    let current: HTMLAudioElement | null = null;
+    const request = new AbortController();
+    let ended = false;
+    const active = () => !request.signal.aborted && !ended;
+    const handleError = () => {
+      if (!active()) return;
+      run(false);
+      fail("Could not play this saved copy. Retry, skip or rebuild.");
+    };
+    async function play() {
+      if (!clip || !copy) return;
+      checkMix(owner);
+      if (source.current?.key !== clip.source) {
+        const file = await openMixSource(copy, owner, request.signal);
+        if (!active()) {
+          file.revoke?.();
+          return;
+        }
+        source.current?.file.revoke?.();
+        source.current = { key: clip.source, file };
+      }
+      checkMix(owner);
+      const start = clip.start + latest.current.position.offset;
+      const player = createPlaybackAudio(source.current.file.url, {
+        startMs: start,
+        endMs: clip.end,
+      });
+      current = player;
+      audio.current = player;
+      const complete = () => {
+        if (!active()) return;
+        ended = true;
+        player.pause();
+        move(index + 1);
+      };
+      const tick = () => {
+        if (!active()) return;
+        try {
+          checkMix(owner);
+        } catch {
+          player.pause();
+          close();
+          return;
+        }
+        const ms = Math.round(player.currentTime * 1000);
+        if (ms >= clip.end) {
+          complete();
+          return;
+        }
+        if (
+          ms >= clip.start &&
+          Math.abs(ms - clip.start - latest.current.position.offset) >= 200
+        )
+          store({ mix, position: { index, offset: ms - clip.start } });
+      };
+      player.addEventListener("timeupdate", tick);
+      player.addEventListener("ended", () => {
+        if (Math.round(player.currentTime * 1000) + 80 < clip.end)
+          handleError();
+        else complete();
+      });
+      player.addEventListener("pause", () => {
+        if (!active()) return;
+        tick();
+        if (active()) run(false);
+      });
+      player.addEventListener("error", handleError);
+      const startPlaying = () => {
+        if (!active()) return;
+        player.currentTime = start / 1000;
+        void player.play().catch(handleError);
+      };
+      if (player.readyState >= 1) startPlaying();
+      else
+        player.addEventListener("loadedmetadata", startPlaying, { once: true });
+    }
+    void play().catch(handleError);
+    return () => {
+      request.abort();
+      audio.current = null;
+      disposePlaybackAudio(current);
+    };
+  }, [playing, clip, copy, index, mix, owner]);
+  useEffect(() => {
+    if (playing && !copy) run(false);
+  }, [playing, copy]);
+  return (
+    <ReadingDialog page title="Offline mix" onClose={close}>
+      <section className="coast-mix">
+        <p>
+          Play downloaded dialogue while this screen is open. The last mix and
+          position stay on this device.
+        </p>
+        <ChoiceGroup
+          kind="filter"
+          label="Target length"
+          value={length}
+          onChange={minutes}
+          options={["1", "5", "15"].map((value) => ({
+            value,
+            label: value + " min",
+          }))}
+        />
+        <ChoiceGroup
+          kind="filter"
+          label="Saved portion"
+          value={share}
+          onChange={portion}
+          options={[
+            { value: "0", label: "All lines" },
+            { value: "0.5", label: "Half saved" },
+            { value: "1", label: "Saved only" },
+          ]}
+        />
+        {share !== "0" && (
+          <small>
+            Building with Saved requires a connection to check your bookmarks.
+            Playback is offline.
+          </small>
+        )}
+        <button
+          className="coast-sheet-row"
+          disabled={!local || busy || playing}
+          onClick={() => void build()}
+        >
+          {busy ? "Checking…" : clip ? "Replace mix" : "Build mix"}
+        </button>
+        {local && local.failed > 0 && (
+          <p>{local.failed} unavailable downloads excluded.</p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {local && clip && (
+          <>
+            <h3>
+              {time(mix.total)} total · {time(mix.saved)} saved
+            </h3>
+            <small>Whole lines only. Unfilled time stays empty.</small>
+            {mix.missing > 0 && (
+              <p>
+                {mix.missing} saved lines had no unique timed match on this
+                device.
+              </p>
+            )}
+            {finished && <p role="status">Mix complete</p>}
+            <p>
+              {index + 1} of {mix.clips.length} ·{" "}
+              {copy?.ep.title ??
+                "Recording unavailable or changed. Skip or rebuild."}
+            </p>
+            <label>
+              Clip position · {time(position.offset)} / {time(lengthMs(clip))}
+              <input
+                type="range"
+                aria-label="Clip position"
+                min={0}
+                max={lengthMs(clip) - 1}
+                step={1}
+                value={position.offset}
+                disabled={!copy}
+                onChange={(e) => {
+                  const offset = e.currentTarget.valueAsNumber;
+                  store({ mix, position: { index, offset } });
+                  if (audio.current)
+                    audio.current.currentTime = (clip.start + offset) / 1000;
+                }}
+              />
+            </label>
+            <div>
+              <button disabled={busy || !index} onClick={() => move(index - 1)}>
+                Back
+              </button>
+              <button
+                disabled={busy || !copy}
+                onClick={() => {
+                  finish(false);
+                  fail("");
+                  run(!playing);
+                }}
+              >
+                {playing ? "Pause mix" : "Play mix"}
+              </button>
+              <button disabled={busy} onClick={() => move(index + 1)}>
+                Skip
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+    </ReadingDialog>
+  );
+}

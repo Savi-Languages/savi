@@ -368,7 +368,10 @@ test("Downloads filters and opens the saved transcript offline", async ({
           json: {
             title: "夕暮れの灯台",
             lang: "ja",
-            lines: [{ index: 0, text: "灯台の光", startMs: 0, endMs: 9000 }],
+            lines: [
+              { index: 0, text: "灯台の光", startMs: 0, endMs: 1200 },
+              { index: 1, text: "海の声", startMs: 2000, endMs: 9000 },
+            ],
           },
         });
   });
@@ -397,6 +400,30 @@ test("Downloads filters and opens the saved transcript offline", async ({
   await page.screenshot({ path: info.outputPath("downloads.png") });
   calls.length = 0;
   await page.context().setOffline(true);
+  await button("Offline mix").click();
+  await button("Build mix").click();
+  await expect(page.getByText("0:08 total · 0:00 saved")).toBeVisible();
+  await button("Play mix").click();
+  await expect(page.getByText(/2 of 2 ·/)).toBeVisible({ timeout: 15000 });
+  const seek = page.getByRole("slider", { name: "Clip position" });
+  await expect
+    .poll(async () => Number(await seek.inputValue()))
+    .toBeGreaterThan(0);
+  await button("Pause mix").click();
+  await seek.focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("End");
+  await expect(seek).toHaveValue("6999");
+  await page.keyboard.press("Escape");
+  await button("Offline mix").click();
+  await expect(seek).toHaveValue("6999");
+  await page.screenshot({
+    path: info.outputPath("offline-mix.png"),
+    animations: "disabled",
+  });
+  await button("Skip").click();
+  await expect(page.getByText("Mix complete")).toBeVisible();
+  await page.keyboard.press("Escape");
   await entry.getByRole("button", { name: /夕暮れの灯台/ }).click();
   await expect(page.getByText("灯台の光").first()).toBeVisible();
   expect(calls.filter((url) => url.endsWith("/audio"))).toEqual([]);
