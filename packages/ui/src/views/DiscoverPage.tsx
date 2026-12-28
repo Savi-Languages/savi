@@ -1,3 +1,4 @@
+import { readingAccountScope } from "../lib/readingRepository";
 import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
@@ -77,7 +78,12 @@ export default function DiscoverPage({
         }
       />
       {picks ? (
-        <Picks key={lang} revision={revision} format={format} choose={choose} />
+        <Picks
+          key={JSON.stringify([readingAccountScope(), lang])}
+          revision={revision}
+          format={format}
+          choose={choose}
+        />
       ) : (
         <MediaPage tab={tab ?? "shows"} />
       )}
@@ -97,7 +103,33 @@ function Picks({
 }) {
   const lang = useAppLang();
   const { books, error } = useReadingSummaries();
-  const [hidden, hide] = useState<string[]>([]);
+  const key = JSON.stringify([
+    "soak.picks.hidden",
+    readingAccountScope(),
+    lang,
+  ]);
+  const [hidden, setHidden] = useState<string[]>(() => {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+      if (Array.isArray(ids)) return ids.filter((id) => typeof id === "string");
+    } catch {
+      /* Session only. */
+    }
+    return [];
+  });
+  function hide(ids: string[]) {
+    setHidden(ids);
+    try {
+      localStorage.setItem(key, JSON.stringify(ids));
+    } catch {
+      /* Session only. */
+    }
+  }
+  const [topic, search] = useState("");
+  const [minutes, limit] = useState("");
+  const [speed, cap] = useState("");
+  const [language, dialect] = useState("");
+  const [minimum, requireFamiliar] = useState("");
   const scores = useScores(books, lang, revision);
   if (error) return <p role="alert">Could not load your library.</p>;
   if (!books) return <p role="status">Finding titles…</p>;
@@ -108,6 +140,15 @@ function Picks({
         !b.progress.archived &&
         !b.progress.finished &&
         !hidden.includes(b.id) &&
+        (!topic.trim() ||
+          [b.title, b.author, b.source?.showTitle, b.preview].some((text) =>
+            text?.toLowerCase().includes(topic.trim().toLowerCase()),
+          )) &&
+        (!language || b.lang === language) &&
+        (!minutes ||
+          (!!b.durationMs && b.durationMs <= Number(minutes) * 60000)) &&
+        (!speed || (scores.get(b.id)?.pace ?? Infinity) <= Number(speed)) &&
+        (!minimum || (scores.get(b.id)?.familiar ?? -1) >= Number(minimum)) &&
         (format === "all" ||
           Boolean(b.source?.showTitle) === (format === "shows")),
     )
@@ -123,7 +164,12 @@ function Picks({
     const data = scores.get(book.id);
     const details = [
       book.source?.showTitle || book.author,
-      data?.familiar !== undefined ? data.familiar + "% familiar" : "",
+      data?.familiar !== undefined
+        ? data.familiar + "% familiar among " + data.tracked + " assessed"
+        : "Familiarity unavailable",
+      data?.unassessed ? data.unassessed + " unassessed" : "",
+      book.durationMs ? Math.ceil(book.durationMs / 60000) + " min" : "",
+      book.lang.includes("-") ? book.lang : "",
       data?.pace ? data.pace + " words/min" : "",
     ];
     if (!data?.pace && data?.familiar === undefined)
@@ -144,6 +190,85 @@ function Picks({
           <option value="books">Books</option>
         </select>
       </header>
+      <details className="coast-pick-filters">
+        <summary>Filter picks</summary>
+        <label>
+          Title, topic or author
+          <input
+            type="search"
+            value={topic}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+        <label>
+          Language tag
+          <select value={language} onChange={(e) => dialect(e.target.value)}>
+            <option value="">Any region</option>
+            {Array.from(
+              new Set(
+                books
+                  .map((b) => b.lang)
+                  .filter((l) => matchesLanguage(l, lang)),
+              ),
+            ).map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Maximum duration
+          <select value={minutes} onChange={(e) => limit(e.target.value)}>
+            <option value="">Any length</option>
+            {[5, 15, 30, 60].map((n) => (
+              <option key={n} value={n}>
+                {n} min
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Maximum pace
+          <select value={speed} onChange={(e) => cap(e.target.value)}>
+            <option value="">Any pace</option>
+            {[100, 150, 200].map((n) => (
+              <option key={n} value={n}>
+                {n} words/min
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Minimum familiarity
+          <select
+            value={minimum}
+            onChange={(e) => requireFamiliar(e.target.value)}
+          >
+            <option value="">Any coverage</option>
+            {[50, 75, 90].map((n) => (
+              <option key={n} value={n}>
+                {n}%
+              </option>
+            ))}
+          </select>
+        </label>
+        <p>
+          Estimates use up to 20 saved lines near your place. Filters exclude
+          titles missing that measurement. Language tags come from the source
+          and may not identify the speaker’s accent.
+        </p>
+        <button
+          onClick={() => {
+            search("");
+            cap("");
+            limit("");
+            dialect("");
+            requireFamiliar("");
+            choose("all");
+          }}
+        >
+          Clear filters
+        </button>
+      </details>
       {first ? (
         <article data-coast-art="">
           <Glyph name={first.source?.showTitle ? "Fruit" : bookArt(first)} />

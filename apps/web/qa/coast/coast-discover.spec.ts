@@ -57,3 +57,33 @@ test("Forecasts keeps search steady and returns to the filtered list", async ({
   await button("Remove").click();
   await expect(page.getByText("No shows yet")).toBeVisible();
 });
+
+test("local picks explain missing measurements and retain hidden titles", async ({
+  page,
+}, info) => {
+  await page.goto(
+    "/qa/reading.html?shows&library&coastHome&coastAccount&savedPicks",
+  );
+  await page.getByText("Filter picks", { exact: true }).click();
+  const search = page.getByLabel("Title, topic or author");
+  await search.fill("missing-title-xyz");
+  await expect(
+    page.getByText("No more titles in this selection."),
+  ).toBeVisible();
+  await page.getByLabel("Maximum duration").selectOption("5");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(search).toHaveValue("");
+  await expect(page.getByLabel("Maximum duration")).toHaveValue("");
+  await page.screenshot({
+    path: info.outputPath("picks.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await page.goto(
+    "/qa/reading.html?shows&library&coastHome&coastAccount&savedPicks",
+  );
+  await page.getByRole("button", { name: "Show hidden titles" }).click();
+  await expect(
+    page.getByRole("button", { name: "Hide", exact: true }),
+  ).toBeVisible();
+});

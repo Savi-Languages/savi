@@ -1,3 +1,4 @@
+import { sampleLines } from "./recommendationSample";
 import { RequestTimeoutError, withRequestTimeout } from "./requestTimeout";
 import { api } from "./instances";
 import { ApiError } from "./api";
@@ -501,27 +502,14 @@ export class ReadingRepository {
   }
 
   async recommendationSample(id: string) {
-    const words = new Set<string>();
-    let count = 0,
-      ms = 0;
-    if (readingAccountScope() !== this.scope) return { words, speed: 0 };
+    const empty = { words: new Set<string>(), speed: 0 };
+    if (readingAccountScope() !== this.scope) return empty;
     const cached = await this.cache.get<Cached>(this.key(id));
-    const lines = cached?.record.document.sentences ?? [];
+    const doc = cached?.record.document;
+    if (!doc || doc.id !== id || readingAccountScope() !== this.scope)
+      return empty;
     const start = cached?.record.progress.sentence ?? 0;
-    for (const line of lines.slice(start, start + 20)) {
-      const tokens = line.words ?? [];
-      for (const word of tokens) words.add(word.text);
-      if (
-        line.startMs !== undefined &&
-        line.endMs !== undefined &&
-        line.endMs > line.startMs &&
-        tokens.length
-      ) {
-        count += tokens.length;
-        ms += line.endMs - line.startMs;
-      }
-    }
-    return { words, speed: ms ? (count * 60000) / ms : 0 };
+    return sampleLines(doc.sentences.slice(start, start + 20), doc.lang);
   }
 
   async cachedEpisodeTranscript(episodeKey: string, sidecarHash: string) {

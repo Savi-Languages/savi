@@ -7,7 +7,7 @@ import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { densifyBands } from "../lib/rankHistogram";
-import { formatRuntime, type WpmThreshold } from "../lib/showSim";
+import { hasPace, formatRuntime, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 import type { SeasonTargets } from "../lib/targets";
@@ -106,7 +106,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   }, [open, detail, sim.id, sim.createdAtMs, attempt]);
 
   const tile = generatedTile(`tmdb:${sim.tmdbId}`, sim.title);
-  const tooFast = sim.wordsPerMinute > wpm.thresholdWpm;
+  const tooFast = hasPace(sim) && sim.wordsPerMinute > wpm.thresholdWpm;
   const knownPct = Math.round(sim.knownRatio * 100);
 
   return (
@@ -205,7 +205,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
           <span>
             <strong className={wpmClass(sim.wordsPerMinute, wpm)}>
-              {Math.round(sim.wordsPerMinute)}
+              {hasPace(sim) ? Math.round(sim.wordsPerMinute) : "Unavailable"}
             </strong>
             <span>{tooFast ? "Words/min · fast" : "Words/min"}</span>
           </span>
@@ -278,7 +278,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               <div className="forecast-facts">
                 {Object.entries({
                   "New words met": sim.seededCount,
-                  "Speaking speed": Math.round(sim.wordsPerMinute) + " wpm",
+                  "Speaking speed": hasPace(sim)
+                    ? Math.round(sim.wordsPerMinute) + " wpm"
+                    : "Unavailable",
                   Watching: sim.viewMinutesPerDay + " min/day",
                   "Reviews per day": sim.reviewsPerDay,
                   "Study aids": sim.watchGlossed ? "Glossed" : "Off",
@@ -446,7 +448,9 @@ function Expanded({
           <div>
             <dt className="text-muted">Speaking speed</dt>
             <dd className={wpmClass2(detail.wordsPerMinute, wpm)}>
-              {Math.round(detail.wordsPerMinute)} wpm
+              {hasPace(detail)
+                ? Math.round(detail.wordsPerMinute) + " wpm"
+                : "Unavailable"}
               <span className="block text-xs text-muted">
                 red above {Math.round(wpm.thresholdWpm)} wpm —{" "}
                 {wpm.basis === "measured"
