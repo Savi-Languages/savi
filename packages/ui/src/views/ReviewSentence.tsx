@@ -1,3 +1,5 @@
+import { readingNote } from "../lib/readerPronunciation";
+import { hiraganaReading } from "../lib/readingFurigana";
 import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
@@ -163,10 +165,12 @@ export default function ReviewSentence({
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <strong lang={lang}>{term}</strong>
+              <strong lang={lang}>{token.text}</strong>
               {token.reading && (
                 <span lang={lang} className="ml-2 text-accent">
-                  {token.reading}
+                  {lang.startsWith("ja")
+                    ? hiraganaReading(token.reading)
+                    : token.reading}
                 </span>
               )}
             </div>
@@ -179,6 +183,14 @@ export default function ReviewSentence({
               Close ×
             </button>
           </div>
+          {term !== token.text && (
+            <p>
+              Dictionary form <span lang={lang}>{term}</span>
+            </p>
+          )}
+          {lang.startsWith("ja") && readingNote(token.text, token.reading) && (
+            <p>{readingNote(token.text, token.reading)}</p>
+          )}
           <div aria-live="polite" className="mt-2 space-y-2">
             {error ? (
               <p>{error}</p>

@@ -845,9 +845,10 @@ export class SaviHoverDictionary {
     private async _explainWord(
         text: string,
         term: string,
-        reading?: string
+        reading?: string,
+        offset?: number
     ): Promise<{ explanation: string | null; unavailable?: SaviAiUnavailable }> {
-        const cacheKey = `${this._adapter ? (this._episodeId() ?? '') : ''}\u0000${term}\u0000${text}`;
+        const cacheKey = JSON.stringify([this._episodeId(), term, text, reading, offset]);
         const cached = this._explainCache.get(cacheKey);
         if (cached !== undefined) {
             return { explanation: cached };
@@ -1026,7 +1027,7 @@ export class SaviHoverDictionary {
             .catch(() => panel.setContext(null, null));
         // In parallel, fetch the detailed "explain like a sensei" note for the
         // tapped word and fill the panel's teaching section when it lands.
-        this._explainWord(text, term, span.token.reading)
+        this._explainWord(text, term, span.token.reading, span.start)
             .then(({ explanation, unavailable }) => panel.setExplanation(explanation, unavailable))
             .catch(() => panel.setExplanation(null));
         // Full RTK/KANJIDIC kanji breakdown (readings, components, mnemonic stories,

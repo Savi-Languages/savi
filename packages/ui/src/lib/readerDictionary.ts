@@ -171,7 +171,8 @@ export async function rangeWords(
       const reading =
         (surface === token.text && token.reading) ||
         ((surface !== token.text || token.lemma === surface) &&
-          entry?.readings[0]) ||
+          entry?.readings.length === 1 &&
+          entry.readings[0]) ||
         (kana ? surface : "");
       const senses = [
         ...new Set(

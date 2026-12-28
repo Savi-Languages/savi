@@ -603,6 +603,21 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         delete (globalThis as any).browser;
     });
 
+    it('separates different readings and occurrences of the same word', async () => {
+        const send = jest.fn(async (cmd: any) => ({ explanation: cmd.message.reading }));
+        (globalThis as any).browser.runtime.sendMessage = send;
+        const dict = new (SaviHoverDictionary as any)(
+            () => undefined,
+            () => []
+        );
+        await dict._explainWord('明日も明日も明日', '明日', 'あした', 0);
+        const next = await dict._explainWord('明日も明日も明日', '明日', 'あす', 3);
+        expect(next.explanation).toBe('あす');
+        await dict._explainWord('明日も明日も明日', '明日', 'あす', 6);
+        await dict._explainWord('明日も明日も明日', '明日', 'あす', 6);
+        expect(send).toHaveBeenCalledTimes(3);
+    });
+
     // A stand-in that actually flips `paused`: the panel resumes only a video
     // it paused, which is still paused, and it checks the element to know.
     const fakeVideo = (paused = false) => {

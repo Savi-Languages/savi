@@ -47,5 +47,30 @@ export function pronunciationAnswer(
   );
   if (!direct.test(normalized)) return;
   if (hasHistory && !explicit && !normalized.includes("selected word")) return;
-  return `${word} is read ${reading}.`;
+  const note = readingNote(word, reading);
+  return [word + " is read " + reading + ".", note].filter(Boolean).join(" ");
+}
+
+// Use the verified word and its reading together. The written form alone
+// cannot choose a pronunciation or a boundary within a compound.
+export function readingNote(word: string, reading?: string | null) {
+  if (!reading) return;
+  const kana = hiraganaReading(reading);
+  if (word === "夕暮れ" && kana === "ゆうぐれ")
+    return (
+      "In 夕暮れ, 暮れ sounds like ぐれ. Compare 暮れ on its own, " +
+      "くれ. The first sound changes from く to ぐ in this compound " +
+      "(rendaku)."
+    );
+  if (word === "切符" && kana === "きっぷ")
+    return (
+      "Say き, hold a silent beat for the small っ, then release " +
+      "ぷ. Keep your lips closed during the pause."
+    );
+  if (word === "明日" && kana === "あした")
+    return (
+      "Read 明日 as a whole word, あした. The separate meanings " +
+      "of 明 (bright) and 日 (day) do not tell you how to split this " +
+      "reading. Other contexts can use あす or みょうにち."
+    );
 }

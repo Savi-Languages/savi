@@ -160,3 +160,17 @@ it(
     expect(fetchRaw).toHaveBeenCalledTimes(2);
   },
 );
+
+it("keeps the spoken surface separate from the dictionary headword", async () => {
+  const tokens = [{ text: "来た", lemma: "来る", reading: "キタ" }];
+  fetchRaw.mockImplementation(async (url: string) =>
+    response(url.endsWith("tokenize") ? { tokens } : entry("come")),
+  );
+  render(<ReviewSentence text="来た" lang="ja" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Look up 来た" }));
+  await screen.findByText("come");
+  const panel = screen.getByLabelText("Word definition");
+  expect(panel.querySelector("strong")?.textContent).toBe("来た");
+  expect(panel.textContent).toContain("きた");
+  expect(panel.textContent).toContain("Dictionary form 来る");
+});

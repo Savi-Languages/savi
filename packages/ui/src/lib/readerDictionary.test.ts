@@ -280,3 +280,15 @@ it("falls back to the dictionary on older servers", async () => {
     client.mockRestore();
   }
 });
+
+it("keeps ambiguous readings open until a token disambiguates", async () => {
+  const lookup = vi.fn().mockResolvedValue({
+    entries: [{ readings: ["あす", "あした"], senses: [] }],
+  });
+  const token = { text: "明日", lemma: "明日", textOffset: 0 };
+  expect((await rangeWords([token], token, lookup))[0].reading).toBeUndefined();
+  expect(
+    (await rangeWords([{ ...token, reading: "アシタ" }], token, lookup))[0]
+      .reading,
+  ).toBe("あした");
+});

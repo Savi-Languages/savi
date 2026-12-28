@@ -29,7 +29,7 @@ import SelectionMeaning from "./SelectionMeaning";
 import { learnerKey, observe } from "../lib/localEvidence";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import DictionaryMeanings from "./DictionaryMeanings";
-import { verifiedReading } from "../lib/readerPronunciation";
+import { readingNote, verifiedReading } from "../lib/readerPronunciation";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import type { ReadingSentence } from "../lib/reading";
 import { readingExpression } from "../lib/readingExpression";
@@ -1084,6 +1084,19 @@ function WordDetails({
           )}
         </div>
       )}
+      {token &&
+        item.lang.startsWith("ja") &&
+        readingNote(
+          token.text,
+          verifiedReading(token, shownDictionary ?? undefined),
+        ) && (
+          <p className="reading-small">
+            {readingNote(
+              token.text,
+              verifiedReading(token, shownDictionary ?? undefined),
+            )}
+          </p>
+        )}
       {token?.lemma &&
         token.lemma !== token.text &&
         !!shownDictionary?.entries.length && (
