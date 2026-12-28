@@ -19,12 +19,12 @@ default = []
 postgres = ["dep:sqlx"]
 
 [dependencies]
-savi-study = { path = "../savi-study", features = ["dict"] }
 axum = { workspace = true }
 tokio = { workspace = true, features = ["net", "time", "sync"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v5"] }
+savi-study = { path = "../savi-study" }
 thiserror = { workspace = true }
 savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 async-trait = "0.1"
@@ -49,6 +49,7 @@ jmdict = { version = "2", default-features = false, features = [
 # prose was the alternative, and prose is where it would go wrong.
 fancy-regex = "0.14"
 unicode-normalization = "0.1"
+unicase = "2.9"
 rand = "0.8"
 base64 = "0.22"
 url = "2"

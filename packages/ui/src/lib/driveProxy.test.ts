@@ -205,6 +205,81 @@ describe(
       },
     );
 
+    it.each([401, 403, 404])(
+      "does not reveal an old size after Drive returns %i",
+      async (status) => {
+        const drive = fakeDrive(episodeFile());
+        let allowed = true;
+        const proxy = createDriveAudioProxy({
+          hasToken: async () => true,
+          driveFetch: (...args) =>
+            allowed
+              ? drive.driveFetch(...args)
+              : Promise.resolve(new Response(null, { status })),
+        });
+        await rangeFetcherOver(proxy)(0, 9);
+        const request = new Request("https://app.test/drive-audio/f1", {
+          headers: { range: `bytes=${REAL_FILE_SIZE}-` },
+        });
+        const first = await proxy.serve(request, "f1", "client");
+        expect(first.status).toBe(416);
+        expect(first.headers.get("content-range")).toBe(
+          `bytes */${REAL_FILE_SIZE}`,
+        );
+        allowed = false;
+        const denied = await proxy.serve(request, "f1", "client");
+        expect(denied.status).toBe(status);
+        expect(denied.headers.get("content-range")).toBeNull();
+        expect(denied.headers.get("cache-control")).toContain("no-store");
+      },
+    );
+
+    it("plays valid ranges if only the metadata request fails", async () => {
+      const drive = fakeDrive(episodeFile());
+      let denied = false;
+      const proxy = createDriveAudioProxy({
+        hasToken: async () => true,
+        driveFetch: (...args) =>
+          denied && args[0].endsWith("?fields=size")
+            ? Promise.resolve(new Response(null, { status: 403 }))
+            : drive.driveFetch(...args),
+      });
+      const read = rangeFetcherOver(proxy);
+      await read(0, 9);
+      denied = true;
+      expect((await read(10, 19)).totalSize).toBe(REAL_FILE_SIZE);
+    });
+
+    it("checks access before sharing an in-flight 416", async () => {
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      let reads = 0;
+      const proxy = createDriveAudioProxy({
+        hasToken: async () => true,
+        driveFetch: async () =>
+          ++reads === 1 ? pending : new Response(null, { status: 403 }),
+      });
+      const outside = (id: number) =>
+        proxy.serve(
+          new Request(`https://app.test/drive-audio/f1?playback=${id}`, {
+            headers: { range: "bytes=100-" },
+          }),
+          "f1",
+          "client",
+        );
+      const first = outside(1);
+      const later = outside(2);
+      await Promise.resolve();
+      expect(reads).toBe(1);
+      finish(Response.json({ size: "100" }));
+      expect((await first).status).toBe(416);
+      const other = await later;
+      expect(other.status).toBe(403);
+      expect(other.headers.has("content-range")).toBe(false);
+    });
+
     it("concurrent requests share one size lookup", async () => {
       const drive = fakeDrive(episodeFile());
       const fetchRange = rangeFetcherOver(proxyOver(drive));

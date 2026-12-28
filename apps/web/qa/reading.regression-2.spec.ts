@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { catLookup } from "./readingLookups";
 
 test("Continue reading identifies books in another language", async ({
   page,
@@ -8,13 +9,21 @@ test("Continue reading identifies books in another language", async ({
       document: {
         id: `aaaaaaaa-0000-4000-8000-00000000000${i}`,
         title: lang === "ja" ? "春の雨" : "Lluvia de primavera",
-        author: "", lang, sentences: [{ text: "1" }, { text: "2" }],
+        author: "",
+        lang,
+        sentences: [{ text: "1" }, { text: "2" }],
       },
       progress: {
-        sentence: 1, audioMs: 0, audioFileId: null, startedAtMs: 10,
-        bookmarks: [], archived: false, finished: false,
+        sentence: 1,
+        audioMs: 0,
+        audioFileId: null,
+        startedAtMs: 10,
+        bookmarks: [],
+        archived: false,
+        finished: false,
       },
-      version: 1, updatedAtMs: 10,
+      version: 1,
+      updatedAtMs: 10,
     }));
     localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
   });
@@ -22,13 +31,20 @@ test("Continue reading identifies books in another language", async ({
   const shelf = page.getByRole("region", { name: "Continue reading" });
   await expect(shelf.getByRole("button", { name: /春の雨/ })).toBeVisible();
   await expect(shelf.getByRole("button")).toHaveCount(2);
-  await expect(shelf.getByRole("button", { name: /Lluvia/ }))
-    .toContainText("Español");
-  await page.evaluate(() => localStorage.setItem("savi.lang", "es"));
+  await expect(shelf.getByRole("button", { name: /Lluvia/ })).toContainText(
+    "Español",
+  );
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "savi.lang." + JSON.stringify([location.origin, "reading-qa"]),
+      "es",
+    ),
+  );
   await page.reload();
   await expect(shelf.getByRole("button", { name: /Lluvia/ })).toBeVisible();
-  await expect(shelf.getByRole("button", { name: /春の雨/ }))
-    .toContainText("日本語");
+  await expect(shelf.getByRole("button", { name: /春の雨/ })).toContainText(
+    "日本語",
+  );
 });
 
 test("older reads stay accessible below the three most recent", async ({
@@ -44,10 +60,17 @@ test("older reads stay accessible below the three most recent", async ({
         sentences: [{ text: "雨です。" }, { text: "猫です。" }],
       },
       progress: {
-        sentence: 1, audioMs: 0, audioFileId: null, startedAtMs: 10,
-        lastReadAtMs: i + 10, bookmarks: [], archived: false, finished: false,
+        sentence: 1,
+        audioMs: 0,
+        audioFileId: null,
+        startedAtMs: 10,
+        lastReadAtMs: i + 10,
+        bookmarks: [],
+        archived: false,
+        finished: false,
       },
-      version: 1, updatedAtMs: 10,
+      version: 1,
+      updatedAtMs: 10,
     }));
     localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
   });
@@ -55,14 +78,18 @@ test("older reads stay accessible below the three most recent", async ({
   const shelf = page.getByRole("region", { name: "Continue reading" });
   await expect(shelf.getByRole("button")).toHaveCount(3);
   await expect(shelf.getByRole("button").first()).toContainText("Book 6");
-  await expect(shelf.getByRole("button").first()).toHaveText("Book 6");
+  await expect(shelf.getByRole("button").first().locator("strong")).toHaveText(
+    "Book 6",
+  );
   for (let i = 1; i <= 6; i++) {
-    await expect(page.getByRole("button", { name: RegExp("Book " + i) }))
-      .toHaveCount(1);
+    await expect(
+      page.getByRole("button", { name: RegExp("Book " + i) }),
+    ).toHaveCount(1);
   }
   const grid = shelf.locator(".reading-continue-grid");
-  expect(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-    .toBe(true);
+  expect(
+    await grid.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
   await page.getByRole("button", { name: /Book 1/ }).click();
   await expect(page.getByRole("heading", { name: "Book 1" })).toBeVisible();
 });
@@ -78,15 +105,17 @@ test("cached titles appear while a library refresh is pending", async ({
   });
   await page.goto("/qa/reading.html?holdLibrary");
   await expect(page.locator("html")).toHaveAttribute(
-    "data-qa-holding-library", "true",
+    "data-qa-holding-library",
+    "true",
   );
   await expect(book).toBeVisible();
   await page.evaluate(() =>
     window.dispatchEvent(new Event("qa-release-library")),
   );
   await expect(book).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add your first book" }))
-    .toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Add your first book" }),
+  ).toBeVisible();
 });
 
 test("preview dictionary does not substitute rain for other words", async ({
@@ -94,9 +123,7 @@ test("preview dictionary does not substitute rain for other words", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "猫 (ねこ): look up", exact: true })
-    .click();
+  await page.getByRole("button", catLookup).click();
   await expect(
     page.getByRole("dialog", { name: "猫", exact: true }),
   ).toBeVisible();

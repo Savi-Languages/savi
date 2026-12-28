@@ -82,8 +82,15 @@ export function episodeSuggestions(
     placement?: Placement;
     stats?: Calibration;
     now: number;
+    passageLimit?: number;
+    startIndex?: number;
+    exclude?: ReadonlySet<string>;
   },
 ) {
+  const limit =
+    profile?.passageLimit === undefined
+      ? undefined
+      : Math.min(24, Math.max(1, Math.floor(profile.passageLimit)));
   const states = normalizedBuckets({ buckets });
   const band = targetBand(states);
   const speakers = new Set<string>();
@@ -101,7 +108,8 @@ export function episodeSuggestions(
     }
   >();
   const seen = new Set<string>();
-  for (const [index, line] of lines.entries()) {
+  for (let index = profile?.startIndex ?? 0; index < lines.length; index++) {
+    const line = lines[index];
     const text = line.text.trim();
     if (
       !text ||
@@ -123,6 +131,7 @@ export function episodeSuggestions(
     const focus = [...termsIn(dialogue, extra)].filter(
       (w) =>
         !speakers.has(w) &&
+        !profile?.exclude?.has(w) &&
         states.get(w) !== "known" &&
         states.get(w) !== "word_box",
     );
@@ -132,12 +141,13 @@ export function episodeSuggestions(
       if (!old) candidates.set(word, { word, index, count: 1, difficulty });
       else {
         old.count++;
-        if (difficulty < old.difficulty) {
+        if (!limit && difficulty < old.difficulty) {
           old.index = index;
           old.difficulty = difficulty;
         }
       }
     }
+    if (limit && candidates.size >= limit) break;
   }
   // Reward repeated encounters, but cap the weight of a single show's
   // vocabulary. Prefer separate scenes over two words from the same cue.
@@ -178,6 +188,7 @@ export function episodeSuggestions(
     }))
     .sort(
       (a, b) =>
+        (limit ? a.index - b.index : 0) ||
         b.priority - a.priority ||
         a.difficulty - b.difficulty ||
         a.index - b.index,
@@ -189,5 +200,5 @@ export function episodeSuggestions(
     (used.has(item.index) ? rest : first).push(item);
     used.add(item.index);
   }
-  return first.concat(rest).slice(0, 10);
+  return limit ? ranked.slice(0, limit) : first.concat(rest).slice(0, 10);
 }

@@ -22,10 +22,7 @@ fn snapshot(count: i64, seq: i64) -> PersistedProjection {
 async fn store() -> PgStore {
     let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL")
         .expect("isolated database required");
-    assert!(
-        url.starts_with("postgres://savi_egress@127.0.0.1:55441/"),
-        "never run against production"
-    );
+    assert!(url == "postgres://savi_egress@127.0.0.1:55441/postgres");
     let store = PgStore::connect_for_tests(&url).await.unwrap();
     store.migrate().await.unwrap();
     store
@@ -86,19 +83,37 @@ async fn snapshot_restores_every_component_nulls_and_form_order() {
     empty.lemma = "null-fields".into();
     p.rows.insert(0, empty);
     store.lemma_state_save(&user, "ja", &p, v).await.unwrap();
-    let restored = store
-        .lemma_state_load(&user, "ja", v)
+    let other_user = uuid::Uuid::new_v4().to_string();
+    let mut other = snapshot(40, 400);
+    other.rows[0].lemma = p.rows[1].lemma.clone();
+    other.max_occurred_at_ms = 4000;
+    store
+        .lemma_state_save(&other_user, "ja", &other, v)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(&restored.rows).unwrap(),
-        serde_json::to_value(&p.rows).unwrap()
-    );
-    assert_eq!(
-        restored.rows[1].scene_lapses,
-        vec!["scene-a".to_string(), "scene-b".to_string()]
-    );
+    for (owner, expected) in [(&user, &p), (&other_user, &other)] {
+        let actual = store
+            .lemma_state_load(owner, "ja", v)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                actual.folded_rows,
+                actual.folded_through_seq,
+                actual.max_occurred_at_ms,
+            ),
+            (
+                expected.folded_rows,
+                expected.folded_through_seq,
+                expected.max_occurred_at_ms,
+            )
+        );
+        assert_eq!(
+            serde_json::to_value(&actual.rows).unwrap(),
+            serde_json::to_value(&expected.rows).unwrap()
+        );
+    }
     assert!(store
         .lemma_state_load(&user, "ja", v + 1)
         .await
@@ -274,7 +289,7 @@ async fn concurrent_ingestion_reads_events_and_count_from_one_snapshot() {
 #[ignore = "explicit isolated PostgreSQL benchmark"]
 async fn bounded_pool_workload() {
     let url = std::env::var("SAVI_EGRESS_TEST_DATABASE_URL").unwrap();
-    assert!(url.starts_with("postgres://savi_egress@127.0.0.1:55441/"));
+    assert!(url == "postgres://savi_egress@127.0.0.1:55441/postgres");
     let store = std::sync::Arc::new(PgStore::connect(&url).await.unwrap());
     store.migrate().await.unwrap();
     let user = uuid::Uuid::new_v4().to_string();

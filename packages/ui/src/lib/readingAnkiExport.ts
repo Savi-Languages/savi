@@ -60,5 +60,8 @@ export async function exportReadingAnki(input: {
     audioBase64,
     reading,
   );
-  return `Exported to Anki · note ${await queue.send(pending)}`;
+  const { noteId, alreadyExported } = await queue.send(pending);
+  return alreadyExported
+    ? `Anki note ${noteId} already exists. Content and audio are unchanged.`
+    : `Exported to Anki · note ${noteId}`;
 }

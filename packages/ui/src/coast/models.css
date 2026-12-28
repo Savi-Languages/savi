@@ -1,0 +1,133 @@
+.routing-modes {
+  display: flex;
+  padding: 4px;
+  background: var(--coast-soft);
+  border-radius: 30px;
+}
+.routing-modes button {
+  flex: 1;
+  min-height: 36px;
+  font-weight: 630;
+  font-size: 14px;
+  border-radius: 24px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open] .routing-modes [aria-pressed="true"] {
+  color: var(--coast-ink);
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+}
+dialog.coast-dialog[open] p.routing-hint {
+  color: var(--coast-muted);
+  margin: 16px 0;
+}
+dialog.coast-dialog[open] fieldset.settings-models.routing-fields {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+dialog[open] .routing-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-weight: 620;
+}
+dialog[open] .routing-fields select,
+dialog[open] .settings-key-form :is(input, select) {
+  width: 100%;
+  border-radius: 14px;
+  min-height: 48px;
+  padding: 10px 12px;
+  color: var(--coast-ink);
+  font-size: 15px;
+  font-weight: 510;
+  border: 1px solid var(--coast-line);
+}
+dialog[open] .settings-key-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 0;
+  border: none;
+}
+dialog[open] .settings-key-actions button[type="submit"] {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  min-height: 48px;
+  border-radius: 16px;
+}
+
+.settings-page dialog.coast-dialog[open] .settings-key-actions {
+  display: flex;
+  gap: 10px;
+}
+.settings-page dialog.coast-dialog[open] .settings-key-actions button {
+  min-height: 48px;
+  border-radius: 18px;
+  padding: 8px 14px;
+}
+.settings-page dialog[open] .settings-key-actions button[type="submit"] {
+  flex: 1;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.settings-page dialog.coast-dialog[open] .routing-fields select {
+  background: var(--coast-surface);
+  border: 1px solid var(--coast-line);
+  min-height: 46px;
+  font-size: 14px;
+  border-radius: 10px;
+  padding-inline: 10px;
+}
+.settings-page dialog.coast-dialog[open] .routing-fields label {
+  padding-block: 12px;
+  line-height: 21.6px;
+  font-size: 16px;
+  color: var(--coast-ink);
+  margin: 0;
+}
+
+.settings-page dialog[open] .routing-fields label + label {
+  border-top: 1px solid var(--coast-line);
+}
+
+dialog.coast-dialog[open] form.settings-key-form {
+  gap: 18px;
+  padding-top: 4px;
+}
+dialog.coast-dialog[open] form.settings-key-form label {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 620;
+  color: var(--coast-ink);
+}
+dialog.coast-dialog[open] form.settings-key-form select {
+  background: var(--coast-surface);
+}
+dialog.coast-dialog[open] form.settings-key-form input {
+  background: var(--coast-soft);
+  border-color: transparent;
+}
+dialog.coast-dialog[open] .reading-dialog-footer .settings-key-actions {
+  display: flex;
+  gap: 10px;
+}
+dialog.coast-dialog[open] .reading-dialog-footer .settings-key-actions button {
+  min-height: 48px;
+  border-radius: 28px;
+  padding-inline: 18px;
+}
+dialog.coast-dialog[open]
+  .reading-dialog-footer
+  .settings-key-actions
+  button[type="submit"] {
+  flex: 1;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}

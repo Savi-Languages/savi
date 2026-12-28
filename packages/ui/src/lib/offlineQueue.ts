@@ -4,14 +4,15 @@ import { accountSubject } from "./accountSubject";
 // remove each entry only after a successful post.
 //
 // Differences from ondoku (per the savi player spec):
-// - drain() stops on the FIRST failure (events must reach the daemon in
-//   order — a heard/flag stream is meaningless shuffled), instead of
-//   skip-and-continue.
+// - Stop on network failure. If desktop identity is unavailable, hold
+//   playback rows in order while unrelated cloud work continues. Permanent
+//   cloud heard-ID conflicts stay queued without blocking later events.
 // - When IndexedDB is unavailable (node/vitest, exotic webviews) a
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
 
 import { importAccount } from "./netflixImport";
+import { targetLanguage } from "./targets";
 
 import type {
   FlagPayload,
@@ -66,6 +67,8 @@ export type QueuedEvent = {
     id: string;
     account?: string;
     ts: number;
+    /** Cloud identity only, never a bearer. Absent on pre-upgrade rows. */
+    owner?: string;
     kind: K;
     payload: QueuePayloadMap[K];
   };
@@ -75,9 +78,13 @@ export type QueuedEvent = {
 export interface EventPoster {
   readonly token?: string | null;
   readonly hasBaseUrl?: boolean;
-  postHeard(payload: HeardPayload): Promise<HeardResponse>;
+  usesAccount?(token?: string | null): boolean;
+  postHeard(
+    payload: HeardPayload,
+    accountBearer?: string,
+  ): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
-  postFlag(payload: FlagPayload): Promise<FlagResponse>;
+  postFlag(payload: FlagPayload, accountBearer?: string): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
   postEvents(batch: EventBatchPayload): Promise<PushResponse>;
   postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse>;
@@ -90,15 +97,25 @@ export interface QueueStore {
   getAll(): Promise<QueuedEvent[]>;
   delete(id: string): Promise<void>;
   count(): Promise<number>;
-  claimLegacy(account: string): Promise<number>;
+  claimLegacy(account: string, owner?: string): Promise<number>;
 }
 
 function eventOwner(event: QueuedEvent): string | undefined {
+  if (event.owner) {
+    try {
+      const key = JSON.parse(event.owner);
+      if (Array.isArray(key) && typeof key[1] === "string") return key[1];
+    } catch {
+      // Unknown owner formats stay quarantined.
+    }
+    return undefined;
+  }
   if (event.account) return event.account;
   if (
     event.kind === "netflixImport" ||
     event.kind === "targetFeedback" ||
-    event.kind === "flaggedWords"
+    event.kind === "flaggedWords" ||
+    event.kind === "vocabulary"
   )
     return event.payload.account;
   return undefined;
@@ -111,7 +128,7 @@ function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
 }
 
 /**
- * In-memory fallback with the same keyed writes as IndexedDB.
+ * In-memory fallback with IndexedDB put-by-key semantics (same id overwrites).
  */
 export class MemoryQueueStore implements QueueStore {
   private map = new Map<string, QueuedEvent>();
@@ -120,11 +137,11 @@ export class MemoryQueueStore implements QueueStore {
     if (event.kind === "netflixImport" && this.map.has(event.id)) return;
     this.map.set(event.id, event);
   }
-  async claimLegacy(account: string): Promise<number> {
+  async claimLegacy(account: string, owner?: string): Promise<number> {
     let claimed = 0;
     for (const [id, event] of this.map) {
-      if (eventOwner(event)) continue;
-      this.map.set(id, { ...event, account });
+      if (event.owner || eventOwner(event)) continue;
+      this.map.set(id, { ...event, account, owner });
       claimed++;
     }
     return claimed;
@@ -229,7 +246,7 @@ export class IndexedDbQueueStore implements QueueStore {
   }
 
   // One readwrite transaction also serializes recovery from different tabs.
-  async claimLegacy(account: string): Promise<number> {
+  async claimLegacy(account: string, owner?: string): Promise<number> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
@@ -239,8 +256,8 @@ export class IndexedDbQueueStore implements QueueStore {
         const cursor = request.result;
         if (!cursor) return;
         const event = cursor.value as QueuedEvent;
-        if (!eventOwner(event)) {
-          cursor.update({ ...event, account });
+        if (!event.owner && !eventOwner(event)) {
+          cursor.update({ ...event, account, owner });
           claimed++;
         }
         cursor.continue();
@@ -284,36 +301,92 @@ function randomId(): string {
 export interface DrainResult {
   posted: number;
   remaining: number;
+  conflicts?: number;
+  expired?: number;
+  waitingForServer?: number;
+}
+
+export function describeQueueDrain(result: DrainResult): string {
+  if (result.waitingForServer)
+    return (
+      `${describeQueueDrain({ ...result, waitingForServer: undefined })} ` +
+      `${result.waitingForServer} listening uploads are waiting for a ` +
+      `compatible server.`
+    );
+  if (result.expired)
+    return (
+      `${describeQueueDrain({ ...result, expired: undefined })} ` +
+      `The server declined ${result.expired} listening ` +
+      `retr${result.expired === 1 ? "y" : "ies"} as expired.`
+    );
+  if (result.conflicts)
+    return (
+      `Sent ${result.posted}. ${result.conflicts} listening ` +
+      `event${result.conflicts === 1 ? "" : "s"} ` +
+      `need${result.conflicts === 1 ? "s" : ""} sync repair and ` +
+      `remain${result.conflicts === 1 ? "s" : ""} safely stored; ` +
+      `${result.remaining} total still queued.`
+    );
+  return result.remaining === 0
+    ? `Synced ${result.posted} event${result.posted === 1 ? "" : "s"}.`
+    : `Sent ${result.posted}, ${result.remaining} still queued (backend ` +
+        `unreachable?).`;
 }
 
 export class OfflineQueue {
   private draining = false;
+  private drainingOwner: string | null | undefined;
+  private followUp = false;
   private drainRequested = false;
+  private waitingForDaemon = false;
+  private receiptWait = new WeakMap<object, number>();
 
   constructor(
     private readonly store: QueueStore,
     private readonly account?: () => string | null,
+    private readonly scope?: () => string | null,
   ) {}
 
   currentOwner(): string | null {
     return this.account?.() ?? null;
   }
 
+  currentScope(): string | null {
+    return this.scope?.() ?? null;
+  }
+
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
-    options: { id?: string; ts?: number; owner?: string | null } = {},
+    options: {
+      id?: string;
+      ts?: number;
+      owner?: string | null;
+      scope?: string | null;
+    } = {},
   ): Promise<QueuedEvent> {
     const owner =
       options.owner === undefined ? this.currentOwner() : options.owner;
-    if (this.account && !owner)
+    const scope =
+      options.scope === undefined ? this.currentScope() : options.scope;
+    if (scope && owner && JSON.parse(scope)[1] !== owner)
+      throw new Error("Activity belongs to another account");
+    if ((this.account && !owner) || (this.scope && !scope))
       throw new Error("Sign in before saving activity");
+    const ts = options.ts ?? Date.now();
     const event = {
       ...(owner ? { account: owner } : {}),
+      ...(scope ? { owner: scope } : {}),
       id: options.id ?? randomId(),
-      ts: options.ts ?? Date.now(),
+      ts,
       kind,
-      payload,
+      payload:
+        kind === "heardText"
+          ? {
+              ...payload,
+              occurredAtMs: (payload as HeardTextPayload).occurredAtMs ?? ts,
+            }
+          : payload,
     } as QueuedEvent;
     await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
     return event;
@@ -322,7 +395,11 @@ export class OfflineQueue {
   async pendingNetflixImports(account: string): Promise<Set<string>> {
     const pending = new Set<string>();
     for (const event of await this.store.getAll()) {
-      if (event.kind === "netflixImport" && event.payload.account === account)
+      if (
+        this.eligible(event) &&
+        event.kind === "netflixImport" &&
+        event.payload.account === account
+      )
         pending.add(event.id);
     }
     return pending;
@@ -335,13 +412,20 @@ export class OfflineQueue {
     tmdb: number,
   ): Promise<Set<string>> {
     const hidden = new Set<string>();
+    const language = targetLanguage(lang);
+    if (!language) return hidden;
     for (const event of await this.store.getAll()) {
       if (event.kind !== "targetFeedback" || event.payload.account !== account)
         continue;
       for (const raw of event.payload.actions) {
         if (!raw || typeof raw !== "object") continue;
         const action = raw as Record<string, unknown>;
-        if (action.lang !== lang || typeof action.lemma !== "string") continue;
+        if (
+          typeof action.lang !== "string" ||
+          targetLanguage(action.lang) !== language ||
+          typeof action.lemma !== "string"
+        )
+          continue;
         if (
           action.kind === "target_dismissed_known" ||
           (action.kind === "target_dismissed_not_this" &&
@@ -356,15 +440,25 @@ export class OfflineQueue {
 
   async count(): Promise<number> {
     if (!this.account) return this.store.count();
-    const owner = this.account();
-    return (await this.store.getAll()).filter(
-      (event) => owner && eventOwner(event) === owner,
-    ).length;
+    return (await this.store.getAll()).filter((row) => this.eligible(row))
+      .length;
+  }
+
+  private eligible(event: QueuedEvent): boolean {
+    const user = this.account?.();
+    if (event.owner && event.owner !== this.scope?.()) return false;
+    if (!this.account) return true;
+    return (
+      !!user &&
+      eventOwner(event) === user &&
+      (!event.account || event.account === user)
+    );
   }
 
   async recoverableCount(): Promise<number> {
-    return (await this.store.getAll()).filter((event) => !eventOwner(event))
-      .length;
+    return (await this.store.getAll()).filter(
+      (event) => !event.owner && !eventOwner(event),
+    ).length;
   }
 
   /**
@@ -376,7 +470,9 @@ export class OfflineQueue {
       throw Error(
         "Account changed. Reopen Settings before recovering activity.",
       );
-    return this.store.claimLegacy(expectedAccount);
+    const key = this.scope?.();
+    if (this.scope && !key) throw Error("Account changed. Reopen Settings.");
+    return this.store.claimLegacy(expectedAccount, key ?? undefined);
   }
 
   /**
@@ -387,10 +483,10 @@ export class OfflineQueue {
   }
 
   /**
-   * Post queued events oldest-first. Stops on the first failure (network or
-   * server) leaving the failed event and everything after it queued for the
-   * next drain. A concurrent caller asks the active drain to check for newly
-   * queued events, then returns without posting the same batch twice.
+   * Post queued events oldest-first. Stops on transient/network failures,
+   * leaving the failed event and everything after it queued for the next drain.
+   * Heard-ID conflicts are retained and reported without blocking later events.
+   * Single-flight: concurrent calls return without posting.
    */
   async drain(
     cloudApi: EventPoster,
@@ -398,91 +494,190 @@ export class OfflineQueue {
   ): Promise<DrainResult> {
     if (this.draining) {
       this.drainRequested = true;
+      if (
+        (this.scope?.() ?? this.account?.()) !== this.drainingOwner ||
+        (this.waitingForDaemon && daemonApi.usesAccount?.(cloudApi.token))
+      )
+        this.followUp = true;
       return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
+    this.waitingForDaemon = false;
+    let denied: string | undefined;
+    const missing = new Set<string>();
+    this.drainingOwner = this.scope?.() ?? this.account?.();
     try {
-      const owner = this.currentOwner();
-      const post = () => this.postPending(cloudApi, daemonApi, owner);
-      // Other tabs can read the same row before its first post completes.
-      // Re-read the store inside the lock; the browser also releases it if
-      // the tab closes. Memory stores belong to one realm.
+      // Each tab re-reads the store inside the lock. Memory stores are local.
       const locks =
         this.store instanceof IndexedDbQueueStore
           ? globalThis.navigator?.locks
           : undefined;
-      let total = 0;
-      for (;;) {
-        this.drainRequested = false;
-        const result = await (locks
-          ? locks.request(`${DB_NAME}:${STORE_NAME}`, post)
-          : post());
-        total += result.posted;
-        if (!this.drainRequested || result.interrupted)
-          return { posted: total, remaining: result.remaining };
-      }
+      const deliver = async () => {
+        let posted = 0;
+        let conflicts = 0;
+        let expired = 0;
+        let waitingForServer = 0;
+        let interrupted = false;
+        const attempted = new Set<string>();
+        do {
+          this.drainRequested = false;
+          const events = await this.store.getAll();
+          for (const event of events) {
+            if ((this.scope?.() ?? this.account?.()) !== this.drainingOwner) {
+              interrupted = true;
+              break;
+            }
+            if (attempted.has(event.id)) continue;
+            attempted.add(event.id);
+            // Legacy unowned events are retained but never attributed to a new
+            // user.
+            if (!this.eligible(event)) continue;
+            let token: string | undefined;
+            if (this.account) {
+              try {
+                token = cloudApi.token ?? undefined;
+                if (accountSubject(token) !== eventOwner(event)) continue;
+              } catch {
+                continue;
+              }
+            }
+            const playback = event.kind === "heard" || event.kind === "flag";
+            if (playback) {
+              // Once a playback row waits, later rows must not overtake it.
+              if (
+                this.waitingForDaemon ||
+                denied ||
+                missing.has(event.payload.episodeId)
+              )
+                continue;
+              if (
+                daemonApi.hasBaseUrl === false ||
+                (this.account && (!token || !daemonApi.usesAccount?.(token)))
+              ) {
+                this.waitingForDaemon = true;
+                continue;
+              }
+            }
+            if (
+              event.kind === "heardText" &&
+              event.payload.requireReceipt &&
+              (this.receiptWait.get(cloudApi) ?? 0) > Date.now()
+            ) {
+              waitingForServer += 1;
+              continue;
+            }
+            if (event.kind === "netflixImport") {
+              try {
+                if (
+                  importAccount(cloudApi.token ?? "") !== event.payload.account
+                )
+                  continue;
+              } catch {
+                continue;
+              } // Keep another account's batch without blocking this one.
+            }
+            if (event.kind === "targetFeedback") {
+              try {
+                if (accountSubject(cloudApi.token) !== event.payload.account)
+                  continue;
+              } catch {
+                continue;
+              }
+            }
+            try {
+              const result = await postEvent(
+                cloudApi,
+                daemonApi,
+                event,
+                playback ? token : undefined,
+              );
+              if (result === "expired") {
+                await this.store.delete(event.id);
+                expired += 1;
+                continue;
+              }
+            } catch (error) {
+              if (
+                playback &&
+                token &&
+                error &&
+                typeof error === "object" &&
+                "status" in error
+              ) {
+                // A deleted episode or missing line must not block every other
+                // episode. Keep its rows and IDs in case the sidecar returns.
+                if (error.status === 404) {
+                  missing.add(event.payload.episodeId);
+                  continue;
+                }
+                // The scoped outbox returns 409 while sign-in is pending.
+                if ([401, 403, 409].includes(Number(error.status))) {
+                  denied = token;
+                  continue;
+                }
+              }
+              if (
+                event.kind === "heardText" &&
+                event.payload.requireReceipt &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                [404, 410, 501].includes(Number(error.status))
+              ) {
+                this.receiptWait.set(cloudApi, Date.now() + 5 * 60_000);
+                waitingForServer += 1;
+                continue; // Retain immutable upload; no legacy fallback.
+              }
+              if (
+                event.kind === "heardText" &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                (error.status === 409 || error.status === 400)
+              ) {
+                conflicts += 1;
+                // Keep original ID/payload; never silently discard or relabel
+                // it.
+                continue;
+              }
+              interrupted = true;
+              break;
+            }
+            await this.store.delete(event.id);
+            posted += 1;
+          }
+          const remaining = await this.count();
+          if (!this.drainRequested || interrupted)
+            return {
+              posted,
+              remaining,
+              ...(conflicts ? { conflicts } : {}),
+              ...(expired ? { expired } : {}),
+              ...(waitingForServer ? { waitingForServer } : {}),
+            };
+        } while (true);
+      };
+      return await (locks
+        ? locks.request(`${DB_NAME}:${STORE_NAME}`, deliver)
+        : deliver());
     } finally {
       this.draining = false;
-    }
-  }
-
-  private async postPending(
-    cloudApi: EventPoster,
-    daemonApi: EventPoster,
-    initialOwner: string | null,
-  ): Promise<DrainResult & { interrupted: boolean }> {
-    const events = await this.store.getAll();
-    let posted = 0;
-    let interrupted = false;
-    for (const event of events) {
-      // Legacy unowned events are retained but never attributed to a new
-      // user.
-      if (this.currentOwner() !== initialOwner) {
-        interrupted = true;
-        break;
-      }
-      if (this.account && (!initialOwner || eventOwner(event) !== initialOwner))
-        continue;
-      if (this.account) {
+      // A refresh may have finished before the rejection arrived. Never
+      // immediately retry the same rejected credential.
+      if (denied && !this.followUp) {
         try {
-          if (accountSubject(cloudApi.token) !== eventOwner(event)) continue;
+          const next = cloudApi.token;
+          if (next !== denied && daemonApi.usesAccount?.(next))
+            this.followUp = true;
         } catch {
-          continue;
+          // Storage unavailable. Leave the row for a later drain.
         }
       }
-      // A mobile/web host cannot deliver a legacy daemon event. Retain it
-      // for desktop without blocking cloud-bound activity behind it.
-      if (
-        (event.kind === "heard" || event.kind === "flag") &&
-        daemonApi.hasBaseUrl === false
-      )
-        continue;
-      if (event.kind === "netflixImport") {
-        try {
-          if (importAccount(cloudApi.token ?? "") !== event.payload.account)
-            continue;
-        } catch {
-          continue;
-        } // Keep another account's batch without blocking this one.
+      if (this.followUp) {
+        this.followUp = false;
+        void this.drain(cloudApi, daemonApi).catch(() => {});
       }
-      if (event.kind === "targetFeedback") {
-        try {
-          if (accountSubject(cloudApi.token) !== event.payload.account)
-            continue;
-        } catch {
-          continue;
-        }
-      }
-      try {
-        await postEvent(cloudApi, daemonApi, event);
-      } catch {
-        interrupted = true;
-        break;
-      }
-      await this.store.delete(event.id);
-      posted += 1;
     }
-    return { posted, remaining: await this.count(), interrupted };
   }
 }
 
@@ -502,11 +697,26 @@ function wholeMs(s: EngagementSessionPayload): EngagementSessionPayload {
   };
 }
 
+// Preserve the desktop activity's identity even if the first response is lost.
+// Cloud receipts use the eventId contract below.
+function queuedLine<T extends { occurredAtMs?: number }>(event: {
+  id: string;
+  ts: number;
+  payload: T;
+}) {
+  return {
+    ...event.payload,
+    queueId: event.id,
+    occurredAtMs: Math.round(event.payload.occurredAtMs ?? event.ts),
+  };
+}
+
 async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
   event: QueuedEvent,
-): Promise<void> {
+  accountBearer?: string,
+): Promise<void | "expired"> {
   switch (event.kind) {
     case "vocabulary":
       if (accountSubject(cloudApi.token) !== event.payload.account)
@@ -525,13 +735,29 @@ async function postEvent(
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":
-      await daemonApi.postHeard(event.payload);
+      await daemonApi.postHeard(queuedLine(event), accountBearer);
       return;
     case "heardText":
-      await cloudApi.postHeardText(event.payload);
-      return;
+      // Queue identity is persisted before network I/O, including legacy q-...
+      // IDs. A native producer may already have its own durable ID. Never mint
+      // an ID while draining: a lost response must retry the same one.
+      const eventId = event.payload.eventId ?? event.id;
+      const result = await cloudApi.postHeardText({
+        ...event.payload,
+        eventId,
+        occurredAtMs: event.payload.occurredAtMs ?? event.ts,
+      });
+      if (
+        event.payload.requireReceipt &&
+        (result.eventId !== eventId || result.expired)
+      ) {
+        throw new Error(
+          "Listening upload did not return its receipt; retained for retry",
+        );
+      }
+      return result.expired ? "expired" : undefined;
     case "flag":
-      await daemonApi.postFlag(event.payload);
+      await daemonApi.postFlag(queuedLine(event), accountBearer);
       return;
     case "markKnown":
       await cloudApi.markKnown(event.payload);

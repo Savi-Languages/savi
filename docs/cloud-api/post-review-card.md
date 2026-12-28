@@ -1,11 +1,20 @@
 # POST /v2/review/card
 
-Supabase bearer required. Shared desktop/mobile card renderer and embedded Japanese dictionary. This endpoint never contacts AnkiConnect or a desktop filesystem.
+Builds a Japanese word card for a subtitle or Reading sentence. Send `Authorization: Bearer <jwt>` and an `application/json` body. Supply a stable `episodeId`, the full `lineText` and the selected `term`. Optional `context` holds the preceding lines in order. `lang` defaults to `ja`.
 
-Body: `episodeId`, `lineText`, `term`, optional `context` (up to 20 neighboring lines), `enrich` (default false), `promptOnly`, `defaultPrompt`, `instructions` (at most 8000 bytes). Supplying `prompt` is rejected: the generated evidence and JSON output contract are read-only.
+```json
+{
+  "episodeId": "lesson-12",
+  "lineText": "雨が降っています。",
+  "term": "雨",
+  "context": ["傘を持っていこう。"],
+  "enrich": true
+}
+```
 
-Returns `{html, source:"savi", enriched, media:{}, prompt, promptStatus:"sent"|"prepared", instructions}`. Without `enrich`, only dictionary, readings, kanji, sentence furigana, or a previously saved successful explanation are returned; no AI call. With `promptOnly`, no AI call. Explicit generation uses the cloud's strong-learning provider and validates a bounded JSON response before replacing the saved answer. Failure returns 503/502 and leaves the prior answer untouched.
+By default the server returns the account's saved card for that context, or prepares a dictionary card. Set `enrich` to `true` to generate and save examples and an explanation when there is no saved card. Supply `instructions` with `enrich` to revise the card. An explicit empty instruction string requests a revision with the default teaching preferences.
 
-Successful generations persist in existing account-scoped `watch_review_context` under `reviewCard.<content UUID>` and are shared by every device on that account. Keys include episode, term, and sentence; raw bearer tokens never enter storage keys. Existing screenshot route remains separate. Cloud cannot retrieve unsynced Anki card media.
+`promptOnly` previews the prompt without generating or saving, even when `enrich` is true. Use `defaultPrompt` with `promptOnly` to bypass a saved card and preview the default. The full `prompt` is read-only. The response includes rendered `html`, `source` (`"savi"`), `enriched`, `media` (an empty object), `prompt`, `instructions` and `promptStatus` (`prepared` or `sent`).
 
-`lang` defaults to `ja`; other languages are rejected before dictionary or AI work.
+Limits are 1,000 bytes for `episodeId`, 12,000 for `lineText`, 500 for `term`, 8,000 for `instructions`, and 20 context lines of up to 4,000 bytes each. Invalid values or a full prompt override return `400`. A missing or invalid token returns `401`. Concurrent revisions can return `409`. Reopen the saved card before retrying the edit. Generation can return `502` for an unusable model response or `503` when the AI service is unavailable.
+`lang` defaults to `ja` for legacy callers. Explicit non-Japanese requests are rejected before dictionary lookup, cache reads, or AI work. Clients also reject unsupported rich-card languages locally.

@@ -9,10 +9,17 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ request: vi.fn(), revoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  request: vi.fn(),
+  revoke: vi.fn(),
+  server: "local",
+}));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
   api: {
+    get baseUrl() {
+      return mocks.server;
+    },
     getSettings: vi.fn(async () => ({
       settings: { saviImmersionMode: { value: "listen" } },
     })),
@@ -65,12 +72,14 @@ import { api } from "../lib/instances";
 import { immersionLibrary } from "../lib/immersion";
 afterEach(() => {
   cleanup();
+  mocks.server = "local:" + crypto.randomUUID();
   vi.clearAllMocks();
 });
 it("keeps the dialogue and recording selection when audio fails", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.mocked(resolveAudioUrl).mockRejectedValueOnce(Error("Clip unavailable"));
   const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   fireEvent.click(
     await screen.findByRole(
       "button",
@@ -94,6 +103,7 @@ it("keeps and releases audio independently of the subtitles", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.mocked(resolveSidecar).mockRejectedValueOnce(Error("Missing subtitles"));
   const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   const retry = await screen.findByRole("button", { name: "Retry subtitles" });
   const audio = view.container.querySelector("audio");
   expect(audio).toBeTruthy();
@@ -109,6 +119,7 @@ it("opens recordings when preferences cannot refresh", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.mocked(api.getSettings).mockRejectedValueOnce(Error("Settings offline"));
   render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   await screen.findByRole("button", { name: "Reveal dialogue" });
   expect(screen.getByRole("combobox", { name: "Recording" })).toBeTruthy();
 });
@@ -124,6 +135,7 @@ it("releases audio that finishes loading after leaving practice", async () => {
       }),
   );
   const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   await screen.findByRole("button", { name: "Reveal dialogue" });
   view.unmount();
   finish({ url: "blob:late-source", revoke: mocks.revoke });
@@ -137,6 +149,7 @@ it("can retry an unreachable library without reporting it empty", async () => {
     warnings: ["Drive recordings are unavailable."],
   });
   render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   const retry = await screen.findByRole("button", {
     name: "Retry recordings",
   });
@@ -153,6 +166,7 @@ it(
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     mocks.request.mockResolvedValue({ id: "moment" });
     const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
+    fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
     // The first render resolves the library, settings, and audio in separate
     // effects. Allow a loaded development host to complete that async chain.
     await screen.findByRole(
@@ -165,9 +179,7 @@ it(
     expect(screen.getByText("準備に手間取った")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
     expect(screen.queryByText("準備に手間取った")).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Bookmark this moment" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save this moment" }));
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith(
         "",
@@ -180,6 +192,16 @@ it(
       ),
     );
     expect(mocks.request).toHaveBeenCalledTimes(1);
+    await screen.findByText("Moment saved. It has no review deadline.");
+    expect(
+      screen
+        .getByRole("button", { name: "Moment saved" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+    expect(
+      screen.queryByText(/Moment saved. It has no review deadline./),
+    ).toBeNull();
     view.unmount();
     expect(mocks.revoke).toHaveBeenCalled();
   },
@@ -190,19 +212,22 @@ it(
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     mocks.request.mockRejectedValue(new Error("Strong AI is unavailable"));
     render(createElement(ImmersionStudio, { onBack: () => {} }));
+    fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
     await screen.findByRole("button", { name: "Reveal dialogue" });
-    fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /How did they say it/ }),
+    );
     fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
       target: { value: "say something took longer" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Search my recorded dialogue" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Find examples" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Strong AI is unavailable",
     );
     expect(screen.queryByText("準備に手間取った")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+    fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
@@ -218,16 +243,19 @@ it(
         }),
     );
     render(createElement(ImmersionStudio, { onBack: () => {} }));
+    fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
     await screen.findByRole("button", { name: "Reveal dialogue" });
-    fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /How did they say it/ }),
+    );
     fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
       target: { value: "refuse politely" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Search my recorded dialogue" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Find examples" }));
     await waitFor(() => expect(mocks.request).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Try saying it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+    fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
     resolve({
       answer: {
         sourceIds: [],
@@ -244,7 +272,7 @@ it(
     expect(
       (
         screen.getByRole("button", {
-          name: "Give me a situation from this scene",
+          name: "Give me a situation",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
@@ -254,9 +282,15 @@ it(
 it("Explore lets the learner hide dialogue after revealing it", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   await screen.findByRole("button", { name: "Reveal dialogue" });
-  fireEvent.click(screen.getByText("Practice settings"));
-  fireEvent.click(await screen.findByRole("button", { name: "Explore" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Immersion preferences" }),
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: "Explore" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close Immersion preferences" }),
+  );
   await screen.findByRole("button", { name: "Hide dialogue" });
   fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
   expect(screen.queryByText("準備に手間取った")).toBeNull();
@@ -266,24 +300,60 @@ it("Explore lets the learner hide dialogue after revealing it", async () => {
 it("cancels a search during dialogue collection", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   render(createElement(ImmersionStudio, { onBack: () => {} }));
-  await screen.findByRole("button", { name: "Reveal dialogue" }, {
-    timeout: 6000,
-  });
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
+  await screen.findByRole(
+    "button",
+    { name: "Reveal dialogue" },
+    {
+      timeout: 6000,
+    },
+  );
   const subtitle = vi.mocked(resolveSidecar);
   const scene = await subtitle.mock.results[0].value;
   let finish!: (value: typeof scene) => void;
-  subtitle.mockImplementationOnce(() =>
-    new Promise((resolve) => { finish = resolve; }),
+  subtitle.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Find an expression" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /How did they say it/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "Intention" }), {
     target: { value: "decline politely" },
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Search my recorded dialogue" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Find examples" }));
   await waitFor(() => expect(subtitle).toHaveBeenCalledTimes(2));
-  fireEvent.click(screen.getByRole("button", { name: "Listen again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
   await act(async () => finish(scene));
   expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it("keeps late bookmark results out of a new activity", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  let finish!: () => void;
+  mocks.request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve({ id: "late" });
+    }),
+  );
+  render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
+  const save = await screen.findByRole(
+    "button",
+    {
+      name: "Save this moment",
+    },
+    { timeout: 6000 },
+  );
+  fireEvent.click(save);
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /How did they say it/ }));
+  await act(async () => finish());
+  expect(
+    screen.queryByText(/Moment saved. It has no review deadline./),
+  ).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Intention" })).toBeTruthy();
 });

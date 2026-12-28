@@ -10,6 +10,17 @@ import type { ReactNode } from "react";
  *  Paths are Lucide-style. `filled` icons (play, pause, skips, the flagged
  *  marker) are solid shapes: a stroked triangle is not a play button. */
 const ICONS = {
+  signOut: <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5" />,
+  pointer: <path d="m4 4 16 7-7 2-2 7Z" />,
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
+  home: <path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z" />,
   refresh: (
     <>
       <path d="M20 7v5h-5M4 17v-5h5" />
@@ -177,6 +188,16 @@ const ICONS = {
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
     </>
   ),
+  folder: <path d="M3 6V4h7l2 3h9v13H3V6Z" />,
+  file: <path d="M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h6" />,
+  share: (
+    <>
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m9 10.5 6-4m-6 7 6 4" />
+    </>
+  ),
   download: (
     <>
       <path d="M12 4v11M7 10.5l5 5 5-5" />
@@ -189,6 +210,8 @@ const ICONS = {
       <path d="m19 16 .7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" />
     </>
   ),
+  "chevron-left": <path d="m15 18-6-6 6-6" />,
+  "chevron-right": <path d="m9 18 6-6-6-6" />,
 
   // ── Transport ─────────────────────────────────────────────────────
   play: (
@@ -245,6 +268,19 @@ const ICONS = {
     </>
   ),
   /** Situation practice (SV-10): a speech bubble. */
+  "find-word": (
+    <path
+      d={
+        "M3 8V5a2 2 0 012-2h3m8 0h3a2 2 0 012 2v3M3 16v3a2 2 0 002 2h3" +
+        "m8 0h3a2 2 0 002-2v-3M15 12a3 3 0 11-6 0 3 3 0 016 0Zm-1 2 2 2"
+      }
+    />
+  ),
+  privacy: <path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM9 12l2 2 4-4" />,
+  muted: <path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5M21 10l-5 5" />,
+  volume: (
+    <path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14" />
+  ),
   speech: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z" />,
   "skip-forward": (
     <>

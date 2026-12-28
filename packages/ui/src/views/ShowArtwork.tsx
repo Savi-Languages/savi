@@ -129,7 +129,12 @@ export default function ShowArtwork({
   showKey,
   title,
   captureId,
+  coast = false,
+  landscape = !coast,
 }: {
+  coast?: boolean;
+  landscape?: boolean;
+  fallback?: "Harbor" | "Market" | "Fruit";
   showKey: string;
   title: string;
   captureId?: string | null;
@@ -146,15 +151,19 @@ export default function ShowArtwork({
   return (
     <span
       className="show-art"
+      data-coast-art=""
       aria-hidden="true"
-      style={{ background: tile.background }}
+      style={landscape ? { background: tile.background } : undefined}
     >
-      {(!art || loaded !== art) && (
-        <>
-          <Landscape scene={tile.scene} />
-          <span className="show-initials">{tile.initials}</span>
-        </>
-      )}
+      {(!art || loaded !== art) &&
+        (!landscape ? (
+          <span className="coast-cover-placeholder">{tile.initials}</span>
+        ) : (
+          <>
+            <Landscape scene={tile.scene} />
+            <span className="show-initials">{tile.initials}</span>
+          </>
+        ))}
       {art && (
         <img
           key={art}
@@ -168,5 +177,25 @@ export default function ShowArtwork({
         />
       )}
     </span>
+  );
+}
+
+export function EpisodeCover({
+  episode,
+}: {
+  episode: {
+    showId?: string | null;
+    show?: string | null;
+    title: string;
+    captureId?: string | null;
+  };
+}) {
+  return (
+    <ShowArtwork
+      coast
+      showKey={episode.showId?.trim() || episode.show?.trim() || ""}
+      title={episode.show?.trim() || episode.title}
+      captureId={episode.captureId}
+    />
   );
 }

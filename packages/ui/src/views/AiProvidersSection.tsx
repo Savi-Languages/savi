@@ -1,3 +1,7 @@
+import { useState } from "react";
+import ReadingDialog from "./ReadingDialog";
+import Icon from "./Icon";
+import "../coast/models.css";
 import { providerName, reachableProviders } from "../lib/aiProviders";
 import { useModelChoices } from "../lib/aiSettings";
 import { api } from "../lib/instances";
@@ -6,11 +10,14 @@ import FaultNotice from "./FaultNotice";
 import ModelPicker from "./ModelPicker";
 import { ProviderKeyForm, RemoveProviderKey } from "./ProviderKeyForm";
 
-export default function AiProvidersSection() {
+export default function AiProvidersSection({
+  onSceneChange,
+}: {
+  onSceneChange?: () => void;
+}) {
   const { keys, error, reload } = useProviderKeys("ai");
-  const { choices, choose, learning, chooseLearning } = useModelChoices(api);
+  const [open, show] = useState(false);
   const providers = reachableProviders(keys ?? []);
-  const learningProviders = providers.filter((p) => p.learningModel);
 
   return (
     <section
@@ -24,7 +31,7 @@ export default function AiProvidersSection() {
           <p className="text-sm text-muted">
             {keys.length
               ? "Your newest key is used first."
-              : "Using Savi’s keys."}
+              : "Using Soak’s keys."}
           </p>
         )}
       </div>
@@ -65,38 +72,96 @@ export default function AiProvidersSection() {
         </ul>
       )}
       <ProviderKeyForm kind="ai" onSaved={reload} />
+
       {providers.length > 0 && (
-        <div className="settings-models">
-          <h3>Default models</h3>
-          {providers.map((p) => (
-            <label key={p.id}>
-              <span>{p.name}</span>
-              <ModelPicker
-                spec={p}
-                value={choices[p.id]}
-                onChoose={(m) => choose(p.id, m)}
-              />
-            </label>
-          ))}
-        </div>
+        <button className="coast-sheet-row" onClick={() => show(true)}>
+          <Icon name="sliders" />
+          <span>Model routing</span>
+        </button>
       )}
-      {learningProviders.length > 0 && (
-        <div className="settings-models">
-          <h3>Learning models</h3>
-          <p>For study cards, watch review and episode discovery.</p>
-          {learningProviders.map((p) => (
-            <label key={p.id}>
-              <span>{p.name}</span>
-              <ModelPicker
-                spec={p}
-                value={learning[p.id]}
-                lead="learning"
-                onChoose={(m) => chooseLearning(p.id, m)}
-              />
-            </label>
-          ))}
-        </div>
+      {open && (
+        <Routing
+          providers={providers}
+          close={() => show(false)}
+          onSceneChange={onSceneChange}
+        />
       )}
     </section>
+  );
+}
+function Routing({
+  providers,
+  close,
+  onSceneChange,
+}: {
+  providers: ReturnType<typeof reachableProviders>;
+  close: () => void;
+  onSceneChange?: () => void;
+}) {
+  const [tab, setTab] = useState("Default");
+  const { all, scenes, error, busy, choose, reload } = useModelChoices(
+    api,
+    onSceneChange,
+  );
+  const learning = tab === "Learning";
+  const field = learning
+    ? "learningModel"
+    : tab === "Scenes"
+      ? "scenes"
+      : "model";
+  const selected = field === "scenes" ? scenes : all?.[field];
+  const rows = providers.filter((p) => !learning || p.learningModel);
+  return (
+    <ReadingDialog
+      title="Model routing"
+      page
+      onClose={() => {
+        if (!busy) close();
+      }}
+    >
+      <div className="routing-modes" role="group" aria-label="Model use">
+        {["Default", "Learning", "Scenes"].map((name) => (
+          <button
+            key={name}
+            aria-pressed={tab === name}
+            onClick={() => setTab(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <p className="routing-hint">
+        {learning
+          ? "For study cards, watch review and episode discovery."
+          : tab === "Scenes"
+            ? "Used for conversations in situation practice."
+            : "Choose a model for each provider. " +
+              "The list reflects your connected keys."}
+      </p>
+      {error && (
+        <p role="alert">
+          {error}
+          {!all && <button onClick={reload}>Retry</button>}
+        </p>
+      )}
+      {busy && <p role="status">Saving model…</p>}
+      {!all && !error && <p role="status">Loading models…</p>}
+      {all && (
+        <fieldset disabled={busy} className="settings-models routing-fields">
+          {rows.map((p) => (
+            <label key={p.id}>
+              <span>{p.name}</span>
+              <ModelPicker
+                spec={p}
+                value={selected?.[p.id]}
+                lead={learning ? "learning" : "default"}
+                onChoose={(m) => void choose(field, p.id, m)}
+              />
+            </label>
+          ))}
+          {!rows.length && <p>No connected providers support this mode.</p>}
+        </fieldset>
+      )}
+    </ReadingDialog>
   );
 }

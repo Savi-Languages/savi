@@ -17,6 +17,7 @@ JSON body (`CaptureSubtitlesBody`):
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `captureId` | string | Yes | The session id from `/v2/capture/start`. |
+| `playbackGeneration` | string | When opted in | Value returned by the start that issued this request. |
 | `content` | string | Yes | The full subtitle file content. |
 | `format` | string | Yes | Must be `"srt"` or `"vtt"`; any other value is rejected with `400`. |
 
@@ -28,6 +29,8 @@ JSON body (`CaptureSubtitlesBody`):
 | `400 Bad Request` | Unsupported `format` (`{ "error": "unsupported format '<other>'" }`). |
 | `401 Unauthorized` | Missing/wrong token. |
 | `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
+| `409 Conflict` | The request identifies a different account from the live capture owner. |
+| `409 Conflict` | The generation is stale or missing for an opted-in capture. The current capture is unaffected. |
 | `500 Internal Server Error` | Manifest write failure. |
 
 ```json
@@ -36,7 +39,10 @@ JSON body (`CaptureSubtitlesBody`):
 
 ## Behaviour
 
-Validates the format, then `CaptureManager::set_subtitles` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v2/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. No event rows written.
+Verified writes must match the live capture's account and sync server. A token refresh for the same account keeps ownership. If an offline or LAN-only write arrives without verified ownership, the capture can continue locally and becomes ineligible for automatic Drive sync.
+
+
+Validates the format, then `CaptureManager::set_subtitles_from` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v2/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. No event rows written.
 
 ## Related
 

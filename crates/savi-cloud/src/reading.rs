@@ -6,11 +6,11 @@ use crate::{
     AppState,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -27,7 +27,7 @@ pub struct Word {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCue {
-    pub index: usize,
+    pub index: u64,
     pub start_ms: i64,
     pub end_ms: i64,
 }
@@ -229,7 +229,10 @@ impl Document {
         let mut last_start = -1;
         for s in &self.sentences {
             if s.source_cue.as_ref().is_some_and(|c| {
-                c.index > 50000 || !valid_time(Some(c.start_ms), Some(c.end_ms))
+                // This indexes the original track, independent of the size of
+                // the imported excerpt. Its JavaScript client uses a Number.
+                c.index > 9_007_199_254_740_991
+                    || !valid_time(Some(c.start_ms), Some(c.end_ms))
             }) {
                 return Err("Invalid source cue");
             }
@@ -295,21 +298,58 @@ pub async fn list(
 ) -> ApiResult<Json<serde_json::Value>> {
     Ok(Json(serde_json::json!({
     "books":s.store.reading_list(&user).await?,
-     "capabilities":["episode-reading-v1", "device-capture-reading-v1"]
+     "capabilities":["episode-reading-v1", "device-capture-reading-v1",
+        "compact-progress-v1"]
     })))
 }
+#[derive(Default, Deserialize)]
+pub struct ReadOptions {
+    #[serde(default)]
+    compact: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ReadingResponse {
+    Full(Box<Record>),
+    Checkpoint {
+        progress: Progress,
+        version: i64,
+        #[serde(rename = "updatedAtMs")]
+        updated_at_ms: i64,
+    },
+}
+
+impl ReadingResponse {
+    fn checkpoint(summary: Summary) -> Self {
+        Self::Checkpoint {
+            progress: summary.progress,
+            version: summary.version,
+            updated_at_ms: summary.updated_at_ms,
+        }
+    }
+}
+
 pub async fn get(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-) -> ApiResult<Json<Record>> {
-    s.store
-        .reading_get(&user, &id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
-        })
+    Query(options): Query<ReadOptions>,
+) -> ApiResult<Json<ReadingResponse>> {
+    let response = if options.compact {
+        s.store
+            .reading_summary(&user, &id)
+            .await?
+            .map(ReadingResponse::checkpoint)
+    } else {
+        s.store
+            .reading_get(&user, &id)
+            .await?
+            .map(|r| ReadingResponse::Full(Box::new(r)))
+    };
+    response.map(Json).ok_or_else(|| {
+        ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
+    })
 }
 pub async fn create(
     State(s): State<Arc<AppState>>,
@@ -343,38 +383,74 @@ pub async fn create(
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     pub expected_version: i64,
-    pub progress: Progress,
+    progress: ProgressChanges,
+}
+
+// Omitted fields keep their saved values. Explicit false, zero, [], and a
+// null audioFileId are edits, e.g. unlinking a book from its Drive audio.
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct ProgressChanges {
+    started_at_ms: Option<i64>,
+    last_read_at_ms: Option<i64>,
+    #[serde(deserialize_with = "present")]
+    sentence: Option<usize>,
+    #[serde(deserialize_with = "present")]
+    audio_ms: Option<i64>,
+    #[serde(deserialize_with = "present")]
+    finished: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    archived: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    bookmarks: Option<Vec<usize>>,
+    #[serde(deserialize_with = "present")]
+    audio_file_id: Option<Option<String>>,
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+impl ProgressChanges {
+    fn apply(self, previous: Progress) -> ApiResult<Progress> {
+        if self == Self::default() {
+            return Err(ApiError::bad_request("No reading progress supplied"));
+        }
+        Ok(Progress {
+            started_at_ms: self.started_at_ms.or(previous.started_at_ms),
+            last_read_at_ms: self.last_read_at_ms.or(previous.last_read_at_ms),
+            sentence: self.sentence.unwrap_or(previous.sentence),
+            audio_ms: self.audio_ms.unwrap_or(previous.audio_ms),
+            finished: self.finished.unwrap_or(previous.finished),
+            archived: self.archived.unwrap_or(previous.archived),
+            bookmarks: self.bookmarks.unwrap_or(previous.bookmarks),
+            audio_file_id: self.audio_file_id.unwrap_or(previous.audio_file_id),
+        })
+    }
 }
 pub async fn update(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
-    Json(mut body): Json<Update>,
-) -> ApiResult<Json<Record>> {
-    let Some(old) = s.store.reading_get(&user, &id).await? else {
+    Query(options): Query<ReadOptions>,
+    Json(body): Json<Update>,
+) -> ApiResult<Json<ReadingResponse>> {
+    let Some(old) = s.store.reading_summary(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
     };
-    // Older clients do not know these fields. Preserve recency instead of
-    // clearing it.
-    body.progress.started_at_ms =
-        body.progress.started_at_ms.or(old.progress.started_at_ms);
-    body.progress.last_read_at_ms = body
-        .progress
-        .last_read_at_ms
-        .or(old.progress.last_read_at_ms);
-    let p = &body.progress;
+    let p = body.progress.apply(old.progress.clone())?;
     if body.expected_version < 1
-        || p.sentence >= old.document.sentences.len()
+        || p.sentence >= old.sentence_count
         || p.audio_ms < 0
         || p.audio_ms > 604800000
         || [p.started_at_ms, p.last_read_at_ms]
             .into_iter()
             .flatten()
-            .any(|t| t < 0 || t > 9007199254740991)
+            .any(|t| !(0..=9_007_199_254_740_991).contains(&t))
         || p.bookmarks.len() > 5000
-        || p.bookmarks
-            .iter()
-            .any(|i| *i >= old.document.sentences.len())
+        || p.bookmarks.iter().any(|i| *i >= old.sentence_count)
         || p.audio_file_id.as_ref().is_some_and(|id| {
             id.is_empty()
                 || id.len() > 200
@@ -385,16 +461,30 @@ pub async fn update(
     {
         return Err(ApiError::bad_request("Invalid reading progress"));
     }
-    s.store
-        .reading_update(&user, &id, body.expected_version, body.progress)
-        .await?
-        .map(Json)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::CONFLICT,
-                "Progress changed on another device. Reload before saving.",
-            )
-        })
+    // Merge only onto the version the caller saw. The conditional write also
+    // checks this version in case another device saves after the read above.
+    if old.version != body.expected_version {
+        return Err(progress_conflict());
+    }
+    let result = if options.compact {
+        s.store
+            .reading_checkpoint(&user, old, p)
+            .await?
+            .map(ReadingResponse::checkpoint)
+    } else {
+        s.store
+            .reading_update(&user, &id, body.expected_version, p)
+            .await?
+            .map(|r| ReadingResponse::Full(Box::new(r)))
+    };
+    result.map(Json).ok_or_else(progress_conflict)
+}
+
+fn progress_conflict() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "Progress changed on another device. Reload before saving.",
+    )
 }
 
 #[derive(Deserialize)]
@@ -424,42 +514,10 @@ pub async fn evidence(
     let analyzer = s.analyzers.get(lang).ok_or_else(|| {
         ApiError::not_implemented("No analyzer for this language")
     })?;
-    let projections = crate::routes::projections(&s, &user, lang).await?;
-    let mature = savi_core::review::known_lemmas(
-        &projections.deck,
-        savi_core::review::Direction::Comprehension,
-    );
-    let snapshot = s
-        .store
-        .watch_context_get(&user, &format!("anki:{lang}"))
-        .await?
-        .map(|raw| {
-            serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(
-                &raw,
-            )
-        })
-        .transpose()
-        .map_err(|_| ApiError::internal("Anki evidence needs refreshing"))?;
-    let now = savi_core::event::now_ms();
-    let baseline =
-        crate::watch_selection::knowledge_baseline(&s, &user).await?;
+    let knowledge =
+        crate::reading_knowledge::ReadingKnowledge::load(&s, &user, lang)
+            .await?;
     let result = tokio::task::spawn_blocking(move || {
-        let entries = snapshot
-            .as_ref()
-            .filter(|v| {
-                v.observed_at_ms <= now
-                    && now - v.observed_at_ms <= 30 * 86400000
-            })
-            .map(|v| v.entries.as_slice())
-            .unwrap_or(&[]);
-        let mut anki = std::collections::HashMap::<&str, bool>::new();
-        for entry in entries {
-            let known =
-                entry.reviewed && !entry.suspended && entry.interval_days >= 21;
-            anki.entry(&entry.text)
-                .and_modify(|v| *v |= known)
-                .or_insert(known);
-        }
         let mut rows = vec![];
         for (i, sentence) in record
             .document
@@ -481,32 +539,8 @@ pub async fn evidence(
                     tokens.push(serde_json::json!({ "text": text }));
                 }
                 cursor += offset + t.surface.len();
-                let agg = projections.aggs.get(&t.lemma);
-                let reviewed = projections
-                    .deck
-                    .cards
-                    .get(&(
-                        t.lemma.clone(),
-                        savi_core::review::Direction::Comprehension,
-                    ))
-                    .is_some_and(|c| c.senses.values().any(|v| v.reviews > 0));
-                let matching =
-                    [anki.get(t.lemma.as_str()), anki.get(t.surface.as_str())];
-                let known = matching.iter().any(|e| e.is_some_and(|v| *v))
-                    || agg.and_then(|a| a.bucket())
-                        == Some(savi_core::vocab::Bucket::Known)
-                    || (mature.contains(&t.lemma) && reviewed);
-                let status = if known {
-                    "known"
-                } else if reviewed || matching.iter().any(|e| e.is_some()) {
-                    "studied"
-                } else if agg.is_some() {
-                    "encountered"
-                } else if baseline == "recorded_history_complete" {
-                    "new_to_baseline"
-                } else {
-                    "no_evidence"
-                };
+                let status =
+                    knowledge.status(&t.lemma, &t.surface, t.is_reportable());
                 tokens.push(serde_json::json!({
                     "text":t.surface,
                     "lemma":t.lemma,
@@ -523,8 +557,8 @@ pub async fn evidence(
         }
         serde_json::json!({
             "sentences":rows,
-            "baseline":baseline,
-            "ankiObservedAtMs":snapshot.map(|s|s.observed_at_ms)
+            "baseline":knowledge.baseline,
+            "ankiObservedAtMs":knowledge.observed_at_ms
         })
     })
     .await

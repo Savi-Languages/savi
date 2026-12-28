@@ -2,6 +2,16 @@
  * can switch palettes with data-coast without restyling the rest of the app. */
 :root,
 [data-coast="dark"] {
+  color-scheme: dark;
+  --coast-switch: #576e89;
+  --coast-capture-alt: #126d8d;
+  --coast-danger: #ff9fa8;
+  --coast-success: #72deb5;
+  --coast-warning: #ffbf65;
+  --coast-warning-surface: #402e0f;
+  --coast-line: #263852;
+  --coast-inverse: #091524;
+  --coast-wash: #17345c;
   --coast-canvas: #091524;
   --coast-surface: #102139;
   --coast-soft: #192b42;
@@ -14,6 +24,16 @@
 }
 
 [data-coast="light"] {
+  color-scheme: light;
+  --coast-capture-alt: #117397;
+  --coast-danger: #b32636;
+  --coast-success: #00684f;
+  --coast-warning: #895100;
+  --coast-warning-surface: #fff3bd;
+  --coast-line: #e1e9f2;
+  --coast-inverse: #ffffff;
+  --coast-switch: #afc0d5;
+  --coast-wash: #eaf2ff;
   --coast-canvas: #ffffff;
   --coast-surface: #ffffff;
   --coast-soft: #f1f5f9;
@@ -26,9 +46,16 @@
 }
 
 :root {
+  --coast-destructive-fill: #bd3548;
+  --coast-chart-watch: #90bfff;
+  --coast-chart-review: #009f8c;
+  --coast-night-bg: #091524;
+  --coast-night-text: #f4f8ff;
+  --coast-scrim-ink: #101e33;
   --coast-control: 48px;
   --coast-space-1: 4px;
   --coast-space-2: 8px;
+  --coast-control-radius: 13px;
   --coast-choice-radius: 30px;
   --coast-shelf-label: 0.9375rem;
   --coast-label: 0.875rem;
@@ -38,5 +65,192 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --coast-quick: 0ms;
+  }
+}
+
+/* Studio screen artwork and surface roles. */
+[data-coast-studio] {
+  --coast-studio-bg: #fff;
+  --coast-studio-surface: #fff;
+  --coast-studio-panel: #f5f8fb;
+  --coast-studio-soft: #f1f5f9;
+  --coast-studio-line: #e1e9f2;
+  --coast-studio-ink: #101e33;
+  --coast-studio-muted: #4b617e;
+  --coast-studio-faint: #7486a0;
+  --coast-studio-sea: #1658df;
+  --coast-studio-bright: #1355e5;
+  --coast-studio-wash: #eaf2ff;
+  --coast-studio-wash2: #dbeaff;
+  --coast-studio-sky: #90bfff;
+  --coast-studio-sky2: #b9d8ff;
+  --coast-studio-deep: #123e99;
+  --coast-studio-sea2: #093aae;
+  --coast-studio-switch: #afc0d5;
+  --coast-studio-green: #006f59;
+  --coast-studio-mint: #e1f6ef;
+  --coast-studio-red: #b32636;
+  --coast-studio-rose: #fff0f1;
+  --coast-studio-orange: #995412;
+  --coast-studio-sun: #ffca37;
+  --coast-studio-amber: #fff3bd;
+  --coast-studio-shadow: 0 18px 64px #0d254924, 0 1px 4px #0d254911;
+  --coast-studio-ring: 0 0 0 3px #408aff44;
+  --r: 18px;
+  --r2: 13px;
+  --sans: DM, "Segoe UI", system-ui, sans-serif;
+  --jp:
+    "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo,
+    "Noto Sans JP", sans-serif;
+  --serif:
+    "Yu Mincho", YuMincho, "Hiragino Mincho ProN", "Noto Serif JP", serif;
+  --e: cubic-bezier(0.22, 0.75, 0.22, 1);
+  color-scheme: light;
+  color: var(--coast-studio-ink);
+  background: var(--coast-studio-bg);
+  font: 16px/1.46 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizelegibility;
+  letter-spacing: -0.014em;
+}
+[data-coast-studio][data-theme="dark"],
+[data-coast="dark"] [data-coast-studio]:not([data-theme]) {
+  color-scheme: dark;
+  --coast-studio-bg: #091524;
+  --coast-studio-surface: #102139;
+  --coast-studio-panel: #101e31;
+  --coast-studio-soft: #192b42;
+  --coast-studio-line: #263852;
+  --coast-studio-ink: #f4f8ff;
+  --coast-studio-muted: #aec3dc;
+  --coast-studio-faint: #92a8c2;
+  --coast-studio-sea: #8ec0ff;
+  --coast-studio-bright: #2462de;
+  --coast-studio-wash: #17345c;
+  --coast-studio-wash2: #234679;
+  --coast-studio-sky: #4878b6;
+  --coast-studio-sky2: #365a90;
+  --coast-studio-deep: #a2caff;
+  --coast-studio-sea2: #c7ddff;
+  --coast-studio-switch: #496181;
+  --coast-studio-green: #7aded1;
+  --coast-studio-mint: #113835;
+  --coast-studio-red: #ff9fa8;
+  --coast-studio-rose: #42222a;
+  --coast-studio-orange: #ffbc73;
+  --coast-studio-amber: #402e0f;
+  --coast-studio-shadow: 0 18px 64px #0006, 0 1px 4px #0003;
+}
+[data-coast-studio] {
+  --coast-studio-color-0: white;
+  --coast-studio-background-1: rgb(13, 72, 196);
+  --coast-studio-box-shadow-2: rgba(14, 86, 228, 0.145) 0px 4px 15px;
+  --coast-studio-box-shadow-3:
+    rgba(19, 46, 76, 0.07) 0px 1px 5px, rgba(19, 46, 76, 0.08) 0px 1px 2px;
+  --coast-studio-box-shadow-4:
+    rgba(8, 44, 95, 0.145) 0 2px 5px, rgba(24, 76, 148, 0.094) 0 0 0 1px;
+  --coast-studio-box-shadow-5:
+    rgba(10, 50, 81, 0.075) 0px 0px 0px 1px,
+    rgba(10, 50, 81, 0.063) 0px 12px 55px;
+  --coast-studio-background-6: rgb(9, 21, 38);
+  --coast-studio-background-7: rgb(14, 32, 56);
+  --coast-studio-box-shadow-8: rgba(9, 42, 89, 0.14) 0px 5px 27px;
+  --coast-studio-background-9: rgba(255, 255, 255, 0.65);
+  --coast-studio-color-10: rgb(18, 84, 222);
+  --coast-studio-box-shadow-11: rgb(181, 208, 255) 0px 0px 0px 1px inset;
+  --coast-studio-border-12: 1px solid rgb(181, 208, 255);
+  --coast-studio-box-shadow-13: rgba(5, 36, 82, 0.075) 0px 4px 10px;
+  --coast-studio-background-14: rgb(190, 227, 255);
+  --coast-studio-color-15: rgb(13, 45, 91);
+  --coast-studio-background-16: linear-gradient(
+    98deg,
+    rgb(190, 227, 255) 0%,
+    rgb(190, 227, 255) 31%,
+    rgba(190, 227, 255, 0.88) 40%,
+    rgba(190, 227, 255, 0) 63%
+  );
+  --coast-studio-background-17: rgba(255, 255, 255, 0.91);
+  --coast-studio-background-18: linear-gradient(
+    98deg,
+    rgb(194, 228, 255) 0%,
+    rgb(194, 228, 255) max(30%, 100% - 336px),
+    rgba(194, 228, 255, 0.79) max(38%, 100% - 286px),
+    rgba(194, 228, 255, 0) max(59%, 100% - 182px)
+  );
+  --coast-studio-background-19: highlight;
+  --coast-studio-color-20: highlighttext;
+  --coast-studio-color-21: canvastext;
+  --coast-studio-background-22: canvas;
+  --coast-studio-outline-color-23: graytext;
+}
+[data-coast-studio],
+[data-coast-art],
+.auth.entry {
+  --coast-art-c2e4ff: #c2e4ff;
+  --coast-art-ffcd3d: #ffcd3d;
+  --coast-art-e9f6ff: #e9f6ff;
+  --coast-art-80beff: #80beff;
+  --coast-art-337efd: #337efd;
+  --coast-art-1052d3: #1052d3;
+  --coast-art-ffffff: #ffffff;
+  --coast-art-072f87: #072f87;
+  --coast-art-ff6036: #ff6036;
+  --coast-art-a3e7df: #a3e7df;
+  --coast-art-ffef84: #ffef84;
+  --coast-art-278374: #278374;
+  --coast-art-064e4d: #064e4d;
+  --coast-art-f44628: #f44628;
+  --coast-art-fff: #fff;
+  --coast-art-5abe9f: #5abe9f;
+  --coast-art-ffd73a: #ffd73a;
+  --coast-art-fc531a: #fc531a;
+  --coast-art-ef3616: #ef3616;
+  --coast-art-ff7715: #ff7715;
+  --coast-art-00634a: #00634a;
+  --coast-art-c0e068: #c0e068;
+  --coast-art-a5eee5: #a5eee5;
+  --coast-art-008782: #008782;
+  --coast-art-00b397: #00b397;
+  --coast-art-07575b: #07575b;
+  --coast-art-ffc640: #ffc640;
+  --coast-art-0c6b61: #0c6b61;
+  --coast-art-ff9f00: #ff9f00;
+  --coast-art-ff620d: #ff620d;
+  --coast-art-076255: #076255;
+  --coast-art-ff8524: #ff8524;
+  --coast-art-f54a0e: #f54a0e;
+  --coast-art-095f4e: #095f4e;
+  --coast-art-199a5d: #199a5d;
+  --coast-art-ffe77a: #ffe77a;
+  --coast-art-ffa509: #ffa509;
+  --coast-art-ffe258: #ffe258;
+  --coast-art-ef5f0e: #ef5f0e;
+  --coast-art-ffdf50: #ffdf50;
+}
+
+:root[data-reduce-motion] {
+  --coast-quick: 0ms;
+}
+:root[data-reduce-motion] *,
+:host-context([data-reduce-motion]) * {
+  transition-duration: 0s !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
+:root {
+  --coast-review-card: #7bb3ff;
+  --coast-review-shadow: 0 6px 13px #123d911c;
+  --coast-vinyl-shadow: 0 17px 36px -19px #0d3c893b, 0 0 0 1px #164a8f0c;
+  --coast-vinyl-edge: #ffffff40;
+  --coast-vinyl-grooves: 0 0 0 6px #ffffff12, inset 0 0 0 5px #ffffff10;
+  --coast-vinyl-button: 0 0 0 7px #ffffff45, 0 7px 21px #0c245b26;
+  --coast-vinyl-ink: #1253e4;
+}
+
+@media (max-width: 767px) {
+  :root {
+    --coast-sheet-height: 70dvh;
   }
 }

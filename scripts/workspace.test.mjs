@@ -2,20 +2,32 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
-  writeFileSync, existsSync, realpathSync, symlinkSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+  realpathSync,
+  symlinkSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 
-test("concurrent claims, release, grace period and safe retirement",
+test(
+  "concurrent claims, release, " + "grace period and safe retirement",
   async (t) => {
-    const home = mkdtempSync(join(tmpdir(), "workspace-test-"));
+    const home = mkdtempSync(
+      join(realpathSync.native(tmpdir()), "workspace-test-"),
+    );
     t.after(() => {
-      assert.equal(resolve(home, ".."), resolve(tmpdir()));
-      assert.equal(realpathSync(home), join(realpathSync(tmpdir()),
-        basename(home)));
+      assert.equal(resolve(home, ".."), realpathSync.native(tmpdir()));
+      assert.equal(
+        realpathSync.native(home),
+        join(realpathSync.native(tmpdir()), basename(home)),
+      );
       rmSync(home, { recursive: true });
     });
     const cwd = join(home, "fixture");
@@ -40,8 +52,12 @@ test("concurrent claims, release, grace period and safe retirement",
       const proc = spawn(process.execPath, [src, "start", task], opts);
       let text = "";
       let err = "";
-      proc.stdout.on("data", (b) => { text += b; });
-      proc.stderr.on("data", (b) => { err += b; });
+      proc.stdout.on("data", (b) => {
+        text += b;
+      });
+      proc.stderr.on("data", (b) => {
+        err += b;
+      });
       const [code] = await once(proc, "close");
       assert.equal(code, 0, err);
       return JSON.parse(text);
@@ -49,8 +65,9 @@ test("concurrent claims, release, grace period and safe retirement",
     const jobs = await Promise.all([parallel("one"), parallel("two")]);
     const main = jobs.find((job) => !job.temporary);
     const other = jobs.find((job) => job.temporary);
-    assert.equal(main.path, cwd);
-    assert.ok(other.path.startsWith(join(home, ".codex", "worktrees")));
+    assert.equal(realpathSync.native(main.path), realpathSync.native(cwd));
+    const expectedRoot = join(realpathSync.native(home), ".codex", "worktrees");
+    assert.ok(realpathSync.native(other.path).startsWith(expectedRoot));
     assert.equal(other.parent, main.parent);
     const clean = () => cli("cleanup", "--apply");
     const review = cli("start", "readonly", "--parallel");
@@ -62,8 +79,9 @@ test("concurrent claims, release, grace period and safe retirement",
     const report = () => clean().reports.find((r) => r.id === other.id);
     const archive = join(home, "released.json");
     const fromList = (...extra) =>
-      cli("cleanup", ...extra, "--archive-released", archive).reports
-        .find((v) => v.id === other.id);
+      cli("cleanup", ...extra, "--archive-released", archive).reports.find(
+        (v) => v.id === other.id,
+      );
     assert.equal(report().state, "active");
     assert.throws(() => cli("finish", "unknown"));
     assert.throws(() => cli("start", "../bad"));
@@ -122,8 +140,10 @@ test("concurrent claims, release, grace period and safe retirement",
     assert.ok(existsSync(other.path));
     const retired = report();
     assert.equal(retired.state, "retired");
-    assert.equal(readFileSync(join(retired.savedBuilds,
-      "node_modules/test"), "utf8"), "retained");
+    assert.equal(
+      readFileSync(join(retired.savedBuilds, "node_modules/test"), "utf8"),
+      "retained",
+    );
     assert.ok(!existsSync(other.path));
     git("rev-parse", "--verify", other.branch);
     cli("finish", main.id);
@@ -131,8 +151,10 @@ test("concurrent claims, release, grace period and safe retirement",
     writeFileSync(join(cwd, "unfinished"), "keep");
     const snapshot = cli("backup");
     assert.equal(snapshot.worktrees, 1);
-    assert.equal(readFileSync(join(snapshot.dest,
-      "0/untracked/unfinished"), "utf8"), "keep");
+    assert.equal(
+      readFileSync(join(snapshot.dest, "0/untracked/unfinished"), "utf8"),
+      "keep",
+    );
     const parked = cli("start", "independent");
     assert.ok(parked.temporary);
     git("-C", parked.path, "commit", "--allow-empty", "-m", "Local");
@@ -148,9 +170,10 @@ test("concurrent claims, release, grace period and safe retirement",
     cli("finish", task.id);
     copyFileSync(registry, archive);
     const archived = cli("cleanup", "--apply", "--archive-released", archive);
-    assert.deepEqual(archived.reports.map((v) => v.state), [
-      "excluded", "retired",
-    ]);
+    assert.deepEqual(
+      archived.reports.map((v) => v.state),
+      ["excluded", "retired"],
+    );
     assert.ok(existsSync(survivor.path));
     git("rev-parse", "--verify", task.branch);
     git("rev-parse", "--verify", "refs/savi/finished/" + task.id);
@@ -164,4 +187,5 @@ test("concurrent claims, release, grace period and safe retirement",
     assert.equal(old.reports[0].state, "reconciled");
     git("rev-parse", "--verify", stale.branch);
     assert.deepEqual(cli("status").reports, []);
-  });
+  },
+);

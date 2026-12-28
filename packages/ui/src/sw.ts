@@ -36,8 +36,9 @@ import {
 } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
 import {
-  DRIVE_TOKEN,
+  DRIVE_AUDIO_SCOPE,
   requestDriveToken,
+  supportsScopedDriveAudio,
   type TokenClients,
 } from "./lib/swDriveToken";
 
@@ -65,6 +66,7 @@ interface SwGlobal {
   skipWaiting(): Promise<void>;
   clients: TokenClients & { claim(): Promise<void> };
   caches: CacheStorage;
+  registration: Pick<ServiceWorkerRegistration, "active">;
   location: { origin: string };
 }
 
@@ -76,29 +78,23 @@ const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
 const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
 const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
 
-// The Drive access token, pushed by the page (DRIVE_TOKEN message) or pulled
-// from it on demand (lib/swDriveToken.ts), and held in memory only — never
-// cached, dies with the worker. Dying is routine (Android kills idle workers
-// within ~30 s), which is why a missing token is re-requested rather than
-// answered with a 401. The /drive-audio proxy injects it as the Authorization
-// header the <audio> element cannot set.
-let driveToken: string | null = null;
-
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
 sw.addEventListener("install", (event) => {
   event.waitUntil(
-    sw.caches.open(SHELL_CACHE).then((cache) =>
-      // cache:"reload" bypasses the HTTP cache so the precache is fresh.
-      cache.addAll(
+    (async () => {
+      const cache = await sw.caches.open(SHELL_CACHE);
+      await cache.addAll(
         __PRECACHE_MANIFEST__.map(
           (url) => new Request(url, { cache: "reload" }),
         ),
-      ),
-    ),
+      );
+      // Replace controllers that can retain and share a Drive bearer.
+      const active = sw.registration.active;
+      if (active && !(await supportsScopedDriveAudio(active)))
+        await sw.skipWaiting();
+    })(),
   );
-  // No skipWaiting() here: updates wait until the page applies them
-  // (SKIP_WAITING message) or all clients close — the update-prompt pattern.
 });
 
 sw.addEventListener("activate", (event) => {
@@ -119,11 +115,11 @@ sw.addEventListener("activate", (event) => {
 sw.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
-  const msg = data as { type?: unknown; token?: unknown };
-  if (msg.type === "SKIP_WAITING") {
+  const msg = data as { type?: unknown };
+  if (msg.type === DRIVE_AUDIO_SCOPE) {
+    event.ports[0]?.postMessage(DRIVE_AUDIO_SCOPE);
+  } else if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
-  } else if (msg.type === DRIVE_TOKEN && typeof msg.token === "string") {
-    driveToken = msg.token;
   }
 });
 
@@ -172,23 +168,10 @@ const driveAudio = createDriveAudioProxy({
   hasToken: async (clientId) => (await driveTokenFor(clientId, false)) !== null,
 });
 
-/** The pull in flight, shared: a restarted worker typically sees several
- *  range requests at once, and each must not make the page mint its own. */
-let tokenPull: Promise<string | null> | null = null;
-
-/** A token to use: the held one, else one pulled from a page. `force` discards
- *  the held one first (Drive just rejected it). */
-async function driveTokenFor(
-  clientId: string,
-  force: boolean,
-): Promise<string | null> {
-  if (driveToken && !force) return driveToken;
-  tokenPull ??= requestDriveToken(sw.clients, clientId, force).finally(() => {
-    tokenPull = null;
-  });
-  const fresh = await tokenPull;
-  if (fresh) driveToken = fresh;
-  return fresh;
+// The page owns credentials and expires them on sign-out. Never keep a
+// worker-wide bearer or share an in-flight token request across tabs.
+function driveTokenFor(clientId: string, force: boolean) {
+  return requestDriveToken(sw.clients, clientId, force);
 }
 
 /** GET a Drive URL with the bearer, re-pulling the token and retrying ONCE on a
@@ -204,6 +187,7 @@ async function driveFetch(
   if (!token) return null;
   let res = await fetch(url, {
     headers: { ...headers, authorization: `Bearer ${token}` },
+    cache: "no-store",
     signal,
   });
   if (res.status === 401) {
@@ -211,6 +195,7 @@ async function driveFetch(
     if (!token) return res;
     res = await fetch(url, {
       headers: { ...headers, authorization: `Bearer ${token}` },
+      cache: "no-store",
       signal,
     });
   }

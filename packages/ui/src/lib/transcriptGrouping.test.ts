@@ -34,8 +34,10 @@ describe("groupTranscriptLines", () => {
   it("keeps consecutive speakers in separate rows", () => {
     const first = line(1, "- Espera", 0);
     const second = line(2, "- Un momento", 800);
-    expect(groupTranscriptLines([first, second]).map((g) => g.lines))
-      .toEqual([[first], [second]]);
+    expect(groupTranscriptLines([first, second]).map((g) => g.lines)).toEqual([
+      [first],
+      [second],
+    ]);
   });
 
   it.each([

@@ -1,3 +1,6 @@
+import type { PlaybackHandoff } from "../lib/playbackHandoff";
+import RecapReel, { ReportGloss } from "./RecapReel";
+import "../coast/report.css";
 import LoadingLabel from "./LoadingLabel";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import {
@@ -13,7 +16,7 @@ import {
 import { api as cloudApi } from "../lib/instances";
 import { resolveSidecar } from "../lib/audioSource";
 import { recapPlan } from "../lib/recapPlan";
-import { displayTitle } from "../lib/episodeDisplay";
+import { episodeLabel } from "../lib/episodeDisplay";
 import { formatDuration } from "../lib/format";
 import { PlaybackElement } from "../lib/playbackElement";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +32,8 @@ import Icon from "./Icon";
 interface Props {
   episode: LibraryEpisode;
   onBack(): void;
+  handoff?: PlaybackHandoff;
+  playerMinimized?: boolean;
 }
 
 interface RecapState {
@@ -37,9 +42,18 @@ interface RecapState {
   words: string[] | null;
 }
 
-export default function SynthesisView({ episode, onBack }: Props) {
+export default function SynthesisView({
+  episode,
+  onBack,
+  handoff,
+  playerMinimized,
+}: Props) {
+  const [reel, openReel] = useState(false);
+  const [tab, choose] = useState<"new" | "wordBox" | null>(null);
+  const [source, setSource] = useState<Sidecar | null>(null);
   const [report, setReport] = useState<SynthesisReport | null>(null);
   const [error, setError] = useState<SaviError | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [removed, setRemoved] = useState<ReadonlySet<string>>(
     new Set<string>(),
   );
@@ -65,10 +79,20 @@ export default function SynthesisView({ episode, onBack }: Props) {
           if (episode.source === "drive")
             sidecar = await resolveSidecar(episode);
           if (generation !== loadGeneration.current) return;
-          const result = await studyEpisode(episode, sidecar);
+          const result = sidecar
+            ? await studyEpisode(episode, sidecar)
+            : await studyEpisode(episode);
           if (generation === loadGeneration.current) {
             setTranscript(null);
             setReport(result.synthesis);
+            if (sidecar) setSource(sidecar);
+            else if (episode.source === "daemon") {
+              void resolveSidecar(episode)
+                .then((r) => {
+                  if (generation === loadGeneration.current) setSource(r);
+                })
+                .catch(() => {});
+            }
           }
         } catch (error) {
           if (generation !== loadGeneration.current) return;
@@ -148,7 +172,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
       } else {
         if (!canBuildLocalRecap())
           throw Error(
-            "Open this recording in the native Savi app to build a recap.",
+            "Open this recording in the native Soak app to build a recap.",
           );
         const sidecar = await resolveSidecar(episode);
         const analysis = await studyEpisode(episode, sidecar);
@@ -158,6 +182,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
         const result = await buildLocalRecap(episode, plan.segments);
         setRecap({ src: result.url, words: plan.words });
       }
+      openReel(true);
       trackAnalyticsEvent({
         event: "recap_built",
         properties: { word_count: wordCount },
@@ -177,10 +202,23 @@ export default function SynthesisView({ episode, onBack }: Props) {
     if (!report) return;
     // Optimistic removal — the daemon write rides the offline queue.
     setRemoved((prev) => new Set(prev).add(entry.lemma));
-    trackAnalyticsEvent({ event: "word_marked_known" });
+    setSaveError("");
     void queue
       .enqueue("markKnown", { lang: report.lang, lemma: entry.lemma })
-      .then(drainSoon);
+      .then(
+        () => {
+          trackAnalyticsEvent({ event: "word_marked_known" });
+          drainSoon();
+        },
+        () => {
+          setRemoved((prev) => {
+            const next = new Set(prev);
+            next.delete(entry.lemma);
+            return next;
+          });
+          setSaveError("Could not save " + entry.lemma + ". Please try again.");
+        },
+      );
   };
 
   const visible = (entries: SynthesisEntry[]) =>
@@ -192,26 +230,49 @@ export default function SynthesisView({ episode, onBack }: Props) {
       ? Math.round((report.knownTokens / report.reportableTokens) * 100)
       : null;
 
+  const metrics = source ? transcriptReport(source) : null;
+  const activeTab = tab ?? (report?.wordBox.length ? "wordBox" : "new");
+  if (reel && recap?.words?.length)
+    return (
+      <RecapReel
+        key={recap.src}
+        src={recap.src}
+        words={recap.words}
+        report={report}
+        sidecar={source}
+        close={() => openReel(false)}
+        rebuild={buildRecap}
+        busy={recapBusy}
+        notice={recapNotice}
+        handoff={handoff}
+        playerMinimized={playerMinimized}
+      />
+    );
   return (
-    <div className="overlay">
-      <header className="topbar">
-        <button
-          className="icon-btn"
-          aria-label="Back to player"
-          onClick={onBack}
-        >
-          <Icon name="back" size={22} />
+    <div
+      className={
+        playerMinimized
+          ? "overlay report-page above-player"
+          : "overlay report-page"
+      }
+    >
+      <main>
+        <button aria-label="Back to player" onClick={onBack}>
+          <Icon name="back" size={20} />
         </button>
-        <h1 className="topbar-title">Study report</h1>
-      </header>
-
-      <main className="overlay-body">
-        <div className="study-episode-summary">
-          <h2>{displayTitle(episode)}</h2>
+        <div className="report-title">
+          <h1>Study report</h1>
+          <button aria-label="Return to listening" onClick={onBack}>
+            <Icon name="headphones" size={20} />
+          </button>
+        </div>
+        <div className="report-art" aria-hidden="true" />
+        <h2>{episodeLabel(episode)}</h2>
+        {!report && !transcript && (
           <p>
             {formatDuration(episode.durationMs)} · {episode.lineCount} {lines}
           </p>
-        </div>
+        )}
         {error && !transcript && (
           <section className="study-report-state" aria-label="Vocabulary">
             <FaultNotice fault={error} tone="muted" />
@@ -270,83 +331,97 @@ export default function SynthesisView({ episode, onBack }: Props) {
             )}
           </section>
         )}
-        {report && coverage !== null && (
-          <p className="coverage">
-            You knew <strong>{coverage}%</strong> of this episode (
-            {report.knownTokens} of {report.reportableTokens} tokens).
-          </p>
-        )}
 
-        {(report || recap) && (
-          <section>
-            <h2 className="syn-h">
-              Recap reel{" "}
-              <span className="syn-hint">· tricky words, one line each</span>
-            </h2>
-            <div className="recap-card">
-              {recap !== null && (
-                <PlaybackElement
-                  className="recap-audio"
-                  controls
-                  preload="metadata"
-                  src={recap.src}
-                />
-              )}
-              {recap !== null &&
-                recap.words !== null &&
-                recap.words.length > 0 && (
-                  <p className="recap-words">{recap.words.join(" · ")}</p>
-                )}
-              {recapNotice !== null && (
-                <p className="recap-notice">{recapNotice}</p>
-              )}
-              {report &&
-                (recap === null ? (
-                  <button
-                    className="primary-btn recap-build"
-                    onClick={buildRecap}
-                    disabled={recapBusy}
-                    aria-busy={recapBusy}
-                  >
-                    {recapBusy ? (
-                      <LoadingLabel>Building…</LoadingLabel>
-                    ) : (
-                      "Build recap"
-                    )}
-                  </button>
-                ) : (
-                  <button
-                    className="linklike recap-rebuild"
-                    onClick={buildRecap}
-                    disabled={recapBusy}
-                    aria-busy={recapBusy}
-                  >
-                    {recapBusy ? (
-                      <LoadingLabel>Rebuilding…</LoadingLabel>
-                    ) : (
-                      "Rebuild"
-                    )}
-                  </button>
-                ))}
+        {report && coverage !== null && (
+          <section className="report-coverage">
+            <span>Words you knew</span>
+            <strong>{coverage}%</strong>
+            <div>
+              <i style={{ width: coverage + "%" }} />
             </div>
+            {report.knownTokens} of {report.reportableTokens} word occurrences
           </section>
         )}
-
+        {report && (
+          <div className="report-durations">
+            <p>
+              {metrics ? "Time with subtitles" : "Episode length"}
+              <strong>
+                {formatDuration(
+                  metrics?.captionedMs ?? episode.durationMs,
+                ).padStart(5, "0")}
+              </strong>
+            </p>
+            <p>
+              {metrics ? "Lines with text" : "Subtitle lines"}
+              <strong>{metrics?.lines ?? episode.lineCount}</strong>
+            </p>
+          </div>
+        )}
+        {recapNotice && <p role="status">{recapNotice}</p>}
+        {recap && !recap.words?.length && (
+          <section>
+            <h2>Recap reel</h2>
+            <PlaybackElement
+              controls
+              className="recap-audio"
+              ref={(audio) => {
+                if (handoff) handoff.recap = audio;
+              }}
+              onPlay={() => handoff?.playRecap()}
+              preload="metadata"
+              src={recap.src}
+            />
+          </section>
+        )}
         {report && (
           <>
+            {recap?.words?.length ? (
+              <button className="build-recap" onClick={() => openReel(true)}>
+                <Icon name="play" size={17} />
+                Play recap
+              </button>
+            ) : (
+              <button
+                className="build-recap"
+                disabled={recapBusy}
+                aria-busy={recapBusy}
+                onClick={buildRecap}
+              >
+                <Icon name="waveform" size={18} />
+                {recapBusy ? (
+                  <LoadingLabel>Building…</LoadingLabel>
+                ) : recap ? (
+                  "Rebuild"
+                ) : (
+                  "Build recap"
+                )}
+              </button>
+            )}
+            <div className="report-switch">
+              <button
+                aria-pressed={activeTab === "wordBox"}
+                onClick={() => choose("wordBox")}
+              >
+                Word box
+              </button>
+              <button
+                aria-pressed={activeTab === "new"}
+                onClick={() => choose("new")}
+              >
+                New words
+              </button>
+            </div>
+            {saveError && <p role="alert">{saveError}</p>}
             <WordSection
-              title="New words"
-              hint="first encounter"
-              entries={visible(report.new)}
+              lang={report.lang}
+              title={activeTab === "wordBox" ? "Word box" : "New words"}
+              entries={visible(report[activeTab])}
               onKnown={markKnown}
             />
-            <WordSection
-              title="Word box"
-              hint="seen before, not known yet"
-              entries={visible(report.wordBox)}
-              onKnown={markKnown}
-            />
-
+            {visible(report[activeTab]).length === 0 &&
+              visible(report[activeTab === "new" ? "wordBox" : "new"]).length >
+                0 && <p>No words left in this list.</p>}
             {visible(report.new).length === 0 &&
               visible(report.wordBox).length === 0 && (
                 <div className="center-state">
@@ -364,44 +439,43 @@ export default function SynthesisView({ episode, onBack }: Props) {
 }
 
 function WordSection({
+  lang,
   title,
-  hint,
   entries,
   onKnown,
 }: {
+  lang: string;
   title: string;
-  hint: string;
   entries: SynthesisEntry[];
   onKnown(entry: SynthesisEntry): void;
 }) {
   if (entries.length === 0) return null;
   return (
     <section>
-      <h2 className="syn-h">
-        {title}{" "}
-        <span className="syn-hint">
-          · {hint} · {entries.length}
-        </span>
-      </h2>
-      <ul className="syn-list">
+      <ul className="report-list" aria-label={title}>
         {entries.map((entry) => (
-          <li key={entry.lemma} className="syn-row">
+          <li key={entry.lemma} className="report-word">
             <div className="syn-word">
               <span className="syn-lemma">{entry.lemma}</span>
               {entry.reading && entry.reading !== entry.lemma && (
-                <span className="syn-reading">{entry.reading}</span>
+                <span className="syn-reading">
+                  {entry.reading}
+                  <ReportGloss inline word={entry.lemma} lang={lang} />
+                </span>
               )}
             </div>
-            <div className="syn-meta">
-              {entry.pos && <span className="syn-pos">{entry.pos}</span>}
-              <span>×{entry.occurrences}</span>
-            </div>
+            {entry.occurrences > 1 && (
+              <div className="syn-meta">
+                {entry.pos && <span className="syn-pos">{entry.pos}</span>}
+                <span>×{entry.occurrences}</span>
+              </div>
+            )}
             <button
-              className="know-btn"
+              className="report-know"
               onClick={() => onKnown(entry)}
               aria-label={`Mark ${entry.lemma} as known`}
             >
-              I know it
+              I know it <Icon name="check" size={15} />
             </button>
           </li>
         ))}

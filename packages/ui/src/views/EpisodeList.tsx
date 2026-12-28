@@ -1,7 +1,12 @@
+import { EpisodeCover } from "./ShowArtwork";
+import PlaybackSource from "./PlaybackSource";
 import { cachedShow, loadShow, savedShowFilter } from "../lib/relistenCatalog";
 import { computerLibrary } from "../lib/libraryReads";
 import { goBack, navigate } from "../lib/navigation";
-import { readingEpisodeKey } from "../lib/episodeReading";
+import {
+  orderedReadingEpisodes,
+  readingEpisodeKey,
+} from "../lib/episodeReading";
 import { readingProgress, useEpisodeReading } from "./useEpisodeReading";
 import "./library.css";
 import LoadingLabel from "./LoadingLabel";
@@ -29,12 +34,14 @@ import { singleEpisodeId } from "../lib/showLibrary";
 import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
 import { accountSubject } from "../lib/accountSubject";
 import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
+import { retireEpisodeVocabulary } from "../lib/reviewRetirement";
 import {
   nativeEpisodeDownloads,
   withSavedEpisodes,
 } from "../lib/episodeDownloads";
-import PageHeader from "./PageHeader";
-import ShowArtwork from "./ShowArtwork";
+import { ShowHeading } from "./ShowHeading";
+import ReadingDialog from "./ReadingDialog";
+
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
 import { toSaviError } from "../lib/saviError";
@@ -48,7 +55,6 @@ import {
 } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 import FaultNotice from "./FaultNotice";
-import { faultHeadline } from "./faultPresentation";
 
 interface Props {
   onOpen?(episode: LibraryEpisode, episodeQueue: LibraryEpisode[]): void;
@@ -141,21 +147,22 @@ export default function EpisodeList({
       : inShow
         ? (groups.options.find(([key]) => key === showKey)?.[1] ?? "Episodes")
         : showKey === ""
-          ? "Loose episodes"
+          ? "Unsorted recordings"
           : "Episodes";
-  const visibleEpisodes = (
+  const filteredEpisodes =
     singleId !== undefined
       ? langEpisodes.filter((ep) => ep.id === singleId)
       : inShow
         ? langEpisodes.filter((ep) => groups.keyFor(ep) === showKey)
         : showKey === ""
           ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
-          : langEpisodes
-  )
-    // "Latest episodes first" (the spec): newest episode number first — see
-    // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
-    .slice()
-    .sort(compareEpisodesLatestFirst);
+          : langEpisodes;
+  // Within a numbered series, follow the same sequence as the reader.
+  const visibleEpisodes =
+    inShow &&
+    filteredEpisodes.some((ep) => /^S\d+E\d+$/i.test(episodeLabel(ep)))
+      ? orderedReadingEpisodes(filteredEpisodes)
+      : filteredEpisodes.slice().sort(compareEpisodesLatestFirst);
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
   useEffect(() => {
@@ -287,31 +294,14 @@ export default function EpisodeList({
 
   return (
     <div className="library-episodes">
-      {/* The shell owns the app chrome now (SV-22); this header is just the
-          drill-down's own title + back. */}
-      <div className="episode-heading">
-        <PageHeader
-          artwork={
-            showKey && visibleEpisodes[0] && headerTitle ? (
-              <ShowArtwork
-                showKey={showKey}
-                title={headerTitle}
-                captureId={visibleEpisodes[0].captureId}
-              />
-            ) : undefined
-          }
-          title={headerTitle}
-          subtitle={
-            visibleEpisodes.length > 0
-              ? `${visibleEpisodes.length} ` +
-                `episode${visibleEpisodes.length === 1 ? "" : "s"}`
-              : undefined
-          }
-          onBack={onBack}
-          backLabel="Back to shows"
-        />
-      </div>
-
+      <ShowHeading
+        showKey={showKey}
+        captureId={visibleEpisodes[0]?.captureId}
+        title={headerTitle}
+        count={visibleEpisodes.length}
+        language={langName(lang)}
+        back={onBack}
+      />
       {error !== null && (
         <div className="center-state">
           <div>
@@ -334,18 +324,20 @@ export default function EpisodeList({
           {unwired && !audioSync.enabled
             ? "Turn on Google Drive audio sync in Settings to listen to " +
               "episodes from your computer."
-            : merged.length > 0
-              ? `No “${lang}” episodes — the library has ${merged.length} ` +
-                `in other languages. Switch language in settings.`
-              : "No episodes in your library yet — capture one with the " +
-                "browser extension while you watch (or ingest a subtitle + " +
-                "audio pair) and it will show up here."}
+            : showKey === ""
+              ? "No unsorted recordings."
+              : merged.length > 0
+                ? `No “${lang}” episodes — the library has ${merged.length} ` +
+                  `in other languages. Switch language in settings.`
+                : "No episodes in your library yet — capture one with the " +
+                  "browser extension while you watch (or ingest a subtitle + " +
+                  "audio pair) and it will show up here."}
         </div>
       )}
 
-      {visibleEpisodes.length > 0 && (
+      {(visibleEpisodes.length > 0 || (!settled && !error)) && (
         <>
-          {offline && (
+          {offline && visibleEpisodes.length > 0 && (
             <p className="offline-hint">
               Offline — showing downloaded episodes.{" "}
               <button className="linklike inline" onClick={load}>
@@ -354,6 +346,11 @@ export default function EpisodeList({
             </p>
           )}
           <EpisodeRows
+            key={JSON.stringify([
+              showKey,
+              lang,
+              accountSubject(cloudApi.token),
+            ])}
             showKey={showKey}
             rows={visibleEpisodes}
             label={(ep) =>
@@ -399,6 +396,7 @@ export function EpisodeRows({
   remote: DriveEpisode[];
   onDeleted(ep: LibraryEpisode, captureId?: string): void;
 }) {
+  const [detail, setDetail] = useState<string>();
   const reading = useEpisodeReading(showKey);
   const nativeDownloads = nativeEpisodeDownloads();
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -472,6 +470,7 @@ export function EpisodeRows({
   }, [available, nativeDownloads, revision]);
 
   const download = (ep: LibraryEpisode) => {
+    const refreshing = downloads.get(ep.id) === "downloaded";
     setDownload(ep.id, "downloading");
     setDownloadError(null);
     (nativeDownloads && ep.source === "drive"
@@ -484,8 +483,17 @@ export function EpisodeRows({
       })
       .catch((e: unknown) => {
         setDownloadError(`Download failed: ${describeError(e)}`);
-        setDownload(ep.id, null);
+        setDownload(ep.id, refreshing ? "downloaded" : null);
       });
+  };
+
+  const removeOffline = async (ep: LibraryEpisode) => {
+    setDownloadError(null);
+    if (nativeDownloads && ep.source === "drive")
+      await nativeDownloads.remove(ep);
+    else await episodeCache.removeDownload(ep.id);
+    setDownload(ep.id, null);
+    bumpLibrary();
   };
 
   const remove = (ep: LibraryEpisode) => {
@@ -493,22 +501,12 @@ export function EpisodeRows({
       !window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)
     )
       return;
-    setDownloadError(null);
-    void (
-      nativeDownloads && ep.source === "drive"
-        ? nativeDownloads.remove(ep)
-        : episodeCache.removeDownload(ep.id)
-    )
-      .then(() => {
-        setDownload(ep.id, null);
-        bumpLibrary();
-      })
-      .catch((e: unknown) =>
-        setDownloadError(`Download could not be removed: ${describeError(e)}`),
-      );
+    void removeOffline(ep).catch((e: unknown) =>
+      setDownloadError(`Download could not be removed: ${describeError(e)}`),
+    );
   };
 
-  const downloadButton = (ep: LibraryEpisode) => {
+  const downloadButton = (ep: LibraryEpisode, inSource = false) => {
     const state = downloads.get(ep.id);
     if (state === "downloading") {
       return (
@@ -519,10 +517,25 @@ export function EpisodeRows({
           disabled
         >
           <Icon name="download" />
+          Downloading…
         </button>
       );
     }
     if (state === "downloaded") {
+      if (inSource) {
+        return (
+          <button
+            className="coast-sheet-row"
+            aria-label="Downloaded — Remove download"
+            onClick={() => remove(ep)}
+          >
+            <Icon name="download" />
+            <span>
+              Remove download<small>Keep the library copy</small>
+            </span>
+          </button>
+        );
+      }
       return (
         <button
           className="dl-btn downloaded"
@@ -530,6 +543,7 @@ export function EpisodeRows({
           onClick={() => remove(ep)}
         >
           <Icon name="check" />
+          Remove download
         </button>
       );
     }
@@ -540,6 +554,7 @@ export function EpisodeRows({
         onClick={() => download(ep)}
       >
         <Icon name="download" />
+        Download for offline
       </button>
     );
   };
@@ -567,6 +582,8 @@ export function EpisodeRows({
     navigate({ page: "relisten", episode: ep, view: "takes", showKey });
   }
   const currentLanguage = useAppLang();
+  const showLanguage =
+    !showKey || rows.some((row) => row.lang !== rows[0]?.lang);
   return (
     <section className="episode-list" aria-label="Episodes">
       {downloadError && (
@@ -596,90 +613,204 @@ export function EpisodeRows({
         const fullTitle = subtitle ? title + " · " + subtitle : title;
         const name = language ? fullTitle + " · " + language : fullTitle;
         const opening = reading.busy === key;
-        const progress = readingProgress(reading.books.get(key));
+        const book = reading.books.get(key);
+        const progress = readingProgress(book);
+        const elapsed = book?.progress.audioMs ?? 0;
+        const remaining =
+          progress &&
+          !book?.progress.finished &&
+          elapsed > 0 &&
+          elapsed < ep.durationMs
+            ? ep.durationMs - elapsed
+            : 0;
+        const episodeNumber = subtitle && /^S0*1E(\d+)$/i.exec(title)?.[1];
         const readEpisode = () =>
           void reading.open({
             ...ep,
             drive: driveCopyOf(ep, available),
           });
         return (
-          <article key={key} className="episode-card">
-            <div className="episode-summary">
-              <span className="episode-title">
-                {title}
-                {subtitle && (
-                  <span className="episode-subtitle"> {subtitle}</span>
+          <article key={key} className="episode-card coast-episode">
+            <button
+              type="button"
+              className="episode-summary episode-read"
+              onClick={readEpisode}
+              aria-label={`Open ${name}${progress ? " · " + progress : ""}`}
+              disabled={opening}
+              aria-busy={opening}
+            >
+              <span className="coast-landscape" data-coast-art="">
+                <EpisodeCover episode={ep} />
+              </span>
+              <span>
+                <span className="episode-title">
+                  {subtitle || title}
+                  {subtitle && <span className="sr-only"> {title}</span>}
+                </span>
+                <span className="episode-meta">
+                  {episodeNumber
+                    ? "Episode " + Number(episodeNumber) + " · "
+                    : subtitle
+                      ? title + " · "
+                      : ""}
+                  {remaining
+                    ? formatDuration(remaining) + " left"
+                    : formatDuration(ep.durationMs)}
+                  {language && showLanguage && (
+                    <span lang={ep.lang ?? undefined}> {language}</span>
+                  )}
+                  {ep.source === "drive" && " · Drive"}
+                </span>
+                {opening ? (
+                  <LoadingLabel>Opening…</LoadingLabel>
+                ) : remaining ? (
+                  <progress
+                    className="coast-episode-progress"
+                    aria-label="Listening progress"
+                    value={elapsed}
+                    max={ep.durationMs}
+                  />
+                ) : (
+                  progress && <small>{progress}</small>
                 )}
               </span>
-              <span className="episode-meta">
-                <span className="episode-time">
-                  <Icon name="clock" size={14} />
-                  {formatDuration(ep.durationMs)}
-                </span>
-                <span lang={ep.lang ?? undefined}>{language ?? "?"}</span>
-                <span>
-                  {ep.lineCount} {ep.lineCount === 1 ? "line" : "lines"}
-                </span>
-                {ep.source === "drive" && (
-                  <span
-                    className="cloud-chip"
-                    title="Synced to your Google Drive"
+            </button>
+            <button
+              type="button"
+              className="coast-overflow"
+              aria-label={`Recording details for ${name}`}
+              onClick={() => {
+                setDownloadError(null);
+                setDetail(key);
+              }}
+            >
+              ⋯
+            </button>
+            {detail === key && (
+              <ReadingDialog
+                title="Recording details"
+                heading=""
+                page
+                onClose={() => setDetail(undefined)}
+              >
+                <div data-coast-art="" className="coast-recording">
+                  <EpisodeCover episode={ep} />
+                  <h3>{subtitle || title}</h3>
+                  <p>
+                    {[ep.show, subtitle ? title : language]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <button
+                    className="coast-sheet-done"
+                    onClick={() => {
+                      setDetail(undefined);
+                      readEpisode();
+                    }}
                   >
-                    <Icon name="cloud" size={14} />
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="episode-modes">
-              <button
-                className="episode-open"
-                onClick={() => listen(ep)}
-                aria-label={`Listen to ${name}`}
-              >
-                <span className="episode-listen">
-                  <Icon name="headphones" size={17} /> Listen
-                </span>
-              </button>
-              <button
-                className="episode-read"
-                onClick={readEpisode}
-                aria-label={`Read ${name}${progress ? " · " + progress : ""}`}
-                disabled={opening}
-                aria-busy={opening}
-              >
-                <span>
-                  <Icon name="book" size={17} />
-                  {opening ? <LoadingLabel>Opening…</LoadingLabel> : "Read"}
-                </span>
-                {progress && <small>{progress}</small>}
-              </button>
-            </div>
-            <div className="episode-actions">
-              {ep.source === "daemon" && ep.takeCount > 1 && (
-                <button
-                  className="takes-btn"
-                  aria-label={`${ep.takeCount} captures — choose which to keep`}
-                  onClick={() => openTakes(ep)}
-                >
-                  <span className="takes-ico" aria-hidden="true">
-                    <Icon name="copies" size={16} />
-                  </span>
-                  <span className="takes-n">{ep.takeCount}</span>
-                </button>
-              )}
-              {((ep.source === "daemon" && episodeCache.available) ||
-                (ep.source === "drive" && nativeDownloads)) &&
-                downloadButton(ep)}
-              <DeleteEpisodeButton
-                episode={ep}
-                driveCopy={driveCopyOf(ep, remote)}
-
-                onDeleted={(removed) => {
-                  onDeleted(ep, removed);
-                  bumpLibrary();
-                }}
-              />
-            </div>
+                    <Icon name="forward" size={16} />
+                    {progress ? "Continue" : "Open episode"}
+                  </button>
+                  <PlaybackSource
+                    downloaded={downloads.get(ep.id) === "downloaded"}
+                    episode={{ ...ep, drive: driveCopyOf(ep, available) }}
+                    title={subtitle || title}
+                    play={(source) => {
+                      setDetail(undefined);
+                      navigate({
+                        page: "relisten",
+                        episode: source,
+                        showKey,
+                        view: "player",
+                      });
+                    }}
+                    read={() => {
+                      setDetail(undefined);
+                      readEpisode();
+                    }}
+                    download={
+                      downloads.has(ep.id) ? downloadButton(ep, true) : null
+                    }
+                  />
+                  {((ep.source === "daemon" && episodeCache.available) ||
+                    (ep.source === "drive" && nativeDownloads)) &&
+                    downloadButton(ep, true)}
+                  {ep.source === "daemon" &&
+                    downloads.get(ep.id) === "downloaded" && (
+                      <button
+                        type="button"
+                        className="coast-sheet-row"
+                        onClick={() => download(ep)}
+                      >
+                        <Icon name="refresh" />
+                        <span>Refresh local copy</span>
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    className="coast-sheet-row"
+                    aria-label={`Play queue from ${name}`}
+                    title="Play this and following episodes"
+                    onClick={() => {
+                      setDetail(undefined);
+                      listen(ep);
+                    }}
+                  >
+                    <Icon name="headphones" size={18} />
+                    <span>
+                      Play queue from here
+                      <small>
+                        {ep.lineCount} lines · {formatDuration(ep.durationMs)}
+                      </small>
+                    </span>
+                  </button>
+                  {ep.source === "daemon" && ep.takeCount > 1 && (
+                    <button
+                      className="takes-btn"
+                      aria-label={`${ep.takeCount} captures — manage`}
+                      onClick={() => openTakes(ep)}
+                    >
+                      <span className="takes-ico" aria-hidden="true">
+                        <Icon name="copies" size={16} />
+                      </span>
+                      <span>Manage captures ({ep.takeCount})</span>
+                    </button>
+                  )}
+                  {downloadError && <p role="alert">{downloadError}</p>}
+                  <button
+                    className="coast-sheet-row"
+                    onClick={() => {
+                      setDetail(undefined);
+                      navigate({
+                        page: "relisten",
+                        episode: ep,
+                        view: "synthesis",
+                        showKey,
+                      });
+                    }}
+                  >
+                    <Icon name="book" />
+                    <span>Study report</span>
+                  </button>
+                  <DeleteEpisodeButton
+                    recordingTitle={subtitle || title}
+                    removeOffline={
+                      downloads.get(ep.id) === "downloaded" &&
+                      (ep.source === "daemon" || ep.source === "drive")
+                        ? () => removeOffline(ep)
+                        : undefined
+                    }
+                    episode={ep}
+                    driveCopy={driveCopyOf(ep, remote)}
+                    onDeleted={(removed) => {
+                      setDetail(undefined);
+                      onDeleted(ep, removed);
+                      bumpLibrary();
+                    }}
+                  />
+                </div>
+              </ReadingDialog>
+            )}
             {reading.openFailure?.key === key && (
               <div className="reading-episode-failure">
                 <FaultNotice fault={reading.openFailure.fault} />
@@ -701,15 +832,16 @@ export function EpisodeRows({
  *  scroll; but it also must exist, because a mis-captured or duplicated
  *  episode is otherwise stuck in the library forever.
  *
- *  Inline confirm rather than a modal: a modal for a per-row action steals
- *  focus and hides the row you are deleting, and the second click is already
- *  the deliberate act.
  */
 function DeleteEpisodeButton({
+  recordingTitle,
+  removeOffline,
   episode,
   driveCopy,
   onDeleted,
 }: {
+  recordingTitle: string;
+  removeOffline?: () => Promise<void>;
   episode: LibraryEpisode;
   /** The synced twin, if this episode has one — deleted alongside the local
    *  copy, since leaving it would make the row reappear from the cloud. */
@@ -722,27 +854,6 @@ function DeleteEpisodeButton({
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SaviError | null>(null);
-
-  // Disarm on a beat of inactivity, so a half-pressed delete never lingers
-  // waiting for an accidental second click.
-  useEffect(() => {
-    if (!armed) return;
-    const t = window.setTimeout(() => setArmed(false), 4000);
-    return () => window.clearTimeout(t);
-  }, [armed]);
-
-  if (error !== null) {
-    return (
-      <button
-        className="episode-delete error"
-        title={error.toText()}
-        onClick={() => setError(null)}
-        aria-label={`Delete failed: ${faultHeadline(error)}`}
-      >
-        !
-      </button>
-    );
-  }
 
   if (!armed) {
     return (
@@ -761,53 +872,123 @@ function DeleteEpisodeButton({
         onClick={() => setArmed(true)}
       >
         <Icon name="trash" />
+        {driveCopy ? "Remove here and from Google Drive" : "Remove recording"}
       </button>
     );
   }
 
+  const close = () => {
+    if (busy) return;
+    setError(null);
+    setArmed(false);
+  };
   return (
-    <button
-      className="episode-delete confirm"
-      disabled={busy}
-      aria-label={`Confirm deleting ${episode.title}`}
-      title={
-        driveCopy
-          ? "Removes the audio, transcript and every take — here AND from " +
-            "your Google Drive (to its trash). Click again to confirm."
-          : "Removes the audio, transcript and every take. Click again to " +
-            "confirm."
+    <ReadingDialog
+      title="Remove recording"
+      onClose={close}
+      footer={
+        <div className="coast-removal">
+          <button
+            className="episode-delete confirm"
+            disabled={busy}
+            aria-label={`Confirm deleting ${episode.title}`}
+            onClick={() => {
+              if (busy) return;
+              setError(null);
+              setBusy(true);
+              void (async () => {
+                try {
+                  const owner = accountSubject(cloudApi.token);
+                  await retireEpisodeVocabulary(episode);
+                  await deleteLibraryEpisode(episode, driveCopy, {
+                    daemon: api,
+                    drive,
+                    downloads: nativeEpisodeDownloads(),
+                    check: () => {
+                      if (accountSubject(cloudApi.token) !== owner)
+                        throw Error("Account changed during deletion");
+                    },
+                  });
+                  onDeleted(
+                    driveCopy?.captureId ?? episode.captureId ?? undefined,
+                  );
+                } catch (e: unknown) {
+                  setBusy(false);
+                  // Retry after the current capture finishes on 409.
+                  setError(
+                    toSaviError(e, {
+                      component: "ui.episodeList",
+                      code: "delete_failed",
+                    }),
+                  );
+                }
+              })();
+            }}
+          >
+            {busy
+              ? "Removing…"
+              : driveCopy
+                ? "Remove here and from Google Drive"
+                : "Remove from this device"}
+          </button>
+          <button disabled={busy} onClick={close}>
+            Cancel
+          </button>
+        </div>
       }
-      onClick={() => {
-        setBusy(true);
-        void (async () => {
-          try {
-            const owner = accountSubject(cloudApi.token);
-            await deleteLibraryEpisode(episode, driveCopy, {
-              daemon: api,
-              drive,
-              downloads: nativeEpisodeDownloads(),
-              check: () => {
-                if (accountSubject(cloudApi.token) !== owner)
-                  throw Error("Account changed during deletion");
-              },
-            });
-            onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
-          } catch (e: unknown) {
-            setBusy(false);
-            setArmed(false);
-            // 409 = a capture is still running for this episode; the daemon's
-            // message says so, and retrying after it finishes is the fix.
-            setError(
-              toSaviError(e, {
-                component: "ui.episodeList",
-                code: "delete_failed",
-              }),
-            );
-          }
-        })();
-      }}
     >
-      {busy ? "…" : "delete?"}
-    </button>
+      <div className="coast-removal-label" data-coast-art="">
+        <EpisodeCover episode={episode} />
+        <div>
+          <strong>{recordingTitle}</strong>
+          {recordingTitle !== displayTitle(episode) && (
+            <small>{displayTitle(episode)}</small>
+          )}
+        </div>
+      </div>
+      <p className="coast-removal-warning">
+        <Icon name="warning" size={18} />
+        {driveCopy
+          ? "This removes local audio, transcripts and captures " +
+            "and moves the Google Drive copy to trash."
+          : "The audio, transcript and every capture will be " +
+            "deleted from this device."}
+      </p>
+      {removeOffline && (
+        <button
+          className="coast-sheet-row"
+          disabled={busy}
+          onClick={async () => {
+            if (busy) return;
+            setError(null);
+            setBusy(true);
+            try {
+              await removeOffline();
+              setArmed(false);
+            } catch (e) {
+              setError(
+                toSaviError(e, {
+                  component: "ui.episodeList",
+                  code: "download_remove_failed",
+                }),
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Icon name="download" />
+          <span>
+            Only remove the download
+            <small>Keep this recording in the library.</small>
+          </span>
+        </button>
+      )}
+      {error && (
+        <div role="alert">
+          <FaultNotice fault={error} />
+        </div>
+      )}
+    </ReadingDialog>
   );
 }

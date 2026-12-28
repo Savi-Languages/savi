@@ -72,7 +72,12 @@ export function getTranscriptSync(): TranscriptSyncSettings {
   return current;
 }
 
-export async function loadTranscriptSync(api: ApiClient): Promise<void> {
+export async function loadTranscriptSync(
+  api: ApiClient,
+  settings?: ReturnType<ApiClient["getSettings"]>,
+  active = () => true,
+): Promise<void> {
+  if (!active()) return;
   const owner = ownerOf(api);
   const pending = pendingOptOut(api);
   if (currentOwner !== owner || (pending !== undefined && current.enabled)) {
@@ -83,17 +88,23 @@ export async function loadTranscriptSync(api: ApiClient): Promise<void> {
   }
   const request = ++generation;
   try {
+    const snapshot =
+      pending === undefined
+        ? await (settings ?? api.getSettings("transcriptSync", { fresh: true }))
+        : undefined;
     const row =
       pending === undefined
-        ? (await api.getSettings()).settings[SETTING_KEY]
+        ? snapshot?.offline
+          ? undefined
+          : snapshot?.settings[SETTING_KEY]
         : await api.putSetting(SETTING_KEY, { enabled: false }, pending);
-    if (request !== generation || ownerOf(api) !== owner) return;
+    if (!active() || request !== generation || ownerOf(api) !== owner) return;
     if (pending !== undefined) rememberOptOut(api);
     currentApi = api;
     currentOwner = owner;
     current = normalize(row?.value);
   } catch {
-    if (request !== generation || ownerOf(api) !== owner) return;
+    if (!active() || request !== generation || ownerOf(api) !== owner) return;
     // Unreachable cloud and explicit opt-out intentionally share the same
     // fail-closed path: captured transcript text never enters an outbox.
     current = pendingOptOut(api) === undefined ? disabled : locallyDisabled;

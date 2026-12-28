@@ -99,3 +99,23 @@ it("reuses a snapshot while cards come due and updates after a grade", () => {
   const graded = [{ ...items[0], dueAtMs: 1000 }];
   expect(legacyShelfPage(graded, query, 21).episodes).toEqual([]);
 });
+
+it("counts due items across every episode of a paged show", () => {
+  const cards = [
+    capture("a", "S01E01", { state: "scheduled", kind: "learn" }),
+    capture("b", "S01E02", { state: "scheduled", kind: "learn" }),
+    capture("c", "S01E03", { state: "scheduled", kind: "learn", dueAtMs: 99 }),
+    capture("d", "S01E02", { show: "Zoo", state: "scheduled", kind: "learn" }),
+    capture("e", "S01E04", { lang: "es", state: "scheduled", kind: "learn" }),
+  ];
+  const page = legacyShelfPage(cards, { ...query, shows: true }, 10);
+  expect(page.shows).toEqual(["Antihero"]);
+  expect(page.showCounts).toEqual([{ name: "Antihero", episodes: 3, due: 2 }]);
+  expect(page.next).toBeTruthy();
+  const next = legacyShelfPage(
+    cards,
+    { ...query, shows: true, after: page.next! },
+    10,
+  );
+  expect(next.showCounts).toEqual([{ name: "Zoo", episodes: 1, due: 1 }]);
+});

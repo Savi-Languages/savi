@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { daemonApi } from "./instances";
-import { resumeReadingAlignment } from "./readingLocalTools";
+import { api, daemonApi } from "./instances";
+import {
+  resumeReadingAlignment,
+  startReadingAlignment,
+} from "./readingLocalTools";
 import { readingSample } from "./readingSample";
 
 afterEach(() => vi.restoreAllMocks());
@@ -9,6 +12,7 @@ const audio = () => new File([new Uint8Array([1, 2])], "audio.wav");
 const response = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status });
 function fetchMock() {
+  vi.spyOn(api, "token", "get").mockReturnValue("dev:a");
   vi.spyOn(daemonApi, "hasBaseUrl", "get").mockReturnValue(true);
   return vi.spyOn(daemonApi, "fetchRaw");
 }
@@ -89,3 +93,31 @@ it(
     expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
+
+it("never sends the previous account's file after switching", async () => {
+  const fetch = fetchMock().mockResolvedValue(response({ state: "running" }));
+  const token = vi.spyOn(api, "token", "get").mockReturnValue("dev:a");
+  const file = audio();
+  vi.spyOn(file, "arrayBuffer").mockImplementation(async () => {
+    token.mockReturnValue("dev:b");
+    return new ArrayBuffer(1);
+  });
+  await expect(
+    startReadingAlignment(id, readingSample(), file, "tiny"),
+  ).rejects.toThrow(/account changed/i);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("aborting a pending file read prevents alignment upload", async () => {
+  const fetch = fetchMock();
+  const controller = new AbortController();
+  const file = audio();
+  vi.spyOn(file, "arrayBuffer").mockImplementation(async () => {
+    controller.abort();
+    return new ArrayBuffer(1);
+  });
+  await expect(
+    startReadingAlignment(id, readingSample(), file, "tiny", controller.signal),
+  ).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+});

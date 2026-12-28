@@ -122,7 +122,12 @@ export type EncounterContext =
   | "review_audio"
   | "line_incidental";
 
-export interface HeardPayload {
+interface QueuedLineIdentity {
+  queueId?: string;
+  occurredAtMs?: number;
+}
+
+export interface HeardPayload extends QueuedLineIdentity {
   episodeId: string;
   lineId: number;
   mediaTimeMs: number;
@@ -133,7 +138,7 @@ export interface HeardResponse {
   lemmas: number;
 }
 
-export interface FlagPayload {
+export interface FlagPayload extends QueuedLineIdentity {
   episodeId: string;
   lineId: number;
 }
@@ -345,6 +350,15 @@ export interface RecapResponse {
 // ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
+  /** Account evidence, when supplied by a current cloud analyzer. */
+  status?:
+    | "known"
+    | "studied"
+    | "encountered"
+    | "new_to_baseline"
+    | "no_evidence"
+    | null;
+  reportable?: boolean;
   /** Raw analyzer components before dictionary compound merging. */
   parts?: { text: string; lemma?: string | null; reading?: string | null }[];
   /** Surface text exactly as it appears in the line. */
@@ -526,6 +540,10 @@ export interface SynthesisReport {
 // ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
 
 export interface HeardTextPayload {
+  /** Native durable events must never use the legacy non-idempotent route. */
+  requireReceipt?: boolean;
+  /** Immutable listening-event ID; reuse on retries, never on another play. */
+  eventId?: string;
   lang: string;
   /**
    * The subtitle line text; the cloud tokenizes it (web/phone have no
@@ -549,6 +567,10 @@ export interface HeardTextPayload {
 
 export interface HeardTextResponse {
   lemmas: number;
+  /** Terminal success: the retry window passed and no exposure was recorded. */
+  expired?: boolean;
+  /** Echoed only by receipt-aware servers when eventId was supplied. */
+  eventId?: string;
 }
 
 // ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────
@@ -560,6 +582,8 @@ export interface SettingRow {
 }
 
 export interface SettingsResponse {
+  /** Native offline fallback. Never grants permission to upload text. */
+  offline?: boolean;
   settings: Record<string, SettingRow>;
 }
 
@@ -615,9 +639,12 @@ export interface SyncFileEntry {
   size: number;
   /** Lowercase hex MD5 — matches Drive's md5Checksum for verification. */
   md5: string;
+  sha256?: string;
 }
 
 export interface SyncManifest {
+  driveSyncEligible?: boolean;
+  syncVersion?: string | null;
   episodeId: string;
   /** Durable identity Drive files key on; null for legacy flat ingests. */
   captureId: string | null;
@@ -628,6 +655,7 @@ export interface SyncManifest {
   /** Newest take's wall-clock time — the quiescence signal. */
   lastTakeAtMs: number | null;
   subtitlesFormat: string | null;
+  restoreRevision?: string;
   files: SyncFileEntry[];
 }
 

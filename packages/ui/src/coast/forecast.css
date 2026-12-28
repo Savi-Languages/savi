@@ -1,0 +1,423 @@
+.forecast-shelf {
+  display: grid;
+  gap: 18px;
+  margin-block: 20px;
+}
+.forecast-heading,
+.forecast-summary,
+.forecast-tools,
+.forecast-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.forecast-heading h2 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.forecast-heading button,
+.forecast-tools > button,
+.forecast-actions button,
+.forecast-summary button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--coast-control);
+  min-width: var(--coast-control);
+  border-radius: var(--coast-choice-radius);
+  font-weight: 650;
+}
+.forecast-heading button {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+  padding-inline: 18px;
+}
+.forecast-tools .coast-choice {
+  flex: 1;
+  min-width: 0;
+}
+.forecast-tools > button,
+.forecast-actions button {
+  background: var(--coast-soft);
+}
+.forecast-actions button {
+  flex: 1;
+}
+.forecast-tools > button[data-filtered="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+.forecast-summary {
+  margin-block: -10px;
+  color: var(--coast-muted);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.forecast-summary button {
+  color: var(--coast-focus);
+  text-align: end;
+  gap: 5px;
+}
+.forecast-summary svg {
+  flex: none;
+}
+@media (max-width: 640px) {
+  .forecast-heading button {
+    padding: 0;
+  }
+  .forecast-heading button span {
+    display: none;
+  }
+}
+dialog.reading-dialog.coast-dialog[open] .forecast-actions {
+  width: 100%;
+}
+dialog.reading-dialog.coast-dialog[open] .forecast-actions button:first-child {
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+dialog.reading-dialog.coast-dialog[open] .forecast-actions .remove-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 28px;
+  background: var(--coast-destructive-fill);
+  color: var(--coast-on-accent);
+}
+.forecast-remove {
+  color: var(--coast-danger);
+  min-height: 48px;
+}
+.plan-cover > svg,
+.plan-cover img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 364/146;
+  object-fit: cover;
+  border-radius: 18px;
+}
+dialog.coast-dialog .plan-cover h3 {
+  font-size: 28px;
+  font-weight: 700;
+  margin: 18px 0 6px;
+  line-height: 1.45;
+}
+.plan-cover p {
+  color: var(--coast-muted);
+  margin-bottom: 20px;
+}
+.forecast-gain {
+  display: grid;
+  gap: 6px;
+  padding: 20px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+}
+.forecast-gain > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.forecast-gain > div,
+.forecast-gain small,
+.forecast-facts p {
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.forecast-gain b,
+.forecast-facts strong {
+  color: var(--coast-ink);
+}
+dialog.coast-dialog .forecast-gain strong {
+  font-size: 36px;
+  letter-spacing: -0.04em;
+  line-height: 1.3;
+}
+.forecast-gain small {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.forecast-gain progress,
+.plan-cover progress {
+  width: 100%;
+  height: 8px;
+  border: 0;
+  appearance: none;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 12px;
+  background: var(--coast-surface);
+  accent-color: var(--coast-accent);
+}
+.forecast-gain progress::-webkit-progress-bar {
+  background: var(--coast-surface);
+}
+.forecast-gain progress::-webkit-progress-value {
+  background: var(--coast-accent);
+  border-radius: 8px;
+}
+.forecast-gain progress::-moz-progress-bar {
+  background: var(--coast-accent);
+}
+.forecast-facts {
+  margin-block: 18px;
+}
+.forecast-facts p {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.forecast-lines li {
+  padding-block: 16px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--coast-line);
+}
+dialog[open] .media-filters {
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  background: transparent;
+}
+dialog[open] .media-filters label,
+.gain-limit {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-weight: 620;
+}
+.gain-limit {
+  margin-top: 16px;
+}
+.gain-limit input {
+  width: 100%;
+  accent-color: var(--coast-accent);
+}
+dialog[open] .media-filters :is(select, input) {
+  border: 1px solid var(--coast-line);
+  border-radius: 12px;
+  padding: 10px;
+  min-height: 44px;
+}
+dialog[open] #media-explainer {
+  border: none;
+  padding: 0;
+  background: transparent;
+  line-height: 1.6;
+}
+
+#media-explainer > p {
+  margin-bottom: 8px;
+}
+#media-explainer details {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+  margin-top: 18px;
+  font-size: 14px;
+}
+#media-explainer summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+#media-explainer details p {
+  margin-top: 12px;
+}
+
+.source-heading img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 14px;
+}
+
+.forecast-preparing p {
+  display: flex;
+  gap: 12px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+  border-radius: 16px;
+  padding: 16px;
+  font-size: 14px;
+}
+.forecast-preparing h3,
+.forecast-track,
+dialog.coast-dialog .forecast-duration label {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.forecast-preparing h3 {
+  font-size: 21px;
+  margin-top: 20px;
+  font-weight: 650;
+}
+.forecast-track {
+  width: 100%;
+  font-size: 16px;
+}
+.forecast-track span,
+.forecast-preparing h3 small {
+  padding: 5px 10px;
+  border-radius: 12px;
+  color: var(--coast-accent);
+  background: var(--coast-wash);
+  font-size: 13px;
+  font-weight: 650;
+  flex: none;
+}
+.forecast-lines li > small {
+  font-size: 14px;
+  color: var(--coast-muted);
+  margin-right: auto;
+}
+dialog.coast-dialog .forecast-lines li :is(button, label) {
+  font-weight: 620;
+  margin: 0;
+  min-height: 44px;
+  justify-content: center;
+  background: transparent;
+  color: var(--coast-accent);
+  border: none;
+}
+.forecast-lines label:focus-within {
+  outline: 2px solid var(--coast-accent);
+}
+dialog.coast-dialog .forecast-duration label input {
+  width: 100px;
+}
+
+.forecast-track span[data-ready="true"] {
+  color: var(--coast-success);
+  background: color-mix(in srgb, var(--coast-success) 12%, transparent);
+}
+.forecast-track span:is([data-status="needsUpload"], [data-status="error"]) {
+  color: var(--coast-warning);
+  background: color-mix(in srgb, var(--coast-warning) 16%, transparent);
+}
+
+.plan-cover progress:indeterminate::-webkit-progress-bar {
+  background: var(--coast-soft);
+}
+.plan-cover progress:indeterminate::-webkit-progress-value {
+  background: var(--coast-accent);
+}
+.plan-cover:has(progress:indeterminate) > svg,
+.plan-cover:has(progress:indeterminate) > img {
+  aspect-ratio: 364/121;
+}
+
+.forecast-title > :is(svg, img) {
+  aspect-ratio: 364 / 186;
+}
+dialog.coast-dialog .forecast-title h3 {
+  font-size: 32px;
+  line-height: 1.3;
+}
+.forecast-title p {
+  margin-bottom: 20px;
+}
+.forecast-method summary,
+.forecast-plot figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--coast-control);
+  font-weight: 650;
+}
+.forecast-method summary {
+  cursor: pointer;
+}
+.forecast-method summary::after {
+  content: "+";
+  color: var(--coast-focus);
+}
+.forecast-method[open] summary::after {
+  content: "−";
+}
+.forecast-plot h3 {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+dialog.reading-dialog .forecast-plot button {
+  color: var(--coast-focus);
+  background: var(--coast-soft);
+  border-radius: 24px;
+  padding-inline: 16px;
+}
+.forecast-plot table {
+  font-variant-numeric: tabular-nums;
+}
+.forecast-plot table :is(th, td) {
+  text-align: start;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.forecast-plot table tr > :last-child {
+  text-align: end;
+}
+.forecast-warning,
+.source-heading > span > small {
+  display: block;
+  color: var(--coast-muted);
+}
+.forecast-warning {
+  line-height: 1.5;
+  font-size: 14px;
+  padding-bottom: 0;
+}
+dialog.coast-dialog[open]:has(.forecast-warning) .source-heading {
+  margin-block: 12px 24px;
+}
+
+@media (max-width: 767px) {
+  dialog.reading-dialog[open][data-page]:has(.forecast-body) > div > header {
+    padding-bottom: 6px;
+  }
+}
+@media (min-width: 920px) {
+  dialog.reading-dialog.coast-dialog[open]:has(.forecast-body) {
+    width: min(960px, calc(100vw - 64px));
+  }
+  .forecast-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px;
+  }
+}
+.forecast-commands {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+dialog.coast-dialog .forecast-commands > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: none;
+  min-height: var(--coast-control);
+  border-radius: var(--coast-choice-radius);
+  font-weight: 650;
+}
+dialog.coast-dialog .forecast-commands > button:first-child {
+  width: 100%;
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+dialog.coast-dialog .forecast-commands > button.forecast-remove {
+  background: transparent;
+  color: var(--coast-danger);
+}

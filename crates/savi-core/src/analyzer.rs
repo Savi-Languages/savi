@@ -73,9 +73,8 @@ use std::sync::{Arc, Mutex};
 /// pays to load Japanese. Cheap to construct, `Send + Sync`, shared app-wide.
 #[derive(Default)]
 pub struct AnalyzerRegistry {
-    // `None` caches "this language has no analyzer" so we don't retry the
-    // build.
-    cache: Mutex<HashMap<String, Option<Arc<dyn Analyzer>>>>,
+    // Unknown language tags come from requests. Retain only analyzers.
+    cache: Mutex<HashMap<String, Arc<dyn Analyzer>>>,
 }
 
 impl AnalyzerRegistry {
@@ -89,7 +88,7 @@ impl AnalyzerRegistry {
         self.cache
             .lock()
             .unwrap()
-            .insert(lang.to_string(), Some(analyzer));
+            .insert(lang.to_string(), analyzer);
     }
 
     /// The analyzer for a language, built and cached on first use; `None` if
@@ -97,14 +96,14 @@ impl AnalyzerRegistry {
     pub fn get(&self, lang: &str) -> Option<Arc<dyn Analyzer>> {
         let mut cache = self.cache.lock().unwrap();
         if let Some(found) = cache.get(lang) {
-            return found.clone();
+            return Some(found.clone());
         }
         if crate::language_packs::required(lang).is_some_and(|p| !p.ready()) {
             return None;
         }
-        let built = build_analyzer(lang);
+        let built = build_analyzer(lang)?;
         cache.insert(lang.to_string(), built.clone());
-        built
+        Some(built)
     }
 }
 
@@ -797,6 +796,10 @@ mod tests {
         assert_eq!(reg.get("xx").map(|a| a.lang()), Some("xx"));
         // A language with no built-in analyzer and no preload resolves to None.
         assert!(reg.get("zz").is_none());
+        for id in 0..10 {
+            assert!(reg.get(&format!("missing-{id}")).is_none());
+        }
+        assert_eq!(reg.cache.lock().unwrap().len(), 1);
     }
 
     #[test]

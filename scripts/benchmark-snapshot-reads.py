@@ -2,7 +2,7 @@
 """Read-only regional query benchmark, never an application or migration runner.
 
 Requires psycopg[binary]==3.2.10 and DATABASE_URL. BENCH_QUERIES is the JSON
-array of six SELECTs extracted from Store::lemma_state_load (Postgres branch),
+array of seven SELECTs extracted from Store::lemma_state_load (Postgres branch),
 with $n placeholders converted to %s. Run in a disposable regional job.
 Only aggregate timings/counts are printed, never connection strings or rows.
 This measures database restore IO, not Rust assembly or container cold boot.
@@ -16,21 +16,33 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-import psycopg
-
 
 def require(condition, reason="Benchmark guard failed"):
     if not condition:
         raise AssertionError(reason)
 
 
+def unpack(fields):
+    return [
+        list(zip(*(values or [] for key, values in fields.items()
+                   if key.startswith(prefix + "_")), strict=True))
+        for prefix in ("s", "n", "f", "e", "r", "l")
+    ]
+
+
+def snapshot_hash(cursor, data):
+    rows = [cursor, *[sorted(group, key=repr) for group in data]]
+    return hashlib.sha256(repr(rows).encode()).hexdigest()
+
+
 def main():
+    import psycopg
     endpoint = urlparse(os.environ["DATABASE_URL"])
     require(endpoint.port == 5432 and "pgbouncer" not in endpoint.query, "Session pooler required")
     queries = json.loads(os.environ.get("BENCH_QUERIES") or Path(__file__).with_name("snapshot-baseline-queries.json").read_text())
-    require(len(queries) == 6)
+    require(len(queries) == 7)
     require(all(q.lstrip().startswith("SELECT ") and ";" not in q for q in queries))
-    require(hashlib.sha256(json.dumps(queries).encode()).hexdigest() == "d5761007a31f1bb6d5ddddc99f4bf4c845199f261865c153d77b273ea55f3d9d", "Baseline query drift")
+    require(hashlib.sha256(json.dumps(queries).encode()).hexdigest() == "45d430b6ede85281371ee01be0f1c023dde4f7a61a68052fab37194f387c1c40", "Baseline query drift")
     candidate = os.environ.get("BENCH_CANDIDATE")
     comparison = "columnar" if candidate else "serial"
 
@@ -49,12 +61,12 @@ def main():
         # Explicit account from the connected normal app; never another learner.
         identity = discovery.execute("""SELECT user_id, lang, projection_version
             FROM lemma_state_cursor WHERE lang = 'ja' AND user_id=%s
-            AND projection_version=6""", (os.environ["BENCH_USER"],)).fetchone()
+            AND projection_version=7""", (os.environ["BENCH_USER"],)).fetchone()
         require(identity, "No snapshot to benchmark")
         sizes = [discovery.execute(f"SELECT count(*) FROM {table} WHERE user_id=%s AND lang=%s",
                                   identity[:2]).fetchone()[0]
                  for table in ["lemma_state", "lemma_sense_state", "lemma_form",
-                               "lemma_exposure_day", "lemma_review_day"]]
+                               "lemma_exposure_day", "lemma_review_day", "lemma_scene_lapse"]]
         print(json.dumps({"kind": "preflight", "rows": sizes}), flush=True)
         require(1 <= sizes[0] <= 25000 and sum(sizes) <= 200000, "Deck outside bounded benchmark")
         text_bytes = sum(discovery.execute(f"SELECT coalesce(sum(octet_length(t::text)),0) FROM ({query}) t", identity[:2]).fetchone()[0]
@@ -73,14 +85,14 @@ def main():
     def sample(mode, cold, pool):
         started = time.perf_counter()
         if cold:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as workers:
-                pool = list(workers.map(lambda _: connect(), range(5 if mode == "parallel" else 1)))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as workers:
+                pool = list(workers.map(lambda _: connect(), range(6 if mode == "parallel" else 1)))
         connected = time.perf_counter()
         try:
             if mode == "parallel":
                 pool[0].execute("DEALLOCATE ALL")
                 cursor = fetch(pool[0], queries[0])
-                with concurrent.futures.ThreadPoolExecutor(max_workers=5) as workers:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as workers:
                     data = list(workers.map(lambda pair: fetch(*pair), zip(pool, queries[1:])))
             elif mode == "serial":
                 c = pool[0]
@@ -98,13 +110,13 @@ def main():
                 record = cursor.fetchone()
                 fields = {column.name: value for column, value in zip(cursor.description, record)}
                 cursor = [record[:3]]
-                data = [list(zip(*(values or [] for key,values in fields.items() if key.startswith(prefix+"_")))) for prefix in ["s","n","f","e","r"]]
+                data = unpack(fields)
             else:
                 cursor = cursor.fetchall()
                 data = [c.fetchall() for c in data]
             require(cursor and [len(rows) for rows in data] == sizes, "Snapshot size changed; rerun quiescent")
             # Data fingerprint detects fixture changes without revealing vocabulary.
-            fingerprint = hashlib.sha256(repr([cursor, *[sorted(rows, key=repr) for rows in data]]).encode()).hexdigest()
+            fingerprint = snapshot_hash(cursor, data)
             result = {"kind": "sample", "mode": mode, "fresh_connections": cold,
                       "connect_ms": round((connected-started)*1000, 2),
                       "read_ms": round((ended-connected)*1000, 2),
@@ -128,7 +140,7 @@ def main():
     # Alternating order limits warm-cache/order bias. At most five pairs per
     # condition, bounded to 100 MB of returned row text across the entire job.
     for cold in [True, False]:
-        pool = [] if cold else [connect() for _ in range(5)]
+        pool = [] if cold else [connect() for _ in range(6)]
         try:
             for i in range(pairs):
                 for mode in (["parallel", comparison] if i % 2 == 0 else [comparison, "parallel"]):

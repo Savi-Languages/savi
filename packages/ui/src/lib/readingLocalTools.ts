@@ -18,13 +18,22 @@ export async function readingLocal<T>(
   path: string,
   method = "GET",
   body?: unknown,
+  scope?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
+  const verify = () => {
+    signal?.throwIfAborted();
+    if (scope !== undefined && readingAccountScope() !== scope)
+      throw Error("Account changed. Reopen the reading library.");
+  };
+  verify();
   if (!daemonApi.hasBaseUrl)
     throw Error("Open Savi on your computer to use this local tool.");
   const response = await daemonApi.fetchRaw(
     `${daemonApi.baseUrl}/v2/reading${path}`,
     {
       method,
+      signal,
       headers: {
         authorization: `Bearer ${daemonApi.token ?? ""}`,
         "x-savi-account": api.token ?? "",
@@ -33,14 +42,18 @@ export async function readingLocal<T>(
       ...(body ? { body: JSON.stringify(body) } : {}),
     },
   );
+  verify();
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
+    verify();
     throw new ReadingLocalError(
       detail?.error ?? `Local reading tool unavailable (${response.status})`,
       response.status,
     );
   }
-  return response.json();
+  const result = await response.json();
+  verify();
+  return result;
 }
 export const readingTools = () =>
   readingLocal<{ alignment: boolean; anki: boolean }>("/tools");
@@ -61,22 +74,37 @@ export async function startReadingAlignment(
   doc: ReadingDocument,
   audio: File,
   model: string,
+  signal?: AbortSignal,
+  scope = readingAccountScope(),
 ): Promise<AlignmentJob> {
+  signal?.throwIfAborted();
   if (audio.size > 64 * 1024 * 1024)
     throw Error(
       "Local alignment supports audio up to 64 MB. Split longer audiobooks " +
         "into chapters.",
     );
-  return readingLocal("/align", "POST", {
-    id,
-    lang: doc.lang,
-    model,
-    sentences: doc.sentences.map((s) => s.text),
-    audioBase64: base64(new Uint8Array(await audio.arrayBuffer())),
-  });
+  const bytes = await audio.arrayBuffer();
+  signal?.throwIfAborted();
+  return readingLocal(
+    "/align",
+    "POST",
+    {
+      id,
+      lang: doc.lang,
+      model,
+      sentences: doc.sentences.map((s) => s.text),
+      audioBase64: base64(new Uint8Array(bytes)),
+    },
+    scope,
+    signal,
+  );
 }
-export const readingAlignmentStatus = (id: string) =>
-  readingLocal<AlignmentJob>(`/align/${id}`);
+export const readingAlignmentStatus = (
+  id: string,
+  signal?: AbortSignal,
+  scope = readingAccountScope(),
+) =>
+  readingLocal<AlignmentJob>(`/align/${id}`, "GET", undefined, scope, signal);
 /** A saved ID may precede a rejected/lost start request. The daemon's POST is
  * idempotent for that ID; only a confirmed missing job permits another upload.
  */
@@ -86,15 +114,16 @@ export async function resumeReadingAlignment(
   audio: File,
   model: string,
   signal?: AbortSignal,
+  scope = readingAccountScope(),
 ): Promise<AlignmentJob> {
   signal?.throwIfAborted();
   try {
-    return await readingAlignmentStatus(id);
+    return await readingAlignmentStatus(id, signal, scope);
   } catch (error) {
     if (!(error instanceof ReadingLocalError) || error.status !== 404)
       throw error;
     signal?.throwIfAborted();
-    return startReadingAlignment(id, doc, audio, model);
+    return startReadingAlignment(id, doc, audio, model, signal, scope);
   }
 }
 /**
@@ -315,19 +344,18 @@ export class ReadingAnkiQueue {
       await this.save([...cards, card]);
     });
   }
-  async send(requested: PendingCard): Promise<number> {
+  async send(requested: PendingCard) {
     return withReadingLock(this.key, async () => {
       // Another view may have removed or sent the same card while this request
       // waited.
       const card = (await this.list()).find((c) => c.key === requested.key);
       if (!card) throw Error("This export was removed from the queue.");
-      if (card.noteId) return card.noteId;
+      if (card.noteId) return { noteId: card.noteId, alreadyExported: true };
       try {
-        const result = await readingLocal<{ noteId: number }>(
-          "/anki",
-          "POST",
-          card.body,
-        );
+        const result = await readingLocal<{
+          noteId: number;
+          alreadyExported?: boolean;
+        }>("/anki", "POST", card.body);
         this.checkAccount();
         await this.save(
           (await this.list()).map((c) =>
@@ -341,7 +369,7 @@ export class ReadingAnkiQueue {
               : c,
           ),
         );
-        return result.noteId;
+        return result;
       } catch (error) {
         this.checkAccount();
         const message = error instanceof Error ? error.message : String(error);

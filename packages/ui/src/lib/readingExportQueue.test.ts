@@ -1,3 +1,4 @@
+import { exportReadingAnki } from "./readingAnkiExport";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReadingAnkiQueue, subscribeReadingExports } from "./readingLocalTools";
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
@@ -50,8 +51,8 @@ it(
         async () =>
           new Response(JSON.stringify({ noteId: 123 }), { status: 200 }),
       );
-    expect(await queue.send(card)).toBe(123);
-    expect(await queue.send(card)).toBe(123);
+    expect((await queue.send(card)).noteId).toBe(123);
+    expect((await queue.send(card)).noteId).toBe(123);
     expect(send).toHaveBeenCalledTimes(1);
     await expect(queue.remove(card.key)).rejects.toThrow(/already exported/);
   },
@@ -97,5 +98,31 @@ it(
       stopBad();
       stopGood();
     }
+  },
+);
+
+it.each([false, true])(
+  "reports unchanged audio on an existing note (lost response %s)",
+  async (lost) => {
+    const queue = setup();
+    vi.spyOn(daemonApi, "hasBaseUrl", "get").mockReturnValue(true);
+    const send = vi.spyOn(daemonApi, "fetchRaw");
+    if (lost) send.mockRejectedValueOnce(Error("lost response"));
+    send.mockImplementation(async () =>
+      Response.json({ noteId: 7, alreadyExported: lost }),
+    );
+    const input = {
+      repository: queue.repository,
+      item: item(),
+      deck: "Deck",
+      cardType: "word" as const,
+      dictionary: null,
+      sourceTitle: "Test",
+    };
+    if (lost) await expect(exportReadingAnki(input)).rejects.toThrow();
+    else await exportReadingAnki(input);
+    const result = await exportReadingAnki({ ...input, audioBase64: "wav" });
+    expect(result).toContain("audio are unchanged");
+    expect(send).toHaveBeenCalledTimes(lost ? 2 : 1);
   },
 );

@@ -33,7 +33,7 @@ const defaults: CardDisplay = {
   pitch: true,
   screenshot: true,
   audio: true,
-  meaning: false,
+  meaning: true,
   kanji: true,
   examples: false,
   similar: false,

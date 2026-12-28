@@ -1,3 +1,7 @@
+import "../coast/viewing.css";
+import { guardAccount } from "../lib/accountSubject";
+import ChoiceGroup from "../coast/ChoiceGroup";
+import { Glyph } from "../coast/studio/Glyph";
 import LoadingLabel from "./LoadingLabel";
 import "./simulationSetup.css";
 // The add-simulation flow (SV-30), rendered inline atop the watchlist (no
@@ -9,6 +13,9 @@ import "./simulationSetup.css";
 // under the fake progress bar (its sanctioned use: no progress channel).
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useReadingSummaries } from "../lib/useReadingSummaries";
+import { matchesLanguage } from "../lib/languageTag";
+import { latestEpisodeReadings } from "../lib/episodeReading";
 import { useAppLang } from "../lib/appLang";
 import {
   cachedUploadEpisodes,
@@ -39,6 +46,7 @@ import ReadingDialog from "./ReadingDialog";
 import { faultHeadline } from "./faultPresentation";
 
 interface Props {
+  suggestions?: readonly ShowSimulationSummary[];
   /** "tv" renders the season picker and simulates one season; "movie" skips
    *  straight to setup with a single synthetic episode and never sends
    *  `seasonNumber` — the server 400s a movie request that includes one. */
@@ -74,18 +82,21 @@ interface MediaSetup {
 /** The one-line summary shown beside a fetched episode. Named because the
  *  inline form ran to 84 columns and prettier will not break JSX text. */
 const doneSummary = (p: { lemmaCounts: unknown[]; cueCount: number }) =>
-  `${p.lemmaCounts.length} words · ${p.cueCount} cues`;
+  `${p.lemmaCounts.length} word${p.lemmaCounts.length === 1 ? "" : "s"} · ` +
+  `${p.cueCount} cue${p.cueCount === 1 ? "" : "s"}`;
 
 const ACCEPT_SUBTITLES =
   ".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml";
 
 export default function AddSimulationFlow({
-  mediaType,
+  mediaType: initialType,
+  suggestions = [],
   prefill,
   onClose,
   onDone,
 }: Props) {
   const lang = useAppLang();
+  const [mediaType, selectType] = useState(initialType);
   const [phase, setPhase] = useState<Phase>(
     prefill !== null ? "setup" : "search",
   );
@@ -133,6 +144,7 @@ export default function AddSimulationFlow({
   const aliveRef = useRef(true);
   const [simulating, setSimulating] = useState(false);
   const simulatingRef = useRef(false);
+  const [attempt, retry] = useState(0);
   const [simError, setSimError] = useState<SaviError | null>(null);
   // Set once the user has looked at the your-file episodes and said go. A
   // cached upload resolves instantly and silently, so without this pause a
@@ -210,6 +222,7 @@ export default function AddSimulationFlow({
       .then((overview) => {
         if (!alive || editedRates.current.reviews) return;
         const rate = Math.round(overview.throughputPerDay);
+        if (!Number.isFinite(rate)) return;
         setReviewsPerDay(String(Math.max(1, Math.min(500, rate))));
         setReviewsEstimated(overview.throughputIsDefault ?? true);
       })
@@ -330,6 +343,7 @@ export default function AddSimulationFlow({
     const eps = payloads(run);
     if (eps === null) return;
     if (cachedUploadEpisodes(run).length > 0 && !uploadsConfirmed) return;
+    setSimError(null);
     simulatingRef.current = true;
     setSimulating(true);
     const runtimeOf = (episodeNumber: number): number =>
@@ -378,12 +392,12 @@ export default function AddSimulationFlow({
     // Payload completion is the trigger. (The directive sits directly above
     // the line it governs; the 80-column wrap had split it from its reason.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [run, uploadsConfirmed]);
+  }, [run, uploadsConfirmed, attempt]);
 
   const titles = {
-    search: mediaType === "movie" ? "Simulate a film" : "Simulate a show",
-    setup: picked?.title ?? "Set up the simulation",
-    running: `Simulating ${picked?.title ?? ""}`,
+    search: "Find a title",
+    setup: "Viewing plan",
+    running: simulating ? "Estimating progress" : "Prepare subtitles",
   };
   return (
     <div
@@ -392,12 +406,32 @@ export default function AddSimulationFlow({
       className="contents"
     >
       <ReadingDialog
+        page={phase !== "search"}
         title={titles[phase]}
         onClose={onClose}
         dismissOnBackdrop={phase !== "running"}
       >
+        {(phase === "setup" || simulating) && (
+          <div data-coast-art="" className="plan-cover">
+            {setup?.posterUrl ? (
+              <img alt="" src={setup.posterUrl} />
+            ) : (
+              <Glyph name="Harbor" />
+            )}
+            <h3>{picked?.title}</h3>
+            {simulating && <progress aria-label="Estimating progress" />}
+          </div>
+        )}
         {phase === "search" && (
           <SearchStep
+            suggestions={suggestions}
+            changeType={(next) => {
+              searchRequest.current++;
+              selectType(next);
+              setResults(null);
+              setSearchError(null);
+              setSearchState("idle");
+            }}
             mediaType={mediaType}
             query={query}
             setQuery={(text) => {
@@ -410,9 +444,10 @@ export default function AddSimulationFlow({
             results={results}
             state={searchState}
             error={searchError}
-            onSearch={() => {
-              const q = query.trim();
+            onSearch={(title) => {
+              const q = (title ?? query).trim();
               if (!q || searchState === "busy") return;
+              if (title) setQuery(title);
               const request = ++searchRequest.current;
               setResults(null);
               setSearchState("busy");
@@ -481,39 +516,69 @@ export default function AddSimulationFlow({
           <RunningStep
             mediaType={mediaType}
             run={run}
+            title={picked?.title ?? ""}
+            minutes={run.order.map(
+              (n) =>
+                setup?.episodes.find((e) => e.episodeNumber === n)
+                  ?.runtimeMinutes ?? Number(defaultRuntime),
+            )}
+            updateMinutes={(durations) => {
+              setSetup(
+                (old) =>
+                  old && {
+                    ...old,
+                    episodes: old.episodes.map((ep) => ({
+                      ...ep,
+                      runtimeMinutes:
+                        durations.get(ep.episodeNumber) ?? ep.runtimeMinutes,
+                    })),
+                  },
+              );
+            }}
             lang={lang}
             simulating={simulating}
             simError={simError}
+            retry={() => retry((n) => n + 1)}
             onUpload={(episode, file) => {
-              void file.text().then((content) =>
-                api
-                  .parseSubtitles({
+              if (
+                simulatingRef.current ||
+                runRef.current?.episodes[episode]?.status === "uploading"
+              )
+                return;
+              const check = guardAccount(api);
+              setUploadsConfirmed(false);
+              apply({ type: "uploading", episode });
+              void (async () => {
+                try {
+                  const content = await file.text();
+                  if (!aliveRef.current) return;
+                  check();
+                  if (!content.trim())
+                    throw Error("Choose a nonempty subtitle file.");
+                  const payload = await api.parseSubtitles({
                     lang,
                     episodeNumber: episode,
                     fileName: file.name,
                     content,
-                    // Identity makes the upload stick server-side — a re-run of
-                    // this season fetches it instead of re-prompting. TV only:
-                    // there is no per-film cache yet, so a movie's upload stays
-                    // one-shot.
                     ...(picked !== null && mediaType === "tv"
                       ? { tmdbId: picked.tmdbId, seasonNumber }
                       : {}),
-                  })
-                  .then((payload) =>
-                    apply({ type: "uploaded", episode, payload }),
-                  )
-                  .catch((e) =>
-                    apply({
-                      type: "failed",
-                      episode,
-                      fault: toSaviError(e, {
-                        component: "ui.addSimulationFlow",
-                        code: "save_failed",
-                      }),
+                  });
+                  if (!aliveRef.current) return;
+                  check();
+                  apply({ type: "uploaded", episode, payload });
+                } catch (e) {
+                  if (!aliveRef.current) return;
+                  apply({
+                    type: "failed",
+                    episode,
+                    fault: toSaviError(e, {
+                      component: "ui.addSimulationFlow",
+                      code: "save_failed",
                     }),
-                  ),
-              );
+                  });
+                }
+              })();
             }}
             onRetry={(episode) => {
               apply({ type: "retry", episode });
@@ -533,6 +598,8 @@ export default function AddSimulationFlow({
 }
 
 function SearchStep({
+  suggestions,
+  changeType,
   mediaType,
   query,
   setQuery,
@@ -543,17 +610,64 @@ function SearchStep({
   onPick,
 }: {
   mediaType: "tv" | "movie";
+  suggestions: readonly ShowSimulationSummary[];
+  changeType(value: "tv" | "movie"): void;
   query: string;
   setQuery(q: string): void;
   results: ShowSearchResult[] | null;
   state: "idle" | "busy" | "unavailable" | "error";
   error: SaviError | null;
-  onSearch(): void;
+  onSearch(title?: string): void;
   onPick(hit: ShowSearchResult): void;
 }) {
   const isTv = mediaType === "tv";
+  const { books } = useReadingSummaries();
+  const lang = useAppLang();
+  const relevant = suggestions.filter((s) => s.mediaType === mediaType);
+  const items: ShowSearchResult[] =
+    results ??
+    (query.trim()
+      ? []
+      : relevant
+          .filter(
+            (s, i) =>
+              relevant.findIndex((row) => row.tmdbId === s.tmdbId) === i,
+          )
+          .slice(0, 4)
+          .map(({ tmdbId, title, posterUrl }) => ({
+            tmdbId,
+            title,
+            posterUrl,
+            year: null,
+          })));
+
+  const library = new Set<string>();
+  if (isTv && !query.trim() && !results && items.length < 4) {
+    for (const book of latestEpisodeReadings(books ?? [])) {
+      const title = book.source?.showTitle?.trim();
+      if (
+        title &&
+        !book.progress.archived &&
+        matchesLanguage(book.lang, lang) &&
+        !relevant.some((row) => row.title.trim() === title)
+      )
+        library.add(title);
+      if (library.size + items.length >= 4) break;
+    }
+  }
+
   return (
-    <div className="flex flex-col gap-3 pt-3">
+    <div className="coast-title-search">
+      <ChoiceGroup
+        kind="filter"
+        label="Search category"
+        options={[
+          { value: "tv", label: "Shows" },
+          { value: "movie", label: "Movies" },
+        ]}
+        value={mediaType}
+        onChange={changeType}
+      />
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -561,11 +675,12 @@ function SearchStep({
           onSearch();
         }}
       >
+        <Icon name="search" />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label={isTv ? "Show name" : "Film name"}
-          placeholder={isTv ? "Show name…" : "Film name…"}
+          placeholder={isTv ? "Search shows" : "Search movies"}
           autoFocus
           className={
             "min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 " +
@@ -574,6 +689,7 @@ function SearchStep({
         />
         <button
           type="submit"
+          hidden={!query.trim()}
           disabled={state === "busy" || !query.trim()}
           className={
             "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
@@ -598,39 +714,98 @@ function SearchStep({
         <p className="text-sm text-muted">Nothing matched.</p>
       )}
 
-      {results !== null && results.length > 0 && (
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {results.map((hit) => (
-            <li key={hit.tmdbId}>
-              <button
-                type="button"
-                onClick={() => onPick(hit)}
-                className={
-                  "flex w-full items-center gap-2 rounded-md border " +
-                  "border-border bg-bg p-2 text-left text-sm " +
-                  "transition-colors hover:border-accent"
-                }
-              >
-                {hit.posterUrl !== null && (
-                  <img
-                    src={hit.posterUrl}
-                    alt=""
-                    className="h-12 w-8 rounded object-cover"
-                  />
-                )}
-                <span className="min-w-0">
-                  <span className="block break-words text-text">
-                    {hit.title}
-                  </span>
-                  {hit.year !== null && (
-                    <span className="text-xs text-muted">{hit.year}</span>
+      {(items.length > 0 || library.size > 0) && (
+        <>
+          <h3>{results ? "Search results" : "Try a title"}</h3>
+          <ul>
+            {items.map((hit, index) => (
+              <li key={hit.tmdbId}>
+                <button
+                  type="button"
+                  className="coast-sheet-row"
+                  onClick={() => onPick(hit)}
+                >
+                  {hit.posterUrl ? (
+                    <img src={hit.posterUrl} alt="" />
+                  ) : (
+                    <b data-coast-art="">
+                      <Glyph name={index % 2 ? "Train" : "Harbor"} />
+                    </b>
                   )}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+                  <span>
+                    {hit.title}
+                    {hit.year ? (
+                      <small>{hit.year}</small>
+                    ) : !results ? (
+                      <small>{isTv ? "Show" : "Movie"}</small>
+                    ) : null}
+                  </span>
+                  {relevant.some((row) => row.tmdbId === hit.tmdbId) && (
+                    <em>Added</em>
+                  )}
+                </button>
+              </li>
+            ))}
+            {Array.from(library, (title, index) => (
+              <li key={"library:" + title}>
+                <button
+                  type="button"
+                  className="coast-sheet-row"
+                  onClick={() => onSearch(title)}
+                >
+                  <b data-coast-art="">
+                    <Glyph name={index % 2 ? "Market" : "Train"} />
+                  </b>
+                  <span>
+                    {title}
+                    <small>Search for this show from your library</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
+    </div>
+  );
+}
+
+function RoutineRate({
+  watch = false,
+  value,
+  change,
+}: {
+  watch?: boolean;
+  value: string;
+  change: (next: string) => void;
+}) {
+  const label = watch ? "Watching per day" : "Reviews per day";
+  const min = watch ? 5 : 0;
+  return (
+    <div className="routine-rate">
+      <label>
+        {label}
+        <input
+          type="number"
+          aria-label={watch ? "Watch minutes/day" : "Reviews/day"}
+          required
+          min={min}
+          max={watch ? undefined : 500}
+          step="any"
+          value={value}
+          onChange={(event) => change(event.target.value)}
+        />
+        {watch && <span>min</span>}
+      </label>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={Math.max(watch ? 180 : 100, Number(value) || 0)}
+        step={watch ? 5 : 1}
+        value={value || min}
+        onChange={(event) => change(event.target.value)}
+      />
     </div>
   );
 }
@@ -659,7 +834,6 @@ function SetupStep(props: {
   const isTv = mediaType === "tv";
   const missingRuntimes =
     setup?.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
-  const one = missingRuntimes === 1;
   const metaParts: ReactNode[] = [];
   if (setup !== null) {
     if (isTv) {
@@ -714,6 +888,17 @@ function SetupStep(props: {
       {setup !== null && (
         <>
           <div className="simulation-metadata text-sm">
+            {metaParts.length > 0 && (
+              <span className="text-muted">
+                {metaParts.map((part, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && " · "}
+                    {part}
+                  </Fragment>
+                ))}
+              </span>
+            )}
+
             {isTv && (
               <label className="simulation-season" data-testid="season-picker">
                 Season
@@ -738,28 +923,13 @@ function SetupStep(props: {
                 </select>
               </label>
             )}
-            {metaParts.length > 0 && (
-              <span className="text-muted">
-                {metaParts.map((part, i) => (
-                  <Fragment key={i}>
-                    {i > 0 && " · "}
-                    {part}
-                  </Fragment>
-                ))}
-              </span>
-            )}
           </div>
 
           {missingRuntimes > 0 && (
-            <label className="simulation-runtime text-sm text-muted">
-              {isTv ? (
-                <>
-                  {missingRuntimes} episode{one ? "" : "s"}{" "}
-                  {one ? "has" : "have"} no listed runtime — assume
-                </>
-              ) : (
-                "TMDB lists no runtime for this film — assume"
-              )}
+            <label className="simulation-runtime">
+              {isTv
+                ? "Missing runtime per episode, in minutes"
+                : "Estimated film length in minutes"}
               <input
                 type="number"
                 min={5}
@@ -767,66 +937,40 @@ function SetupStep(props: {
                 required
                 step="any"
                 onChange={(e) => props.setDefaultRuntime(e.target.value)}
-                className={
-                  "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
-                  "text-text"
-                }
               />
-              minutes{isTv ? " each" : ""}.
+              <small>
+                {isTv
+                  ? "Use this length for episodes without a listed runtime."
+                  : "Use this estimate if the film’s length is unavailable."}
+              </small>
             </label>
           )}
-
-          <div className="simulation-rates text-sm">
-            <label>
-              <span>Reviews/day</span>
-              <input
-                type="number"
-                min={0}
-                max={500}
-                value={props.reviewsPerDay}
-                required
-                step="any"
-                onChange={(e) => props.setReviewsPerDay(e.target.value)}
-                className={
-                  "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
-                  "text-text"
-                }
-              />
-              {props.reviewsEstimated && (
-                <span className="text-xs">(estimated)</span>
-              )}
-            </label>
-            <label>
-              <span>Watch minutes/day</span>
-              <input
-                type="number"
-                min={5}
-                value={props.viewMinutesPerDay}
-                required
-                step="any"
-                onChange={(e) => props.setViewMinutesPerDay(e.target.value)}
-                className={
-                  "w-20 rounded-md border border-border bg-surface px-2 py-1 " +
-                  "text-text"
-                }
-              />
-            </label>
-          </div>
-          <label
-            className="simulation-gloss"
-            title={
-              "Glossed watching restudies unknown words inline; unglossed " +
-              "is harder but unaided. The choice changes how the known-% " +
-              "reads and is shown on the watchlist row."
-            }
-          >
-            <input
-              type="checkbox"
-              checked={props.watchGlossed}
-              onChange={(e) => props.setWatchGlossed(e.target.checked)}
+          <fieldset className="simulation-rates">
+            <legend>Your routine</legend>
+            <RoutineRate
+              watch
+              value={props.viewMinutesPerDay}
+              change={props.setViewMinutesPerDay}
             />
-            <span>Watch with glossing</span>
-          </label>
+            <RoutineRate
+              value={props.reviewsPerDay}
+              change={props.setReviewsPerDay}
+            />
+            {props.reviewsEstimated && (
+              <small>Estimated reviews. Adjust to your pace.</small>
+            )}
+            <label className="simulation-gloss">
+              <span>
+                Watch with glossing
+                <small>Restudy unfamiliar words as they appear.</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={props.watchGlossed}
+                onChange={(e) => props.setWatchGlossed(e.target.checked)}
+              />
+            </label>
+          </fieldset>
 
           {props.hasKeys === false && (
             <div
@@ -849,7 +993,7 @@ function SetupStep(props: {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="routine-actions">
             {props.onBack !== null && (
               <button
                 type="button"
@@ -872,7 +1016,7 @@ function SetupStep(props: {
                 "text-accent-ink"
               }
             >
-              Fetch subtitles & simulate
+              Prepare subtitles
             </button>
           </div>
         </>
@@ -882,20 +1026,28 @@ function SetupStep(props: {
 }
 
 function RunningStep({
+  title,
+  minutes,
+  updateMinutes,
   mediaType,
   run,
   lang,
   simulating,
   simError,
+  retry,
   onUpload,
   onRetry,
   onResume,
   onConfirmUploads,
 }: {
   mediaType: "tv" | "movie";
+  title: string;
+  minutes: number[];
+  updateMinutes(durations: Map<number, number>): void;
   run: RunState;
   lang: string;
   simulating: boolean;
+  retry(): void;
   simError: SaviError | null;
   onUpload(episode: number, file: File): void;
   onRetry(episode: number): void;
@@ -903,50 +1055,70 @@ function RunningStep({
   onConfirmUploads(): void;
 }) {
   const isTv = mediaType === "tv";
+  const [gaps, inspect] = useState(false);
+  const [durations, edit] = useState<string[]>();
+  const uploads = useRef(new Map<number, HTMLInputElement>());
+  if (simulating) {
+    return (
+      <p role="status" className="text-sm text-muted">
+        <LoadingLabel>Running the learning simulation…</LoadingLabel>
+      </p>
+    );
+  }
+  const missing = run.order.filter((n) =>
+    ["needsUpload", "error"].includes(run.episodes[n].status),
+  );
   const done = doneCount(run);
   const total = run.order.length;
   const remaining = total - done;
   const eta = etaMs(run.sampleMs, remaining);
   const fromYourFiles = cachedUploadEpisodes(run);
-  const awaitingConfirm =
-    !simulating && done === total && fromYourFiles.length > 0;
+  const awaitingConfirm = done === total && fromYourFiles.length > 0;
 
   return (
     <div className="flex flex-col gap-3">
-      {!simulating && (
-        <>
-          <div className="flex items-center justify-between text-sm text-muted">
-            <span>
-              {isTv
-                ? `Fetching subtitles — ${done}/${total} ` +
-                  `episode${total === 1 ? "" : "s"}`
-                : "Fetching the film's subtitles"}
-            </span>
-            {eta !== null && remaining > 0 && run.halt === null && (
-              <span>~{Math.max(1, Math.round(eta / 1000))}s left</span>
-            )}
-          </div>
-          {/* Real progress: one full unit per completed episode. */}
-          <div
-            className="h-1.5 overflow-hidden rounded-full bg-surface-2"
-            role="progressbar"
-            aria-label="Subtitle downloads"
-            aria-valuemin={0}
-            aria-valuemax={total || 1}
-            aria-valuenow={done}
-          >
-            <div
-              className={
-                "h-full bg-accent transition-[width] " +
-                "motion-reduce:transition-none"
-              }
-              style={{
-                width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%`,
-              }}
-            />
-          </div>
-        </>
-      )}
+      <div className="forecast-preparing">
+        <p>
+          <Icon name="captions" size={18} /> You can supply your own subtitle
+          file if a search fails.
+        </p>
+        <h3>
+          {title}
+          <small>
+            {done} / {total}
+          </small>
+        </h3>
+      </div>
+      <div className="flex items-center justify-between text-sm text-muted">
+        <span className="sr-only">
+          {isTv
+            ? `Fetching subtitles — ${done}/${total} ` +
+              `episode${total === 1 ? "" : "s"}`
+            : "Fetching the film's subtitles"}
+        </span>
+        {eta !== null && remaining > missing.length && run.halt === null && (
+          <span>~{Math.max(1, Math.round(eta / 1000))}s left</span>
+        )}
+      </div>
+      {/* Real progress: one full unit per completed episode. */}
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-surface-2"
+        role="progressbar"
+        aria-label="Subtitle downloads"
+        aria-valuemin={0}
+        aria-valuemax={total || 1}
+        aria-valuenow={done}
+      >
+        <div
+          className={
+            "h-full bg-accent transition-[width] " +
+            "motion-reduce:transition-none"
+          }
+          style={{
+            width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%`,
+          }}
+        />
+      </div>
 
       {run.halt?.kind === "noKey" && (
         <div
@@ -993,14 +1165,142 @@ function RunningStep({
         </div>
       )}
 
-      <ul className="flex flex-col gap-1 text-sm">
-        {run.order.map((n) => {
+      {missing.length > 0 && (
+        <button onClick={() => inspect(true)} className="coast-sheet-row">
+          <Icon name="warning" />
+          <span>
+            Incomplete plan<small>{missing.length} missing</small>
+          </span>
+        </button>
+      )}
+      {durations && (
+        <ReadingDialog title="Edit runtimes" onClose={() => edit(undefined)}>
+          <form
+            className="forecast-duration"
+            onSubmit={(event) => {
+              event.preventDefault();
+              updateMinutes(
+                new Map(run.order.map((n, i) => [n, Number(durations[i])])),
+              );
+              edit(undefined);
+            }}
+          >
+            <p>
+              Enter the length of each {isTv ? "episode" : "film"} in minutes.
+            </p>
+            {run.order.map((n, i) => (
+              <label key={n}>
+                {isTv ? "Episode " + n : "Movie"}
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={durations[i]}
+                  onChange={(event) => {
+                    const next = [...durations];
+                    next[i] = event.target.value;
+                    edit(next);
+                  }}
+                />
+              </label>
+            ))}
+            <button className="coast-sheet-done">Save runtimes</button>
+          </form>
+        </ReadingDialog>
+      )}
+      {gaps && (
+        <ReadingDialog title="Incomplete plan" onClose={() => inspect(false)}>
+          <p>Resolve each missing subtitle before estimating your progress.</p>
+          {missing.map((n) => {
+            const failed = run.episodes[n].status === "error";
+            const name = isTv ? "Episode " + n : "Movie";
+            return (
+              <div key={n}>
+                <button
+                  type="button"
+                  className="coast-sheet-row"
+                  onClick={() => {
+                    if (failed) {
+                      inspect(false);
+                      onRetry(n);
+                    } else {
+                      uploads.current.get(n)?.click();
+                    }
+                  }}
+                >
+                  <Icon name={failed ? "refresh" : "captions"} />
+                  <span>
+                    {name}
+                    <small>
+                      {failed ? "Retry subtitle search" : "Upload subtitles"}
+                    </small>
+                  </span>
+                </button>
+                {!failed && (
+                  <input
+                    hidden
+                    ref={(input) => {
+                      if (input) uploads.current.set(n, input);
+                      else uploads.current.delete(n);
+                    }}
+                    aria-label={"Subtitles for " + name}
+                    type="file"
+                    accept={ACCEPT_SUBTITLES}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      inspect(false);
+                      onUpload(n, file);
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+          <button
+            className="coast-sheet-row"
+            onClick={() => {
+              inspect(false);
+              edit(minutes.map(String));
+            }}
+          >
+            <Icon name="clock" />
+            <span>Edit runtimes</span>
+          </button>
+          <button className="coast-sheet-done" onClick={() => inspect(false)}>
+            Return to subtitles
+          </button>
+        </ReadingDialog>
+      )}
+      <ul className="forecast-lines flex flex-col gap-1 text-sm">
+        {run.order.map((n, index) => {
           const ep = run.episodes[n];
           return (
-            <li key={n} className="flex flex-wrap items-center gap-2">
-              <span className="w-12 shrink-0 text-muted">
-                {isTv ? `E${n}` : ""}
-              </span>
+            <li
+              key={n}
+              tabIndex={-1}
+              id={"forecast-gap-" + n}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <div className="forecast-track">
+                <strong>{isTv ? "Episode " + n : "Movie"}</strong>
+                <span data-ready={ep.status === "done"} data-status={ep.status}>
+                  {ep.status === "done"
+                    ? "Ready"
+                    : ep.status === "needsUpload"
+                      ? "Missing"
+                      : ep.status === "error"
+                        ? "Check file"
+                        : "Preparing"}
+                </span>
+              </div>
+              <small>
+                {minutes[index]} {minutes[index] === 1 ? "minute" : "minutes"}
+              </small>
+              {ep.status === "uploading" && (
+                <LoadingLabel>Reading file…</LoadingLabel>
+              )}
               {ep.status === "pending" && (
                 <span className="text-muted">queued</span>
               )}
@@ -1030,11 +1330,11 @@ function RunningStep({
                       "py-0.5 text-text hover:border-accent"
                     }
                   >
-                    replace
+                    Replace
                     <input
                       type="file"
                       accept={ACCEPT_SUBTITLES}
-                      className="hidden"
+                      className="sr-only"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file !== undefined) onUpload(n, file);
@@ -1043,20 +1343,24 @@ function RunningStep({
                   </label>
                 </>
               )}
-              {ep.status === "needsUpload" && (
+              {(ep.status === "needsUpload" || ep.status === "error") && (
                 <>
-                  <span className="text-danger">not on OpenSubtitles</span>
+                  {ep.status === "needsUpload" && (
+                    <button type="button" onClick={() => onRetry(n)}>
+                      Retry
+                    </button>
+                  )}
                   <label
                     className={
                       "cursor-pointer rounded-md border border-border px-2 " +
                       "py-0.5 text-text hover:border-accent"
                     }
                   >
-                    upload {lang.toUpperCase()} subtitles
+                    Upload {lang.toUpperCase()} subtitles
                     <input
                       type="file"
                       accept={ACCEPT_SUBTITLES}
-                      className="hidden"
+                      className="sr-only"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file !== undefined) onUpload(n, file);
@@ -1105,7 +1409,7 @@ function RunningStep({
                   : `Episodes ${fromYourFiles.join(", ")} use subtitles you ` +
                     `uploaded.`}{" "}
             {isTv
-              ? "Wrong file? Replace it above — Savi remembers the last one " +
+              ? "Wrong file? Replace it above — Soak remembers the last one " +
                 "you gave it."
               : "Wrong file? Replace it above."}
           </span>
@@ -1121,12 +1425,14 @@ function RunningStep({
           </button>
         </div>
       )}
-      {simulating && (
-        <p role="status" className="text-sm text-muted">
-          <LoadingLabel>Running the learning simulation…</LoadingLabel>
-        </p>
+      {simError !== null && (
+        <>
+          <FaultNotice fault={simError} />
+          <button className="coast-sheet-done" onClick={retry}>
+            Try again
+          </button>
+        </>
       )}
-      {simError !== null && <FaultNotice fault={simError} />}
     </div>
   );
 }

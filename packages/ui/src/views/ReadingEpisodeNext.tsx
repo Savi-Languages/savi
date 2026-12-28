@@ -1,3 +1,5 @@
+import { EpisodeCover } from "./ShowArtwork";
+import { cleanTitle, episodeLabel } from "../lib/episodeDisplay";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
 import type { ReadingDocument } from "../lib/reading";
@@ -13,11 +15,13 @@ export default function ReadingEpisodeNext({
   repository,
   beforeOpen,
   autoplay = false,
+  compact = false,
 }: {
   document: ReadingDocument;
   repository: ReadingRepository;
   beforeOpen: () => Promise<unknown>;
   autoplay?: boolean;
+  compact?: boolean;
 }) {
   const mounted = useRef(true);
   useEffect(() => {
@@ -82,6 +86,29 @@ export default function ReadingEpisodeNext({
   useEffect(() => {
     if (autoplay && next && !loading && !busy && !error) openNext();
   }, [autoplay, next, loading]);
+  if (compact) {
+    if (!next) return error ? <p role="alert">{error}</p> : null;
+    const label = episodeLabel(next.episode);
+    const title = cleanTitle(next.episode.title);
+    const name = title.startsWith(label)
+      ? title.slice(label.length).replace(/^[\s·:—–-]+/, "")
+      : title;
+    return (
+      <section className="finish-next">
+        <h3>Next in {document.source?.showTitle}</h3>
+        <button className="coast-sheet-row" disabled={busy} onClick={openNext}>
+          <span className="finish-cover" data-coast-art="">
+            <EpisodeCover episode={next.episode} />
+          </span>
+          <span>
+            {busy ? "Opening…" : name || label}
+            {name && name !== label && <small>{label}</small>}
+          </span>
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
+  }
   return (
     <div className="reading-next-episode">
       {loading ? (

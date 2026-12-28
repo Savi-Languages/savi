@@ -11,6 +11,9 @@ export default defineConfig({
   testMatch: "*.spec.ts",
   fullyParallel: true,
   use: {
+    // Bound missing-control waits within a shard. Keep navigation and
+    // explicit long-running playback expectations on their own budgets.
+    actionTimeout: process.env.CI ? 15_000 : 0,
     baseURL: `http://127.0.0.1:${port}`,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",

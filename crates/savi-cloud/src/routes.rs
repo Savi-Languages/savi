@@ -36,12 +36,14 @@ pub async fn health() -> &'static str {
 pub async fn info() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "service": "savi-cloud",
-        "capabilities": {"heardReceiptsV1": true, "heardOnceV1": true},
+        "capabilities": {"heardOnceV1": true},
         "version": env!("CARGO_PKG_VERSION"),
         "gitSha": env!("SAVI_GIT_SHA"),
         "builtAt": env!("SAVI_BUILT_AT"),
     }))
 }
+
+const HEARD_KEY_PREFIX: &str = "savi.heard.v1:";
 
 /// `POST /v2/events` — idempotent batch ingest for the authenticated user.
 pub async fn post_events(
@@ -49,6 +51,18 @@ pub async fn post_events(
     AuthUser(user): AuthUser,
     Json(batch): Json<EventBatch>,
 ) -> ApiResult<Json<PushResponse>> {
+    // The server derives listened-token IDs. Client batches cannot claim them.
+    if batch
+        .encounters
+        .iter()
+        .map(|e| &e.id)
+        .chain(batch.actions.iter().map(|a| &a.id))
+        .chain(batch.sessions.iter().map(|s| &s.id))
+        .chain(batch.reviews.iter().map(|r| &r.id))
+        .any(|id| id.starts_with(HEARD_KEY_PREFIX))
+    {
+        return Err(ApiError::bad_request("reserved playback ID"));
+    }
     Ok(Json(ingest(&state, &user, batch).await?))
 }
 
@@ -65,9 +79,14 @@ pub(crate) async fn ingest(
     user: &str,
     batch: EventBatch,
 ) -> Result<PushResponse, ApiError> {
+    let changes_knowledge =
+        batch.actions.iter().any(crate::store::is_word_correction);
     let response = state.store.ingest(user, batch).await?;
     if response.stored > 0 {
         state.deck_cache.invalidate_user(user);
+        if changes_knowledge {
+            state.deck_cache.invalidate_knowledge(user);
+        }
     }
     Ok(response)
 }
@@ -756,7 +775,11 @@ pub async fn get_words_distribution(
     // and its identity is what stamps the cached response below.
     let projections = projections(&state, &user, &lang).await?;
     let version = (projections.folded_through_seq, projections.folded_rows);
-    let key = distribution_key(&user, &lang, &cutoffs);
+    let key = format!(
+        "{}:knowledge:{}",
+        distribution_key(&user, &lang, &cutoffs),
+        projections.knowledge_revision
+    );
 
     if let Some(hit) = state.distribution_cache.get(&key, version) {
         return Ok(Json((*hit).clone()));
@@ -1049,7 +1072,7 @@ pub struct MarkKnownBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeardTextBody {
-    /// One immutable listening event, reused on retries, not across new plays.
+    /// One immutable listen. Omitted by clients without a durable outbox.
     event_id: Option<String>,
     lang: String,
     /// The subtitle line text — the cloud tokenizes it (the client on web /
@@ -1093,32 +1116,40 @@ pub(crate) fn base_lang(lang: &str) -> String {
         .to_lowercase()
 }
 
-/// `POST /v2/events/heard` — playback exposure for a Drive-sourced episode
-/// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
-/// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
-/// reportable token, so passive listening still feeds the word report. A
-/// language without an analyzer records nothing (returns 0). Optional eventId
-/// claims a durable account-scoped receipt atomically with all token rows.
+/// Persisted Android outboxes require an acknowledgement. An older server
+/// cannot silently accept these writes as fresh listens on every retry.
 pub async fn post_heard_once(
     state: State<Arc<AppState>>,
     user: AuthUser,
-    Json(body): Json<HeardTextBody>,
+    body: Json<HeardTextBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if body.event_id.is_none() {
         return Err(ApiError::bad_request("eventId is required"));
     }
-    post_heard(state, user, Json(body)).await
+    post_heard(state, user, body).await
 }
 
+// Stable on every server. The primary key spans all accounts. Tuple encoding
+// keeps the fields separate even when an account or event ID contains ':'.
+fn heard_token_id(user: &str, event: &str, index: usize) -> String {
+    let key = serde_json::to_vec(&("savi.heard.v1", user, event, index))
+        .expect("strings and token indexes are JSON serializable");
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &key);
+    format!("{HEARD_KEY_PREFIX}{id}")
+}
+
+/// `POST /v2/events/heard` — playback exposure for a Drive-sourced episode
+/// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
+/// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
+/// reportable token, so passive listening still feeds the word report. A
+/// language without an analyzer records nothing (returns 0). With an event ID,
+/// retries reuse the same token keys. Without one each play is distinct.
 pub async fn post_heard(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Json(body): Json<HeardTextBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let lang = base_lang(&body.lang);
-    let default_ctx = body.encounter_context.unwrap_or_default();
-    let focus = body.focus_surface.as_deref().map(str::to_lowercase);
-    let request_hash = if let Some(id) = body.event_id.as_deref() {
+    if let Some(id) = body.event_id.as_deref() {
         if id.is_empty()
             || id.len() > 128
             || !id
@@ -1132,26 +1163,25 @@ pub async fn post_heard(
         let occurred = body.occurred_at_ms.ok_or_else(|| {
             ApiError::bad_request("occurredAtMs is required with eventId")
         })?;
-        let now = now_ms();
-        if !heard_within_window(occurred, now)? {
-            // A terminal success lets already-installed queues remove an old
-            // upload instead of blocking everything behind an unfamiliar 410.
-            return Ok(Json(
-                serde_json::json!({"lemmas":0,"eventId":id,"expired":true}),
+        if occurred > now_ms().saturating_add(300_000) {
+            return Err(ApiError::bad_request(
+                "occurredAtMs is more than five minutes in the future",
             ));
         }
-        let hash = heard_request_hash(&user, &body)?;
-        Some(hash)
-    } else {
-        None
-    };
+    }
+    let lang = base_lang(&body.lang);
+    let default_ctx = body.encounter_context.unwrap_or_default();
+    let focus = body.focus_surface.as_deref().map(str::to_lowercase);
     let only: Option<std::collections::HashSet<String>> = body
         .only_surfaces
         .as_ref()
         .map(|list| list.iter().map(|s| s.to_lowercase()).collect());
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
-        for token in analyzer.reportable_lemmas(&body.text) {
+        // Count positions before filtering. Equal words in a single line
+        // are distinct exposures, and a partial retry must fill only gaps.
+        let tokens = analyzer.reportable_lemmas(&body.text);
+        for (index, token) in tokens.into_iter().enumerate() {
             if only
                 .as_ref()
                 .is_some_and(|o| !o.contains(&token.surface.to_lowercase()))
@@ -1160,6 +1190,9 @@ pub async fn post_heard(
             }
             let mut e =
                 TokenEncounter::new(&lang, &token.surface, body.source.clone());
+            if let Some(id) = body.event_id.as_deref() {
+                e.id = heard_token_id(&user, id, index);
+            }
             e.reading = token.reading;
             e.pos = Some(token.pos);
             e.encounter_context = match (&focus, body.focus_context) {
@@ -1175,19 +1208,6 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    if let (Some(id), Some(hash)) = (&body.event_id, request_hash) {
-        let (receipt, stored) = state
-            .store
-            .ingest_heard_once(&user, id, &hash, encounters)
-            .await
-            .map_err(heard_error)?;
-        if stored > 0 {
-            state.deck_cache.invalidate_user(&user);
-        }
-        return Ok(Json(
-            serde_json::json!({"lemmas":receipt.lemmas,"eventId":id}),
-        ));
-    }
     ingest(
         &state,
         &user,
@@ -1197,83 +1217,11 @@ pub async fn post_heard(
         },
     )
     .await?;
-    Ok(Json(serde_json::json!({ "lemmas": lemmas })))
-}
-
-fn heard_within_window(occurred: i64, now: i64) -> ApiResult<bool> {
-    if occurred > now.saturating_add(300_000) {
-        return Err(ApiError::bad_request(
-            "occurredAtMs is more than five minutes in the future",
-        ));
-    }
-    Ok(occurred >= now.saturating_sub(crate::store::HEARD_RETRY_AGE_MS))
-}
-
-fn heard_request_hash(user: &str, body: &HeardTextBody) -> ApiResult<String> {
-    use sha2::{Digest, Sha256};
-    let v1 = (
-        "heard-request-v1",
-        user,
-        base_lang(&body.lang),
-        &body.text,
-        &body.source,
-        body.occurred_at_ms,
-        body.encounter_context.unwrap_or_default(),
-        body.focus_surface.as_deref().map(str::to_lowercase),
-        body.focus_context,
-    );
-    // A filter changes which encounters a request records, so it is part of
-    // its identity. Absent keeps v1's bytes: stored receipts must still match.
-    let canonical = match &body.only_surfaces {
-        None => serde_json::to_vec(&v1),
-        Some(list) => {
-            let only: std::collections::BTreeSet<String> =
-                list.iter().map(|s| s.to_lowercase()).collect();
-            serde_json::to_vec(&("heard-request-v2", v1, only))
-        }
-    }
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(format!("{:x}", Sha256::digest(canonical)))
-}
-
-#[cfg(test)]
-mod heard_identity_tests {
-    #[test]
-    fn retry_window_boundaries() {
-        let now = 2_000_000_000_000;
-        let oldest = now - crate::store::HEARD_RETRY_AGE_MS;
-        assert!(super::heard_within_window(oldest, now).unwrap());
-        assert!(!super::heard_within_window(oldest - 1, now).unwrap());
-        assert!(super::heard_within_window(now + 300_000, now).unwrap());
-        assert!(super::heard_within_window(now + 300_001, now).is_err());
-    }
-
-    #[test]
-    fn canonical_identity_remains_stable_even_for_pre_window_receipts() {
-        let body: super::HeardTextBody =
-            serde_json::from_value(serde_json::json!({
-                "eventId":"normalized",
-                     "lang":"es-MX",
-                     "text":"gato",
-                 "focusSurface":"GATO"
-            }))
-            .unwrap();
-        assert_eq!(
-            super::heard_request_hash("leon", &body).unwrap(),
-            "4d5b209647b932669254fbfe322e3f6833a344ac81d0fadd335f3674b3044f62"
-        );
-    }
-}
-
-fn heard_error(error: anyhow::Error) -> ApiError {
-    if error.is::<crate::store::HeardEventConflict>() {
-        ApiError::new(
-            axum::http::StatusCode::CONFLICT,
-            "eventId already used with different listening content",
-        )
-    } else {
-        error.into()
-    }
+    // This counts analyzed tokens, even when ingest stored zero new rows.
+    Ok(Json(match body.event_id {
+        Some(id) => serde_json::json!({ "lemmas": lemmas, "eventId": id }),
+        None => serde_json::json!({ "lemmas": lemmas }),
+    }))
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.
@@ -1331,6 +1279,9 @@ pub async fn put_setting(
         .store
         .put_setting(&user, &key, body.value, body.updated_at_ms)
         .await?;
+    if key == "saviRecordedHistoryComplete" {
+        state.reading_evidence_cache.invalidate_user(&user);
+    }
     Ok(Json(row))
 }
 
@@ -1504,7 +1455,10 @@ pub(crate) async fn projections(
         // this once per subtitle line, so logging them would bury everything
         // else. Silence here means the cache is doing its job — any line below
         // means a read paid for something.
-        return Ok(cached);
+        return crate::review_pipeline::projection::overlay(
+            state, user, lang, cached,
+        )
+        .await;
     }
     // DETACHED, and that is the whole point. Everything below used to run
     // inline in the request future, so a client that gave up — the extension
@@ -1524,11 +1478,14 @@ pub(crate) async fn projections(
     // fold added behind this seam later doesn't inherit it by accident.
     let (bg_state, bg_user, bg_lang) =
         (state.clone(), user.to_string(), lang.to_string());
-    tokio::spawn(async move {
+    let base = tokio::spawn(async move {
         build_projections(&bg_state, &bg_user, &bg_lang).await
     })
     .await
-    .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
+    .map_err(|e| {
+        ApiError::internal(format!("projection fold panicked: {e}"))
+    })??;
+    crate::review_pipeline::projection::overlay(state, user, lang, base).await
 }
 
 /// The expensive half of [`projections`], run on its own task so no caller's
@@ -2180,7 +2137,13 @@ pub async fn get_review_session(
             seed,
             review::EXPLORATION_SHARE,
             &scoring,
-            |lemma| review::is_probable_proper_noun(deck_ref, lemma),
+            |lemma| {
+                review::is_probable_proper_noun(deck_ref, lemma)
+                    || (mode == review::Direction::Comprehension
+                        && projections.aggs.get(lemma).is_some_and(|a| {
+                            a.knowledge_bucket == Some(Bucket::Known)
+                        }))
+            },
         )
     };
     let (backlog_size, _) = review::urgency_histogram(
@@ -2196,7 +2159,13 @@ pub async fn get_review_session(
             tokens_per_day(&projections.aggs),
         )
         .including_not_due(),
-        |lemma| review::is_probable_proper_noun(&deck, lemma),
+        |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+                || (mode == review::Direction::Comprehension
+                    && projections.aggs.get(lemma).is_some_and(|a| {
+                        a.knowledge_bucket == Some(Bucket::Known)
+                    }))
+        },
     );
 
     // Fallback gloss generation for senseless (bare-only) words.
@@ -2396,7 +2365,13 @@ pub async fn get_review_overview(
         throughput,
         OVERVIEW_BINS,
         &scoring,
-        |lemma| review::is_probable_proper_noun(&deck, lemma),
+        |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+                || (mode == review::Direction::Comprehension
+                    && projections.aggs.get(lemma).is_some_and(|a| {
+                        a.knowledge_bucket == Some(Bucket::Known)
+                    }))
+        },
     );
     // Clamped to `now`: a future "today" would count nothing and read as "you
     // have done no work", which is a lie told by a clock skew.
@@ -2570,7 +2545,14 @@ pub async fn get_words_list(
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
     // the scheduler considers finished still reads as "learning" here.
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
+    let mut known =
+        review::known_lemmas(&deck, review::Direction::Comprehension);
+    known.retain(|lemma| {
+        projections
+            .aggs
+            .get(lemma)
+            .is_none_or(|a| a.knowledge_bucket != Some(Bucket::WordBox))
+    });
 
     if let Some(want) = bucket_filter {
         rows_src.retain(|e| {

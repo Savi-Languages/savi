@@ -1,7 +1,10 @@
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useMemo, useState } from "react";
 import { ReadingRepository } from "../lib/readingRepository";
-import { loadReadingCatalog } from "../lib/episodeReadingLibrary";
+import {
+  loadCachedReadingCatalog,
+  loadReadingCatalog,
+} from "../lib/episodeReadingLibrary";
 import { orderedReadingEpisodes } from "../lib/episodeReading";
 import { displayTitle, episodeLabel, showGroups } from "../lib/episodeDisplay";
 import { langName, useAppLang } from "../lib/appLang";
@@ -14,8 +17,7 @@ import { ShowShelf, type ShowSearch } from "./RelistenPage";
 import { singleEpisodeId } from "../lib/showLibrary";
 import { EpisodeRows } from "./EpisodeList";
 import LibraryHeader from "./LibraryHeader";
-import PageHeader from "./PageHeader";
-import ShowArtwork from "./ShowArtwork";
+import { ShowHeading } from "./ShowHeading";
 
 /** The all-languages filter also serves saved /reading/shows links. Keep
  * full listings and the offline catalog off the paginated startup path. */
@@ -42,6 +44,12 @@ export default function ReadingShowsPage({
   useEffect(() => {
     let alive = true;
     setError("");
+    void loadCachedReadingCatalog(repository)
+      .then((saved) => {
+        if (alive && saved.episodes.length)
+          setCatalog((current) => current ?? saved);
+      })
+      .catch(() => {});
     void loadReadingCatalog(repository)
       .then((r) => {
         if (alive) setCatalog(r);
@@ -86,40 +94,25 @@ export default function ReadingShowsPage({
   return (
     <section className={inShow ? "library-episodes" : "library-shows"}>
       {inShow ? (
-        <div className="episode-heading">
-          <PageHeader
-            artwork={
-              showKey && first && title ? (
-                <ShowArtwork
-                  showKey={showKey}
-                  title={title}
-                  captureId={first.captureId}
-                />
-              ) : undefined
-            }
-            title={title || "Episodes"}
-            onBack={goBack}
-            backLabel="Back to shows"
-            subtitle={
-              rows.length
-                ? `${rows.length} ${rows.length === 1 ? "episode" : "episodes"}`
-                : undefined
-            }
-            actions={
-              (showScope || scope !== "all") && (
-                <select
-                  className="library-language"
-                  aria-label="Episode language"
-                  value={scope}
-                  onChange={(e) => setScope(e.target.value)}
-                >
-                  <option value="all">All languages</option>
-                  <option value="current">{langName(lang)}</option>
-                </select>
-              )
-            }
-          />
-        </div>
+        <ShowHeading
+          title={title || "Episodes"}
+          count={rows.length}
+          showKey={showKey}
+          captureId={first?.captureId}
+          back={goBack}
+        >
+          {(showScope || scope !== "all") && (
+            <select
+              className="library-language"
+              aria-label="Episode language"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+            >
+              <option value="all">All languages</option>
+              <option value="current">{langName(lang)}</option>
+            </select>
+          )}
+        </ShowHeading>
       ) : (
         <LibraryHeader shelf="all" />
       )}

@@ -16,8 +16,7 @@ export interface TranscriptGroup {
 }
 
 const TERMINAL = /[.?!。！？…][\p{Pe}\p{Pf}"']*$/u;
-const SPEAKER_CUE =
-  /^(?:[-–—－―]\s+|[-－―]?\s*[（(][^（）()\n]{1,35}[）)])/u;
+const SPEAKER_CUE = /^(?:[-–—－―]\s+|[-－―]?\s*[（(][^（）()\n]{1,35}[）)])/u;
 const POLITE_ENDING = /(?:ます|ました|ません|です|でした)$/u;
 const JAPANESE_NOUN_START = /^[\p{Script=Han}\p{Script=Katakana}]/u;
 const MAX_GAP_MS = 2_500;

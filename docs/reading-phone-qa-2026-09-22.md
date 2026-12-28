@@ -1,3 +1,5 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
 # Reading on the physical Pixel — 2026-09-22
 
 > **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)

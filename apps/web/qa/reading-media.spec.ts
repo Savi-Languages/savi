@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(
@@ -33,7 +34,7 @@ function textPdf() {
 }
 test("extracts a real PDF with the browser PDF worker", async ({ page }) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   await page.locator("input[type=file]").first().setInputFiles({
     name: "Morning.pdf",
     mimeType: "application/pdf",
@@ -68,7 +69,7 @@ test(
       console.log("ASR page error:", error.message),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page
       .locator("input[type=file]")
       .nth(1)
@@ -82,13 +83,13 @@ test(
           ),
         ),
       });
-    await page
-      .getByLabel("On-device model")
-      .selectOption("Xenova/whisper-tiny");
+    await page.getByRole("button", { name: /Speech models/ }).click();
+    await page.getByRole("radio", { name: /Tiny/ }).check();
+    await page.getByRole("button", { name: "Return to audiobook" }).click();
     await page.getByRole("button", { name: "Transcribe and preview" }).click();
     await expect(
       page
-        .getByRole("heading", { name: "Review transcript" })
+        .getByRole("heading", { name: "Check the transcript" })
         .or(page.getByRole("alert")),
     ).toBeVisible({ timeout: 220000 });
     if (await page.getByRole("alert").count())

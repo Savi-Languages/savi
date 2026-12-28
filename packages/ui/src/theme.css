@@ -1,3 +1,4 @@
+@import "./coast/tokens.css";
 /* Savi's design tokens, as a Tailwind v4 @theme (SV-22).
  *
  * ONE source of truth. `styles.css` still defines the same values on `:root`
@@ -23,19 +24,19 @@
  * classes). ~20 extra custom properties is a rounding error in the bundle. */
 @theme static {
   /* Surfaces, back to front. */
-  --color-bg: #0f1115;
-  --color-surface: #171b22;
-  --color-surface-2: #20262f;
-  --color-border: #2a313c;
+  --color-bg: var(--coast-canvas);
+  --color-surface: var(--coast-surface);
+  --color-surface-2: var(--coast-soft);
+  --color-border: var(--coast-line);
 
-  --color-text: #e8eaed;
-  --color-muted: #98a0ab;
+  --color-text: var(--coast-ink);
+  --color-muted: var(--coast-muted);
 
   /* Interactive accent. `ink` is the readable foreground ON the accent; `dim`
    * is the low-emphasis fill (selected rows, subtle chips). */
-  --color-accent: #4cc2ff;
-  --color-accent-ink: #06222e;
-  --color-accent-dim: #173243;
+  --color-accent: var(--coast-focus);
+  --color-accent-ink: var(--coast-inverse);
+  --color-accent-dim: var(--coast-wash);
 
   /* Amber: flagged lines and graduation candidates. */
   --color-flag: #ffb454;
@@ -44,14 +45,14 @@
   /* Status. styles.css referenced these with fallbacks but never defined
    * them, so they silently resolved to the fallback everywhere; defining them
    * here makes them real and tunable. */
-  --color-danger: #ef827b;
-  --color-success: #2e9e5b;
-  --color-warning: #c9821a;
+  --color-danger: var(--coast-danger);
+  --color-success: var(--coast-success);
+  --color-warning: var(--coast-warning);
 
   /* The activity-kind palette (SV-21), ordered as the PROCESSING-DEPTH ladder
    * — deepest first — so a stacked chart reads top-to-bottom as deep-to-shallow
    * and the legend order carries meaning rather than being arbitrary. */
-  --color-kind-flashcard: #a78bfa;
+  --color-kind-flashcard: var(--coast-focus);
   --color-kind-chat: #f472b6;
   --color-kind-watch: #4cc2ff;
   --color-kind-relisten: #34d399;
@@ -64,7 +65,7 @@
    * "seen once" gets its own mid-tone rather than reusing it. */
   --color-word-known: #2e9e5b;
   --color-word-learning: #4cc2ff;
-  --color-word-seen: #2f6f92;
+  --color-word-seen: #69a7ca;
   --color-word-unmet: #2b323d;
 
   --radius-card: 14px;
@@ -95,27 +96,80 @@ d='m4 6 4 4 4-4' fill='none' stroke='%2399a1ad' stroke-width='1.5'/%3E\
   align-items: center;
   gap: 0.55em;
 }
-.savi-loading-mark {
-  flex: none;
-  display: inline-block;
-  width: 1em;
+
+.coast-wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  height: 1.5em;
+  color: var(--coast-focus);
+}
+button .coast-wave {
+  color: currentColor;
+}
+.coast-wave i {
+  display: block;
+  background: currentColor;
+  width: 0.18em;
+  height: 0.52em;
+  border-radius: 1em;
+}
+.coast-wave i:nth-child(2),
+.coast-wave i:nth-child(4) {
   height: 1em;
-  box-sizing: border-box;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
+  animation-delay: -0.35s;
+}
+.coast-wave i:nth-child(3) {
+  height: 1.4em;
+  animation-delay: -0.2s;
+}
+.coast-wave i:nth-child(4) {
+  animation-delay: -0.05s;
+}
+.coast-wave i:nth-child(5) {
+  animation-delay: 0.1s;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .savi-loading-mark {
-    animation: savi-loading-turn 900ms linear infinite;
+  .coast-wave i {
+    animation: coast-sound 950ms ease-in-out infinite alternate;
   }
 }
-@keyframes savi-loading-turn {
+@keyframes coast-sound {
+  from {
+    transform: scaleY(0.42);
+  }
   to {
-    transform: rotate(1turn);
+    transform: scaleY(1);
   }
 }
-
+.reading-loading.coast-opening {
+  min-height: 80dvh;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1rem;
+  color: var(--coast-ink);
+  background: radial-gradient(
+    ellipse at center,
+    var(--coast-wash),
+    transparent 63%
+  );
+}
+.coast-opening .savi-loading {
+  flex-direction: column;
+  gap: 1rem;
+  font-weight: 600;
+}
+.coast-opening .coast-wave {
+  font-size: 2.35rem;
+}
+.coast-opening > button:first-child {
+  order: 2;
+  background: transparent;
+  border: none;
+  color: var(--coast-focus);
+}
 .transcript-report dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
@@ -249,4 +303,342 @@ d='m4 6 4 4 4-4' fill='none' stroke='%2399a1ad' stroke-width='1.5'/%3E\
   color: var(--color-accent);
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+
+.coast-cover-placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, var(--coast-wash), var(--coast-soft));
+  color: var(--coast-focus);
+  font-size: 1.15em;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .show-art > .coast-cover-placeholder:has(+ img[style*="opacity: 0"]) {
+    animation: coast-reveal 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes coast-reveal {
+  to {
+    opacity: 0.55;
+  }
+}
+
+:where(button, a, select, summary, input, label, [role="button"]) {
+  -webkit-tap-highlight-color: transparent;
+}
+details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+  gap: 0.65rem;
+  color: var(--coast-ink);
+  font-weight: 600;
+  min-height: 48px;
+  border-radius: 16px;
+  padding: 8px 12px;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+details > summary::marker {
+  content: "";
+}
+details > summary:after {
+  content: "+";
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font: 500 20px/1 system-ui;
+}
+details[open] > summary:after {
+  content: "−";
+}
+button.coast-picker,
+button.coast-load-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  min-height: 48px;
+  border-radius: 28px;
+  padding: 0.55rem 0.95rem;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  font: inherit;
+  font-weight: 600;
+  border: 0;
+}
+button.coast-picker[aria-expanded="true"],
+button.coast-load-more {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+}
+button.coast-load-more {
+  width: 100%;
+  justify-content: center;
+}
+:where(button, summary):focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 2px;
+}
+
+.coast-playback-host:not([hidden]) {
+  display: contents;
+}
+.coast-dock:empty {
+  display: none;
+}
+.coast-dock {
+  flex: none;
+  background: var(--coast-canvas);
+  padding: 4px 10px;
+}
+.coast-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 22px;
+  background: var(--coast-wash);
+  box-shadow: var(--coast-selected-shadow);
+}
+.coast-mini button {
+  color: var(--coast-ink);
+  background: transparent;
+  min-height: 46px;
+  min-width: 46px;
+  border: none;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+}
+.coast-mini button:first-child {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.coast-mini button:nth-child(2) {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.coast-mini strong,
+.coast-mini small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coast-mini small {
+  color: var(--coast-muted);
+}
+@media (min-width: 768px) {
+  .coast-shell:has(> .coast-dock:not(:empty)) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .coast-shell > nav:first-of-type {
+    grid-row: 1 / -1;
+  }
+  .coast-shell > .coast-dock {
+    min-width: 0;
+    grid-column: 2;
+  }
+}
+
+.coast-drive .drive-sync {
+  display: grid;
+  gap: 18px;
+  margin: 18px 0 42px;
+  color: var(--coast-ink);
+}
+.coast-drive
+  .drive-sync
+  :is(
+    .drive-start,
+    .drive-connected,
+    .drive-summary,
+    .drive-inventory,
+    .drive-pending
+  ) {
+  border: none;
+  background: var(--coast-soft);
+  border-radius: 22px;
+  padding: 18px;
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.coast-drive .drive-start > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.coast-drive .drive-start svg {
+  width: 50px;
+  height: 50px;
+  padding: 12px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 16px;
+}
+.coast-drive .drive-sync :is(p, small, .hint) {
+  display: block;
+  line-height: 1.55;
+  color: var(--coast-muted);
+  font-size: 0.92rem;
+  font-weight: 450;
+}
+.coast-drive .drive-sync :is(button, input) {
+  min-height: 48px;
+  border-radius: 24px;
+}
+.coast-drive .drive-sync .drive-actions {
+  display: grid;
+  gap: 10px;
+}
+.coast-drive .drive-sync .linklike {
+  color: var(--coast-focus);
+  font-weight: 600;
+}
+.coast-drive .settings-toggle,
+.coast-drive .drive-sync .coast-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  justify-content: space-between;
+}
+.coast-drive .drive-sync input[type="checkbox"] {
+  min-height: 0;
+}
+
+.savi-loading-mark {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .savi-loading-mark {
+    animation: coast-turn 1s linear infinite;
+  }
+}
+@keyframes coast-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.words-controls button.coast-picker {
+  font-size: 14px;
+  line-height: 1.35;
+  max-width: 50%;
+  padding-inline: 12px;
+}
+
+.coast-search-cover {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border-radius: 14px;
+}
+:is(
+    .due-art,
+    .due-cover,
+    .review-series > span,
+    .coast-landscape,
+    .coast-search-cover,
+    .coast-removal-label,
+    .download-main > span:first-child,
+    .due-finish > div:first-child
+  )
+  > .show-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  aspect-ratio: auto;
+}
+.coast-recording > .show-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2;
+  border-radius: 16px;
+  overflow: hidden;
+}
+:is(
+    .coast-search-cover,
+    .due-art,
+    .due-cover,
+    .coast-landscape,
+    .review-series,
+    .coast-recording,
+    .coast-removal-label,
+    .download-main,
+    .due-finish
+  )
+  .show-art
+  img {
+  display: block;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.watching-review .due-cover,
+.watching-review .due-art {
+  display: block;
+  flex: none;
+  border-radius: 16px;
+  overflow: hidden;
+  width: 67px;
+  height: 62px;
+}
+.watching-review .due-cover {
+  width: 92px;
+  height: 92px;
+  border-radius: 18px;
+}
+.source-heading > .show-art,
+.source-heading > .coast-cover-placeholder,
+.coast-removal-label > .show-art,
+.coast-recovery-thumb > .show-art,
+.finish-cover > .show-art {
+  display: block;
+  width: 64px;
+  height: 56px;
+  flex: none;
+  border-radius: 12px;
+  overflow: hidden;
+}
+:is(
+    .source-heading,
+    .coast-recovery-thumb,
+    .finish-cover,
+    .coast-recovery-cover
+  )
+  .show-art
+  img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }

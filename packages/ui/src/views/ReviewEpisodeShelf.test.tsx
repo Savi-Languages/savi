@@ -79,31 +79,41 @@ it(
       query.after ? { ...last, episodes: empty ? [] : last.episodes } : first,
     );
     render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await screen.findByRole("button", { name: /Review Show, Episode 2/ });
     empty = true;
     // The native shell also signals a return while the document is visible.
     fireEvent(window, new Event("online"));
     await screen.findByRole("button", { name: /Review Show, Episode 1/ });
     expect(screen.queryByText("No episodes ready to review.")).toBeNull();
-    expect(fetchPage.mock.calls.at(-1)?.[0].after).toBeUndefined();
+    await waitFor(() =>
+      expect(fetchPage.mock.calls.at(-1)?.[0].after).toBeUndefined(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /Review Show, Episode 2/ }),
+    ).toBeNull();
   },
 );
 
-it("updates a page that was loaded before the phone went to sleep",
-  async () => {
-    const now = vi.spyOn(Date, "now");
-    let release!: (result: ShelfPage) => void;
-    const fetchPage = vi.fn()
-      .mockImplementationOnce(() => new Promise((done) => { release = done; }))
-      .mockResolvedValue(last);
-    render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
-    const wake = Date.now() + 10 * 60_000;
-    now.mockReturnValue(wake);
-    await act(async () => release(first));
-    await screen.findByRole("button", { name: /Review Show, Episode 2/ });
-    expect(fetchPage).toHaveBeenCalledTimes(2);
-  });
+it("updates a page loaded before the phone went to sleep", async () => {
+  const now = vi.spyOn(Date, "now");
+  let release!: (result: ShelfPage) => void;
+  const fetchPage = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = done;
+        }),
+    )
+    .mockResolvedValue(last);
+  render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
+  const wake = Date.now() + 10 * 60_000;
+  now.mockReturnValue(wake);
+  await act(async () => release(first));
+  await screen.findByRole("button", { name: /Review Show, Episode 2/ });
+  expect(fetchPage).toHaveBeenCalledTimes(2);
+});
 
 it(
   "keeps a quickly opened page when " + "the search text has not changed",
@@ -116,9 +126,14 @@ it(
       render(<ReviewEpisodeShelf {...props} fetchPage={fetchPage} />);
       await act(async () => {});
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Next" }));
+        fireEvent.click(screen.getByRole("button", { name: "Load more" }));
       });
-      const previous = screen.getByRole("button", { name: "Previous" });
+      const previous = screen.getByRole("button", {
+        name: /Review Show, Episode 1/,
+      });
+      expect(
+        screen.getByRole("button", { name: /Review Show, Episode 2/ }),
+      ).toBeTruthy();
       expect((previous as HTMLButtonElement).disabled).toBe(false);
       act(() => {
         vi.advanceTimersByTime(250);
@@ -147,10 +162,10 @@ it("retains the open list when a manual refresh goes offline", async () => {
   const row = await screen.findByRole("button", {
     name: /Review Show, Episode 1/,
   });
-  fireEvent.click(screen.getByRole("button", {name:"Sync now"}));
+  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
   await screen.findByRole("alert");
-  expect(
-    screen.getByRole("button", { name: /Review Show, Episode 1/ }),
-  ).toBe(row);
+  expect(screen.getByRole("button", { name: /Review Show, Episode 1/ })).toBe(
+    row,
+  );
   expect((row as HTMLButtonElement).disabled).toBe(false);
 });

@@ -2,9 +2,28 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openCards(page: Page) {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.getByText("Recording 1 example.")).toBeVisible();
 }
+
+test("two grades by default and four when enabled", async ({ page }) => {
+  await openCards(page);
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const grades = page.locator(".coast-grades button");
+  await expect(grades.locator("strong")).toHaveText(["Forgot", "Remembered"]);
+  await expect(grades.locator("small")).toHaveText([
+    "This session",
+    "Future review",
+  ]);
+  await expect(grades.first()).toHaveAccessibleName("Forgot");
+  await expect(grades.last()).toHaveAccessibleName("Remembered");
+  await page.keyboard.press("2");
+  await expect(grades).toHaveCount(2);
+  await page.evaluate(() => localStorage.setItem("soak.review.grades", "full"));
+  await openCards(page);
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await expect(grades).toHaveText(["Forgot", "Hard", "Remembered", "Easy"]);
+});
 
 test("committed ratings cannot be undone or graded a second time", async ({
   page,
@@ -17,9 +36,13 @@ test("committed ratings cannot be undone or graded a second time", async ({
   }
   await expect(page.getByText("Recording 3 example.")).toBeVisible();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByText("Recording 2 example.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "単語2", exact: true }),
+  ).toBeVisible();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByText("Recording 2 example.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "単語2", exact: true }),
+  ).toBeVisible();
   await page.keyboard.press("3");
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent("pagehide")),
@@ -58,16 +81,16 @@ test("production reveals and announces the meaning being rated", async ({
   page,
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
+  await page.getByRole("button", { name: "Review options" }).click();
   await page.getByRole("radio", { name: "Production" }).click();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.getByText("to make a phone call")).toBeVisible();
   await expect(page.getByText("かける", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Show answer" }).click();
-  const current = page
-    .getByRole("list", { name: "Meanings" })
-    .locator('[aria-current="step"]');
+  const current = page.getByLabel("Dictionary definition");
   await expect(current).toContainText("to make a phone call");
-  await page.getByRole("button", { name: /Good/ }).click();
+  await page.getByRole("button", { name: /Remembered/ }).click();
   await expect(current).toContainText("to hang or suspend something");
   await expect(page.getByRole("status")).toContainText("Rate meaning 2 of 3");
   await page.getByRole("button", { name: "Undo last rating" }).click();
@@ -78,13 +101,23 @@ test("recall estimates are opt-in and only appear on answers", async ({
   page,
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
-  await page.getByText("Card display", { exact: true }).click();
-  const setting = page.getByLabel("Show estimated recall on answers");
+  await page.getByRole("button", { name: "Review options" }).click();
+  const settings = page.getByRole("dialog", { name: "Review options" });
+  const setting = settings.getByRole("switch", {
+    name: "Show estimated recall on answers",
+  });
   await expect(setting).not.toBeChecked();
   await setting.check();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  const estimates = page.getByText("Estimated recall 0%", { exact: true });
+  await expect(setting).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  const estimates = page.getByText(/^Estimated recall /);
   await expect(estimates).toHaveCount(0);
   await page.getByRole("button", { name: "Show answer" }).click();
-  await expect(estimates).toHaveCount(3);
+  await expect(estimates).toHaveText([
+    "Estimated recall 25%",
+    "Estimated recall 0%",
+    "Estimated recall 0%",
+  ]);
 });

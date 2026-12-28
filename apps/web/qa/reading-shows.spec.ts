@@ -1,4 +1,10 @@
 import { test, expect } from "@playwright/test";
+// Source episodes are always grouped, including on a fresh install.
+function showGroup(page: import("@playwright/test").Page) {
+  return page
+    .getByRole("region", { name: "Continue reading" })
+    .getByRole("button", { name: /^QA Show(?: |$)/, expanded: false });
+}
 const heading = /S01E01/;
 test("show and episode lists keep independent scroll positions", async ({
   page,
@@ -7,6 +13,7 @@ test("show and episode lists keep independent scroll positions", async ({
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto("/qa/reading.html?shows&longShelf");
   await page.getByRole("button", { name: "Shows", exact: true }).click();
+  await page.getByRole("button", { name: "Show options" }).click();
   await page.getByLabel("Show language").selectOption("all");
   const main = page.getByRole("main");
   const scroll = () => main.evaluate((el) => Math.round(el.scrollTop));
@@ -15,10 +22,10 @@ test("show and episode lists keep independent scroll positions", async ({
   await expect.poll(scroll).toBeGreaterThan(100);
   const shelfTop = await scroll();
   await show.click();
-  const first = page.getByRole("button", { name: /Read S01E01/ });
+  const first = page.getByRole("button", { name: /Open S01E01/ });
   await expect(first).toBeInViewport();
   expect(await scroll()).toBe(0);
-  const episode = page.getByRole("button", { name: /Read S01E20/ });
+  const episode = page.getByRole("button", { name: /Open S01E20/ });
   await episode.scrollIntoViewIfNeeded();
   await expect.poll(scroll).toBeGreaterThan(100);
   const episodeTop = await scroll();
@@ -39,12 +46,13 @@ test("show and episode lists keep independent scroll positions", async ({
 async function openFirst(page: import("@playwright/test").Page, query = "") {
   await page.goto("/qa/reading.html?shows" + query);
   await page.getByRole("button", { name: "Shows", exact: true }).click();
+  await page.getByRole("button", { name: "Show options" }).click();
   await page.getByLabel("Show language").selectOption("all");
   await page.getByRole("button", { name: /QA Show/ }).click();
   const rows = page.locator(".episode-read");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toHaveAccessibleName(/Read S01E01/);
-  await expect(rows.nth(1)).toHaveAccessibleName(/Read S01E02/);
+  await expect(rows.nth(0)).toHaveAccessibleName(/Open S01E01/);
+  await expect(rows.nth(1)).toHaveAccessibleName(/Open S01E02/);
   await rows.first().click();
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 }
@@ -53,12 +61,19 @@ test("a revised episode keeps bookmarks on the same line", async ({ page }) => {
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const original = new URL(page.url()).pathname;
+  await button("Book options").click();
   await button("Book contents").click();
   const jump = page.getByLabel("Go to passage", { exact: true });
   await jump.fill("25");
   await button("Go").click();
   await button("Open passage 25").click();
-  await button("Add bookmark for passage 25").click();
+  const sheet = page.getByRole("dialog", { name: "Passage 25" });
+  await sheet
+    .getByRole("button", { name: "Save passage", exact: true })
+    .click();
+  await expect(
+    sheet.getByRole("button", { name: "Remove saved passage", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /^Close Passage / }).click();
   await button("Back to episodes").click();
   await expect(
@@ -66,9 +81,11 @@ test("a revised episode keeps bookmarks on the same line", async ({ page }) => {
   ).toBeVisible();
   await openFirst(page, "&updatedTrack");
   expect(new URL(page.url()).pathname).not.toBe(original);
+  await button("Book options").click();
   await button("Book contents").click();
   await expect(jump).toHaveValue("26");
-  await expect(page.getByRole("button", { name: /^26 ·/ })).toContainText(
+  await button("Saved").click();
+  await expect(page.getByRole("button", { name: /^Passage 26/ })).toContainText(
     "第25節",
   );
   await jump.fill("1");
@@ -118,6 +135,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await openFirst(page);
   const source = page.getByText(/Original subtitle transcript/);
   await expect(source).toBeHidden();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Reader settings" }).click();
   await page.getByText("Audiobook", { exact: true }).click();
   await expect(source).toContainText("Audio for some passages");
@@ -135,6 +153,7 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
   await expect(
     page.getByRole("button", { name: "Open passage 2", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("25");
   await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -148,22 +167,23 @@ test("show → episode → resume preview → next episode", async ({ page }) =>
     .click();
   await page.getByRole("button", { name: "Books", exact: true }).click();
   const resume = page.getByRole("region", { name: "Continue reading" });
-  const group = resume.getByRole("button", { name: "QA Show", exact: true });
+  const group = showGroup(page);
   await expect(group).toHaveAttribute("aria-expanded", "false");
-  await expect(
-    resume.getByRole("button", { name: "S01E01", exact: true }),
-  ).toHaveCount(0);
+  await expect(resume.getByRole("button", { name: /^S01E01/ })).toHaveCount(0);
   await group.click();
-  await expect(resume.getByRole("button", { name: "S01E01" })).toBeVisible();
+  await expect(resume.getByRole("button", { name: /^S01E01/ })).toBeVisible();
   await expect(resume).not.toContainText("第25節");
-  await page.getByRole("button", { name: "Book details" }).click();
+  await page.getByRole("button", { name: "Book display" }).click();
+  await page.getByRole("switch", { name: "Show details" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(resume).toContainText("第25節");
   await page.goto("/qa/reading.html?shows");
   await group.click();
-  await resume.getByRole("button", { name: /S01E01/ }).click();
+  await resume.getByRole("button", { name: /^S01E01/ }).click();
   await expect(
     page.getByRole("button", { name: "Open passage 25", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("60");
   await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -199,13 +219,10 @@ test(
       ),
     ).toBe(0);
     await page.goto("/qa/reading.html?shows&oldReadingServer");
+    await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: "QA Show", exact: true })
-      .click();
-    await page
-      .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /S01E01/ })
+      .getByRole("button", { name: /^S01E01/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
   },
@@ -216,6 +233,7 @@ test(
     "unavailable",
   async ({ page }) => {
     await openFirst(page);
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
@@ -232,13 +250,10 @@ test(
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
     await page.goto("/qa/reading.html?shows&libraryOffline");
+    await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: "QA Show", exact: true })
-      .click();
-    await page
-      .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /S01E01/ })
+      .getByRole("button", { name: /^S01E01/ })
       .click();
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
     await page.getByRole("button", { name: "Play", exact: true }).click();
@@ -262,14 +277,11 @@ test("resume previews include a show opened in another language", async ({
   await page.getByRole("button", { name: "Books", exact: true }).click();
   const search = page.getByLabel("Search reading library");
   await search.fill("　Ｓ０１Ｅ０１　");
-  await page
-    .getByRole("region", { name: "Continue reading" })
-    .getByRole("button", { name: "QA Show", exact: true })
-    .click();
+  await showGroup(page).click();
   await expect(
     page.getByRole("region", { name: "Continue reading" }),
   ).toContainText("S01E01");
-  await search.fill("　Ｓａｖｉ　");
+  await search.fill("　Ｓｏａｋ　");
   await expect(
     page.getByRole("button", { name: /雨上がりの散歩/ }),
   ).toBeVisible();
@@ -278,26 +290,37 @@ test("resume previews include a show opened in another language", async ({
 test(
   "a slow audio load preserves the " + "saved playback position on resume",
   async ({ page }) => {
-    // The Android QA recording has a real seek table. Delay its normal HTTP
-    // requests so the test covers loading without changing media decoding.
+    // Hold metadata until the first seek is saved. Let the decoder use the
+    // real recording and its seek table when the reader reopens.
+    let releaseAudio!: () => void;
+    const initialLoad = new Promise<void>((resolve) => {
+      releaseAudio = resolve;
+    });
     await page.route(/\/qa-audio(?:-[\w-]+)?\.m4a(?:\?.*)?$/, async (route) => {
+      await initialLoad;
       await new Promise((resolve) => setTimeout(resolve, 1100));
       await route.continue();
     });
-    await openFirst(page, "&slowAudio");
-    await page.getByRole("button", { name: "Play", exact: true }).click();
+    const audio = page.locator("audio");
     const timeline = page.getByLabel("Audio position", { exact: true });
-    await expect
-      .poll(async () => Number(await timeline.getAttribute("max")))
-      .toBeGreaterThan(5000);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await timeline.fill("5000");
-    await expect(timeline).toHaveValue("5000");
-    await page.getByRole("button", { name: "Back to episodes" }).click();
-    await page
-      .getByRole("button", { name: "Back to shows", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Books", exact: true }).click();
+    try {
+      await openFirst(page, "&slowAudio");
+      await expect
+        .poll(async () => Number(await timeline.getAttribute("max")))
+        .toBeGreaterThan(5000);
+      await timeline.fill("5000");
+      await expect(timeline).toHaveValue("5000");
+      expect(
+        await audio.evaluate((media: HTMLMediaElement) => media.readyState),
+      ).toBe(0);
+      await page.getByRole("button", { name: "Back to episodes" }).click();
+      await page
+        .getByRole("button", { name: "Back to shows", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Books", exact: true }).click();
+    } finally {
+      releaseAudio();
+    }
     await page.goto("/qa/reading.html?shows&slowAudio");
     // WebKit may announce a provisional seek during startup. Verify the
     // decoder actually finishes a seek near the saved clock.
@@ -312,18 +335,17 @@ test(
         true,
       );
     });
+    await showGroup(page).click();
     await page
       .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: "QA Show", exact: true })
-      .click();
-    await page
-      .getByRole("region", { name: "Continue reading" })
-      .getByRole("button", { name: /S01E01/ })
+      .getByRole("button", { name: /^S01E01/ })
       .click();
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect
-      .poll(async () =>
-        Number(await page.locator("audio").getAttribute("data-restored-at")),
+      .poll(
+        async () =>
+          Number((await audio.getAttribute("data-restored-at")) ?? NaN),
+        { timeout: 15_000 },
       )
       .toBeCloseTo(5, 0);
     await expect
@@ -456,4 +478,16 @@ test("sound captions keep the previous spoken passage selected", async ({
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await timeline.fill("8000");
   await expect(current).toHaveAttribute("data-sentence", "0");
+});
+
+test("finish sheet opens the next episode in the same show", async ({
+  page,
+}) => {
+  await openFirst(page);
+  await page.getByRole("button", { name: "Book options" }).click();
+  await page.getByRole("button", { name: "Finish reading" }).click();
+  const sheet = page.getByRole("dialog", { name: "Reading progress" });
+  await expect(sheet.getByText(/Next in QA Show/)).toBeVisible();
+  await sheet.getByRole("button", { name: /S01E02/ }).click();
+  await expect(page.getByRole("heading", { name: /S01E02/ })).toBeVisible();
 });

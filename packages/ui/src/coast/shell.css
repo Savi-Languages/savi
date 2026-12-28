@@ -1,0 +1,279 @@
+.coast-shell {
+  background: var(--coast-canvas);
+  color: var(--coast-ink);
+  padding-top: var(--shell-safe-area-top, env(safe-area-inset-top));
+}
+
+.coast-brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px 26px;
+  color: var(--coast-ink);
+  font-size: 1.65rem;
+  font-weight: 750;
+  letter-spacing: -0.06em;
+}
+
+.coast-brand::before {
+  content: "";
+  width: 26px;
+  height: 26px;
+  background: var(--coast-focus);
+  mask:
+    linear-gradient(currentColor 0 0) 0 60% / 12% 30%,
+    linear-gradient(currentColor 0 0) 25% 65% / 12% 68%,
+    linear-gradient(currentColor 0 0) 50% 50% / 12% 100%,
+    linear-gradient(currentColor 0 0) 75% 40% / 12% 64%,
+    linear-gradient(currentColor 0 0) 100% 35% / 12% 26%;
+  mask-repeat: no-repeat;
+  border-radius: 50%;
+}
+
+.coast-shell > nav > button {
+  border-radius: 24px;
+  min-height: var(--coast-control);
+  font-weight: 550;
+}
+
+.coast-shell > nav > button[aria-current="page"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  font-weight: 650;
+}
+
+@media (forced-colors: active) {
+  .coast-shell :is(button, a, [role="tab"]):focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
+  }
+}
+
+@media (forced-colors: none) {
+  .coast-shell :focus-visible {
+    outline: 2px solid var(--coast-focus);
+    outline-offset: -2px;
+  }
+}
+
+.coast-appearance h2 {
+  font-weight: 600;
+  margin-bottom: var(--coast-space-2);
+}
+
+@media (width < 48rem) {
+  .coast-shell > nav > button[aria-current="page"] {
+    background: transparent;
+  }
+
+  .coast-shell > nav > button > svg {
+    width: 56px;
+    height: 30px;
+    padding: 4px 16px;
+    border-radius: 20px;
+  }
+
+  .coast-shell > nav > button[aria-current="page"] > svg {
+    background: var(--coast-wash);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .coast-shell > nav > button > svg {
+    transition: background-color var(--coast-quick);
+  }
+}
+
+.coast-appearance h2:not(:first-child) {
+  margin-top: 20px;
+}
+
+@media (width < 48rem) {
+  .coast-shell > nav[aria-label="Main"].grid {
+    background: var(--coast-canvas);
+    gap: 0;
+    padding: 7px 8px max(3px, env(safe-area-inset-bottom));
+    min-height: 73px;
+  }
+  .coast-shell > nav[aria-label="Main"].grid button {
+    gap: 3px;
+    padding: 0;
+    letter-spacing: 0;
+    font-family: DM, system-ui, sans-serif;
+    font-weight: 570;
+    font-size: 0.75rem;
+  }
+  .coast-shell > nav.grid button:not([aria-current]):not(:hover) {
+    color: var(--coast-muted);
+  }
+  .coast-shell > nav.grid button > span {
+    line-height: 1.46;
+  }
+  .coast-shell > nav.grid button i {
+    display: grid;
+    place-items: center;
+    width: min(56px, 100%);
+    height: 30px;
+    border-radius: 20px;
+  }
+  .coast-shell > nav.grid button[aria-current] i {
+    background: var(--coast-wash);
+  }
+  .coast-shell > nav.grid button[aria-current] span {
+    font-weight: 660;
+  }
+}
+
+@media (width>=48rem) {
+  .coast-shell > nav:not(.grid) {
+    width: 226px;
+    padding: 20px 18px 26px;
+    font-family: DM, system-ui, sans-serif;
+    background: var(--coast-surface);
+    border-color: var(--coast-line);
+  }
+  .coast-shell > nav:not(.grid) > button {
+    border-radius: 12px;
+    gap: 14px;
+    color: var(--coast-ink);
+    font-weight: 530;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    padding-inline: 14px;
+  }
+  .coast-shell > nav:not(.grid) > button[aria-current] {
+    color: var(--coast-focus);
+  }
+  .coast-shell > nav:not(.grid) > .desk-import {
+    background: var(--coast-accent);
+    color: var(--coast-on-accent);
+    justify-content: center;
+    font-weight: 660;
+    margin: 8px 2px 25px;
+  }
+  .desk-explore {
+    margin: 24px 14px 8px;
+    color: var(--coast-muted);
+    font-weight: 680;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    font-size: 12px;
+  }
+  .desk-user b {
+    display: grid;
+    place-items: center;
+    width: 37px;
+    height: 37px;
+    border-radius: 50%;
+    font-size: 13px;
+    background: var(--coast-ink);
+    color: var(--coast-canvas);
+  }
+  .desk-user span {
+    font-size: 14px;
+    text-align: left;
+  }
+  .desk-user small {
+    display: block;
+    font-size: 13px;
+    color: var(--coast-muted);
+  }
+}
+
+.desk-tools {
+  display: none;
+}
+@media (width>=1106px) {
+  .coast-shell
+    > main:has(.coast-studio, .background-page):not(:has(.live-session))
+    > .desk-tools {
+    height: 76px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    justify-content: flex-end;
+    padding-inline: 5.1%;
+    font:
+      620 14px DM,
+      system-ui,
+      sans-serif;
+  }
+  .coast-shell
+    > main:has(.desk-tools):not(:has(.live-session))
+    > .coast-studio {
+    height: calc(100% - 76px);
+  }
+  .desk-tools button {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    justify-content: center;
+    min-width: 37px;
+    height: 37px;
+    border-radius: 22px;
+  }
+  .desk-tools button:first-child {
+    background: var(--coast-soft);
+    padding-inline: 13px;
+  }
+  .desk-tools button:first-child svg {
+    width: 17px;
+  }
+}
+
+.coast-shell:has(.coast-activity) > nav[aria-label="Main"].grid {
+  display: none;
+}
+.coast-activity {
+  height: 100%;
+  min-height: 0;
+}
+
+@media (48rem <= width < 75rem) {
+  .coast-shell > nav:not(.grid) {
+    width: 83px;
+    padding: 20px 17px 26px;
+    align-items: center;
+  }
+  .coast-shell > nav:not(.grid) > button {
+    justify-content: center;
+    padding: 0;
+    width: 48px;
+    flex: none;
+    position: relative;
+  }
+  .coast-shell > nav:not(.grid) > button > span:first-of-type,
+  .coast-shell > nav:not(.grid) > .desk-explore {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .coast-shell > nav:not(.grid) > button > span + span {
+    position: absolute;
+    right: 0;
+    top: 0;
+  }
+  .coast-shell > nav:not(.grid) > .desk-import {
+    border-radius: 50%;
+    margin: 4px 0 12px;
+  }
+  .coast-shell > nav:not(.grid) > .desk-explore + button::before {
+    content: "";
+    position: absolute;
+    top: -16px;
+    width: 40px;
+    border-top: 1px solid var(--coast-line);
+  }
+  .coast-shell > nav:not(.grid) > .desk-explore + button {
+    margin-top: 24px;
+  }
+  .coast-shell .coast-brand {
+    gap: 0;
+    font-size: 0;
+    padding-bottom: 22px;
+  }
+}

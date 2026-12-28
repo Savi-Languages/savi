@@ -6,7 +6,11 @@ import LoadingLabel from "../LoadingLabel";
 // disclosure, setup, the scene, or the debrief.
 
 import { useEffect, useState } from "react";
-import PageHeader from "../PageHeader";
+import { navigate } from "../../lib/navigation";
+import Icon from "../Icon";
+import ReadingDialog from "../ReadingDialog";
+import ScenePracticeSection from "../ScenePracticeSection";
+import { sceneArt } from "./SceneSetup";
 import FaultNotice from "../FaultNotice";
 import { toSaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
@@ -48,15 +52,19 @@ function languageName(code: string): string {
 }
 
 export default function ChatPage({
+  historyOnly,
   lang,
   onBack,
 }: {
+  historyOnly?: boolean;
   lang: string;
   onBack(): void;
 }) {
+  const [prefs, showPrefs] = useState(false);
   const consent = useChatConsent();
   const { settings, nativeLanguage } = useChatSettings(api);
   const [pool, setPool] = useState<TargetWord[] | null>(null);
+  const [attempt, retryPool] = useState(0);
   const [poolError, setPoolError] = useState<SaviError | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
   const [correctionFault, setCorrectionFault] = useState<SaviError | null>(
@@ -116,6 +124,8 @@ export default function ChatPage({
   useEffect(() => {
     if (consent.status !== "accepted" || !lang) return;
     let alive = true;
+    setPoolError(null);
+    setPool(null);
     // Both directions: the planner wants to know which words the learner needs
     // to UNDERSTAND and which to be pushed to SAY.
     Promise.all([
@@ -155,7 +165,7 @@ export default function ChatPage({
     return () => {
       alive = false;
     };
-  }, [consent.status, lang]);
+  }, [consent.status, lang, attempt]);
 
   if (consent.status === "unknown") {
     return (
@@ -209,11 +219,13 @@ export default function ChatPage({
   if (!chat.scene) {
     return (
       <SceneSetup
+        historyOnly={historyOnly}
         lang={lang}
         poolSize={pool?.length ?? null}
         busy={chat.busy}
         fault={chat.error}
         poolFault={poolError}
+        onRetry={() => retryPool((n) => n + 1)}
         onBack={onBack}
         onStart={(request) =>
           void chat.start({ ...plannerInput, request }, lang)
@@ -224,21 +236,62 @@ export default function ChatPage({
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-2xl flex-col gap-4 p-4 md:p-6">
-      <PageHeader
-        title={chat.scene.brief.title}
-        subtitle={chat.scene.brief.goal}
-        onBack={() => {
-          chat.reset();
-          onBack();
-        }}
-        actions={
-          <span className="text-xs tabular-nums text-muted">
-            {coverageLabel(chat.scene)}
-          </span>
-        }
-      />
-
+    <div className="coast-practice scene-room">
+      {showDebrief && chat.ending ? (
+        <button
+          className="scene-back"
+          aria-label="Back to conversation"
+          onClick={() => setShowDebrief(false)}
+        >
+          <Icon name="back" />
+        </button>
+      ) : (
+        <>
+          {" "}
+          <header>
+            <button
+              aria-label="Back"
+              onClick={() => {
+                chat.reset();
+                onBack();
+              }}
+            >
+              <Icon name="back" />
+            </button>
+            <strong>{chat.scene.brief.title}</strong>
+            <button
+              aria-label="Scene preferences"
+              onClick={() => showPrefs(true)}
+            >
+              <Icon name="sliders" />
+            </button>
+          </header>
+          {prefs && (
+            <ReadingDialog
+              page
+              title="Scene preferences"
+              onClose={() => showPrefs(false)}
+            >
+              <ScenePracticeSection />
+              <p>{coverageLabel(chat.scene)}</p>
+            </ReadingDialog>
+          )}
+          <div className="scene-goal">
+            <span
+              className={
+                "practice-art scene-" +
+                sceneArt(chat.scene.brief.title + " " + chat.scene.brief.goal)
+              }
+            />
+            <strong>{chat.scene.brief.goal}</strong>
+            {!chat.ending && (
+              <button onClick={chat.finish} disabled={chat.busy}>
+                End scene
+              </button>
+            )}
+          </div>
+        </>
+      )}
       {chat.ending && showDebrief ? (
         <SceneDebrief
           scene={chat.scene}
@@ -248,11 +301,15 @@ export default function ChatPage({
           model={settings.model}
           busy={chat.busy}
           onKeepGoing={() => void chat.keepGoing(plannerInput)}
-          onNewScene={chat.reset}
+          onNewScene={() => {
+            chat.reset();
+            if (historyOnly) navigate({ page: "review", section: "chat" });
+          }}
         />
       ) : (
         <>
           <div ref={scroller} className="flex-1 overflow-y-auto">
+            <p>{chat.scene.brief.setting}</p>
             <SceneTranscript
               scene={chat.scene}
               beats={chat.beats}
@@ -339,7 +396,11 @@ export default function ChatPage({
               </button>
               <button
                 type="button"
-                onClick={chat.reset}
+                onClick={() => {
+                  chat.reset();
+                  if (historyOnly)
+                    navigate({ page: "review", section: "chat" });
+                }}
                 className={
                   "min-h-11 rounded-[10px] border border-border px-3 " +
                   "text-[15px] text-muted transition-colors " +
@@ -354,22 +415,8 @@ export default function ChatPage({
             </div>
           ) : (
             <>
-              {/* A scene never ends on its own — it re-plans to keep going — so
-              leaving is the learner's call and needs a control. */}
-              <button
-                type="button"
-                onClick={chat.finish}
-                // Not while a turn is in flight: it would land after the
-                // ending and overwrite it.
-                disabled={chat.busy}
-                className={
-                  "self-end text-xs text-muted transition-colors " +
-                  "hover:text-accent disabled:opacity-50"
-                }
-              >
-                End the scene
-              </button>
               <ChatComposer
+                voiceSheet
                 lang={lang}
                 busy={chat.busy}
                 sttAvailable={sttAvailable}

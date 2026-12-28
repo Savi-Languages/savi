@@ -24,7 +24,8 @@ import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
 import { api } from "../../lib/instances";
 import FaultNotice from "../FaultNotice";
-import PageHeader from "../PageHeader";
+import Icon from "../Icon";
+import "../../coast/practice.css";
 
 export default function ChatDisclosure({
   onAccepted,
@@ -53,60 +54,77 @@ export default function ChatDisclosure({
   };
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-5 p-4 md:p-6">
-      <PageHeader title="Before your first scene" onBack={onBack} />
-
-      <section
-        className={
-          "grid divide-y divide-border rounded-card border border-border " +
-          "bg-surface px-4 text-sm leading-relaxed [&>div]:py-4"
-        }
-      >
+    <div className="coast-practice scene-setup">
+      <button className="scene-back" aria-label="Back" onClick={onBack}>
+        <Icon name="back" />
+      </button>
+      <h1>Before your first scene</h1>
+      <section className="scene-consent">
         <div>
-          <h2 className="font-medium text-text">Scene transcripts</h2>
+          <span>
+            <Icon name="speech" size={18} />
+          </span>
+          <h2>Scene transcripts</h2>
           <p className="mt-1 text-muted">
-            Your conversation with the characters is stored in your Savi account
-            so you can continue on another device. Deleting a scene deletes its
-            transcript.
+            Scene transcripts are stored in your Soak account so you can resume
+            on another device. Delete a scene to remove its transcript.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">Typing or speaking</h2>
+          <span>
+            <Icon name="waveform" size={18} />
+          </span>
+          <h2>Speech is optional</h2>
           <p className="mt-1 text-muted">
-            You can type any turn. If you speak, Savi sends your recording to a
+            You can type any turn. If you speak, Soak sends the audio to a
             speech-to-text provider and keeps only the text. Your own provider
-            key takes priority. Otherwise Savi tries Groq, then OpenAI.
+            key takes priority, followed by Groq and OpenAI. Retention settings
+            depend on the account.
           </p>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">How long audio is kept</h2>
+          <span>
+            <Icon name="privacy" size={18} />
+          </span>
+          <h2>Provider retention</h2>
           <p className="mt-1 text-muted">
-            Provider terms depend on the account used.
+            Audio retention depends on the account used.
           </p>
-          <ul className="mt-2 list-disc space-y-2 pl-5 text-muted">
-            <li>
-              <strong className="font-medium text-text">Groq</strong> may keep
-              transcription audio for up to 30 days for reliability and abuse
-              monitoring, unless the account has zero data retention enabled.
-            </li>
-            <li>
-              <strong className="font-medium text-text">OpenAI</strong> lists no
-              abuse-monitoring retention for audio transcriptions.
-            </li>
-          </ul>
+          <details>
+            <summary>Review provider terms</summary>
+            <ul className="mt-2 list-disc space-y-2 pl-5 text-muted">
+              <li>
+                <strong className="font-medium text-text">Groq</strong> may keep
+                transcription audio for up to 30 days for reliability and abuse
+                monitoring, unless the account has zero data retention enabled.
+              </li>
+              <li>
+                <strong className="font-medium text-text">OpenAI</strong> lists
+                no abuse-monitoring retention for audio transcriptions.
+              </li>
+            </ul>
+          </details>
         </div>
 
         <div>
-          <h2 className="font-medium text-text">Background listening</h2>
+          <span>
+            <Icon name="headphones" size={18} />
+          </span>
+          <h2>Background listening</h2>
           <p className="mt-1 text-muted">
-            Audio captured around you is transcribed on this device and never
-            leaves it.
+            Background audio is transcribed on this device and never leaves it.
           </p>
         </div>
       </section>
 
+      <aside className="scene-privacy-note">
+        <Icon name="privacy" size={18} />
+        <span>
+          You’ll only see this once. Review the provider terms before speaking.
+        </span>
+      </aside>
       {error !== null && <FaultNotice fault={error} />}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -114,17 +132,16 @@ export default function ChatDisclosure({
           type="button"
           onClick={accept}
           disabled={busy}
-          className={
-            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
-            "text-accent-ink transition-opacity hover:opacity-90 " +
-            "disabled:opacity-50"
-          }
+          className="practice-primary"
         >
-          {busy ? <LoadingLabel>Saving…</LoadingLabel> : "Got it"}
+          {busy ? (
+            <LoadingLabel>Saving…</LoadingLabel>
+          ) : (
+            <>
+              <Icon name="check" size={18} /> Got it
+            </>
+          )}
         </button>
-        <span className="text-xs text-muted">
-          You'll only see this once, unless what it says changes.
-        </span>
       </div>
     </div>
   );

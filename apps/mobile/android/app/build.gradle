@@ -9,11 +9,11 @@ android {
         applicationId "com.savilanguages.mobile"
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64' }
         if (project.hasProperty("saviQa")) applicationIdSuffix ".qa"
-        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Savi QA" : "Savi", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
+        manifestPlaceholders = [saviAppName: project.hasProperty("saviQa") ? "Soak QA" : "Soak", saviUrlScheme: project.hasProperty("saviQa") ? "savi-qa" : "savi"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 80000
-        versionName "0.80.0"
+        versionCode 87000
+        versionName "0.87.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -1,4 +1,8 @@
+import { ToolRow } from "./ToolRow";
+import ReadingDialog from "./ReadingDialog";
+import "../coast/selection.css";
 import { useMemo, useRef, useState } from "react";
+import type { ReadingWord } from "../lib/reading";
 import type { ReadingToken } from "../lib/readingStudy";
 import { readingSelectedText } from "../lib/readingTextSelection";
 import LoadingLabel from "./LoadingLabel";
@@ -8,6 +12,7 @@ export default function ReadingTextSelection({
   text,
   lang,
   tokens,
+  words,
   token,
   onSelect,
   onTranslate,
@@ -15,6 +20,7 @@ export default function ReadingTextSelection({
   text: string;
   lang: string;
   tokens: ReadingToken[];
+  words?: ReadingWord[];
   token?: ReadingToken;
   onSelect: (token: ReadingToken) => void;
   onTranslate?: (token: ReadingToken) => Promise<SelectionResult>;
@@ -27,9 +33,10 @@ export default function ReadingTextSelection({
   ]);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [page, setPage] = useState(Math.floor(initial / 80));
+  const end = Math.min(chars.length, (page + 1) * 80);
   const [open, setOpen] = useState(false);
   const selected = open
-    ? readingSelectedText(text, range[0], range[1], tokens)
+    ? readingSelectedText(text, range[0], range[1], tokens, words)
     : null;
   const active = useRef(0);
   const [translation, setTranslation] = useState<SelectionResult>();
@@ -52,109 +59,123 @@ export default function ReadingTextSelection({
     }
   }
   return (
-    <details
-      className="reading-study-disclosure reading-text-selection"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>Choose a word or phrase</summary>
+    <>
+      <ToolRow
+        icon="captions"
+        title={token ? "Choose a word or phrase" : "Select a phrase"}
+        select={() => setOpen(true)}
+      />
       {open && (
-        <>
-          <p className="reading-small" role="status">
-            {anchor === null
-              ? "Tap the first character, then the last. " +
-                "For one character, tap it once."
-              : "Tap the other end of the range, or tap again to clear."}
-          </p>
-          <div
-            className="reading-character-grid"
-            role="group"
-            aria-label="Passage characters"
-            lang={lang}
-          >
-            {chars.slice(page * 80, (page + 1) * 80).map((char, index) => {
-              const at = page * 80 + index;
-              return (
-                <button
-                  key={at}
-                  aria-label={`Character ${at + 1}: ${char.trim() || "space"}`}
-                  aria-pressed={at >= range[0] && at < range[1]}
-                  onClick={() => choose(at)}
-                >
-                  {char.trim() || "␣"}
-                </button>
-              );
-            })}
-          </div>
-          {chars.length > 80 && (
-            <div className="reading-selection-pages">
-              <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
-                Earlier characters
-              </button>
-              <span>
-                {page * 80 + 1}–{Math.min(chars.length, (page + 1) * 80)} /{" "}
-                {chars.length}
-              </span>
-              <button
-                disabled={(page + 1) * 80 >= chars.length}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Later characters
-              </button>
-            </div>
-          )}
-          <p className="reading-selection-preview">
-            Selected:{" "}
-            <strong>
-              {chars.slice(range[0], range[1]).join("") || "None"}
-            </strong>
-          </p>
-          {!selected && (
-            <p className="reading-small">
-              Choose 1–80 characters containing text.
-            </p>
-          )}
-          <button
-            className="reading-primary"
-            disabled={!selected}
-            onClick={() => selected && onSelect(selected)}
-          >
-            Study selected text
-          </button>
-          {onTranslate && (
+        <ReadingDialog
+          title="Select a phrase"
+          onClose={() => setOpen(false)}
+          footer={
             <button
-              disabled={!selected || loading}
-              onClick={async () => {
-                if (!selected) return;
-                const generation = ++active.current;
-                setLoading(true);
-                setFailed(false);
-                try {
-                  const result = await onTranslate(selected);
-                  if (generation === active.current) setTranslation(result);
-                } catch {
-                  if (generation === active.current) setFailed(true);
-                } finally {
-                  if (generation === active.current) setLoading(false);
+              className="coast-sheet-done"
+              disabled={!selected}
+              onClick={() => {
+                if (selected) {
+                  setOpen(false);
+                  onSelect(selected);
                 }
               }}
             >
-              {loading ? (
-                <LoadingLabel>Translating…</LoadingLabel>
-              ) : (
-                "Translate selection"
-              )}
+              Study selected text
             </button>
-          )}
-          {failed && (
-            <p role="alert">Couldn’t translate this range. Try again.</p>
-          )}
-          {translation && (
-            <div role="status" aria-label="Selection translation">
-              <SelectionMeaning {...translation} lang={lang} />
+          }
+        >
+          <div className="coast-selection">
+            <p className="reading-small" role="status">
+              {anchor === null
+                ? "Tap the first character, then the last. " +
+                  "A single tap works for one character."
+                : "Tap the other end of the range, or tap again to clear."}
+            </p>
+            <div
+              className="reading-character-grid"
+              role="group"
+              aria-label="Passage characters"
+              lang={lang}
+            >
+              {chars.slice(page * 80, end).map((char, index) => {
+                const at = page * 80 + index;
+                const label = char.trim() || "space";
+                return (
+                  <button
+                    key={at}
+                    aria-label={`Character ${at + 1}: ${label}`}
+                    aria-pressed={at >= range[0] && at < range[1]}
+                    onClick={() => choose(at)}
+                  >
+                    {char.trim() || "␣"}
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </>
+            {chars.length > 80 && (
+              <div className="reading-selection-pages">
+                <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
+                  Earlier characters
+                </button>
+                <span>
+                  {page * 80 + 1}–{end} / {chars.length}
+                </span>
+                <button
+                  disabled={(page + 1) * 80 >= chars.length}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Later characters
+                </button>
+              </div>
+            )}
+            <div className="coast-range-preview">
+              <span>Selection</span>
+
+              <strong>
+                {chars.slice(range[0], range[1]).join("") || "None"}
+              </strong>
+              {!selected && (
+                <p className="reading-small">
+                  Choose 1–80 characters containing text.
+                </p>
+              )}
+              {onTranslate && (
+                <button
+                  disabled={!selected || loading}
+                  onClick={async () => {
+                    if (!selected) return;
+                    const generation = ++active.current;
+                    setLoading(true);
+                    setFailed(false);
+                    try {
+                      const result = await onTranslate(selected);
+                      if (generation === active.current) setTranslation(result);
+                    } catch {
+                      if (generation === active.current) setFailed(true);
+                    } finally {
+                      if (generation === active.current) setLoading(false);
+                    }
+                  }}
+                >
+                  {loading ? (
+                    <LoadingLabel>Translating…</LoadingLabel>
+                  ) : (
+                    "Translate selection"
+                  )}
+                </button>
+              )}
+              {failed && (
+                <p role="alert">Couldn’t translate this range. Try again.</p>
+              )}
+              {translation && (
+                <div role="status" aria-label="Selection translation">
+                  <SelectionMeaning {...translation} lang={lang} />
+                </div>
+              )}
+            </div>
+          </div>
+        </ReadingDialog>
       )}
-    </details>
+    </>
   );
 }

@@ -1,3 +1,5 @@
+import Icon from "./Icon";
+import "../coast/viewing.css";
 import { useMemo, useState } from "react";
 import NetflixAiReview, { type NetflixAiReviewProps } from "./NetflixAiReview";
 import {
@@ -19,6 +21,9 @@ const labels: Record<ImportStatus, string> = {
 };
 interface Props {
   rows: NetflixPreviewRow[];
+  eligible?: number;
+  source?: string;
+  onImport?: () => void;
   busy: boolean;
   onSuggest?: NetflixAiReviewProps["onSuggest"];
   onApplySuggestions?: NetflixAiReviewProps["onApply"];
@@ -30,6 +35,9 @@ interface Props {
 }
 export default function NetflixImportPreview({
   rows,
+  eligible,
+  source,
+  onImport,
   busy,
   onMatch,
   onRuntime,
@@ -49,34 +57,55 @@ export default function NetflixImportPreview({
       (!reviewOnly || g.needsReview > 0) &&
       g.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase().trim()),
   );
+  const ready = eligible ?? groups.reduce((n, g) => n + g.ready, 0);
+  const counted = groups.reduce((n, g) => n + g.imported, 0);
+  const review = groups.reduce((n, g) => n + g.needsReview, 0);
   const input =
     "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border " +
     "bg-surface-2 px-3 text-base text-text";
   return (
-    <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-          Find a show or film
-          <input
-            className={input}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        </label>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+    <div className="history-check">
+      <div className="history-count">
+        <strong>{viewingRecords(rows.length)}</strong>
+        <span>{review} to review</span>
+        {source && <small>{source}</small>}
+        <progress
+          max={Math.max(1, rows.length)}
+          value={ready}
+          aria-label="Ready to import"
+        />
+        <small>
+          {ready} ready · {counted} already imported
+        </small>
+        {onImport && (
+          <button
+            type="button"
+            disabled={busy || !ready}
+            className="coast-sheet-done"
+            onClick={onImport}
+          >
+            <Icon name="download" size={18} />
+            Import {viewingRecords(ready)}
+          </button>
+        )}
+      </div>
+      <div className="history-filter">
+        <input
+          aria-label="Find a show or film"
+          placeholder="Find a show or film"
+          className={input}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <label>
+          Needs review only
           <input
             type="checkbox"
             checked={reviewOnly}
             onChange={(e) => setReviewOnly(e.target.checked)}
           />
-          Needs review only
         </label>
       </div>
-      <p className="text-sm text-muted">
-        {groups.length} {groups.length === 1 ? "title" : "titles"} ·{" "}
-        {viewingRecords(rows.length)} ·{" "}
-        {groups.reduce((n, g) => n + g.needsReview, 0)} to review
-      </p>
       {visible.length === 0 && (
         <p className="text-sm text-muted">No shows match this filter.</p>
       )}

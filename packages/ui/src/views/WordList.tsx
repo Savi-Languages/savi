@@ -1,3 +1,8 @@
+import Picker from "./Picker";
+import LoadMore from "./LoadMore";
+import { speak } from "../lib/speech";
+import WordRecall from "./WordRecall";
+import Icon from "./Icon";
 import LoadingLabel from "./LoadingLabel";
 // The browsable word list (SV-22) — a drill-down of the Words charts.
 //
@@ -35,11 +40,13 @@ const BUCKETS: Array<[Bucket | "all", string]> = [
   ["known", "Known"],
 ];
 
-export default function WordList() {
+export default function WordList({
+  initialBucket,
+}: { initialBucket?: Bucket } = {}) {
   const lang = useAppLang();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<WordListSort>("urgent");
-  const [bucket, setBucket] = useState<Bucket | "all">("all");
+  const [bucket, setBucket] = useState<Bucket | "all">(initialBucket ?? "all");
 
   const [rows, setRows] = useState<WordListRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -163,59 +170,38 @@ export default function WordList() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
+      <label className="words-query">
+        <Icon name="search" size={18} />
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search words"
           aria-label="Search words"
-          className={
-            "min-h-12 min-w-36 flex-1 rounded-[10px] border border-border " +
-            "bg-surface px-3 text-base text-text placeholder:text-muted " +
-            "focus:border-accent focus:outline-none"
-          }
         />
-        <select
+      </label>
+      <div className="words-controls">
+        <Picker
+          label="Word status"
+          value={bucket}
+          items={BUCKETS.map(
+            ([id, label]) =>
+              [id, id === "all" ? "All statuses" : label] as const,
+          )}
+          change={setBucket}
+        />
+        <Picker
+          label="Sort words"
           value={sort}
-          onChange={(e) => setSort(e.target.value as WordListSort)}
-          aria-label="Sort words"
-          className={
-            "min-h-12 rounded-[10px] border border-border bg-surface px-2 " +
-            "text-base text-text focus:border-accent focus:outline-none"
-          }
-        >
-          {SORTS.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
+          items={SORTS}
+          change={setSort}
+        />
       </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        {BUCKETS.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setBucket(id)}
-            aria-pressed={bucket === id}
-            className={
-              "min-h-12 rounded-full border px-3 text-sm transition-colors " +
-              (bucket === id
-                ? "border-accent bg-accent-dim text-text"
-                : "border-border text-muted hover:text-text")
-            }
-          >
-            {label}
-          </button>
-        ))}
-        <span className="ml-auto text-sm tabular-nums text-muted">
-          {!loading &&
-            !error &&
-            `${total.toLocaleString()} ${total === 1 ? "word" : "words"}`}
-        </span>
-      </div>
+      {!loading && !error && (
+        <h2 aria-live="polite">
+          {total.toLocaleString()} {total === 1 ? "word" : "words"}
+        </h2>
+      )}
 
       {error ? (
         <Note>
@@ -240,13 +226,7 @@ export default function WordList() {
               : "No words in this group yet."}
         </Note>
       ) : (
-        <ul
-          className={
-            "flex flex-col divide-y divide-border overflow-hidden " +
-            "rounded-card " +
-            "border border-border"
-          }
-        >
+        <ul>
           {rows.map((w) => (
             <WordRow key={w.lemma} word={w} />
           ))}
@@ -258,128 +238,130 @@ export default function WordList() {
       {nextOffset !== null && !error && (
         <div ref={sentinel} className="py-2 text-center text-sm text-muted">
           {appendFailed && <p role="status">Couldn’t load more words.</p>}
-          <button
-            type="button"
-            className="min-h-12 text-accent"
-            onClick={loadMore}
-            disabled={appending}
-          >
-            {appending ? (
-              <LoadingLabel>Loading more…</LoadingLabel>
-            ) : appendFailed ? (
-              "Retry"
-            ) : (
-              "Load more"
-            )}
-          </button>
+          <LoadMore
+            count={rows.length}
+            busy={appending}
+            failed={appendFailed}
+            load={loadMore}
+          />
         </div>
       )}
     </div>
   );
 }
 
-const BUCKET_STYLE: Record<Bucket, [string, string]> = {
-  known: ["Known", "bg-word-known/20 text-word-known"],
-  word_box: ["Learning", "bg-word-learning/20 text-word-learning"],
-  new: ["Seen once", "bg-word-seen/25 text-word-seen"],
+const BUCKET_LABEL: Record<Bucket, string> = {
+  known: "Known",
+  word_box: "Learning",
+  new: "Seen once",
 };
 
 function WordRow({ word }: { word: WordListRow }) {
   const [open, setOpen] = useState(false);
   const lang = useAppLang();
-  const [label, tone] = BUCKET_STYLE[word.bucket];
+  const label = BUCKET_LABEL[word.bucket];
   const overdue = word.dueAtMs !== null && word.dueAtMs <= Date.now();
+  const percent = Math.round(
+    Math.min(1, Math.max(0, word.retrievability ?? word.proficiency)) * 100,
+  );
   return (
-    <li className="bg-surface">
-      <details
-        className="word-row"
-        onToggle={(e) => setOpen(e.currentTarget.open)}
-      >
-        <summary>
-          <span className="min-w-0">
-            <strong className="block break-words text-base">
-              {word.lemma}
-            </strong>
-            <span
-              className={
-                `shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ` + `${tone}`
-              }
-            >
-              {label}
-            </span>
-          </span>
-          <ProficiencyMeter value={word.retrievability ?? word.proficiency} />
-        </summary>
-        <div className="word-row-details">
-          {open && lang === "ja" && <WordEstimates word={word} />}
-          {/* Every figure carries its own noun. The first cut read
+    <li>
+      <button className="word-line" onClick={() => setOpen(true)}>
+        <span>
+          <strong>{word.lemma}</strong>
+          <small>
+            {label} · {word.exposures}{" "}
+            {word.exposures === 1 ? "encounter" : "encounters"}
+          </small>
+        </span>
+        <span aria-label={"Estimated recall " + percent + "%"}>
+          {percent}%
+          <i>
+            <span style={{ width: percent + "%" }} />
+          </i>
+        </span>
+      </button>
+      {open && (
+        <WordRecall
+          word={word}
+          percent={percent}
+          lang={lang}
+          due={dueLabel(word)}
+          last={relativeDay(word.lastSeenMs)}
+          play={(reading) => speak(reading, lang, {})}
+          close={() => setOpen(false)}
+        >
+          <div className="word-row-details">
+            {open && lang === "ja" && <WordEstimates word={word} />}
+            {/* Every figure carries its own noun. The first cut read
             "41 times · 2d ago · due now" — three bare quantities the reader
             has to guess the meaning of, and "2d ago due now" in particular
             looks like one self-contradicting phrase. */}
-          <div
-            className={
-              "mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
-            }
-          >
-            <span>
-              met{" "}
-              <span className={"tabular-nums text-text/80"}>
-                {word.exposures}×
-              </span>{" "}
-              over{" "}
-              <span className="tabular-nums text-text/80">
-                {word.exposureDays}
-              </span>{" "}
-              day
-              {word.exposureDays === 1 ? "" : "s"}
-            </span>
-            <span>last seen {relativeDay(word.lastSeenMs)}</span>
-            <span className={overdue ? "text-flag" : undefined}>
-              {dueLabel(word)}
-            </span>
-          </div>
-          {/* Stability determines the 21-day threshold for known words. */}
-          {word.stability !== null && (
             <div
               className={
-                "mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
+                "mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
               }
             >
-              <Figure
-                label="holds"
-                value={formatDays(word.stability)}
-                title={`\
-Stability: predicted recall reaches 90% in roughly ${formatDays(
-                  word.stability,
-                )}. Savi counts a word as known at 21d — Anki's mature line.`}
-              />
-              {word.difficulty !== null && (
-                <Figure
-                  label="difficulty"
-                  value={`${word.difficulty.toFixed(1)}/10`}
-                  title={
-                    "How much work each review buys for this word. Intrinsic " +
-                    "to the item and your history with it. It " +
-                    "doesn't decay while you're away."
-                  }
-                />
-              )}
-              {word.urgency !== null && (
-                <Figure
-                  label="urgency"
-                  value={word.urgency.toFixed(2)}
-                  title={
-                    "How much more this word gains from being reviewed NOW " +
-                    "rather than whenever it would come up on its own. " +
-                    "Only the ordering is meaningful. It is the " +
-                    "order the flashcard queue uses."
-                  }
-                />
-              )}
+              <span>
+                met{" "}
+                <span className={"tabular-nums text-text/80"}>
+                  {word.exposures}×
+                </span>{" "}
+                over{" "}
+                <span className="tabular-nums text-text/80">
+                  {word.exposureDays}
+                </span>{" "}
+                day
+                {word.exposureDays === 1 ? "" : "s"}
+              </span>
+              <span>last seen {relativeDay(word.lastSeenMs)}</span>
+              <span className={overdue ? "text-flag" : undefined}>
+                {dueLabel(word)}
+              </span>
             </div>
-          )}
-        </div>
-      </details>
+            {/* Stability determines the 21-day threshold for known words. */}
+            {word.stability !== null && (
+              <div
+                className={
+                  "mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted"
+                }
+              >
+                <Figure
+                  label="holds"
+                  value={formatDays(word.stability)}
+                  title={`\
+Stability: predicted recall reaches 90% in roughly ${formatDays(
+                    word.stability,
+                  )}. Soak counts a word as known at 21d.`}
+                />
+                {word.difficulty !== null && (
+                  <Figure
+                    label="difficulty"
+                    value={`${word.difficulty.toFixed(1)}/10`}
+                    title={
+                      "How much effort this word takes to learn. Specific " +
+                      "to the item and your history with it. It " +
+                      "doesn't decay while you're away."
+                    }
+                  />
+                )}
+                {word.urgency !== null && (
+                  <Figure
+                    label="urgency"
+                    value={word.urgency.toFixed(2)}
+                    title={
+                      "How much more this word gains from being reviewed NOW " +
+                      "rather than whenever it would come up on its own. " +
+                      "Only the ordering is meaningful. It is the " +
+                      "order the flashcard queue uses."
+                    }
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </WordRecall>
+      )}
     </li>
   );
 }
@@ -419,42 +401,6 @@ function formatDays(days: number): string {
  *  widths once several rows sit near the top of the range, and the number IS
  *  interpretable here: FSRS retrievability is a calibrated probability of
  *  recalling the word right now, not an invented score. */
-function ProficiencyMeter({ value }: { value: number }) {
-  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
-  return (
-    <span
-      className="flex w-24 shrink-0 flex-col items-end gap-1"
-      title={`${pct}% chance you'd recall this right now`}
-    >
-      {/* "recall 61%" rather than a naked bar: the bar alone says nothing about
-          what is being measured, and this one is a specific claim — the
-          scheduler's probability that you'd retrieve the word right now. */}
-      <span
-        className={
-          "cursor-help text-xs text-muted decoration-dotted " +
-          "underline-offset-2 hover:underline"
-        }
-        title={
-          `Retrievability: a ${pct}% chance you'd recall this word ` +
-          `right now. Falls as time passes and jumps back up when you meet ` +
-          `or review it.`
-        }
-      >
-        recall <span className="tabular-nums text-text/80">{pct}%</span>
-      </span>
-      <span
-        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
-        aria-hidden="true"
-      >
-        <span
-          className="block h-full rounded-full bg-word-known"
-          style={{ width: `${pct}%` }}
-        />
-      </span>
-    </span>
-  );
-}
-
 /** "due now" / "in 3d" / "not in review". Urgency itself is a model-internal
  *  quantity with no unit a reader can interpret, so the list shows the DUE
  *  date it implies and sorts by the urgency underneath.

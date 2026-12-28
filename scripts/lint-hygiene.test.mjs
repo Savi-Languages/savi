@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { gitFiles } from "./lint-files.mjs";
 import { inspect, scanHygiene } from "./lint-hygiene.mjs";
 
 const doc = (path, text = "# Guide") => ({ path, text });
@@ -112,9 +113,32 @@ test("scan untracked files and catch force-added ignored files", (t) => {
   assert.deepEqual(scanHygiene(cwd), []);
   writeFileSync(join(cwd, "notes.md"), "# Scratch");
   git("add", "-f", "cache.bin");
-  const errors = scanHygiene(cwd).join("\n");
+  const tracked = scanHygiene(cwd);
+  assert.deepEqual(tracked, ["cache.bin: tracked despite .gitignore"]);
+  const options = { includeUntracked: true };
+  const errors = scanHygiene(cwd, options).join("\n");
   assert.match(errors, /notes.md: list owner/);
   assert.match(errors, /cache.bin: tracked despite/);
+});
+
+test("repository tests ignore scratch files but the CLI includes them", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "soak-scratch-"));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, windowsHide: true });
+  git("init", "-q");
+  writeFileSync(join(cwd, "video.bin"), Buffer.alloc(1024 * 1024 + 1));
+  writeFileSync(join(cwd, "scratch.ts"), "// run();");
+  writeFileSync(join(cwd, "tracked.ts"), "run();");
+  git("add", "tracked.ts");
+  const files = ["scratch.ts", "tracked.ts"];
+  assert.deepEqual(gitFiles(cwd, {}, files), ["tracked.ts"]);
+  const options = { includeUntracked: true };
+  assert.deepEqual(gitFiles(cwd, options, files).sort(), files);
+  assert.deepEqual(scanHygiene(cwd), []);
+  assert.match(scanHygiene(cwd, options).join("\n"), /video.bin: exceeds/);
+  git("add", "video.bin");
+  assert.match(scanHygiene(cwd).join("\n"), /video.bin: exceeds/);
 });
 
 test("reject starter boilerplate while allowing a host README", () => {
@@ -128,4 +152,25 @@ test("a generic filename can still contain an implementation plan", () => {
   const page = doc("docs/capture.md", "# Native capture implementation plan");
   const errors = inspect([moduleFile, guide("capture.md"), page]);
   assert.match(errors.join("\n"), /temporary work/);
+});
+
+test("extension tutorials have individual paths and size limits", () => {
+  const path = "apps/extension/extension/public/assets/tutorial.mp4";
+  assert.deepEqual(inspect([{ path, size: 2 * 1024 ** 2 }]), []);
+  assert.match(inspect([{ path, size: 3 * 1024 ** 2 }])[0], /exceeds/);
+  const extra = { path: "apps/extension/docs/static/video/recording.mp4" };
+  assert.match(inspect([extra])[0], /generated/);
+});
+
+test("Docusaurus routes resolve only to actual pages", () => {
+  const root = "apps/extension/docs/";
+  const index = doc(root + "blog/2025-05-31-news.mdx", "[A](../docs/a)");
+  const page = doc(root + "docs/a.md", "# `[](/pattern)`");
+  assert.deepEqual(inspect([index, page]), []);
+  assert.match(inspect([index])[0], /missing path/);
+  const sample = doc(root + "docs/b.md", "`[x](fake)` [y](real)");
+  const errors = inspect([sample]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /missing path .*real/);
+  assert.match(inspect([doc("apps/extension/notes.md")])[0], /list owner/);
 });

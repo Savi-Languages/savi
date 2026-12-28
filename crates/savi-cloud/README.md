@@ -16,6 +16,7 @@ learning evidence.
 | POST | `/v2/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
 | GET  | `/v2/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
 | POST | `/v2/words/mark-known` | record `marked_known` for the user |
+| POST | `/v2/study/coverage` | refresh vocabulary labels without resending a transcript |
 | GET/POST | `/v2/reading` | list or create account-owned Reading documents |
 | GET/PUT | `/v2/reading/{id}` | read a document or save version-checked progress |
 | GET | `/v2/reading/{id}/evidence` | analyze a bounded passage page against current evidence |

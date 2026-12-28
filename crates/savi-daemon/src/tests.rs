@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -88,6 +88,7 @@ fn make_state_with_factory(
     let analyzers = AnalyzerRegistry::new();
     analyzers.preload("xx", Arc::new(FakeAnalyzer));
     Arc::new(AppState {
+        outbox: Default::default(),
         store: Mutex::new(store),
         analyzers,
         ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
@@ -1024,7 +1025,7 @@ async fn session_stores_engaged_time_verbatim() {
     assert_eq!(body["engagedMs"], 120_000);
 
     let store = env.state.store.lock().unwrap();
-    let pending = store.pending_sessions(10).unwrap();
+    let pending = store.outbox(None).pending_sessions(10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].kind, savi_core::engagement::ActivityKind::Watch);
     assert_eq!(pending[0].engaged_ms, 120_000);
@@ -1087,7 +1088,7 @@ async fn session_is_idempotent_on_the_client_id() {
     }
 
     let store = env.state.store.lock().unwrap();
-    let pending = store.pending_sessions(10).unwrap();
+    let pending = store.outbox(None).pending_sessions(10).unwrap();
     assert_eq!(pending.len(), 1, "three posts, one row");
     assert_eq!(pending[0].engaged_ms, 60_000, "credit is not summed");
 }
@@ -1118,7 +1119,7 @@ async fn session_clamps_instead_of_rejecting() {
     assert_eq!(body["stored"], false);
 
     let store = env.state.store.lock().unwrap();
-    let pending = store.pending_sessions(10).unwrap();
+    let pending = store.outbox(None).pending_sessions(10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, "over");
 }
@@ -1158,6 +1159,7 @@ async fn session_rejects_an_unknown_kind_a_blank_id_and_missing_auth() {
         .store
         .lock()
         .unwrap()
+        .outbox(None)
         .pending_sessions(10)
         .unwrap()
         .is_empty());
@@ -1486,6 +1488,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     {
         let store = env.state.store.lock().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::marked_known("xx", "shitteru"))
             .unwrap();
     }
@@ -1505,7 +1508,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     assert_eq!(flagged[0]["reading"], "yomi-shiranai");
 
     let store = env.state.store.lock().unwrap();
-    let actions = store.pending_actions(10).unwrap();
+    let actions = store.outbox(None).pending_actions(10).unwrap();
     assert_eq!(actions.iter().filter(|a| a.lemma == "shiranai").count(), 1);
     // Lemma-only actions (flag/mark-known) — no encounters, so the lemmatizer
     // is never consulted; `|_| None` is fine here.
@@ -1555,6 +1558,7 @@ async fn annotated_returns_tokens_with_lemmas_and_buckets() {
     {
         let store = env.state.store.lock().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("xx", "shiranai", None))
             .unwrap();
     }
@@ -1775,6 +1779,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
     let analyzers = AnalyzerRegistry::new();
     analyzers.preload("xx", Arc::new(FakeAnalyzer));
     let state = Arc::new(AppState {
+        outbox: Default::default(),
         store: Mutex::new(store),
         analyzers,
         ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
@@ -1859,6 +1864,7 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
     let analyzers = AnalyzerRegistry::new();
     analyzers.preload("xx", Arc::new(FakeAnalyzer));
     let state = Arc::new(AppState {
+        outbox: Default::default(),
         store: Mutex::new(store),
         analyzers,
         ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
@@ -2308,6 +2314,251 @@ async fn youtube_ingest_refuses_a_machine_translated_track() {
     );
 }
 
+fn scoped(mut req: Request<Body>, handle: &str) -> Request<Body> {
+    req.headers_mut()
+        .insert("x-savi-outbox", handle.parse().unwrap());
+    req
+}
+
+#[tokio::test]
+async fn outbox_keeps_verified_events_with_their_original_account() {
+    let env = test_env();
+    let url = "https://cloud.invalid";
+    let a = env.state.outbox.bind(url, "alice");
+    provision_owner(&env, "alice").await;
+    let jwt = auth_jwt::test_keys::token("alice");
+    let session = "/v2/events/session";
+    let read = || get("/v2/outbox?limit=1");
+    let ack = |body| post_json("/v2/outbox/ack", body);
+    let local = session_body("local", 90_000);
+    send(&env, post_json(session, local)).await;
+    let events = [
+        (session, session_body("alice-1", 90_000)),
+        (
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx", "text": "mokuhi",
+                "source": "watch:demo:11",
+                "occurredAtMs": 1_753_189_200_000_i64,
+            }),
+        ),
+        (
+            "/v2/words/mark-known",
+            serde_json::json!({
+                "lang": "xx", "lemma": "mokuhi",
+            }),
+        ),
+    ];
+    for (path, event) in events {
+        let req = post_json_split(path, &jwt, event);
+        assert_eq!(send(&env, req).await.0, StatusCode::OK);
+    }
+    let (_, first) = send(&env, scoped(read(), &a)).await;
+    for key in ["encounters", "actions", "sessions"] {
+        assert_eq!(first[key].as_array().unwrap().len(), 1, "{key}");
+    }
+    assert_eq!(first["sessions"][0]["id"], "alice-1");
+    let ids = serde_json::json!({
+        "encounterIds": [first["encounters"][0]["id"]],
+        "actionIds": [first["actions"][0]["id"]],
+        "sessionIds": ["alice-1", "local"],
+    });
+
+    let b = env.state.outbox.bind(url, "bob");
+    // The previous trust pin still verifies Alice during the switch.
+    let late = post_json_split(session, &jwt, session_body("late", 90_000));
+    send(&env, late).await;
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    for id in ["alice-1", "bob-1"] {
+        let req = post_json_split(session, &bob, session_body(id, 90_000));
+        send(&env, req).await;
+    }
+    let blocked = StatusCode::FORBIDDEN;
+    assert_eq!(send(&env, read()).await.0, blocked);
+    assert_eq!(send(&env, scoped(read(), &a)).await.0, blocked);
+    let stale = scoped(ack(ids.clone()), &a);
+    assert_eq!(send(&env, stale).await.0, blocked);
+    let (_, second) = send(&env, scoped(read(), &b)).await;
+    assert_eq!(second["sessions"][0]["id"], "bob-1");
+    assert_eq!(second["actions"], serde_json::json!([]));
+    assert_eq!(second["encounters"], serde_json::json!([]));
+    send(&env, scoped(ack(ids.clone()), &b)).await;
+
+    let other = env.state.outbox.bind("https://other.invalid", "alice");
+    let (_, other) = send(&env, scoped(read(), &other)).await;
+    assert_eq!(other["sessions"], serde_json::json!([]));
+    let back = env.state.outbox.bind(url, "alice");
+    assert_eq!(send(&env, scoped(read(), &back)).await.1, first);
+    send(&env, scoped(ack(ids), &back)).await;
+    let (_, after) = send(&env, scoped(read(), &back)).await;
+    for key in ["encounters", "actions", "sessions"] {
+        assert_eq!(after[key], serde_json::json!([]));
+    }
+    env.state.outbox.clear();
+    assert_eq!(send(&env, scoped(read(), &back)).await.0, blocked);
+    for req in [
+        read(),
+        ack(serde_json::json!({"sessionIds": ["local"]})),
+        get_split("/v2/outbox", &bob),
+        post_json_split(
+            "/v2/outbox/ack",
+            &bob,
+            serde_json::json!({"sessionIds": ["local"]}),
+        ),
+    ] {
+        assert_eq!(send(&env, req).await.0, blocked);
+    }
+    let store = env.state.store.lock().unwrap();
+    assert_eq!(store.outbox(None).pending_sessions(10).unwrap().len(), 2);
+}
+
+async fn expect_request_waiting(
+    mut request: std::pin::Pin<&mut impl std::future::Future>,
+) {
+    std::future::poll_fn(|cx| {
+        assert!(request.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outbox_queues_verified_extension_events_during_startup_recovery() {
+    let env = test_env();
+    provision_owner(&env, "alice").await;
+    env.state.outbox.clear();
+    let jwt = auth_jwt::test_keys::token("alice");
+    let session = "/v2/events/session";
+    let daemon_base = &env.state.config.cloud_url;
+    let sync_base = "http://127.0.0.1:8083";
+    assert_ne!(daemon_base, sync_base);
+    let engagement = send(
+        &env,
+        post_json_split(session, &jwt, session_body("verified", 90_000)),
+    );
+    let watched = send(
+        &env,
+        post_json_split(
+            "/v2/events/watched",
+            &jwt,
+            serde_json::json!({
+                "lang": "xx", "text": "mokuhi", "source": "watch:fixture:1",
+            }),
+        ),
+    );
+    tokio::pin!(engagement, watched);
+    expect_request_waiting(engagement.as_mut()).await;
+    expect_request_waiting(watched.as_mut()).await;
+
+    assert!(env.state.outbox.configure_cloud_base(sync_base));
+    assert!(!env
+        .state
+        .outbox
+        .configure_cloud_base("http://localhost:8083"));
+    assert!(!env.state.outbox.matches_cloud_base(daemon_base));
+    let (engagement, watched) = tokio::join!(engagement, watched);
+    assert_eq!(engagement.0, StatusCode::OK);
+    assert_eq!(watched.0, StatusCode::OK);
+    assert_eq!(
+        send(&env, post_json(session, session_body("unverified", 90_000)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(send(&env, get("/v2/outbox")).await.0, StatusCode::FORBIDDEN);
+    let other = env.state.outbox.bind(daemon_base, "alice");
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &other)).await;
+    assert_eq!(batch["sessions"], serde_json::json!([]));
+    let alice = env.state.outbox.bind(sync_base, "alice");
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &alice)).await;
+    assert_eq!(batch["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["sessions"][0]["id"], "verified");
+    assert_eq!(batch["encounters"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn outbox_rejects_waiting_extension_write_after_account_switch() {
+    let env = test_env();
+    provision_owner(&env, "alice").await;
+    env.state.outbox.clear();
+    let jwt = auth_jwt::test_keys::token("alice");
+    let pending = send(
+        &env,
+        post_json_split(
+            "/v2/events/session",
+            &jwt,
+            session_body("original", 90_000),
+        ),
+    );
+    tokio::pin!(pending);
+    expect_request_waiting(pending.as_mut()).await;
+
+    let base = "http://127.0.0.1:8083";
+    let bob = env.state.outbox.bind(base, "bob");
+    provision_owner(&env, "bob").await;
+    assert!(env.state.outbox.configure_cloud_base(base));
+    assert_eq!(pending.await.0, StatusCode::CONFLICT);
+    let (_, batch) = send(&env, scoped(get("/v2/outbox"), &bob)).await;
+    assert_eq!(batch["sessions"], serde_json::json!([]));
+    let store = env.state.store.lock().unwrap();
+    assert!(store.outbox(None).pending_sessions(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn outbox_wait_times_out_without_guessing_a_destination() {
+    let env = test_env();
+    env.state.outbox.clear();
+    env.state
+        .outbox
+        .wait_for_cloud_base(std::time::Duration::ZERO)
+        .await;
+    assert!(env.state.outbox.extension_producer("alice").is_err());
+}
+
+#[tokio::test]
+async fn outbox_delayed_trust_cannot_replace_the_current_account() {
+    let env = test_env();
+    env.state.outbox.provisioning("bob".into());
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    let body = serde_json::json!({"episodeId":"ep", "lineId":0});
+    for path in ["/v2/events/heard", "/v2/events/flag"] {
+        let mut req = post_json(path, body.clone());
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {bob}").parse().unwrap(),
+        );
+        assert_eq!(send(&env, req).await.0, StatusCode::CONFLICT);
+    }
+    env.state.outbox.bind("test", "bob");
+    let late = post_json(
+        "/v2/auth/trust",
+        serde_json::json!({
+            "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "alice",
+        }),
+    );
+    assert_eq!(send(&env, late).await.0, StatusCode::CONFLICT);
+    assert_eq!(env.state.trust.verified_subject(&bob).unwrap(), "bob");
+}
+
+#[tokio::test]
+async fn outbox_rejects_a_stale_desktop_session() {
+    let env = test_env();
+    send(
+        &env,
+        post_json("/v2/events/session", session_body("local", 90_000)),
+    )
+    .await;
+    let mut stale = get("/v2/outbox");
+    stale
+        .headers_mut()
+        .insert("x-savi-outbox", "expired".parse().unwrap());
+    assert_eq!(send(&env, stale).await.0, StatusCode::FORBIDDEN);
+    let (_, local) = send(&env, get("/v2/outbox")).await;
+    assert_eq!(local["sessions"][0]["id"], "local");
+}
+
 #[tokio::test]
 async fn outbox_drains_pending_events_and_ack_clears_them() {
     // Push-only sync: the client drains the daemon's outbox and pushes to the
@@ -2317,9 +2568,11 @@ async fn outbox_drains_pending_events_and_ack_clears_them() {
     {
         let store = env.state.store.lock().unwrap();
         store
+            .outbox(None)
             .insert_encounter(&TokenEncounter::new("xx", "ganbaru", None))
             .unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("xx", "yameru", None))
             .unwrap();
     }
@@ -3628,6 +3881,10 @@ async fn capture_start_reports_audio_states() {
     .await;
     assert_eq!(body["audio"]["state"], "recording", "body: {body}");
 
+    // Pause an in-flight request immediately after its status check.
+    let first = body["captureId"].as_str().unwrap().to_owned();
+    assert!(env.state.audio_engine.status(&first).0);
+
     // A second EXPLICIT start TAKES the tap. There is one tap, so something has
     // to lose, and `capture/start` is a person opening something to watch —
     // the strongest statement of intent the daemon gets.
@@ -3654,6 +3911,24 @@ async fn capture_start_reports_audio_states() {
         Some(second.as_str()),
         "the newest explicit start is the one holding the tap",
     );
+
+    // Resume after takeover. There is no sequence cursor for the old
+    // capture. A stale response would send clients into counter recovery.
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let batch = PlaybackStateBody {
+        capture_id: first,
+        playback_generation: None,
+        seq: 1,
+        ops: Vec::new(),
+    };
+    let reply = dispatch_playback(&env.state, manager, &batch).unwrap().0;
+    assert_eq!(reply["staleSeq"], false, "{reply}");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["audio"], "off");
+    assert_eq!(reply["audioRequested"], true);
+    assert!(reply.get("lastSeq").is_none());
+    assert!(env.state.audio_engine.status(&second).0);
 }
 
 #[tokio::test]
@@ -3693,6 +3968,284 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
         .as_str()
         .unwrap()
         .contains("this OS is too old"));
+
+    let id = body["captureId"].as_str().unwrap();
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    assert!(manager.is_active(id));
+    assert!(env.state.audio_engine.live_capture_id().is_none());
+    let (status, reply) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": id, "seq": 1,
+                "ops": [{"op": "segment-start",
+                    "segment": {"segmentId": "s0", "mediaTimeMs": 0,
+                        "rate": 1.0}}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["audioRequested"], true);
+    assert_eq!(reply["audio"], "off");
+    assert_eq!(reply["staleSeq"], false);
+    assert!(reply.get("lastSeq").is_none());
+    let manifest = manager.root().join(id).join("manifest.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    assert!(saved["segments"].as_array().unwrap().is_empty());
+
+    // A failed re-arm must still allow a subtitles-only finish.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": id, "format": "srt",
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola\n"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, finished) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({"captureId": id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+    assert_eq!(finished["transcriptOnly"], true);
+    assert_eq!(finished["totalLines"], 1);
+    assert!(!manager.is_active(id));
+}
+
+#[tokio::test]
+async fn capture_finish_waits_for_tap_startup() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // Pause the route between session registration and tap activation.
+    let (entered, ready) = mpsc::channel();
+    let (attempt, attempting) = mpsc::channel();
+    let attempting = Mutex::new(attempting);
+    let env = capture_test_env_with_factory(Box::new(move |_| {
+        entered.send(()).unwrap();
+        attempting
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        // Probe the actual lock. A delayed finisher cannot fake success.
+        assert!(capture::lifecycle_lock("cap-start-finish-race")
+            .try_lock()
+            .is_err());
+        Box::new(crate::tap::FakeCaptureSource::new(3))
+    }));
+    let state = env.state.clone();
+    let id = "cap-start-finish-race";
+    let finisher = std::thread::spawn(move || {
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        attempt.send(()).unwrap();
+        claim_capture(&state, id, capture::FinishRequest::Client(None))
+            .unwrap()
+            .is_some()
+    });
+    let (_, reply) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": id, "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(reply["audio"]["state"], "recording");
+    assert!(finisher.join().unwrap());
+    assert!(
+        !capture::CaptureManager::global(&env.state.config.library_dir)
+            .is_active(id)
+    );
+    assert!(!env.state.audio_engine.status(id).0);
+}
+
+#[tokio::test]
+async fn capture_finish_allows_unrelated_subtitles_during_recorder_close() {
+    use std::time::Duration;
+
+    let env = capture_test_env();
+    let id = "cap-finish-slow-close";
+    let other = "cap-finish-unrelated";
+    let start = |episode_id: &str| {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": episode_id, "audio": false }),
+        )
+    };
+    let subtitles = |capture_id: &str| {
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id, "format": "srt",
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola\n"
+            }),
+        )
+    };
+    assert_eq!(send(&env, start(id)).await.0, StatusCode::OK);
+    assert_eq!(send(&env, start(other)).await.0, StatusCode::OK);
+    assert_eq!(send(&env, subtitles(id)).await.0, StatusCode::OK);
+
+    let (entered, closing) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let (resume, paused) = std::sync::mpsc::channel();
+    let paused = Mutex::new(paused);
+    let on_close = Arc::new(move |_: &str, _: u64| {
+        entered.lock().unwrap().take().unwrap().send(()).unwrap();
+        paused
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    });
+    env.state
+        .audio_engine
+        .start(
+            id,
+            Box::new(capture_audio::tests::EndlessSource { running: false }),
+            on_close,
+        )
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("segment.wav");
+    assert!(
+        env.state
+            .audio_engine
+            .apply_ops(
+                id,
+                1,
+                [capture_audio::EngineOp::Begin {
+                    segment_id: "s0".into(),
+                    path: path.clone()
+                }],
+            )
+            .applied
+    );
+    wait_for_capture_audio(&path).await;
+
+    let finish = post_capture_finish(
+        State(env.state.clone()),
+        Json(CaptureFinishBody {
+            capture_id: id.into(),
+            playback_generation: None,
+        }),
+    );
+    let finish = tokio::spawn(finish);
+    tokio::time::timeout(Duration::from_secs(2), closing)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let restart = send(&env, start(id));
+    tokio::pin!(restart);
+    let same_id_waited =
+        tokio::time::timeout(Duration::from_millis(50), &mut restart)
+            .await
+            .is_err();
+    let other_subtitles = tokio::time::timeout(
+        Duration::from_secs(2),
+        send(&env, subtitles(other)),
+    )
+    .await;
+    resume.send(()).unwrap();
+    assert!(same_id_waited);
+    assert_eq!(other_subtitles.unwrap().0, StatusCode::OK);
+    assert_eq!(finish.await.unwrap().unwrap().0["transcriptOnly"], true);
+    assert_eq!(restart.await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn playback_state_resume_survives_idle_claim_and_stale_start() {
+    use std::time::{Duration, Instant};
+    let env = capture_test_env_with_factory(Box::new(|_| {
+        Box::new(capture_audio::tests::EndlessSource { running: false })
+    }));
+    let start =
+        serde_json::json!({ "episodeId": "cap-idle-recovery", "audio": true });
+    let (_, body) =
+        send(&env, post_json("/v2/capture/start", start.clone())).await;
+    let id = body["captureId"].as_str().unwrap();
+    let route = "/v2/capture/playback-state";
+    let (_, initial) = send(
+        &env,
+        post_json(
+            route,
+            serde_json::json!({
+                "captureId": id, "seq": 50, "ops": []
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(initial["ok"], true);
+
+    // Pause the sweep after enumeration, as if finishing another episode.
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let limit = Duration::from_secs(10);
+    manager.backdate_activity(id, limit * 2);
+    let candidate = manager
+        .idle_ids(limit)
+        .into_iter()
+        .find(|s| s == id)
+        .unwrap();
+    let (_, resumed) = send(&env, post_json("/v2/capture/start", start)).await;
+    assert_eq!(resumed["captureId"], id);
+    let batch = |seq: u64, ms: i64, rate: f32| {
+        serde_json::json!({
+            "captureId": id, "seq": seq,
+            "ops": [{"op": "segment-start", "segment": {
+                "segmentId": "s0", "mediaTimeMs": ms, "rate": rate
+            }}]
+        })
+    };
+    let (_, stale) = send(&env, post_json(route, batch(1, 10000, 1.0))).await;
+    assert_eq!(stale["lastSeq"], 50);
+    assert_eq!(stale["staleSeq"], true);
+    assert!(claim_capture(
+        &env.state,
+        &candidate,
+        capture::FinishRequest::Idle(limit)
+    )
+    .unwrap()
+    .is_none());
+    assert!(manager.is_active(id));
+    assert!(env.state.audio_engine.status(id).0);
+
+    let path = manager.root().join(id).join("manifest.json");
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    };
+    assert!(manifest()["segments"].as_array().unwrap().is_empty());
+    let (_, accepted) =
+        send(&env, post_json(route, batch(51, 60000, 1.5))).await;
+    assert_eq!(accepted["ok"], true);
+    let saved = manifest();
+    let segment = &saved["segments"][0];
+    assert_eq!(segment["mediaTimeMs"], 60000);
+    assert_eq!(segment["rate"], 1.5);
+    let wav = path.with_file_name(segment["file"].as_str().unwrap());
+    let until = Instant::now() + Duration::from_secs(15);
+    while std::fs::metadata(&wav).unwrap().len() <= 44 {
+        assert!(Instant::now() < until, "no recovered audio");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (session, _permit) =
+        claim_capture(&env.state, id, capture::FinishRequest::Client(None))
+            .unwrap()
+            .unwrap();
+    let data = std::fs::read(wav).unwrap();
+    assert_eq!(session.segments[0].bytes, data.len() as u64);
+    let payload = u32::from_le_bytes(data[40..44].try_into().unwrap());
+    assert_eq!(payload as usize, data.len() - 44, "WAV must be finalized");
 }
 
 #[tokio::test]
@@ -3756,8 +4309,45 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
         send(&env, post_json("/v2/capture/playback-state", ops)).await;
     assert_eq!(body["ok"], false);
     assert_eq!(body["staleSeq"], true);
+    assert_eq!(
+        body["lastSeq"], 1,
+        "stale replies expose the accepted cursor"
+    );
     // Even a dropped batch reports reality: the ops above ended the segment.
     assert!(body["openSegment"].is_null(), "body: {body}");
+
+    let (_, resumed) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-playback", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resumed["captureId"], capture_id);
+    let (_, stale) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({ "captureId": capture_id, "seq": 1, "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(stale["staleSeq"], true);
+    assert_eq!(stale["lastSeq"], 1);
+    let next = stale["lastSeq"].as_u64().unwrap() + 1;
+    let (_, recovered) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id, "seq": next, "ops": []
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(recovered["ok"], true);
+    assert_eq!(recovered["lastSeq"], next);
 
     // Unknown capture → 200 with sessionGone: the extension's cue to drop
     // stale bookkeeping and restart (the session may have been auto-finished
@@ -3961,6 +4551,163 @@ async fn a_resumed_capture_namespaces_segments_but_answers_in_client_ids() {
 }
 
 #[tokio::test]
+async fn playback_state_rejects_delayed_batches_after_same_id_start() {
+    let env = capture_test_env();
+    let start = || {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": "cap-playback-generation",
+                "audio": true,
+                "requirePlaybackGeneration": true
+            }),
+        )
+    };
+    let (_, first) = send(&env, start()).await;
+    let capture_id = first["captureId"].as_str().unwrap();
+    let first_gen = first["playbackGeneration"].as_str().unwrap();
+    let batch = |generation: Option<&str>, seq, time, rate| {
+        let mut body = serde_json::json!({
+            "captureId": capture_id, "seq": seq,
+            "ops": [{"op": "segment-start", "segment": {
+                "segmentId": "s0", "mediaTimeMs": time, "rate": rate
+            }}]
+        });
+        if let Some(generation) = generation {
+            body["playbackGeneration"] = serde_json::json!(generation);
+        }
+        post_json("/v2/capture/playback-state", body)
+    };
+    let delayed = batch(Some(first_gen), 500, 1000, 1.0);
+    let (_, second) = send(&env, start()).await;
+    let new_gen = second["playbackGeneration"].as_str().unwrap();
+    assert_eq!(second["captureId"], capture_id);
+    assert_ne!(new_gen, first_gen);
+
+    for request in [delayed, batch(None, 501, 2000, 1.0)] {
+        let (status, reply) = send(&env, request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "ok": false, "staleGeneration": true, "staleSeq": false
+            })
+        );
+    }
+    let (status, reply) =
+        send(&env, batch(Some(new_gen), 1, 12000, 1.25)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["lastSeq"], 1);
+
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let raw = std::fs::read_to_string(
+        manager.root().join(capture_id).join("manifest.json"),
+    )
+    .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(manifest["playbackGeneration"], new_gen);
+    let segments = manifest["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 1, "{manifest}");
+    assert_eq!(segments[0]["mediaTimeMs"], 12000, "{manifest}");
+    assert_eq!(segments[0]["rate"], 1.25, "{manifest}");
+    let (_, legacy) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": "cap-playback-generation", "audio": true
+            }),
+        ),
+    )
+    .await;
+    assert!(legacy.get("playbackGeneration").is_none());
+    let (_, stale) = send(&env, batch(Some(new_gen), 1000, 0, 1.0)).await;
+    assert_eq!(stale["staleGeneration"], true);
+    let (_, untagged) = send(&env, batch(None, 2, 15000, 1.0)).await;
+    assert_eq!(untagged["ok"], true);
+    assert_eq!(untagged["lastSeq"], 2);
+    env.state.audio_engine.stop(capture_id);
+}
+
+#[tokio::test]
+async fn capture_stale_finish_and_subtitles_cannot_mutate_new_generation() {
+    let env = capture_test_env();
+    let id = "cap-finish-generation";
+    let start = |tagged| {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": id, "audio": true,
+                "requirePlaybackGeneration": tagged
+            }),
+        )
+    };
+    let request = |route, generation: Option<&str>, text| {
+        let mut body = serde_json::json!({ "captureId": id, "format": "srt",
+            "content": format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n")
+        });
+        if let Some(generation) = generation {
+            body["playbackGeneration"] = serde_json::json!(generation);
+        }
+        post_json(route, body)
+    };
+    let finish = "/v2/capture/finish";
+    let subtitles = "/v2/capture/subtitles";
+    let (_, first) = send(&env, start(true)).await;
+    let (_, second) = send(&env, start(true)).await;
+    let old = first["playbackGeneration"].as_str().unwrap();
+    let current = second["playbackGeneration"].as_str().unwrap();
+    assert_ne!(old, current);
+    assert_eq!(
+        send(&env, request(subtitles, Some(current), "current"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    for stale in [Some(old), None] {
+        for route in [finish, subtitles] {
+            assert_eq!(
+                send(&env, request(route, stale, "stale")).await.0,
+                StatusCode::CONFLICT
+            );
+        }
+    }
+    assert!(env.state.audio_engine.status(id).0);
+    let (status, reply) = send(&env, request(finish, Some(current), "")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["transcriptOnly"], true);
+    let transcript = env
+        .state
+        .config
+        .library_dir
+        .join(".episodes")
+        .join(id)
+        .join("subtitles.srt");
+    assert!(std::fs::read_to_string(transcript)
+        .unwrap()
+        .contains("current"));
+
+    let (_, legacy) = send(&env, start(false)).await;
+    assert!(legacy.get("playbackGeneration").is_none());
+    for route in [finish, subtitles] {
+        assert_eq!(
+            send(&env, request(route, Some(current), "stale")).await.0,
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(
+        send(&env, request(subtitles, None, "legacy")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&env, request(finish, None, "")).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn playback_state_is_a_noop_when_audio_is_off() {
     let env = capture_test_env();
     let (_, body) = send(
@@ -4005,67 +4752,200 @@ async fn playback_state_is_a_noop_when_audio_is_off() {
     assert_eq!(manifest["segments"].as_array().unwrap().len(), 0);
 }
 
-/// A session that outlived the daemon must get its tap back.
-///
-/// `CaptureManager::reload()` restores in-flight sessions from
-/// `.capture/*/manifest.json` on startup, but the `AudioEngine` is new and
-/// knows nothing about them. The route then has to tell "audio was never armed
-/// for this session" apart from "audio was armed by a daemon that is gone" —
-/// and it could not: `dormant_hint` only answers for a capture the engine
-/// already tracks, so a resumed session fell through to the never-armed branch
-/// and reported `audio: "off"` forever. Every later op was a silent no-op, the
-/// tap was never re-armed, and the extension went on showing "recording" —
-/// so the rest of the episode landed in no take at all.
-///
-/// A second `AppState` over the same (process-global) CaptureManager is
-/// exactly that restart: the session survives, the engine's memory of it does
-/// not.
 #[tokio::test]
-async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
-    let before = capture_test_env();
-    let (_, body) = send(
-        &before,
+async fn capture_playback_state_reloads_banked_audio_after_restart() {
+    let make_env = || {
+        capture_test_env_with_factory(Box::new(|_| {
+            Box::new(crate::capture_audio::tests::EndlessSource {
+                running: false,
+            })
+        }))
+    };
+    let library = tempfile::tempdir().unwrap();
+    let original = Arc::new(capture::CaptureManager::new(library.path()));
+    let before = make_env();
+    let start = |episode_id: &str| {
+        serde_json::from_value(serde_json::json!({
+            "episodeId": episode_id, "audio": true
+        }))
+        .unwrap()
+    };
+    let reply =
+        start_capture(&before.state, &original, start("cap-restart"), None)
+            .unwrap()
+            .0;
+    let capture_id = reply["captureId"].as_str().unwrap();
+    assert_eq!(reply["audio"]["state"], "recording");
+    let batch = |seq, ops| PlaybackStateBody {
+        capture_id: capture_id.to_owned(),
+        playback_generation: None,
+        seq,
+        ops,
+    };
+    let segment =
+        |id: &str, media_time_ms| capture_audio::WireSegmentOp::Start {
+            segment: capture_audio::WireSegmentMeta {
+                segment_id: id.into(),
+                media_time_ms,
+                rate: 1.0,
+            },
+        };
+    let dir = original.root().join(capture_id);
+    let reply = apply_playback_state(
+        &before.state,
+        &original,
+        batch(1, vec![segment("s0", 0)]),
+        capture::CaptureWriter::Offline,
+    )
+    .unwrap()
+    .0;
+    assert_eq!(reply["ok"], true);
+    wait_for_capture_audio(&dir.join("s0.wav")).await;
+    before.state.audio_engine.stop(capture_id);
+    let banked = std::fs::read(dir.join("s0.wav")).unwrap();
+    drop(original);
+    drop(before);
+
+    // Exercise disk reload as well as replacing the engine.
+    let reloaded = Arc::new(capture::CaptureManager::new(library.path()));
+    reloaded.reload().unwrap();
+    assert!(reloaded.is_active(capture_id));
+    let after = make_env();
+    for (seq, replay_id, fresh_id) in [(1, "s0", "s1"), (4, "s1", "s2")] {
+        let replay_path = dir.join(format!("{replay_id}.wav"));
+        let replay_bytes = std::fs::read(&replay_path).unwrap();
+        assert!(replay_bytes.len() as u64 > capture_audio::WAV_HEADER_BYTES);
+        let reply = apply_playback_state(
+            &after.state,
+            &reloaded,
+            batch(seq, vec![segment(replay_id, 0)]),
+            capture::CaptureWriter::Offline,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["audio"], "recording");
+        after.state.audio_engine.wait_for_commands(capture_id);
+        let status = apply_playback_state(
+            &after.state,
+            &reloaded,
+            batch(seq + 1, vec![]),
+            capture::CaptureWriter::Offline,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(status.get("openSegment"), Some(&serde_json::Value::Null));
+        assert_eq!(std::fs::read(&replay_path).unwrap(), replay_bytes);
+
+        // The legacy client contract cuts a fresh segment at the live playhead
+        // when a keepalive reports a different openSegment.
+        let reply = apply_playback_state(
+            &after.state,
+            &reloaded,
+            batch(seq + 2, vec![segment(fresh_id, 9000)]),
+            capture::CaptureWriter::Offline,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(reply["ok"], true);
+        wait_for_capture_audio(&dir.join(format!("{fresh_id}.wav"))).await;
+
+        let other = start_capture(
+            &after.state,
+            &reloaded,
+            start("cap-restart-takeover"),
+            None,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(other["audio"]["state"], "recording");
+        after
+            .state
+            .audio_engine
+            .stop(other["captureId"].as_str().unwrap());
+        assert_eq!(std::fs::read(&replay_path).unwrap(), replay_bytes);
+        assert_eq!(std::fs::read(dir.join("s0.wav")).unwrap(), banked);
+    }
+}
+
+async fn wait_for_capture_audio(path: &std::path::Path) {
+    use std::time::Duration;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !path
+            .metadata()
+            .is_ok_and(|meta| meta.len() > capture_audio::WAV_HEADER_BYTES)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("capture did not write audio");
+}
+
+#[tokio::test]
+async fn capture_older_finish_cannot_replace_a_newer_published_transcript() {
+    let env = capture_test_env();
+    let id = "cap-overlapping-transcript";
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let start = || {
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": "cap-restart", "audio": true }),
-        ),
-    )
-    .await;
-    let capture_id = body["captureId"].as_str().unwrap().to_string();
-    assert_eq!(body["audio"]["state"], "recording");
-
-    // The daemon restarts: same sessions on disk, a brand-new AudioEngine.
-    let after = capture_test_env();
-    assert!(
-        capture::CaptureManager::global(&after.state.config.library_dir)
-            .is_active(&capture_id),
-        "the reloaded manager still holds the session — this is what makes it \
-             not `sessionGone`"
-    );
-
-    let (status, body) = send(
-        &after,
+            serde_json::json!({ "episodeId": id, "audio": false }),
+        )
+    };
+    let subs = |text| {
         post_json(
-            "/v2/capture/playback-state",
+            "/v2/capture/subtitles",
             serde_json::json!({
-                "captureId": capture_id,
-                "seq": 1,
-                "ops": [{"op": "segment-start",
-                     "segment": {"segmentId": "s0",
-                     "mediaTimeMs": 0,
-                     "rate": 1.0}}]
+                "captureId": id,
+                "format": "srt",
+                "content": format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n")
             }),
-        ),
+        )
+    };
+    assert_eq!(send(&env, start()).await.0, StatusCode::OK);
+    assert_eq!(send(&env, subs("older")).await.0, StatusCode::OK);
+    let (old, permit) =
+        claim_capture(&env.state, id, capture::FinishRequest::Client(None))
+            .unwrap()
+            .unwrap();
+    let generation = old.segment_generation;
+
+    // Hold the older finish between claim and publication until the newer
+    // route has returned and released its own permit.
+    assert_eq!(send(&env, start()).await.0, StatusCode::OK);
+    assert_eq!(send(&env, subs("newer")).await.0, StatusCode::OK);
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": id })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "playback-state body: {body}");
-    assert_eq!(
-        body["audio"], "recording",
-        "the resumed session must re-arm the tap, not report itself \
-         audio-less: \
-             {body}"
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["transcriptOnly"], true);
+    let dir = manager.root().join(id);
+    assert!(dir.exists(), "the older finish still holds its permit");
+
+    let transcript = env
+        .state
+        .config
+        .library_dir
+        .join(".episodes")
+        .join(id)
+        .join("subtitles.srt");
+    let published = std::fs::read_to_string(&transcript).unwrap();
+    assert!(published.contains("newer"));
+    let old_reply = finish_claimed_capture(&env.state, manager, old)
+        .await
+        .unwrap();
+    assert_eq!(old_reply["transcriptOnly"], true);
+    capture::complete_finish(manager, id, permit, Some(generation));
+    assert_eq!(std::fs::read_to_string(transcript).unwrap(), published);
+    assert!(
+        !dir.exists(),
+        "the final permit release reclaims the working dir"
     );
-    assert_eq!(body["ok"], true, "body: {body}");
 }
 
 #[tokio::test]
@@ -4578,6 +5458,674 @@ fn seed_synced_episode(
     id
 }
 
+#[test]
+fn sync_provenance_vacant_restore_reserves_capture_destination() {
+    let env = test_env();
+    let library = &env.state.config.library_dir;
+    let id = "Show/Ep";
+    with_recording_writer(library, id, Some("bob"), |store| {
+        assert!(store.is_none());
+        assert!(episode_store::library_id_lock(library, id)
+            .held_by_current_thread());
+        let restored = library.join("Show/Ep.m4a");
+        std::fs::create_dir_all(restored.parent().unwrap()).unwrap();
+        std::fs::write(restored, b"restored bytes").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let capture = episode_store::EpisodeStore::open_or_create(
+        library,
+        "new-capture",
+        "new-capture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    assert_eq!(capture.library_id(), "Show/Ep (2)");
+    assert_eq!(
+        std::fs::read(library.join("Show/Ep.m4a")).unwrap(),
+        b"restored bytes"
+    );
+}
+
+#[tokio::test]
+async fn sync_provenance_live_capture_rejects_foreign_split_writes() {
+    let env = test_env();
+    let base = &env.state.config.cloud_url;
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let start = send(
+        &env,
+        post_json_split(
+            "/v2/capture/start",
+            &alice,
+            serde_json::json!({
+                "episodeId": "writer-scope-fixture",
+                "audio": false,
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(start.0, StatusCode::OK);
+    let id = start.1["captureId"].as_str().unwrap();
+    let track = |jwt, text| {
+        post_json_split(
+            "/v2/capture/subtitles",
+            jwt,
+            serde_json::json!({
+                "captureId": id, "content": text, "format": "srt",
+            }),
+        )
+    };
+    assert_eq!(
+        send(&env, track(&alice, "original")).await.0,
+        StatusCode::OK
+    );
+
+    let refreshed = auth_jwt::test_keys::renewed_token("alice");
+    assert_ne!(refreshed, alice);
+    assert_eq!(
+        send(&env, track(&refreshed, "refreshed")).await.0,
+        StatusCode::OK
+    );
+
+    let bob = auth_jwt::test_keys::token("bob");
+    assert_eq!(
+        send(&env, track(&bob, "foreign")).await.0,
+        StatusCode::CONFLICT
+    );
+    env.state.outbox.bind(base, "bob");
+    provision_owner(&env, "bob").await;
+    assert_eq!(
+        send(&env, track(&bob, "foreign verified")).await.0,
+        StatusCode::CONFLICT
+    );
+    let mut chunk = get_split(
+        &format!("/v2/capture/chunk?captureId={id}&segmentId=s1"),
+        &bob,
+    );
+    *chunk.method_mut() = Method::POST;
+    *chunk.body_mut() = Body::from("synthetic duplicate");
+    assert_eq!(send(&env, chunk).await.0, StatusCode::CONFLICT);
+
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let kept = manager.take(id).unwrap();
+    assert_eq!(kept.subtitles.unwrap().0, "refreshed");
+    assert!(kept.segments.is_empty());
+    assert_eq!(kept.sync_owner, env.state.outbox.producer("alice").0);
+}
+
+#[tokio::test]
+async fn sync_provenance_offline_live_write_cannot_inherit_capture_owner() {
+    let env = test_env();
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let start = send(
+        &env,
+        post_json_split(
+            "/v2/capture/start",
+            &alice,
+            serde_json::json!({
+                "episodeId": "offline-scope-fixture",
+                "requirePlaybackGeneration": true,
+                "audio": false,
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(start.0, StatusCode::OK);
+    let id = start.1["captureId"].as_str().unwrap();
+    let generation = start.1["playbackGeneration"].as_str().unwrap();
+    let manager =
+        capture::CaptureManager::global(&env.state.config.library_dir);
+    let manifest = manager.root().join(id).join("manifest.json");
+    let owner_before = std::fs::read(&manifest).unwrap();
+    let stale = post_json(
+        "/v2/capture/subtitles",
+        serde_json::json!({
+            "captureId": id, "content": "stale offline write", "format": "srt",
+        }),
+    );
+    assert_eq!(send(&env, stale).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&manifest).unwrap(), owner_before);
+
+    for req in [
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": id, "playbackGeneration": generation,
+                "content": "kept locally", "format": "srt",
+            }),
+        ),
+        post_json_split(
+            "/v2/capture/subtitles",
+            &alice,
+            serde_json::json!({
+                "captureId": id,
+                "playbackGeneration": generation,
+                "content": "still kept locally",
+                "format": "srt",
+            }),
+        ),
+    ] {
+        assert_eq!(send(&env, req).await.0, StatusCode::OK);
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    assert!(manifest["syncOwner"].is_null());
+    let kept = manager.take(id).unwrap();
+    assert_eq!(kept.subtitles.unwrap().0, "still kept locally");
+    assert!(kept.sync_owner.is_none());
+}
+
+#[tokio::test]
+async fn sync_provenance_offline_transcript_finishes_separately() {
+    let env = test_env();
+    let (_, captured_subtitles) = seed_owned_sync_capture(&env).await;
+    let start = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({"episodeId": "fixture", "audio": false}),
+        ),
+    )
+    .await;
+    assert_eq!(start.0, StatusCode::OK);
+    let id = start.1["captureId"].as_str().unwrap();
+    let track = "1
+00:00:00,000 --> 00:00:01,000
+kept offline
+";
+    assert_eq!(
+        send(
+            &env,
+            post_json(
+                "/v2/capture/subtitles",
+                serde_json::json!({
+                    "captureId": id, "content": track, "format": "srt",
+                })
+            )
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let finish = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({"captureId": id})),
+    )
+    .await;
+    assert_eq!(finish.0, StatusCode::OK);
+    assert_eq!(finish.1["transcriptOnly"], true);
+    let local = std::path::PathBuf::from(
+        finish.1["localTranscriptPath"].as_str().unwrap(),
+    );
+    assert!(local
+        .starts_with(env.state.config.library_dir.join(".local-transcripts")));
+    assert_eq!(std::fs::read_to_string(local).unwrap(), track);
+    assert_eq!(
+        std::fs::read_to_string(captured_subtitles).unwrap(),
+        "original"
+    );
+}
+
+#[test]
+fn sync_provenance_new_capture_does_not_adopt_restored_files() {
+    let env = test_env();
+    let library = &env.state.config.library_dir;
+    let existing = library.join("Show/Ep.recap.m4a");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, b"previous recording").unwrap();
+    let store = episode_store::EpisodeStore::open_or_create(
+        library,
+        "fixture",
+        "fixture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    assert_ne!(store.library_id(), "Show/Ep");
+    assert_eq!(std::fs::read(existing).unwrap(), b"previous recording");
+}
+
+#[tokio::test]
+async fn sync_provenance_restore_rejects_foreign_overwrite() {
+    let env = test_env();
+    let (id, _) = seed_owned_sync_capture(&env).await;
+    let audio = env.state.audio_path(&id);
+    let sidecar = std::fs::read_to_string(env.state.sidecar_path(&id)).unwrap();
+    let uri = format!("/v2/episodes/{}/restore", id.replace('/', "%2F"));
+    let payload = serde_json::json!({
+        "audioBase64": "bmV3LWF1ZGlv",
+        "sidecarJson": sidecar,
+    });
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    let foreign =
+        send(&env, post_json_split(&uri, &bob, payload.clone())).await;
+    assert_eq!(foreign.0, StatusCode::CONFLICT);
+    assert_eq!(
+        foreign.1["error"],
+        "This local recording belongs to another sync account"
+    );
+    assert_eq!(std::fs::read(&audio).unwrap(), b"original");
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    // The owner passes the account check, but restores must never
+    // replace a live take store, even for its verified owner.
+    let owned =
+        send(&env, post_json_split(&uri, &alice, payload.clone())).await;
+    assert_eq!(owned.0, StatusCode::CONFLICT);
+    assert_eq!(owned.1["error"], "restore would replace a local take store");
+    assert_eq!(std::fs::read(&audio).unwrap(), b"original");
+
+    let vacant = "/v2/episodes/Recovered/restore";
+    let restored = send(&env, post_json_split(vacant, &alice, payload)).await;
+    assert_eq!(restored.0, StatusCode::OK, "{}", restored.1);
+    assert_eq!(
+        std::fs::read(env.state.audio_path("Recovered")).unwrap(),
+        b"new-audio"
+    );
+}
+
+#[tokio::test]
+async fn sync_provenance_transcript_rejects_foreign_overwrite() {
+    let env = test_env();
+    let (_, subtitles) = seed_owned_sync_capture(&env).await;
+    let payload = serde_json::json!({
+        "episodeId": "fixture",
+        "content": "updated",
+        "format": "srt",
+    });
+    let uri = "/v2/episode/transcript";
+    env.state.outbox.bind(&env.state.config.cloud_url, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    assert_eq!(
+        send(&env, post_json_split(uri, &bob, payload.clone()))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(std::fs::read_to_string(&subtitles).unwrap(), "original");
+
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    assert_eq!(
+        send(&env, post_json_split(uri, &alice, payload)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read_to_string(&subtitles).unwrap(), "updated");
+}
+
+async fn seed_owned_sync_capture(
+    env: &TestEnv,
+) -> (String, std::path::PathBuf) {
+    let library = &env.state.config.library_dir;
+    let mut episode = episode_store::EpisodeStore::open_or_create(
+        library,
+        "fixture",
+        "fixture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    let id = episode.library_id().to_string();
+    let audio = env.state.audio_path(&id);
+    write_sidecar(env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(&audio, b"original").unwrap();
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(env, "alice").await;
+    let owner = env.state.outbox.producer("alice");
+    episode
+        .add_captured_take(&audio, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    episode.write_subtitles("original", "srt").unwrap();
+    (id, episode.subtitles_path())
+}
+
+#[tokio::test]
+async fn sync_manifest_allows_only_the_verified_capture_owner() {
+    let env = test_env();
+    let lib = &env.state.config.library_dir;
+    let audio = lib.join("test-take.m4a");
+    std::fs::write(&audio, b"synthetic audio").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "capture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        Some("xx".into()),
+        "srt",
+    )
+    .unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    let uri = format!("/v2/episodes/{}/sync-manifest", id.replace('/', "%2F"));
+    let base = &env.state.config.cloud_url;
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let owner = env.state.outbox.producer("alice");
+    let alice_manifest = || get_split(&uri, &alice);
+
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+    store
+        .add_captured_take(&audio, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        true
+    );
+    assert_eq!(send(&env, get(&uri)).await.1["driveSyncEligible"], false);
+
+    env.state.outbox.bind(base, "bob");
+    provision_owner(&env, "bob").await;
+    let bob = auth_jwt::test_keys::token("bob");
+    let bob_manifest = || get_split(&uri, &bob);
+    assert_eq!(
+        send(&env, bob_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+    let owner = env.state.outbox.producer("bob");
+    store
+        .add_captured_take(&audio, vec![(1000, 2000)], 2000, owner.0.as_deref())
+        .unwrap();
+    assert_eq!(
+        send(&env, bob_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+
+    env.state.outbox.bind(base, "alice");
+    provision_owner(&env, "alice").await;
+    assert_eq!(
+        send(&env, alice_manifest()).await.1["driveSyncEligible"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn sync_manifest_refuses_automatic_delete_after_recapture() {
+    let env = test_env();
+    let lib = &env.state.config.library_dir;
+    let src = lib.join("recapture.m4a");
+    std::fs::write(&src, b"original").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "recapture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    let audio_path = env.state.audio_path(&id);
+    std::fs::write(&audio_path, b"original").unwrap();
+    env.state.outbox.bind(&env.state.config.cloud_url, "alice");
+    provision_owner(&env, "alice").await;
+    let alice = auth_jwt::test_keys::token("alice");
+    let owner = env.state.outbox.producer("alice");
+    store
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    let episode_url = format!("/v2/episodes/{}", id.replace('/', "%2F"));
+    let manifest =
+        || get_split(&format!("{episode_url}/sync-manifest"), &alice);
+    let old = send(&env, manifest()).await.1;
+    let version = old["syncVersion"].as_str().unwrap();
+    assert!(old["files"].as_array().unwrap()[0]["sha256"].is_string());
+    let delete = |query: &str| {
+        let mut req = get_split(&format!("{episode_url}{query}"), &alice);
+        *req.method_mut() = Method::DELETE;
+        req
+    };
+    assert_eq!(send(&env, delete("")).await.0, StatusCode::CONFLICT);
+    std::fs::write(&audio_path, b"changed!").unwrap();
+    assert_eq!(
+        send(&env, delete(&format!("?syncVersion={version}")))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    std::fs::write(&audio_path, b"original").unwrap();
+    // A new take with the same deliverable bytes is still another capture
+    // version.
+    store
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    assert_ne!(send(&env, manifest()).await.1["syncVersion"], version);
+    let stale = format!("?syncVersion={version}");
+    assert_eq!(send(&env, delete(&stale)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio_path).unwrap(), b"original");
+    let current = send(&env, manifest()).await.1;
+    let version = current["syncVersion"].as_str().unwrap();
+    store
+        .add_captured_take(&src, vec![(1000, 2000)], 2000, None)
+        .unwrap();
+    std::fs::write(&audio_path, b"new local").unwrap();
+    assert_eq!(
+        send(&env, delete(&format!("?syncVersion={version}")))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(std::fs::read(&audio_path).unwrap(), b"new local");
+    assert_eq!(send(&env, delete("?force=true")).await.0, StatusCode::OK);
+    assert!(!audio_path.exists());
+
+    let mut fresh = episode_store::EpisodeStore::open_or_create(
+        lib,
+        "ep",
+        "recapture",
+        Some("Show".into()),
+        None,
+        Some("Ep".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    assert_eq!(fresh.library_id(), id);
+    write_sidecar(&env, &id, Some("xx"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(&audio_path, b"original").unwrap();
+    fresh
+        .add_captured_take(&src, vec![(0, 1000)], 1000, owner.0.as_deref())
+        .unwrap();
+    let fresh_manifest = send(&env, manifest()).await.1;
+    assert_ne!(fresh_manifest["syncVersion"], old["syncVersion"]);
+    let ack = |token: &str| {
+        let mut req = post_json_split(
+            &format!("{episode_url}/sync-manifest"),
+            token,
+            fresh_manifest.clone(),
+        );
+        *req.method_mut() = Method::DELETE;
+        req
+    };
+    let bob = auth_jwt::test_keys::token("bob");
+    assert_eq!(send(&env, ack(&bob)).await.0, StatusCode::CONFLICT);
+    assert!(audio_path.exists());
+    assert_eq!(send(&env, ack(&alice)).await.0, StatusCode::OK);
+    assert!(!audio_path.exists());
+}
+
+#[tokio::test]
+async fn sync_ack_rechecks_a_finish_claimed_after_verification() {
+    let env = test_env();
+    let id = seed_synced_episode(
+        &env,
+        "late_finish",
+        "late_finish",
+        "FinishShow",
+        "Ep",
+    );
+    let uri = "/v2/episodes/FinishShow%2FEp/sync-manifest";
+    let (status, manifest) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let library = env.state.config.library_dir.clone();
+    let (claimed, permit) = std::sync::mpsc::channel();
+    let result = delete_checked(
+        env.state.clone(),
+        id.clone(),
+        false,
+        None,
+        None,
+        Some(serde_json::from_value(manifest).unwrap()),
+        move || {
+            let manager = capture::CaptureManager::global(&library);
+            let capture_id = manager
+                .start(
+                    "late_finish".into(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(false),
+                    None,
+                )
+                .unwrap();
+            assert_eq!(capture_id, "late_finish");
+            let request = capture::FinishRequest::Client(None);
+            let (_, pending) = manager
+                .take_for_finish(&capture_id, request, || {})
+                .unwrap()
+                .expect("the active session must be claimed");
+            assert!(!manager.is_active(&capture_id));
+            claimed.send(pending).unwrap();
+        },
+    )
+    .await;
+    assert_eq!(
+        result.err().expect("capture must block reclaim").status,
+        StatusCode::CONFLICT
+    );
+
+    let store = env.state.config.library_dir.join(".episodes/late_finish");
+    assert!(store.join("takes/take-0001/take.json").is_file());
+    assert!(store.join("takes/take-0002/take.json").is_file());
+    assert!(store.join("subtitles.srt").is_file());
+    assert!(env.state.audio_path(&id).is_file());
+    assert!(env.state.sidecar_path(&id).is_file());
+    assert!(env.state.recap_audio_path(&id).is_file());
+    drop(permit.recv().unwrap());
+
+    let (status, current) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current["capturing"], false);
+    let mut ack = post_json(uri, current);
+    *ack.method_mut() = axum::http::Method::DELETE;
+    assert_eq!(send(&env, ack).await.0, StatusCode::OK);
+    assert!(!store.exists());
+}
+
+#[tokio::test]
+async fn sync_ack_preserves_takes_if_a_record_is_unreadable() {
+    let env = test_env();
+    let id = seed_synced_episode(
+        &env,
+        "broken_take",
+        "broken_take",
+        "TakeShow",
+        "Ep",
+    );
+    let uri = "/v2/episodes/TakeShow%2FEp/sync-manifest";
+    let (status, manifest) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let store = env.state.config.library_dir.join(".episodes/broken_take");
+    let enabled = store.join("takes/take-0001/take.json");
+    let disabled = store.join("takes/take-0002/take.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&disabled).unwrap()).unwrap();
+    record["enabled"] = false.into();
+    std::fs::write(&disabled, record.to_string()).unwrap();
+    std::fs::write(&enabled, "{unreadable").unwrap();
+
+    let mut ack = post_json(uri, manifest);
+    *ack.method_mut() = axum::http::Method::DELETE;
+    assert_eq!(send(&env, ack).await.0, StatusCode::CONFLICT);
+    assert!(store.join("takes/take-0001/take.m4a").is_file());
+    assert!(store.join("takes/take-0002/take.m4a").is_file());
+    assert!(env.state.audio_path(&id).is_file());
+}
+
+#[tokio::test]
+async fn sync_ack_rejects_a_rebuild_and_accepts_the_current_files() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:sync", "cap", "Show", "Ep");
+    let uri = "/v2/episodes/Show%2FEp/sync-manifest";
+    let ack = |body| {
+        let mut req = post_json(uri, body);
+        *req.method_mut() = axum::http::Method::DELETE;
+        req
+    };
+    let (status, old) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let audio = env.state.audio_path(&id);
+    let pending = episode_store::store_lock("cap").register_finish();
+    let (_, during_finish) = send(&env, get(uri)).await;
+    assert_eq!(during_finish["capturing"], true);
+    assert_eq!(send(&env, ack(old.clone())).await.0, StatusCode::CONFLICT);
+    assert!(audio.exists());
+    drop(pending);
+
+    let store_dir = env.state.config.library_dir.join(".episodes/cap");
+    let subtitles = store_dir.join("subtitles.srt");
+    std::fs::write(&subtitles, b"rebuilt subtitles").unwrap();
+    assert_eq!(send(&env, ack(old)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&subtitles).unwrap(), b"rebuilt subtitles");
+    assert!(audio.exists());
+
+    let (_, current) = send(&env, get(uri)).await;
+    let secondary = store_dir.join("subtitles.vtt");
+    std::fs::write(&secondary, b"a different full track").unwrap();
+    assert_eq!(
+        send(&env, ack(current.clone())).await.0,
+        StatusCode::CONFLICT
+    );
+    assert!(audio.exists());
+    assert!(subtitles.exists());
+    assert!(secondary.exists());
+    assert_eq!(
+        send(&env, delete_req("/v2/episodes/Show%2FEp")).await.0,
+        StatusCode::CONFLICT
+    );
+
+    std::fs::remove_file(secondary).unwrap();
+    std::fs::write(&audio, b"rebuilt").unwrap();
+    assert_eq!(send(&env, ack(current)).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio).unwrap(), b"rebuilt");
+    let (_, current) = send(&env, get(uri)).await;
+    assert_eq!(send(&env, ack(current)).await.0, StatusCode::OK);
+    assert!(!audio.exists());
+}
+
 #[tokio::test]
 async fn sync_manifest_reports_hashes_identity_and_quiescence() {
     let env = test_env();
@@ -4610,6 +6158,82 @@ async fn sync_manifest_reports_hashes_identity_and_quiescence() {
     let audio = files.iter().find(|f| f["kind"] == "audio").unwrap();
     assert_eq!(audio["md5"], HELLO_MD5, "md5 must be of the real bytes");
     assert_eq!(audio["size"], 11);
+}
+
+#[tokio::test]
+async fn capture_transcript_finish_switches_sync_and_playback_to_new_format() {
+    let env = test_env();
+    let episode = "netflix:format-change";
+    let capture_id = capture::safe(episode);
+    let id =
+        seed_synced_episode(&env, episode, &capture_id, "Format", "Episode");
+    assert_eq!(id, "Format/Episode");
+    let lib = &env.state.config.library_dir;
+    let dir = lib.join(".episodes").join(&capture_id);
+    let original = std::fs::read(dir.join("subtitles.srt")).unwrap();
+    let track = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nnew track\n";
+    for (route, body) in [
+        (
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": episode, "audio": false
+            }),
+        ),
+        (
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id, "content": track, "format": "vtt"
+            }),
+        ),
+    ] {
+        let (status, reply) = send(&env, post_json(route, body)).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let (status, finished) = send(
+        &env,
+        post_json(
+            "/v2/capture/finish",
+            serde_json::json!({
+                "captureId": capture_id
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+    assert_eq!(finished["transcriptOnly"], true);
+    assert_eq!(std::fs::read(dir.join("subtitles.srt")).unwrap(), original);
+    assert_eq!(
+        std::fs::read(dir.join("subtitles.vtt")).unwrap(),
+        track.as_bytes()
+    );
+
+    let (status, manifest) =
+        send(&env, get("/v2/episodes/Format%2FEpisode/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK, "{manifest}");
+    assert_eq!(manifest["subtitlesFormat"], "vtt");
+    assert_eq!(manifest["lastTakeAtMs"], 999);
+    let entry = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "subtitles")
+        .unwrap();
+    use sha2::Digest;
+    let bytes = track.as_bytes();
+    let md5 = format!("{:x}", md5::Md5::digest(bytes));
+    let sha256 = format!("{:x}", sha2::Sha256::digest(bytes));
+    assert_eq!(entry["size"], bytes.len() as u64);
+    assert_eq!(entry["md5"], md5);
+    assert_eq!(entry["sha256"], sha256);
+
+    let reply = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/Format%2FEpisode/subtitles"))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let body = reply.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.as_ref(), track.as_bytes());
+    assert_eq!(episode_transcript(lib, episode).unwrap(), ["new track"]);
 }
 
 #[tokio::test]
@@ -4881,6 +6505,153 @@ async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
 }
 
 #[tokio::test]
+async fn a_queued_ack_cannot_delete_a_byte_identical_restore() {
+    use base64::Engine as _;
+    let env = test_env();
+    let id = "Flat/Queued";
+    write_sidecar(&env, id, Some("ja"), &[(0, "hi", 0, 1000)]);
+    let audio_path = env.state.audio_path(id);
+    let sidecar_path = env.state.sidecar_path(id);
+    std::fs::write(&audio_path, b"same audio").unwrap();
+    let uri = "/v2/episodes/Flat%2FQueued/sync-manifest";
+    let restore = "/v2/episodes/Flat%2FQueued/restore";
+    let (status, old) = send(&env, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    let ack = |body| {
+        let mut request = post_json(uri, body);
+        *request.method_mut() = axum::http::Method::DELETE;
+        request
+    };
+    let queued = ack(old.clone());
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let body = serde_json::json!({
+        "audioBase64": b64.encode(b"same audio"),
+        "sidecarJson": std::fs::read_to_string(&sidecar_path).unwrap(),
+    });
+
+    assert_eq!(
+        send(&env, post_json(restore, body.clone())).await.0,
+        StatusCode::OK
+    );
+    let (status, listed) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(listed["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == id));
+    assert_eq!(send(&env, queued).await.0, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&audio_path).unwrap(), b"same audio");
+    assert!(sidecar_path.exists());
+    assert_eq!(
+        send(&env, delete_req("/v2/episodes/Flat%2FQueued")).await.0,
+        StatusCode::CONFLICT,
+    );
+
+    let (_, first_restore) = send(&env, get(uri)).await;
+    assert_eq!(first_restore["files"], old["files"]);
+    assert_eq!(send(&env, post_json(restore, body)).await.0, StatusCode::OK);
+    let (_, current) = send(&env, get(uri)).await;
+    assert_eq!(current["files"], first_restore["files"]);
+    assert_ne!(current["restoreRevision"], first_restore["restoreRevision"]);
+    assert_eq!(send(&env, ack(first_restore)).await.0, StatusCode::CONFLICT);
+    assert_eq!(send(&env, ack(current)).await.0, StatusCode::OK);
+    assert!(!audio_path.exists());
+    assert!(!sidecar_path.exists());
+    assert!(!episode_store::restore_revision_path(
+        &env.state.config.library_dir,
+        id
+    )
+    .exists());
+}
+
+#[tokio::test]
+async fn restore_preserves_distinct_flat_episode_files() {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let env = test_env();
+    let id = "Flat/Local";
+    write_sidecar(&env, id, Some("ja"), &[(0, "local", 0, 1000)]);
+    let sidecar_path = env.state.sidecar_path(id);
+    let sidecar = std::fs::read_to_string(&sidecar_path).unwrap();
+    let audio = env.state.audio_path(id);
+    let recap = env.state.recap_audio_path(id);
+    let library = &env.state.config.library_dir;
+    let subtitles = episode_store::restored_subtitles_path(library, id);
+    std::fs::write(&audio, b"local").unwrap();
+    std::fs::write(&subtitles, b"local subtitles").unwrap();
+    let uri = "/v2/episodes/Flat%2FLocal/restore";
+
+    for (incoming_audio, incoming_text, incoming_subs) in [
+        (
+            b"drive".as_slice(),
+            sidecar.clone(),
+            b"local subtitles".as_slice(),
+        ),
+        (
+            b"local".as_slice(),
+            sidecar.replace("local", "drive"),
+            b"local subtitles".as_slice(),
+        ),
+        (
+            b"local".as_slice(),
+            sidecar.clone(),
+            b"drive subtitles".as_slice(),
+        ),
+    ] {
+        let payload = serde_json::json!({
+            "audioBase64": b64.encode(incoming_audio),
+            "sidecarJson": incoming_text,
+            "subtitlesBase64": b64.encode(incoming_subs),
+            "recapBase64": b64.encode(b"new recap"),
+        });
+        assert_eq!(
+            send(&env, post_json(uri, payload)).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(std::fs::read(&audio).unwrap(), b"local");
+        assert_eq!(std::fs::read(&subtitles).unwrap(), b"local subtitles");
+        assert_eq!(std::fs::read_to_string(&sidecar_path).unwrap(), sidecar);
+        assert!(!recap.exists());
+        assert!(!episode_store::restore_revision_path(library, id).exists());
+    }
+}
+
+#[tokio::test]
+async fn restore_refuses_to_replace_an_episode_with_a_take_store() {
+    use base64::Engine as _;
+    let env = test_env();
+    let id = seed_synced_episode(
+        &env,
+        "restore_store",
+        "restore_store",
+        "RestoreShow",
+        "Taken",
+    );
+    let path = env.state.audio_path(&id);
+    let original_audio = std::fs::read(&path).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let sidecar = std::fs::read_to_string(env.state.sidecar_path(&id)).unwrap();
+    let request = serde_json::json!({
+        "sidecarJson": sidecar,
+        "audioBase64": b64.encode(b"other audio"),
+        "subtitlesBase64": b64.encode(b"other subtitles"),
+    });
+    let (status, body) = send(
+        &env,
+        post_json("/v2/episodes/RestoreShow%2FTaken/restore", request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(std::fs::read(path).unwrap(), original_audio);
+    assert!(!episode_store::restored_subtitles_path(
+        &env.state.config.library_dir,
+        &id,
+    )
+    .exists());
+}
+
+#[tokio::test]
 async fn restore_writes_a_synced_episode_back_to_disk() {
     use base64::Engine as _;
     let env = test_env();
@@ -4895,10 +6666,13 @@ async fn restore_writes_a_synced_episode_back_to_disk() {
              "endMs": 1000,
              "sourceStartMs": 0 }]
     });
+    let full_subtitles =
+        b"1\n00:00:00,000 --> 00:00:01,000\nA distinct full subtitle\n";
     let body = serde_json::json!({
         "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
         "audioBase64": b64.encode(b"hello world"),
         "recapBase64": b64.encode(b"recap-bytes"),
+        "subtitlesBase64": b64.encode(full_subtitles),
     });
 
     let (status, out) = send(
@@ -4908,6 +6682,20 @@ async fn restore_writes_a_synced_episode_back_to_disk() {
     .await;
     assert_eq!(status, StatusCode::OK, "restore: {out}");
     assert_eq!(out["episodeId"], "RestoreShow/Ep1");
+    assert_eq!(out["restoredSubtitles"], true);
+    let response = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/RestoreShow%2FEp1/subtitles"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(bytes.as_ref(), full_subtitles);
+    let (status, manifest) =
+        send(&env, get("/v2/episodes/RestoreShow%2FEp1/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(manifest["files"].as_array().unwrap().iter().any(|file| {
+        file["kind"] == "subtitles" && file["size"] == full_subtitles.len()
+    }));
 
     // The files landed where the deliverable lives.
     assert_eq!(
@@ -5434,7 +7222,7 @@ async fn the_fault_sink_is_installed_once() {
 
 #[tokio::test]
 async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
-    let mut env = test_env();
+    let env = test_env();
     let jwt = auth_jwt::test_keys::token("owner-sub");
     env.state
         .trust
@@ -5450,7 +7238,9 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         "lineText":"casa grande",
         "surface":"casa",
         "lemma":"casa",
-        "gloss":"house"});
+        "gloss":"house",
+        "eligible":true,
+        "autoMineToAnki":false});
     let (status, _) = send(
         &env,
         post_json_split("/v2/targets/mine", &jwt, body.clone()),
@@ -5464,25 +7254,30 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         .store
         .lock()
         .unwrap()
+        .outbox(None)
         .insert_encounter(&e)
         .unwrap();
-    for _ in 0..2 {
-        Arc::get_mut(&mut env.state).unwrap().config.cloud_url =
-            crate::test_http::one_shot_json_cloud(|request| {
-                assert!(request.contains("/v2/targets/check"));
-                concat!(
-                    r#"{"account":"owner-sub","eligible":["casa"],"autoMineT"#,
-                    r#"oAnki":false}"#,
-                )
-                .into()
-            });
-        let (status, result) = send(
-            &env,
-            post_json_split("/v2/targets/mine", &jwt, body.clone()),
-        )
-        .await;
+    let mut legacy = body.clone();
+    legacy.as_object_mut().unwrap().remove("eligible");
+    let mut no_consent = body.clone();
+    no_consent.as_object_mut().unwrap().remove("autoMineToAnki");
+    for incomplete in [legacy.clone(), no_consent] {
+        let (status, _) =
+            send(&env, post_json_split("/v2/targets/mine", &jwt, incomplete))
+                .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    // A LAN-only client can supply a decision but no verified account.
+    let (status, _) =
+        send(&env, post_json("/v2/targets/mine", body.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (request, created) in [(body, true), (legacy, false)] {
+        let (status, result) =
+            send(&env, post_json_split("/v2/targets/mine", &jwt, request))
+                .await;
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["ok"], true);
+        assert_eq!(result["created"], created);
         assert_eq!(result["noteId"], serde_json::Value::Null);
     }
     assert_eq!(
@@ -5490,6 +7285,7 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
             .store
             .lock()
             .unwrap()
+            .outbox(None)
             .pending_actions(100)
             .unwrap()
             .len(),
@@ -5500,6 +7296,7 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
         .store
         .lock()
         .unwrap()
+        .outbox(None)
         .pending_actions(100)
         .unwrap();
     // Later knowledge evidence must keep winning.
@@ -5516,7 +7313,7 @@ async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
 }
 
 #[tokio::test]
-async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
+async fn target_mining_honors_eligibility_and_reconciles_lost_anki_reply() {
     let mut env = test_env();
     let jwt = auth_jwt::test_keys::token("owner-sub");
     env.state
@@ -5533,7 +7330,9 @@ async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
         "lineText":"casa grande",
         "surface":"casa",
         "lemma":"casa",
-        "exportToAnki":true});
+        "exportToAnki":true,
+        "eligible":true,
+        "autoMineToAnki":true});
     let mut e =
         TokenEncounter::new("xx", "casa", Some("watch:netflix:1:1000".into()));
     e.occurred_at_ms = at;
@@ -5541,30 +7340,26 @@ async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
         .store
         .lock()
         .unwrap()
+        .outbox(None)
         .insert_encounter(&e)
         .unwrap();
     for (account, expected) in [
         ("other", StatusCode::FORBIDDEN),
         ("owner-sub", StatusCode::OK),
     ] {
-        Arc::get_mut(&mut env.state).unwrap().config.cloud_url =
-            crate::test_http::one_shot_json_cloud(move |_| {
-                serde_json::json!({"account":account,
-                    "eligible":[],
-                    "autoMineToAnki":true})
-                .to_string()
-            });
-        let (status, _) = send(
-            &env,
-            post_json_split("/v2/targets/mine", &jwt, body.clone()),
-        )
-        .await;
+        let mut request = body.clone();
+        request["account"] = account.into();
+        request["eligible"] = false.into();
+        let (status, _) =
+            send(&env, post_json_split("/v2/targets/mine", &jwt, request))
+                .await;
         assert_eq!(status, expected);
         assert!(env
             .state
             .store
             .lock()
             .unwrap()
+            .outbox(None)
             .pending_actions(100)
             .unwrap()
             .is_empty());
@@ -5600,15 +7395,6 @@ async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
         Some(serde_json::json!({"result":result,"error":null}).to_string())
     });
     Arc::get_mut(&mut env.state).unwrap().config.anki_url = anki;
-    let (cloud, cloud_server) = crate::test_http::json_exchanges(2, |_| {
-        Some(
-            serde_json::json!({"account":"owner-sub",
-            "eligible":["casa"],
-            "autoMineToAnki":true})
-            .to_string(),
-        )
-    });
-    Arc::get_mut(&mut env.state).unwrap().config.cloud_url = cloud;
     // Concurrent replays exercise both the durable artifact and export
     // serialization.
     let (a, b) = tokio::join!(
@@ -5628,13 +7414,13 @@ async fn target_mining_rechecks_knowledge_and_reconciles_lost_anki_reply() {
             .store
             .lock()
             .unwrap()
+            .outbox(None)
             .pending_actions(100)
             .unwrap()
             .len(),
         1
     );
     server.join().unwrap();
-    cloud_server.join().unwrap();
 }
 
 #[tokio::test]

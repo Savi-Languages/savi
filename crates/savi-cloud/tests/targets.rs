@@ -20,6 +20,8 @@ fn state(store: Arc<InMemoryStore>) -> Arc<AppState> {
     Arc::new(AppState {
         store,
         deck_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -77,6 +79,31 @@ async fn get(
     )
 }
 const PATH: &str = "/v2/episodes/1/1/1/targets?lang=es";
+
+#[tokio::test]
+async fn regional_queries_reuse_the_base_profile_and_keep_limits() {
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let app = build_router(state(store));
+    let auth = "Bearer dev:leon";
+    let season = "/v2/shows/1/season/1/targets?lang=es";
+    for (path, field) in [(PATH, "targets"), (season, "topWords")] {
+        let (status, base) = get(&app, auth, path).await;
+        assert_eq!(status, StatusCode::OK, "{base}");
+        assert!(!base[field].as_array().unwrap().is_empty());
+        for tag in ["es-ES", "ES_mx"] {
+            let url = path.replace("lang=es", &format!("lang={tag}"));
+            let (status, body) = get(&app, auth, &url).await;
+            assert_eq!(status, StatusCode::OK, "{url}: {body}");
+            assert_eq!(body[field], base[field], "{url}");
+        }
+        for raw in ["es-12345678901234", "-ES"] {
+            let invalid = path.replace("lang=es", &format!("lang={raw}"));
+            let (status, _) = get(&app, auth, &invalid).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+    }
+}
 
 #[tokio::test]
 async fn targets_require_auth_and_only_use_public_cached_profiles() {
@@ -409,18 +436,22 @@ async fn mining_check_reads_fresh_combined_knowledge_and_current_export_opt_in()
     let store = Arc::new(InMemoryStore::default());
     seed(&store).await;
     let app = build_router(state(store.clone()));
-    let request = || {
+    let request = |lang: &str| {
         Request::builder()
             .method("POST")
             .uri("/v2/targets/check")
             .header("Authorization", "Bearer dev:leon")
             .header("Content-Type", "application/json")
             .body(Body::from(
-                r#"{"lang":"es","tmdb":1,"lemmas":["casa","gato"]}"#,
+                serde_json::json!({
+                    "lang":lang, "tmdb":1,
+                    "lemmas":["casa","gato","grande","otro"]
+                })
+                .to_string(),
             ))
             .unwrap()
     };
-    let response = app.clone().oneshot(request()).await.unwrap();
+    let response = app.clone().oneshot(request("es")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     store
         .ingest(
@@ -436,12 +467,32 @@ async fn mining_check_reads_fresh_combined_knowledge_and_current_export_opt_in()
         )
         .await
         .unwrap();
-    let response = app.oneshot(request()).await.unwrap();
-    let value: serde_json::Value = serde_json::from_slice(
-        &response.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
-    assert_eq!(value["account"], "leon");
-    assert_eq!(value["eligible"], serde_json::json!(["gato"]));
-    assert_eq!(value["autoMineToAnki"], false);
+    for (lang, lemma) in [("es", "grande"), ("es-MX", "otro"), ("fr", "gato")] {
+        let dismissed = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::new_v4().to_string(), "lang":lang, "lemma":lemma,
+            "kind":"target_dismissed_not_this", "source":"episode:1:S1E1",
+            "occurredAtMs":1000, "createdAtMs":1000
+        }))
+        .unwrap();
+        store
+            .ingest(
+                "leon",
+                savi_core::sync::EventBatch {
+                    actions: vec![dismissed],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    for lang in ["es", "es-ES", "ES_mx"] {
+        let response = app.clone().oneshot(request(lang)).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(
+            &response.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(value["account"], "leon");
+        assert_eq!(value["eligible"], serde_json::json!(["gato"]));
+        assert_eq!(value["autoMineToAnki"], false);
+    }
 }

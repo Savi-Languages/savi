@@ -43,7 +43,9 @@ function CurveSkeleton() {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-semibold">Estimated word recall</h2>
         <span
-          className="h-3 w-24 rounded bg-surface-2 motion-safe:animate-pulse"
+          className={
+            "h-3 w-24 rounded bg-surface-2 " + "motion-safe:animate-pulse"
+          }
         />
       </div>
       <div
@@ -114,7 +116,12 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     api
       .getReviewOverview(lang, mode, dayStart)
       .then((r) => {
-        if (alive) setData(r);
+        if (!alive) return;
+        if (!Array.isArray(r?.histogram)) {
+          setFailed(true);
+          return;
+        }
+        setData(r);
       })
       .catch(() => {
         // The backlog shape is context, not the feature. Failing to draw it

@@ -8,7 +8,7 @@ Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crate
 
 Clients assign UUIDs to encounters and learning actions so retries are safe. The daemon tracks pending uploads in a SQLite outbox. Clients push those events to the cloud, where savi-core computes vocabulary reports.
 
-Settings and profile updates use last-write-wins.
+Settings and profile updates use last-write-wins. Reading progress uses a version check to prevent stale saves.
 
 ## Tables
 
@@ -16,7 +16,6 @@ Settings and profile updates use last-write-wins.
 |---|---|---|---|
 | [`episode_profiles`](./episode_profiles.md) | cloud Postgres only | active | Rebuildable episode vocabulary cache. |
 | [`episode_targets`](./episode_targets.md) | cloud Postgres only | active | Learner attention lists. |
-| [`heard_event_receipts`](./heard_event_receipts.md) | cloud Postgres only | active | Deduplicate playback events. |
 | [`watch_review_actions`](./watch-review-actions.md) | cloud Postgres only | active | Append-only sentence review actions. |
 | [`token_encounters`](./token_encounters.md) | both (SQLite + Postgres) | active | Passive exposures: raw words in their **surface** form as heard/read (Level 1). The high-volume synced stream. |
 | [`target_mines`](./target_mines.md) | local SQLite only | active | Atomic heard-target artifact and durable export identity. |
@@ -25,6 +24,16 @@ Settings and profile updates use last-write-wins.
 | [`chat_sessions`](./chat_sessions.md) | cloud Postgres only | active | Saved situation-practice scenes (SV-10) — metadata; the transcript lives in object storage. |
 | [`show_posters`](./show_posters.md) | cloud Postgres only | active | Cached TMDB artwork lookups, shared across users (SV-22). A cache, not an event stream. |
 | [`lemma_state`](./lemma_state.md) | cloud Postgres only | active | The materialised Level-2 projection, one row per lemma, plus `lemma_state_cursor` (SV-26). **A cache** — derivable from the log, safe to drop; the log wins on disagreement. |
+| [Heard journal](./native_heard_journal.md) | Android SQLite | local | Device playback outbox. |
+| [`review_analysis_starts`](./review-analysis-starts.md) | cloud Postgres only | draft | Track analysis starts. |
+| [`review_baseline_imports`](./review-baseline-imports.md) | cloud Postgres only | draft | Track the initial vocabulary import. |
+| [`review_vocabulary`](./review-vocabulary.md) | cloud Postgres only | draft | Account vocabulary evidence and forms. |
+| [`review_analysis_jobs`](./review-analysis-jobs.md) | cloud Postgres only | draft | Durable analysis and compact metadata. |
+| [`review_view_revision`](./review-view-revision.md) | cloud Postgres only | draft | Conditional Review response invalidation. |
+| [`review_reading_sources`](./review-reading-sources.md) | cloud Postgres only | draft | Durable Reading arrival cursor. |
+| [`review_content_manifests`](./review-content-manifests.md) | cloud Postgres only | draft | Revisioned complete source membership and deletion tombstones; migration 0030. |
+| [`review_worker_health`](./review-worker-health.md) | cloud Postgres only | draft | Content-free, monotonic background worker heartbeat; migration 0029. |
+| [`review_knowledge_revision`](./review-knowledge-revision.md) | cloud Postgres only | draft | Atomic invalidation version for vocabulary corrections and identity links. |
 | [`review_events`](./review_events.md) | cloud Postgres only | active | SV-20 reviewer ratings (FSRS grades per word-sense-direction card); scheduling state is replayed, never stored. |
 | [`reading_documents`](./reading_documents.md) | cloud Postgres only | active | Account-owned immutable Reading content with versioned mutable progress, bookmarks, archive state, and optional Drive audio reference. |
 | [`settings`](./settings.md) | cloud Postgres only | active | Mutable per-user profile/settings; last-write-wins (non-event store, like `playback_positions`). |

@@ -15,37 +15,32 @@ test("a failed rebuild retains the order and retries in place", async ({
   await chooseCapture(page, "&failRebuildOnce");
   const rows = page.getByRole("listitem");
   const save = page.getByRole("button", { name: "Rebuild episode" });
-  const previews = page.locator("audio.take-audio");
+  const preview = page.getByRole("dialog", { name: "Capture 1" });
   await page.getByRole("button", { name: "Preview capture 1" }).click();
-  await expect
-    .poll(() =>
-      previews.nth(0).evaluate((el) => (el as HTMLAudioElement).paused),
-    )
-    .toBe(false);
+  await preview.getByRole("button", { name: "Play excerpt" }).click();
+  await expect(
+    preview.getByRole("button", { name: "Pause excerpt" }),
+  ).toBeVisible();
+  const audio = await page.locator("audio.take-audio").elementHandle();
+  await preview.getByRole("button", { name: "Close Capture 1" }).click();
+  expect(await audio!.evaluate((el) => (el as HTMLAudioElement).paused)).toBe(
+    true,
+  );
   await page.getByRole("button", { name: "Preview capture 2" }).click();
-  await expect
-    .poll(() =>
-      previews.evaluateAll((nodes) =>
-        nodes.map((el) => (el as HTMLAudioElement).paused),
-      ),
-    )
-    .toEqual([true, false, true]);
-  await expect(page.locator(".take-audio:visible")).toHaveCount(1);
-  await page
-    .getByRole("button", { name: "Close preview of capture 2" })
-    .click();
+  await page.keyboard.press("Escape");
   await expect(page.locator(".take-audio:visible")).toHaveCount(0);
-  await expect(save).toHaveCount(0);
   await page.getByRole("button", { name: "Move capture 2 up" }).click();
   await expect(rows.first()).toContainText("Capture 2");
   await save.click();
+  await page.getByRole("button", { name: "Rebuild", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(rows).toHaveCount(3);
   await page.getByRole("button", { name: "Refresh captures" }).click();
   await expect(rows.first()).toContainText("Capture 2");
   await save.click();
+  await page.getByRole("button", { name: "Rebuild", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Rebuilt with 2 lines");
-  await expect(save).toHaveCount(0);
+  await expect(save).toBeEnabled();
   await expect(rows.first()).toContainText("Capture 2");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
@@ -78,6 +73,7 @@ test("removal keeps edits and protects the last enabled capture", async ({
   await expect(save).toBeDisabled();
   await two.check();
   await save.click();
+  await page.getByRole("button", { name: "Rebuild", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Remove capture 2" }),
   ).toBeDisabled();

@@ -8,7 +8,7 @@ export function readingSample(): ReadingDocument {
   return {
     id: READING_SAMPLE_ID,
     title: "雨の日の手紙",
-    author: "Savi · Original short story",
+    author: "Soak · Original short story",
     lang: "ja",
     chapters: [
       { title: "一 · 小さな封筒", sentence: 0 },

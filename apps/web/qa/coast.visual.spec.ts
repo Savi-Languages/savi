@@ -12,14 +12,15 @@ test("Coast Studio • Library and Stats visual states", async ({
   const main = page.getByRole("navigation", { name: "Main" });
   const shelf = page.getByRole("group", { name: "Library", exact: true });
   const stats = page.getByRole("navigation", { name: "Stats sections" });
-  for (const id of ["shows", "books", "stats", "vocabulary"]) {
+  for (const id of ["shows", "books", "stats", "vocabulary", "saved"]) {
     const library = id === "shows" || id === "books";
     const group = library ? shelf : stats;
     if (id === "stats")
       await main.getByRole("button", { name: "Stats" }).click();
-    const selected = Number(id === "books" || id === "vocabulary");
+    const selected =
+      id === "saved" ? 2 : Number(id === "books" || id === "vocabulary");
     const buttons = group.getByRole("button");
-    await expect(buttons).toHaveCount(2);
+    await expect(buttons).toHaveCount(library ? 2 : 3);
     if (selected) await buttons.nth(selected).click();
     await expect(buttons.nth(selected)).toHaveAttribute(
       library ? "aria-pressed" : "aria-current",
@@ -27,9 +28,16 @@ test("Coast Studio • Library and Stats visual states", async ({
     );
     await page.mouse.move(0, 0);
     await expect(group).toBeInViewport({ ratio: 1 });
-    await expect(buttons.nth(selected)).toHaveCSS("min-height", "48px");
+    expect(
+      await buttons
+        .nth(selected)
+        .evaluate((el) => getComputedStyle(el, "::after").height),
+    ).toBe("48px");
     for (const theme of ["light", "dark"]) {
-      await group.evaluate((el, t) => el.setAttribute("data-coast", t), theme);
+      await group.evaluate(
+        (el, t) => el.closest("#device")!.setAttribute("data-theme", t),
+        theme,
+      );
       const result = await compareChoice(group, {
         library,
         selected,

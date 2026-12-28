@@ -1,4 +1,6 @@
-# Native mobile architecture and acceptance
+# Native mobile acceptance criteria
+
+Baseline: origin/main 63c144ec (PRs 56 and 57). Isolated codex/native-mobile worktree.
 
 ## Architecture decision
 
@@ -43,4 +45,4 @@ Production and development mobile builds use https://savi.tianxiaocao.com and th
 
 ## Failure and rollout boundaries
 
-Cloud additions must remain additive and authenticated. Keep capture and Spotify contracts unchanged. Missing live backend routes must be reported explicitly, not mistaken for passing fixture coverage. Distribution requires signing credentials and platform agreements; simulators/emulators do not establish real-device or store readiness.
+Cloud additions must remain additive and authenticated. Keep capture and Spotify contracts unchanged. Do not deploy or merge from this worktree. Missing live backend routes must be reported explicitly, not mistaken for passing fixture coverage. Distribution requires signing credentials and platform agreements; simulators/emulators do not establish real-device or store readiness.

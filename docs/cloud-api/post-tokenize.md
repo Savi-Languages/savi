@@ -1,3 +1,5 @@
 # POST /v2/tokenize
 
-Supabase bearer required. Body `{lang,text}`; maximum 16000 UTF-8 bytes. Returns `{lang,tokens,rawTokens}`. Each token is `{text,reading:string|null,lemma:string|null}`; concatenating token text reconstructs the exact original input including spaces, newlines and punctuation. Uses the same pure annotation and compound merging as desktop. Unsupported language or oversized input: 400.
+Tokenizes one review sentence using its language analyzer. Send a bearer token and a JSON object with `lang` and `text`. The maximum text length is 16,000 UTF-8 bytes.
+
+The `tokens` array merges dictionary compounds. `rawTokens` preserves the underlying analysis. Joining the `text` values in either array reconstructs the original sentence, including punctuation and whitespace. Words can include a lemma and a reading.

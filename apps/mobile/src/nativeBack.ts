@@ -9,8 +9,12 @@ import {
 /** Dialogs consume Back before route navigation or minimizing the app. */
 export function installNativeBack() {
   return NativeApp.addListener("backButton", () => {
+    // At window itself, Android WebView can invoke an older page listener
+    // before dialog capture. Start below it to separate capture and bubbling.
     if (
-      !window.dispatchEvent(new Event("savi:native-back", { cancelable: true }))
+      !document.dispatchEvent(
+        new Event("savi:native-back", { bubbles: true, cancelable: true }),
+      )
     )
       return;
     if (backTarget(getRoute())) goBack();

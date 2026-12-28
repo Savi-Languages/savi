@@ -29,6 +29,61 @@ function setup() {
 }
 
 describe("sleep timer", () => {
+  it("adopts a native timer when a preview becomes the playback owner", () => {
+    const ref: { current: HTMLAudioElement | null } = { current: null };
+    const hook = renderHook(
+      ({ ownsPlayback }) => useSleepTimer(ref, undefined, ownsPlayback),
+      { initialProps: { ownsPlayback: false } },
+    );
+    expect(hook.result.current.active).toBe(false);
+
+    const audio = document.createElement("audio");
+    const deadline = Date.now() + 240_000;
+    const setSleepDeadline = vi.fn();
+    const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+    Object.assign(audio, {
+      setSleepDeadline,
+      retainedSleepDeadline: () => deadline,
+    });
+    ref.current = audio;
+    hook.rerender({ ownsPlayback: true });
+
+    expect(hook.result.current.remainingSeconds).toBe(240);
+    expect(setSleepDeadline).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(240_000));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(setSleepDeadline).toHaveBeenCalledWith(null);
+  });
+
+  it(
+    "hands a retained native deadline to the successor view without " +
+      "clearing or extending it",
+    () => {
+      const audio = document.createElement("audio");
+      let nativeDeadline: number | null = null;
+      const setSleepDeadline = vi.fn((value: number | null) => {
+        nativeDeadline = value;
+      });
+      Object.assign(audio, {
+        setSleepDeadline,
+        retainedSleepDeadline: () => nativeDeadline,
+      });
+      const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+      const ref = { current: audio };
+      const first = renderHook(() => useSleepTimer(ref));
+      act(() => first.result.current.start(5));
+      act(() => vi.advanceTimersByTime(60_000));
+      first.unmount();
+      expect(nativeDeadline).toBe(1_300_000);
+      const successor = renderHook(() => useSleepTimer(ref));
+      expect(successor.result.current.active).toBe(true);
+      expect(successor.result.current.remainingSeconds).toBe(240);
+      act(() => vi.advanceTimersByTime(240_000));
+      expect(pause).toHaveBeenCalledOnce();
+      expect(nativeDeadline).toBeNull();
+      expect(successor.result.current.active).toBe(false);
+    },
+  );
   it(
     "arms, replaces and clears native deadlines so the OS can pause while " +
       "JS is suspended",
@@ -130,10 +185,22 @@ describe("sleep timer", () => {
     const { result, audio, pause } = setup();
     act(() => result.current.start(5));
     vi.setSystemTime(Date.now() + 301_000);
+    act(() => result.current.beforePlay());
     fireEvent.play(audio);
     expect(pause).not.toHaveBeenCalled();
     expect(result.current.active).toBe(false);
     expect(result.current.message).toBe("");
+  });
+
+  it("enforces expiry on a queued play event", () => {
+    const { result, audio, pause } = setup();
+    act(() => result.current.start(5));
+    act(() => result.current.beforePlay());
+    vi.setSystemTime(Date.now() + 301_000);
+    fireEvent.play(audio);
+    fireEvent.timeUpdate(audio);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(result.current.active).toBe(false);
   });
 
   it("clears the timer when the episode finishes", () => {

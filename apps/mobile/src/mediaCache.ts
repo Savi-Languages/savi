@@ -9,9 +9,7 @@ import {
 } from "../../../packages/ui/src/lib/driveLibrary";
 import { api, drive } from "@savi/ui";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
-import type {
-  DownloadCursor,
-} from "../../../packages/ui/src/lib/episodeDownloads";
+import type { DownloadCursor } from "@ui/lib/episodeDownloads";
 import type { Sidecar } from "../../../packages/ui/src/lib/types";
 
 const media = registerPlugin<{
@@ -320,6 +318,37 @@ async function writeSaved(entries: SavedEpisode[], owner: string) {
     value: JSON.stringify(entries),
   });
 }
+async function indexed(ep: LibraryEpisode, owner: string) {
+  const files = episodeFiles(ep);
+  const saved = (await readSaved(owner)).find(
+    ({ episode }) => episode.captureId === ep.drive!.captureId,
+  );
+  if (!saved) return false;
+  const stored = episodeFiles(driveLibraryEpisode(saved.episode));
+  if (JSON.stringify(files) !== JSON.stringify(stored)) return false;
+  const sizes = await fileSizes(ep, owner);
+  return sizes.every((size, i) => size === saved.sizes[i]);
+}
+async function verifyFiles(
+  ep: LibraryEpisode,
+  owner: string,
+  check: () => void,
+) {
+  for (const [id, ext, rev] of episodeFiles(ep)) {
+    if (!rev || !/^[a-f0-9]{32}$/i.test(rev))
+      throw Error(
+        "Drive did not provide a checksum for this recording. Staying " +
+          "connected; refresh the library and try again.",
+      );
+    const { uri } = await Filesystem.getUri({
+      path: await mediaPath(id, ext, rev, owner),
+      directory: Directory.Data,
+    });
+    await inspectFile(uri, rev);
+    check();
+  }
+}
+
 // Old installations have a cached remote manifest but no download index.
 // A targeted lookup checks only its own candidates, without migrating or
 // enumerating the other recordings on disk.
@@ -353,6 +382,48 @@ function recordingOrder(
   );
 }
 export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
+  function saveBatch(
+    episodes: LibraryEpisode[],
+    batch?: {
+      progress: (value: { done: number; total: number }) => void;
+      check: () => void;
+    },
+  ) {
+    return serial(async (owner, guard) => {
+      const check = () => {
+        guard();
+        batch?.check();
+      };
+      const entries = await readSaved(owner);
+      const staged = new Map(entries.map((e) => [e.episode.captureId, e]));
+      check();
+      for (const [index, ep] of episodes.entries()) {
+        check();
+        for (const [id, ext, rev] of episodeFiles(ep)) {
+          await localFile(id, ext, rev, Directory.Data, transfer);
+          check();
+        }
+        await mobileSidecar(ep);
+        check();
+        const sizes = await fileSizes(ep, owner);
+        check();
+        staged.set(ep.drive!.captureId, { episode: ep.drive!, sizes });
+        batch?.progress({ done: index + 1, total: episodes.length });
+      }
+      // Keep old pointers durable until every new revision verifies.
+      if (batch) {
+        for (const ep of episodes) {
+          check();
+          if (staged.get(ep.drive!.captureId)?.episode !== ep.drive)
+            throw Error("Duplicate capture in Drive library. Refresh first.");
+          await verifyFiles(ep, owner, check);
+        }
+      }
+      check();
+      await writeSaved([...staged.values()], owner);
+      check();
+    });
+  }
   return {
     list(
       matches?: (episode: DriveEpisode) => boolean,
@@ -413,12 +484,12 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
       });
     },
     async has(ep: LibraryEpisode) {
-      const owner = accountSubject(api.token),
-        check = accountGuard();
       try {
-        await fileSizes(ep, owner);
-        check();
-        return true;
+        return await serial(async (owner, check) => {
+          const available = await indexed(ep, owner);
+          check();
+          return available;
+        });
       } catch {
         return false;
       }
@@ -427,52 +498,27 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
     // stat the exact saved revisions instead of rehashing the entire library.
     verify(ep: LibraryEpisode): Promise<boolean> {
       return serial(async (owner, check) => {
-        for (const [id, ext, rev] of episodeFiles(ep)) {
-          if (!rev || !/^[a-f0-9]{32}$/i.test(rev))
-            throw Error(
-              "Drive did not provide a checksum for this recording. Staying " +
-                "connected; refresh the library and try again.",
-            );
-          const { uri } = await Filesystem.getUri({
-            path: await mediaPath(id, ext, rev, owner),
-            directory: Directory.Data,
-          });
-          await inspectFile(uri, rev);
-          check();
-        }
-        const saved = await readSaved(owner);
+        await verifyFiles(ep, owner, check);
+        const available = await indexed(ep, owner);
         check();
-        return saved.some(
-          (entry) =>
-            entry.episode.captureId === ep.drive!.captureId &&
-            entry.episode.audioRevision === ep.drive!.audioRevision &&
-            entry.episode.sidecarRevision === ep.drive!.sidecarRevision,
-        );
+        return available;
       });
     },
     download(ep: LibraryEpisode): Promise<void> {
-      return serial(async (owner, check) => {
-        const entries = await readSaved(owner);
-        check();
-        for (const [id, ext, rev] of episodeFiles(ep)) {
-          await localFile(id, ext, rev, Directory.Data, transfer);
-          check();
-        }
-        await mobileSidecar(ep);
-        check();
-        const sizes = await fileSizes(ep, owner);
-        check();
-        await writeSaved(
-          [
-            ...entries.filter(
-              (e) => e.episode.captureId !== ep.drive!.captureId,
-            ),
-            { episode: ep.drive!, sizes },
-          ],
-          owner,
-        );
-        check();
-      });
+      return saveBatch([ep]);
+    },
+    preserve(
+      episodes: DriveEpisode[],
+      progress: (value: { done: number; total: number }) => void,
+      check: () => void,
+    ): Promise<void> {
+      return saveBatch(
+        episodes.map((ep) => driveLibraryEpisode(ep)),
+        {
+          progress,
+          check,
+        },
+      );
     },
     remove(ep: LibraryEpisode): Promise<void> {
       return serial(async (owner, check) => {

@@ -88,7 +88,8 @@ pub async fn capabilities(
 ) -> Result<Json<Value>, ApiError> {
     owner(identity)?;
     Ok(Json(json!({
-        "alignment": python(&s).is_file(),
+        "alignment": python(&s).is_file()
+            && crate::proc::alignment_worker(python(&s)).is_some(),
         "anki": true,
         "maxAudioBytes": 67108864,
     })))
@@ -234,6 +235,13 @@ fn start_alignment(
              alignment.",
         ));
     }
+    let mut worker =
+        crate::proc::alignment_worker(python(&s)).ok_or_else(|| {
+            ApiError::bad_request(
+                "Local alignment needs ffmpeg. Restore the desktop tools or \
+             install ffmpeg before retrying.",
+            )
+        })?;
     // One acoustic model at a time, including jobs surviving a webview restart.
     let jobs = root(&s).join("jobs");
     for account in std::fs::read_dir(&jobs).into_iter().flatten().flatten() {
@@ -284,7 +292,7 @@ fn start_alignment(
         .write(true)
         .open(dir.join("worker.log"))
         .map_err(io)?;
-    let child = crate::proc::tool_path(python(&s))
+    let child = worker
         .arg(dir.join("worker.py"))
         .arg("--job-dir")
         .arg(&dir)

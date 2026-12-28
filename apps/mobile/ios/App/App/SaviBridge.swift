@@ -181,7 +181,8 @@ class SaviBridge: CAPBridgeViewController {
   private var sleepWork: DispatchWorkItem?
   private static weak var active:SaviPlayback?
   static func pauseForSpeech(){active?.player?.pause();active?.publish()}
-  private var title="Savi"
+  private var title="Soak"
+  private var artist="Soak"
   private var lineStarts:[Double]=[]
   public override func load() {
     NotificationCenter.default.addObserver(
@@ -249,6 +250,15 @@ class SaviBridge: CAPBridgeViewController {
     ended = true
     publish()
   }
+  @objc func status(_ call: CAPPluginCall) {
+    DispatchQueue.main.async { [self] in
+      guard player != nil, call.getString("id") == id else {
+        call.reject("Native playback is not available", "PLAYER_UNAVAILABLE")
+        return
+      }
+      call.resolve(snapshot())
+    }
+  }
   private func snapshot() -> [String: Any] {
     let pos = player?.currentTime().seconds ?? 0
     let duration = player?.currentItem?.duration.seconds ?? 0
@@ -257,22 +267,13 @@ class SaviBridge: CAPBridgeViewController {
       "playing": (player?.rate ?? 0) > 0, "ended": ended, "ready": ready,
     ]
   }
-  @objc func status(_ call: CAPPluginCall) {
-    DispatchQueue.main.async {
-      guard self.player != nil, self.id == call.getString("id") else {
-        call.reject("Native playback is not available", "PLAYER_UNAVAILABLE")
-        return
-      }
-      call.resolve(self.snapshot())
-    }
-  }
   private func publish(_ error: String? = nil) {
     var data = snapshot()
     if let error = error { data["error"] = error }
     notifyListeners("state", data: data)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
       MPMediaItemPropertyTitle: title,
-      MPMediaItemPropertyArtist: "Savi",
+      MPMediaItemPropertyArtist: artist,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: data["position"] ?? 0,
       MPMediaItemPropertyPlaybackDuration: data["duration"] ?? 0,
       MPNowPlayingInfoPropertyPlaybackRate: player?.rate ?? 0,
@@ -319,7 +320,7 @@ class SaviBridge: CAPBridgeViewController {
       }
       clear()
       id = next
-      title="Savi";lineStarts=[]
+      title="Soak";artist="Soak";lineStarts=[]
       ended = false
       let item = AVPlayerItem(url: url)
       if let end = call.getDouble("endMs") {
@@ -352,8 +353,16 @@ class SaviBridge: CAPBridgeViewController {
       call.resolve()
     }
   }
-  private func run(_ call: CAPPluginCall, _ action: @escaping () throws -> Void) {
+  private func run(
+    _ call: CAPPluginCall,
+    requirePlayer: Bool = false,
+    _ action: @escaping () throws -> Void
+  ) {
     DispatchQueue.main.async {
+      if requirePlayer && (self.player == nil || call.getString("id") != self.id) {
+        call.reject("Native playback is not available", "PLAYER_UNAVAILABLE")
+        return
+      }
       guard call.getString("id") == self.id else {
         call.resolve()
         return
@@ -381,14 +390,16 @@ class SaviBridge: CAPBridgeViewController {
   }
   @objc func info(_ call:CAPPluginCall) {
     run(call) {
-      self.title=call.getString("title") ?? "Savi"
+      self.title=call.getString("title") ?? "Soak"
+      let show=call.getString("artist") ?? ""
+      self.artist=show.isEmpty ? "Soak" : show
       self.lineStarts=Array(Set((call.getArray("lineStartsMs",Double.self) ?? []).prefix(10000).filter {$0.isFinite && $0>=0})).sorted()
     }
   }
   @objc func next(_ call:CAPPluginCall) {run(call){self.navigate(true)}}
   @objc func previous(_ call:CAPPluginCall) {run(call){self.navigate(false)}}
   @objc func play(_ call: CAPPluginCall) {
-    run(call) {
+    run(call, requirePlayer: true) {
       try SaviCapture.beforePlayback()
       try? AVAudioSession.sharedInstance().setActive(true)
       self.ended = false

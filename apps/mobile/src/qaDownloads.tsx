@@ -297,8 +297,10 @@ function App() {
             if (!connected) {
               const { episodes } = await immersionLibrary();
               const link = await episodeByDriveFile(ep.audioFileId);
-              if (!episodes.some((item) => item.captureId === ep.captureId) ||
-                  link?.captureId !== ep.captureId)
+              if (
+                !episodes.some((item) => item.captureId === ep.captureId) ||
+                link?.captureId !== ep.captureId
+              )
                 throw Error("Offline recording missing from practice or link");
             }
             const old = api.token;

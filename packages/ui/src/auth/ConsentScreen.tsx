@@ -1,3 +1,5 @@
+import Icon from "../views/Icon";
+import { Glyph } from "../coast/studio/Glyph";
 import { useState } from "react";
 import { acceptCaptureConsent } from "../lib/captureConsent";
 import { api } from "../lib/instances";
@@ -59,39 +61,51 @@ export default function ConsentScreen({ onDecline }: Props) {
   }
 
   return (
-    <main className="auth">
-      <div
-        className={
-          "flex w-full max-w-lg flex-col gap-5 rounded-card border " +
-          "border-border bg-surface p-5 md:p-8"
-        }
-      >
-        <h1 className="auth-title">How Savi uses audio</h1>
+    <main className="auth entry">
+      <div className="consent-entry">
+        <strong>
+          <Glyph name="Logo" />
+          soak
+        </strong>
+        <h1>Before you listen</h1>
+        <p>Choose what happens to audio on this computer.</p>
         <dl className="consent-facts">
           <div>
-            <dt>Background listening on your computer</dt>
+            <dt>
+              <Icon name="headphones" size={20} />
+              Background audio
+            </dt>
             <dd>
-              While Savi runs, it listens to audio from all apps. It transcribes
+              While Soak runs, it listens to audio from all apps. It transcribes
               speech on your computer and discards the audio from memory after a
               few seconds. Background audio is never saved or uploaded.
             </dd>
           </div>
           <div>
-            <dt>Your learning history</dt>
+            <dt>
+              <Icon name="clock" size={20} />
+              Learning history
+            </dt>
             <dd>
-              Savi syncs the words you encountered and when you heard them.
+              Soak syncs the words you encountered and when you heard them.
               Sentence snippets sync only if you turn them on in Settings.
             </dd>
           </div>
           <div>
-            <dt>Recordings you keep</dt>
+            <dt>
+              <Icon name="copies" size={20} />
+              Your recordings
+            </dt>
             <dd>
               Episodes you choose to capture stay on your device for replay.
               They sync only if you enable cloud audio sync.
             </dd>
           </div>
           <div>
-            <dt>Your controls</dt>
+            <dt>
+              <Icon name="sliders" size={20} />
+              Stay in control
+            </dt>
             <dd>
               You can stop background listening in Settings at any time. You can
               also delete your account and its data.
@@ -108,16 +122,12 @@ export default function ConsentScreen({ onDecline }: Props) {
           </div>
         )}
 
-        <div className="flex flex-col gap-2 sm:flex-row-reverse">
+        <div className="flex flex-col gap-3">
           <button
             type="button"
             onClick={() => void accept()}
             disabled={busy}
-            className={
-              "min-h-12 rounded-[10px] bg-accent px-4 py-2 text-sm " +
-              "font-medium text-accent-ink transition-opacity " +
-              "hover:opacity-90 disabled:opacity-60 sm:flex-1"
-            }
+            className="auth-button"
           >
             {busy ? (
               <LoadingLabel>Saving…</LoadingLabel>
@@ -129,11 +139,7 @@ export default function ConsentScreen({ onDecline }: Props) {
             type="button"
             onClick={onDecline}
             disabled={busy}
-            className={
-              "min-h-12 rounded-[10px] border border-border px-4 py-2 " +
-              "text-sm text-muted transition-colors hover:border-accent " +
-              "hover:text-accent disabled:opacity-60"
-            }
+            className="entry-secondary"
           >
             Decline and sign out
           </button>

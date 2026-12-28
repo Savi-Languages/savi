@@ -4,7 +4,7 @@
 
 This change is stacked on the live-backend compatibility prerequisite, which preserves existing production APIs missing from main. It shares and bounds settings reads, makes vocabulary snapshot/event reads consistent, serializes snapshot publication, and adds transfer diagnostics. Adds gzip negotiation for existing responses. The new study coverage endpoint is extracted into a separate PR paired with #72. No schema migration or projection-version change.
 
-The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode cache](episode-analysis-cache.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
+The Firebase incident is separately established by Cloud Run response logs: on October 3, episode study responses accounted for 6,423,499,236 of 6,442,562,386 observed response bytes. These are HTTP response observations, not Supabase billing bytes. The companion client fix is in #72; local desktop/Pixel tests use the newer integration branch to preserve installed features. See [episode fix](firebase-egress.md), tracked separately in [SV-63](https://linear.app/tianxiao-cao/issue/SV-63).
 
 ## Settings
 
@@ -16,13 +16,22 @@ Failures share exponential 5–30 second cooldowns with up to 20% jitter; Retry-
 
 Events and their count share one short read-only REPEATABLE READ transaction; BEGIN selects isolation/read-only mode in one command. The snapshot cursor and five component tables now share one SELECT, returning typed column arrays under one MVCC statement snapshot. Every array uses its table’s unique key ordering, including lemma_form’s position key from migration 0017. This removes serial snapshot round trips without adding JSON/JSONB fields, migrations, or projection-version changes. Unnamed statements preserve session-pooler collision safety. Both reads use one connection; transactions end before folding. See the regional measurements below.
 
-Snapshot saves retain their atomic transaction and acquire an advisory transaction lock keyed by user/language, with a five-second lock timeout. Within a projection version, saved row count, sequence watermark and maximum event time cannot move backward. Older or incomparable snapshots return Superseded. A higher projection version may replace the previous version; an old version cannot overwrite it during rollout overlap.
+Snapshot saves acquire an advisory transaction lock for each account and
+language with a five-second timeout. Writers using this protocol reject
+older projection versions. Within a version, the row count, sequence and
+maximum event time must each stay level or advance. Older or incomparable
+snapshots return `Superseded`.
+
+During rollout, a pre-#85 writer can still overwrite a newer snapshot
+because it ignores the lock and cursor checks. Drain old production
+revisions and any tagged previews with write access before relying on
+these guarantees. Check for repeated cursor warnings after the cutover.
 
 A backend preview that increases the projection version must not read/write real learner projection caches in the shared production database: it could publish a version that current production cannot restore or replace, causing repeated full rebuilds. Use an isolated database for that preview or coordinate a production-compatible version strategy.
 
 A rollback across projection versions needs a deliberate cache reset after the rollback, or restoring the newer version; never silently disable the publication guard. Raw events remain authoritative. This PR does not change the projection version.
 
-`db_read` logs include query family, row count, elapsed milliseconds and `data_row_bytes_estimate` (DataRow framing plus raw field bytes). They exclude TLS, other protocol messages and pooler overhead, so they are NOT billed Supabase bytes. Full-fold logs distinguish no_valid_snapshot, restore_failed, event_count_mismatch and out_of_order_event. No learner text or account identifiers are logged by these additions.
+`db_read` logs include query family, row count, elapsed milliseconds and `data_row_bytes_estimate` (DataRow framing plus raw field bytes). They exclude TLS, other protocol messages and pooler overhead, so they are NOT billed Supabase bytes. Full-fold logs distinguish no_valid_snapshot, restore_failed, event_count_mismatch and out_of_order_event. These read and full-fold diagnostics omit learner text and account IDs. The separate `cursor_regressed` warning below includes the account ID and language for repair.
 
 ## Connection and deployment limits
 

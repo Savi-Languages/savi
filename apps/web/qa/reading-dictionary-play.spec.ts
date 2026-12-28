@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { rainLookup } from "./readingLookups";
 
 test("the dictionary sentence card plays its original sentence audio", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
 
   const sentenceCard = page.locator(".reading-quote-card");
   const playSentence = sentenceCard.getByRole("button", {

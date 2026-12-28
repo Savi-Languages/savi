@@ -1,3 +1,5 @@
+import "../coast/resolver.css";
+import Icon from "./Icon";
 import LoadingLabel from "./LoadingLabel";
 // The show or episode a URL names, before the library is loaded (0.76.4).
 //
@@ -6,11 +8,8 @@ import LoadingLabel from "./LoadingLabel";
 // carrying only opaque tokens. Load the library, find what they name, and
 // swap in the real route — replacing, not pushing, so history doesn't grow.
 //
-// Leaving the URL is reserved for an episode that is provably gone: every
-// library source answered and none has it. If any source failed (offline,
-// Drive listing down, settings unreachable) absence proves nothing, so the
-// URL stays and the listener gets Retry — the restored tab's place is the
-// whole point of this feature.
+// Keep a missing link open for retry. An incomplete listing is a separate
+// state because it cannot establish that a recording is missing.
 
 import { useEffect, useState } from "react";
 import { episodeByDriveFile, libraryListing } from "../lib/immersion";
@@ -71,7 +70,8 @@ export default function EpisodeResolver({ pending }: Props) {
   const retry = () => {
     setState("loading");
     if (syncFailed || !syncLoaded) {
-      void loadAudioSync(api).finally(() => setAttempt((n) => n + 1));
+      const settings = api.getSettings("audioSyncSettings", { retry: "wait" });
+      void loadAudioSync(api, settings).finally(() => setAttempt((n) => n + 1));
     } else {
       setAttempt((n) => n + 1);
     }
@@ -125,53 +125,44 @@ export default function EpisodeResolver({ pending }: Props) {
     return () => clearTimeout(t);
   }, [state, attempt]);
 
-  // Provably gone: give the notice a beat to register, then go somewhere
-  // useful. (The component is keyed by URL, so this can't fire for another.)
-  useEffect(() => {
-    if (state !== "gone") return;
-    const t = setTimeout(leave, 1200);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` reads
-    // only `pending`
-  }, [state, pending]);
-
   return (
     <div className="app">
-      <div className="center-state">
-        <div>
-          <p>
-            {state === "gone" ? (
-              isShow ? (
-                "That show isn't in your library."
-              ) : (
-                "That episode isn't in your library."
-              )
-            ) : state === "unavailable" ? (
-              "Couldn't load your library."
-            ) : (
-              <LoadingLabel>
-                {slow ? "Still opening the" : "Opening"}{" "}
-                {isShow ? "show" : "episode"}…
-              </LoadingLabel>
-            )}
-          </p>
-          {state !== "gone" && (
-            <div
-              className="flex justify-center gap-2"
-              style={{ marginTop: 12 }}
-            >
-              {(state === "unavailable" || slow) && (
-                <button className="primary-btn" onClick={retry}>
-                  Retry
-                </button>
-              )}
-              <button className="secondary-btn" onClick={leave}>
-                Back
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      <section className="coast-resolver">
+        <span>
+          <Icon name={state === "loading" ? "clock" : "refresh"} size={28} />
+        </span>
+        {state === "gone" ? (
+          <>
+            <h1>
+              {isShow
+                ? "This show isn’t in your library"
+                : "This episode isn’t in your library"}
+            </h1>
+            <p>It may have moved, or it may belong to a different account.</p>
+          </>
+        ) : state === "unavailable" ? (
+          <h1>Couldn't load your library.</h1>
+        ) : (
+          <LoadingLabel>
+            {slow ? "Still opening the" : "Opening"}{" "}
+            {isShow ? "show" : "episode"}…
+          </LoadingLabel>
+        )}
+        {(state !== "loading" || slow) && (
+          <button onClick={retry}>
+            <Icon name="refresh" size={18} /> Retry
+          </button>
+        )}
+        {state === "gone" ? (
+          <button
+            onClick={() => navigate({ page: "relisten" }, { replace: true })}
+          >
+            All shows
+          </button>
+        ) : (
+          <button onClick={leave}>Back</button>
+        )}
+      </section>
     </div>
   );
 }

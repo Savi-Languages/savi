@@ -1,3 +1,5 @@
+import { rainLookup } from "./readingLookups";
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
 test("a ja-JP book appears on the Japanese shelf with word study", async ({
@@ -8,12 +10,13 @@ test("a ja-JP book appears on the Japanese shelf with word study", async ({
     page.getByRole("button", { name, exact: true });
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await expect(page.locator('article p[lang="ja-JP"]').first()).toBeVisible();
+  await button("Book options").click();
   await button("Reader settings").click();
   await expect(
     page.getByText("Offline Japanese dictionary", { exact: true }),
   ).toBeVisible();
   await button("Close Reader settings").click();
-  await button("雨 (あめ): look up").click();
+  await page.getByRole("button", rainLookup).click();
   const sheet = page.getByRole("dialog", { name: "雨", exact: true });
   await expect(
     sheet.getByRole("listitem").filter({ hasText: /^rain$/ }),
@@ -22,8 +25,9 @@ test("a ja-JP book appears on the Japanese shelf with word study", async ({
     sheet.getByText("Kanji and mnemonics", { exact: true }).first(),
   ).toBeVisible();
   await button("Show examples and AI explanation").click();
-  await expect(sheet.getByRole("region", { name: "Example sentences" }))
-    .toContainText("It is raining.");
+  await expect(
+    sheet.getByRole("region", { name: "Example sentences" }),
+  ).toContainText("It is raining.");
 });
 
 for (const annotated of [false, true]) {
@@ -31,7 +35,7 @@ for (const annotated of [false, true]) {
     page,
   }) => {
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page.getByLabel("Text or aligned transcript").setInputFiles({
       name: "Saludo.json",
       mimeType: "application/json",
@@ -51,6 +55,7 @@ for (const annotated of [false, true]) {
       ),
     });
     await page.getByRole("button", { name: "Add to my library" }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Reader settings" }).click();
     const dialog = page.getByRole("dialog", { name: "Reader settings" });
     await expect(dialog.getByText("Offline Japanese dictionary")).toHaveCount(
@@ -68,6 +73,7 @@ test("the examples checkbox and label share a touch target", async ({
 }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Reader settings" }).click();
   await page.getByText("Word study", { exact: true }).click();
   const label = page

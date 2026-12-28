@@ -7,13 +7,15 @@ test("reading submits word forms without the passage", async ({ page }) => {
   const contacts = () =>
     page.evaluate(() => {
       const rows = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
-      return rows.flatMap((row: { encounters?: unknown[] }) =>
-        row.encounters ?? [],
+      return rows.flatMap(
+        (row: { encounters?: unknown[] }) => row.encounters ?? [],
       );
     });
-  await expect.poll(contacts, { timeout: 30000 }).toContainEqual(
-    expect.objectContaining({ surface: "雨", source: "reader:read" }),
-  );
+  await expect
+    .poll(contacts, { timeout: 30000 })
+    .toContainEqual(
+      expect.objectContaining({ surface: "雨", source: "reader:read" }),
+    );
   const body = JSON.stringify(await contacts());
   expect(body).not.toContain("雨が止んだ。");
   expect(body).not.toContain("雨上がりの散歩");
@@ -28,9 +30,10 @@ test("placement, saving, grading and undo", async ({ page }, info) => {
     .getByRole("navigation", { name: "Main" })
     .getByRole("button", { name: "Review", exact: true });
   await review.click();
-  await page.getByText("Already know some Japanese?").click();
+  await page.getByText("Starting vocabulary").click();
   await page.getByRole("button", { name: "Quick check" }).click();
   await expect(page.getByText("今日", { exact: true })).toBeVisible();
+  await page.getByText("Import known words").click();
   await page.getByLabel("Import words").setInputFiles({
     name: "words.txt",
     mimeType: "text/plain",
@@ -64,10 +67,13 @@ test("placement, saving, grading and undo", async ({ page }, info) => {
     if (!i && viewport && viewport.width <= 420 && viewport.height >= 700) {
       await box.scrollIntoViewIfNeeded();
       const rect = await box.boundingBox();
-      const nav = await page
-        .getByRole("navigation", { name: "Main" })
+      const panel = await page
+        .getByRole("dialog", { name: "Starting vocabulary" })
         .boundingBox();
-      expect(rect!.y + rect!.height).toBeLessThanOrEqual(nav!.y + 1);
+      expect(rect!.y).toBeGreaterThanOrEqual(panel!.y - 1);
+      expect(rect!.y + rect!.height).toBeLessThanOrEqual(
+        panel!.y + panel!.height + 1,
+      );
       await page.screenshot({ path: info.outputPath("placement.png") });
     }
     await box
@@ -86,14 +92,15 @@ test("placement, saving, grading and undo", async ({ page }, info) => {
   await box.getByRole("button", { name: "Use this estimate" }).click();
   await expect(box.getByText("Placement saved.")).toBeVisible();
   await box.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Start review" }).click();
   const reveal = page.getByRole("button", { name: "Show answer" });
   await reveal.click();
-  await page.getByRole("button", { name: /Again/ }).click();
+  await page.getByRole("button", { name: /Forgot/ }).click();
   await page.getByRole("button", { name: "Undo last rating" }).click();
-  await page.getByRole("button", { name: /Good/ }).click();
+  await page.getByRole("button", { name: /Remembered/ }).click();
   await reveal.click();
-  await page.getByRole("button", { name: /Good/ }).click();
+  await page.getByRole("button", { name: /Remembered/ }).click();
   const result = await page.evaluate(() => {
     const key = Object.keys(localStorage).find((k) =>
       k.startsWith("savi:recall:"),

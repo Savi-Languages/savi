@@ -1,10 +1,11 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
 test("subtitle ruby is a reading guide and stays out of the sentence", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({
@@ -30,9 +31,7 @@ test(
   "Japanese imported furigana uses " + "hiragana without rewriting the text",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await page
-      .getByRole("button", { name: "＋ Add a book", exact: true })
-      .click();
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({

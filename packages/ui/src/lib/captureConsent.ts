@@ -90,24 +90,31 @@ function parse(value: unknown): CaptureConsent | null {
  */
 export async function loadCaptureConsent(
   api: ApiClient,
-  options: { retry?: boolean } = {},
+  options: {
+    retry?: boolean;
+    settings?: ReturnType<ApiClient["getSettings"]>;
+    active?: () => boolean;
+  } = {},
 ): Promise<void> {
   const request = ++generation;
-  // Keep the recovery card mounted during retries instead of flashing a blank
-  // loading screen. This preserves an ERROR, never an accepted consent record.
-  if (!options.retry || current.status !== "error")
+  const active = () => request === generation && (options.active?.() ?? true);
+  // Keep playback mounted during a same-account token refresh. A valid
+  // response without current consent must still return to the disclosure.
+  const settled = current.status === "accepted" || current.status === "needed";
+  if (!options.retry) {
     current = { status: "unknown" };
-  emit();
+    emit();
+  }
   try {
-    const res = await api.getSettings("captureConsent");
-    if (request !== generation) return;
+    const res = await (options.settings ?? api.getSettings("captureConsent"));
+    if (!active()) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
   } catch {
-    if (request === generation) current = { status: "error" };
-  } finally {
-    emit();
+    if (!active() || (options.retry && settled)) return;
+    current = { status: "error" };
   }
+  emit();
 }
 
 /**

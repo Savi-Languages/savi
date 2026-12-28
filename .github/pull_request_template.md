@@ -2,7 +2,7 @@
 
 Priority: Medium
 Linear: Pending — add Savi issue ID before requesting review
-ASB extension companion: None
+Browser extension impact: None
 Depends on: None
 Unblocks: None
 Merge order: Standalone

@@ -84,6 +84,12 @@ export const emptyReadingProgress = (): ReadingProgress => ({
   bookmarks: [],
   audioFileId: null,
 });
+export function checkReadingBookmarkCount(previous: number, next: number) {
+  if (next > 5000 && next > previous)
+    throw Error(
+      "A book can have up to 5,000 bookmarks. Remove one to add another.",
+    );
+}
 export const MAX_READING_CHARACTERS = 2_000_000;
 const utf8Length = (value: string) => new TextEncoder().encode(value).length;
 const MAX_TIME = 604800000;
@@ -151,9 +157,11 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
     )
       throw Error("Invalid sentence or timestamps.");
     if (
-      s.sourceCue &&
-      (!Number.isSafeInteger(s.sourceCue.index) ||
+      s.sourceCue !== undefined &&
+      (!s.sourceCue ||
+        !Number.isSafeInteger(s.sourceCue.index) ||
         s.sourceCue.index < 0 ||
+        s.sourceCue.startMs === undefined ||
         !timePair(s.sourceCue))
     )
       throw Error("Invalid source cue.");
@@ -248,6 +256,22 @@ function stamp(value: string): number {
   const parts = value.replace(",", ".").split(":").map(Number);
   return Math.round(parts.reduce((n, part) => n * 60 + part, 0) * 1000);
 }
+function readSourceCue(cue: Record<string, unknown>): ReadingSourceCue {
+  return {
+    index: cue.index as number,
+    startMs: cue.startMs as number,
+    endMs: cue.endMs as number,
+  };
+}
+
+// Text exports can cross accounts. Preserve alignment, excluding the
+// original account's capture, book, and audio identifiers.
+export function portableReadingJson(doc: ReadingDocument): string {
+  const { title, author, lang, chapters, sentences } = doc;
+  const origin = doc.source ? "device-capture" : doc.origin;
+  return JSON.stringify({ title, author, lang, chapters, sentences, origin });
+}
+
 export function parseReadingImport(
   filename: string,
   raw: string,
@@ -257,10 +281,16 @@ export function parseReadingImport(
   let title = filename.replace(/\.[^.]+$/, ""),
     author = "",
     sentences: ReadingSentence[],
-    chapters: ReadingDocument["chapters"];
+    chapters: ReadingDocument["chapters"],
+    origin: ReadingDocument["origin"];
   const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (/\.json$/i.test(filename)) {
     const source = object(JSON.parse(text));
+    // Older exports included capture identifiers. Keep their upload
+    // restriction without inheriting another device's audio identity.
+    if (source.origin === "device-capture" || source.source != null)
+      origin = "device-capture";
+    else if (source.origin != null) throw Error("Invalid reading origin.");
     chapters = source.chapters as ReadingDocument["chapters"];
     if (typeof source.title === "string" && source.title.trim())
       title = source.title;
@@ -274,6 +304,11 @@ export function parseReadingImport(
         throw Error("Invalid word annotations.");
       return {
         text: s.text as string,
+        ...(s.sourceCue === undefined
+          ? {}
+          : {
+              sourceCue: readSourceCue(object(s.sourceCue)),
+            }),
         ...pair(s),
         ...(s.words === undefined
           ? {}
@@ -371,6 +406,7 @@ export function parseReadingImport(
   } else throw Error("Choose TXT, Markdown, SRT, VTT or aligned JSON.");
   return validateReadingDocument({
     id: crypto.randomUUID(),
+    ...(origin ? { origin } : {}),
     title,
     author,
     lang,
@@ -382,23 +418,57 @@ export function parseReadingImport(
         : {}),
   });
 }
-// Immutable document arrays are indexed once; lookups stay logarithmic for long
-// books.
+// Cache subtree end times so a shorter overlapping cue cannot hide an
+// earlier cue, and a lookup can skip expired subtrees.
 const timeIndexes = new WeakMap<
   readonly { startMs?: number; endMs?: number }[],
-  number[]
+  { indices: number[]; maxEnds: Float64Array; leaves: number }
 >();
+export function activeReadingIndex(
+  spans: readonly { startMs?: number; endMs?: number }[],
+  time: number,
+): number {
+  if (!Number.isFinite(time)) return -1;
+  let index = timeIndexes.get(spans);
+  if (!index) {
+    const indices = spans.flatMap((s, i) =>
+      s.startMs === undefined ? [] : [i],
+    );
+    const leaves = 2 ** Math.ceil(Math.log2(Math.max(1, indices.length)));
+    const maxEnds = new Float64Array(leaves * 2).fill(-Infinity);
+    indices.forEach((i, leaf) => {
+      maxEnds[leaves + leaf] = spans[i].endMs!;
+    });
+    for (let i = leaves - 1; i > 0; i--)
+      maxEnds[i] = Math.max(maxEnds[i * 2], maxEnds[i * 2 + 1]);
+    index = { indices, maxEnds, leaves };
+    timeIndexes.set(spans, index);
+  }
+  const { indices, maxEnds, leaves } = index;
+  function find(node: number, first: number, size: number): number {
+    if (
+      first >= indices.length ||
+      maxEnds[node] <= time ||
+      spans[indices[first]].startMs! > time
+    )
+      return -1;
+    if (size === 1) return indices[first];
+    const half = size / 2;
+    const later = find(node * 2 + 1, first + half, half);
+    return later === -1 ? find(node * 2, first, half) : later;
+  }
+  return find(1, 0, leaves);
+}
+
 export function mostRecentReadingIndex(
   spans: readonly { startMs?: number; endMs?: number }[],
   time: number,
 ): number {
-  let indices = timeIndexes.get(spans);
-  if (!indices) {
-    indices = spans.flatMap((s, i) => (s.startMs === undefined ? [] : [i]));
-    timeIndexes.set(spans, indices);
-  }
-  let lo = 0,
-    hi = indices.length;
+  if (!Number.isFinite(time)) return -1;
+  if (!timeIndexes.has(spans)) activeReadingIndex(spans, time);
+  const { indices } = timeIndexes.get(spans)!;
+  let lo = 0;
+  let hi = indices.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (spans[indices[mid]].startMs! <= time) lo = mid + 1;
@@ -406,13 +476,7 @@ export function mostRecentReadingIndex(
   }
   return indices[lo - 1] ?? -1;
 }
-export function activeReadingIndex(
-  spans: readonly { startMs?: number; endMs?: number }[],
-  time: number,
-): number {
-  const i = mostRecentReadingIndex(spans, time);
-  return i >= 0 && time < spans[i].endMs! ? i : -1;
-}
+
 export function readingSummary(r: ReadingRecord): ReadingSummary {
   const { sentences, chapters: _chapters, ...meta } = r.document;
   return {
@@ -453,4 +517,17 @@ export function validateEpisodeSource(s: EpisodeReadingSource): void {
     !(s.audioMd5 === null || /^[a-f0-9]{32}$/.test(s.audioMd5))
   )
     throw Error("Invalid episode reading source.");
+}
+
+export function readingPercent({
+  progress,
+  sentenceCount,
+  durationMs,
+}: ReadingSummary) {
+  if (progress.finished) return 100;
+  const ratio = Math.max(
+    progress.sentence / Math.max(1, sentenceCount),
+    durationMs ? progress.audioMs / durationMs : 0,
+  );
+  return ratio > 0 ? Math.min(99, Math.max(1, Math.round(100 * ratio))) : 0;
 }

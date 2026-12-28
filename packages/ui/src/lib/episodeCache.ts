@@ -83,9 +83,8 @@ export class EpisodeCache {
   }
 
   /**
-   * Download sidecar + full audio into the episode cache. All-or-nothing:
-   * any failure (HTTP error, network drop mid-body, storage quota) deletes
-   * the partial cache and rethrows.
+   * Fetch both responses before changing a download. If the audio write
+   * fails, restore the previous metadata alongside the untouched audio.
    */
   async downloadEpisode(episodeId: string): Promise<void> {
     const cs = this.requireCaches();
@@ -100,6 +99,13 @@ export class EpisodeCache {
     const audioUrl = base + audioPath(episodeId);
 
     const cache = await cs.open(episodeCacheName(episodeId));
+    const keys = await cache.keys();
+    const existing = (path: string) =>
+      keys.find((key) => new URL(key.url).pathname === path);
+    const sidecar = existing(sidecarPath(episodeId));
+    const audio = existing(audioPath(episodeId));
+    const previous = sidecar && audio && (await cache.match(sidecar));
+    let wroteMetadata = false;
     try {
       const sidecarRes = await this.deps.fetchFn(sidecarUrl, { headers });
       if (!sidecarRes.ok) {
@@ -114,10 +120,12 @@ export class EpisodeCache {
         // must never be cached as if it were the whole file.
         throw new Error(`Audio download was partial: HTTP ${audioRes.status}`);
       }
-      await cache.put(new Request(sidecarUrl), sidecarRes);
-      await cache.put(new Request(audioUrl), audioRes);
+      await cache.put(sidecar ?? new Request(sidecarUrl), sidecarRes);
+      wroteMetadata = true;
+      await cache.put(audio ?? new Request(audioUrl), audioRes);
     } catch (e) {
-      await cs.delete(episodeCacheName(episodeId));
+      if (!previous) await cs.delete(episodeCacheName(episodeId));
+      else if (wroteMetadata && sidecar) await cache.put(sidecar, previous);
       throw e;
     }
   }

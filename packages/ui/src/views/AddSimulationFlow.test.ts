@@ -32,6 +32,8 @@ import type {
   ShowSeasonResponse,
 } from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
+import * as library from "../lib/useReadingSummaries";
+import { emptyReadingProgress, type ReadingSummary } from "../lib/reading";
 
 // RTL's automatic afterEach(cleanup) only self-registers when it detects
 // Vitest's globals mode; this suite runs with `test.globals` unset (the
@@ -96,7 +98,7 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
     },
     async startRun() {
       fireEvent.click(
-        screen.getByRole("button", { name: "Fetch subtitles & simulate" }),
+        screen.getByRole("button", { name: "Prepare subtitles" }),
       );
       await waitFor(() =>
         expect(root().getAttribute("data-phase")).toBe("running"),
@@ -175,8 +177,14 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
       // The search screen itself must read as a film picker, not a show
       // picker — this is the copy the render test originally missed, since
       // it only asserted on the season-picker testid past this point.
-      expect(flow.header()).toBe("Simulate a film");
-      expect(flow.placeholder()).toBe("Film name…");
+      expect(flow.header()).toBe("Find a title");
+      expect(flow.placeholder()).toBe("Search movies");
+      expect(
+        screen.getByRole("button", { name: "Movies", pressed: true }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Shows" }));
+      expect(flow.placeholder()).toBe("Search shows");
+      fireEvent.click(screen.getByRole("button", { name: "Movies" }));
 
       await flow.search("pan's labyrinth");
       await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
@@ -188,7 +196,7 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
       expect(minutes.value).toBe("");
       fireEvent.click(
         screen.getByRole("button", {
-          name: "Fetch subtitles & simulate",
+          name: "Prepare subtitles",
         }),
       );
       expect(flow.phase()).toBe("setup");
@@ -250,23 +258,85 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
     const flow = renderFlow({ mediaType: "tv" });
     // Symmetry check for the copy fixed above — TV must keep its own
     // wording exactly as it was, not just "not say film".
-    expect(flow.header()).toBe("Simulate a show");
-    expect(flow.placeholder()).toBe("Show name…");
+    expect(flow.header()).toBe("Find a title");
+    expect(flow.placeholder()).toBe("Search shows");
 
     await flow.search("go! live your way");
     await flow.pick({ tmdbId: 90953, title: "Go! Live Your Way" });
 
     expect(flow.getByTestId("season-picker")).toBeTruthy();
     expect(api.mediaSeason).toHaveBeenCalledWith(90953, 1);
+    const watch = screen.getByRole("slider", { name: "Watching per day" });
+    fireEvent.change(watch, { target: { value: "35" } });
+    expect(
+      screen.getByRole<HTMLInputElement>("spinbutton", {
+        name: "Watch minutes/day",
+      }).value,
+    ).toBe("35");
+    const count = screen.getByRole("spinbutton", { name: "Reviews/day" });
+    fireEvent.change(count, { target: { value: "125" } });
+    expect(
+      screen.getByRole<HTMLInputElement>("slider", {
+        name: "Reviews per day",
+      }).value,
+    ).toBe("125");
 
-    // The season fixture above has exactly one episode, so this pins the
-    // singular "1/1 episode" (no trailing "s") and the "E1" chip — both of
-    // which must survive unchanged now that the same JSX is media-aware.
+    // Keep the singular count and visible episode name during preparation.
     vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(new Promise(() => {}));
     await flow.startRun();
-    // done stays 0 while the mocked fetch never resolves — still enough to
-    // pin the singular "episode" (no trailing "s") and the "E1" chip.
     expect(flow.queryByText("Fetching subtitles — 0/1 episode")).toBeTruthy();
-    expect(flow.queryByText("E1")).toBeTruthy();
+    expect(flow.queryByText("Episode 1")).toBeTruthy();
   });
+});
+
+it("searches only when a suggested library show is selected", async () => {
+  function episode(id: string, lang: string, show: string): ReadingSummary {
+    return {
+      id,
+      lang,
+      title: id,
+      author: show,
+      sentenceCount: 1,
+      version: 1,
+      durationMs: null,
+      updatedAtMs: 0,
+      progress: emptyReadingProgress(),
+      source: {
+        kind: "episode",
+        episodeId: id,
+        episodeKey: id,
+        showKey: show,
+        showTitle: show,
+        captureId: null,
+        transcriptHash: "",
+        sidecarHash: "",
+        audioMd5: null,
+        adapterVersion: 1,
+        transcriptScope: "raw-track",
+        audioCoverage: "none",
+      },
+    };
+  }
+  const hidden = episode("4", "ja", "Archived");
+  hidden.progress.archived = true;
+  vi.spyOn(library, "useReadingSummaries").mockReturnValue({
+    books: [
+      episode("1", "ja", "海辺の手紙"),
+      episode("2", "ja", "海辺の手紙"),
+      episode("3", "en", "Other language"),
+      hidden,
+    ],
+    error: false,
+  });
+  const search = vi
+    .spyOn(api, "mediaSearch")
+    .mockResolvedValue({ results: [] });
+  renderFlow({ mediaType: "tv" });
+  expect(screen.queryByText("Archived")).toBeNull();
+  expect(screen.queryByText("Other language")).toBeNull();
+  const show = screen.getByRole("button", { name: /海辺の手紙/ });
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.click(show);
+  await screen.findByText("Nothing matched.");
+  expect(search).toHaveBeenCalledWith("海辺の手紙", "tv");
 });

@@ -44,8 +44,28 @@ export function configureReadingTranscription(
   transcriptionHost = host;
   READING_MODELS = host?.models ?? browserModels;
 }
-export const readingDefaultModel = () =>
-  transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
+const modelKey = () =>
+  transcriptionHost ? "soak.transcript.native" : "soak.transcript.browser";
+
+export function saveReadingDefaultModel(id: string) {
+  if (!READING_MODELS.some((model) => model.id === id)) return false;
+  try {
+    localStorage.setItem(modelKey(), id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readingDefaultModel() {
+  const fallback = transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
+  try {
+    const saved = localStorage.getItem(modelKey());
+    return READING_MODELS.find((model) => model.id === saved)?.id ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 export const readingModelDescription = () =>
   transcriptionHost?.description ??
   "The first run downloads and caches a model. Larger models can need " +

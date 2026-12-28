@@ -287,3 +287,10 @@ it(
     expect(getAppLang()).toBe("es");
   },
 );
+
+it("adopts the server’s newer language choice", async () => {
+  const api = client(() => ({ json: { value: "de" } }));
+  setAppLang("es", api);
+  await flush();
+  expect(getAppLang()).toBe("de");
+});

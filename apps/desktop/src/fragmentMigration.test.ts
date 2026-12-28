@@ -362,3 +362,19 @@ describe("startFragmentMigration gating", () => {
     },
   );
 });
+
+it("never stamps the next vault after a late file check", async () => {
+  let active = true;
+  const d = deps({
+    drive: {
+      getMedia: async () => {
+        active = false;
+        return new Response(INDEXED);
+      },
+      resumableUpdate: vi.fn(),
+    } as never,
+  });
+  const result = await fragmentDriveAudio(d, () => active);
+  expect(result.completed).toBe(false);
+  expect(d.marked).toEqual([]);
+});

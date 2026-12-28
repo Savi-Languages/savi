@@ -1,3 +1,6 @@
+import { installFixtureVoice } from "./syntheticVoice";
+import ReadingDialog from "@ui/views/ReadingDialog";
+import MediaIdentityPicker from "@ui/views/MediaIdentityPicker";
 // Development-only entry: real shared components, in-memory sample API
 // responses. Never imports App/AuthGate, calls AI, or writes the learner's
 // actual history.
@@ -10,15 +13,24 @@ import AppShell from "../../../packages/ui/src/views/AppShell";
 import * as shelf from "../../../packages/ui/src/lib/reviewEpisodeShelf";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
 import ReviewPage from "../../../packages/ui/src/views/ReviewPage";
+import SavedPassages from "../../../packages/ui/src/views/SavedPassages";
 import PlayerView from "../../../packages/ui/src/views/PlayerView";
-import EpisodeList from "../../../packages/ui/src/views/EpisodeList";
-import ConsentScreen from "../../../packages/ui/src/auth/ConsentScreen";
-import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import SynthesisView from "../../../packages/ui/src/views/SynthesisView";
+import { PlaybackHandoff } from "../../../packages/ui/src/lib/playbackHandoff";
+import { navigate } from "../../../packages/ui/src/lib/navigation";
+import SaviApp from "../../../packages/ui/src/App";
+import {
+  episodeKey,
+  type LibraryEpisode,
+} from "../../../packages/ui/src/lib/driveLibrary";
 import {
   api,
   daemonApi,
   positions,
 } from "../../../packages/ui/src/lib/instances";
+import { setNowPlaying } from "../../../packages/ui/src/lib/nowPlaying";
+import EpisodeList from "../../../packages/ui/src/views/EpisodeList";
+import ConsentScreen from "../../../packages/ui/src/auth/ConsentScreen";
 import { sampleAudio } from "./sampleAudio";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
@@ -26,10 +38,16 @@ import ChatComposer from "../../../packages/ui/src/views/chat/ChatComposer";
 import SceneDebrief from "../../../packages/ui/src/views/chat/SceneDebrief";
 import type { SceneState } from "../../../packages/ui/src/lib/chat/types";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
+import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 
 const spotifyQa =
   new URLSearchParams(location.search).get("surface") === "spotify";
+const continuousQa =
+  new URLSearchParams(location.search).get("surface") === "continuous-audio";
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
+const playerSentence = "弁護士の信用と秩序を著しく低下させたんだぞ。";
+const playerTranslation =
+  "You significantly undermined the trust and order of the legal profession.";
 const base: WatchReviewItem = {
   id: "sample-1",
   lang: "ja",
@@ -55,6 +73,9 @@ let discoveriesEnabled = new URLSearchParams(location.search).has(
   "enabledDiscoveries",
 );
 let discoveryUsed = 0;
+const qaActivity = { heard: [] as unknown[], sessions: [] as unknown[] };
+(window as Window & { __saviQaActivity?: typeof qaActivity }).__saviQaActivity =
+  qaActivity;
 let items = [
   base,
   { ...base, id: "sample-2", focus: "秩序" },
@@ -71,6 +92,35 @@ let items = [
     focus: "国際連合教育科学文化機関",
   },
 ];
+const decisionPreview = new URLSearchParams(location.search).has("decisions");
+const changes: Record<string, { value: unknown }> = {};
+if (decisionPreview)
+  items = [
+    {
+      ...base,
+      id: "hover-sea",
+      show: "海辺の手紙",
+      episodeTitle: "夕暮れの灯台",
+      lineText: "小さな窓を開けると、潮の香りがした。",
+      focus: "潮",
+      meaning: "しお · tide",
+      lineStartMs: 26000,
+      lineEndMs: 30000,
+      state: "candidate",
+      reason: "A word in a recorded line with little prior exposure.",
+    },
+    {
+      ...base,
+      id: "hover-mirror",
+      show: "海辺の手紙",
+      episodeTitle: "夕暮れの灯台",
+      lineText: "そこから見える海は、まるで銀色の鏡のようだった。",
+      focus: "鏡",
+      meaning: "かがみ · mirror",
+      state: "scheduled",
+      reason: "The meaning is clear in this short sentence.",
+    },
+  ];
 const translationCase = new URLSearchParams(location.search).get(
   "reviewTranslation",
 );
@@ -90,10 +140,44 @@ if (translationCase) {
 }
 const legacyReview = new URLSearchParams(location.search).has("legacyReview");
 const largeShelf = new URLSearchParams(location.search).has("largeShelf");
+const coastReview = new URLSearchParams(location.search).has("coastReview");
+const coastMirror = new URLSearchParams(location.search).has("coastMirror");
+const fixtureCardCount = coastReview ? 15 : 30;
+if (coastReview) {
+  items = Array.from({ length: fixtureCardCount }, (_, i) => {
+    const show = i < 10 ? "海辺の手紙" : i < 13 ? "町の声" : "市場の日本語";
+    const episode = (i % (i < 13 ? 3 : 2)) + 1;
+    return {
+      ...base,
+      id: "study-" + i,
+      episodeId: show + "/" + episode,
+      show,
+      episodeTitle: "S01E0" + episode,
+      lineStartMs: i * 3000,
+      lineEndMs: i * 3000 + 1500,
+    };
+  });
+}
 const flashcardLibrary = new URLSearchParams(location.search).has(
   "flashcardLibrary",
 );
 const meanings = new URLSearchParams(location.search).has("cardMeanings");
+
+function flashcardCue(episode: { id: string; title: string }) {
+  const first = episode.id === "flashcard-1";
+  return {
+    index: 0,
+    startMs: 0,
+    endMs: 1200,
+    sourceStartMs: 0,
+    text:
+      coastMirror && first
+        ? "そこから見える海は、まるで銀色の鏡のようだった。"
+        : meanings && first
+          ? "出かける前に、祖母に電話をかけた。"
+          : episode.title + " example.",
+  };
+}
 if (largeShelf) {
   items = Array.from({ length: 42 }, (_, i) => ({
     ...base,
@@ -121,7 +205,7 @@ if (spotifyQa)
   items = [
     {
       ...base,
-      id: "spotify-untimed",
+      id: "spotify/untimed:1",
       episodeId: "spotify:track:1234567890123456789012",
       show: "Synthetic artist",
       episodeTitle: "Synthetic song",
@@ -148,6 +232,34 @@ ctx.fillStyle = "#d8ecf4";
 ctx.font = "64px sans-serif";
 ctx.fillText("Sample scene · mobile layout test", 100, 450);
 const shot = canvas.toDataURL("image/jpeg");
+const mirrorCard = `
+<div class="reading">かがみ</div>
+<div class="section"><div class="section-title">Dictionary</div>
+<div class="sense"><span class="gloss">a reflection of something</span></div>
+</div>
+<div class="section"><div class="section-title">Kanji</div>
+<div class="kanji-block"><span class="kanji-char">鏡</span>
+<div class="kanji-story"><span class="kanji-story-src">RTK</span>
+金 on the left means metal. Picture your reflection in polished metal.</div>
+</div></div>`;
+const phoneCard = `
+<div class="reading">かける</div>
+<div class="section">
+  <div class="section-title">Meaning</div>
+  <p>電話をかける means to make a phone call.</p>
+</div>
+<div class="section">
+  <div class="section-title">Kanji</div>
+  <div class="kanji-block">
+    <span class="kanji-char">掛</span>
+    <span class="kanji-meaning">hang, put on</span>
+    <p>掛ける is usually written in kana in 電話をかける.</p>
+  </div>
+</div>
+<div class="section">
+  <div class="section-title">Examples</div>
+  <p>明日また電話をかけます。 I’ll call again tomorrow.</p>
+</div>`;
 const html = `\
 <div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch \
 information</div>
@@ -205,7 +317,47 @@ const identity = {
   episode: 2,
   runtimeMinutes: 54,
 };
+const continuousEpisodes: LibraryEpisode[] = [
+  {
+    id: "continuous-one-1",
+    title: "S01E01 First",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "First show",
+    showId: "show-one",
+    createdAtMs: 10,
+    source: "daemon",
+  },
+  {
+    id: "continuous-one-2",
+    title: "S01E02 Finale",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "First show",
+    showId: "show-one",
+    createdAtMs: 30,
+    source: "daemon",
+  },
+  {
+    id: "continuous-two-1",
+    title: "S01E01 Next show",
+    lang: "ja",
+    lineCount: 1,
+    durationMs: 30261,
+    takeCount: 1,
+    show: "Second show",
+    showId: "show-two",
+    createdAtMs: 20,
+    source: "daemon",
+  },
+];
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const pipelineQa = new URLSearchParams(location.search).has("pipeline");
+const nativeFetch = globalThis.fetch.bind(globalThis);
 const morningReview = new Date().setHours(8, 0, 0, 0);
 let preparingPages = Number(
   new URLSearchParams(location.search).get("preparing"),
@@ -213,6 +365,19 @@ let preparingPages = Number(
 const sampleFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), location.origin);
   const path = url.pathname;
+  const historyPreview = location.search.includes("surface=history");
+  if (historyPreview && path === "/v2/shows/search")
+    return respond({ results: [{ ...identity, title: "海辺の手紙" }] });
+  if (historyPreview && path === "/v2/shows/1/season/1")
+    return respond({
+      season: {
+        episodes: [1, 2].map((n) => ({
+          episodeNumber: n,
+          name: "夕暮れの灯台",
+          runtimeMinutes: 24,
+        })),
+      },
+    });
   const slowSetup = new URLSearchParams(location.search).has("slowSetup");
   if (slowSetup && (path === "/v2/settings" || init?.method === "HEAD"))
     await new Promise((resolve) => setTimeout(resolve, 900));
@@ -221,6 +386,30 @@ const sampleFetch: typeof fetch = async (input, init) => {
       new CustomEvent("qa:review-request", { detail: path + url.search }),
     );
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (path === "/v2/episodes/sample-ep2/takes/select") {
+    return respond({ totalLines: 2 });
+  }
+  if (path === "/v2/episodes/sample-ep2/takes") {
+    return respond({
+      libraryId: "sample-ep2",
+      episodeMaxMs: 5000,
+      takes: [1, 2].map((n) => ({
+        takeId: "take-" + n,
+        createdAtMs: n,
+        enabled: true,
+        durationMs: 5000,
+        coveredRanges: [[0, 5000]],
+      })),
+    });
+  }
+  if (
+    pipelineQa &&
+    (path.startsWith("/v2/watch-review") || path.startsWith("/v2/settings"))
+  )
+    return nativeFetch(path, init);
+  // There is no remote history. Exercise the local checkpoint on reload.
+  if (path.startsWith("/v2/playback-positions/"))
+    return respond(init?.method === "PUT" ? body : null);
   if (path === "/v2/words/ja/buckets")
     return respond({
       buckets: { 今日: "known", 信用: "known", 秩序: "word_box" },
@@ -235,10 +424,6 @@ const sampleFetch: typeof fetch = async (input, init) => {
     document.body.dataset.confirmedWord = body.actions[0].lemma;
     return respond({ stored: body.actions.length, maxSeq: 1 });
   }
-  if (path === "/v2/events/heard") {
-    window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
-    return respond({ lemmas: 1 });
-  }
   if (/^\/v2\/review\/[^/]+\/overview$/.test(path)) {
     const start = Number(url.searchParams.get("reviewedSinceMs"));
     return respond({
@@ -248,7 +433,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ],
       reviewedSince:
         start <= morningReview && morningReview <= Date.now() ? 2 : 0,
-      backlogSize: 2,
+      backlogSize: coastReview || flashcardLibrary ? fixtureCardCount : 2,
       throughputPerDay: 2,
       throughputIsDefault: false,
       generatedAt: Date.now(),
@@ -258,9 +443,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({
       settings: {
         ...(slowSetup ? { review: { value: { sessionSize: 12 } } } : {}),
-        saviDailyAdmissions: { value: 20 },
+        saviDailyAdmissions: { value: decisionPreview ? 3 : 20 },
         saviEpisodeDiscoveries: { value: discoveriesEnabled },
-        saviRecordedHistoryComplete: { value: true },
+        saviRecordedHistoryComplete: { value: !decisionPreview },
+        ...changes,
         mediaIdentity: {
           value: {
             [identityKey]: { schema: 1, source: "sample-targets", identity },
@@ -268,6 +454,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
         },
       },
     });
+  if (path === "/v2/ai/translate" && body.text === playerSentence)
+    return respond({ text: playerTranslation, provider: "fixture" });
   // Scene practice: a transcript that takes long enough to SEE the wait,
   // and a debrief reply that is not usable.
   if (
@@ -305,12 +493,20 @@ const sampleFetch: typeof fetch = async (input, init) => {
       provider: "qa",
       model: "qa",
     });
+  if (
+    path === "/v2/settings/saviAutoAdmit" &&
+    new URLSearchParams(location.search).has("rejectAdmit")
+  ) {
+    return respond({ error: "Change unavailable" }, 503);
+  }
   if (path === "/v2/settings/saviEpisodeDiscoveries")
     discoveriesEnabled = body.value;
+  if (path.startsWith("/v2/settings/") && init?.method === "PUT")
+    changes[path.split("/").pop()!] = { value: body.value };
   if (path.startsWith("/v2/settings/"))
     return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
   if (flashcardLibrary) {
-    const episodes = Array.from({ length: 30 }, (_, i) => ({
+    const episodes = Array.from({ length: fixtureCardCount }, (_, i) => ({
       id: "flashcard-" + (i + 1),
       title:
         surface === "episodes" && i === 0
@@ -335,35 +531,31 @@ const sampleFetch: typeof fetch = async (input, init) => {
         ...episode,
         source: "sample",
         spans: [],
-        lines: [
-          {
-            index: 0,
-            startMs: 0,
-            endMs: 1200,
-            sourceStartMs: 0,
-            text:
-              meanings && episode === episodes[0]
-                ? "出かける前に、祖母に電話をかけた。"
-                : episode.title + " example.",
-          },
-        ],
+        lines: [flashcardCue(episode)],
       });
     if (/^\/v2\/review\/[^/]+\/session$/.test(path))
       return respond({
-        backlogSize: 30,
+        backlogSize: episodes.length,
         throughputPerDay: 2,
         generatedAt: 1,
         cards: episodes.map((e, i) => ({
-          lemma: meanings && i === 0 ? "かける" : "単語" + (i + 1),
+          lemma:
+            coastMirror && i === 0
+              ? "鏡"
+              : meanings && i === 0
+                ? "かける"
+                : "単語" + (i + 1),
           direction: url.searchParams.get("mode") ?? "comprehension",
           urgency: 1,
-          senses: (meanings && i === 0
-            ? [
-                "to make a phone call",
-                "to hang or suspend something",
-                "to spend time, money, or effort on something",
-              ]
-            : ["word"]
+          senses: (coastMirror && i === 0
+            ? ["mirror"]
+            : meanings && i === 0
+              ? [
+                  "to make a phone call",
+                  "to hang or suspend something",
+                  "to spend time, money, or effort on something",
+                ]
+              : ["word"]
           ).map((gloss) => ({
             senseKey: gloss,
             gloss,
@@ -374,7 +566,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
           contexts: [
             {
               source: "episode:" + e.id + ":line:0",
-              surface: meanings && i === 0 ? "かけた" : "単語",
+              surface:
+                coastMirror && i === 0
+                  ? "鏡"
+                  : meanings && i === 0
+                    ? "かけた"
+                    : "単語",
               atMs: 1,
             },
           ],
@@ -383,21 +580,23 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/v2/episodes" || path === "/v2/library/recent-episodes")
     return respond({
+      episodes: continuousQa
+        ? continuousEpisodes.map(({ source, ...episode }) => episode)
+        : new URLSearchParams(location.search).has("discover")
+          ? [
+              {
+                id: "sample-ep2",
+                title: coastReview ? "夕暮れの灯台" : "S01E02 Episode 2",
+                lang: "ja",
+                lineCount: 1,
+                durationMs: 5000,
+                takeCount: 1,
+                show: coastReview ? "" : "Antihero",
+                createdAtMs: 1,
+              },
+            ]
+          : [],
       next: null,
-      episodes: new URLSearchParams(location.search).has("discover")
-        ? [
-            {
-              id: "sample-ep2",
-              title: "S01E02 Episode 2",
-              lang: "ja",
-              lineCount: 1,
-              durationMs: 5000,
-              takeCount: 1,
-              show: "Antihero",
-              createdAtMs: 1,
-            },
-          ]
-        : [],
     }); // Exercise the honest unavailable-audio state.
   if (path === "/v2/episodes/1/1/2/targets")
     return respond({
@@ -424,65 +623,94 @@ const sampleFetch: typeof fetch = async (input, init) => {
         },
       ],
     });
-  if (path === "/v2/episodes/sample-ep2")
+  if (path === "/v2/episodes/sample-ep2/annotated")
     return respond({
-      title: "S01E02 Episode 2",
+      lang: "ja",
+      lines: [
+        {
+          index: 0,
+          tokens: [
+            { text: "弁護士の信用と" },
+            { text: "秩序", lemma: "秩序", reading: "ちつじょ" },
+            { text: "を" },
+          ],
+        },
+        {
+          index: 1,
+          tokens: [
+            { text: "著しく", lemma: "著しい" },
+            { text: "低下させたんだぞ。" },
+          ],
+        },
+      ],
+    });
+  if (path === "/v2/episodes/sample-ep2/synthesis")
+    return respond({ new: [], wordBox: [] });
+  if (path === "/v2/episodes/sample-preview/annotated")
+    return respond({ lang: "ja", lines: [] });
+  if (path === "/v2/episodes/sample-preview/synthesis")
+    return respond({
+      episodeId: "sample-preview",
+      lang: "ja",
+      knownTokens: 0,
+      reportableTokens: 0,
+      new: [],
+      wordBox: [],
+    });
+  if (
+    path === "/v2/episodes/sample-ep2" ||
+    path === "/v2/episodes/sample-preview"
+  )
+    return respond({
+      title: path.endsWith("sample-preview")
+        ? "Synthetic preview"
+        : "S01E02 Episode 2",
       source: "sample",
       lang: "ja",
       show: "Antihero",
       spans: [],
+      lines: playerLines(timerFixture, passageFixture),
+    });
+  if (/^\/v2\/episodes\/sample-ep[13]$/.test(path)) {
+    const number = path.endsWith("1") ? 1 : 3;
+    return respond({
+      title: `S01E0${number} Episode ${number}`,
+      source: "sample",
+      lang: "ja",
+      show: "Antihero",
+      spans: [],
+      lines: playerLines(false),
+    });
+  }
+  if (path === "/v2/episodes/sample-current")
+    return respond({
+      title: "The episode that stays",
+      source: "sample",
+      lang: "ja",
+      show: "Antihero",
+      spans: [],
+      lines: Array.from({ length: 25 }, (_, index) => ({
+        index,
+        startMs: index * 1200,
+        endMs: (index + 1) * 1200,
+        sourceStartMs: index * 1200,
+        text: index === 10 ? line : `字幕 ${index + 1}`,
+      })),
+    });
+  if (path.startsWith("/v2/episodes/continuous-")) {
+    const id = decodeURIComponent(path.slice("/v2/episodes/".length));
+    const episode = continuousEpisodes.find((candidate) => candidate.id === id);
+    return respond({
+      title: episode?.title ?? "Continuous playback fixture",
+      source: "sample",
+      lang: "ja",
+      show: episode?.show ?? "Fixture",
+      spans: [],
       lines: [
-        {
-          index: 0,
-          startMs: 0,
-          endMs: 5000,
-          sourceStartMs: 852000,
-          text: line,
-        },
-        ...(new URLSearchParams(location.search).has("cueEffects")
-          ? [
-              {
-                index: 2,
-                startMs: 5200,
-                endMs: 7200,
-                sourceStartMs: 857200,
-                text: "（エンジン音）",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("cueGaps")
-          ? [
-              {
-                index: 1,
-                startMs: 8400,
-                endMs: 11000,
-                sourceStartMs: 860400,
-                text: "本当ですか？",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("grouped")
-          ? [
-              {
-                index: 1,
-                startMs: 5100,
-                endMs: 7000,
-                sourceStartMs: 857100,
-                text: "本当ですか？",
-              },
-            ]
-          : []),
-        ...(new URLSearchParams(location.search).has("longPlayer")
-          ? Array.from({ length: 900 }, (_, n) => ({
-              index: 10 + n,
-              startMs: 16000 + 4000 * n,
-              endMs: 19000 + 4000 * n,
-              sourceStartMs: 868000 + 4000 * n,
-              text: `第${n + 1}節。弁護士の信用と秩序を守ります。`,
-            }))
-          : []),
+        { index: 0, startMs: 0, endMs: 30000, sourceStartMs: 0, text: line },
       ],
     });
+  }
   if (path === "/v2/episodes/sample-ep2/subtitles")
     return new Response("1\n00:14:12,000 --> 00:14:17,000\n" + line + "\n");
   if (path === "/v2/watch-review/discover") {
@@ -528,6 +756,25 @@ const sampleFetch: typeof fetch = async (input, init) => {
       resetsAtMs: Date.now() + 86400000,
     });
   }
+  if (path === "/v2/events/heard" || path === "/v2/events/heard-once") {
+    const headers = new Headers(init?.headers);
+    if (
+      surface === "current-audio" &&
+      (headers.get("authorization") !== "Bearer " + qaSession ||
+        headers.has("x-savi-account"))
+    ) {
+      return respond({ error: "Unauthenticated playback" }, 401);
+    }
+    qaActivity.heard.push(body);
+    window.dispatchEvent(new CustomEvent("qa:heard-cue", { detail: body }));
+    return respond({ ok: true, eventId: body.eventId, lemmas: 1 });
+  }
+  if (path === "/v2/events") {
+    qaActivity.sessions.push(
+      ...(Array.isArray(body.sessions) ? body.sessions : []),
+    );
+    return respond({ accepted: 1 });
+  }
   if (path === "/v2/watch-review/episodes") {
     if (legacyReview) return respond({}, 404);
     if (preparingPages > 0) {
@@ -553,21 +800,53 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ),
     );
   }
-  if (path === "/v2/watch-review/activity") return respond({ aiDecisions: [] });
+  if (path === "/v2/watch-review/activity")
+    return respond({
+      aiDecisions: [],
+      backgroundEnabled: false,
+      contentProgress: [],
+      dailyLimit: changes.saviDailyAdmissions?.value ?? 3,
+      workerHealth: "healthy",
+      workerReady: true,
+    });
   if (
     path === "/v2/watch-review" &&
     init?.method === "POST" &&
-    body.reason === "Saved while listening"
+    (body.reason === "Saved while listening" ||
+      body.reason === "Generated from episode")
   ) {
-    document.body.dataset.savedSuggestion = JSON.stringify(body);
-    return respond({ ...body, id: "suggestion" });
+    const saved = { ...body, id: "suggestion-" + items.length };
+    items = [...items, saved];
+    const log = document.body.dataset;
+    const prior = JSON.parse(log.savedSuggestions ?? "[]");
+    log.savedSuggestions = JSON.stringify([...prior, body]);
+    return respond(saved);
   }
   if (path === "/v2/watch-review") {
     if (new URLSearchParams(location.search).has("holdSaved"))
       await new Promise((resolve) =>
         window.addEventListener("qa:release-saved", resolve, { once: true }),
       );
-    return respond({ items, savePausedHovers: true });
+    return respond({
+      items,
+      savePausedHovers: true,
+      aiDecisions: decisionPreview
+        ? items.map((item, index) => ({
+            ...item,
+            checkedAtMs: 100 - index,
+            status: "saved",
+            evidence: [
+              {
+                lemma: item.focus,
+                surface: item.focus,
+                status: "New",
+                reviews: 0,
+                priorExposureDays: 0,
+              },
+            ],
+          }))
+        : [],
+    });
   }
   if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
   if (path === "/v2/review/card") {
@@ -583,7 +862,12 @@ const sampleFetch: typeof fetch = async (input, init) => {
         await new Promise((resolve) => setTimeout(resolve, 15000));
     }
     return respond({
-      html,
+      html:
+        body.term === "鏡" && coastMirror
+          ? mirrorCard
+          : body.term === "かける"
+            ? phoneCard
+            : html,
       media: {},
       enriched: true,
       source: "savi",
@@ -612,6 +896,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
         reading: text === "秩序" ? "ちつじょ" : null,
       })),
     });
+  if (path === "/v2/ai/translate")
+    return respond({ text: "Sample translation" });
+  if (decodeURIComponent(path) === "/v2/dict/ja/著しい")
+    return respond({
+      kanji: [],
+      entries: [
+        {
+          kanji: ["著しい"],
+          readings: ["いちじるしい"],
+          senses: [{ glosses: ["remarkable"], pos: ["adj-i"] }],
+        },
+      ],
+    });
   if (path.startsWith("/v2/dict/"))
     return respond({
       kanji: [
@@ -633,6 +930,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ],
       entries: [
         {
+          kanji: ["秩序"],
           readings: ["ちつじょ"],
           senses: [
             {
@@ -649,20 +947,48 @@ const sampleFetch: typeof fetch = async (input, init) => {
         },
       ],
     });
-  if (path.endsWith("/targets")) {
+  if (path.startsWith("/v2/watch-review/") && path.endsWith("/targets")) {
+    const parent = items.find(
+      ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}/targets`,
+    );
+    if (!parent) return respond({ error: "Unknown review card" }, 404);
+    if (init?.method !== "POST") {
+      const focuses = items
+        .filter(
+          (row) =>
+            row.id !== parent.id &&
+            !row.dismissed &&
+            row.state !== "candidate" &&
+            row.learningKind !== "listening" &&
+            row.lang === parent.lang &&
+            row.episodeId === parent.episodeId &&
+            (row.textTiming ?? "timed") === (parent.textTiming ?? "timed") &&
+            (parent.textTiming === "untimed"
+              ? row.lineText.trim() === parent.lineText.trim()
+              : row.lineStartMs === parent.lineStartMs),
+        )
+        .map((row) => row.focus.trim())
+        .filter(Boolean);
+      return respond({ focuses: [...new Set(focuses)].sort() });
+    }
     const added = body.targets.map((t: { focus: string }, i: number) => ({
-      ...base,
-      id: `added-${i}`,
+      ...parent,
+      id: spotifyQa ? `${parent.id}/target:${i}` : `added-${i}`,
       focus: t.focus,
+      ...(spotifyQa ? { kind: "learn", meaning: "" } : {}),
     }));
     items = [...items, ...added];
     return respond({ items: added });
   }
   if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
-    const old = items.find((i) => path.endsWith("/" + i.id));
+    const old = items.find(
+      ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}`,
+    );
     if (old) {
       const updated = {
         ...old,
+        state: body.rating === "admit" ? "scheduled" : old.state,
+        dismissed: body.rating === "dismiss" || old.dismissed,
         feedback:
           body.rating === "already_known" ? "already_known" : old.feedback,
         dueAtMs: Date.now() + 600000,
@@ -677,27 +1003,198 @@ const sampleFetch: typeof fetch = async (input, init) => {
 };
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
-api.setToken("dev:mobile-qa");
+// This fixture bypasses desktop trust provisioning. Issue the same session
+// to both clients so that a queued listen has to pass the real owner gate.
+const qaClaims = {
+  sub: "qa-account",
+  exp: Math.floor(Date.now() / 1000) + 3600,
+};
+const qaSession = `x.${btoa(JSON.stringify(qaClaims))}.x`;
+api.setToken(pipelineQa ? "dev:review-qa" : qaSession);
+daemonApi.setAccountToken(qaSession);
+// The fixture bypasses AuthGate, which selects the signed-in storage scope.
+positions.setUser(pipelineQa ? "review-qa" : "qa-account");
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
+const playerAudioUrl = new URL(
+  "../../mobile/public/qa-audio.m4a",
+  import.meta.url,
+).href;
+// The API and host sidecar must agree on line starts for keyboard seeks.
+function playerLines(timer: boolean, passages = false) {
+  if (passages)
+    return [
+      {
+        index: 0,
+        startMs: 0,
+        endMs: 5000,
+        sourceStartMs: 852000,
+        text: line,
+      },
+      ...(params.has("cueEffects")
+        ? [
+            {
+              index: 2,
+              startMs: 5200,
+              endMs: 7200,
+              sourceStartMs: 857200,
+              text: "（エンジン音）",
+            },
+          ]
+        : []),
+      ...(params.has("cueGaps")
+        ? [
+            {
+              index: 1,
+              startMs: 8400,
+              endMs: 11000,
+              sourceStartMs: 860400,
+              text: "本当ですか？",
+            },
+          ]
+        : []),
+      ...(params.has("grouped")
+        ? [
+            {
+              index: 1,
+              startMs: 5100,
+              endMs: 7000,
+              sourceStartMs: 857100,
+              text: "本当ですか？",
+            },
+          ]
+        : []),
+      ...(params.has("longPlayer")
+        ? Array.from({ length: 900 }, (_, n) => ({
+            index: 10 + n,
+            startMs: 16000 + 4000 * n,
+            endMs: 19000 + 4000 * n,
+            sourceStartMs: 868000 + 4000 * n,
+            text: `第${n + 1}節。弁護士の信用と秩序を守ります。`,
+          }))
+        : []),
+    ];
+  return [
+    {
+      index: 0,
+      startMs: 0,
+      endMs: 600,
+      sourceStartMs: 852000,
+      text: "弁護士の信用と秩序を",
+    },
+    timer
+      ? {
+          index: 1,
+          startMs: 8000,
+          endMs: 13000,
+          sourceStartMs: 860000,
+          text: "次の行です。",
+        }
+      : {
+          index: 1,
+          startMs: 600,
+          endMs: params.has("boundaryCue") ? 3200 : 1200,
+          sourceStartMs: 852600,
+          text: "著しく低下させたんだぞ。",
+        },
+  ];
+}
+configureHostAudio({
+  audio: async (episode) => ({
+    url:
+      episode.id === "sample-ep2" && (timerFixture || passageFixture)
+        ? daemonApi.audioUrl(episode.id)
+        : `${playerAudioUrl}?episode=${encodeURIComponent(episode.id)}`,
+  }),
+  sidecar: async (episode) => ({
+    title: episode.title,
+    source: "sample",
+    lang: "ja",
+    spans: [],
+    lines:
+      flashcardLibrary && episode.id.startsWith("flashcard-")
+        ? [flashcardCue(episode)]
+        : episode.id === "sample-current"
+          ? Array.from({ length: 25 }, (_, index) => ({
+              index,
+              startMs: index * 1200,
+              endMs: (index + 1) * 1200,
+              sourceStartMs: index * 1200,
+              text: index === 10 ? line : `字幕 ${index + 1}`,
+            }))
+          : episode.id.startsWith("continuous-")
+            ? [
+                {
+                  index: 0,
+                  startMs: 0,
+                  endMs: 30000,
+                  sourceStartMs: 0,
+                  text: line,
+                },
+              ]
+            : playerLines(
+                timerFixture &&
+                  (episode.id === "sample-ep2" ||
+                    episode.id === "sample-preview"),
+                passageFixture && episode.id === "sample-ep2",
+              ),
+  }),
+});
 function ImportPreviewSample() {
+  const preview = surface === "history";
+  const [matching, match] = useState<number>();
+  const [visible, show] = useState(true);
   const [rows, setRows] = useState<NetflixPreviewRow[]>(
     [1, 2].map((n) => ({
       row: {
-        title: `Antihero: Season 1: Episode ${n}`,
+        title: preview
+          ? "海辺の手紙 S01E0" + n
+          : `Antihero: Season 1: Episode ${n}`,
         date: "2026-09-01",
         ordinal: 0,
         line: n + 1,
       },
-      identity: { ...identity, episode: n, runtimeMinutes: null },
-      status: "needs-runtime",
+      identity: preview
+        ? null
+        : { ...identity, episode: n, runtimeMinutes: null },
+      status: preview ? "needs-match" : "needs-runtime",
     })),
   );
-  return (
+  const update = (index: number, source: NetflixPreviewRow["identity"]) => {
+    match(undefined);
+    setRows((old) =>
+      old.map((r, i) =>
+        i === index ? { ...r, identity: source, status: "ready" } : r,
+      ),
+    );
+  };
+  const body = (
     <NetflixImportPreview
       rows={rows}
       busy={false}
-      onMatch={() => {}}
+      onMatch={match}
+      onSuggest={
+        preview
+          ? async (group) => ({
+              candidates: 1,
+              unresolved: 0,
+              suggestions: group.entries.map(({ index }) => ({
+                index,
+                identity: {
+                  ...identity,
+                  title: "海辺の手紙",
+                  episode: index + 1,
+                  runtimeMinutes: 24,
+                },
+                episodeTitle: "夕暮れの灯台",
+                reason: "Season and episode match the viewing record.",
+              })),
+            })
+          : undefined
+      }
+      onApplySuggestions={async (list) => {
+        for (const item of list) update(item.index, item.identity);
+      }}
       onRuntime={(index, minutes) =>
         setRows((old) =>
           old.map((r, i) =>
@@ -730,12 +1227,41 @@ function ImportPreviewSample() {
       onOverrideCapture={() => {}}
     />
   );
+  if (!preview) return body;
+  return (
+    <ReadingDialog
+      title="Check viewing history"
+      page
+      active={visible}
+      onClose={() => show(false)}
+    >
+      {body}
+      {matching !== undefined && (
+        <MediaIdentityPicker
+          initialTitle={rows[matching].row.title}
+          onCancel={() => match(undefined)}
+          onChoose={(item) => update(matching, item)}
+        />
+      )}
+    </ReadingDialog>
+  );
 }
-const surface = new URLSearchParams(location.search).get("surface");
+const params = new URLSearchParams(location.search);
+const surface = params.get("surface");
+
+if (surface === "menu" && !params.has("missingVoice")) installFixtureVoice();
+const port = Number(params.get("timer-fixture"));
+const timerFixture = surface === "player" && port > 0 && port < 65536;
+const passageFixture = ["cueEffects", "cueGaps", "grouped", "longPlayer"].some(
+  (key) => params.has(key),
+);
 if (surface === "player") {
-  positions.setUser("mobile-qa");
-  const audio = URL.createObjectURL(sampleAudio(30));
-  daemonApi.audioUrl = () => audio;
+  if (timerFixture) {
+    daemonApi.audioUrl = () => `http://127.0.0.1:${port}/timer.wav`;
+  } else {
+    const audio = URL.createObjectURL(sampleAudio(30));
+    daemonApi.audioUrl = () => audio;
+  }
 }
 
 /** The scene from the bug report: ended, words met, nothing produced. */
@@ -764,23 +1290,180 @@ const playerEpisode: LibraryEpisode = {
   id: "sample-ep2",
   title: "S01E02 Episode 2",
   lang: "ja",
-  lineCount: 1,
-  durationMs: 5000,
+  lineCount: 2,
+  durationMs: timerFixture || passageFixture ? 30000 : 5000,
   takeCount: 2,
   show: "Antihero",
   createdAtMs: 1,
   source: "daemon",
 };
-createRoot(document.getElementById("root")!).render(
-  surface === "consent" ? (
-    <ConsentScreen onDecline={() => location.reload()} />
-  ) : surface === "player" ? (
+const playerEpisodes: LibraryEpisode[] = [1, 2, 3].map((number) => ({
+  ...playerEpisode,
+  id: `sample-ep${number}`,
+  title: `S01E0${number} Episode ${number}`,
+  createdAtMs: number,
+}));
+function PlayerSample() {
+  const [index, setIndex] = useState(1);
+  const episode = playerEpisodes[index];
+  return (
     <PlayerView
-      episode={playerEpisode}
+      key={episode.id}
+      episode={episode}
       onBack={() => location.reload()}
       onSynthesis={() => {}}
       onTakes={() => {}}
+      episodeNavigation={{
+        position: index + 1,
+        total: playerEpisodes.length,
+        previous:
+          index > 0
+            ? {
+                label: playerEpisodes[index - 1].title,
+                open: () => setIndex(index - 1),
+              }
+            : undefined,
+        next:
+          index < playerEpisodes.length - 1
+            ? {
+                label: playerEpisodes[index + 1].title,
+                open: () => setIndex(index + 1),
+              }
+            : undefined,
+      }}
     />
+  );
+}
+function ReaderPlayerOwnershipSample() {
+  return (
+    <div className="screen">
+      <PlayerView
+        episode={playerEpisode}
+        minimized
+        hideCompactControls
+        onBack={() => {}}
+        onSynthesis={() => {}}
+      />
+      <main className="transcript">Reading document owns this surface.</main>
+      <footer className="reading-audio-bar" data-testid="reading-audio-owner">
+        Reading playback
+      </footer>
+    </div>
+  );
+}
+
+const previewEpisode = {
+  ...playerEpisode,
+  id: "sample-preview",
+  title: "Synthetic preview",
+};
+
+function TakeoverSample() {
+  const [handoff] = useState(() => new PlaybackHandoff());
+  const [view, setView] = useState<"first" | "preview" | "report" | "second">(
+    "first",
+  );
+  return (
+    <div className="app">
+      {view === "first" && (
+        <button onClick={() => setView("preview")}>Open preview</button>
+      )}
+      {view !== "second" && (
+        <PlayerView
+          key="first"
+          episode={playerEpisode}
+          minimized={view !== "first"}
+          handoff={handoff}
+          onBack={() => {}}
+          onExpand={() => setView("first")}
+          onSynthesis={() => {}}
+        />
+      )}
+      {view !== "first" && (
+        <PlayerView
+          key="second"
+          episode={previewEpisode}
+          preview={view !== "second"}
+          covered={view === "report"}
+          footerInset={view === "preview"}
+          handoff={handoff}
+          onBack={() => setView("first")}
+          onSynthesis={() => setView("report")}
+          onPlayRequest={() => setView("second")}
+        />
+      )}
+      {view === "report" && (
+        <SynthesisView
+          episode={previewEpisode}
+          onBack={() => setView("preview")}
+          playerMinimized
+          handoff={handoff}
+        />
+      )}
+    </div>
+  );
+}
+
+const currentEpisode: LibraryEpisode = {
+  ...playerEpisode,
+  id: "sample-current",
+  title: "The episode that stays",
+  durationMs: 30261,
+  takeCount: 1,
+};
+const currentAudioSeed = new URLSearchParams(location.search).get("seed");
+if (surface === "current-audio" && currentAudioSeed !== null) {
+  setNowPlaying("qa-account", currentEpisode, {
+    showKey: "sample-show",
+    episodeQueue: [currentEpisode],
+  });
+  positions.save(
+    episodeKey(currentEpisode),
+    currentAudioSeed === "1" ? 12500 : 0,
+    currentEpisode.durationMs,
+    { localOnly: true },
+  );
+  // Reproduce mobile startup: the durable owner is already known while the
+  // ambient API token can still change. Player resume must stay pinned to the
+  // App account instead of switching storage namespaces underneath it.
+  // Only the initial resume case races startup. The separate tracking
+  // case plays after sign-in completes and must persist under qa-account.
+  if (currentAudioSeed === "1") {
+    api.setToken(`x.${btoa(JSON.stringify({ sub: "startup-token-race" }))}.x`);
+  }
+}
+if (
+  surface === "continuous-audio" &&
+  new URLSearchParams(location.search).has("seed")
+) {
+  // Deliberately seed the old show-only queue. App must upgrade it from the
+  // live library before this finale ends, then cross into the next show.
+  setNowPlaying("qa-account", continuousEpisodes[1], {
+    showKey: "show-one",
+    episodeQueue: continuousEpisodes.slice(0, 2),
+  });
+}
+if (surface === "takes") {
+  navigate(
+    { page: "relisten", episode: playerEpisode, view: "player" },
+    { replace: true },
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  surface === "consent" ? (
+    <ConsentScreen onDecline={() => {}} />
+  ) : surface === "current-audio" ||
+    surface === "continuous-audio" ||
+    surface === "takes" ? (
+    <SaviApp accountId="qa-account" />
+  ) : surface === "reader-player-ownership" ? (
+    <ReaderPlayerOwnershipSample />
+  ) : surface === "player" ? (
+    params.has("takeover") ? (
+      <TakeoverSample />
+    ) : (
+      <PlayerSample />
+    )
   ) : (
     <AppShell
       route={{
@@ -796,6 +1479,10 @@ createRoot(document.getElementById("root")!).render(
         <EpisodeList onOpen={() => {}} onOpenTakes={() => {}} />
       ) : surface === "menu" ? (
         <ReviewPage />
+      ) : surface === "savedDetails" ? (
+        <SavedPassages />
+      ) : surface === "history" ? (
+        <ImportPreviewSample />
       ) : surface === "import" ? (
         <div className="mx-auto flex max-w-4xl flex-col gap-4 p-3">
           <NetflixImportSection />

@@ -4,6 +4,9 @@ import {
   pendingProgress,
   syncAccountProgress,
 } from "../lib/accountProgress";
+import { describeQueueDrain } from "../lib/offlineQueue";
+import Icon from "./Icon";
+import "../coast/account.css";
 import LoadingLabel from "./LoadingLabel";
 
 type Pending = Awaited<ReturnType<typeof pendingProgress>>;
@@ -20,10 +23,8 @@ function summary(pending: Pending) {
   return "Waiting to sync · " + items.filter(Boolean).join(" · ");
 }
 
-export default function ProgressSyncPanel() {
+export function usePendingProgress() {
   const [pending, setPending] = useState<Pending | null>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   useEffect(() => {
     let revision = 0;
     const read = () => {
@@ -45,11 +46,22 @@ export default function ProgressSyncPanel() {
     };
   }, []);
 
+  return pending;
+}
+
+export default function ProgressSyncPanel() {
+  const pending = usePendingProgress();
+  const [busy, setBusy] = useState(false);
+  const [details, setDetails] = useState("");
+  const [error, setError] = useState("");
   async function sync() {
     setBusy(true);
     setError("");
+    setDetails("");
     try {
-      await syncAccountProgress();
+      const result = await syncAccountProgress();
+      if (result.expired || result.conflicts || result.waitingForServer)
+        setDetails(describeQueueDrain(result));
     } catch {
       setError("Sync couldn’t finish. Check your connection or open Reading.");
     } finally {
@@ -57,29 +69,48 @@ export default function ProgressSyncPanel() {
     }
   }
 
+  const count =
+    pending && pending.activity + pending.reading + pending.listening;
   return (
-    <section className="settings-item" aria-label="Account progress">
-      <div className="settings-toggle">
-        <h2>Account progress</h2>
+    <section className="coast-progress" aria-label="Account progress">
+      <div className="coast-progress-card">
+        <div role="status">
+          <Icon name="cloud" />
+          <span>
+            <strong>
+              {pending
+                ? count
+                  ? "Waiting to sync"
+                  : "Up to date"
+                : "Account progress"}
+            </strong>
+            <small>
+              {pending
+                ? count
+                  ? count +
+                    (count === 1
+                      ? " change on this device"
+                      : " changes on this device")
+                  : summary(pending)
+                : pending === null
+                  ? "Sync status unavailable."
+                  : "Checking this device…"}
+            </small>
+          </span>
+        </div>
         <button
           type="button"
-          className="settings-key-trigger"
+          className="coast-sheet-done"
           disabled={busy}
           onClick={() => void sync()}
         >
+          <Icon name="refresh" size={17} />
           {busy ? <LoadingLabel>Syncing…</LoadingLabel> : "Sync now"}
         </button>
       </div>
-      <div role="status" className="text-sm text-muted">
-        <p>
-          {pending === undefined ? (
-            <LoadingLabel>Checking this device…</LoadingLabel>
-          ) : pending ? (
-            summary(pending)
-          ) : (
-            "Sync status unavailable."
-          )}
-        </p>
+      <h3 className="coast-account-section">On this device</h3>
+      <div className="account-note">
+        {pending && !!count && <p>{summary(pending)}</p>}
         {!!pending?.deviceOnly && (
           <p>
             {pending.deviceOnly === 1
@@ -87,7 +118,9 @@ export default function ProgressSyncPanel() {
               : `${pending.deviceOnly} captured readings keep their text here.`}
           </p>
         )}
-        {error && <p>{error}</p>}
+        <p>Saved passages and positions sync separately from captured text.</p>
+        {details && <p role="status">{details}</p>}
+        {error && <p role="alert">{error}</p>}
       </div>
     </section>
   );

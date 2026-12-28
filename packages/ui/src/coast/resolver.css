@@ -1,0 +1,54 @@
+.app .coast-resolver {
+  width: 100%;
+  padding: 52px 24px;
+  text-align: center;
+  background: var(--coast-canvas);
+  color: var(--coast-ink);
+  font:
+    16px/1.5 DM,
+    system-ui,
+    sans-serif;
+  height: 100%;
+  overflow: auto;
+}
+.coast-resolver > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 12px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 20px;
+}
+.coast-resolver h1 {
+  font-size: 21px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  margin: 0 auto 10px;
+}
+.coast-resolver p {
+  max-width: 300px;
+  color: var(--coast-muted);
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 24px;
+}
+.coast-resolver button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 30px;
+  min-height: 48px;
+  gap: 8px;
+  padding: 0 24px;
+  margin: 14px auto;
+  font-size: 16px;
+  font-weight: 650;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.coast-resolver button:last-child {
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+}

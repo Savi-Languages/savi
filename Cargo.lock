@@ -4363,13 +4363,14 @@ dependencies = [
 
 [[package]]
 name = "savi"
-version = "0.80.0"
+version = "0.87.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "savi-daemon",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4382,7 +4383,7 @@ dependencies = [
 
 [[package]]
 name = "savi-cloud"
-version = "0.80.0"
+version = "0.87.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4405,6 +4406,7 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http",
+ "unicase",
  "unicode-normalization",
  "ureq",
  "url",
@@ -4413,7 +4415,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.80.0"
+version = "0.87.0"
 dependencies = [
  "lindera",
  "serde",
@@ -4426,14 +4428,13 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.80.0"
+version = "0.87.0"
 dependencies = [
  "axum",
  "axum-server",
  "base64 0.22.1",
  "core-foundation 0.10.1",
  "http-body-util",
- "jmdict",
  "jsonwebtoken",
  "libc",
  "md-5",
@@ -4443,6 +4444,7 @@ dependencies = [
  "savi-study",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -4457,7 +4459,7 @@ dependencies = [
 
 [[package]]
 name = "savi-study"
-version = "0.80.0"
+version = "0.87.0"
 dependencies = [
  "jmdict",
  "savi-core",

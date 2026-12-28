@@ -6,7 +6,7 @@ test("both shelves fit on a narrow screen with large text", async ({
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/qa/reading.html?shows");
   await page.addStyleTag({
-    content: ".library-shelves > button { font-size: 150% }",
+    content: ".shelftabs > button { font-size: 150% }",
   });
   const shows = page.getByRole("button", { name: "Shows", exact: true });
   const books = page.getByRole("button", { name: "Books", exact: true });
@@ -15,9 +15,12 @@ test("both shelves fit on a narrow screen with large text", async ({
   await expect(page.getByLabel("Search reading library")).toBeInViewport();
   await shows.click();
   await expect(shows).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show options" }).click();
   await expect(page.getByLabel("Show language")).toBeInViewport();
-  expect(await page.getByRole("main").evaluate((el) => el.scrollWidth))
-    .toBeLessThanOrEqual(320);
+  await page.keyboard.press("Escape");
+  expect(
+    await page.getByRole("main").evaluate((el) => el.scrollWidth),
+  ).toBeLessThanOrEqual(320);
   await books.click();
   await expect(books).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Search reading library")).toBeInViewport();
@@ -31,21 +34,29 @@ test("returning from a book restores its visible keyboard position", async ({
       document: {
         id: "00000000-0000-4000-8000-" + String(i + 1).padStart(12, "0"),
         title: "Library book " + String(i + 1).padStart(2, "0"),
-        lang: "ja", sentences: [{ text: "雨。" }],
+        lang: "ja",
+        sentences: [{ text: "雨。" }],
       },
       progress: {
-        sentence: 0, audioMs: 0, bookmarks: [], archived: false,
-        finished: false, audioFileId: null,
+        sentence: 0,
+        audioMs: 0,
+        bookmarks: [],
+        archived: false,
+        finished: false,
+        audioFileId: null,
       },
-      version: 1, updatedAtMs: i + 1,
+      version: 1,
+      updatedAtMs: i + 1,
     }));
     localStorage.setItem("savi.qa.reading.remote", JSON.stringify(books));
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/reading.html");
   const book = page.getByRole("button", { name: /Library book 25/ });
-  await expect(book).toHaveText("Library book 25");
-  await page.getByRole("button", { name: "Book details" }).click();
+  await expect(book.locator("strong")).toHaveText("Library book 25");
+  await page.getByRole("button", { name: "Book display" }).click();
+  await page.getByRole("switch", { name: "Show details" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(book).toContainText("1 passage");
   await book.scrollIntoViewIfNeeded();
   await book.focus();
@@ -60,7 +71,12 @@ test("returning from a book restores its visible keyboard position", async ({
 test("the empty shelf explains a different learning language", async ({
   page,
 }) => {
-  await page.addInitScript(() => localStorage.setItem("savi.lang", "es"));
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "savi.lang." + JSON.stringify([location.origin, "reading-qa"]),
+      "es",
+    ),
+  );
   await page.goto("/qa/reading.html");
   await expect(
     page.getByRole("heading", {
@@ -76,23 +92,36 @@ test("the empty shelf explains a different learning language", async ({
 
 test("an archived-only shelf opens the existing books", async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem("savi.qa.reading.remote", JSON.stringify([{
-      document: {
-        id: "12345678-1234-4123-8123-123456789012",
-        title: "Shelved", lang: "ja", sentences: [{ text: "雨。" }],
-      },
-      progress: {
-        sentence: 0, audioMs: 0, bookmarks: [],
-        archived: true, finished: false, audioFileId: null,
-      },
-      version: 1, updatedAtMs: 1,
-    }]));
+    localStorage.setItem(
+      "savi.qa.reading.remote",
+      JSON.stringify([
+        {
+          document: {
+            id: "12345678-1234-4123-8123-123456789012",
+            title: "Shelved",
+            lang: "ja",
+            sentences: [{ text: "雨。" }],
+          },
+          progress: {
+            sentence: 0,
+            audioMs: 0,
+            bookmarks: [],
+            archived: true,
+            finished: false,
+            audioFileId: null,
+          },
+          version: 1,
+          updatedAtMs: 1,
+        },
+      ]),
+    );
   });
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: "View archived books" }).click();
   await expect(page.getByRole("button", { name: /Shelved/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Archived", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Archived", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 test("an online-only title explains its first offline open", async ({
@@ -103,6 +132,9 @@ test("an online-only title explains its first offline open", async ({
   await expect(book).toBeVisible();
   await page.goto("/qa/reading.html?failReading=offline");
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Online only" })).toContainText(
+    "雨上がりの散歩",
+  );
   await book.click();
   await expect(page.getByRole("alert")).toHaveText(
     "This book hasn’t downloaded yet.",
@@ -165,7 +197,9 @@ test("returning from a book keeps the current library search", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
-  const search = page.getByRole("textbox", { name: "Search reading library" });
+  const search = page.getByRole("searchbox", {
+    name: "Search reading library",
+  });
   const filter = page
     .getByRole("group", { name: "Reading status" })
     .getByRole("button", { name: "Reading", exact: true });
@@ -209,14 +243,15 @@ test(
       .getByRole("status")
       .filter({ has: page.locator(".savi-loading") })
       .first();
-    const mark = status.locator(".savi-loading-mark");
+    const mark = status.locator(".coast-wave");
+    const pulse = mark.locator("i").first();
     await expect(mark).toBeVisible();
     await expect(mark).toHaveAttribute("aria-hidden", "true");
     const label = await status.innerText();
     expect(label.trim().length).toBeGreaterThan(0);
-    await expect(mark).toHaveCSS("animation-name", "savi-loading-turn");
+    await expect(pulse).toHaveCSS("animation-name", "coast-sound");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(mark).toHaveCSS("animation-name", "none");
+    await expect(pulse).toHaveCSS("animation-name", "none");
     await expect(status).toHaveText(label);
     await expect(page.locator("html")).toHaveAttribute(
       "data-qa-holding-library",
@@ -271,4 +306,17 @@ test("access revoked on resume hides the shelf until retry succeeds", async ({
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(book).toBeVisible();
   await expect(alert).toHaveCount(0);
+});
+
+test("book options open the requested title from the shelf", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?coastHome");
+  const book = page.locator(".reading-book").filter({
+    hasText: "北へ向かう列車",
+  });
+  await book.getByRole("button", { name: "Book options" }).click();
+  const tools = page.getByRole("dialog", { name: "Book options" });
+  await tools.getByRole("button", { name: "Book details" }).click();
+  await expect(page.getByRole("dialog")).toContainText("北へ向かう列車");
 });

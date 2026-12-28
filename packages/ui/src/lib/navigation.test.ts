@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   backTarget,
+  episodeNeighbors,
   getRoute,
   goBack,
   isEpisodeView,
+  isReadingDocument,
   navigate,
   PAGE_LABELS,
   PAGES,
@@ -86,6 +88,25 @@ describe("backTarget", () => {
     ).toEqual({ page: "relisten", episode, view: "player", showKey: "s1" });
   });
 
+  it("keeps neighboring episodes when closing synthesis", () => {
+    const episodeQueue = [episode];
+    expect(
+      backTarget({
+        page: "relisten",
+        episode,
+        view: "synthesis",
+        showKey: "s1",
+        episodeQueue,
+      }),
+    ).toEqual({
+      page: "relisten",
+      episode,
+      view: "player",
+      showKey: "s1",
+      episodeQueue,
+    });
+  });
+
   it("returns from takes to the show, not the player", () => {
     // Takes is a sibling of the player, not an overlay on it.
     expect(
@@ -116,6 +137,55 @@ describe("isEpisodeView", () => {
     expect(isEpisodeView({ page: "relisten" })).toBe(false);
     expect(isEpisodeView({ page: "relisten", showKey: "s1" })).toBe(false);
     expect(isEpisodeView({ page: "stats" })).toBe(false);
+  });
+});
+
+describe("isReadingDocument", () => {
+  it("reserves playback chrome only for an open reading document", () => {
+    expect(
+      isReadingDocument({ page: "reading", bookId: "antihero-s01e01" }),
+    ).toBe(true);
+    expect(isReadingDocument({ page: "reading" })).toBe(false);
+    expect(isReadingDocument({ page: "reading", shows: true })).toBe(false);
+    expect(isReadingDocument({ page: "relisten" })).toBe(false);
+  });
+});
+
+describe("episodeNeighbors", () => {
+  const older = { ...episode, id: "Go Live Your Way/S01E14", title: "S01E14" };
+  const newer = { ...episode, id: "Go Live Your Way/S01E16", title: "S01E16" };
+
+  it("steps through the playback queue in season and episode order", () => {
+    expect(episodeNeighbors([older, episode, newer], episode)).toEqual({
+      index: 1,
+      total: 3,
+      previous: older,
+      next: newer,
+    });
+  });
+
+  it(
+    "matches both id and source so a synced copy cannot select the wrong " +
+      "row",
+    () => {
+      const driveCopy = { ...episode, source: "drive" as const };
+      expect(episodeNeighbors([driveCopy, newer], episode)).toBeNull();
+    },
+  );
+
+  it("reports queue boundaries without wrapping into the wrong episode", () => {
+    expect(episodeNeighbors([older, episode, newer], older)).toEqual({
+      index: 0,
+      total: 3,
+      previous: undefined,
+      next: episode,
+    });
+    expect(episodeNeighbors([older, episode, newer], newer)).toEqual({
+      index: 2,
+      total: 3,
+      previous: episode,
+      next: undefined,
+    });
   });
 });
 
@@ -431,8 +501,6 @@ describe("URLs (routeToPath / parsePath)", () => {
       "including a malformed token",
     () => {
       for (const path of [
-        "/",
-        "",
         "/nope",
         "/relisten/show",
         "/relisten/episode",
@@ -747,7 +815,8 @@ describe("the route store in a browser", () => {
     "canonicalises the boot URL in place, " + "keeping query and fragment",
     async () => {
       const root = await loadWithBrowser("/");
-      expect(root.b.entries()).toEqual(["/relisten"]);
+      expect(root.b.entries()).toEqual(["/home"]);
+      expect(parsePath("/home")).toEqual({ page: "home" });
       const time = await loadWithBrowser("/stats/time?x=1#y");
       expect(time.b.entries()).toEqual(["/stats?x=1#y"]);
       expect(time.nav.getRoute()).toEqual({ page: "stats" });
@@ -772,9 +841,38 @@ describe("the route store in a browser", () => {
     },
   );
 
+  it(
+    "returns from privacy to the " + "same book and retains its entry page",
+    async () => {
+      const { nav } = await loadWithBrowser("/home");
+      const bookId = "11111111-1111-4111-8111-111111111111";
+      nav.navigate({ page: "reading", bookId });
+      nav.navigate({ page: "settings", privacy: true });
+      nav.goBack();
+      expect(nav.getRoute()).toMatchObject({ page: "reading", bookId });
+      nav.goBack();
+      expect(nav.getRoute()).toEqual({ page: "home" });
+    },
+  );
+
+  it.each(["/home", "/stats/saved"])(
+    "returns to %s from the reader",
+    async (path) => {
+      const { nav } = await loadWithBrowser(path);
+      nav.navigate({
+        page: "reading",
+        bookId: "11111111-1111-4111-8111-111111111111",
+      });
+      expect(nav.readerOrigin()).toBe(path);
+      nav.goBack();
+      expect(nav.routeToPath(nav.getRoute())).toBe(path);
+    },
+  );
+
   it("returns to the original show when the study mode changes", async () => {
     const { nav, b } = await loadWithBrowser("/relisten");
     expect(nav.PAGES.map((id) => nav.PAGE_LABELS[id])).toEqual([
+      "Home",
       "Library",
       "Review",
       "Stats",
@@ -943,4 +1041,25 @@ describe("the route store in a browser", () => {
       expect(b.entries()).toEqual(["/relisten"]);
     },
   );
+});
+
+it("preserves episode continuation through Synthesis and history", () => {
+  const episodeQueue = [episode, { ...episode, id: "next" }];
+  const route = {
+    page: "relisten",
+    view: "synthesis",
+    episode,
+    episodeQueue,
+  } as const;
+  navigate(route);
+  expect(backTarget(route)).toMatchObject({ view: "player", episodeQueue });
+  navigate(parsePath(routeToPath({ ...route, view: "player" })));
+  expect(getRoute()).toMatchObject({ view: "player", episodeQueue });
+});
+
+it("round trips the reader privacy destination", () => {
+  const route = { page: "settings", privacy: true } as const;
+  expect(routeToPath(route)).toBe("/settings/privacy");
+  expect(parsePath("/settings/privacy")).toEqual(route);
+  expect(backTarget(route)).toEqual({ page: "settings" });
 });

@@ -1,0 +1,193 @@
+dialog.reading-dialog.coast-dialog[open]:has(
+    > div > .reading-dialog-body > .coast-desktop-preview
+  ) {
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+}
+dialog.reading-dialog.coast-dialog[open]
+  > div:has(> .reading-dialog-body > .coast-desktop-preview) {
+  height: 100%;
+  max-height: none;
+}
+dialog.reading-dialog.coast-dialog[open]
+  > div:has(> .reading-dialog-body > .coast-desktop-preview)
+  > header {
+  display: none;
+}
+dialog.reading-dialog.coast-dialog[open]
+  > div
+  > .reading-dialog-body:has(> .coast-desktop-preview) {
+  padding: 0;
+  height: 100%;
+  max-height: none;
+}
+.coast-desktop-preview {
+  isolation: isolate;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--coast-soft);
+  font:
+    400 16px/1.46 DM,
+    system-ui,
+    sans-serif;
+}
+.coast-horizon {
+  position: absolute;
+  inset: 0;
+  opacity: 0.78;
+  z-index: -1;
+}
+.coast-horizon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.coast-system-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 18px;
+  min-height: 43px;
+  background: var(--coast-surface);
+  border-bottom: 1px solid var(--coast-line);
+  font-size: 14px;
+  font-weight: 640;
+}
+.coast-desktop-preview button {
+  background: transparent;
+  color: var(--coast-focus);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-height: 40px;
+  font-size: 14px;
+  border: none;
+  padding: 0;
+}
+.coast-system-bar button {
+  justify-content: center;
+  width: 36px;
+  border-radius: 9px;
+}
+.coast-system-bar button[aria-pressed="true"] {
+  background: var(--coast-soft);
+}
+.coast-preview-area {
+  display: flex;
+  align-items: flex-start;
+  padding: 14px 23px 34px;
+  gap: 38px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.coast-preview-welcome,
+.coast-preview-menu {
+  background: var(--coast-surface);
+  box-shadow: var(--coast-studio-shadow);
+  color: var(--coast-ink);
+}
+.coast-preview-welcome {
+  padding: 23px 26px;
+  border-radius: 20px;
+  max-width: min(460px, 65%);
+  margin: auto auto auto 7%;
+}
+.coast-preview-welcome h2 {
+  margin: 7px 0 8px;
+  font-size: clamp(25px, 2.4vw, 36px);
+  letter-spacing: -0.045em;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.coast-preview-welcome > div {
+  margin-top: 10px;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.coast-preview-area small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+  text-transform: uppercase;
+  color: var(--coast-muted);
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+.coast-preview-menu {
+  border-radius: 16px;
+  padding: 8px 14px;
+  flex: none;
+  width: min(305px, 43%);
+  border: 1px solid var(--coast-line);
+}
+.coast-preview-menu > div,
+.coast-preview-menu button {
+  display: flex;
+  width: 100%;
+  gap: 13px;
+  align-items: center;
+  min-height: 54px;
+  color: var(--coast-ink);
+  font-size: 16px;
+  font-weight: 620;
+}
+.coast-preview-menu > div {
+  padding: 10px 2px 16px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.coast-preview-menu svg {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 12px;
+}
+.coast-fault-preview > div {
+  display: flex;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  color: var(--coast-ink);
+  background: color-mix(in srgb, var(--coast-warning) 12%, transparent);
+}
+.coast-fault-preview > div svg {
+  flex: none;
+  color: var(--coast-warning);
+}
+.coast-fault-preview p {
+  margin: 18px 0;
+}
+.coast-fault-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  color: var(--coast-focus);
+}
+@media (max-width: 740px) {
+  .coast-preview-area {
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 18px;
+    padding: 10px 14px 26px;
+  }
+  .coast-preview-welcome {
+    max-width: 100%;
+    margin: 0;
+  }
+  .coast-preview-menu {
+    align-self: flex-end;
+    width: min(328px, 100%);
+  }
+}

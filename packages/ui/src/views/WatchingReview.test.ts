@@ -25,8 +25,10 @@ vi.mock("../lib/instances", () => ({
     baseUrl: "http://daemon",
     token: "test",
     fetchRaw: mocks.fetch,
+    getEpisodes: async () => ({ episodes: [], warnings: [] }),
   },
   api: {
+    showPoster: async () => ({ posterUrl: null, backdropUrl: null }),
     getSettings: async () => ({
       settings: { saviRecordedHistoryComplete: { value: true } },
     }),
@@ -173,6 +175,27 @@ it(
     expect(writes[0][2].rating).toBe("already_known");
   },
 );
+it("returns a known target to the current episode set", async () => {
+  setup([first, second]);
+  mocks.request.mockImplementation(async (_path, method, body) => {
+    if (method !== "PUT") return { items: [first, second] };
+    return body.rating === "already_known"
+      ? { ...first, state: "bookmark", feedback: "already_known" }
+      : first;
+  });
+  await enter();
+  fireEvent.click(screen.getByRole("button", { name: "I already know this" }));
+  await screen.findByRole("heading", { name: "Second moment" });
+  fireEvent.click(screen.getByRole("button", { name: "Return to learning" }));
+  await screen.findByRole("heading", { name: "First moment" });
+  const writes = mocks.request.mock.calls.filter((call) => call[1] === "PUT");
+  expect(writes.map(([_path, _method, body]) => body.rating)).toEqual([
+    "already_known",
+    "undo_known",
+  ]);
+  expect(writes.map(([path]) => path)).toEqual(["/first", "/first"]);
+});
+
 it(
   "starts with naturally sorted episodes and counts instead of a global " +
     "practice card",
@@ -203,12 +226,10 @@ it(
     await screen.findByRole("heading", { name: "Second moment" });
     expect(screen.getByText("Item 2 of 2")).toBeTruthy();
     await grade();
-    await screen.findByRole("heading", { name: "Episode complete" });
-    expect(screen.getAllByText(/2 reviewed/).length).toBeGreaterThan(0);
+    await screen.findByRole("heading", { name: "Session complete" });
+    expect(screen.getAllByText(/2 words reviewed/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose another episode" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
     expect(
       screen.getByRole("button", { name: /Review Trillion Game.*Episode 2/ }),
     ).toBeTruthy();
@@ -245,7 +266,7 @@ it("rates a candidate directly without an admission step", async () => {
     screen.queryByRole("button", { name: "Add this moment to review" }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
-  await screen.findByRole("heading", { name: "Episode complete" });
+  await screen.findByRole("heading", { name: "Session complete" });
   expect(mocks.request.mock.calls.find((c) => c[1] === "PUT")?.[2].rating).toBe(
     "episode_good",
   );
@@ -254,7 +275,7 @@ it("skips locally without rating the learner", async () => {
   setup([first]);
   await enter();
   fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
-  await screen.findByRole("heading", { name: "Episode complete" });
+  await screen.findByRole("heading", { name: "Session complete" });
   expect(screen.getAllByText(/1 skipped/).length).toBeGreaterThan(0);
   expect(mocks.request.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
 });
@@ -276,7 +297,7 @@ it(
       savePausedHovers: false,
     });
     await act(async () => refresh?.());
-    await screen.findByRole("heading", { name: "Episode complete" });
+    await screen.findByRole("heading", { name: "Session complete" });
     expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Second moment" })).toBeNull();
   },
@@ -284,9 +305,9 @@ it(
 it("searches saved episodes separately from recordings", async () => {
   setup([{ ...first, dismissed: true }, other]);
   await openShow();
-  fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+  expect(screen.queryByRole("button", { name: "All saved" })).toBeNull();
   expect(
-    await screen.findByRole("link", { name: "Browse recordings" }),
+    screen.getByRole("searchbox", { name: "Find an episode" }),
   ).toBeTruthy();
   expect(mocks.library).not.toHaveBeenCalled();
   const search = screen.getByRole("searchbox");
@@ -333,13 +354,13 @@ it(
   async () => {
     setup([]);
     mocks.putSetting.mockResolvedValue({ value: false });
-    await screen.findByText("No episodes ready to review.");
+    await screen.findByText("No saved episodes yet.");
     expect(
       screen.getByText("Review preferences").closest("details")?.open,
     ).toBe(false);
     fireEvent.click(screen.getByText("Review preferences"));
     const choice = screen.getByRole("checkbox", {
-      name: /Use Anki and Savi as my complete knowledge baseline/,
+      name: /Use Anki and Soak as my complete knowledge baseline/,
     });
     await waitFor(() =>
       expect((choice as HTMLInputElement).checked).toBe(true),
@@ -366,7 +387,13 @@ it(
         tokens: [{ text: "こんにちは", lemma: "こんにちは" }],
       }),
     });
-    const added = { ...first, id: "selected", focus: "こんにちは" };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const added = {
+      ...first,
+      id: "selected",
+      focus: "こんにちは",
+      dueAtMs: Date.now() + 1200,
+    };
     mocks.request.mockImplementation(async (path = "", method = "GET") =>
       method === "POST"
         ? { items: [added] }
@@ -375,6 +402,7 @@ it(
           : { items: [first], savePausedHovers: false },
     );
     await enter();
+    clock.mockReturnValue(added.dueAtMs + 100);
     fireEvent.click(screen.getByRole("button", { name: "Show answer" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Other words I don’t know" }),
@@ -584,14 +612,10 @@ it(
     const view = render(createElement(WatchingReview, { onBack: () => {} }));
     await enter();
     await grade();
-    await screen.findByRole("heading", { name: "Episode complete" });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose another episode" }),
-    );
-    await screen.findByText("No episodes ready to review.");
-    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+    await screen.findByRole("heading", { name: "Session complete" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
     const row = await screen.findByRole("button", {
-      name: /Review Trillion Game.*Episode 10/,
+      name: /Review Trillion Game.*Episode 10, 0 items ready/,
     });
     expect((row as HTMLButtonElement).disabled).toBe(true);
     expect(row.textContent).toContain("Next review");
@@ -601,8 +625,6 @@ it(
     const reloaded = render(
       createElement(WatchingReview, { onBack: () => {} }),
     );
-    await screen.findByText("No episodes ready to review.");
-    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
     await openShow();
     await waitFor(() =>
       expect(
@@ -658,13 +680,9 @@ it(
       void refresh?.();
     });
     await grade();
-    await screen.findByRole("heading", { name: "Episode complete" });
+    await screen.findByRole("heading", { name: "Session complete" });
     await act(async () => resolve({ items: [first], savePausedHovers: false }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Choose another episode" }),
-    );
-    await screen.findByText("No episodes ready to review.");
-    fireEvent.click(screen.getByRole("button", { name: "All saved" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
     const gradedRow = await screen.findByRole("button", {
       name: /Review Trillion Game.*Episode 10, 0 items ready/,
     });
@@ -682,4 +700,28 @@ it("keeps untimed bookmarks usable without playback", async () => {
   expect(screen.getByRole("button", { name: "Show answer" })).toBeTruthy();
   fireEvent.keyDown(window, { key: "s" });
   expect(mocks.reviewAudio).not.toHaveBeenCalled();
+});
+
+it("shows progress on the known button and sends a single write", async () => {
+  setup();
+  await enter();
+  let done!: (row: unknown) => void;
+  mocks.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+  );
+  const button = screen.getByRole("button", { name: "I already know this" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.textContent).toMatch(/Marking/);
+  expect(mocks.request.mock.calls.filter((c) => c[1] === "PUT")).toHaveLength(
+    1,
+  );
+  await act(async () =>
+    done({ ...first, feedback: "already_known", state: "bookmark" }),
+  );
+  await screen.findByRole("heading", { name: "Second moment" });
 });

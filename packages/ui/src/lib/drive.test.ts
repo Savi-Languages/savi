@@ -81,6 +81,61 @@ const freshToken = (): MintedToken => ({
   expiresAtMs: Date.now() + 3600_000,
 });
 
+describe("DriveClient session scope", () => {
+  it("stops a 401 retry after switching accounts", async () => {
+    let current = true;
+    const { fetchFn, calls } = scriptedFetch([
+      () => {
+        current = false;
+        return jsonRes({}, 401);
+      },
+    ]);
+    const mintToken = vi.fn(async () => freshToken());
+    const scoped = new DriveClient({ mintToken, fetchFn }).forSession(() => {
+      if (!current) throw Error("session changed");
+    });
+
+    await expect(
+      scoped.updateMetadata("account-a-file", { description: "x" }),
+    ).rejects.toThrow("session changed");
+    expect(mintToken).toHaveBeenCalledOnce();
+    expect(calls.map((call) => call.headers.authorization)).toEqual([
+      "Bearer tok-1",
+    ]);
+  });
+
+  it("drops a late mint before it reaches Drive or the cache", async () => {
+    let current = true;
+    let finishMint!: (token: MintedToken) => void;
+    const mintToken = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<MintedToken>((resolve) => {
+            finishMint = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...freshToken(),
+        accessToken: "account-b-token",
+      });
+    const { fetchFn, calls } = scriptedFetch([() => jsonRes({})]);
+    const drive = new DriveClient({ mintToken, fetchFn });
+    const scoped = drive.forSession(() => {
+      if (!current) throw Error("session changed");
+    });
+
+    const pending = scoped.updateMetadata("account-a-file", {
+      description: "x",
+    });
+    current = false;
+    finishMint(freshToken());
+    await expect(pending).rejects.toThrow("session changed");
+    expect(calls).toHaveLength(0);
+    expect(await drive.accessToken()).toBe("account-b-token");
+  });
+});
+
 describe("query helpers", () => {
   it("escapes single quotes and backslashes for Drive q literals", () => {
     expect(escapeQueryValue("Bob's \\ folder")).toBe("Bob\\'s \\\\ folder");
@@ -300,13 +355,19 @@ describe("folderExists", () => {
 
 it("does not restore a token whose mint finished after sign-out", async () => {
   let finish!: (value: MintedToken) => void;
-  const drive = new DriveClient({
-    mintToken: () => new Promise((resolve) => (finish = resolve)),
-  });
+  const mintToken = vi.fn(async () => ({
+    ...freshToken(),
+    accessToken: "new-session",
+  }));
+  mintToken.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+  const drive = new DriveClient({ mintToken });
   const pending = drive.accessToken();
   drive.clearToken();
   finish(freshToken());
-  await expect(pending).rejects.toThrow("Account changed");
+  await expect(pending).rejects.toThrow("Drive session changed");
+  // No replacement was cached when the stale mint finished.
+  expect(await drive.accessToken()).toBe("new-session");
+  expect(mintToken).toHaveBeenCalledTimes(2);
 });
 describe("DriveError classification", () => {
   it(
@@ -543,5 +604,83 @@ describe("uploads on a separate fetch (desktop)", () => {
     await drive.resumableUpdate("f1", bytes, "audio/mp4", meta);
     expect(page).not.toHaveBeenCalled();
     expect(plugin).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("does not reuse a late token minted before sign-out", async () => {
+  let resolve!: (value: MintedToken) => void;
+  const mintToken = vi.fn(async () => ({
+    accessToken: "bob",
+    expiresAtMs: Date.now() + 900_000,
+  }));
+  mintToken.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+  const drive = new DriveClient({ mintToken });
+  const stale = drive.accessToken();
+  drive.clearToken();
+  expect(await drive.accessToken()).toBe("bob");
+  resolve({ accessToken: "alice", expiresAtMs: Date.now() + 900_000 });
+  await expect(stale).rejects.toThrow("Drive session changed");
+  expect(await drive.accessToken()).toBe("bob");
+  expect(mintToken).toHaveBeenCalledTimes(2);
+});
+
+it(
+  "shares a forced token renewal without " +
+    "invalidating parallel media requests",
+  async () => {
+    let finish!: (token: MintedToken) => void;
+    const mintToken = vi
+      .fn<() => Promise<MintedToken>>()
+      .mockResolvedValueOnce({
+        accessToken: "initial",
+        expiresAtMs: Date.now() + 900_000,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const drive = new DriveClient({ mintToken });
+    expect(await drive.accessToken()).toBe("initial");
+    const first = drive.renewAccessToken();
+    const second = drive.renewAccessToken();
+    finish({ accessToken: "renewed", expiresAtMs: Date.now() + 900_000 });
+    expect(await Promise.all([first, second])).toEqual(["renewed", "renewed"]);
+    expect(mintToken).toHaveBeenCalledTimes(2);
+  },
+);
+describe("recording folder preview", () => {
+  it.each([
+    [true, "available"],
+    [false, "readonly"],
+    [undefined, "unknown"],
+  ] as const)(
+    "checks permissions without writing (%s)",
+    async (canAddChildren, expected) => {
+      const { fetchFn, calls } = scriptedFetch([
+        () =>
+          jsonRes({ files: [{ id: "a", capabilities: { canAddChildren } }] }),
+      ]);
+      const drive = new DriveClient({
+        mintToken: async () => freshToken(),
+        fetchFn,
+      });
+      expect(await drive.checkFolderPath("Soak")).toBe(expected);
+      expect(calls.map((call) => call.method)).toEqual(["GET"]);
+    },
+  );
+  it("leaves missing child folders untouched", async () => {
+    const { fetchFn, calls } = scriptedFetch([
+      () => jsonRes({ files: [{ id: "a" }] }),
+      () => jsonRes({ files: [] }),
+    ]);
+    const drive = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn,
+    });
+    expect(await drive.checkFolderPath("Soak/Lessons")).toBe("missing");
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET"]);
+    expect(decodeURIComponent(calls[1].url)).toContain("'a' in parents");
   });
 });

@@ -10,6 +10,16 @@
 
 ## Request
 
+The desktop shell sends its current in-memory `X-Savi-Outbox` handle in
+addition to the LAN credential. Every session change rotates the handle.
+A missing or stale handle returns 403, including during sign-out or startup.
+During startup recovery the daemon can queue verified extension writes once
+the desktop supplies its exact sync URL. Verified watch and session requests
+wait up to 20 seconds for that URL, then receive 503 if it is still unavailable.
+The daemon checks the original account again before accepting a waiting write.
+The shell drains those rows after matching sign-in. Standalone daemons expose their local, unowned rows,
+including pending rows written by a rollback.
+
 | Query | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `limit` | integer | no | Max rows of EACH kind to return (default `500`), oldest first. |
@@ -44,7 +54,13 @@ Sessions may additionally carry the SV-30 speech stats (`speakingMs`, `spokenTok
 
 ## Behaviour
 
-Reads `EventStore::pending_encounters(limit)` + `pending_actions(limit)` + `pending_sessions(limit)` — rows still `sync_status = 'pending'`. The **client** (the desktop shell) pushes this batch to the cloud's [`POST /v2/events`](../cloud-api/post-events.md) under the user's Supabase token, then calls [`POST /v2/outbox/ack`](post-outbox-ack.md) with the ids the cloud accepted. Push is idempotent on the client UUID, so a crash between push and ack is safe (re-push dedupes server-side). The daemon holds no cloud credential.
+The desktop checks the response for `X-Savi-Outbox: scoped-v1` before
+uploading anything. The daemon filters by verified account and cloud base
+before limiting each stream. Schema 11 leaves legacy and anonymous events
+unassigned. The new queue uses `queued` to prevent older global readers
+from selecting these events following a downgrade.
+
+The **client** (the desktop shell) pushes this batch to the cloud's [`POST /v2/events`](../cloud-api/post-events.md) under the user's Supabase token, then calls [`POST /v2/outbox/ack`](post-outbox-ack.md) with the ids the cloud accepted. Push is idempotent on the client UUID, so a crash between push and ack is safe (re-push dedupes server-side). The daemon holds no cloud credential.
 
 ## Related
 

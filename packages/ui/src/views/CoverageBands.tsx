@@ -1,3 +1,4 @@
+import WordProgress from "./WordProgress";
 import LoadingLabel from "./LoadingLabel";
 // Lexical coverage by frequency band (SV-22).
 //
@@ -28,7 +29,9 @@ import StudyCoverage from "./StudyCoverage";
  *  "the last 24 hours" — see `windows` below. */
 const GAIN_PERIODS = [1, 7, 30, 90] as const;
 
-export default function CoverageBands() {
+export default function CoverageBands({
+  coast = false,
+}: { coast?: boolean } = {}) {
   const lang = useAppLang();
   const { timeZone, start: todayStart } = useLocalDay();
   const [selectedDays, setSelectedDays] = useState<number>();
@@ -102,7 +105,7 @@ export default function CoverageBands() {
     return (
       <Note>
         Frequency bands aren't available for this language yet. Use Browse all
-        words below to open your tracked vocabulary.
+        words to open your tracked vocabulary.
       </Note>
     );
   }
@@ -131,7 +134,7 @@ export default function CoverageBands() {
   const offListTotal =
     data.offList.known + data.offList.wordBox + data.offList.new;
 
-  return (
+  const detail = (
     <section className="flex flex-col gap-4">
       {data.summary && (
         <Summary
@@ -144,7 +147,7 @@ export default function CoverageBands() {
 
       <header className="flex flex-col items-start gap-1">
         <h2 className="text-base font-semibold text-text">
-          Coverage by frequency band
+          Frequency coverage
         </h2>
         {/* Scoped explicitly: this counts only the lemmas in the bands shown,
             so it is legitimately smaller than the Known figure in the summary
@@ -181,6 +184,11 @@ export default function CoverageBands() {
         </p>
       )}
     </section>
+  );
+  return coast && data.summary ? (
+    <WordProgress data={data} windows={windows} detail={detail} />
+  ) : (
+    detail
   );
 }
 
@@ -230,17 +238,26 @@ function Summary({
     selectedDays ?? firstNonEmpty?.days ?? windows.at(-1)?.days;
   const active = windows.find((w) => w.days === windowDays) ?? null;
   const gain = active === null ? null : gainFor(active);
+  const tracked = known + wordBox + seenOnce;
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-3">
+      <div className="word-breakdown">
+        <div>
+          <small>WORD PROGRESS</small>
+          <p>
+            <strong>{tracked.toLocaleString()}</strong> words tracked
+          </p>
+          <div className="word-bar" aria-hidden="true">
+            {[known, wordBox, seenOnce].map((count, i) => (
+              <span key={i} style={{ flexGrow: count }} />
+            ))}
+          </div>
+        </div>
         <Stat
           label="Known"
           value={known}
-          title={
-            "Words whose every sense holds for 21+ days — Anki's mature-card " +
-            "line."
-          }
+          title={"Every meaning holds for at least 21 days."}
         />
         <Stat
           label="Learning"
@@ -251,7 +268,7 @@ function Summary({
           }
         />
         <Stat
-          label="Seen once"
+          label="Seen"
           value={seenOnce}
           title={
             "A single exposure and no deliberate evidence — first encounters " +

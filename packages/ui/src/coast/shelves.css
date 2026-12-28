@@ -1,0 +1,307 @@
+.book-shelf,
+.stats-content {
+  display: block;
+  color: var(--coast-ink);
+  font-family: DM, system-ui, sans-serif;
+}
+.book-shelf .reading-toolbar {
+  padding: 0;
+  display: block;
+  position: static;
+  background: transparent;
+  margin: 14px 0;
+  border: 0;
+}
+.book-shelf .reading-toolbar .reading-tabs {
+  border: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  background: transparent;
+  gap: 8px;
+  padding: 0;
+}
+.book-shelf .reading-filter-pair {
+  display: flex;
+  gap: 8px;
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.book-shelf .reading-tabs button {
+  flex: 1 0 auto;
+  min-width: max-content;
+  white-space: nowrap;
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 0;
+  border-radius: 20px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+}
+.book-shelf .reading-tabs [aria-pressed="true"] {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.book-shelf h2 {
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  color: var(--coast-ink);
+  margin: 18px 0 12px;
+}
+.book-shelf .reading-book {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--coast-line);
+  padding: 12px 0;
+  background: transparent;
+}
+.book-shelf .reading-grid {
+  display: block;
+}
+.book-shelf .library-spine {
+  display: block;
+  width: 56px;
+  height: 64px;
+  overflow: hidden;
+  flex: none;
+  border-radius: 12px;
+}
+.book-shelf .library-spine svg {
+  height: 100%;
+  width: 100%;
+}
+.book-shelf .reading-continue-grid .reading-resume-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  text-align: left;
+  width: 100%;
+  margin: 0;
+  background: var(--coast-wash);
+  border-radius: 17px;
+  padding: 11px;
+  border: 0;
+}
+.book-shelf .reading-resume-card .library-spine {
+  width: 86px;
+  height: 62px;
+}
+.book-shelf .reading-resume-card > svg {
+  margin-left: auto;
+  color: var(--coast-focus);
+  flex: none;
+}
+.book-shelf .reading-book-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.book-shelf .reading-book-open {
+  padding: 0;
+  gap: 14px;
+}
+.book-shelf .reading-book-info strong {
+  font-size: 16px;
+  font-weight: 640;
+}
+.book-shelf .reading-book-info small {
+  font-size: 13px;
+  color: var(--coast-muted);
+}
+.book-shelf .reading-sync {
+  font-size: 13px;
+  color: var(--coast-muted);
+}
+.book-downloads {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.book-downloads button {
+  color: var(--coast-focus);
+  min-height: 44px;
+}
+.stats-content {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.saved-library > [role="group"],
+.saved-count,
+.saved-entry,
+.saved-library > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.saved-library > [role="group"] {
+  margin-top: -14px;
+  border-bottom: 1px solid var(--coast-line);
+  overflow: auto;
+}
+.saved-library [aria-pressed] {
+  color: var(--coast-muted);
+  font-size: 14px;
+  font-weight: 580;
+  min-height: 46px;
+  border-bottom: 3px solid transparent;
+}
+.saved-library [aria-pressed="true"] {
+  color: var(--coast-focus);
+  border-color: currentColor;
+}
+.saved-library > label {
+  border-radius: 14px;
+  background: var(--coast-soft);
+  padding: 0 14px;
+  margin-top: 18px;
+  color: var(--coast-muted);
+}
+.saved-library input {
+  height: 46px;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+}
+.saved-count {
+  min-height: 42px;
+  font-size: 13px;
+  color: var(--coast-muted);
+}
+.saved-count select {
+  min-height: 44px;
+  background: transparent;
+  color: var(--coast-focus);
+}
+.saved-entry {
+  width: 100%;
+  text-align: left;
+  padding: 15px 0;
+  min-height: 84px;
+  border-bottom: 1px solid var(--coast-line);
+}
+.saved-entry strong {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.saved-entry small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--coast-muted);
+}
+.saved-entry svg {
+  color: var(--coast-accent);
+  fill: currentColor;
+  flex: none;
+}
+.saved-library > p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--coast-muted);
+}
+
+.word-breakdown > div:first-child small {
+  font-size: 12px;
+  letter-spacing: 0.09em;
+  font-weight: 660;
+  color: var(--coast-muted);
+}
+.word-breakdown > div:first-child strong {
+  font-size: 36px;
+  letter-spacing: -0.045em;
+  margin-right: 6px;
+}
+.word-breakdown > div:first-child p {
+  margin: 12px 0 16px;
+  font-size: 14px;
+}
+.word-bar {
+  display: flex;
+  height: 13px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--coast-soft);
+  margin-bottom: 10px;
+}
+.word-breakdown > div:not(:first-child) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--coast-line);
+  padding: 15px 0;
+}
+.word-breakdown > div:not(:first-child) > :last-child {
+  margin-left: auto;
+}
+.word-breakdown > div:not(:first-child) > * {
+  font-size: 16px;
+  margin-block: 0;
+  color: var(--coast-ink);
+}
+.word-breakdown > div:not(:first-child)::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 4px;
+}
+.word-bar span:first-child,
+.word-breakdown > div:nth-child(2)::before {
+  background: var(--coast-accent);
+}
+.word-bar span:nth-child(2),
+.word-breakdown > div:nth-child(3)::before {
+  background: var(--coast-art-80beff);
+}
+.word-bar span:last-child,
+.word-breakdown > div:nth-child(4)::before {
+  background: var(--coast-success);
+}
+
+.book-shelf .reading-book {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.book-shelf .reading-book-open {
+  flex: 1;
+  min-width: 0;
+}
+.book-shelf .shelf-book-tools {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  width: 44px;
+}
+.book-shelf .shelf-book-tools span,
+.book-shelf .more-books span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: var(--coast-soft);
+  border-radius: 50%;
+  font-size: 13px;
+}
+.book-shelf .more-books {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.book-shelf .more-books span {
+  border-radius: 8px;
+  width: auto;
+  min-width: 26px;
+  height: 26px;
+}

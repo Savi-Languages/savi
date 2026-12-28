@@ -22,7 +22,7 @@ test(
     await expect(options).toContainText(/59:|60:/);
     await timer();
     await page.getByRole("button", { name: "Cancel sleep timer" }).click();
-    await expect(options).toHaveText("");
+    await expect(options).toHaveText("1×");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -43,17 +43,18 @@ test(
         exact: true,
       }),
     ).toHaveCount(0);
-    await page
-      .getByLabel("Audio position", { exact: true })
-      .evaluate((el: HTMLInputElement) => {
-        const setter = Object.getOwnPropertyDescriptor(
-          HTMLInputElement.prototype,
-          "value",
-        )!.set!;
-        setter.call(el, "12000");
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+    const position = page.getByLabel("Audio position", { exact: true });
+    await expect(position).toHaveAttribute("max", "12000");
+    await position.evaluate((el: HTMLInputElement) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(el, "12000");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect(position).toHaveValue("12000");
     await page
       .getByRole("button", { name: "Playback options", exact: true })
       .click();
@@ -69,10 +70,55 @@ test(
         page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
       )
       .toBeGreaterThanOrEqual(2);
+    expect(
+      await page.locator("audio").evaluate((a: HTMLAudioElement) => a.error),
+    ).toBeNull();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page
+      .getByLabel("Audio position", { exact: true })
+      .evaluate((el: HTMLInputElement) => {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!;
+        setter.call(el, "5000");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await page
+      .getByRole("button", { name: "Playback options", exact: true })
+      .click();
+    // Sample at play, before a busy browser can run past the first second.
+    const restart = await page
+      .locator("audio")
+      .evaluateHandle((audio: HTMLAudioElement) => {
+        const sample = { seconds: Infinity };
+        audio.addEventListener(
+          "play",
+          () => {
+            sample.seconds = audio.currentTime;
+          },
+          { once: true },
+        );
+        return sample;
+      });
+    await page
+      .getByRole("button", { name: "Replay previous sentence", exact: true })
+      .click();
+    await expect
+      .poll(() => restart.evaluate((sample) => sample.seconds))
+      .toBeLessThan(1);
+    await restart.dispose();
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByLabel("Audio position", { exact: true }).press("Home");
     await page.getByRole("button", { name: "Playback options" }).click();
-    await page.getByLabel("Playback speed").selectOption("1.5");
+    await page
+      .getByRole("group", { name: "Playback speed" })
+      .getByRole("button", { name: "1.5×", exact: true })
+      .click();
     await page
       .getByRole("button", {
         name: "Replay sentence at half speed",

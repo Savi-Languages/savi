@@ -1,7 +1,13 @@
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp
+- extendedWaitUntil:
+    visible: "native"
+    timeout: 30000
 - tapOn: "native"
+- scrollUntilVisible:
+    element: "Play background sample"
+    direction: DOWN
 - tapOn: "Play background sample"
 - extendedWaitUntil:
     visible: "Background position: [1-9]\\..*"

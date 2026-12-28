@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
 test("accepting cloud progress restores it without a new write", async ({
@@ -6,18 +7,25 @@ test("accepting cloud progress restores it without a new write", async ({
   await page.clock.install();
   await page.goto("/qa/reading.html?conflictProgressOnce");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page.getByRole("button", { name: "Use cloud progress" }).click();
+  const confirm = page.getByRole("button", { name: "Use selected position" });
+  await expect(confirm).toBeDisabled();
+  await page.getByRole("radio", { name: /Cloud copy/ }).check();
+  await confirm.click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
   await expect(page.getByLabel("Go to passage")).toHaveValue("8");
-  await expect(page.getByRole("button", { name: /^8 ·/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Passage 8\b/ }),
+  ).toBeVisible();
   await page.clock.runFor(1500);
   await page.getByRole("button", { name: "Close Book contents" }).click();
   await page.getByRole("button", { name: "Back to reading library" }).click();
-  await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /雨上がりの散歩/ }),
+  ).toBeVisible();
   const { savedVersion, cloudVersion } = await page.evaluate(() => ({
-    savedVersion: JSON.parse(
-      localStorage.getItem("savi.qa.reading.remote")!,
-    )[0].version,
+    savedVersion: JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0]
+      .version,
     cloudVersion: Number(sessionStorage.getItem("qa.cloud-version")),
   }));
   expect(savedVersion).toBe(cloudVersion);
@@ -32,11 +40,11 @@ test("Reading opens locally and retry restores cloud books", async ({
   );
   await page.goto("/qa/reading.html?failReading=once");
   await expect(page.getByRole("status")).toContainText(
-    "save progress on this device",
+    "Progress is saved on this device",
   );
-  await expect(
-    page.getByRole("heading", { name: "No books yet" }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "No books yet" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", { name: "Add your first book" }),
   ).toHaveCount(0);
@@ -63,7 +71,7 @@ test("Reading opens locally and retry restores cloud books", async ({
 test("a local import uploads once when Reading returns", async ({ page }) => {
   const missing = "/qa/reading.html?failReading=missing";
   await page.goto(missing);
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   const dialog = page.getByRole("dialog", { name: "Add a book" });
   await dialog.getByLabel("Text or aligned transcript").setInputFiles({
     name: "On-device reading.json",
@@ -80,12 +88,14 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "On-device reading", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Reader settings" }).click();
   await page.getByText("Word study", { exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Retry word highlighting" }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Close Reader settings" }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
   await page.getByLabel("Go to passage", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -95,7 +105,9 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
     resume.getByRole("button", { name: "On-device reading" }),
   ).toBeVisible();
   await expect(resume).not.toContainText("晴れです。");
-  await page.getByRole("button", { name: "Book details" }).click();
+  await page.getByRole("button", { name: "Book display" }).click();
+  await page.getByRole("switch", { name: "Show details" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(resume).toContainText("晴れです。");
   await page.goto(missing);
   const book = page.getByRole("button", { name: /On-device reading/ });
@@ -123,4 +135,21 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
       }),
     )
     .toEqual([1]);
+});
+
+test("device position keeps bookmarks from the other copy", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?conflictProgressOnce");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Choose your place" });
+  await sheet.getByRole("radio", { name: /This device/ }).check();
+  await sheet.getByRole("button", { name: "Use selected position" }).click();
+  await expect(sheet).toBeHidden();
+  const saved = await page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem("savi.qa.reading.remote")!)[0].progress,
+  );
+  expect(saved.sentence).toBe(0);
+  expect(saved.bookmarks).toContain(7);
 });

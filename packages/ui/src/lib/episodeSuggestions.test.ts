@@ -122,3 +122,37 @@ it("finds uncommon forms without splitting a known compound", () => {
   expect(picks.find((p) => p.word === "心肺")?.index).toBe(1);
   expect(picks.some((p) => ["心肺機能", "機能"].includes(p.word))).toBe(false);
 });
+
+it("stops at the requested number of unseen words in passage order", () => {
+  const lines = ["仕事", "学校", "旅行", "電話", "電話", "時間"].map(cue);
+  const result = episodeSuggestions(
+    lines,
+    { buckets: { 仕事: "known", 学校: "word_box" } },
+    [],
+    { now: Date.now(), read: () => undefined, passageLimit: 2 },
+  );
+  expect(result.map((p) => [p.word, p.index, p.count])).toEqual([
+    ["旅行", 2, 1],
+    ["電話", 3, 1],
+  ]);
+});
+
+it(
+  "resumes at the last successful cue and " +
+    "excludes previous cards before filling the batch",
+  () => {
+    const lines = ["仕事", "旅行 学校", "旅行", "電話", "食事"].map(cue);
+    const profile = {
+      now: 1,
+      read: () => undefined,
+      passageLimit: 2,
+      startIndex: 1,
+      exclude: new Set(["旅行"]),
+    };
+    expect(
+      episodeSuggestions(lines, { buckets: {} }, [], profile).map(
+        (p) => p.word,
+      ),
+    ).toEqual(["学校", "電話"]);
+  },
+);

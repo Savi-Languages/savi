@@ -107,6 +107,9 @@ it.each(["light", "dark"])("keeps %s text and focus legible", (mode) => {
   for (const surface of ["canvas", "soft", "surface"]) {
     pair("ink", surface);
     pair("muted", surface);
+    pair("danger", surface);
+    pair("success", surface);
+    pair("warning", surface);
     pair("focus", surface, 3);
   }
 });

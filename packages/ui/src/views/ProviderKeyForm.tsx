@@ -1,3 +1,4 @@
+import ReadingDialog from "./ReadingDialog";
 import LoadingLabel from "./LoadingLabel";
 import { useId, useRef, useState } from "react";
 import { AI_PROVIDERS, findProvider } from "../lib/aiProviders";
@@ -39,7 +40,7 @@ export function ProviderKeyForm({
       await api.addApiKey({
         provider: ai ? provider : "opensubtitles",
         key: trimmed,
-        label: ai ? undefined : label.trim() || undefined,
+        label: label.trim() || undefined,
       });
       close();
       setStatus("Key added.");
@@ -75,66 +76,80 @@ export function ProviderKeyForm({
       </button>
       <div id={formId} hidden={!open}>
         {open && (
-          <form
-            className="settings-key-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
+          <ReadingDialog
+            footer={
+              <div className="settings-key-actions">
+                <button
+                  form={formId + "-entry"}
+                  type="submit"
+                  disabled={saving || !key.trim()}
+                >
+                  {saving ? <LoadingLabel>Saving…</LoadingLabel> : "Save key"}
+                </button>
+                <button type="button" disabled={saving} onClick={close}>
+                  Cancel
+                </button>
+              </div>
+            }
+            title={ai ? "Add connection" : "Add subtitle key"}
+            onClose={() => {
+              if (!saving) close();
             }}
           >
-            {ai && (
+            <form
+              id={formId + "-entry"}
+              className="settings-key-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              {ai && (
+                <label>
+                  Provider
+                  <select
+                    value={provider}
+                    disabled={saving}
+                    onChange={(e) => setProvider(e.target.value)}
+                  >
+                    {AI_PROVIDERS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
-                Provider
-                <select
-                  value={provider}
-                  disabled={saving}
-                  onChange={(e) => setProvider(e.target.value)}
-                >
-                  {AI_PROVIDERS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              {ai ? "API key" : "OpenSubtitles API key"}
-              <input
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={key}
-                disabled={saving}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </label>
-            {!ai && (
-              <label>
-                Label (optional)
+                Label
                 <input
+                  placeholder="Optional"
+                  aria-label="Label (optional)"
                   value={label}
                   disabled={saving}
                   onChange={(e) => setLabel(e.target.value)}
                 />
               </label>
-            )}
-            <p className="text-sm text-muted">
-              {ai
-                ? `Get a key from ${findProvider(provider)?.keysUrl}. ` +
-                  "Savi encrypts your key and displays a masked identifier."
-                : "Use a key from the OpenSubtitles API consumers page."}
-            </p>
-            {error && <FaultNotice fault={error} />}
-            <div className="settings-key-actions">
-              <button type="submit" disabled={saving || !key.trim()}>
-                {saving ? <LoadingLabel>Saving…</LoadingLabel> : "Save key"}
-              </button>
-              <button type="button" disabled={saving} onClick={close}>
-                Cancel
-              </button>
-            </div>
-          </form>
+              <label>
+                {ai ? "API key" : "OpenSubtitles API key"}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={key}
+                  disabled={saving}
+                  onChange={(e) => setKey(e.target.value)}
+                />
+              </label>
+              <p className="text-sm text-muted">
+                {ai
+                  ? `Get a key from ${findProvider(provider)?.keysUrl}. ` +
+                    "Soak encrypts your key and displays a masked identifier."
+                  : "Use a key from the OpenSubtitles API consumers page."}
+              </p>
+              {error && <FaultNotice fault={error} />}
+            </form>
+          </ReadingDialog>
         )}
       </div>
       <span role="status" className="text-sm text-muted">

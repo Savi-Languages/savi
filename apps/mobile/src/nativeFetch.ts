@@ -2,6 +2,18 @@ import { Preferences } from "@capacitor/preferences";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
 const generations = new Map<string, number>();
 const unusable = new Set<string>();
+const settingsWrites = new Map<string, Promise<void>>();
+
+async function writeSettings(group: string, patch: () => Promise<void>) {
+  const previous = settingsWrites.get(group) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(patch);
+  settingsWrites.set(group, next);
+  try {
+    await next;
+  } finally {
+    if (settingsWrites.get(group) === next) settingsWrites.delete(group);
+  }
+}
 const digest = async (value: string) =>
   Array.from(
     new Uint8Array(
@@ -39,7 +51,9 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     const group = prefix + resource + ":",
       generation = generations.get(group) ?? 0;
     let cacheIdentity = req.url;
-    let readOnly = req.method === "GET";
+    let readOnly =
+      req.method === "GET" ||
+      (req.method === "POST" && url.pathname === "/v2/study/coverage");
     let saveGeneratedCard = false;
     if (
       req.method === "POST" &&
@@ -67,6 +81,7 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     }
     const eligible =
       prefix &&
+      url.pathname !== "/v2/study/coverage" &&
       (readOnly || saveGeneratedCard) &&
       !/\/(token|keys|screenshot)(\/|$)/.test(url.pathname) &&
       url.pathname.startsWith("/v2/");
@@ -134,35 +149,44 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
         unusable.add(g);
       }
       try {
-        let settingsPatch: { key: string; value: string } | null = null;
-        if (
-          resource === "settings" &&
-          req.method === "PUT" &&
-          url.pathname.split("/").length === 4
-        ) {
-          const key = group + (await digest(url.origin + "/v2/settings"));
-          const { value } = await Preferences.get({ key });
-          if (value) {
-            const snapshot = JSON.parse(value),
-              row = await response.clone().json();
-            if (snapshot.settings && row && "value" in row) {
-              snapshot.settings[
-                decodeURIComponent(url.pathname.split("/")[3])
-              ] = row;
-              settingsPatch = { key, value: JSON.stringify(snapshot) };
+        const apply = async () => {
+          let settingsPatch: { key: string; value: string } | null = null;
+          if (
+            resource === "settings" &&
+            req.method === "PUT" &&
+            url.pathname.split("/").length === 4
+          ) {
+            const key = group + (await digest(url.origin + "/v2/settings"));
+            const { value } = await Preferences.get({ key });
+            if (value) {
+              const snapshot = JSON.parse(value),
+                row = await response.clone().json();
+              if (snapshot.settings && row && "value" in row) {
+                snapshot.settings[
+                  decodeURIComponent(url.pathname.split("/")[3])
+                ] = row;
+                settingsPatch = { key, value: JSON.stringify(snapshot) };
+              }
             }
           }
-        }
-        const { keys } = await Preferences.keys();
-        await Promise.all(
-          keys
-            .filter((k) =>
-              [...affected].some((name) => k.startsWith(prefix + name + ":")),
-            )
-            .map((key) => Preferences.remove({ key })),
-        );
-        if (settingsPatch) await Preferences.set(settingsPatch);
-        for (const name of affected) unusable.delete(prefix + name + ":");
+          const { keys } = await Preferences.keys();
+          await Promise.all(
+            keys
+              .filter(
+                (k) =>
+                  k !== settingsPatch?.key &&
+                  [...affected].some((name) =>
+                    k.startsWith(prefix + name + ":"),
+                  ),
+              )
+              .map((key) => Preferences.remove({ key })),
+          );
+          if (settingsPatch) await Preferences.set(settingsPatch);
+        };
+        if (resource === "settings") await writeSettings(group, apply);
+        else await apply();
+        if (!settingsWrites.has(group))
+          for (const name of affected) unusable.delete(prefix + name + ":");
       } catch {
         /* A cache error must not report an accepted write as failed. */
       }

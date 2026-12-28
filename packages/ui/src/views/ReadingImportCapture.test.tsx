@@ -23,10 +23,13 @@ afterEach(cleanup);
 it("keeps a newly chosen file while restoring its companion file", async () => {
   let finish!: (value: unknown) => void;
   const cache = {
-    get: () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
+    all: async () => [],
+    get: vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    ),
   };
   const repository = new ReadingRepository("restore", cache as never);
   render(
@@ -37,6 +40,7 @@ it("keeps a newly chosen file while restoring its companion file", async () => {
       onClose={() => {}}
     />,
   );
+  await waitFor(() => expect(cache.get).toHaveBeenCalledOnce());
   fireEvent.change(screen.getByLabelText("Audiobook"), {
     target: { files: [new File(["new"], "new.wav")] },
   });

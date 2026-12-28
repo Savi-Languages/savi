@@ -32,3 +32,32 @@ test("a returned session restore error offers retry and recovers", async () => {
   await waitFor(() => expect(result.current.session?.user.id).toBe("owner"));
   expect(result.current.error).toBeNull();
 });
+
+test.each([true, false])(
+  "a newer sign-in supersedes a late restore (failure %s)",
+  async (failure) => {
+    let complete!: () => void;
+    let authChange!: (name: string, session: unknown) => void;
+    const auth = {
+      getSession: () =>
+        new Promise((resolve, reject) => {
+          complete = () => {
+            if (failure) reject(Error("stale"));
+            else resolve({ data: { session: { user: { id: "old" } } } });
+          };
+        }),
+      onAuthStateChange: (cb: typeof authChange) => {
+        authChange = cb;
+        return { data: { subscription: { unsubscribe: vi.fn() } } };
+      },
+    };
+    const client = { auth } as unknown as SupabaseClient;
+    const view = renderHook(() => useSession(client));
+    act(() => authChange("SIGNED_IN", { user: { id: "new" } }));
+    await act(async () => complete());
+    expect(view.result.current.session?.user.id).toBe("new");
+    expect(view.result.current.error).toBeNull();
+    expect(view.result.current.ready).toBe(true);
+    view.unmount();
+  },
+);

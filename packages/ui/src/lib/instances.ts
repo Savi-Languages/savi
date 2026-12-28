@@ -1,7 +1,7 @@
 // App-wide singletons (module-level, never recreated on re-render — same
 // posture as ondoku's audioPlayer singleton).
 
-import { optionalAccountSubject } from "./accountSubject";
+import { accountSubject } from "./accountSubject";
 import { ApiClient } from "./api";
 import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
@@ -20,8 +20,25 @@ export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
-export const queue = new OfflineQueue(createQueueStore(), () =>
-  optionalAccountSubject(api.token),
+export const queue = new OfflineQueue(
+  createQueueStore(),
+  () => {
+    try {
+      return accountSubject(api.token);
+    } catch {
+      return null;
+    }
+  },
+  () => {
+    try {
+      return JSON.stringify([
+        new URL(api.baseUrl).origin,
+        accountSubject(api.token),
+      ]);
+    } catch {
+      return null;
+    }
+  },
 );
 
 /** The user's own Google Drive, for audio sync. The access token is minted by
@@ -75,10 +92,17 @@ export const episodeCache = new EpisodeCache({
 
 /**
  * Fire-and-forget drain. Safe to call after every enqueue and on 'online':
- * OfflineQueue.drain is single-flight and stops on the first failure, so
- * spamming this is cheap. Routes markKnown → cloud, heard/flag → daemon.
+ * OfflineQueue.drain is single-flight and stops on transient failures;
+ * permanent heard-ID conflicts stay queued without blocking later events.
+ * Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
+  void import("./reviewRetirement")
+    .then((module) => module.drainVocabularyRetirements())
+    .catch(() => {
+      // Persisted source deletions remain pending until their cloud receipt
+      // arrives.
+    });
   void queue.drain(api, daemonApi).catch(() => {
     // A backend was unreachable — events stay queued for the next drain.
   });

@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -11,12 +12,27 @@ const transcriptFile = process.env.SAVI_READING_EPISODE_TRANSCRIPT;
 // Some WebKit ports can play media without exposing a Web Audio decoder.
 // Verify the exact bytes delivered to the player before decoding on the host.
 function hostSignal(file: string, digest: string) {
-  expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex"))
-    .toBe(digest);
-  const result = spawnSync(process.env.SAVI_QA_FFMPEG || "ffmpeg", [
-    "-nostdin", "-hide_banner", "-nostats", "-i", file, "-map", "0:a:0",
-    "-af", "astats=metadata=0:reset=0", "-f", "null", "-",
-  ], { encoding: "utf8", windowsHide: true });
+  expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex")).toBe(
+    digest,
+  );
+  const result = spawnSync(
+    process.env.SAVI_QA_FFMPEG || "ffmpeg",
+    [
+      "-nostdin",
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      file,
+      "-map",
+      "0:a:0",
+      "-af",
+      "astats=metadata=0:reset=0",
+      "-f",
+      "null",
+      "-",
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
   if (result.error) throw result.error;
   expect(result.status, result.stderr).toBe(0);
   const overall = result.stderr.split("Overall").at(-1) ?? "";
@@ -47,7 +63,7 @@ test(
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles(path.resolve(transcriptFile!));

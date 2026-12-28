@@ -1,3 +1,4 @@
+import { rainInPassage } from "./readingLookups";
 import { test, expect, type Page } from "@playwright/test";
 import { waitForAudioProgress } from "./audioProgress";
 
@@ -12,10 +13,7 @@ async function open(page: Page, mode: string, flags = "") {
   );
   if (mode === "reading") {
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨: look up", exact: true })
-      .last()
-      .click();
+    await page.getByRole("button", rainInPassage).last().click();
   } else {
     await page
       .locator(".line-text")
@@ -34,7 +32,7 @@ test("selecting text across the sheet edge keeps the word open", async ({
 }) => {
   const sheet = await open(page, "reading");
   const title = (await sheet
-    .getByRole("heading", { name: "雨" })
+    .getByRole("heading", { name: "Word study" })
     .boundingBox())!;
   const bounds = (await sheet.boundingBox())!;
   const x = title.x + Math.min(8, title.width / 2);
@@ -46,9 +44,7 @@ test("selecting text across the sheet edge keeps the word open", async ({
   await expect(sheet).toBeVisible();
   await page.mouse.click(x, outside);
   await expect(sheet).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "雨: look up" }).last(),
-  ).toBeFocused();
+  await expect(page.getByRole("button", rainInPassage).last()).toBeFocused();
 });
 
 for (const mode of ["reading", "episode"]) {
@@ -59,9 +55,12 @@ for (const mode of ["reading", "episode"]) {
       const state = page.locator("body");
       await expect(state).toHaveAttribute("data-translation-requests", "1");
       await sheet.getByText("Choose a word or phrase").click();
-      await sheet.getByRole("button", { name: "Translate selection" }).click();
+      const selection = page.getByRole("dialog", { name: "Select a phrase" });
+      await selection
+        .getByRole("button", { name: "Translate selection" })
+        .click();
       await expect(
-        sheet.getByRole("button", { name: "Translating…" }),
+        selection.getByRole("button", { name: "Translating…" }),
       ).toBeDisabled();
       await expect(state).not.toHaveAttribute(
         "data-selection-translation",
@@ -70,6 +69,9 @@ for (const mode of ["reading", "episode"]) {
       await page.evaluate(() =>
         dispatchEvent(new Event("qa:finish-translation")),
       );
+      await selection
+        .getByRole("button", { name: "Close Select a phrase" })
+        .click();
       const translation = "The rain stopped, then rain again.";
       await expect(sheet.getByLabel("Sentence translation")).toHaveText(
         translation,
@@ -116,14 +118,19 @@ test("word study keeps a long transcript in place", async ({ page }) => {
   const root = page.locator(".transcript");
   const middle = root.locator(".line").nth(61);
   const word = middle.getByRole("button", { name: "雨", exact: true }).first();
-  await word.scrollIntoViewIfNeeded();
-  // As a long transcript scrolls, the browser replaces offscreen row
-  // estimates with measured heights. Capture the layout at the actual tap.
+  await page.evaluate(() => document.fonts.ready);
+  await word.evaluate((button) => {
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  await expect(word).toBeInViewport({ ratio: 1 });
+  // A jump into an unvisited stretch of transcript must keep the tapped
+  // word in place, including during the frames before pointerdown.
   const geometry = () =>
     word.evaluate((el) => {
       const list = el.closest(".transcript")!;
       return [list.scrollTop, list.scrollHeight, el.getBoundingClientRect().y];
     });
+  const afterJump = await geometry();
   await word.evaluate((el) =>
     el.addEventListener(
       "pointerdown",
@@ -152,11 +159,16 @@ test("word study keeps a long transcript in place", async ({ page }) => {
     await expect(middle).not.toHaveAttribute("data-study-offscreen", "");
   }
   const original = JSON.parse((await root.getAttribute("data-tap-layout"))!);
+  expect(original).toEqual(afterJump);
   expect(await geometry()).toEqual(original);
   const close = page.getByRole("button", { name: "Close 雨" });
   await close.click();
   await expect(distant).toHaveCount(0);
-  expect(await geometry()).toEqual(original);
+  // Restoring distant rows must also preserve the visible word.
+  const [top, height, y] = await geometry();
+  expect(Math.abs(y - original[2])).toBeLessThan(1);
+  const reflow = height - original[1];
+  expect(Math.abs(top - original[0] - reflow)).toBeLessThanOrEqual(1);
   await expect(word).toBeFocused();
   await word.click();
   await expect(close).toBeVisible();
@@ -224,11 +236,13 @@ for (const mode of ["reading", "episode"]) {
     );
     await source.focus();
     await page.keyboard.press("Space");
-    await expect(sheet.getByText("道がぬれています。", { exact: true }))
-      .toBeHidden();
+    await expect(
+      sheet.getByText("道がぬれています。", { exact: true }),
+    ).toBeHidden();
     await page.keyboard.press("Enter");
-    await expect(sheet.getByText("道がぬれています。", { exact: true }))
-      .toBeVisible();
+    await expect(
+      sheet.getByText("道がぬれています。", { exact: true }),
+    ).toBeVisible();
   });
   test(`${mode} opens live word examples on older cloud deployments`, async ({
     page,
@@ -266,8 +280,16 @@ for (const mode of ["reading", "episode"]) {
       "The rain stopped, then rain again.",
     );
     await sheet.getByText("Choose a word or phrase").click();
-    await sheet.getByRole("button", { name: "Translate selection" }).click();
-    await expect(sheet.getByText("rain", { exact: true }).last()).toBeVisible();
+    const selection = page.getByRole("dialog", { name: "Select a phrase" });
+    await selection
+      .getByRole("button", { name: "Translate selection" })
+      .click();
+    await expect(
+      selection.getByText("rain", { exact: true }).last(),
+    ).toBeVisible();
+    await selection
+      .getByRole("button", { name: "Close Select a phrase" })
+      .click();
     await sheet.getByText("Ask a follow-up").click();
     await sheet.getByRole("textbox").fill("How do I read it?");
     await sheet.getByRole("button", { name: "Ask", exact: true }).click();
@@ -279,8 +301,9 @@ for (const mode of ["reading", "episode"]) {
     await waitForAudioProgress(audio, 2);
     await expect
       .poll(() =>
-        audio.evaluate((e: HTMLAudioElement) =>
-          e.paused && Math.abs(e.currentTime - 3.5) < 0.3,
+        audio.evaluate(
+          (e: HTMLAudioElement) =>
+            e.paused && Math.abs(e.currentTime - 3.5) < 0.3,
         ),
       )
       .toBe(true);
@@ -291,9 +314,7 @@ for (const mode of ["reading", "episode"]) {
       ).toBeNull();
     }
     await sheet.getByRole("button", { name: "Save word" }).click();
-    await expect(
-      sheet.getByText("Saved to your Savi bookmarks."),
-    ).toBeVisible();
+    await expect(sheet.getByText("Saved to Soak.")).toBeVisible();
     const saved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem("qa.saved-word")!),
     );
@@ -305,8 +326,8 @@ for (const mode of ["reading", "episode"]) {
       sheet.getByText("Export to Anki", { exact: true }),
     ).toHaveCount(0);
     await sheet.getByRole("button", { name: "Learn this word" }).click();
-    await expect(sheet.getByText("Added to Savi review.")).toBeVisible();
-    await sheet.getByRole("button", { name: "Mark known" }).click();
+    await expect(sheet.getByText("Added to Soak review.")).toBeVisible();
+    await sheet.getByRole("button", { name: "Mark as known" }).click();
     await expect(sheet).toHaveCount(0);
   });
 
@@ -315,8 +336,13 @@ for (const mode of ["reading", "episode"]) {
   }) => {
     const sheet = await open(page, mode, "&clippedDictionaryHit");
     await sheet.getByText("Choose a word or phrase").click();
-    await sheet.getByRole("button", { name: /Character [0-9]+: で$/ }).click();
-    await sheet.getByRole("button", { name: "Study selected text" }).click();
+    const selection = page.getByRole("dialog", { name: "Select a phrase" });
+    await selection
+      .getByRole("button", { name: /Character [0-9]+: で$/ })
+      .click();
+    await selection
+      .getByRole("button", { name: "Study selected text" })
+      .click();
     const range = page.getByRole("dialog", { name: "で", exact: true });
     const explanation = range.getByRole("region", {
       name: "Phrase in " + "context",
@@ -327,12 +353,10 @@ for (const mode of ["reading", "episode"]) {
     await expect(explanation.locator("mark")).toHaveText("で");
     await expect(range.getByText("at the location of")).toHaveCount(0);
     await expect(
-      range.getByRole("button", { name: "Mark known" }),
+      range.getByRole("button", { name: "Mark as known" }),
     ).toBeDisabled();
     await range.getByRole("button", { name: "Save selection" }).click();
-    await expect(
-      range.getByText("Saved to your Savi bookmarks."),
-    ).toBeVisible();
+    await expect(range.getByText("Saved to Soak.")).toBeVisible();
     const saved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem("qa.saved-word")!),
     );
@@ -348,7 +372,7 @@ for (const mode of ["reading", "episode"]) {
     const sheet = await open(page, mode);
     const native = await sheet.elementHandle();
     const quote = await sheet.locator(".reading-quote").elementHandle();
-    await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    await sheet.getByRole("button", rainInPassage).first().click();
     expect(await native!.evaluate((el) => el.isConnected)).toBe(true);
     expect(await quote!.evaluate((el) => el.isConnected)).toBe(true);
     await expect(sheet.locator(".reading-selected-word")).toHaveText("雨");
@@ -360,12 +384,15 @@ for (const mode of ["reading", "episode"]) {
       )
       .toBe("");
     await sheet.getByText("Choose a word or phrase").click();
-    await sheet.getByRole("button", { name: "Character 2: が" }).click();
-    await sheet.getByRole("button", { name: "Character 2: が" }).click();
-    await expect(sheet.getByText("Study selected text")).toBeDisabled();
-    await sheet.getByRole("button", { name: "Character 2: が" }).click();
-    await sheet.getByRole("button", { name: "Character 1: 雨" }).click();
-    await sheet.getByRole("button", { name: "Study selected text" }).click();
+    const selection = page.getByRole("dialog", { name: "Select a phrase" });
+    await selection.getByRole("button", { name: "Character 2: が" }).click();
+    await selection.getByRole("button", { name: "Character 2: が" }).click();
+    await expect(selection.getByText("Study selected text")).toBeDisabled();
+    await selection.getByRole("button", { name: "Character 2: が" }).click();
+    await selection.getByRole("button", { name: "Character 1: 雨" }).click();
+    await selection
+      .getByRole("button", { name: "Study selected text" })
+      .click();
     const phrase = page.getByRole("dialog", { name: "雨が", exact: true });
     await expect(phrase).toBeVisible();
     expect(
@@ -403,7 +430,8 @@ for (const mode of ["reading", "episode"]) {
     await expect(input).toHaveValue("How is it pronounced?");
   });
 
-  test(`${mode} keeps the next draft through a failed answer and retry`,
+  test(
+    `${mode} keeps the next draft ` + `through a failed answer and retry`,
     async ({ page }) => {
       const sheet = await open(page, mode, "&pendingQuestion&failQuestionOnce");
       await sheet.getByText("Ask a follow-up").click();
@@ -411,13 +439,15 @@ for (const mode of ["reading", "episode"]) {
       const ask = sheet.getByRole("button", { name: "Ask", exact: true });
       const sent = "How is it used here?";
       const draft = "What changes when the speaker repeats it?";
-      const release = () => page.evaluate(() =>
-        window.dispatchEvent(new Event("qa:finish-answer")),
-      );
+      const release = () =>
+        page.evaluate(() =>
+          window.dispatchEvent(new Event("qa:finish-answer")),
+        );
       await field.fill(sent);
       await ask.click();
       await expect(page.locator("body")).toHaveAttribute(
-        "data-pending-question", "yes",
+        "data-pending-question",
+        "yes",
       );
       await expect(field).toBeEditable();
       await expect(field).toHaveValue("");
@@ -429,7 +459,8 @@ for (const mode of ["reading", "episode"]) {
       await expect(field).toHaveValue(draft);
       await retry.click();
       await expect(page.locator("body")).toHaveAttribute(
-        "data-pending-question", "yes",
+        "data-pending-question",
+        "yes",
       );
       await release();
       const thread = sheet.getByRole("log");
@@ -452,7 +483,7 @@ for (const mode of ["reading", "episode"]) {
       "data-pending-question",
       "yes",
     );
-    await sheet.getByRole("button", { name: "雨: look up" }).first().click();
+    await sheet.getByRole("button", rainInPassage).first().click();
     await page.evaluate(() =>
       window.dispatchEvent(new Event("qa:finish-answer")),
     );

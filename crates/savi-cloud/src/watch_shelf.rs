@@ -22,6 +22,8 @@ use unicode_normalization::UnicodeNormalization;
 #[serde(rename_all = "camelCase")]
 pub struct Params {
     lang: String,
+    #[serde(default)]
+    shows: bool,
     show: Option<String>,
     episode: Option<String>,
     after: Option<String>,
@@ -34,12 +36,14 @@ pub struct Params {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Cursor {
+    Show(String),
     Episode(String, String, String),
     Item(i64, i64, String),
 }
 
 pub struct BrowseQuery {
     pub lang: String,
+    pub shows: bool,
     pub show: Option<String>,
     pub episode: Option<String>,
     pub query: String,
@@ -62,15 +66,20 @@ pub struct Episode {
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub preparing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Vec<String>>,
     pub episodes: Vec<Episode>,
     pub items: Vec<WatchItem>,
     pub next: Option<String>,
 }
 
 fn search_key(text: &str) -> String {
-    let normalized: String = text.nfkc().flat_map(char::to_lowercase).collect();
+    let normalized = unicase::UniCase::unicode(text.nfkc().collect::<String>())
+        .to_folded_case();
     normalized
-        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'))
+        .split(|c: char| {
+            c.is_whitespace() || matches!(c, '\0' | '.' | '_' | '-')
+        })
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -174,14 +183,27 @@ fn identity(item: &WatchItem) -> (String, String) {
     )
 }
 #[cfg(feature = "postgres")]
-pub fn projection(item: &WatchItem) -> Value {
+pub(super) fn db_label(text: &str) -> String {
+    // Map the two lowest code points to ordered, prefix-free pairs. This
+    // preserves binary cursor order and lets ordinary labels stay readable.
+    text.replace('\u{1}', "\u{1}\u{2}")
+        .replace('\0', "\u{1}\u{1}")
+}
+#[cfg(feature = "postgres")]
+pub(super) fn display_label(text: &str) -> String {
+    text.replace("\u{1}\u{1}", "\0")
+        .replace("\u{1}\u{2}", "\u{1}")
+}
+#[cfg(feature = "postgres")]
+pub(super) fn projection(item: &WatchItem) -> Value {
     let (key, title) = identity(item);
     json!({
-        "lang": item.lang, "show": show(item), "episodeKey": key,
+        "lang": db_label(&item.lang), "show": db_label(show(item)),
+        "episodeKey": key,
         "sortShow": sort_key(show(item)), "sortTitle": sort_key(&title),
         "search": search_key(&format!("{} {title}", show(item))),
-        "episodeTitle": title, "focus": item.focus.trim(),
-        "focusKey": crate::watch_discovery::norm(&item.focus),
+        "episodeTitle": db_label(&title), "focus": db_label(item.focus.trim()),
+        "lineStartMs": item.line_start_ms, "createdAtMs": item.created_at_ms,
         "readyAtMs": ready_at(item), "dueAtMs": item.due_at_ms,
         "state": item.state, "dismissed": item.dismissed,
         "feedback": item.feedback,
@@ -200,6 +222,7 @@ impl TryFrom<Params> for BrowseQuery {
                 .as_ref()
                 .is_some_and(|v| v.is_empty() || v.len() > 2048)
             || p.q.as_ref().is_some_and(|v| v.len() > 512)
+            || (p.shows && p.show.is_some())
             || (p.episode.is_some() && p.show.is_none())
             || p.after.as_ref().is_some_and(|v| v.len() > 4096)
         {
@@ -224,10 +247,12 @@ impl TryFrom<Params> for BrowseQuery {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|_| ApiError::bad_request("Invalid episode page"))?;
-        if matches!(
-            (&p.episode, &after),
-            (Some(_), Some(Cursor::Episode(..)))
-                | (None, Some(Cursor::Item(..)))
+        if !matches!(
+            (&after, p.shows, p.episode.is_some()),
+            (None, _, _)
+                | (Some(Cursor::Show(_)), true, false)
+                | (Some(Cursor::Episode(..)), false, false)
+                | (Some(Cursor::Item(..)), false, true)
         ) {
             return Err(ApiError::bad_request(
                 "Invalid page for this selection",
@@ -235,6 +260,7 @@ impl TryFrom<Params> for BrowseQuery {
         }
         Ok(Self {
             lang: p.lang,
+            shows: p.shows,
             show: p.show,
             episode: p.episode,
             query: search_key(p.q.as_deref().unwrap_or_default()),
@@ -348,6 +374,28 @@ impl BrowseQuery {
                 )
             };
             episodes.sort_by_cached_key(|e| order(&e.show, &e.title, &e.key));
+            if self.shows {
+                let mut names =
+                    episodes.into_iter().map(|e| e.show).collect::<Vec<_>>();
+                names.dedup();
+                let after = match &self.after {
+                    Some(Cursor::Show(s)) => Some((sort_key(s), s.as_str())),
+                    _ => None,
+                };
+                page.shows = Some(
+                    names
+                        .into_iter()
+                        .filter(|s| {
+                            after
+                                .as_ref()
+                                .is_none_or(|a| (sort_key(s), s.as_str()) > *a)
+                        })
+                        .take(self.limit + 1)
+                        .collect(),
+                );
+                page.finish(self.limit);
+                return page;
+            }
             let after = match &self.after {
                 Some(Cursor::Episode(show, title, key)) => {
                     Some(order(show, title, key))
@@ -370,7 +418,12 @@ impl BrowseQuery {
 }
 impl Page {
     pub fn finish(&mut self, limit: usize) {
-        let cursor = if self.episodes.len() > limit {
+        let cursor = if let Some(names) =
+            self.shows.as_mut().filter(|s| s.len() > limit)
+        {
+            names.truncate(limit);
+            names.last().cloned().map(Cursor::Show)
+        } else if self.episodes.len() > limit {
             self.episodes.truncate(limit);
             self.episodes.last().map(|e| {
                 Cursor::Episode(e.show.clone(), e.title.clone(), e.key.clone())
@@ -386,6 +439,11 @@ impl Page {
         self.next = cursor.and_then(|c| serde_json::to_string(&c).ok());
     }
 }
+/// A capability probe from the Review menu never queries the account shelf.
+pub async fn available(_: AuthUser) -> axum::http::StatusCode {
+    axum::http::StatusCode::NO_CONTENT
+}
+
 pub async fn browse(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -402,12 +460,35 @@ pub async fn activity(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<Value>> {
-    let events: Vec<Value> = s
-        .store
-        .watch_context_recent(&user)
-        .await?
-        .iter()
-        .filter_map(|v| serde_json::from_str(v).ok())
-        .collect();
-    Ok(Json(json!({"aiDecisions":events})))
+    let settings = s.store.settings(&user).await?;
+    let vocabulary_owned = settings
+        .get("saviVocabularyBootstrapped")
+        .is_some_and(|r| r.value == true);
+    let events: Vec<Value> = if vocabulary_owned {
+        Vec::new()
+    } else {
+        s.store
+            .watch_context_recent(&user)
+            .await?
+            .iter()
+            .filter_map(|v| serde_json::from_str(v).ok())
+            .collect()
+    };
+    let now = savi_core::event::now_ms();
+    let last_batch = s.store.review_worker_seen().await?;
+    Ok(Json(json!({
+        "aiDecisions": events,
+        "backgroundEnabled": settings
+            .get("saviBackgroundReview")
+            .is_some_and(|r| r.value == true),
+        "dailyLimit": settings
+            .get("saviDailyAdmissions")
+            .and_then(|r| r.value.as_u64())
+            .unwrap_or(3)
+            .min(20),
+        "vocabularyOwned": vocabulary_owned,
+        "contentProgress": s.store.review_progress(&user).await?,
+        "workerHealth": crate::review_pipeline::worker_status(last_batch, now),
+        "workerReady": crate::review_pipeline::worker_ready(last_batch, now)
+    })))
 }

@@ -7,7 +7,12 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), regenerate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  regenerate: vi.fn(),
+  answer: vi.fn(),
+}));
+vi.mock("../lib/readerAssistant", () => ({ readerAnswer: mocks.answer }));
 vi.mock("../lib/reviewCard", async (original) => ({
   ...(await original<typeof import("../lib/reviewCard")>()),
   loadReviewCard: mocks.load,
@@ -196,5 +201,85 @@ it(
     expect(
       screen.getByRole("button", { name: "Generate AI details" }),
     ).toBeTruthy();
+  },
+);
+
+it("only labels an explanation after card details exist", async () => {
+  mocks.load.mockResolvedValueOnce(dictionary).mockResolvedValueOnce(enriched);
+  render(
+    <ReviewCardDetails item={item} episodeCard display={readCardDisplay()} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Card details" }));
+  expect(screen.queryByText("In-context explanation")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Generate AI details" }));
+  await screen.findByText("A marked decrease.");
+  expect(screen.getByText("In-context explanation")).toBeTruthy();
+});
+
+const episodeCard = (id: string) => (
+  <ReviewCardDetails
+    item={{ ...item, id, episodeTitle: "Episode 1" }}
+    episodeCard
+    display={readCardDisplay()}
+  />
+);
+async function showFollowUp() {
+  fireEvent.click(await screen.findByRole("button", { name: "Card details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask a follow-up" }));
+  return screen.getByRole("textbox") as HTMLTextAreaElement;
+}
+function closeFollowUp() {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close Ask a follow-up" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Close Card details" }));
+}
+it("keeps the conversation and draft when reopening this card", async () => {
+  mocks.load.mockResolvedValue(dictionary);
+  render(episodeCard("first"));
+  const input = await showFollowUp();
+  fireEvent.click(screen.getByRole("button", { name: "How do I read it?" }));
+  await screen.findByText("How do I read it?", { selector: "p" });
+  fireEvent.change(input, { target: { value: "Another example?" } });
+  closeFollowUp();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const reopened = await showFollowUp();
+  expect(reopened.value).toBe("Another example?");
+  expect(screen.getByRole("log").textContent).toContain("いちじるしい");
+});
+it("keeps even identical lines on separate cards private", async () => {
+  mocks.load.mockResolvedValue(dictionary);
+  const { rerender } = render(episodeCard("first"));
+  const input = await showFollowUp();
+  fireEvent.change(input, { target: { value: "First card only" } });
+  closeFollowUp();
+  rerender(episodeCard("second"));
+  expect((await showFollowUp()).value).toBe("");
+  expect(screen.getByRole("log").textContent).toBe("");
+});
+it.each([true, false])(
+  "routes a late answer only to its original card (same card %s)",
+  async (sameCard) => {
+    mocks.load.mockResolvedValue(dictionary);
+    let finish!: (answer: string) => void;
+    mocks.answer.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { rerender } = render(episodeCard("first"));
+    await showFollowUp();
+    fireEvent.click(screen.getByRole("button", { name: "Another example" }));
+    await screen.findByRole("status");
+    closeFollowUp();
+    if (!sameCard) rerender(episodeCard("second"));
+    await act(async () => finish("An answer for the first card."));
+    await showFollowUp();
+    const thread = screen.getByRole("log");
+    expect(thread.textContent?.includes("An answer for the first card.")).toBe(
+      sameCard,
+    );
+    expect(mocks.answer).toHaveBeenCalledTimes(1);
   },
 );

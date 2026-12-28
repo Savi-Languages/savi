@@ -1,0 +1,103 @@
+.vocab-entry {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  min-height: 68px;
+  text-align: left;
+  border-bottom: 1px solid var(--coast-line);
+}
+.vocab-entry > span {
+  display: grid;
+  place-items: center;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+.vocab-entry svg {
+  width: 20px;
+  height: 20px;
+}
+.vocab-entry > svg {
+  color: var(--coast-muted);
+  width: 15px;
+}
+.vocab-entry strong {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+}
+.vocab-entry small {
+  display: block;
+  font-size: 13px;
+  color: var(--coast-muted);
+  font-weight: 400;
+  margin-top: 3px;
+}
+.vocab-setup .vocab-entry {
+  margin: 0;
+}
+.vocab-setup .vocab-save {
+  width: 100%;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  font-weight: 700;
+  min-height: 48px;
+  border-radius: 28px;
+}
+.vocab-setup button:disabled {
+  opacity: 0.55;
+}
+
+dialog.reading-dialog.coast-dialog[open] .vocab-setup button.vocab-entry {
+  background: transparent;
+  padding: 10px 0;
+  min-height: 68px;
+  border-radius: 0;
+}
+dialog.reading-dialog.coast-dialog[open] .vocab-setup button.vocab-save {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  border-radius: 28px;
+}
+dialog.reading-dialog.coast-dialog[open]
+  .vocab-setup
+  button[aria-pressed="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  box-shadow: inset 0 0 0 1px var(--coast-focus);
+}
+.vocab-paste label:has(input) {
+  width: auto;
+  min-height: 44px;
+  display: inline-flex;
+}
+.vocab-setup fieldset > button + button:not(.vocab-entry) {
+  margin-left: 8px;
+}
+
+dialog.coast-dialog[open] .reading-dialog-footer label.anki-input {
+  display: flex;
+  cursor: pointer;
+  justify-content: center;
+  align-items: center;
+  margin-block: 0;
+  position: relative;
+}
+.anki-input:focus-within {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 3px;
+}
+
+.anki-preview-copy {
+  margin: 4px 0 18px;
+  font-size: 16px;
+}
+.anki-sync-note:not(:empty) {
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--coast-muted);
+}

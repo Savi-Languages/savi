@@ -106,6 +106,16 @@ describe("driveAudioHeaders", () => {
     expect(headers["content-type"]).toBe(DRIVE_AUDIO_MIME);
   });
 
+  it("marks both complete and partial media private and no-store", () => {
+    for (const headers of [
+      driveAudioHeaders({ kind: "range", start: 0, end: 9 }, TOTAL),
+      driveAudioHeaders({ kind: "full" }, TOTAL),
+      driveAudioHeaders({ kind: "full" }, null),
+    ]) {
+      expect(headers["cache-control"]).toBe("private, no-store");
+    }
+  });
+
   it("never forwards upstream noise (content-disposition et al.)", () => {
     const headers = driveAudioHeaders(
       { kind: "range", start: 0, end: 9 },
@@ -113,6 +123,7 @@ describe("driveAudioHeaders", () => {
     );
     expect(Object.keys(headers).sort()).toEqual([
       "accept-ranges",
+      "cache-control",
       "content-length",
       "content-range",
       "content-type",

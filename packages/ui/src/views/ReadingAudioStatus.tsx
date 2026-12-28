@@ -23,9 +23,12 @@ export default function ReadingAudioStatus({
             : "Original episode audio"}
       </span>
     );
-  const state = typeof localAudio === "string"
-    ? localAudio
-    : localAudio.has(book.id) ? "local" : "missing";
+  const state =
+    typeof localAudio === "string"
+      ? localAudio
+      : localAudio.has(book.id)
+        ? "local"
+        : "missing";
   const label =
     state === "checking"
       ? "Checking audio…"

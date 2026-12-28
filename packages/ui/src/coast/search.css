@@ -1,0 +1,201 @@
+.coast-search-page {
+  width: min(100%, 760px);
+  margin: auto;
+  padding: 0 24px 32px;
+  font:
+    16px/1.45 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-ink);
+}
+.coast-search-page > button:first-child {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  margin-left: -14px;
+}
+.coast-search-page h1 {
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+  margin-bottom: 17px;
+}
+.coast-search-page label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 45px;
+  padding: 0 14px;
+  border-radius: 13px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+}
+.coast-search-page label input {
+  font: inherit;
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: none;
+  color: var(--coast-ink);
+}
+.coast-search-page .coast-choice {
+  background: transparent;
+  gap: 7px;
+  margin: 12px 0 6px;
+  padding: 0;
+  max-width: none;
+}
+.coast-search-page .coast-choice button {
+  flex: 1 1 auto;
+  padding: 0 10px;
+  background: var(--coast-soft);
+  font:
+    600 14px DM,
+    system-ui,
+    sans-serif;
+}
+.coast-search-page .coast-choice [aria-pressed="true"] {
+  color: var(--coast-canvas);
+  background: var(--coast-ink);
+}
+.coast-search-page h2 {
+  font-weight: 680;
+  font-size: 21px;
+  letter-spacing: -0.035em;
+}
+.coast-search-page header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 6px;
+}
+.coast-search-page header button {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--coast-focus);
+  min-height: 48px;
+}
+.coast-search-row {
+  text-align: left;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 13px;
+  min-height: 72px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--coast-line);
+  font-weight: 630;
+  overflow-wrap: anywhere;
+}
+.coast-search-row > span {
+  flex: 1;
+}
+.coast-search-row > svg:first-child {
+  height: 58px;
+  width: 58px;
+  border-radius: 13px;
+  flex: none;
+}
+.coast-search-row small,
+.coast-search-page p {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+  font-weight: 400;
+  margin-top: 4px;
+}
+
+dialog.reading-dialog.coast-dialog[open][data-page] .coast-search-page {
+  padding: 0;
+  width: 100%;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-search-page label {
+  display: flex;
+  flex-direction: row;
+  margin: 0;
+  width: 100%;
+}
+dialog.reading-dialog.coast-dialog[open]
+  .coast-search-page
+  label
+  input[type="search"] {
+  border: none;
+  background: none;
+  padding: 0;
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-search-page .coast-choice {
+  gap: 7px;
+  max-width: none;
+  flex-wrap: wrap;
+}
+dialog.reading-dialog.coast-dialog[open]
+  .coast-search-page
+  .coast-choice
+  button {
+  border: none;
+  border-radius: 30px;
+  min-height: 44px;
+  padding: 0 9px;
+  font-size: 14px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+}
+dialog.reading-dialog.coast-dialog[open]
+  .coast-search-page
+  .coast-choice
+  button[aria-pressed="true"] {
+  color: var(--coast-canvas);
+  background: var(--coast-ink);
+}
+dialog.reading-dialog.coast-dialog[open]
+  .coast-search-page
+  button.coast-search-row {
+  padding: 11px 0;
+  background: transparent;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--coast-line);
+  text-align: left;
+}
+dialog.reading-dialog.coast-dialog[open] .coast-search-page header button {
+  width: auto;
+  display: block;
+  white-space: nowrap;
+  background: none;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  color: var(--coast-focus);
+}
+dialog.reading-dialog.coast-dialog[open] .coast-search-page header {
+  margin: 10px 0 2px;
+}
+@media (max-width: 767px) {
+  dialog.reading-dialog.coast-dialog[open][data-page] {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+  dialog.reading-dialog.coast-dialog[open][data-page] > div > header {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0;
+    align-items: start;
+    padding: 0 24px 20px;
+  }
+  dialog.reading-dialog.coast-dialog[open][data-page] > div > header h2 {
+    font-size: 32px;
+  }
+  dialog.reading-dialog.coast-dialog[open][data-page] > div > header::before {
+    display: none;
+  }
+  dialog.reading-dialog.coast-dialog[open][data-page] > div > header button {
+    background: none;
+    margin-left: -14px;
+  }
+}

@@ -1,3 +1,8 @@
+import { usePageSnapshot } from "../lib/usePageSnapshot";
+import { languageLabel } from "./languageLabel";
+import StreakCalendar from "./StreakCalendar";
+import { TimeStats } from "../coast/studio/TimeStats";
+import CoastPage from "./CoastPage";
 import LoadingLabel from "./LoadingLabel";
 // The learning-time tab of Stats (SV-22), rendering SV-21's engagement data.
 //
@@ -50,9 +55,8 @@ import FaultNotice from "./FaultNotice";
  *  The streak is computed by walking backwards through the loaded days, so it
  *  can only ever be as long as the window it is given — defaulting the view to
  *  "Today" would otherwise cap the Streak card at 1 and quietly under-report
- *  it. One request serves both: the fetch covers this much, the charts show
- *  the selected slice. */
-const STREAK_WINDOW_DAYS = 30;
+ *  it. The calendar uses the same independent 90-day history. */
+const STREAK_WINDOW_DAYS = 90;
 
 const RANGES = [
   { days: 1, label: "Today" },
@@ -61,19 +65,37 @@ const RANGES = [
   { days: 90, label: "90 days" },
 ] as const;
 
-export default function EngagementStats() {
+export default function EngagementStats({
+  coast = false,
+}: { coast?: boolean } = {}) {
+  const [selected, select] = useState<number>();
+  const [calendar, setCalendar] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [detail, showDetail] = useState(false);
+  useEffect(() => {
+    if (!detail) return;
+    function back(event: Event) {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      if (advanced) setAdvanced(false);
+      else showDetail(false);
+    }
+    window.addEventListener("savi:native-back", back);
+    return () => window.removeEventListener("savi:native-back", back);
+  }, [detail, advanced]);
   const lang = useAppLang();
-  // Today by default: the first question on opening Stats is "how am I doing
-  // right now", and a 30-day view answers a slower one. The narrower window is
-  // also the cheaper fetch.
-  const [rangeDays, setRangeDays] = useState<number>(1);
-  const [report, setReport] = useState<EngagementReport | null>(null);
+  const [rangeDays, setRangeDays] = useState<number>(coast ? 7 : 1);
+  const { timeZone, start: todayStart } = useLocalDay();
+  const dayKey = JSON.stringify([lang, timeZone, todayStart]);
+  const [report, setReport] = usePageSnapshot<EngagementReport | null>(
+    "report:" + dayKey + ":" + rangeDays,
+    null,
+  );
   const [error, setError] = useState<SaviError | null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [showTable, setShowTable] = useState(false);
 
-  const { timeZone, start: todayStart } = useLocalDay();
   // The same account/language library used by Re-listen includes local,
   // synced and saved episodes. Names refresh when that library changes.
   const library = useShowLibrary();
@@ -104,9 +126,13 @@ export default function EngagementStats() {
   //
   // Keyed on the DAY, not the range, so switching 7d/30d/90d never refetches
   // it — this runs once per day per language.
-  const [streakDays, setStreakDays] = useState<LocalDay[]>([]);
+  const [streakDays, setStreakDays] = usePageSnapshot<LocalDay[]>(
+    "streak:" + dayKey,
+    [],
+  );
   useEffect(() => {
     let cancelled = false;
+
     const from = startOfLocalDay(todayStart, timeZone, 1 - STREAK_WINDOW_DAYS);
     api
       .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
@@ -208,7 +234,43 @@ export default function EngagementStats() {
       </div>
     </div>
   );
-  if (loading || error) {
+  if (coast && !advanced && ((loading && !report) || (error && !report))) {
+    return (
+      <CoastPage
+        page="stats"
+        onCommand={(cmd) => {
+          if (cmd === "statsBack") showDetail(false);
+        }}
+      >
+        <TimeStats
+          data={{
+            language: languageLabel(lang),
+            days: [{ amount: [0, 0, 0, 0], label: "", height: 0 }],
+            day: 0,
+            streak: "",
+            total: "",
+            average: "",
+          }}
+          activity={detail ? <span /> : null}
+          status={
+            error ? (
+              <>
+                <p role="alert">Your learning time could not be loaded.</p>
+                <button type="button" onClick={() => setRetry((n) => n + 1)}>
+                  Retry
+                </button>
+              </>
+            ) : (
+              <p role="status">
+                <LoadingLabel>Loading learning time…</LoadingLabel>
+              </p>
+            )
+          }
+        />
+      </CoastPage>
+    );
+  }
+  if ((loading && !report) || (error && !report)) {
     return (
       <div className="flex flex-col gap-5">
         {rangePicker}
@@ -240,6 +302,139 @@ export default function EngagementStats() {
     streakDays.length > 0 ? streakDays : days,
     today,
   );
+  if (coast && !advanced && days.length) {
+    const peak = Math.max(1, ...days.map((d) => d.totalMs));
+    const minutes = (ms: number) => Math.round(ms / 60000);
+    function point({ day, totalMs, byKind: k }: LocalDay) {
+      return {
+        label: new Date(day + "T12:00:00").toLocaleDateString(
+          undefined,
+          rangeDays > 7
+            ? { month: "short", day: "numeric" }
+            : { weekday: "short" },
+        ),
+        amount: [
+          minutes(totalMs),
+          minutes(k.listenMs + k.relistenMs + k.ambientMs),
+          minutes(k.watchMs),
+          minutes(k.flashcardMs),
+        ],
+        height: Math.round((totalMs / peak) * 100),
+      };
+    }
+    const plot = days.map(point);
+    const totals = days.reduce(
+      (sum, { byKind: k }) => [
+        sum[0] + k.listenMs + k.ambientMs + k.relistenMs,
+        sum[1] + k.watchMs,
+        sum[2] + k.flashcardMs,
+        sum[3] + k.chatMs,
+      ],
+      [0, 0, 0, 0],
+    );
+    const categories = ["Listening", "Watching", "Review", "Chat"].slice(
+      0,
+      totals[3] ? 4 : 3,
+    );
+    const activity = detail ? (
+      <section className="activity-summary">
+        <div className="flex pair">
+          <h2>{rangeDays === 1 ? "Today" : rangeDays + "-day total"}</h2>
+          <h3>{windowTotal ? formatDuration(windowTotal) : "0 min"}</h3>
+        </div>
+        <div className="activity-bar" aria-hidden="true">
+          {categories.map((name, i) => (
+            <i key={name} style={{ flexGrow: totals[i] }} />
+          ))}
+        </div>
+        <div>
+          {categories.map((name, i) => (
+            <div key={name} className="activity-row">
+              <i />
+              {name}
+              <strong>
+                {totals[i] >= 3600000
+                  ? formatDuration(totals[i])
+                  : minutes(totals[i]) + " min"}
+              </strong>
+            </div>
+          ))}
+        </div>
+        {rangeDays > 1 && (
+          <>
+            <div className="activity-row">
+              Days active
+              <strong>
+                {days.filter((d) => d.totalMs > 0).length} of {days.length}
+              </strong>
+            </div>
+            <div className="activity-row">
+              Daily average
+              <strong>{minutes(windowTotal / days.length)} min</strong>
+            </div>
+          </>
+        )}
+        {importedTotal > 0 && (
+          <div className="activity-row">
+            Imported estimate<strong>{formatDuration(importedTotal)}</strong>
+          </div>
+        )}
+        <button className="link" data-command="activityMore">
+          {rangeDays === 1
+            ? "Hourly activity and sources"
+            : "Activity breakdown and sources"}
+        </button>
+      </section>
+    ) : null;
+    const week = streakDays.slice(-7).map((d) => ({
+      ...point(d),
+      label: new Date(d.day + "T12:00:00").toLocaleDateString(undefined, {
+        weekday: "short",
+      }),
+    }));
+    return (
+      <div className={detail ? "coast-activity" : "contents"}>
+        <CoastPage
+          page="stats"
+          onPeriod={(n) => {
+            select(undefined);
+            setRangeDays(n);
+          }}
+          onCommand={(cmd) => {
+            if (cmd.startsWith("day:")) select(Number(cmd.slice(4)));
+            if (cmd === "toggle:$statTable") setShowTable((v) => !v);
+            if (cmd === "statsBack") showDetail(false);
+            if (cmd === "activityMore") setAdvanced(true);
+            if (cmd === "go:activity") showDetail(true);
+            if (cmd === "go:streak") setCalendar(true);
+          }}
+        >
+          <TimeStats
+            data={{
+              language: languageLabel(lang),
+              days: plot,
+              day: Math.min(selected ?? plot.length - 1, plot.length - 1),
+              streak: streak + (streak === 1 ? " day" : " days"),
+              total: windowTotal ? formatDuration(windowTotal) : "0 min",
+              average: minutes(windowTotal / days.length) + " min / day",
+            }}
+            activity={activity}
+            week={week.length ? week : plot.slice(-7)}
+            secondary="Watching"
+            period={rangeDays}
+            table={showTable}
+          />
+        </CoastPage>
+        {calendar && (
+          <StreakCalendar
+            days={streakDays.length ? streakDays : days}
+            streak={streak}
+            close={() => setCalendar(false)}
+          />
+        )}
+      </div>
+    );
+  }
   const activeDays = days.filter((d) => d.totalMs > 0).length;
   const isToday = rangeDays === 1;
   const activeHours = hours.filter((h) => h.totalMs > 0).length;
@@ -251,6 +446,15 @@ export default function EngagementStats() {
 
   return (
     <div className="flex flex-col gap-5">
+      {coast && (
+        <button
+          aria-label="Back to Activity details"
+          className="coast-picker"
+          onClick={() => setAdvanced(false)}
+        >
+          <span aria-hidden="true">‹</span> Activity details
+        </button>
+      )}
       {rangePicker}
 
       {/* Today collapses the two multi-day figures — a one-day average is the

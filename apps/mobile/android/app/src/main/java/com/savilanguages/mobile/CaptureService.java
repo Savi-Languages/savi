@@ -19,6 +19,15 @@ public class CaptureService extends Service {
   private MediaProjection projection;
   private CaptureStore store;
   private boolean started;
+  private Notification.Builder ongoing;
+  private long lastProgress;
+  private void progress(long elapsed){
+    if(stopping.get()||instance!=this||ongoing==null)return;
+    CaptureProgress p=new CaptureProgress(elapsed);
+    ongoing.setSubText(p.label()).setProgress(
+        CaptureProgress.PART_SECONDS,p.seconds,false);
+    getSystemService(NotificationManager.class).notify(4032,ongoing.build());
+  }
   private final Handler main=new Handler(Looper.getMainLooper());
   private final Runnable deadline=this::stopCapture;
   @Override public void onCreate(){super.onCreate();instance=this;pendingOwner=null;}
@@ -35,11 +44,15 @@ public class CaptureService extends Service {
       nm.createNotificationChannel(new NotificationChannel("savi-capture","Device audio recording",NotificationManager.IMPORTANCE_LOW));
       PendingIntent stop=PendingIntent.getService(this,0,new Intent(this,CaptureService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
       PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-      Notification notification=new Notification.Builder(this,"savi-capture")
-        .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Savi is recording device audio")
+      ongoing=new Notification.Builder(this,"savi-capture")
+        .setSmallIcon(R.drawable.ic_soak_notification)
+        .setContentTitle("Recording device audio")
         .setContentText("Audio stays on this device · 10-minute parts · up to 4 hours")
-        .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop recording",stop).build()).build();
-      startForeground(4032,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        .setUsesChronometer(true).setOnlyAlertOnce(true)
+        .setSubText(new CaptureProgress(0).label())
+        .setProgress(CaptureProgress.PART_SECONDS,0,false)
+        .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop recording",stop).build());
+      startForeground(4032,ongoing.build(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
       // A foreground-service launch must acknowledge its notification even if
       // sign-out raced the already-granted projection result. Stop before any
       // store/projection/audio work when that account is no longer selected.
@@ -81,7 +94,15 @@ public class CaptureService extends Service {
       while(!stopping.get()&&!segments.full()){
         int n=recorder.read(samples,0,samples.length,AudioRecord.READ_BLOCKING);
         if(n<0){if(stopping.get())break;throw new Exception("Device audio stopped unexpectedly");}
-        if(n>0){segments.write(samples,n);durationMs=segments.durationMs();}
+        if(n>0){
+          segments.write(samples,n);
+          durationMs=segments.durationMs();
+          if(durationMs-lastProgress>=5000){
+            long elapsed=durationMs;
+            lastProgress=elapsed;
+            main.post(()->progress(elapsed));
+          }
+        }
         else Thread.sleep(10);
       }
     }catch(Exception failure){error="Recording was interrupted. Completed parts are saved. Check available device storage and try again.";}

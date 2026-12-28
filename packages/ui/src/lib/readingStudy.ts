@@ -1,9 +1,17 @@
+import { importedReadingTokens } from "./readingExpression";
+import {
+  applyKnownVocabulary,
+  refreshKnownVocabulary,
+} from "./knownVocabulary";
 import { displayTitle, showOf } from "./episodeDisplay";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { SidecarLine } from "./types";
 import { api } from "./instances";
+import { ApiError } from "./api";
 import { studyApi } from "./studyApi";
-import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
+import type { AnnotatedResponse, Bucket } from "./types";
+import { studyProgress } from "./studyProgress";
+import type { WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingSentence, ReadingWord } from "./reading";
 export interface ReadingToken extends ReadingWord {
   /**
@@ -17,7 +25,12 @@ export interface ReadingToken extends ReadingWord {
   characterSelection?: "word" | "range";
   lemma?: string;
   status?:
-    "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence";
+    | "known"
+    | "studied"
+    | "encountered"
+    | "new_to_baseline"
+    | "no_evidence"
+    | null;
   reportable?: boolean;
 }
 export interface ReadingEvidence {
@@ -34,6 +47,124 @@ export function readingEvidence(
   return api.getJson(
     `/v2/reading/${id}/evidence?offset=${offset}&count=${count}`,
   );
+}
+type ReadingEvidenceLoader = (
+  id: string,
+  offset: number,
+  count: number,
+) => Promise<ReadingEvidence>;
+type EpisodeAnalyzer = (
+  episodeId: string,
+  lang: string,
+  lines: { index: number; text: string }[],
+) => Promise<AnnotatedResponse>;
+interface ReadingEvidenceOptions {
+  load?: ReadingEvidenceLoader;
+  analyze?: EpisodeAnalyzer;
+  /** The user enabled a display aid that requires lexical analysis. */
+  enhanceLocalEpisode?: boolean;
+}
+const statusForBucket = (bucket?: Bucket): ReadingToken["status"] =>
+  bucket === "known"
+    ? "known"
+    : bucket === "word_box"
+      ? "studied"
+      : bucket === "new"
+        ? "new_to_baseline"
+        : "no_evidence";
+async function analyzeEpisode(
+  episodeId: string,
+  lang: string,
+  lines: { index: number; text: string }[],
+): Promise<AnnotatedResponse> {
+  const result = await api.postJson<{ annotated: AnnotatedResponse }>(
+    "/v2/study/episode",
+    { episodeId, lang, lines },
+  );
+  return result.annotated;
+}
+export async function readingEvidenceForDocument(
+  document: ReadingDocument,
+  offset: number,
+  count: number,
+  loadOrOptions:
+    ReadingEvidenceLoader | ReadingEvidenceOptions = readingEvidence,
+): Promise<ReadingEvidence> {
+  const options =
+    typeof loadOrOptions === "function"
+      ? { load: loadOrOptions }
+      : loadOrOptions;
+  const load = options.load ?? readingEvidence;
+  try {
+    const evidence = await load(document.id, offset, count);
+    if (document.lang === "ja") await refreshKnownVocabulary();
+    const annotated = applyKnownVocabulary({
+      lang: document.lang,
+      lines: evidence.sentences.map((s) => ({
+        index: s.index,
+        tokens: s.tokens,
+      })),
+    } as AnnotatedResponse);
+    return {
+      ...evidence,
+      sentences: annotated.lines.map((l) => ({
+        index: l.index,
+        tokens: l.tokens as ReadingToken[],
+      })),
+    };
+  } catch (error) {
+    // Captured transcripts intentionally remain local while transcript sync is
+    // disabled. A missing cloud record must not disable lookup. Only an enabled
+    // display aid may request transient, read-only analysis; the Reading record
+    // itself is never uploaded here.
+    if (!(document.source && error instanceof ApiError && error.status === 404))
+      throw error;
+    const sentences = document.sentences.slice(offset, offset + count);
+    if (options.enhanceLocalEpisode && document.lang === "ja") {
+      const analyzed = await (options.analyze ?? analyzeEpisode)(
+        document.source.episodeId,
+        document.lang,
+        sentences.map((sentence, index) => ({
+          index: offset + index,
+          text: sentence.text,
+        })),
+      );
+      const annotated = applyKnownVocabulary(analyzed);
+      return {
+        sentences: annotated.lines.map((line) => ({
+          index: line.index,
+          tokens: line.tokens.map((token) => {
+            // A dictionary lookup may merge function words (まし + た) and invent
+            // a lookup lemma. Only analyzer content is vocabulary evidence.
+            const reportable =
+              token.reportable ??
+              (token.parts?.length
+                ? token.parts.some((part) => !!part.lemma)
+                : !!token.lemma);
+            return {
+              text: token.text,
+              reading: token.reading,
+              lemma: token.lemma,
+              status: reportable
+                ? (token.status ?? statusForBucket(token.bucket))
+                : undefined,
+              reportable,
+            };
+          }),
+        })),
+        baseline: "account_history",
+        ankiObservedAtMs: null,
+      };
+    }
+    return {
+      sentences: sentences.map((sentence, index) => ({
+        index: offset + index,
+        tokens: readingTokens(sentence.text, sentence.words, undefined),
+      })),
+      baseline: "local_transcript",
+      ankiObservedAtMs: null,
+    };
+  }
 }
 /**
  * Imported word timings may cover part of a sentence. Never invent timings for
@@ -71,6 +202,7 @@ export function readingTokens(
       return [
         {
           ...token,
+          status: token.reportable === false ? undefined : token.status,
           ...(complete
             ? {
                 reading:
@@ -88,21 +220,10 @@ export function readingTokens(
       ];
     });
   }
-  if (words?.length) {
-    const out: ReadingToken[] = [];
-    let cursor = 0;
-    for (const word of words) {
-      const at = text.indexOf(word.text, cursor);
-      if (at < 0) continue;
-      if (at > cursor)
-        out.push(...segmentReadingText(text.slice(cursor, at), lang));
-      out.push({ ...word, lemma: word.text });
-      cursor = at + word.text.length;
-    }
-    if (cursor < text.length)
-      out.push(...segmentReadingText(text.slice(cursor), lang));
-    return out;
-  }
+  if (words?.length)
+    return importedReadingTokens(text, words, (piece) =>
+      segmentReadingText(piece, lang),
+    );
   return segmentReadingText(text, lang);
 }
 // All cues in a transcript normally share a locale. Retain just that segmenter.
@@ -229,27 +350,10 @@ export function listeningReviewItem(
   );
 }
 
-export async function saveReadingTarget(
-  item: WatchReviewItem,
-  admit: boolean,
-): Promise<WatchReviewItem> {
-  const saved = await watchReviewRequest<WatchReviewItem>("", "POST", {
-    ...item,
-    kind: "bookmark",
-  });
-  if (!admit) return saved;
-  return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
-    rating: "admit",
-    actionId: crypto.randomUUID(),
-  });
+export function saveReadingTarget(item: WatchReviewItem, admit: boolean) {
+  return studyProgress().write(item, admit ? "admit" : "bookmark");
 }
 
-export async function markReadingKnown(
-  item: WatchReviewItem,
-): Promise<WatchReviewItem> {
-  const saved = await saveReadingTarget(item, false);
-  return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
-    rating: "already_known",
-    actionId: crypto.randomUUID(),
-  });
+export function markReadingKnown(item: WatchReviewItem) {
+  return studyProgress().write(item, "already_known");
 }

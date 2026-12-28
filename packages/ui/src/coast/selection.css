@@ -1,0 +1,202 @@
+dialog.coast-dialog[open]:has(dialog[open] .coast-selection) {
+  visibility: hidden;
+}
+dialog.coast-dialog[open]:has(dialog[open] .coast-selection)::backdrop {
+  background: transparent;
+}
+dialog.reading-dialog.coast-dialog[open]:has(
+    > div > .reading-dialog-body > .coast-selection
+  ) {
+  visibility: visible;
+  max-height: min(86dvh, var(--coast-sheet-height, 100dvh));
+  overflow: hidden;
+}
+dialog.coast-dialog[open]:has(> div > .reading-dialog-body > .coast-selection)
+  > div {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+dialog.coast-dialog[open]:has(> div > .reading-dialog-body > .coast-selection)
+  > div
+  > .reading-dialog-body {
+  overflow-y: auto;
+  padding-bottom: 15px;
+}
+.coast-selection .reading-small {
+  color: var(--coast-muted);
+  font:
+    400 14px/1.5 DM,
+    sans-serif;
+  margin: 0 0 20px;
+}
+.coast-selection .reading-character-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+dialog.coast-dialog[open] .coast-selection .reading-character-grid button {
+  min-width: 0;
+  width: 37px;
+  padding: 0;
+  min-height: 43px;
+  border-radius: 8px;
+  border: 0;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  font:
+    550 18px/1.5 "Yu Mincho",
+    serif;
+}
+dialog.coast-dialog[open]
+  .coast-selection
+  .reading-character-grid
+  button[aria-pressed="true"] {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.coast-range-preview {
+  margin-top: 22px;
+  border-radius: 18px;
+  padding: 18px;
+  background: var(--coast-wash);
+  overflow-wrap: anywhere;
+}
+.coast-range-preview > span {
+  font:
+    650 12px/1.4 DM,
+    sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  display: block;
+  color: var(--coast-muted);
+}
+.coast-range-preview strong {
+  display: block;
+  margin-top: 8px;
+  font:
+    550 21px/1.5 "Yu Mincho",
+    serif;
+}
+dialog.coast-dialog[open] .coast-range-preview > button {
+  display: block;
+  border: none;
+  min-height: 38px;
+  background: none;
+  padding: 0;
+  color: var(--coast-focus);
+  font:
+    600 14px/1.4 DM,
+    sans-serif;
+}
+
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open].reading-dialog-sheet:has(
+      .coast-sentence
+    ) {
+    height: auto;
+    max-height: 80dvh;
+  }
+}
+dialog.reading-dialog.coast-dialog[open]:has(.coast-sentence)
+  > div
+  > .reading-dialog-body {
+  flex: auto;
+  padding-bottom: 10px;
+}
+.coast-sentence > small {
+  display: block;
+  text-transform: uppercase;
+  font:
+    650 12px/1.5 DM,
+    sans-serif;
+  color: var(--coast-muted);
+  letter-spacing: 0.08em;
+}
+dialog.coast-dialog[open] .coast-sentence .reading-quote-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 10px;
+  background: none;
+  padding: 0;
+  margin: 0;
+}
+dialog.coast-dialog[open] .coast-sentence .reading-quote {
+  grid-column: 1/-1;
+  font:
+    550 23px/2 "Yu Mincho",
+    serif;
+  margin: 10px 0 15px;
+  padding: 0;
+}
+.coast-sentence rt {
+  font-size: 0.45em;
+}
+dialog.coast-dialog[open]
+  .coast-sentence
+  :is(.reading-quote-play, .coast-translate) {
+  position: static;
+  border-radius: 30px;
+  min-height: 48px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  font:
+    600 16px DM,
+    sans-serif;
+  border: 0;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+}
+dialog.coast-dialog[open] .coast-sentence .reading-quote-play {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.coast-sentence ~ .reader-disclosure {
+  border-top: 1px solid var(--coast-line);
+  padding: 0;
+}
+.coast-sentence ~ .reader-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font:
+    600 16px DM,
+    sans-serif;
+  min-height: 64px;
+  color: var(--coast-ink);
+}
+.coast-sentence ~ .reader-disclosure summary svg:first-child {
+  padding: 10px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.coast-sentence ~ .reader-disclosure summary svg:last-child {
+  margin-left: auto;
+}
+
+dialog.coast-dialog[open] .coast-sentence .reading-quote-card {
+  border: 0;
+}
+dialog.coast-dialog[open] .coast-sentence .reading-quote .reading-word {
+  display: inline;
+  background: transparent;
+  border: none;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  min-height: 0;
+}
+dialog.coast-dialog[open] .coast-sentence .reading-quote .reading-word:hover {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+dialog.coast-dialog[open] .coast-sentence ~ .reader-disclosure {
+  margin-top: -12px;
+}

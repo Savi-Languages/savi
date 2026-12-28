@@ -9,6 +9,15 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 public class CaptureSegmentsTest {
+  @Test public void notificationFollowsPartBoundaries() {
+    assertEquals("Part 1 of 24",new CaptureProgress(0).label());
+    assertEquals(599,new CaptureProgress(599999).seconds);
+    assertEquals("Part 2 of 24",new CaptureProgress(600000).label());
+    assertEquals(0,new CaptureProgress(600000).seconds);
+    assertEquals("Part 24 of 24",
+        new CaptureProgress(CaptureSegments.SESSION_MS).label());
+    assertEquals(600,new CaptureProgress(CaptureSegments.SESSION_MS).seconds);
+  }
   @Rule public TemporaryFolder temp=new TemporaryFolder();
   private List<CaptureStore.Entry> parts(CaptureStore store) throws Exception {
     List<CaptureStore.Entry> entries=store.list(null);entries.sort(Comparator.comparingInt(e->e.partNumber));return entries;

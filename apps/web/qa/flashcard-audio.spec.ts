@@ -37,7 +37,7 @@ test("credits only the example that actually started speaking", async ({
       Object.defineProperty(window, name, { configurable: true, value });
   });
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
   await page.getByRole("button", { name: "Play this line (o)" }).click();
   await page.evaluate(() => {
     const { utterances } = (window as Window & { voiceProbe: VoiceProbe })

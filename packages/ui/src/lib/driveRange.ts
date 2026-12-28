@@ -60,7 +60,11 @@ export function driveAudioHeaders(
   plan: DriveRangePlan,
   total: number | null,
 ): Record<string, string> {
-  const headers: Record<string, string> = { "content-type": DRIVE_AUDIO_MIME };
+  // A new player in this tab may belong to a different Drive account.
+  const headers: Record<string, string> = {
+    "content-type": DRIVE_AUDIO_MIME,
+    "cache-control": "private, no-store",
+  };
   // Only advertise range support when we know the size well enough to honour
   // it.
   if (total !== null) headers["accept-ranges"] = "bytes";

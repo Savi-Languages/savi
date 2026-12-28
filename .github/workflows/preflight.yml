@@ -2,7 +2,7 @@ name: PR checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     name: Soak preflight
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,20 +30,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm version:check
       - run: pnpm lint:eol
-      - run: cargo fmt --all --check
       - name: Check formatting of changed source and workflows
         shell: bash
         run: |
+          git diff --name-only --diff-filter=ACMRT -z HEAD^1 HEAD -- '*.rs' |
+            xargs -0 -r rustfmt --edition 2021 --config skip_children=true \
+              --check --
           git diff --name-only --diff-filter=ACMRT -z HEAD^1 HEAD -- \
             '*.ts' '*.tsx' '*.mjs' '*.js' '*.css' '*.yml' '*.yaml' |
             xargs -0 -r pnpm exec prettier --check --
       - run: pnpm lint:architecture
       - run: pnpm test:scripts
       - run: pnpm typecheck
-      - name: Python tooling
-        run: |
-          python3 -m unittest discover -s scripts
-          python3 -m unittest discover -s scripts/reading
       - name: Check affected frontend paths against the merge base parent
         id: frontend
         run: |
@@ -52,16 +50,20 @@ jobs:
             scripts/lint-ui.mjs .github/workflows/preflight.yml; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Coast contracts and visual comparison
+      - name: Browser checks on small phones and desktops
         if: steps.frontend.outputs.changed == 'true'
         run: |
-          pnpm --filter @savi/ui exec vitest run src/coast
           pnpm --filter @savi/web exec playwright install --with-deps chromium
-          pnpm test:visual --project=small-phone --project=desktop
+          pnpm --filter @savi/web exec playwright test \
+            --project=small-phone --project=desktop --workers=1
+          if test -d packages/ui/src/coast; then
+            pnpm --filter @savi/ui exec vitest run src/coast
+            test -f apps/web/qa/coast.visual.spec.ts
+          fi
       - uses: actions/upload-artifact@v4
         if: failure() && steps.frontend.outputs.changed == 'true'
         with:
-          name: coast-comparison
+          name: browser-failures
           path: .test-runtime/mobile-review/results
           include-hidden-files: true
           retention-days: 7

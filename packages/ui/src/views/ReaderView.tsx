@@ -1,3 +1,24 @@
+import { api } from "../lib/instances";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
+import { useWarmStudyProgress } from "../lib/studyProgress";
+import { MiniPlayer, useDock } from "./MiniPlayer";
+import BookCover from "./BookCover";
+import ReadingExport from "./ReadingExport";
+import ReadingExportQueue from "./ReadingExportQueue";
+import { readingFile } from "../lib/readingExport";
+import { readingAccountScope } from "../lib/readingRepository";
+import BookAudio from "./BookAudio";
+import ReadingCredits from "./ReadingCredits";
+import ReadingConflict from "./ReadingConflict";
+import BookDetails from "./BookDetails";
+import FindBook from "./FindBook";
+import { languageLabel } from "./languageLabel";
+import { ToolRow } from "./ToolRow";
+import { TextAppearance } from "./ReaderAppearance";
+import { Glyph } from "../coast/studio/Glyph";
+import "../coast/book.css";
+import { navigate, readerOrigin, useRoute } from "../lib/navigation";
 import LoadingLabel from "./LoadingLabel";
 import {
   Fragment,
@@ -13,11 +34,16 @@ import {
 import Icon from "./Icon";
 import { captionDialoguePositions } from "../lib/captionDialogue";
 import { scrollToPlaybackLine } from "../lib/scrollToPlaybackLine";
-import { exportFile } from "../lib/fileExport";
-import { hasAnkiFileExport } from "../lib/ankiFileExport";
+import {
+  type FileExport,
+  canChooseDestination,
+  exportFile,
+  saveToDevice,
+} from "../lib/fileExport";
+
 import { ReadingRepository } from "../lib/readingRepository";
 import { usePassageContact } from "../lib/vocabularyEvidence";
-import ReadingExportQueue from "./ReadingExportQueue";
+
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { hiraganaReading } from "../lib/readingFurigana";
 import {
@@ -35,7 +61,7 @@ import {
 import { useReadingPreferences } from "../lib/readingPreferences";
 import { matchesLanguage } from "../lib/languageTag";
 import {
-  readingEvidence,
+  readingEvidenceForDocument,
   readingTokens,
   readingReviewItem,
   type ReadingEvidence,
@@ -58,11 +84,22 @@ import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
 import "../reading.css";
 const PAGE_SIZE = 24;
+const readingStatusLabel: Record<
+  NonNullable<ReadingToken["status"]>,
+  string
+> = {
+  known: "known",
+  studied: "learning",
+  encountered: "seen before",
+  new_to_baseline: "new to your recorded history",
+  no_evidence: "unassessed",
+};
 const blankPlayback: ReadingPlayback = {
   timeMs: 0,
   durationMs: 0,
   playing: false,
   active: -1,
+  displayActive: -1,
   rate: 1,
   intensive: false,
   waiting: false,
@@ -71,7 +108,8 @@ const blankPlayback: ReadingPlayback = {
 };
 function time(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const minutes = String(Math.floor(s / 60)).padStart(2, "0");
+  return minutes + ":" + String(s % 60).padStart(2, "0");
 }
 function BookWordStudy({
   document,
@@ -104,7 +142,20 @@ export default function ReaderView({
   onBack: () => void;
   fromShow?: boolean;
 }) {
-  const backLabel = fromShow ? "Back to episodes" : "Back to reading library";
+  const route = useRoute();
+  const encounter =
+    route.page === "reading" && route.bookId === id
+      ? route.encounter
+      : undefined;
+  const origin = readerOrigin();
+  const backLabel =
+    origin === "/home"
+      ? "Back to Home"
+      : origin === "/stats/saved"
+        ? "Back to Saved"
+        : fromShow
+          ? "Back to episodes"
+          : "Back to reading library";
   const repository = useMemo(() => new ReadingRepository(), []),
     [loaded, setLoaded] = useState<ReadingRecord | null>(null),
     [attempt, setAttempt] = useState(0),
@@ -128,7 +179,7 @@ export default function ReaderView({
   }, [id, repository, attempt]);
   if (!loaded || loaded.document.id !== id)
     return (
-      <div className="reading-loading">
+      <div className="reading-loading coast-opening">
         <button onClick={onBack}>{backLabel}</button>
         <p role={error ? "alert" : "status"}>
           {error || <LoadingLabel>Opening your book…</LoadingLabel>}
@@ -144,22 +195,35 @@ export default function ReaderView({
       initial={loaded}
       repository={repository}
       onBack={onBack}
+      showBookmarks={!encounter && origin === "/stats/saved"}
+      showOptions={
+        route.page === "reading" && route.bookId === id && route.bookOptions
+      }
+      encounter={encounter}
       backLabel={backLabel}
     />
   );
 }
 export function ReaderSession({
+  encounter,
   initial,
   repository,
   onBack,
+  showOptions = false,
+  showBookmarks = false,
   backLabel = "Back to reading library",
 }: {
   initial: ReadingRecord;
   repository: ReadingRepository;
   onBack: () => void;
+  showOptions?: boolean;
+  showBookmarks?: boolean;
+  encounter?: { index: number; text: string; listen: boolean };
   backLabel?: string;
 }) {
+  const dock = useDock();
   const { document: doc } = initial;
+  useWarmStudyProgress();
   const isJapanese = matchesLanguage(doc.lang, "ja");
   const dialogue = useMemo(
     () => doc.source && captionDialoguePositions(doc.sentences, doc.lang),
@@ -170,6 +234,7 @@ export function ReaderSession({
     [error, setError] = useState(""),
     [syncing, setSyncing] = useState(false),
     [exporting, setExporting] = useState(false);
+  const baseline = useRef(initial.progress);
   const progress = useRef(initial.progress),
     saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     mounted = useRef(true),
@@ -180,6 +245,45 @@ export function ReaderSession({
     update: preferences,
     status: preferenceStatus,
   } = useReadingPreferences(repository.scope);
+  const translationKey =
+    "savi.reading.english-subtitle:" + repository.scope + ":" + doc.id;
+  const [showEnglish, setShowEnglish] = useState(() => {
+    try {
+      return localStorage.getItem(translationKey) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const translateRef = useRef(showEnglish);
+  useEffect(() => {
+    translateRef.current = showEnglish;
+    try {
+      localStorage.setItem(translationKey, String(showEnglish));
+    } catch {}
+    return () => {
+      translateRef.current = false;
+    };
+  }, [translationKey, showEnglish]);
+  const translationLoader = useMemo(
+    () =>
+      new SubtitleTranslationLoader(
+        new ReadingStudyCache(repository),
+        async (text, target, source) => {
+          const check = () => {
+            if (
+              !translateRef.current ||
+              readingAccountScope() !== repository.scope
+            )
+              throw Error("Reading translation is no longer active.");
+          };
+          check();
+          const result = await api.translate(text, target, source);
+          check();
+          return result;
+        },
+      ),
+    [repository],
+  );
   // Playback can move the visible passage without changing saved progress.
   const [location, setLocation] = useState(initial.progress.sentence);
   const page = Math.floor(location / PAGE_SIZE);
@@ -197,8 +301,8 @@ export function ReaderSession({
     }),
     [follow, setFollow] = useState(true),
     [settings, setSettings] = useState(false),
-    [exportQueue, setExportQueue] = useState(false),
-    [contents, setContents] = useState(false);
+    [options, setOptions] = useState(showOptions),
+    [contents, setContents] = useState(showBookmarks);
   const [selection, setSelection] = useState<{
       index: number;
       token?: ReadingToken;
@@ -217,6 +321,7 @@ export function ReaderSession({
     [audioStatus, setAudioStatus] = useState<string | null>(null),
     [audioRevision, setAudioRevision] = useState(0),
     [playback, setPlayback] = useState(blankPlayback);
+  const [playNext, setPlayNext] = useState(true);
   const [episodeEnded, setEpisodeEnded] = useState(false);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const scrub = useRef<{ pointerId: number; ms?: number } | null>(null);
@@ -246,9 +351,7 @@ export function ReaderSession({
   const restoringPosition = useRef(false);
   async function flush() {
     scrollCheckpoint.current?.();
-    const position = controller.current?.positionRestored
-      ? controller.current.snapshot().timeMs
-      : undefined;
+    const position = controller.current?.checkpointPositionMs;
     if (position !== undefined && position !== progress.current.audioMs) {
       progress.current = { ...progress.current, audioMs: position };
       progressRevision.current++;
@@ -257,7 +360,12 @@ export function ReaderSession({
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
-    const saved = await repository.save(doc.id, progress.current, true);
+    const saved = await repository.save(
+      doc.id,
+      progress.current,
+      baseline,
+      "checkpoint",
+    );
     void repository
       .sync(doc.id)
       .then((result) => {
@@ -307,6 +415,7 @@ export function ReaderSession({
       remote.progress.sentence !== progress.current.sentence ||
       remote.progress.audioMs !== progress.current.audioMs;
     confirmedVersion.current = remote.version;
+    baseline.current = remote.progress;
     progress.current = remote.progress;
     setRecord(remote);
     setHasCloudCopy(remote.version > 0);
@@ -390,6 +499,10 @@ export function ReaderSession({
     setAudioStatus(null);
     const resolve = async () => {
       if (doc.source) return resolveEpisodeReadingAudio(repository, record);
+      const durable = await repository.audioSource(doc.id);
+      if (readingAccountScope() !== repository.scope)
+        throw Error("Account changed. Reopen this book.");
+      if (durable) return { url: durable.url };
       const blob = await loadReadingAudio(repository, record);
       if (!blob) return null;
       const url = URL.createObjectURL(blob);
@@ -423,7 +536,7 @@ export function ReaderSession({
     if (!element || !audioUrl) return;
     setPlaybackMediaInfo(element, {
       title: doc.title,
-      artist: doc.author || "Savi Reading",
+      artist: doc.author || "Soak Reading",
       durationMs: Math.max(0, ...doc.sentences.map((s) => s.endMs ?? 0)),
       lineStartsMs: doc.sentences.flatMap((s) =>
         s.startMs === undefined ? [] : [s.startMs],
@@ -433,6 +546,7 @@ export function ReaderSession({
       element,
       doc.sentences,
       holdSelfAudio,
+      0,
       () => {
         if (!doc.source) return;
         changeProgress(
@@ -446,11 +560,30 @@ export function ReaderSession({
     controller.current = player;
     player.setRate(prefs.rate);
     player.setIntensive(prefs.intensive);
-    player.restorePosition(progress.current.audioMs);
+    player.resumeAt(progress.current.audioMs, () => {});
+    let rendered = player.snapshot();
     const unsub = player.subscribe(() => {
       const state = player.snapshot();
       // The modal owns the screen while a pronunciation clip plays.
-      if (!studyOpen.current) setPlayback(state);
+      // Keep transport and passage changes immediate. Limit clock-only renders
+      // on long transcripts, particularly while the player is minimized.
+      if (
+        !studyOpen.current &&
+        (state.playing !== rendered.playing ||
+          state.active !== rendered.active ||
+          state.displayActive !== rendered.displayActive ||
+          state.durationMs !== rendered.durationMs ||
+          state.error !== rendered.error ||
+          !state.playing ||
+          state.repeatCount !== rendered.repeatCount ||
+          state.rate !== rendered.rate ||
+          state.sleepUntil !== rendered.sleepUntil ||
+          state.intensive !== rendered.intensive ||
+          Math.abs(state.timeMs - rendered.timeMs) >= 100)
+      ) {
+        rendered = state;
+        setPlayback(state);
+      }
       if (
         player.positionRestored &&
         (Math.abs(state.timeMs - lastAudioSave.current) >= 3000 ||
@@ -464,7 +597,7 @@ export function ReaderSession({
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: doc.title,
-        artist: doc.author || "Savi Reading",
+        artist: doc.author || "Soak Reading",
       });
       const handle = (
         action: MediaSessionAction,
@@ -488,10 +621,11 @@ export function ReaderSession({
       });
     }
     return () => {
-      if (player.positionRestored)
+      const position = player.checkpointPositionMs;
+      if (position !== undefined)
         progress.current = {
           ...progress.current,
-          audioMs: player.snapshot().timeMs,
+          audioMs: position,
         };
       unsub();
       player.dispose();
@@ -541,8 +675,8 @@ export function ReaderSession({
   useEffect(() => {
     let alive = true;
     setEvidenceError("");
-    if (!hasCloudCopy) return;
-    readingEvidence(doc.id, page * PAGE_SIZE, PAGE_SIZE)
+    if (!hasCloudCopy && !doc.source) return;
+    readingEvidenceForDocument(doc, page * PAGE_SIZE, PAGE_SIZE)
       .then((r) => {
         if (alive)
           setEvidence((previous) => ({
@@ -557,9 +691,7 @@ export function ReaderSession({
       })
       .catch(() => {
         if (alive)
-          setEvidenceError(
-            "Word evidence is unavailable. Text and local audio still work.",
-          );
+          setEvidenceError("Word details are temporarily unavailable.");
       });
     return () => {
       alive = false;
@@ -585,12 +717,19 @@ export function ReaderSession({
           },
     );
     if (persist) changeProgress({ sentence: n });
-    if (seek && doc.sentences[n].startMs !== undefined)
-      controller.current?.seek(doc.sentences[n].startMs!);
+    const startMs = doc.sentences[n].startMs;
+    if (seek && startMs !== undefined)
+      void run(async () => controller.current?.seekToAudio(startMs));
     requestAnimationFrame(() => {
       const row = scroll.current?.querySelector(`[data-sentence="${n}"]`);
       if (row) {
-        row.scrollIntoView({ block: "start", behavior: "instant" });
+        if (n === 0 && scroll.current) scroll.current.scrollTop = 0;
+        else if (scroll.current) {
+          const viewport = scroll.current.getBoundingClientRect();
+          const passage = row.getBoundingClientRect();
+          if (passage.top < viewport.top || passage.bottom > viewport.bottom)
+            row.scrollIntoView({ block: "start", behavior: "instant" });
+        }
         jumpTo.current = null;
       }
     });
@@ -610,7 +749,13 @@ export function ReaderSession({
     if (index !== null) {
       const row = scroll.current?.querySelector(`[data-sentence="${index}"]`);
       if (row) {
-        row.scrollIntoView({ block: "start" });
+        if (index === 0 && scroll.current) scroll.current.scrollTop = 0;
+        else if (scroll.current) {
+          const viewport = scroll.current.getBoundingClientRect();
+          const passage = row.getBoundingClientRect();
+          if (passage.top < viewport.top || passage.bottom > viewport.bottom)
+            row.scrollIntoView({ block: "start" });
+        }
         jumpTo.current = null;
       }
     }
@@ -658,6 +803,7 @@ export function ReaderSession({
     !!spoken && playback.playing && playback.timeMs < spoken.endMs!;
   useEffect(() => {
     if (
+      dock?.hidden ||
       !follow ||
       currentPassage < 0 ||
       (!playback.playing && !playback.waiting)
@@ -771,6 +917,20 @@ export function ReaderSession({
       reportError(e instanceof Error ? e.message : String(e));
     }
   }
+  async function removeLocalAudio() {
+    if (doc.source || syncing || !audioUrl) return;
+    setSyncing(true);
+    await run(async () => {
+      if (readingAccountScope() !== repository.scope)
+        throw Error("Account changed. Reopen this book.");
+      controller.current?.pause();
+      await repository.removeLocalAudio(doc.id);
+      setAudioUrl("");
+      setAudioStatus("Audio removed from this device.");
+      setNotice("Audio removed. Your book and progress are still here.");
+    });
+    setSyncing(false);
+  }
   async function replace(file: File | undefined) {
     if (!file) return;
     if (file.size > 500 * 1024 * 1024) {
@@ -780,27 +940,43 @@ export function ReaderSession({
     controller.current?.pause();
     await run(async () => {
       await repository.setAudio(doc.id, file);
+      setNotice("");
       changeProgress({ audioFileId: null }, true);
       setAudioRevision((n) => n + 1);
     });
   }
-  async function exportText() {
+  const [prepared, setPrepared] = useState<FileExport>();
+  const [exportFault, setExportFault] = useState("");
+  const [exported, setExported] = useState(false);
+  async function exportText(mode: "save" | "share" | "device" = "save") {
     if (exporting) return;
     setExporting(true);
-    await run(async () => {
-      const filename =
-        Array.from(doc.title.replace(/[\\/:*?"<>|]/g, "_"))
-          .slice(0, 60)
-          .join("") + ".json";
-      await exportFile({
-        filename,
-        mime: "application/json",
-        blob: new Blob([JSON.stringify(doc, null, 2)], {
-          type: "application/json",
-        }),
-      });
-      setNotice("Reading export prepared.");
-    }, setSettingsError);
+    await run(
+      async () => {
+        if (readingAccountScope() !== repository.scope)
+          throw Error("Account changed. Reopen this book.");
+        const file =
+          tool === "Export text" ? prepared : readingFile(record, true, false);
+        if (!file) throw Error("Choose an export format first.");
+        const { filename, mime, blob } = file;
+        if (mode === "device") {
+          if (!(await saveToDevice({ filename, mime, blob }))) return;
+        } else if (mode === "share") {
+          const files = [new File([blob], filename, { type: mime })];
+          if (!navigator.canShare?.({ files }))
+            throw Error("Sharing is unavailable. Download a copy instead.");
+          try {
+            await navigator.share({ files, title: doc.title });
+          } catch (e) {
+            if (e instanceof DOMException && e.name === "AbortError") return;
+            throw e;
+          }
+        } else await exportFile({ filename, mime, blob });
+        if (tool === "Export text") setExported(true);
+        else setNotice("Reading export prepared.");
+      },
+      tool === "Export text" ? setExportFault : setSettingsError,
+    );
     setExporting(false);
   }
   async function cloudAudio() {
@@ -827,8 +1003,7 @@ export function ReaderSession({
   const seekWord = useCallback((timeMs: number) => {
     setFollow(true);
     void run(async () => {
-      controller.current?.seek(timeMs);
-      await controller.current?.play();
+      await controller.current?.playFromTime(timeMs);
     });
   }, []);
 
@@ -837,13 +1012,29 @@ export function ReaderSession({
     [evidence],
   );
   const studyIndex = playback.playing ? playback.active : location;
+  const [panel, setPanel] = useState<"sleep" | "replay" | null>(null);
+  const [later, defer] = useState(false);
+  const conflict =
+    error.includes("another device") || error.includes("another tab");
+  useEffect(() => {
+    if (!conflict) defer(false);
+    else controller.current?.pause();
+  }, [conflict]);
+  const [tool, setTool] = useState<string | null>(null);
   usePassageContact(
     scroll,
     doc,
     studyIndex,
     evidenceByIndex.get(studyIndex),
     playback.playing,
-    !!selection || settings || contents || exportQueue || playback.waiting,
+    dock?.hidden ||
+      !!selection ||
+      settings ||
+      contents ||
+      options ||
+      !!panel ||
+      !!tool ||
+      playback.waiting,
   );
   const chaptersByIndex = useMemo(
     () => new Map(doc.chapters?.map((c) => [c.sentence, c.title])),
@@ -876,9 +1067,145 @@ export function ReaderSession({
     }
     return total ? Math.round((known / total) * 100) : null;
   }, [evidence]);
+  const [listen, setListen] = useState(false);
+  const openedEncounter = useRef(false);
+  useEffect(() => {
+    if (!encounter || openedEncounter.current) return;
+    const { index, text, listen: requested } = encounter;
+    const sentence = doc.sentences[index];
+    if (!sentence || sentence.text !== text) {
+      openedEncounter.current = true;
+      setNotice("The saved line has changed. Showing your last position.");
+      return;
+    }
+    if (requested && !audioUrl && !audioStatus) return;
+    openedEncounter.current = true;
+    const timed = requested && !!audioUrl && sentence.startMs !== undefined;
+    jump(index, timed, false);
+    setListen(timed);
+    if (requested && !timed)
+      setNotice("Audio unavailable. Showing the saved line.");
+  }, [encounter, doc, audioUrl, audioStatus]);
+
+  function openTool(name: string) {
+    setOptions(false);
+    setTool(name);
+  }
+  const audiobookBody = (
+    <>
+      {!doc.source && (
+        <>
+          <label className="reading-file-button">
+            Replace audio on this device
+            <input
+              type="file"
+              accept="audio/*,.m4a,.flac"
+              onChange={(e) => void replace(e.target.files?.[0])}
+            />
+          </label>
+          <button
+            disabled={!audioUrl || syncing || !audioSync.enabled}
+            onClick={() => void cloudAudio()}
+          >
+            {record.progress.audioFileId
+              ? "Audio saved to Drive"
+              : "Save audio to Drive"}
+          </button>
+        </>
+      )}
+      {doc.source && (
+        <>
+          <p className="reading-small">
+            {doc.source.transcriptScope === "captured-only"
+              ? "Captured transcript"
+              : "Original subtitle transcript"}
+            {" · "}
+            {doc.source.audioCoverage === "partial"
+              ? "Audio for some passages"
+              : doc.source.audioCoverage === "none"
+                ? "Text only"
+                : "Original episode audio"}
+          </p>
+          <button
+            disabled={!audioUrl || syncing}
+            onClick={() => {
+              setSyncing(true);
+              void cacheEpisodeReadingAudio(repository, record)
+                .then(() =>
+                  setNotice("Episode audio saved for offline listening."),
+                )
+                .catch((e) => setError(String(e)))
+                .finally(() => setSyncing(false));
+            }}
+          >
+            {syncing ? (
+              <LoadingLabel>Saving…</LoadingLabel>
+            ) : (
+              "Save episode audio offline"
+            )}
+          </button>
+        </>
+      )}
+      {!doc.source && !audioSync.enabled && (
+        <small>
+          Enable audio sync in Soak Settings to listen on your other devices.
+        </small>
+      )}
+    </>
+  );
+  function archiveBook() {
+    void run(async () => {
+      changeProgress({ archived: true });
+      await flush();
+      onBack();
+    });
+  }
+  const manageBookBody = (
+    <>
+      <button disabled={exporting} onClick={() => void exportText()}>
+        {exporting ? (
+          <LoadingLabel>Preparing export…</LoadingLabel>
+        ) : (
+          "Export text and alignment"
+        )}
+      </button>
+      <button onClick={archiveBook}>Archive book</button>
+      <small>Archived books can be restored from the library.</small>
+    </>
+  );
+  const readingSourcesBody = <ReadingCredits />;
+  const wordStudyBody = (
+    <>
+      <div className="reading-settings">
+        <ReaderStudySettings prefs={prefs} update={preferences} />
+        <label className="coast-after">
+          Sentence translation in word dialogs
+          <input
+            type="checkbox"
+            checked={prefs.sentenceTranslation}
+            onChange={(event) =>
+              preferences({ sentenceTranslation: event.target.checked })
+            }
+          />
+        </label>
+        {doc.origin === "device-capture" && (
+          <p className="reading-small">
+            Translation sends the selected passage even when transcript sync is
+            off.
+          </p>
+        )}
+        {evidenceError && (
+          <button onClick={() => setEvidenceRevision((n) => n + 1)}>
+            Retry word details
+          </button>
+        )}
+      </div>
+    </>
+  );
+
   const followingAudio =
     follow && currentPassage >= 0 && (playback.playing || playback.waiting);
-  const fontSize = followingAudio ? prefs.listenSize : prefs.readSize;
+  const fontSize = listen ? prefs.listenSize : prefs.readSize;
   // A saved listening size may differ from the reading size. Keep the line
   // in place when pausing or browsing away from the currently spoken passage.
   useLayoutEffect(() => {
@@ -895,59 +1222,433 @@ export function ReaderSession({
   }, [fontSize]);
   return (
     <div
+      data-mode={listen ? "listen" : "read"}
+      data-face={prefs.typeface}
+      data-spacing={prefs.spacing}
       data-listening-focus={followingAudio || undefined}
       className={`reading-reader${prefs.night ? " reading-night" : ""}`}
     >
-      <header className="reading-reader-head">
+      <MiniPlayer
+        title={doc.title}
+        playing={playback.playing}
+        error={playback.error}
+        toggle={() =>
+          playback.playing
+            ? controller.current?.pause()
+            : void run(() => controller.current!.play())
+        }
+      />
+      <header className="reading-reader-head book-head">
         <button
           aria-label={backLabel}
           onClick={() =>
             void run(async () => {
               await flush();
-              onBack();
+              if (
+                audioUrl &&
+                dock &&
+                (playback.playing || listen || playback.timeMs > 0)
+              )
+                dock.minimize();
+              else onBack();
             })
           }
         >
-          <Icon name="back" size={20} />
+          <Glyph name="Down" />
         </button>
-        <div>
-          <h1>{doc.title}</h1>
-          <p className="reader-location">
-            Passage {location + 1} of {doc.sentences.length.toLocaleString()}
-            {knownPercent !== null && <span> · {knownPercent}% known</span>}
-          </p>
+        <div role="group" aria-label="Reading and listening">
+          <button aria-pressed={!listen} onClick={() => setListen(false)}>
+            Read
+          </button>
+          <button aria-pressed={listen} onClick={() => setListen(true)}>
+            Listen
+          </button>
         </div>
-        <button aria-label="Book contents" onClick={() => setContents(true)}>
-          <Icon name="book" />
-        </button>
-        <button aria-label="Reader settings" onClick={() => setSettings(true)}>
-          Aa
+        <button aria-label="Book options" onClick={() => setOptions(true)}>
+          <Glyph name="Options" />
         </button>
       </header>
-      {!hasAnkiFileExport() && (
-        <ReadingExportQueue
+
+      {options && (
+        <ReadingDialog
+          title="Book options"
+          heading="Reading tools"
+          onClose={() => setOptions(false)}
+        >
+          <div className="coast-tools">
+            <ToolRow
+              title="Text and reading aids"
+              label="Reader settings"
+              icon="sliders"
+              select={() => {
+                setOptions(false);
+                setSettings(true);
+              }}
+            />
+            <ToolRow
+              title="Find in book"
+              detail="Find a passage"
+              label="Book contents"
+              icon="search"
+              select={() => {
+                setOptions(false);
+
+                setContents(true);
+              }}
+            />
+            <ToolRow
+              title="Study this sentence"
+              icon="globe"
+              select={() => {
+                setOptions(false);
+                openDictionary(
+                  listen && currentPassage >= 0 ? currentPassage : location,
+                );
+              }}
+            />
+            {audioUrl && (
+              <ToolRow
+                title="Playback and sleep timer"
+                icon="clock"
+                select={() => {
+                  setOptions(false);
+                  setPanel("replay");
+                }}
+              />
+            )}
+            <h3>This book</h3>
+            <ToolRow
+              title="Audiobook"
+              icon="headphones"
+              select={() => openTool("Audiobook")}
+            />
+            <ToolRow
+              title="Book details"
+              icon="book"
+              select={() => openTool("Book details")}
+            />
+            <ToolRow
+              title="Export text"
+              icon="download"
+              select={() => {
+                setNotice("");
+                setExportFault("");
+                setExported(false);
+                setPrepared(undefined);
+                openTool("Export a reading");
+              }}
+            />
+            <ToolRow
+              title={
+                record.progress.finished ? "Mark as reading" : "Finish reading"
+              }
+              icon="check"
+              select={() => openTool("Reading progress")}
+            />
+            <h3>Study</h3>
+            <ToolRow
+              title="Study preferences"
+              icon="settings"
+              select={() => openTool("Study preferences")}
+            />
+            <ToolRow
+              title="Dictionary and reading credits"
+              icon="copies"
+              select={() => openTool("Dictionary and reading credits")}
+            />
+          </div>
+        </ReadingDialog>
+      )}
+      {tool === "Export a reading" && (
+        <ReadingExport
+          record={record}
           repository={repository}
-          onOpen={() => setExportQueue(true)}
+          onClose={() => setTool(null)}
+          onReady={(file) => {
+            setPrepared(file);
+            setTool("Export text");
+          }}
         />
       )}
-      {(error || preferenceStatus) && (
+      {tool && tool !== "Export a reading" && (
+        <ReadingDialog
+          title={tool === "Export text" ? "Save or share" : tool}
+          footer={
+            tool === "Reading progress" ? (
+              <button
+                className="coast-sheet-done"
+                onClick={() => {
+                  changeProgress(
+                    {
+                      finished: !record.progress.finished,
+                      sentence: record.progress.finished
+                        ? location
+                        : doc.sentences.length - 1,
+                    },
+                    true,
+                  );
+                  setTool(null);
+                }}
+              >
+                <Icon name="check" size={18} />
+                {record.progress.finished
+                  ? "Mark as reading"
+                  : doc.source
+                    ? "Mark as finished"
+                    : "Mark book as finished"}
+              </button>
+            ) : tool === "Audiobook" && audioUrl ? (
+              <button
+                className="coast-sheet-done"
+                onClick={() => {
+                  setTool(null);
+                  setListen(true);
+                }}
+              >
+                <Icon name="headphones" size={20} />
+                Listen
+              </button>
+            ) : tool === "Export text" ? (
+              <button
+                className="coast-sheet-done file-cancel"
+                onClick={() => {
+                  setPrepared(undefined);
+                  setTool(null);
+                }}
+              >
+                {exported ? "Done" : "Cancel"}
+              </button>
+            ) : undefined
+          }
+          page={tool === "Book details"}
+          heading={
+            tool === "Book details"
+              ? ""
+              : tool === "Audiobook"
+                ? "Book audio"
+                : tool === "Dictionary and reading credits"
+                  ? "Reading credits"
+                  : tool === "Reading progress"
+                    ? record.progress.finished
+                      ? "Continue reading"
+                      : "Finish reading"
+                    : undefined
+          }
+          onClose={() => {
+            setPrepared(undefined);
+            setTool(
+              tool === "Export text" && !exported ? "Export a reading" : null,
+            );
+          }}
+        >
+          <div className="coast-tools reading-settings">
+            {tool === "Export text" ? (
+              exportFault ? (
+                <p role="alert">{exportFault}</p>
+              ) : (
+                exported && <p role="status">Reading export prepared.</p>
+              )
+            ) : (
+              (error || notice) && <p role="status">{error || notice}</p>
+            )}
+            {tool === "Book details" && (
+              <BookDetails
+                record={record}
+                index={location}
+                known={knownPercent}
+                audio={!!audioUrl}
+                duration={playback.durationMs ? time(playback.durationMs) : ""}
+                open={openTool}
+                close={() => setTool(null)}
+                archive={archiveBook}
+              />
+            )}
+            {tool === "Audiobook" &&
+              (doc.source ? (
+                audiobookBody
+              ) : (
+                <BookAudio
+                  resolving={audioStatus === null}
+                  record={record}
+                  audio={!!audioUrl}
+                  replace={replace}
+                  remove={removeLocalAudio}
+                  restore={() => setAudioRevision((n) => n + 1)}
+                  sync={cloudAudio}
+                  enabled={audioSync.enabled}
+                  busy={syncing || audioStatus === null}
+                />
+              ))}
+            {tool === "Dictionary and reading credits" && readingSourcesBody}
+            {tool === "Study preferences" && (
+              <div className="reader-study-prefs">
+                <ReaderStudySettings prefs={prefs} update={preferences} sheet />
+                <aside>
+                  <Icon name="privacy" size={18} />
+                  <div>
+                    Translating a selection sends that passage to the provider,
+                    even when transcript sync is off.
+                    <button
+                      onClick={() =>
+                        navigate({ page: "settings", privacy: true })
+                      }
+                    >
+                      Privacy controls
+                    </button>
+                  </div>
+                </aside>
+                {evidenceError && (
+                  <button onClick={() => setEvidenceRevision((n) => n + 1)}>
+                    Retry word details
+                  </button>
+                )}
+              </div>
+            )}
+            {tool === "Export text" && prepared && (
+              <>
+                <div className="export-book">
+                  <Icon name="file" />
+                  <strong>
+                    {prepared.filename}
+                    <small>{prepared.blob.size.toLocaleString()} bytes</small>
+                  </strong>
+                </div>
+                <ToolRow
+                  icon="download"
+                  title={exporting ? "Preparing export…" : "Download a copy"}
+                  detail="Save the file on your device"
+                  disabled={exporting}
+                  select={() => void exportText()}
+                />
+                {canChooseDestination() && (
+                  <ToolRow
+                    icon="folder"
+                    title="Save to device"
+                    detail="Choose where to save the file"
+                    disabled={exporting}
+                    select={() => void exportText("device")}
+                  />
+                )}
+                {typeof navigator.share === "function" && (
+                  <ToolRow
+                    icon="share"
+                    title="More sharing options"
+                    detail="Choose a destination on this device"
+                    disabled={exporting}
+                    select={() => void exportText("share")}
+                  />
+                )}
+                <p className="file-contents">
+                  The download saves a local copy. Your audio stays in the
+                  library.
+                </p>
+              </>
+            )}
+            {tool === "Reading progress" && (
+              <>
+                <section className="finish-book">
+                  <div className="book-landscape" />
+                  <h3 lang={doc.lang}>{doc.title}</h3>
+                  <p>
+                    You can return to any of the {doc.sentences.length}{" "}
+                    passages, including your saved passages.
+                  </p>
+                </section>
+                {doc.source && !record.progress.finished && (
+                  <ReadingEpisodeNext
+                    compact
+                    document={doc}
+                    repository={repository}
+                    beforeOpen={flush}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        </ReadingDialog>
+      )}
+      {conflict && !later && (
+        <ReadingConflict
+          local={record}
+          repository={repository}
+          close={() => defer(true)}
+          restore={(remote) => {
+            if (!mounted.current) return;
+            setError("");
+            applyCloudProgress(remote);
+          }}
+        />
+      )}
+      {(!conflict || later) && (error || preferenceStatus) && (
         <div role="alert" className="reading-error">
           {error || preferenceStatus}
-          {error.includes("another device") && (
-            <button
-              onClick={() =>
-                void run(async () => {
-                  const r = await repository.useCloudVersion(doc.id);
-                  if (mounted.current) applyCloudProgress(r);
-                })
-              }
-            >
-              Use cloud progress
-            </button>
+          {conflict && (
+            <button onClick={() => defer(false)}>Choose your place</button>
+          )}
+        </div>
+      )}
+      {evidenceError && (
+        <div role="status" className="reading-error">
+          {evidenceError}
+          <button onClick={() => setEvidenceRevision((n) => n + 1)}>
+            Retry word details
+          </button>
+        </div>
+      )}
+      {listen && (
+        <div className="book-listen">
+          <div className="book-record" data-coast-studio="">
+            <div data-active={playback.playing}>
+              <BookCover source={doc.source} title={doc.title} />
+            </div>
+            {audioUrl && (
+              <button
+                className="record-play"
+                aria-label={
+                  playback.waiting
+                    ? continueLabel
+                    : playback.playing
+                      ? "Pause"
+                      : "Play"
+                }
+                onClick={() =>
+                  playback.playing
+                    ? controller.current?.pause()
+                    : void run(() => controller.current!.play())
+                }
+              >
+                {playback.playing ? (
+                  <Icon name="pause" size={32} />
+                ) : (
+                  <Glyph name="Play" />
+                )}
+              </button>
+            )}
+          </div>
+          <h1 lang={doc.lang}>{doc.title}</h1>
+          <p>{doc.author}</p>
+          {currentPassage >= 0 && (
+            <ReadingPassage
+              listenOnly
+              index={currentPassage}
+              lang={doc.lang}
+              sentence={doc.sentences[currentPassage]}
+              evidence={evidenceByIndex.get(currentPassage)}
+              active
+              playing={playback.playing}
+              timeMs={-1}
+              furigana={prefs.furigana}
+              wordColor={prefs.wordColor}
+              translationLoader={showEnglish ? translationLoader : undefined}
+              bookmarked={false}
+              onOpen={openDictionary}
+              onSeek={audioUrl ? seekWord : undefined}
+            />
           )}
         </div>
       )}
       <div
+        inert={listen || undefined}
         className="reading-scroll"
         ref={scroll}
         tabIndex={0}
@@ -975,6 +1676,40 @@ export function ReaderSession({
           }
           aria-label="Book text"
         >
+          {range.start === 0 && (
+            <div className="book-title">
+              <div>
+                <h1 lang={doc.lang}>{doc.title}</h1>
+                <p>
+                  {[doc.author, languageLabel(doc.lang)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <button
+                aria-label={
+                  record.progress.bookmarks.includes(location)
+                    ? "Remove saved passage"
+                    : "Save current passage"
+                }
+                aria-pressed={record.progress.bookmarks.includes(location)}
+                onClick={() =>
+                  changeProgress(
+                    {
+                      bookmarks: record.progress.bookmarks.includes(location)
+                        ? record.progress.bookmarks.filter(
+                            (i) => i !== location,
+                          )
+                        : [...record.progress.bookmarks, location],
+                    },
+                    true,
+                  )
+                }
+              >
+                <Glyph name="Bookmark" />
+              </button>
+            </div>
+          )}
           {range.start > 0 && (
             <button
               className="reading-load-more"
@@ -1014,6 +1749,8 @@ export function ReaderSession({
                     : -1
                 }
                 furigana={prefs.furigana}
+                wordColor={prefs.wordColor}
+                translationLoader={showEnglish ? translationLoader : undefined}
                 bookmarked={record.progress.bookmarks.includes(index)}
                 onOpen={openDictionary}
                 onSeek={audioUrl ? seekWord : undefined}
@@ -1059,7 +1796,7 @@ export function ReaderSession({
               document={doc}
               repository={repository}
               beforeOpen={flush}
-              autoplay={episodeEnded}
+              autoplay={episodeEnded && playNext}
             />
           )}
         </article>
@@ -1122,6 +1859,14 @@ export function ReaderSession({
                 />
               </label>
             )}
+            {!doc.source &&
+              record.progress.audioFileId &&
+              audioSync.enabled &&
+              audioStatus !== null && (
+                <button onClick={() => setAudioRevision((n) => n + 1)}>
+                  Download from Drive
+                </button>
+              )}
             {doc.source && audioStatus !== null && (
               <button onClick={() => setAudioRevision((n) => n + 1)}>
                 Retry original audio
@@ -1131,25 +1876,35 @@ export function ReaderSession({
         ) : (
           <>
             <div className="reader-transport">
-              <button
-                className="reading-play"
-                aria-label={
-                  playback.waiting
-                    ? continueLabel
-                    : playback.playing
-                      ? "Pause"
-                      : "Play"
-                }
-                title={playback.waiting ? continueLabel : undefined}
-                onClick={() =>
-                  playback.playing
-                    ? controller.current?.pause()
-                    : void run(() => controller.current!.play())
-                }
+              {!listen && (
+                <button
+                  className="reading-play"
+                  aria-label={
+                    playback.waiting
+                      ? continueLabel
+                      : playback.playing
+                        ? "Pause"
+                        : "Play"
+                  }
+                  title={playback.waiting ? continueLabel : undefined}
+                  onClick={() =>
+                    playback.playing
+                      ? controller.current?.pause()
+                      : void run(() => controller.current!.play())
+                  }
+                >
+                  <Icon name={playback.playing ? "pause" : "play"} />
+                </button>
+              )}
+              <div
+                className="reader-timeline"
+                style={{
+                  "--played":
+                    (100 * (scrubMs ?? playback.timeMs)) /
+                      Math.max(1, playback.durationMs) +
+                    "%",
+                }}
               >
-                <Icon name={playback.playing ? "pause" : "play"} />
-              </button>
-              <div className="reader-timeline">
                 <input
                   aria-label="Audio position"
                   aria-valuetext={
@@ -1178,16 +1933,42 @@ export function ReaderSession({
                     } else seekTimeline(ms);
                   }}
                 />
-                <span>{time(scrubMs ?? playback.timeMs)}</span>
                 <span>
-                  {playback.durationMs > 0 ? time(playback.durationMs) : "–:––"}
+                  {time(
+                    scrubMs ??
+                      (playback.durationMs > 0 || playback.playing
+                        ? playback.timeMs
+                        : record.progress.audioMs),
+                  )}
+                </span>
+                <span>
+                  {playback.durationMs > 0 ? (
+                    time(playback.durationMs)
+                  ) : playback.error || playback.playing ? (
+                    "–:––"
+                  ) : (
+                    <LoadingLabel>Loading audio…</LoadingLabel>
+                  )}
                 </span>
               </div>
               <ReadingPlaybackTools
+                panel={panel}
+                setPanel={setPanel}
                 rate={prefs.rate}
                 onRate={(rate) => preferences({ rate })}
+                repeating={playback.repeatCount ?? 1}
+                onRepeat={(on) => {
+                  if (on !== 1 && prefs.intensive)
+                    preferences({ intensive: false });
+                  controller.current?.setRepeat(on);
+                }}
+                next={doc.source ? playNext : undefined}
+                onNext={setPlayNext}
                 intensive={prefs.intensive}
-                onIntensive={(intensive) => preferences({ intensive })}
+                onIntensive={(intensive) => {
+                  if (intensive) controller.current?.setRepeat(false);
+                  preferences({ intensive });
+                }}
                 remaining={
                   playback.sleepUntil
                     ? time(playback.sleepUntil - Date.now())
@@ -1205,6 +1986,32 @@ export function ReaderSession({
                   })
                 }
               />
+              {listen && (
+                <>
+                  <button
+                    aria-label="Previous passage"
+                    disabled={currentPassage <= 0}
+                    onClick={() => jump(currentPassage - 1, true)}
+                  >
+                    <Glyph name="SkipPrevious" />
+                  </button>
+                  <button
+                    aria-label="Next passage"
+                    disabled={
+                      doc.sentences[currentPassage + 1]?.startMs === undefined
+                    }
+                    onClick={() => jump(currentPassage + 1, true)}
+                  >
+                    <Glyph name="SkipNext" />
+                  </button>
+                  <button
+                    aria-label="Replay passage"
+                    onClick={() => void run(() => controller.current!.replay())}
+                  >
+                    <Glyph name="ReplayOne" />
+                  </button>
+                </>
+              )}
             </div>
             {playback.error && (
               <p role="alert" className="reading-error">
@@ -1238,11 +2045,16 @@ export function ReaderSession({
           )}
           bookmarked={record.progress.bookmarks.includes(selection.index)}
           onBookmark={() =>
-            changeProgress({
-              bookmarks: record.progress.bookmarks.includes(selection.index)
-                ? record.progress.bookmarks.filter((i) => i !== selection.index)
-                : [...record.progress.bookmarks, selection.index],
-            })
+            changeProgress(
+              {
+                bookmarks: progress.current.bookmarks.includes(selection.index)
+                  ? progress.current.bookmarks.filter(
+                      (i) => i !== selection.index,
+                    )
+                  : [...progress.current.bookmarks, selection.index],
+              },
+              true,
+            )
           }
           playClip={
             controller.current
@@ -1250,7 +2062,25 @@ export function ReaderSession({
               : undefined
           }
           repository={repository}
+          loadAudio={() => loadReadingAudio(repository, record)}
           preferences={prefs}
+          onPreferences={preferences}
+          onMarkedKnown={(word) =>
+            setEvidence(
+              (current) =>
+                current && {
+                  ...current,
+                  sentences: current.sentences.map((passage) => ({
+                    ...passage,
+                    tokens: passage.tokens.map((token) =>
+                      token.lemma === word && token.reportable
+                        ? { ...token, status: "known" }
+                        : token,
+                    ),
+                  })),
+                },
+            )
+          }
           onClose={() => {
             studyOpen.current = false;
             if (controller.current) setPlayback(controller.current.snapshot());
@@ -1260,17 +2090,11 @@ export function ReaderSession({
           onSaved={setNotice}
         />
       )}
-      {exportQueue && (
-        <ReadingDialog
-          title="Anki exports"
-          onClose={() => setExportQueue(false)}
-        >
-          <ReadingExportQueue repository={repository} />
-        </ReadingDialog>
-      )}
+
       {settings && (
         <ReadingDialog
           title="Reader settings"
+          heading="Text and reading aids"
           onClose={() => setSettings(false)}
         >
           <div className="reading-settings">
@@ -1284,61 +2108,69 @@ export function ReaderSession({
                 {notice}
               </p>
             )}
-            <h3 className="reading-settings-heading">Appearance</h3>
-            {hasReadings && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={prefs.furigana}
-                  onChange={(e) => preferences({ furigana: e.target.checked })}
-                />
-                {isJapanese ? "Furigana" : "Pronunciation guides"}
-              </label>
-            )}
-            <label>
+            <TextAppearance
+              prefs={prefs}
+              update={preferences}
+              lang={isJapanese ? "ja" : doc.lang}
+              hasReadings={!!hasReadings}
+              sample={
+                isJapanese
+                  ? undefined
+                  : doc.sentences[currentPassage]?.text.slice(0, 100)
+              }
+            />
+            <label className="coast-after">
+              Color words by learning status
               <input
                 type="checkbox"
-                checked={prefs.night}
-                onChange={(e) => preferences({ night: e.target.checked })}
+                checked={prefs.wordColor}
+                onChange={(event) =>
+                  preferences({ wordColor: event.target.checked })
+                }
               />
-              Warm night colors
             </label>
-            <small>
-              Listening text size applies while the text follows the audio.
-            </small>
-            {(["read", "listen"] as const).map((mode) => (
-              <label key={mode}>
-                {mode === "read" ? "Reading" : "Listening"} text size
-                <select
-                  value={prefs[`${mode}Size`]}
-                  onChange={(e) =>
-                    preferences({ [`${mode}Size`]: Number(e.target.value) })
-                  }
-                >
-                  {[16, 18, 20, 24].map((size) => (
-                    <option key={size} value={size}>
-                      {size} px
-                    </option>
-                  ))}
-                </select>
+            <ul className="reading-color-key" aria-label="Word color key">
+              <li>
+                <span className="reading-color-swatch is-learning" />
+                Blue · Learning
+              </li>
+              <li>
+                <span className="reading-color-swatch is-seen" />
+                Dark blue · Seen before
+              </li>
+              <li>
+                <span className="reading-color-swatch is-new" />
+                Orange · New to your recorded history
+              </li>
+              <li>
+                <span className="reading-color-swatch is-known" />
+                White · Known, grammar, or unassessed
+              </li>
+            </ul>
+            {!matchesLanguage(doc.lang, "en") && (
+              <label className="coast-after">
+                <span>
+                  Show English translations
+                  <small>
+                    Sends visible passages to the translation provider.
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Show English translations"
+                  checked={showEnglish}
+                  onChange={(event) => setShowEnglish(event.target.checked)}
+                />
               </label>
-            ))}
+            )}
             <SettingsGroup title="Word study" icon="book">
-              <div className="reading-settings">
-                <ReaderStudySettings prefs={prefs} update={preferences} />
-                {doc.origin === "device-capture" && (
-                  <p className="reading-small">
-                    Translation sends the selected passage even when transcript
-                    sync is off.
-                  </p>
-                )}
-                {evidenceError && (
-                  <button onClick={() => setEvidenceRevision((n) => n + 1)}>
-                    Retry word highlighting
-                  </button>
-                )}
-              </div>
+              {wordStudyBody}
             </SettingsGroup>
+            {prefs.showAnkiExport && (
+              <SettingsGroup title="Anki exports" icon="cards">
+                <ReadingExportQueue repository={repository} />
+              </SettingsGroup>
+            )}
             <SettingsGroup title="Listening" icon="headphones">
               <div className="reading-settings">
                 <label>
@@ -1385,195 +2217,36 @@ export function ReaderSession({
                 <ReadingOfflineDictionary />
               </SettingsGroup>
             )}
-            {!hasAnkiFileExport() && (
-              <SettingsGroup title="Anki exports" icon="cards">
-                <ReadingExportQueue repository={repository} />
-              </SettingsGroup>
-            )}
+
             <SettingsGroup title="Audiobook" icon="waveform">
-              {!doc.source && (
-                <>
-                  <label className="reading-file-button">
-                    Replace audio on this device
-                    <input
-                      type="file"
-                      accept="audio/*,.m4a,.flac"
-                      onChange={(e) => void replace(e.target.files?.[0])}
-                    />
-                  </label>
-                  <button
-                    disabled={!audioUrl || syncing || !audioSync.enabled}
-                    onClick={() => void cloudAudio()}
-                  >
-                    {record.progress.audioFileId
-                      ? "Audio saved to Drive"
-                      : "Save audio to Drive"}
-                  </button>
-                </>
-              )}
-              {doc.source && (
-                <>
-                  <p className="reading-small">
-                    {doc.source.transcriptScope === "captured-only"
-                      ? "Captured transcript"
-                      : "Original subtitle transcript"}
-                    {" · "}
-                    {doc.source.audioCoverage === "partial"
-                      ? "Audio for some passages"
-                      : doc.source.audioCoverage === "none"
-                        ? "Text only"
-                        : "Original episode audio"}
-                  </p>
-                  <button
-                    disabled={!audioUrl || syncing}
-                    onClick={() => {
-                      setSyncing(true);
-                      void cacheEpisodeReadingAudio(repository, record)
-                        .then(() =>
-                          setNotice(
-                            "Episode audio saved for offline listening.",
-                          ),
-                        )
-                        .catch((e) => setError(String(e)))
-                        .finally(() => setSyncing(false));
-                    }}
-                  >
-                    {syncing ? (
-                      <LoadingLabel>Saving…</LoadingLabel>
-                    ) : (
-                      "Save episode audio offline"
-                    )}
-                  </button>
-                </>
-              )}
-              {!doc.source && !audioSync.enabled && (
-                <small>
-                  Enable audio sync in Savi Settings to listen on your other
-                  devices.
-                </small>
-              )}
+              {audiobookBody}
             </SettingsGroup>
             <SettingsGroup title="Manage book" icon="settings">
-              <button disabled={exporting} onClick={() => void exportText()}>
-                {exporting ? (
-                  <LoadingLabel>Preparing export…</LoadingLabel>
-                ) : (
-                  "Export text and alignment"
-                )}
-              </button>
-              <button
-                onClick={() =>
-                  void run(async () => {
-                    changeProgress({ archived: true });
-                    await flush();
-                    onBack();
-                  })
-                }
-              >
-                Archive book
-              </button>
-              <small>Archived books can be restored from the library.</small>
+              {manageBookBody}
             </SettingsGroup>
             <SettingsGroup title="Reading data sources" icon="copies">
-              <small>
-                Dictionary: JMdict / EDRDG. Kanji readings: KANJIDIC. Unofficial
-                kanji JLPT levels: David Luz Gouveia’s kanji-data (MIT), from
-                Jonathan Waller’s JLPT resources. Frequency bands describe
-                newspaper usage; they are not exact ranks. AI pitch suggestions
-                are labeled separately.
-              </small>
-              <a
-                href={
-                  "https://github.com/davidluzgouveia/kanji-data/blob/master/" +
-                  "LICENSE"
-                }
-                target="_blank"
-                rel="noreferrer"
-              >
-                Kanji data license
-              </a>
+              {readingSourcesBody}
             </SettingsGroup>
           </div>
         </ReadingDialog>
       )}
       {contents && (
-        <ReadingDialog title="Book contents" onClose={() => setContents(false)}>
-          <div className="reading-contents">
-            {doc.chapters?.map((c) => (
-              <button
-                key={c.sentence}
-                onClick={() => {
-                  jump(
-                    c.sentence,
-                    followingAudio &&
-                      doc.sentences[c.sentence]?.startMs !== undefined,
-                  );
-                  setContents(false);
-                }}
-              >
-                {c.title}
-              </button>
-            ))}
-            <p>
-              {doc.sentences.length.toLocaleString()} passages ·{" "}
-              {record.progress.bookmarks.length} bookmarks
-            </p>
-            <form
-              className="reading-jump"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const value = Number(
-                  new FormData(e.currentTarget).get("passage"),
-                );
-                if (
-                  !Number.isInteger(value) ||
-                  value < 1 ||
-                  value > doc.sentences.length
-                )
-                  return;
-                jump(value - 1);
-                setContents(false);
-              }}
-            >
-              <label>
-                Go to passage
-                <input
-                  name="passage"
-                  type="number"
-                  required
-                  step="1"
-                  min="1"
-                  max={doc.sentences.length}
-                  defaultValue={record.progress.sentence + 1}
-                />
-              </label>
-              <button type="submit">Go</button>
-            </form>
-            <button
-              onClick={() => {
-                jump(record.progress.sentence);
-                setContents(false);
-              }}
-            >
-              Resume reading
-            </button>
-            {record.progress.bookmarks
-              .slice()
-              .sort((a, b) => a - b)
-              .map((index) => (
-                <button
-                  key={index}
-                  onClick={() => {
-                    jump(index);
-                    setContents(false);
-                  }}
-                >
-                  <Icon name="star" /> {index + 1} ·{" "}
-                  {doc.sentences[index].text.slice(0, 70)}
-                </button>
-              ))}
-          </div>
-        </ReadingDialog>
+        <FindBook
+          doc={doc}
+          bookmarks={record.progress.bookmarks}
+          bookmarkTab={showBookmarks}
+          saved={record.progress.sentence}
+          current={listen && currentPassage >= 0 ? currentPassage : location}
+          known={knownPercent}
+          format={time}
+          close={() => setContents(false)}
+          choose={(index, resume) => {
+            const timed = doc.sentences[index]?.startMs !== undefined;
+            if (listen && (resume || !timed)) setListen(false);
+            jump(index, !resume && (listen || followingAudio) && timed);
+            setContents(false);
+          }}
+        />
       )}
     </div>
   );
@@ -1617,6 +2290,7 @@ function passageWords(tokens: ReadingToken[]) {
 // Only the active passage receives clock updates; a long book must not rebuild
 // thousands of word buttons on every audio tick.
 const ReadingPassage = memo(function ReadingPassage({
+  listenOnly = false,
   index,
   sentence,
   lang,
@@ -1626,10 +2300,13 @@ const ReadingPassage = memo(function ReadingPassage({
   playing,
   timeMs,
   furigana,
+  wordColor,
+  translationLoader,
   bookmarked,
   onOpen,
   onSeek,
 }: {
+  listenOnly?: boolean;
   index: number;
   sentence: ReadingSentence;
   lang: string;
@@ -1639,6 +2316,8 @@ const ReadingPassage = memo(function ReadingPassage({
   playing: boolean;
   timeMs: number;
   furigana: boolean;
+  wordColor: boolean;
+  translationLoader?: SubtitleTranslationLoader;
   bookmarked: boolean;
   onOpen: (index: number, token?: ReadingToken) => void;
   onSeek?: (timeMs: number) => void;
@@ -1651,6 +2330,75 @@ const ReadingPassage = memo(function ReadingPassage({
   const words = useMemo(() => passageWords(tokens), [tokens]);
   const start = sentence.startMs;
   const isJapanese = matchesLanguage(lang, "ja");
+  const line = (
+    <p lang={lang}>
+      {words.map(({ token, index: i, offset, prefix, suffix }) => {
+        const rawReading =
+          token.reading ??
+          sentence.furigana?.find((r) => r.word === token.text)?.reading;
+        const reading =
+          rawReading && isJapanese ? hiraganaReading(rawReading) : rawReading;
+        const text =
+          furigana && reading && reading !== token.text ? (
+            <ruby>
+              {token.text}
+              <rt>{reading}</rt>
+            </ruby>
+          ) : (
+            token.text
+          );
+        return token.lemma ? (
+          <ReadingWordButton
+            key={i}
+            aria-current={wordIndex === i || undefined}
+            onHold={
+              onSeek && (token.startMs ?? sentence.startMs) !== undefined
+                ? () => onSeek(token.startMs ?? sentence.startMs!)
+                : undefined
+            }
+            className={
+              `reading-word ` +
+              `${wordColor && token.status ? `word-${token.status}` : ""} ` +
+              `${wordIndex === i ? "word-speaking" : ""}`
+            }
+            onClick={() =>
+              onOpen(index, {
+                ...token,
+                textOffset: offset,
+              })
+            }
+            aria-label={
+              `${token.text}${reading ? ` (${reading})` : ""}` +
+              (wordColor && token.status
+                ? `, ${readingStatusLabel[token.status]}`
+                : "") +
+              ": look up"
+            }
+          >
+            {prefix}
+            {text}
+            {suffix}
+          </ReadingWordButton>
+        ) : (
+          <span key={i}>{text}</span>
+        );
+      })}
+    </p>
+  );
+  const translation = translationLoader && !matchesLanguage(lang, "en") && (
+    <ReadingPassageTranslation
+      loader={translationLoader}
+      text={sentence.text}
+      source={lang}
+    />
+  );
+  if (listenOnly)
+    return (
+      <div className="coast-listen-copy">
+        {line}
+        {translation}
+      </div>
+    );
   return (
     <Fragment>
       {chapter && <h2 className="reading-chapter">{chapter}</h2>}
@@ -1671,66 +2419,76 @@ const ReadingPassage = memo(function ReadingPassage({
             <Icon name="play" size={17} />
           </button>
         )}
-        <p lang={lang}>
-          {words.map(({ token, index: i, offset, prefix, suffix }) => {
-            const rawReading =
-              token.reading ??
-              sentence.furigana?.find((r) => r.word === token.text)?.reading;
-            const reading =
-              rawReading && isJapanese
-                ? hiraganaReading(rawReading)
-                : rawReading;
-            const text =
-              furigana && reading && reading !== token.text ? (
-                <ruby>
-                  {token.text}
-                  <rt>{reading}</rt>
-                </ruby>
-              ) : (
-                token.text
-              );
-            return token.lemma ? (
-              <ReadingWordButton
-                key={i}
-                aria-current={wordIndex === i || undefined}
-                onHold={
-                  onSeek && (token.startMs ?? sentence.startMs) !== undefined
-                    ? () => onSeek(token.startMs ?? sentence.startMs!)
-                    : undefined
-                }
-                className={
-                  `reading-word ` +
-                  `${token.status ? `word-${token.status}` : ""} ` +
-                  `${wordIndex === i ? "word-speaking" : ""}`
-                }
-                onClick={() =>
-                  onOpen(index, {
-                    ...token,
-                    textOffset: offset,
-                  })
-                }
-                aria-label={
-                  `${token.text}${reading ? ` (${reading})` : ""}` + ": look up"
-                }
-              >
-                {prefix}
-                {text}
-                {suffix}
-              </ReadingWordButton>
-            ) : (
-              <span key={i}>{text}</span>
-            );
-          })}
-        </p>
+        {line}
+        {translation}
         <button
           className="reading-study"
           aria-label={`Open passage ${index + 1}`}
           title={`Study passage ${index + 1}`}
           onClick={() => onOpen(index)}
         >
-          <Icon name={bookmarked ? "star" : "book"} size={17} />
+          <Icon name={bookmarked ? "check" : "book"} size={17} />
         </button>
       </section>
     </Fragment>
   );
 });
+
+function ReadingPassageTranslation({
+  loader,
+  source,
+  text,
+}: {
+  loader: SubtitleTranslationLoader;
+  source: string;
+  text: string;
+}) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [state, setState] = useState<
+    | { status: "idle" | "loading" }
+    | { status: "ready"; text: string }
+    | { status: "error" }
+  >({ status: "idle" });
+  const load = useCallback(() => {
+    setState({ status: "loading" });
+    void loader
+      .load(source, "en", text)
+      .then((translation) => setState({ status: "ready", text: translation }))
+      .catch(() => setState({ status: "error" }));
+  }, [loader, source, text]);
+  useEffect(() => {
+    const node = element.current;
+    if (!node || state.status !== "idle") return;
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          load();
+        }
+      },
+      {
+        root: node.closest(".reading-scroll"),
+        rootMargin: "180px 0px",
+        threshold: 0.01,
+      },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [load, state.status]);
+  return (
+    <span ref={element} className="reading-passage-translation" lang="en">
+      {state.status === "ready" && state.text}
+      {(state.status === "idle" || state.status === "loading") &&
+        "Translating…"}
+      {state.status === "error" && (
+        <button type="button" onClick={load}>
+          Translation unavailable · Retry
+        </button>
+      )}
+    </span>
+  );
+}

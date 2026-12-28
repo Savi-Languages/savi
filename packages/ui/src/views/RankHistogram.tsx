@@ -44,6 +44,7 @@ interface Props {
   /** Stacked bottom-up in array order — strongest evidence first. */
   series: readonly HistogramSeries[];
   yLabel: string;
+  heading?: string;
   xLabel?: string;
   /** Tailwind height class; the two call sites want different sizes. */
   heightClass?: string;
@@ -58,14 +59,24 @@ export default function RankHistogram(props: Props) {
   return (
     <figure className="min-w-0">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted">{props.yLabel}</span>
+        {props.heading ? (
+          <h3>{props.heading}</h3>
+        ) : (
+          <span className="text-sm text-muted">{props.yLabel}</span>
+        )}
         {metric && (
           <button
             type="button"
             className="min-h-12 rounded-lg px-2 text-sm text-accent"
             onClick={() => setTable((show) => !show)}
           >
-            {table ? "Show chart" : "Show table"}
+            {props.heading
+              ? table
+                ? "Chart"
+                : "Table"
+              : table
+                ? "Show chart"
+                : "Show table"}
           </button>
         )}
       </figcaption>

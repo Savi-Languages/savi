@@ -29,11 +29,15 @@ function normalize(value: unknown): WordToolsPreference {
 }
 
 /** Load the roaming preference after sign-in. Word help defaults on offline. */
-export async function loadWordToolsPreference(api: ApiClient): Promise<void> {
+export async function loadWordToolsPreference(
+  api: ApiClient,
+  settings = api.getSettings(),
+  active = () => true,
+): Promise<void> {
   const request = ++generation;
   try {
-    const row = (await api.getSettings()).settings[SETTING_KEY];
-    if (request !== generation) return;
+    const row = (await settings).settings[SETTING_KEY];
+    if (!active() || request !== generation) return;
     if (row) current = normalize(row.value);
   } catch {
     // Keep the useful default when settings are unavailable.

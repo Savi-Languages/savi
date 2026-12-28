@@ -101,3 +101,54 @@ test("credits speech and holds the highlight through effects", async ({
   await expect.poll(events, { timeout: 15_000 }).toContain(1);
   expect(await events()).toEqual([0, 1]);
 });
+
+test("Episode search moves to the selected transcript time", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?wordDialog=episode&ankiFilePreview");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Listen").click();
+  await btn("Player settings").click();
+  await btn("Find in episode").click();
+  const input = page.getByRole("searchbox", { name: "Search transcript" });
+  await input.fill("missing");
+  await expect(page.getByText("No matches", { exact: true })).toBeVisible();
+  await input.fill("雨");
+  await page
+    .getByRole("dialog", { name: "Find in episode" })
+    .getByRole("button", { name: /雨/ })
+    .first()
+    .click();
+  await expect(page.getByRole("slider", { name: "Seek" })).toHaveValue("2000");
+  await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
+  await page
+    .locator(".line-text")
+    .getByRole("button", { name: "雨", exact: true })
+    .last()
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "雨", exact: true }),
+  ).toBeVisible();
+});
+
+test("Episode search keeps flags and returns to the complete list", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?wordDialog=episode&ankiFilePreview");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const flag = page
+    .getByRole("button", { name: /^Flag line .* for review/ })
+    .first();
+  await flag.click();
+  await expect(
+    page.getByRole("button", { name: /^Line .* flagged/ }).first(),
+  ).toBeVisible();
+  await btn("Player settings").click();
+  await btn("Find in episode").click();
+  const dialog = page.getByRole("dialog", { name: "Find in episode" });
+  await expect(dialog).toHaveClass(/reading-dialog-sheet/);
+  await btn("Flagged").click();
+  await expect(dialog.getByRole("status")).toHaveText("1 line");
+  await btn("All lines").click();
+  await expect(dialog.getByRole("status")).not.toHaveText("1 line");
+});

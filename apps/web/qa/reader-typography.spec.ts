@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { expect, test } from "@playwright/test";
 
 test("large type preserves the title and all four filters", async ({
@@ -36,7 +37,7 @@ test("opening and closing brackets stay with a wrapped Japanese name", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   const name = "ヴァイオレット";
   const text = "（" + name + "）";
   await page.getByLabel("Text or aligned transcript").setInputFiles({

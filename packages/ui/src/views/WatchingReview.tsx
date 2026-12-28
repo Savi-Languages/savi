@@ -1,7 +1,15 @@
+import ReviewPreparationOptions from "./ReviewPreparationOptions";
+import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
+import { studyProgress } from "../lib/studyProgress";
+import { readingAccountScope } from "../lib/readingRepository";
+import ChoiceGroup from "../coast/ChoiceGroup";
+import "./episodeReview.css";
+import ShowArtwork from "./ShowArtwork";
+import "../coast/grades.css";
+import { playAfterReveal } from "./CardPreferences";
 import { frontAudioEnabled } from "../lib/reviewCard";
 import { speak, speechAvailable, stopSpeaking } from "../lib/speech";
 import ReviewLineMeaning from "./ReviewLineMeaning";
-import { ApiError } from "../lib/api";
 import { formatDuration } from "../lib/format";
 import LoadingLabel from "./LoadingLabel";
 import PageHeader from "./PageHeader";
@@ -10,9 +18,12 @@ import {
   disposePlaybackAudio,
 } from "../lib/playbackElement";
 import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
-import EpisodeSuggestions from "./EpisodeSuggestions";
-import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import ReviewSentence from "./ReviewSentence";
+import {
+  savedTargets,
+  rememberTargets,
+  fetchSavedTargets,
+} from "../lib/watchTargets";
 import ReviewTargetPicker from "./ReviewTargetPicker";
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import Icon from "./Icon";
@@ -29,6 +40,7 @@ import {
   refreshAnkiKnowledge,
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
+import { guardAccount } from "../lib/accountSubject";
 import { api, queue } from "../lib/instances";
 import { episodeContact } from "../lib/vocabularyEvidence";
 import ReviewEpisodeShelf from "./ReviewEpisodeShelf";
@@ -73,13 +85,32 @@ function waitForReviewRetry(signal: AbortSignal, delay: number) {
 
 export default function WatchingReview({
   onBack,
-  downloadOnLegacy = false,
+  initialShow,
+  downloadForSession = false,
 }: {
   onBack: () => void;
-  downloadOnLegacy?: boolean;
+  initialShow?: string;
+  downloadForSession?: boolean;
 }) {
   const lang = useAppLang();
-  const [episodeSize, setEpisodeSize] = useState(24);
+  const sizeKey = () =>
+    "soak.review.set-size:" + readingAccountScope() + ":" + lang;
+  const [episodeSize, setEpisodeSize] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem(sizeKey()));
+      if ([5, 10, 15, 20, 24].includes(n)) return n;
+    } catch {
+      /* Private storage disabled. */
+    }
+    return 10;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(sizeKey(), String(episodeSize));
+    } catch {
+      /* Keep the current session's selection. */
+    }
+  }, [episodeSize, lang]);
   const speaking = useRef(false);
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
@@ -88,20 +119,8 @@ export default function WatchingReview({
   const legacyItems = useRef<WatchReviewItem[] | null>(null);
   const legacyLoad = useRef<Promise<void> | null>(null);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
-  const [show, setShow] = useState<string>();
+  const [show, setShow] = useState<string | undefined>(initialShow);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [discoverOnOpen, setDiscoverOnOpen] = useState(false);
-  const [decisions, setDecisions] = useState<
-    Array<{
-      id: string;
-      lang: string;
-      status: string;
-      lineText: string;
-      reason: string;
-      model?: string;
-      checkedAtMs: number;
-    }>
-  >([]);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
   const [hoverEnabled, setHoverEnabled] = useState(false);
@@ -109,10 +128,11 @@ export default function WatchingReview({
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [lastKnown, setLastKnown] = useState<WatchReviewItem>();
+  const [knownPending, setKnownPending] = useState<string>();
   const busyRef = useRef(false);
   const ratingVersion = useRef(0);
   busyRef.current = busy;
-  const [dailyLimit, setDailyLimit] = useState(3);
   const [session, setSession] = useState<{
     show: string;
     title: string;
@@ -139,6 +159,7 @@ export default function WatchingReview({
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
+  const [sessionKnown, setSessionKnown] = useState(0);
   const [audioState, setAudioState] = useState<
     "idle" | "loading" | "playing" | "paused"
   >("idle");
@@ -165,7 +186,8 @@ export default function WatchingReview({
       signal = pageLifetime.current.signal,
       onPreparing?: () => void,
     ) => {
-      if (legacyLoad.current) await legacyLoad.current;
+      if (downloadForSession && !legacyItems.current) await openLegacy();
+      else if (legacyLoad.current) await legacyLoad.current;
       if (legacyItems.current)
         return legacyShelfPage(legacyItems.current, query, Date.now());
       const path = reviewShelfUrl(query);
@@ -174,31 +196,18 @@ export default function WatchingReview({
         if (delay || document.visibilityState === "hidden")
           await waitForReviewRetry(signal, delay);
         if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-        let batch: ShelfPage;
-        try {
-          batch = await watchReviewRequest<ShelfPage>(
-            path,
-            "GET",
-            undefined,
-            signal,
-          );
-        } catch (error) {
-          if (
-            !downloadOnLegacy ||
-            signal.aborted ||
-            !(error instanceof ApiError) ||
-            ![404, 405].includes(error.status)
-          )
-            throw error;
-          await openLegacy();
-          return legacyShelfPage(legacyItems.current ?? [], query, Date.now());
-        }
+        const batch = await watchReviewRequest<ShelfPage>(
+          path,
+          "GET",
+          undefined,
+          signal,
+        );
         if (!batch.preparing) return batch;
         if (!delay) onPreparing?.();
         delay = Math.min(2000, delay ? delay * 2 : 350);
       }
     },
-    [downloadOnLegacy],
+    [downloadForSession],
   );
   function refreshAfterAdding() {
     if (legacyItems.current)
@@ -213,14 +222,14 @@ export default function WatchingReview({
   function openLegacy() {
     if (legacyLoad.current) return legacyLoad.current;
     const signal = pageLifetime.current.signal;
+    const checkAccount = guardAccount(api);
     legacyLoad.current = watchReviewRequest<{
       items: WatchReviewItem[];
-      aiDecisions?: typeof decisions;
     }>("", "GET", undefined, signal)
       .then((loaded) => {
         if (signal.aborted) return;
+        checkAccount();
         legacyItems.current = loaded.items;
-        setDecisions(loaded.aiDecisions ?? []);
       })
       .finally(() => {
         legacyLoad.current = null;
@@ -232,7 +241,6 @@ export default function WatchingReview({
     try {
       const { settings } = await api.getSettings();
       if (!alive.current) return;
-      setDailyLimit(Number(settings.saviDailyAdmissions?.value ?? 3));
       setAutoAdmit(settings.saviAutoAdmit?.value === true);
       setRecordedHistoryComplete(
         settings.saviRecordedHistoryComplete?.value === true,
@@ -256,22 +264,6 @@ export default function WatchingReview({
       audioRevoke.current?.();
     };
   }, []);
-  useEffect(() => {
-    if (lang !== "ja") return;
-    let current = true;
-    // Read the saved opt-in before asking for recordings or AI. Settings
-    // share the account-scoped cache used elsewhere in the app.
-    void api
-      .getSettings("episodeDiscovery")
-      .then(({ settings }) => {
-        if (current)
-          setDiscoverOnOpen(settings.saviEpisodeDiscoveries?.value === true);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [lang]);
   useEffect(() => {
     if (preferencesOpen) void loadPreferences();
   }, [preferencesOpen]);
@@ -351,6 +343,7 @@ export default function WatchingReview({
     setSessionReviewed(0);
     setSessionAgain(0);
     setSessionSkipped(0);
+    setSessionKnown(0);
     setError("");
     setNow(Date.now());
     setItems(batch.items);
@@ -365,6 +358,10 @@ export default function WatchingReview({
     });
   }
   function addSelectedTargets(added: WatchReviewItem[]) {
+    if (!item) return;
+    ratingVersion.current++;
+    setNow(Date.now());
+    rememberTargets(queue.currentOwner(), item, added);
     if (legacyItems.current)
       legacyItems.current = [
         ...legacyItems.current.filter((i) => !added.some((a) => a.id === i.id)),
@@ -423,6 +420,7 @@ export default function WatchingReview({
         !item ||
         !session ||
         event.defaultPrevented ||
+        document.querySelector("dialog[open]") ||
         event.repeat ||
         event.isComposing ||
         event.ctrlKey ||
@@ -446,10 +444,11 @@ export default function WatchingReview({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [item, session, audioState, revealed]);
-  async function play(restart = false) {
+  async function play(restart = false, afterReveal = false) {
     if (
       !item ||
       (!revealed &&
+        !afterReveal &&
         item.learningKind !== "listening" &&
         !frontAudioEnabled()) ||
       (!hasReviewTiming(item) && !speechAvailable()) ||
@@ -579,30 +578,42 @@ export default function WatchingReview({
       fallback();
     }
   }
-  async function rate(rating: string) {
-    if (!item || busyRef.current) return;
+  const markingKnown = !!item && knownPending === item.id;
+  const knownLabel = markingKnown ? (
+    <LoadingLabel>Marking as known…</LoadingLabel>
+  ) : (
+    "I already know this"
+  );
+  async function rate(rating: string, correction?: WatchReviewItem) {
+    const target = correction ?? item;
+    if (!target || busyRef.current) return;
+    const checkAccount = guardAccount(api);
     const owner = queue.currentOwner();
     busyRef.current = true;
     ratingVersion.current++;
+    if (rating === "already_known") setKnownPending(target.id);
     setBusy(true);
     setError("");
     try {
       if (
-        pendingAction.current?.item !== item.id ||
+        pendingAction.current?.item !== target.id ||
         pendingAction.current.rating !== rating
       )
         pendingAction.current = {
-          item: item.id,
+          item: target.id,
           rating,
           id: crypto.randomUUID(),
         };
       const actionId = pendingAction.current.id;
+      const progress = studyProgress();
       const updated = await watchReviewRequest<WatchReviewItem>(
-        `/${encodeURIComponent(item.id)}`,
+        `/${encodeURIComponent(target.id)}`,
         "PUT",
         { rating, actionId },
       );
-      episodeContact(owner, item, rating, actionId);
+      checkAccount();
+      progress.confirm(updated);
+      episodeContact(owner, target, rating, actionId);
       if (!alive.current) return;
       if (legacyItems.current)
         legacyItems.current = legacyItems.current.map((i) =>
@@ -615,6 +626,20 @@ export default function WatchingReview({
           ? old.map((i) => (i.id === updated.id ? updated : i))
           : [...old, updated],
       );
+      if (rating === "undo_known") {
+        setLastKnown(undefined);
+        setCompleted((old) => old.filter((id) => id !== target.id));
+        if (session?.ids.includes(target.id))
+          setSessionKnown((count) => Math.max(0, count - 1));
+        return;
+      }
+      if (rating === "already_known") {
+        setLastKnown(updated);
+        finishItem(target.id);
+        setSessionKnown((count) => count + 1);
+        player.current?.pause();
+        return;
+      }
       if (
         [
           "again",
@@ -625,12 +650,12 @@ export default function WatchingReview({
           "episode_good",
         ].includes(rating)
       ) {
-        finishItem(item.id);
+        finishItem(target.id);
         setSessionReviewed((count) => count + 1);
         if (rating === "again" || rating === "episode_again")
           setSessionAgain((count) => count + 1);
       } else if (!["admit", "listening", "restore"].includes(rating)) {
-        finishItem(item.id);
+        finishItem(target.id);
         setSessionSkipped((count) => count + 1);
       }
       player.current?.pause();
@@ -638,12 +663,14 @@ export default function WatchingReview({
       setError(String(e));
     } finally {
       busyRef.current = false;
+      setKnownPending(undefined);
       setBusy(false);
     }
   }
   async function reveal() {
     if (!item) return;
     const generation = requestGeneration.current;
+    if (!revealed && playAfterReveal()) void play(true, true);
     setRevealed(true);
     // Selected extra targets receive their definition from the rich card.
     // Do not block ratings on a redundant whole-sentence translation.
@@ -699,32 +726,59 @@ export default function WatchingReview({
     "transition-opacity hover:opacity-90 disabled:opacity-50";
   return (
     <div
+      data-review-stage={session ? "session" : show ? "episodes" : "shows"}
       className={
         "watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col " +
         "gap-6 " +
         "px-3 py-6 sm:px-8 sm:py-8"
       }
     >
-      <PageHeader
-        title={session?.title ?? show ?? "Review by episode"}
-        subtitle={
-          session && !session.title.startsWith(session.show + " ")
-            ? session.show
-            : undefined
-        }
-        backLabel={
-          session
-            ? "Back to episodes"
-            : show
-              ? "Back to shows"
-              : "Back to Review"
-        }
-        onBack={() =>
-          session ? setSession(null) : show ? setShow(undefined) : onBack()
-        }
-        backDisabled={busy}
-      />
+      {(!session || item) && (
+        <PageHeader
+          artwork={
+            !session && show ? (
+              <span className="due-cover" data-coast-art="">
+                <ShowArtwork coast showKey={show} title={show} />
+              </span>
+            ) : undefined
+          }
+          title={session?.title ?? show ?? "Review by show"}
+          subtitle={
+            session && !session.title.startsWith(session.show + " ")
+              ? session.show
+              : undefined
+          }
+          backLabel={
+            session
+              ? "Back to episodes"
+              : show
+                ? "Back to shows"
+                : "Back to Review"
+          }
+          onBack={() =>
+            session ? setSession(null) : show ? setShow(undefined) : onBack()
+          }
+          backDisabled={busy}
+        />
+      )}
 
+      {lastKnown && (
+        <div
+          className={
+            "flex flex-wrap items-center justify-between gap-3 rounded-xl " +
+            "bg-surface-2 p-4 text-sm"
+          }
+        >
+          <span role="status">{lastKnown.focus} marked known.</span>
+          <button
+            className={secondaryButton}
+            disabled={busy}
+            onClick={() => void rate("undo_known", lastKnown)}
+          >
+            Return to learning
+          </button>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -742,6 +796,7 @@ export default function WatchingReview({
 
       <ReviewEpisodeShelf
         size={episodeSize}
+        onAdded={refreshAfterAdding}
         lang={lang}
         active={!session}
         show={show}
@@ -757,6 +812,7 @@ export default function WatchingReview({
       {session && (
         <section
           ref={practicePanel}
+          data-revealed={revealed}
           className={
             "scroll-mt-4 overflow-clip rounded-2xl border border-border " +
             "bg-surface shadow-sm"
@@ -800,87 +856,116 @@ export default function WatchingReview({
                 "sm:p-6"
               }
             >
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="min-w-0 break-words text-2xl font-semibold">
-                    {item.learningKind === "listening" && !revealed
-                      ? "What did you hear?"
-                      : item.focus || "What does this line mean?"}
-                  </h2>
-                  <button
-                    className="ml-auto min-h-11 text-sm text-accent"
-                    disabled={busy}
-                    onClick={() => void rate("already_known")}
-                  >
-                    I already know this
-                  </button>
-                </div>
-                {!revealed &&
-                  item.learningKind !== "listening" &&
-                  item.lineText !== item.focus && (
-                    <p
-                      lang={item.lang}
-                      className={
-                        "whitespace-pre-line break-words " +
-                        "text-xl leading-relaxed"
-                      }
-                    >
-                      {item.lineText}
-                    </p>
-                  )}
-              </div>
-
-              {(revealed ||
-                item.learningKind === "listening" ||
-                frontAudioEnabled()) &&
-                (hasReviewTiming(item) || speechAvailable()) && (
-                  <div className="grid gap-2">
-                    {hasReviewTiming(item) && (
-                      <p className="text-sm text-muted tabular-nums">
-                        Episode line at{" "}
-                        {formatDuration(
-                          Math.floor(item.lineStartMs / 1000) * 1000,
-                        )}
-                      </p>
+              <div className="due-face">
+                <div className="review-front flex flex-col gap-2">
+                  {!revealed &&
+                    item.focus &&
+                    item.learningKind !== "listening" && (
+                      <p className="due-prompt">What does this mean?</p>
                     )}
-                    <button
-                      className={`${primaryButton} w-full sm:w-fit`}
-                      disabled={audioState === "loading"}
-                      onClick={() => void play()}
-                      aria-keyshortcuts="s"
-                      title="Press S to replay this card’s audio"
+                  <div className="due-word flex flex-wrap items-center gap-2">
+                    <h2
+                      data-phrase={
+                        !item.focus || item.focus.length > 6 || undefined
+                      }
+                      className="min-w-0 break-words text-2xl font-semibold"
                     >
-                      {audioState === "loading" ? (
-                        <LoadingLabel>Loading audio…</LoadingLabel>
-                      ) : audioState === "playing" ? (
-                        speaking.current ? (
-                          "Stop voice"
-                        ) : (
-                          "Pause audio"
-                        )
-                      ) : (
-                        <>
-                          <Icon name="play" size={14} className="mr-1.5" />
-                          {audioState === "paused"
-                            ? "Resume audio"
-                            : hasReviewTiming(item)
-                              ? "Play episode audio"
-                              : "Play with device voice"}
-                        </>
-                      )}
-                      <kbd
-                        aria-hidden="true"
+                      {item.learningKind === "listening" && !revealed
+                        ? "What did you hear?"
+                        : item.focus || "What does this line mean?"}
+                    </h2>
+                    {!revealed && (
+                      <button
+                        className="ml-auto min-h-11 text-sm text-accent"
+                        disabled={busy}
+                        aria-busy={markingKnown || undefined}
+                        onClick={() => void rate("already_known")}
+                      >
+                        {knownLabel}
+                      </button>
+                    )}
+                  </div>
+                  {!revealed &&
+                    item.learningKind !== "listening" &&
+                    !item.focus &&
+                    item.lineText !== item.focus && (
+                      <p
+                        lang={item.lang}
                         className={
-                          "review-shortcut ml-3 rounded border " +
-                          "border-current/30 " +
-                          "px-1.5 py-0.5 text-xs font-normal"
+                          "whitespace-pre-line break-words " +
+                          "text-xl leading-relaxed"
                         }
                       >
-                        S
-                      </kbd>
-                    </button>
-                  </div>
-                )}
+                        {item.lineText}
+                      </p>
+                    )}
+                </div>
+
+                {(revealed ||
+                  item.learningKind === "listening" ||
+                  frontAudioEnabled()) &&
+                  (hasReviewTiming(item) || speechAvailable()) && (
+                    <div className="due-audio grid gap-2">
+                      {hasReviewTiming(item) && (
+                        <p className="text-sm text-muted tabular-nums">
+                          Episode line at{" "}
+                          {formatDuration(
+                            Math.floor(item.lineStartMs / 1000) * 1000,
+                          )}
+                        </p>
+                      )}
+                      <button
+                        className={`${primaryButton} w-full sm:w-fit`}
+                        disabled={audioState === "loading"}
+                        onClick={() => void play()}
+                        aria-keyshortcuts="s"
+                        title="Press S to replay this card’s audio"
+                      >
+                        {revealed && (
+                          <Icon
+                            name={audioState === "playing" ? "pause" : "play"}
+                            size={18}
+                          />
+                        )}
+                        <span className={revealed ? "sr-only" : undefined}>
+                          {audioState === "loading" ? (
+                            <LoadingLabel>Loading audio…</LoadingLabel>
+                          ) : audioState === "playing" ? (
+                            speaking.current ? (
+                              "Stop voice"
+                            ) : (
+                              "Pause audio"
+                            )
+                          ) : (
+                            <>
+                              <Icon name="play" size={14} className="mr-1.5" />
+                              {audioState === "paused"
+                                ? "Resume audio"
+                                : hasReviewTiming(item)
+                                  ? "Play episode audio"
+                                  : "Play with device voice"}
+                            </>
+                          )}
+                          <kbd
+                            aria-hidden="true"
+                            className={
+                              "review-shortcut ml-3 rounded border " +
+                              "border-current/30 " +
+                              "px-1.5 py-0.5 text-xs font-normal"
+                            }
+                          >
+                            S
+                          </kbd>
+                        </span>
+                      </button>
+                    </div>
+                  )}
+              </div>
+              {item.textTiming === "untimed" && reviewSourceLink(item) && (
+                <p className="text-sm text-muted">
+                  This track has no timestamps for line replay.
+                </p>
+              )}
               {reviewSourceLink(item) && (
                 <a
                   className="text-accent underline py-2"
@@ -897,12 +982,23 @@ export default function WatchingReview({
                 </p>
               )}
 
+              {revealed && (
+                <ReviewCardDetails
+                  item={item}
+                  display={cardDisplay}
+                  onDisplayChange={(value) => {
+                    setCardDisplay(value);
+                    saveCardDisplay(value);
+                  }}
+                  episodeCard
+                />
+              )}
               {!revealed ? (
                 <div
                   className={"flex flex-col gap-3 border-t border-border pt-4"}
                 >
                   <button
-                    className={`${secondaryButton} w-full py-3.5 text-base`}
+                    className={`${secondaryButton} due-reveal w-full`}
                     disabled={busy}
                     onClick={() => void reveal()}
                   >
@@ -972,23 +1068,32 @@ export default function WatchingReview({
                 Skip for now
               </button>
               {revealed && (
+                <button
+                  className="ml-auto min-h-11 text-sm text-accent"
+                  disabled={busy}
+                  aria-busy={markingKnown || undefined}
+                  onClick={() => void rate("already_known")}
+                >
+                  {knownLabel}
+                </button>
+              )}
+              {revealed && (
                 <ReviewTargetPicker
                   key={item.id}
                   item={item}
+                  existing={savedTargets(queue.currentOwner(), item, items)}
+                  loadSaved={fetchSavedTargets}
                   onAdded={addSelectedTargets}
                 />
               )}
 
               {revealed && (
-                <ReviewCardDetails item={item} display={cardDisplay} />
-              )}
-              {revealed && (
                 <div className="episode-grades">
                   {!item.dismissed && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="coast-grades">
                       <button
-                        className={secondaryButton}
-                        aria-label="Review again soon, about 10 minutes"
+                        data-grade="1"
+                        aria-label="Forgot. Review again soon, about 10 minutes"
                         disabled={busy}
                         onClick={() =>
                           void rate(
@@ -998,17 +1103,11 @@ export default function WatchingReview({
                           )
                         }
                       >
-                        Again
-                        <span
-                          className={
-                            "mt-1 block text-xs font-normal text-muted"
-                          }
-                        >
-                          About 10 minutes
-                        </span>
+                        Forgot
+                        <small>About 10 minutes</small>
                       </button>
                       <button
-                        className={primaryButton}
+                        data-grade="3"
                         aria-label="I remembered it"
                         disabled={busy}
                         onClick={() =>
@@ -1027,22 +1126,31 @@ export default function WatchingReview({
               )}
             </article>
           ) : (
-            <div className="flex flex-col items-center gap-3 p-10 text-center">
-              <div
-                className={
-                  "flex h-12 w-12 items-center justify-center rounded-full " +
-                  "bg-accent-dim text-accent"
-                }
-              >
-                <Icon name="check" size={24} />
+            <div className="due-finish">
+              <div data-coast-art="" aria-hidden="true">
+                <ShowArtwork
+                  coast
+                  showKey={session.show}
+                  title={session.show}
+                />
               </div>
-              <h2 className="text-xl font-semibold">
-                {session.next ? "Set complete" : "Episode complete"}
-              </h2>
-              <p className="max-w-md text-muted">
-                {sessionReviewed} reviewed · {sessionSkipped} skipped
-                {sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
+              <h2>{session.next ? "Set complete" : "Session complete"}</h2>
+              <p>
+                {session.title} · {sessionReviewed}{" "}
+                {sessionReviewed === 1 ? "word" : "words"} reviewed
+                {sessionKnown > 0 && <> · {sessionKnown} already known</>}
+                {sessionSkipped > 0 && <> · {sessionSkipped} skipped</>}
               </p>
+              <dl>
+                <div>
+                  <dt>Forgot</dt>
+                  <dd>{sessionAgain}</dd>
+                </div>
+                <div>
+                  <dt>Remembered</dt>
+                  <dd>{sessionReviewed - sessionAgain}</dd>
+                </div>
+              </dl>
               {session.next && (
                 <button
                   className={primaryButton}
@@ -1092,19 +1200,16 @@ export default function WatchingReview({
                 className={primaryButton}
                 onClick={() => setSession(null)}
               >
-                Choose another episode
+                Back to episodes
               </button>
             </div>
           )}
         </section>
       )}
 
-      {lang === "ja" && !session && (
-        <EpisodeSuggestions onSaved={refreshAfterAdding} />
-      )}
       <details
         hidden={!!session}
-        className="rounded-2xl border border-border bg-surface"
+        className="coast-review-preferences"
         onToggle={(event) => {
           if (event.target === event.currentTarget)
             setPreferencesOpen(event.currentTarget.open);
@@ -1122,23 +1227,27 @@ export default function WatchingReview({
               Card display and study settings
             </p>
           </div>
-          <span aria-hidden="true" className="text-muted">
-            ⌄
-          </span>
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-5">
-          <label className="flex items-center justify-between gap-3">
-            Cards per episode set
-            <select
-              className="rounded-lg bg-surface-2 p-3"
-              value={episodeSize}
-              onChange={(e) => setEpisodeSize(Number(e.target.value))}
-            >
-              {[5, 10, 15, 20, 24].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
+          {preferencesOpen && !session && <ReviewPreparationOptions />}
+          {lang === "ja" && (
+            <EpisodeDiscoveryPanel
+              items={items}
+              onAdded={refreshAfterAdding}
+              expanded={preferencesOpen}
+            />
+          )}
+          <h3>Cards per episode set</h3>
+          <ChoiceGroup
+            kind="filter"
+            label="Cards per episode set"
+            value={String(episodeSize)}
+            options={[5, 10, 15, 20, 24].map((n) => ({
+              value: String(n),
+              label: String(n),
+            }))}
+            onChange={(v) => setEpisodeSize(Number(v))}
+          />
           <CardDisplayOptions
             value={cardDisplay}
             onChange={(value) => {
@@ -1146,57 +1255,6 @@ export default function WatchingReview({
               saveCardDisplay(value);
             }}
           />
-          {lang === "ja" && (preferencesOpen || discoverOnOpen) && (
-            <EpisodeDiscoveryPanel
-              expanded={preferencesOpen && !session}
-              onEnabledChange={setDiscoverOnOpen}
-              items={items}
-              onAdded={refreshAfterAdding}
-            />
-          )}
-          <label
-            className={
-              "flex flex-col gap-2 sm:flex-row sm:items-center " +
-              "sm:justify-between"
-            }
-          >
-            <span>
-              <strong className="block text-sm">New hover items per day</strong>
-              <span className="text-xs text-muted">
-                Up to 20 hover picks, plus a separate allowance of 10 episode
-                discoveries
-              </span>
-            </span>
-            <select
-              aria-label="New hover items per day"
-              className={`savi-select ${secondaryButton}`}
-              style={{ fontSize: "1rem" }}
-              value={dailyLimit}
-              disabled={busy}
-              onChange={async (event) => {
-                const value = Number(event.target.value);
-                setBusy(true);
-                try {
-                  await api.putSetting(
-                    "saviDailyAdmissions",
-                    value,
-                    Date.now(),
-                  );
-                  setDailyLimit(value);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              {[0, 1, 3, 5, 10, 20].map((number) => (
-                <option key={number} value={number}>
-                  {number}
-                </option>
-              ))}
-            </select>
-          </label>
           <label className="flex items-start gap-3">
             <input
               className="mt-1"
@@ -1271,7 +1329,7 @@ export default function WatchingReview({
             />
             <span>
               <strong className="block text-sm">
-                Use Anki and Savi as my complete knowledge baseline
+                Use Anki and Soak as my complete knowledge baseline
               </strong>
               <span className="text-xs text-muted">
                 Words absent from both histories count as new when AI evaluates
@@ -1311,71 +1369,6 @@ export default function WatchingReview({
               Refresh Anki evidence
             </button>
           </div>
-          <details
-            className="rounded-xl border border-border p-4"
-            onToggle={(event) => {
-              if (
-                event.target === event.currentTarget &&
-                event.currentTarget.open &&
-                !legacyItems.current
-              ) {
-                void watchReviewRequest<{ aiDecisions: typeof decisions }>(
-                  "/activity",
-                )
-                  .then((value) => {
-                    if (alive.current) setDecisions(value.aiDecisions);
-                  })
-                  .catch(() => {
-                    if (alive.current)
-                      setError("Couldn’t load recent AI activity.");
-                  });
-              }
-            }}
-          >
-            <summary className="cursor-pointer text-sm font-medium">
-              AI activity ·{" "}
-              {
-                decisions.filter(
-                  (decision) =>
-                    decision.lang === lang && decision.status === "pending",
-                ).length
-              }{" "}
-              pending
-            </summary>
-            <p className="my-3 text-xs text-muted">
-              Recent subtitle-hover decisions and the evidence behind them.
-            </p>
-            {decisions.filter((decision) => decision.lang === lang).length ===
-            0 ? (
-              <p className="text-sm text-muted">
-                No hover candidates assessed yet.
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {decisions
-                  .filter((decision) => decision.lang === lang)
-                  .map((decision) => (
-                    <li
-                      key={decision.id}
-                      className="border-t border-border pt-3"
-                    >
-                      <strong className="text-sm">
-                        {decision.status === "saved"
-                          ? "Saved"
-                          : decision.status === "skipped"
-                            ? "Skipped"
-                            : "Pending"}
-                      </strong>
-                      <p lang={lang}>{decision.lineText}</p>
-                      <p className="text-sm text-muted">{decision.reason}</p>
-                      {decision.model && (
-                        <p className="text-xs text-muted">{decision.model}</p>
-                      )}
-                    </li>
-                  ))}
-              </ul>
-            )}
-          </details>
         </div>
       </details>
     </div>

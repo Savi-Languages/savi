@@ -36,17 +36,22 @@ export function usePoster(
   title: string,
   enabled = true,
 ): Art | null {
-  const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
+  // A stable show ID can arrive with a different search title after a rename.
+  const lookupKey = JSON.stringify([showKey, title]);
+  const [result, setResult] = useState(() => ({
+    key: lookupKey,
+    art: memo.get(lookupKey) ?? null,
+  }));
 
   useEffect(() => {
     if (!enabled || !showKey || !title) return;
-    if (memo.has(showKey)) {
-      setArt(memo.get(showKey) ?? null);
+    if (memo.has(lookupKey)) {
+      setResult({ key: lookupKey, art: memo.get(lookupKey) ?? null });
       return;
     }
 
     let alive = true;
-    let pending = inFlight.get(showKey);
+    let pending = inFlight.get(lookupKey);
     if (!pending) {
       pending = api
         .showPoster(showKey, title)
@@ -59,29 +64,31 @@ export function usePoster(
             : null,
         )
         .then((resolved) => {
-          memo.set(showKey, resolved);
+          memo.set(lookupKey, resolved);
           return resolved;
         })
         .catch((error) => {
           // Deployments without artwork should not be queried on every visit.
           // A network failure can recover when the learner returns.
           if (error instanceof ApiError && error.status === 501)
-            memo.set(showKey, null);
+            memo.set(lookupKey, null);
           return null;
         })
-        .finally(() => inFlight.delete(showKey));
-      inFlight.set(showKey, pending);
+        .finally(() => inFlight.delete(lookupKey));
+      inFlight.set(lookupKey, pending);
     }
     void pending.then((resolved) => {
-      if (alive) setArt(resolved);
+      if (alive) setResult({ key: lookupKey, art: resolved });
     });
 
     return () => {
       alive = false;
     };
-  }, [showKey, title, enabled]);
+  }, [showKey, title, enabled, lookupKey]);
 
-  return art;
+  return enabled && showKey && title && result.key === lookupKey
+    ? result.art
+    : null;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */

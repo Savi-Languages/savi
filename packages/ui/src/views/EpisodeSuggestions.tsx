@@ -1,11 +1,11 @@
+import { generatedReason, studyProgress } from "../lib/studyProgress";
+import { episodeProgress } from "../lib/episodeProgress";
 import { useEffect, useRef, useState } from "react";
 import { guardAccount } from "../lib/accountSubject";
 import { api } from "../lib/instances";
 import { resolveSidecar } from "../lib/audioSource";
-import {
-  discoveryRecordings,
-  type DiscoveryPage,
-} from "../lib/discoveryRecordings";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import ChoiceGroup from "../coast/ChoiceGroup";
 import { listeningReviewItem, saveReadingTarget } from "../lib/readingStudy";
 import { studyVocabulary } from "../lib/vocabularySetup";
 import { placementKey, readPlacement } from "../lib/placement";
@@ -14,14 +14,23 @@ import { readCalibration } from "../lib/calibration";
 import type { WatchReviewItem } from "../lib/watchReview";
 import LoadingLabel from "./LoadingLabel";
 
-const button = "min-h-11 rounded-xl px-3 text-sm text-accent bg-accent-dim";
-export default function EpisodeSuggestions({ onSaved }: { onSaved(): void }) {
-  const [page, setPage] = useState<DiscoveryPage>();
-  const [choice, setChoice] = useState("");
-  const [items, setItems] = useState<WatchReviewItem[]>([]);
+export default function EpisodeSuggestions({
+  episode,
+  onSaved,
+  initialCount,
+}: {
+  episode: LibraryEpisode;
+  onSaved(): void;
+  initialCount: number;
+}) {
+  const [count, setCount] = useState(initialCount);
+  const [completed, setCompleted] = useState<WatchReviewItem[]>([]);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const generation = useRef(0);
+  const [exhausted, finish] = useState(false);
+  const pending = useRef<WatchReviewItem[]>([]);
+  const [retry, setRetry] = useState(false);
   const [owner] = useState(() => guardAccount(api));
   useEffect(
     () => () => {
@@ -33,6 +42,13 @@ export default function EpisodeSuggestions({ onSaved }: { onSaved(): void }) {
     label: string,
     task: (check: () => void) => Promise<void>,
   ) {
+    const history = studyProgress();
+    const key = JSON.stringify([episode.lang, episode.id]);
+    if (history.generating.has(key)) {
+      setNote("Cards are already being added for this episode.");
+      return;
+    }
+    history.generating.add(key);
     const version = ++generation.current;
     const check = () => {
       owner();
@@ -43,179 +59,143 @@ export default function EpisodeSuggestions({ onSaved }: { onSaved(): void }) {
     try {
       check();
       await task(check);
-    } catch {
-      if (version === generation.current)
+    } catch (error) {
+      if (version === generation.current) {
+        setRetry(true);
         setNote(
-          "Couldn’t finish. Check the recording and connection, then retry.",
+          error instanceof Error &&
+            /daily .*limit reached|resets at 00:00 UTC/i.test(error.message)
+            ? "Daily review limit reached. Your " +
+                "place is saved. Continue after 00:00 UTC."
+            : "Couldn’t finish. Check the " +
+                "recording and connection, then retry.",
         );
+      }
     } finally {
-      if (version === generation.current) setBusy("");
+      history.generating.delete(key);
+      if (version === generation.current) {
+        setBusy("");
+        onSaved();
+      }
     }
   }
-  function load(mode: "open" | "more" | "retry") {
-    void run("Finding recordings", async (check) => {
-      const cursor =
-        mode === "open"
-          ? undefined
-          : mode === "more"
-            ? page?.next
-            : page?.retry;
-      const batch = await discoveryRecordings(12, cursor);
-      check();
-      const byId = new Map((page?.choices ?? []).map((c) => [c.key, c]));
-      for (const c of batch.choices) byId.set(c.key, c);
-      const next = { ...(mode === "retry" ? page?.next : {}), ...batch.next };
-      setPage({
-        ...batch,
-        choices: [...byId.values()],
-        next: Object.keys(next).length ? next : undefined,
-      });
-    });
-  }
   function suggest() {
-    const recording = page?.choices.find((c) => c.key === choice);
-    if (!recording) return;
-    setItems([]);
+    if (busy || exhausted) return;
+    if (!retry) setCompleted([]);
+    setRetry(false);
     void run("Checking recorded lines", async (check) => {
-      const episode = await recording.open();
       check();
-      const [record, known, study, settings] = await Promise.all([
-        resolveSidecar(episode),
-        studyVocabulary(AbortSignal.timeout(30000)),
-        import("../lib/episodeSuggestions"),
-        api.getSettings("episodeSuggestions").catch(() => undefined),
-      ]);
-      check();
-      const terms = await study.loadStudyTerms();
-      check();
-      const result = study.episodeSuggestions(record.lines, known, terms, {
-        read: evidenceReader(),
-        stats: readCalibration(),
-        placement: readPlacement(settings?.settings?.[placementKey]?.value),
-        now: Date.now(),
-      });
-      setItems(
-        result.map(({ word, index }) =>
-          listeningReviewItem(
+      if (!pending.current.length) {
+        const [record, known, study, settings] = await Promise.all([
+          resolveSidecar(episode),
+          studyVocabulary(AbortSignal.timeout(30000)),
+          import("../lib/episodeSuggestions"),
+          api.getSettings("episodeSuggestions").catch(() => undefined),
+          studyProgress().refresh(true),
+        ]);
+        check();
+        const terms = await study.loadStudyTerms();
+        check();
+        const lang = episode.lang ?? record.lang ?? "ja";
+        const progress = episodeProgress(
+          studyProgress().items(),
+          episode.id,
+          lang,
+          record.lines,
+        );
+        const result = study.episodeSuggestions(record.lines, known, terms, {
+          read: evidenceReader(),
+          stats: readCalibration(),
+          placement: readPlacement(settings?.settings?.[placementKey]?.value),
+          now: Date.now(),
+          ...progress,
+          passageLimit: count,
+        });
+        pending.current = result.map(({ word, index }) => ({
+          ...listeningReviewItem(
             episode,
-            "ja",
+            lang,
             record.lines[index],
             record.lines,
             index,
             { text: word, lemma: word },
           ),
-        ),
-      );
-      if (!result.length) setNote("No new candidates in these recorded lines.");
+          reason: generatedReason,
+        }));
+        if (!result.length) {
+          finish(true);
+          setNote("No new words matched your level in this episode.");
+        }
+      }
+      const added = pending.current.length;
+      if (added) setBusy("Adding cards");
+      while (pending.current.length) {
+        const candidate = pending.current[0];
+        check();
+        const saved = await saveReadingTarget(candidate, true);
+        check();
+        pending.current.shift();
+        setCompleted((old) => [...old, saved]);
+      }
+      if (added)
+        setNote(added === 1 ? "1 card added." : added + " cards added.");
     });
   }
-  function decide(item: WatchReviewItem, known: boolean) {
-    void run("Saving", async (check) => {
-      if (known) {
-        if (!(await api.markKnown({ lang: "ja", lemma: item.focus })).ok)
-          throw Error("Not saved");
-      } else await saveReadingTarget(item, false);
-      check();
-      setItems((old) => old.filter((i) => i !== item));
-      setNote(
-        item.focus + (known ? " marked known." : " saved for episode review."),
-      );
-      if (!known) onSaved();
-    });
-  }
+
   return (
-    <details
-      className="rounded-2xl border border-border bg-surface px-4"
-      onToggle={(e) => {
-        if (e.currentTarget.open && !busy && !page) load("open");
-      }}
-    >
-      <summary className="cursor-pointer py-4 font-medium">
-        Find words in a recording
-      </summary>
-      <fieldset className="min-w-0 space-y-3 pb-4 text-sm" disabled={!!busy}>
-        <p className="text-muted">
-          Preview up to 10 suggestions from one episode. Savi skips exact
-          matches in your known and learning lists.
-        </p>
-        {!!page?.choices.length && (
-          <select
-            aria-label="Recording for word suggestions"
-            className="min-h-12 w-full rounded-xl bg-surface-2 p-2 text-base"
-            value={choice}
-            onChange={(e) => {
-              setChoice(e.target.value);
-              setItems([]);
-              setNote("");
-            }}
-          >
-            <option value="">Choose a recording</option>
-            {page.choices.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.show && !c.title.startsWith(c.show) ? c.show + " · " : ""}
-                {c.title}
-              </option>
-            ))}
-          </select>
+    <div className="coast-tools coast-generate">
+      <h3>Generate new cards</h3>
+      <p>Continue through the episode, skipping saved and known words.</p>
+      <ChoiceGroup
+        kind="filter"
+        label="New cards"
+        disabled={!!busy || (retry && !!pending.current.length) || exhausted}
+        value={String(count)}
+        options={[1, 5, 10, 15, 20, 24].map((n) => ({
+          value: String(n),
+          label: String(n),
+        }))}
+        onChange={(n) => {
+          if (!busy && !pending.current.length) {
+            pending.current = [];
+            setRetry(false);
+            setCount(Number(n));
+          }
+        }}
+      />
+      <button
+        className="coast-sheet-done"
+        disabled={!!busy || exhausted}
+        aria-busy={!!busy || undefined}
+        onClick={suggest}
+      >
+        {busy ? (
+          <LoadingLabel>
+            {busy === "Adding cards"
+              ? "Adding cards · " +
+                completed.length +
+                " of " +
+                (pending.current.length + completed.length)
+              : "Checking recorded lines…"}
+          </LoadingLabel>
+        ) : retry ? (
+          "Retry remaining cards"
+        ) : exhausted ? (
+          "No new cards"
+        ) : completed.length ? (
+          "Generate more cards"
+        ) : (
+          "Generate cards"
         )}
-        <div className="flex flex-wrap gap-2">
-          {choice && (
-            <button className={button} onClick={suggest}>
-              Suggest words
-            </button>
-          )}
-          {page?.next && (
-            <button className={button} onClick={() => load("more")}>
-              More recordings
-            </button>
-          )}
-          {(page?.retry || (!page && !busy)) && (
-            <button className={button} onClick={() => load("retry")}>
-              Retry recordings
-            </button>
-          )}
+      </button>
+      {note && <p role="status">{note}</p>}
+      {!!completed.length && <h4>Added to review</h4>}
+      {completed.map((item) => (
+        <div className="coast-sheet-row" key={item.id}>
+          <strong lang="ja">{item.focus}</strong>
+          <small lang="ja">{item.lineText}</small>
         </div>
-        {page?.warning && <p>{page.warning}</p>}
-        {page && !page.choices.length && !page.warning && !page.next && (
-          <p>No Japanese recordings available yet.</p>
-        )}
-        <div role="status">
-          {busy ? <LoadingLabel>{busy}</LoadingLabel> : note}
-        </div>
-        {items.map((item) => (
-          <div key={item.id} className="space-y-2 border-t border-border pt-3">
-            <p lang="ja" className="text-lg font-medium">
-              {item.focus}
-            </p>
-            <p lang="ja" className="break-words text-base">
-              {item.lineText}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button className={button} onClick={() => decide(item, false)}>
-                Save for review
-              </button>
-              <button
-                className="min-h-11 px-2"
-                onClick={() => decide(item, true)}
-              >
-                I know this
-              </button>
-            </div>
-          </div>
-        ))}
-        {!!items.length && (
-          <p className="text-xs text-muted">
-            Word frequency from Serge Sharoff’s Leeds Internet Japanese Corpus,
-            adapted under{" "}
-            <a href="https://creativecommons.org/licenses/by/2.5/">CC BY 2.5</a>
-            . Written forms adapted from{" "}
-            <a href="https://www.edrdg.org/edrdg/licence.html">
-              JMdict © J. Breen and EDRDG
-            </a>{" "}
-            under CC BY-SA 4.0.
-          </p>
-        )}
-      </fieldset>
-    </details>
+      ))}
+    </div>
   );
 }

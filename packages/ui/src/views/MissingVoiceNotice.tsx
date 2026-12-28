@@ -1,3 +1,5 @@
+import ReadingDialog from "./ReadingDialog";
+import Icon from "./Icon";
 // Said out loud, in the wrong language, is worse than not said at all.
 //
 // With no voice installed for the target language the platform does not go
@@ -37,35 +39,49 @@ export function isWindows(ua?: string): boolean {
 
 interface Props {
   lang: string;
-  /** Injectable for tests; defaults to this browser's user agent. */
   userAgent?: string;
+  close: () => void;
 }
-
-export default function MissingVoiceNotice({ lang, userAgent }: Props) {
+export default function MissingVoiceNotice({ lang, userAgent, close }: Props) {
   const name = languageName(lang);
   return (
-    <p className="text-sm text-muted" role="status">
-      No {name} voice is installed, so Savi won’t read these words aloud —
-      speaking them with an English voice would teach the wrong pronunciation.
-      {isWindows(userAgent) ? (
-        <>
-          {" "}
-          Add one in{" "}
-          {/* The path is spelled out as well as linked: a webview may decline
-              to launch an ms-settings: URL, and then the words are the fix. */}
-          <a href="ms-settings:speech">
-            Windows Settings → Time &amp; language → Speech
-          </a>
-          , under “Manage voices”. Restart Savi afterwards — the voice list is
-          read at startup.
-        </>
-      ) : (
-        <>
-          {" "}
-          Add a {name} text-to-speech voice in your system settings, then
-          restart Savi.
-        </>
-      )}
-    </p>
+    <ReadingDialog
+      title={name + " voice missing"}
+      onClose={close}
+      sheet
+      footer={
+        <button className="voice-dismiss" onClick={close}>
+          Continue without speech
+        </button>
+      }
+    >
+      <div className="voice-missing">
+        <Icon name="muted" size={26} />
+        <p>
+          To protect pronunciation, Soak skips spoken words when a matching
+          voice isn’t installed.
+        </p>
+        <p>
+          {isWindows(userAgent) ? (
+            <>
+              Open{" "}
+              <a href="ms-settings:speech">
+                Windows Settings → Time &amp; language → Speech
+              </a>{" "}
+              and add a {name} voice under “Manage voices”.
+            </>
+          ) : (
+            <>
+              Open the system text-to-speech settings and install {name} voice
+              data.
+            </>
+          )}
+        </p>
+        <small>
+          Restart Soak after installing the voice. You can still listen to
+          original recordings.
+        </small>
+      </div>
+    </ReadingDialog>
   );
 }

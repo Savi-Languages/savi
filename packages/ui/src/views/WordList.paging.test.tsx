@@ -49,6 +49,7 @@ it("can page a new filter before the old page returns", async () => {
     .mockResolvedValueOnce(page("next", 2));
   render(<WordList />);
   fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  fireEvent.click(screen.getByRole("button", { name: /Word status/ }));
   fireEvent.click(screen.getByRole("button", { name: "Known" }));
   expect(await screen.findByText("filtered")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));

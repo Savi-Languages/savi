@@ -127,7 +127,7 @@ export default function ScenePracticeSection() {
         </summary>
         <div className="mt-3 flex flex-col gap-3 border-l-2 border-border pl-3">
           <p className="text-xs text-muted">
-            Savi measures each line against what it thinks you know, and asks
+            Soak measures each line against what it thinks you know, and asks
             for a simpler one when it is too far ahead.
           </p>
           <Slider

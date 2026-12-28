@@ -69,6 +69,7 @@ export const DEFAULT_CONDENSED_PLAYBACK: CondensedPlaybackSettings = {
 let current: CondensedPlaybackSettings = { ...DEFAULT_CONDENSED_PLAYBACK };
 let generation = 0;
 let choiceGeneration = 0;
+export const playbackChoice = () => choiceGeneration;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -93,18 +94,20 @@ function normalize(value: unknown): CondensedPlaybackSettings {
  *  code path as offline / opted-out. */
 export async function loadCondensedPlayback(
   api: ApiClient,
+  settings = api.getSettings("condensedPlayback"),
+  active = () => true,
 ): Promise<"loaded" | "failed" | "stale"> {
   const request = ++generation;
   try {
-    const res = await api.getSettings("condensedPlayback");
-    if (request !== generation) return "stale";
+    const res = await settings;
+    if (!active() || request !== generation) return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_CONDENSED_PLAYBACK };
     emit();
     return "loaded";
   } catch {
     // Unreachable cloud → keep the default; retried on next load.
-    if (request !== generation) return "stale";
+    if (!active() || request !== generation) return "stale";
     return "failed";
   }
 }

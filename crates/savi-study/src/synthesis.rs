@@ -53,7 +53,7 @@ pub struct EpisodeSynthesis {
 
 /// Diff episode lines against the caller's authoritative bucket projection.
 ///
-/// `lines` are `(subtitle_index, text)` pairs in episode order.
+/// `lines` are `(subtitle_index, text)` pairs in caller order.
 pub fn synthesize_from_buckets(
     prior: &HashMap<String, Bucket>,
     analyzer: &dyn Analyzer,
@@ -97,7 +97,9 @@ pub fn synthesize_from_buckets(
         word_box: Vec::new(),
     };
 
-    for (lemma, data) in acc {
+    for (lemma, mut data) in acc {
+        data.line_indexes.sort_unstable();
+        data.line_indexes.dedup();
         let bucket = prior.get(&lemma).copied();
         let entry = SynthesisEntry {
             lemma,

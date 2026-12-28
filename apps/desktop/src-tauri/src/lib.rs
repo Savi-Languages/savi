@@ -1,4 +1,5 @@
 mod cloud_sync;
+mod review_preparation;
 
 use std::path::PathBuf;
 
@@ -342,6 +343,13 @@ struct ServerInfo {
     tls: bool,
 }
 
+/// The daemon binds only to IPv4 loopback. Do not advertise `localhost`: a
+/// client may resolve that to `::1` first, where there is intentionally no
+/// listener, and report a healthy daemon as unreachable.
+fn daemon_url(scheme: &str, port: u16) -> String {
+    format!("{scheme}://127.0.0.1:{port}")
+}
+
 /// Candidate ports, most-preferred first: 4030 ("Savi" ASCII-sum ×10, the
 /// default), 4350 ("savi"), 3070 ("SAVI"), 6880 ("Khalifa"), 8290 ("Tianxiao").
 /// None are registered or common local-dev ports. The browser extension probes
@@ -389,17 +397,42 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
 // writes the token anywhere.
 
 #[tauri::command]
+fn sync_configure_cloud_base(
+    daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
+    cloud_base: String,
+) -> bool {
+    let Ok(url) = tauri_plugin_http::reqwest::Url::parse(&cloud_base) else {
+        return false;
+    };
+    url.host().is_some()
+        && matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && daemon.outbox.configure_cloud_base(&cloud_base)
+}
+
+#[tauri::command]
 fn sync_set_session(
     state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
+    daemon: tauri::State<std::sync::Arc<savi_daemon::AppState>>,
     access_token: String,
     expires_at: Option<i64>,
     cloud_base: String,
-) {
-    state.set(cloud_sync::CloudSession {
-        access_token,
-        expires_at_epoch_s: expires_at,
-        cloud_base,
-    });
+    user_id: String,
+) -> bool {
+    if !daemon.outbox.matches_cloud_base(&cloud_base) {
+        state.clear();
+        return false;
+    }
+    if !daemon.trust.matches_account(&access_token, &user_id) {
+        state.clear();
+        daemon.outbox.provisioning(user_id);
+        return false;
+    }
+    state.set(access_token, expires_at, cloud_base, &user_id);
+    true
 }
 
 #[tauri::command]
@@ -502,9 +535,9 @@ fn install_capture_fault_alerts(
             // `blocking_show` from a non-main thread would park it (taking the
             // recorder with it) until the user clicked.
             app.dialog()
-                .message(fault.detail)
+                .message(fault.detail.replace("Savi", "Soak"))
                 .kind(MessageDialogKind::Error)
-                .title(fault.title)
+                .title(fault.title.replacen("Savi", "Soak", 1))
                 .show(|_| {});
         },
     ));
@@ -568,10 +601,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
+            set_background_listening,
             language_pack,
             record_system_audio,
             get_server_info,
             take_previous_unclean_exit,
+            sync_configure_cloud_base,
             sync_set_session,
             sync_clear_session,
             log_drive_cycle
@@ -636,7 +671,7 @@ pub fn run() {
             let scheme = if tls.is_some() { "https" } else { "http" };
             let port = pick_port(settings.port);
             let info = ServerInfo {
-                url: format!("{scheme}://localhost:{port}"),
+                url: daemon_url(scheme, port),
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
@@ -683,6 +718,13 @@ pub fn run() {
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
+            state.outbox.clear();
+            state.tap_hub.set_ambient_enabled(false);
+            app.manage(state.tap_hub.clone());
+            app.manage(state.clone());
+            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::new(
+                state.outbox.clone(),
+            ));
             install_capture_fault_alerts(app.handle().clone(), &state);
             install_capture_warning_relay(app.handle().clone(), &state);
             // AFTER the fault sink: the fault relay captures the event sink to
@@ -714,7 +756,7 @@ pub fn run() {
             let show_i = MenuItem::with_id(
                 app,
                 "show",
-                "Show Savi",
+                "Show Soak",
                 true,
                 None::<&str>,
             )?;
@@ -743,9 +785,14 @@ pub fn run() {
             // Runs for the life of the process; drains once the webview hands
             // a session over (`sync_set_session`), and keeps draining with the
             // window hidden — which is when a tray app actually lives.
-            let sync_state =
-                std::sync::Arc::new(cloud_sync::SyncState::default());
             app.manage(sync_state.clone());
+            review_preparation::spawn(
+                app.handle().clone(),
+                daemon_base.clone(),
+                daemon_token.clone(),
+                sync_state.clone(),
+                data_dir.join("review-content-revisions.json"),
+            );
             cloud_sync::spawn_loop(
                 app.handle().clone(),
                 daemon_base,
@@ -851,7 +898,13 @@ mod run_marker_tests {
 
 #[cfg(test)]
 mod no_proxy_tests {
-    use super::merged_no_proxy;
+    use super::{daemon_url, merged_no_proxy};
+
+    #[test]
+    fn daemon_url_matches_the_ipv4_only_listener() {
+        assert_eq!(daemon_url("http", 4030), "http://127.0.0.1:4030");
+        assert_eq!(daemon_url("https", 4350), "https://127.0.0.1:4350");
+    }
 
     #[test]
     fn empty_becomes_loopback_list() {
@@ -879,4 +932,12 @@ mod log_tests {
         assert_eq!(truncated, "a".repeat(499));
         assert!(truncated.len() <= 500);
     }
+}
+
+#[tauri::command]
+fn set_background_listening(
+    hub: tauri::State<'_, std::sync::Arc<savi_daemon::tap::hub::TapHub>>,
+    enabled: bool,
+) {
+    hub.set_ambient_enabled(enabled);
 }

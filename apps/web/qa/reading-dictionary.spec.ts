@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 
 test(
@@ -11,7 +12,7 @@ test(
     test.setTimeout(120_000);
     const dictionaryReady = { timeout: 60_000 };
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({

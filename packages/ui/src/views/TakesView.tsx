@@ -1,3 +1,8 @@
+import { pauseForTakePreview } from "../lib/nowPlaying";
+import ReviewLineMeaning from "./ReviewLineMeaning";
+import "../coast/captures.css";
+import { captureCoverage } from "../lib/captureCoverage";
+
 import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime, formatDuration } from "../lib/format";
@@ -10,16 +15,21 @@ import ReadingDialog from "./ReadingDialog";
 
 interface Props {
   episode: EpisodeSummary;
+  withMiniPlayer?: boolean;
+  onChanged?(): void;
   onBack(): void;
 }
 
-export default function TakesView({ episode, onBack }: Props) {
-  return (
-    <CaptureSelection key={episode.id} episode={episode} onBack={onBack} />
-  );
+export default function TakesView(props: Props) {
+  return <CaptureSelection key={props.episode.id} {...props} />;
 }
 
-function CaptureSelection({ episode, onBack }: Props) {
+function CaptureSelection({
+  episode,
+  onBack,
+  onChanged,
+  withMiniPlayer,
+}: Props) {
   const [data, setData] = useState<TakesResponse | null>(null);
   const [loadError, setLoadError] = useState<SaviError | null>(null);
   const [actionError, setActionError] = useState<SaviError | null>(null);
@@ -33,6 +43,10 @@ function CaptureSelection({ episode, onBack }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const playing = useRef<HTMLAudioElement | null>(null);
   const players = useRef(new Map<string, HTMLAudioElement>());
+  const [confirm, setConfirm] = useState(false);
+  const [paused, setPaused] = useState(true);
+  const [translated, showTranslation] = useState(false);
+  const [snippet, setSnippet] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   const load = useCallback(() => {
@@ -118,7 +132,8 @@ function CaptureSelection({ episode, onBack }: Props) {
     });
   }
   async function rebuild() {
-    if (busy || !data || !dirty || !enabled.length) return;
+    if (busy || !data || !enabled.length) return;
+    setConfirm(false);
     setBusy("rebuild");
     edit();
     try {
@@ -126,6 +141,7 @@ function CaptureSelection({ episode, onBack }: Props) {
         order: takes.map((t) => t.takeId),
         enabled: Object.fromEntries(takes.map((t) => [t.takeId, t.enabled])),
       });
+      onChanged?.();
       if (!mounted.current) return;
       setData({ ...data, takes });
       setFlags({});
@@ -153,6 +169,7 @@ function CaptureSelection({ episode, onBack }: Props) {
     edit();
     try {
       await api.deleteTake(episode.id, id);
+      onChanged?.();
       if (!mounted.current) return;
       if (preview === id) {
         playing.current?.pause();
@@ -188,105 +205,133 @@ function CaptureSelection({ episode, onBack }: Props) {
     setRemoving(null);
     setActionError(null);
   };
+
+  const max = data?.episodeMaxMs ?? 0;
+  const sections = captureCoverage(takes, max);
+  const available = sections.reduce(
+    (n, s) => (s.id ? n + s.end - s.start : n),
+    0,
+  );
+  const current = takes.find((t) => t.takeId === preview);
+  const color = (id: string) => (numbers.get(id) === 2 ? "second" : "");
+  function closePreview() {
+    playing.current?.pause();
+    playing.current = null;
+    setPreview(null);
+    setPaused(true);
+  }
+  function openPreview(take: TakeSummary) {
+    setPreview(take.takeId);
+    setPreviewFailed(false);
+    setSnippet("");
+    showTranslation(false);
+  }
+  useEffect(() => {
+    if (!preview) return;
+    let active = true;
+    void api
+      .getSidecar(episode.id)
+      .then((r) => {
+        if (!active) return;
+        const row = saved.find((t) => t.takeId === preview);
+        const match = r.lines.find((l) =>
+          row?.coveredRanges.some(
+            ([a, b]) => a <= l.sourceStartMs && l.sourceStartMs < b,
+          ),
+        );
+        setSnippet(match?.text ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [episode.id, preview, saved]);
+  const summary = (
+    <section className="capture-total">
+      <div>
+        <strong>
+          {available === max && max > 0
+            ? "Full episode covered"
+            : "Covered audio"}
+        </strong>
+        <span>{clock(available)}</span>
+      </div>
+      <div className="capture-strip">
+        {sections.map((s) => (
+          <span
+            key={s.start}
+            className={s.id ? color(s.id) : "empty"}
+            style={{ flex: s.end - s.start }}
+          >
+            {s.id && numbers.get(s.id)}
+          </span>
+        ))}
+      </div>
+      <p>First enabled capture wins in overlaps.</p>
+    </section>
+  );
   return (
-    <div className="screen">
-      <header className="topbar">
-        <button className="icon-btn" aria-label="Back" onClick={onBack}>
-          ‹
+    <div
+      className={
+        withMiniPlayer
+          ? "screen capture-page with-mini-player"
+          : "screen capture-page"
+      }
+    >
+      <main className="capture-main">
+        <button aria-label="Back" onClick={onBack}>
+          <Icon name="back" size={20} />
         </button>
-        <h1 className="topbar-title" ref={heading} tabIndex={-1}>
-          Choose capture
-        </h1>
-      </header>
-      <main className="takes-body">
-        <div className="capture-summary">
-          <h2>{episode.title}</h2>
-          {takes.length > 1 && (
-            <p>The highest enabled capture plays where recordings overlap.</p>
-          )}
+        <div className="capture-title">
+          <h1 ref={heading} tabIndex={-1}>
+            Choose captures
+          </h1>
+          <button
+            aria-label="Preview first enabled capture"
+            disabled={!enabled.length}
+            onClick={() => openPreview(enabled[0])}
+          >
+            <Icon name="headphones" size={20} />
+          </button>
         </div>
-        {loadError && (
-          <div className="capture-fault">
-            <FaultNotice fault={loadError} />
-            <button className="linklike" onClick={load}>
-              Reload captures
-            </button>
-          </div>
-        )}
+        {data && !!takes.length && summary}
+        {loadError && <FaultNotice fault={loadError} />}
         {!data && !loadError && (
           <p role="status">
             <LoadingLabel>Loading captures…</LoadingLabel>
           </p>
         )}
         {data && !saved.length && <p>No captures saved for this episode.</p>}
-        <ol className="takes-list" aria-label="Captures by priority">
+        <div className="capture-title">
+          <h2>In priority order</h2>
+          <button
+            aria-label="Refresh captures"
+            disabled={!!busy}
+            onClick={() => {
+              edit();
+              load();
+            }}
+          >
+            Refresh <Icon name="refresh" size={16} />
+          </button>
+        </div>
+        <ol aria-label="Captures by priority">
           {takes.map((take, i) => {
             const id = take.takeId;
             const name = "Capture " + numbers.get(id);
-            const previewAction =
-              preview === id ? "Close preview of" : "Preview";
-            // Deletion rebuilds the saved selection on the server.
-            const canRemove =
-              saved.length > 1 &&
-              saved.some((t) => t.takeId !== id && t.enabled);
+            const canRemove = saved.some((t) => t.takeId !== id && t.enabled);
             return (
-              <li key={id} className="take-card">
-                <div className="take-head">
-                  <div className="take-id">
-                    <h3 className="take-name">
-                      {name}
-                      {enabled.length > 1 && enabled[0].takeId === id && (
-                        <span className="take-win">First choice</span>
-                      )}
-                    </h3>
-                    <span className="take-sub">
-                      {formatDateTime(take.createdAtMs)} · ends at{" "}
-                      {formatDuration(take.durationMs)}
-                    </span>
-                  </div>
-                  <label className="take-toggle">
-                    <input
-                      type="checkbox"
-                      checked={take.enabled}
-                      disabled={!!busy}
-                      aria-label={`Use ${name.toLowerCase()}`}
-                      onChange={() => {
-                        edit();
-                        setFlags((prev) => {
-                          const next = { ...prev };
-                          if (
-                            saved.find((t) => t.takeId === id)?.enabled ===
-                            !take.enabled
-                          )
-                            delete next[id];
-                          else next[id] = !take.enabled;
-                          return next;
-                        });
-                      }}
-                    />
-                    <span>{take.enabled ? "On" : "Off"}</span>
-                  </label>
-                </div>
-                <CoverageBar
-                  ranges={take.coveredRanges}
-                  max={data?.episodeMaxMs ?? 0}
-                  on={take.enabled}
-                />
-                <div className="take-actions">
+              <li key={id} className={color(id)}>
+                <div className="capture-controls">
                   <button
-                    type="button"
-                    className="take-preview"
-                    aria-label={previewAction + " " + name.toLowerCase()}
-                    aria-expanded={preview === id}
-                    aria-controls={"capture-audio-" + encodeURIComponent(id)}
-                    onClick={() => {
-                      if (preview !== id) return playPreview(id);
-                      playing.current?.pause();
-                      playing.current = null;
-                      setPreview(null);
-                    }}
+                    className="capture-play"
+                    aria-label={"Preview " + name.toLowerCase()}
+                    onClick={() => openPreview(take)}
                   >
-                    <Icon name="headphones" size={18} /> Preview
+                    <strong>
+                      <Icon name="play" size={14} /> {name}
+                    </strong>
+                    <span>{interval(take)}</span>
                   </button>
                   <div className="take-reorder">
                     <button
@@ -324,74 +369,187 @@ function CaptureSelection({ episode, onBack }: Props) {
                   >
                     <Icon name="trash" size={18} />
                   </button>
-                  <audio
-                    className="take-audio"
-                    controls
-                    preload="none"
-                    id={"capture-audio-" + encodeURIComponent(id)}
-                    hidden={preview !== id}
-                    aria-label={`${name} audio`}
-                    ref={(el) => {
-                      if (el) players.current.set(id, el);
-                      else players.current.delete(id);
-                    }}
-                    onError={(e) => {
-                      if (playing.current === e.currentTarget)
-                        setPreviewFailed(true);
-                    }}
-                    src={api.takeAudioUrl(episode.id, id)}
-                  />
-                  {preview === id && previewFailed && (
-                    <div className="take-preview-fault" role="status">
-                      Preview unavailable.
-                      <button
-                        className="linklike"
-                        onClick={() => playPreview(id)}
-                      >
-                        Retry audio
-                      </button>
-                    </div>
-                  )}
+
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={take.enabled}
+                      disabled={!!busy}
+                      aria-label={`Use ${name.toLowerCase()}`}
+                      onChange={() => {
+                        edit();
+                        setFlags((prev) => {
+                          const next = { ...prev };
+                          if (
+                            saved.find((t) => t.takeId === id)?.enabled ===
+                            !take.enabled
+                          )
+                            delete next[id];
+                          else next[id] = !take.enabled;
+                          return next;
+                        });
+                      }}
+                    />
+                  </label>
                 </div>
+                <CoverageBar
+                  ranges={take.coveredRanges}
+                  max={max}
+                  on={take.enabled}
+                />
               </li>
             );
           })}
         </ol>
+        {actionError && !removing && <FaultNotice fault={actionError} />}
+        {status && <p role="status">{status}</p>}
+        {!!takes.length && !enabled.length && (
+          <p role="status">Enable a capture to rebuild this episode.</p>
+        )}
+        {!!takes.length && (
+          <button
+            className="capture-primary"
+            onClick={() => setConfirm(true)}
+            disabled={!!busy || !enabled.length || max <= 0 || !available}
+          >
+            <Icon name="copies" size={19} />
+            {busy === "rebuild" ? "Rebuilding…" : "Rebuild episode"}
+          </button>
+        )}
+        {dirty && (
+          <button
+            className="capture-reset"
+            disabled={!!busy}
+            onClick={() => {
+              setPriority(null);
+              setFlags({});
+              edit();
+            }}
+          >
+            Discard changes
+          </button>
+        )}
       </main>
-      {(dirty || status || (actionError && !removing)) && (
-        <footer className="takes-foot">
-          {actionError && !removing && (
-            <div className="capture-fault">
-              <FaultNotice fault={actionError} />
-              <button className="linklike" onClick={load}>
-                Refresh captures
-              </button>
-            </div>
-          )}
-          {status && (
-            <p role="status" className="takes-status">
-              {status}
-            </p>
-          )}
-          {dirty && !enabled.length && (
-            <p className="takes-warn" role="status">
-              Enable a capture to rebuild this episode.
-            </p>
-          )}
-          {dirty && (
+      {current && (
+        <ReadingDialog
+          sheet
+          title={"Capture " + numbers.get(current.takeId)}
+          onClose={closePreview}
+          footer={
             <button
-              className="primary-btn"
-              onClick={() => void rebuild()}
-              disabled={!!busy || !enabled.length}
+              className="capture-primary"
+              onClick={() => {
+                if (!paused) playing.current?.pause();
+                else playPreview(current.takeId);
+              }}
             >
-              {busy === "rebuild" ? (
-                <LoadingLabel>Rebuilding…</LoadingLabel>
-              ) : (
-                "Rebuild episode"
-              )}
+              <Icon name={paused ? "play" : "pause"} size={17} />
+              {paused
+                ? previewFailed
+                  ? "Retry audio"
+                  : "Play excerpt"
+                : "Pause excerpt"}
             </button>
-          )}
-        </footer>
+          }
+        >
+          <div className={"capture-detail " + color(current.takeId)}>
+            <div className="capture-art" aria-hidden="true" />
+            <h3>{episode.title}</h3>
+            <CoverageBar
+              ranges={current.coveredRanges}
+              max={max}
+              on={current.enabled}
+            />
+            {current.coveredRanges.map(([a, b], i) => (
+              <div key={i}>
+                <p>
+                  Starts <strong>{clock(a)}</strong>
+                </p>
+                <p>
+                  Ends <strong>{clock(b)}</strong>
+                </p>
+              </div>
+            ))}
+            <p>
+              Enabled <strong>{current.enabled ? "Yes" : "No"}</strong>
+            </p>
+
+            {snippet && (
+              <blockquote>
+                <span lang={episode.lang ?? undefined}>{snippet}</span>
+                {episode.lang && episode.lang !== "en" && (
+                  <>
+                    <button
+                      className="translation-toggle"
+                      onClick={() => showTranslation(!translated)}
+                    >
+                      {translated ? "Hide translation" : "Show translation"}
+                    </button>
+                    {translated && (
+                      <ReviewLineMeaning line={snippet} lang={episode.lang} />
+                    )}
+                  </>
+                )}
+              </blockquote>
+            )}
+            <details>
+              <summary>Recorded {formatDateTime(current.createdAtMs)}</summary>
+              <audio
+                className="take-audio"
+                controls
+                preload="none"
+                aria-label="Capture audio"
+                ref={(el) => {
+                  if (el) players.current.set(current.takeId, el);
+                  else players.current.delete(current.takeId);
+                }}
+                src={api.takeAudioUrl(episode.id, current.takeId)}
+                onPlay={(e) => {
+                  pauseForTakePreview(e.currentTarget);
+                  playing.current = e.currentTarget;
+                  setPaused(false);
+                }}
+                onPause={() => setPaused(true)}
+                onError={() => {
+                  setPreviewFailed(true);
+                  setPaused(true);
+                }}
+              />
+            </details>
+            {previewFailed && <p role="alert">Preview unavailable.</p>}
+          </div>
+        </ReadingDialog>
+      )}
+      {confirm && (
+        <ReadingDialog
+          sheet
+          title="Rebuild episode"
+          onClose={() => setConfirm(false)}
+          footer={
+            <button
+              className="capture-primary"
+              disabled={!!busy || !available}
+              onClick={() => void rebuild()}
+            >
+              <Icon name="refresh" size={18} /> Rebuild
+            </button>
+          }
+        >
+          {summary}
+          <div className="capture-detail capture-intervals">
+            {sections.map((s) => (
+              <p key={s.start}>
+                <Icon name="waveform" size={18} />
+                <strong>{s.id ? "Capture " + numbers.get(s.id) : "Gap"}</strong>
+                {clock(s.start)} – {clock(s.end)}
+              </p>
+            ))}
+            <aside>
+              Disabled captures are kept. Rebuilding uses the priority order
+              shown above.
+            </aside>
+          </div>
+        </ReadingDialog>
       )}
       {removing && (
         <ReadingDialog
@@ -427,6 +585,19 @@ function CaptureSelection({ episode, onBack }: Props) {
   );
 }
 
+function clock(ms: number) {
+  return formatDuration(ms).padStart(5, "0");
+}
+function interval(t: TakeSummary) {
+  const first = t.coveredRanges[0];
+  if (!first) return "No audio";
+  return (
+    clock(first[0]) +
+    " – " +
+    clock(first[1]) +
+    (t.coveredRanges.length > 1 ? " +" + (t.coveredRanges.length - 1) : "")
+  );
+}
 /** A horizontal bar showing a take's covered media-time ranges over the
  * episode's full known length. Dim when the take is disabled. */
 function CoverageBar({

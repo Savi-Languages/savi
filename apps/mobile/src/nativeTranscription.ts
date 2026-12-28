@@ -36,7 +36,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
     "First use downloads the selected multilingual model. Q5 models use " +
     "quantized weights to reduce size; larger models need more memory and " +
     "time. Audio stays on this device. Use a chapter under 15 minutes and " +
-    "20 MB, and keep Savi open while it transcribes. Review the machine " +
+    "20 MB, and keep Soak open while it transcribes. Review the machine " +
     "transcript and timings. Pausing stops transcription; a model " +
     "download already started may finish in the background.",
   async transcribe(file, lang, model, onProgress, signal) {

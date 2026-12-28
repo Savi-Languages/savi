@@ -176,29 +176,12 @@ export function configureLibraryCache(cache: typeof hostCache): void {
 }
 /** Fetch + assemble in one call. */
 export async function loadDriveLibrary(
-  drive: Pick<DriveClient, "listSaviFiles"> &
-    Partial<Pick<DriveClient, "updateMetadata">>,
+  drive: Pick<DriveClient, "listSaviFiles">,
 ): Promise<DriveEpisode[]> {
   const cache = hostCache;
   const scope = cache?.scope();
   try {
     const files = await drive.listSaviFiles();
-    if (cache && scope && cache.scope() !== scope)
-      throw new Error("Account changed while loading the library");
-    if (drive.updateMetadata)
-      await Promise.allSettled(
-        files.flatMap((file) => {
-          if (file.description) return [];
-          const episodeId = legacyEpisodeId(file);
-          return episodeId
-            ? [
-                drive.updateMetadata!(file.id, {
-                  description: JSON.stringify({ saviEpisodeId: episodeId }),
-                }),
-              ]
-            : [];
-        }),
-      );
     if (cache && scope && cache.scope() !== scope)
       throw new Error("Account changed while loading the library");
     const episodes = assembleDriveEpisodes(files);
@@ -271,6 +254,13 @@ export function episodeKey(episode: {
   captureId?: string | null;
 }): string {
   return localIdentity(episode.id, episode.captureId);
+}
+
+/** Match the recording and the source that owns its playback. */
+export function playerIdentity(
+  episode: Pick<LibraryEpisode, "id" | "source" | "captureId">,
+): string {
+  return JSON.stringify([episode.source, episode.id, episodeKey(episode)]);
 }
 
 /**

@@ -1,4 +1,5 @@
-import { accountScope } from "./accountSubject";
+import { accountScope, hasLiveSession } from "./accountSubject";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 // Tiny daemon API client.
 // - Bearer token from localStorage "savi.token" on every fetch.
 // - Audio elements cannot send headers, so audioUrl() appends ?token= as the
@@ -190,6 +191,9 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
+  // Account identity stays in memory. Local playback uses the LAN token.
+  // Queued, account-bound writes must fail if identity verification fails.
+  private accountToken: string | null = null;
   private readonly studyReads = new Map<
     string,
     {
@@ -234,7 +238,11 @@ export class ApiClient {
   private settingsPending: Promise<SettingsResponse> | null = null;
   private settingsCached: { value: SettingsResponse; until: number } | null =
     null;
-  private settingsFailure: { error: unknown; until: number } | null = null;
+  private settingsFailure: {
+    error: unknown;
+    until: number;
+    retryAt: number;
+  } | null = null;
   private settingsFailures = 0;
   private settingsCallers = new Map<string, number>();
   private settingsCounters = {
@@ -306,6 +314,7 @@ export class ApiClient {
 
   setToken(token: string): void {
     const v = token.trim();
+    const accountChanged = accountScope(this.token) !== accountScope(v);
     const changed = (v || null) !== this.token;
     if (changed) {
       this.studyReads.clear();
@@ -313,6 +322,7 @@ export class ApiClient {
     }
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
+    if (accountChanged) notifyKnowledgeChanged();
   }
 
   /** Token for media (`?token=`) URLs when it must differ from the bearer.
@@ -328,6 +338,17 @@ export class ApiClient {
     const v = token.trim();
     if (v) this.storage.setItem(this.mediaTokenKey, v);
     else this.storage.removeItem(this.mediaTokenKey);
+  }
+
+  // The bearer may still be a local capability after switching accounts.
+  usesAccount(token?: string | null): boolean {
+    return !!token && token === this.accountToken && hasLiveSession(token);
+  }
+
+  /** Optional account identity sent separately from the bearer capability. */
+  setAccountToken(token: string): void {
+    const v = token.trim();
+    this.accountToken = v || null;
   }
 
   /** Swap the underlying fetch after construction. The desktop host injects a
@@ -356,11 +377,21 @@ export class ApiClient {
     return this.fetchFn(url, init);
   }
 
-  private headers(withJsonBody: boolean): Record<string, string> {
+  private headers(
+    withJsonBody: boolean,
+    accountBearer?: string,
+  ): Record<string, string> {
     const h: Record<string, string> = {};
     if (withJsonBody) h["content-type"] = "application/json";
+    // A LAN bearer would allow the daemon to accept an anonymous write
+    // if the session expired after the queue checked it.
+    if (accountBearer !== undefined) {
+      h.authorization = `Bearer ${accountBearer}`;
+      return h;
+    }
     const token = this.token;
     if (token) h["authorization"] = `Bearer ${token}`;
+    if (this.accountToken) h["x-savi-account"] = this.accountToken;
     return h;
   }
 
@@ -372,14 +403,19 @@ export class ApiClient {
     method: string,
     path: string,
     body?: unknown,
-    opts: { keepalive?: boolean } = {},
+    opts: {
+      keepalive?: boolean;
+      accountBearer?: string;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<T> {
     const url = this.baseUrl + path;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
-        headers: this.headers(body !== undefined),
+        signal: opts.signal,
+        headers: this.headers(body !== undefined, opts.accountBearer),
         body: body === undefined ? undefined : JSON.stringify(body),
         // Only set when asked: lets a write made from pagehide/freeze outlive
         // the page. Left off otherwise so no other request changes behaviour.
@@ -440,11 +476,27 @@ export class ApiClient {
         Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
       );
     }
-    return (await res.json()) as T;
+    const value = (await res.json()) as T;
+    if (path === "/v2/settings" && res.headers?.get("x-savi-offline") === "1") {
+      return { ...value, offline: true };
+    }
+    if (
+      method !== "GET" &&
+      (path === "/v2/words/mark-known" ||
+        /\/v2\/review\/[^/]+\/rate$/.test(path) ||
+        path === "/v2/events/flag" ||
+        (path === "/v2/events" &&
+          Boolean(
+            (body as EventBatchPayload)?.actions?.length ||
+            (body as { reviews?: unknown[] })?.reviews?.length,
+          )))
+    )
+      notifyKnowledgeChanged();
+    return value;
   }
 
-  async getJson<T>(path: string): Promise<T> {
-    return this.request<T>("GET", path);
+  async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, { signal });
   }
 
   async postJson<T>(path: string, body: unknown): Promise<T> {
@@ -537,18 +589,48 @@ export class ApiClient {
     );
   }
 
-  postHeard(payload: HeardPayload): Promise<HeardResponse> {
-    return this.postJson<HeardResponse>("/v2/events/heard", payload);
+  // Trust must not switch owners underneath in-flight playback writes.
+  private playbackWrites = new Set<Promise<unknown>>();
+
+  private trackPlayback<T>(write: Promise<T>): Promise<T> {
+    this.playbackWrites.add(write);
+    return write.finally(() => this.playbackWrites.delete(write));
+  }
+
+  async waitForPlaybackWrites(): Promise<void> {
+    await Promise.allSettled(this.playbackWrites);
+  }
+
+  postHeard(
+    payload: HeardPayload,
+    accountBearer?: string,
+  ): Promise<HeardResponse> {
+    return this.trackPlayback(
+      this.request<HeardResponse>("POST", "/v2/events/heard", payload, {
+        accountBearer,
+      }),
+    );
   }
 
   /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
    *  where there's no daemon to tokenize from a sidecar). */
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
-    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
+    const { requireReceipt, ...body } = payload;
+    return this.postJson<HeardTextResponse>(
+      requireReceipt ? "/v2/events/heard-once" : "/v2/events/heard",
+      body,
+    );
   }
 
-  postFlag(payload: FlagPayload): Promise<FlagResponse> {
-    return this.postJson<FlagResponse>("/v2/events/flag", payload);
+  postFlag(
+    payload: FlagPayload,
+    accountBearer?: string,
+  ): Promise<FlagResponse> {
+    return this.trackPlayback(
+      this.request<FlagResponse>("POST", "/v2/events/flag", payload, {
+        accountBearer,
+      }),
+    );
   }
 
   /** Shared event ingest for engagement sessions and confirmed word actions.
@@ -997,10 +1079,25 @@ export class ApiClient {
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────
 
-  /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
+  settingsRetryDelay(): number {
+    return Math.max(0, (this.settingsFailure?.until ?? 0) - Date.now());
+  }
+
+  /** A user retry or restored connection can resolve a transport error.
+   * Keep HTTP cooldowns, including Retry-After and authentication failures. */
+  retrySettingsConnection(): void {
+    if (this.settingsCached?.value.offline) this.settingsCached = null;
+    const error = this.settingsFailure?.error;
+    if (error instanceof ApiError && error.status === 0)
+      this.settingsFailure = null;
+  }
+
+  /** All mutable per-user settings, keyed by name (e.g. `audioSync`).
+   *  A user retry can bypass local backoff or wait out a server Retry-After.
+   */
   getSettings(
     reason = "unspecified",
-    fresh = false,
+    options: { retry?: "immediate" | "wait"; fresh?: boolean } = {},
   ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
@@ -1022,7 +1119,7 @@ export class ApiClient {
       return Promise.allSettled([...writes]).then(() => {
         if (scope !== this.settingsIdentity())
           throw new Error("Account changed while loading settings");
-        return this.getSettings(reason, fresh);
+        return this.getSettings(reason, options);
       });
     const generation = this.settingsGeneration;
     const current = () =>
@@ -1040,7 +1137,7 @@ export class ApiClient {
         scope === this.settingsIdentity() &&
         generation !== this.settingsGeneration
       )
-        return this.getSettings(reason, fresh);
+        return this.getSettings(reason, options);
       throw error;
     };
     if (this.settingsPending) {
@@ -1048,22 +1145,47 @@ export class ApiClient {
       return this.settingsPending.then(copy).catch(recoverSuperseded);
     }
     if (
-      !fresh &&
+      !options.fresh &&
       this.settingsCached &&
       this.settingsCached.until > Date.now()
     ) {
       this.settingsCounters.cached++;
       return Promise.resolve(copy(this.settingsCached.value));
     }
-    if (this.settingsFailure && this.settingsFailure.until > Date.now()) {
-      this.settingsCounters.suppressed++;
-      return Promise.reject(this.settingsFailure.error);
+    const failure = this.settingsFailure;
+    if (failure) {
+      const retryAt = options.retry ? failure.retryAt : failure.until;
+      const delay = retryAt - Date.now();
+      if (delay > 0) {
+        if (
+          options.retry === "wait" &&
+          failure.error instanceof ApiError &&
+          failure.error.retryAfterMs !== undefined
+        ) {
+          return new Promise<void>((resolve) => {
+            setTimeout(resolve, Math.min(delay, 2_147_483_647));
+          }).then(() => {
+            if (!current()) {
+              throw new Error("Settings request superseded or account changed");
+            }
+            return this.getSettings(reason, { retry: "immediate" });
+          });
+        }
+        this.settingsCounters.suppressed++;
+        return Promise.reject(failure.error);
+      }
     }
     this.settingsCounters.requests++;
     const pending = this.getJson<SettingsResponse>("/v2/settings")
       .then((value) => {
         if (!current())
           throw new Error("Settings request superseded or account changed");
+        if (
+          !value?.settings ||
+          typeof value.settings !== "object" ||
+          Array.isArray(value.settings)
+        )
+          throw new Error("Invalid settings response");
         this.settingsCached = { value, until: Date.now() + 5_000 };
         this.settingsFailure = null;
         this.settingsFailures = 0;
@@ -1077,15 +1199,14 @@ export class ApiClient {
               5_000 * 2 ** Math.min(this.settingsFailures++, 3),
             ) *
             (1 + Math.random() * 0.2);
-          const until =
-            error instanceof ApiError && error.status === 401
-              ? Date.now() + 30_000
-              : Date.now() +
-                Math.max(
-                  delay,
-                  error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0,
-                );
-          this.settingsFailure = { error, until };
+          const now = Date.now();
+          const unauthorized =
+            error instanceof ApiError && error.status === 401;
+          const retryAfter =
+            error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0;
+          const retryAt = now + Math.max(retryAfter, unauthorized ? 30_000 : 0);
+          const until = Math.max(retryAt, now + (unauthorized ? 0 : delay));
+          this.settingsFailure = { error, until, retryAt };
         }
         throw error;
       })
@@ -1238,11 +1359,17 @@ export class ApiClient {
    *  survives. Audio/recap ride as base64 in the JSON body. */
   restoreEpisode(
     episodeId: string,
-    body: { sidecarJson: string; audioBase64: string; recapBase64?: string },
-  ): Promise<{ ok: boolean; episodeId: string }> {
-    return this.postJson<{ ok: boolean; episodeId: string }>(
-      `/v2/episodes/${encodeURIComponent(episodeId)}/restore`,
-      body,
-    );
+    body: {
+      sidecarJson: string;
+      audioBase64: string;
+      recapBase64?: string;
+      subtitlesBase64?: string;
+    },
+  ): Promise<{ ok: boolean; episodeId: string; restoredSubtitles?: boolean }> {
+    return this.postJson<{
+      ok: boolean;
+      episodeId: string;
+      restoredSubtitles?: boolean;
+    }>(`/v2/episodes/${encodeURIComponent(episodeId)}/restore`, body);
   }
 }

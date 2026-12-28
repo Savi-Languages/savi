@@ -8,6 +8,7 @@ interface Props<T extends string> {
   /** A destination identifies the current page. A filter is pressed. */
   kind: "navigation" | "filter";
   className?: string;
+  disabled?: boolean;
 }
 
 /** Controlled. Keep history, permissions and async work with the caller. */
@@ -18,6 +19,7 @@ export default function ChoiceGroup<T extends string>({
   onChange,
   kind,
   className,
+  disabled,
 }: Props<T>) {
   const navigation = kind === "navigation";
   const Group = navigation ? "nav" : "div";
@@ -32,6 +34,7 @@ export default function ChoiceGroup<T extends string>({
         return (
           <button
             key={option.value}
+            disabled={disabled}
             type="button"
             aria-current={navigation && selected ? "true" : undefined}
             aria-pressed={navigation ? undefined : selected}

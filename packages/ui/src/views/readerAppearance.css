@@ -1,0 +1,89 @@
+dialog.coast-dialog[open] .coast-type > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  min-height: 68px;
+  font-size: 16px;
+  gap: 12px;
+  font-weight: 600;
+  color: var(--coast-ink);
+  border-bottom: 1px solid var(--coast-line);
+  margin: 0;
+  padding: 10px 0;
+}
+dialog.coast-dialog[open] .coast-type > label select {
+  width: auto;
+  min-width: 84px;
+  padding: 6px 10px;
+  max-width: 55%;
+  color: inherit;
+  background: var(--coast-surface);
+  font-size: 14px;
+  border: 1px solid var(--coast-line);
+  border-radius: 12px;
+}
+dialog.coast-dialog[open] .coast-type small {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+  font-weight: 400;
+}
+.coast-type > h3 {
+  margin: 26px 0 6px;
+  font-size: 18px;
+  font-weight: 680;
+}
+.type-sample {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  padding: 14px 20px;
+  line-height: 2.1;
+  border-radius: 18px;
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+.type-sample rt {
+  font-size: 0.45em;
+}
+.type-sample[data-night="true"] {
+  background: var(--coast-night-bg);
+  color: var(--coast-night-text);
+}
+.type-sample[data-face="serif"],
+.reading-reader[data-face="serif"] .reading-passage > p {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+}
+.type-sample[data-face="sans"],
+.reading-reader[data-face="sans"] .reading-passage > p {
+  font-family: DM, "Yu Gothic", "Meiryo", sans-serif;
+}
+.type-sample[data-spacing="compact"],
+.reading-reader[data-spacing="compact"] .reading-passage > p {
+  line-height: 1.7;
+}
+.type-sample[data-spacing="wide"],
+.reading-reader[data-spacing="wide"] .reading-passage > p {
+  line-height: 2.5;
+}
+.type-sample[data-size="16"] {
+  font-size: 16px;
+}
+.type-sample[data-size="18"] {
+  font-size: 18px;
+}
+.type-sample[data-size="20"] {
+  font-size: 20px;
+}
+.type-sample[data-size="22"] {
+  font-size: 22px;
+}
+.type-sample[data-size="24"] {
+  font-size: 24px;
+}
+.type-sample[data-size="26"] {
+  font-size: 26px;
+}
+.type-sample[data-size="28"] {
+  font-size: 28px;
+}

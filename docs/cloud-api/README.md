@@ -6,13 +6,13 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 ## Endpoints
 
+See [background vocabulary preparation](./review-preparation.md) for the worker lifecycle.
+
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
-| `GET` | `/v2/dict/{lang}/{term}` | Japanese dictionary and kanji lookup. | [get-dict-lang-term.md](./get-dict-lang-term.md) |
+| `POST` | `/v2/study/episode` | Annotate a transcript. | [Episode analysis](./post-study-episode.md) |
+| `POST` | `/v2/study/coverage` | Refresh vocabulary labels for saved terms. | [Conditional coverage](./post-study-coverage.md) |
 | `GET` | `/v2/watch-review` | Read sentence reviews and decisions. | [get-watch-review.md](./get-watch-review.md) |
-| `POST` | `/v2/review/card` | Render a review card. | [post-review-card.md](./post-review-card.md) |
-| `POST` | `/v2/study/episode` | Analyze a synced recording. | [post-study-episode.md](./post-study-episode.md) |
-| `POST` | `/v2/tokenize` | Tokenize supplied text. | [post-tokenize.md](./post-tokenize.md) |
 | `POST` | `/v2/watch-review/scene` | Search scenes or request speaking feedback. | [post-watch-review-scene.md](./post-watch-review-scene.md) |
 | `POST` | `/v2/watch-review` | Save a sentence for review. | [post-watch-review.md](./post-watch-review.md) |
 | `PUT` | `/v2/watch-review/{id}` | Update a sentence review. | [put-watch-review-id.md](./put-watch-review-id.md) |
@@ -20,9 +20,14 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
+| `GET` | `/v2/reading` | List the signed-in account's library. | [get-reading.md](./get-reading.md) |
+| `POST` | `/v2/reading` | Import a Reading document. | [post-reading.md](./post-reading.md) |
+| `GET` | `/v2/reading/{id}` | Load a document and its saved progress. | [get-reading-id.md](./get-reading-id.md) |
+| `PUT` | `/v2/reading/{id}` | Save progress against the last known version. | [put-reading-id.md](./put-reading-id.md) |
+| `GET` | `/v2/reading/{id}/evidence` | Page through vocabulary evidence by sentence. | [get-reading-id-evidence.md](./get-reading-id-evidence.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
-| `POST` | `/v2/events/heard-once` | Receipt-required listening, safe across older-server rollback. | [post-events-heard-once.md](./post-events-heard-once.md) |
+| `POST` | `/v2/events/heard-once` | Require a stable playback ID for Android retries. | [post-events-heard.md](./post-events-heard.md#android-uploads-across-upgrades) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `GET` | `/v2/words/{lang}/buckets` | Known-inclusive per-lemma bucket map (glossing / SV-13). | [get-words-lang-buckets.md](./get-words-lang-buckets.md) |
 | `POST` | `/v2/words/{lang}/warm` | Fold this user+language's projection now, so the first gloss of a video doesn't pay for it. | [post-words-lang-warm.md](./post-words-lang-warm.md) |
@@ -39,6 +44,9 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `POST` | `/v2/tokenize` | Split a review sentence into selectable words. | [post-tokenize.md](./post-tokenize.md) |
+| `GET` | `/v2/dict/{lang}/{term}` | Look up a word and its kanji. | [get-dict-lang-term.md](./get-dict-lang-term.md) |
+| `POST` | `/v2/review/card` | Look up, preview or enrich a Japanese word card. | [post-review-card.md](./post-review-card.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/reading` | List the current account's Reading library summaries. | [reading.md](./reading.md) |
@@ -50,6 +58,18 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `GET` | `/v2/playback-positions/{episodeKey}` | Where the user left one re-listen episode (`null` = none). Key = SHA-256 hex. | [get-playback-positions-episode-key.md](./get-playback-positions-episode-key.md) |
 | `PUT` | `/v2/playback-positions/{episodeKey}` | Last-write-wins upsert of a resume point; returns the winning row. | [put-playback-positions-episode-key.md](./put-playback-positions-episode-key.md) |
+| `GET` | `/v2/review-worker/health` | Read the review worker status. | [get-review-worker-health.md](./get-review-worker-health.md) |
+| `GET` | `/v2/watch-review/content` | Read a source manifest. | [get-watch-review-content.md](./get-watch-review-content.md) |
+| `PUT` | `/v2/watch-review/content` | Update the content manifest. | [put-watch-review-content.md](./put-watch-review-content.md) |
+| `GET` | `/v2/watch-review/vocabulary` | Read vocabulary evidence. | [get-watch-review-vocabulary.md](./get-watch-review-vocabulary.md) |
+| `PUT` | `/v2/watch-review/baseline` | Import a one-time vocabulary baseline. | [put-watch-review-baseline.md](./put-watch-review-baseline.md) |
+| `POST` | `/v2/watch-review/prepare` | Queue background preparation. | [post-watch-review-prepare.md](./post-watch-review-prepare.md) |
+| `GET` | `/v2/watch-review/analysis/{id}` | Check an analysis job. | [get-watch-review-analysis-id.md](./get-watch-review-analysis-id.md) |
+| `POST` | `/v2/watch-review/analysis/{id}` | Retry an eligible analysis job. | [post-watch-review-analysis-id.md](./post-watch-review-analysis-id.md) |
+| `POST` | `/v2/watch-review/retry` | Retry eligible work. | [post-watch-review-retry.md](./post-watch-review-retry.md) |
+| `POST` | `/v2/watch-review/reconcile` | Reconcile historical sources. | [post-watch-review-reconcile.md](./post-watch-review-reconcile.md) |
+| `GET` | `/v2/watch-review/episodes` | Page the account's episode summaries or practice items. | [get-watch-review-episodes.md](./get-watch-review-episodes.md) |
+| `GET` | `/v2/watch-review/activity` | Read recent review decisions. | [get-watch-review-activity.md](./get-watch-review-activity.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
 | `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |

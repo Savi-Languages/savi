@@ -1,3 +1,12 @@
+import LibrarySearch from "./LibrarySearch";
+import ReadingDialog from "./ReadingDialog";
+import AddToSoak from "./AddToSoak";
+import ProgressSyncPanel from "./ProgressSyncPanel";
+import { ReadingRepository } from "../lib/readingRepository";
+import { langName, useAppLang } from "../lib/appLang";
+import { useState, useMemo } from "react";
+import { Glyph } from "../coast/studio/Glyph";
+import "../coast/shell.css";
 // The navigation shell (SV-22): a sidebar on wide viewports, a bottom bar on
 // narrow ones.
 //
@@ -7,7 +16,7 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import ErrorBoundary from "./ErrorBoundary";
-import Icon, { type IconName } from "./Icon";
+import Icon from "./Icon";
 import {
   navigate,
   routeToPath,
@@ -23,17 +32,8 @@ interface Props {
   /** Optional count badge per page (e.g. cards due for review). */
   badges?: Partial<Record<PageId, number>>;
   children: ReactNode;
+  mountHost?: (node: HTMLDivElement | null) => void;
 }
-
-/** The nav glyph for each page — see `Icon` for why these are inline SVG. */
-const PAGE_ICONS: Record<PageId, IconName> = {
-  relisten: "library",
-  reading: "book",
-  review: "review",
-  media: "media",
-  stats: "stats",
-  settings: "settings",
-};
 
 function Badge({ count }: { count: number }): ReactNode {
   if (count <= 0) return null;
@@ -54,7 +54,20 @@ export default function AppShell({
   scrollPositions,
   badges,
   children,
+  mountHost,
 }: Props) {
+  const [panel, setPanel] = useState("");
+  const lang = useAppLang();
+  const repository = useMemo(
+    () => (panel === "Import" ? new ReadingRepository() : null),
+    [panel],
+  );
+  const close = () => setPanel("");
+  const practice =
+    route.page === "review" &&
+    (route.section === "immersion" ||
+      route.section === "chat" ||
+      route.section === "scene-history");
   const active = route.page === "reading" ? "relisten" : route.page;
   const main = useRef<HTMLElement>(null);
   const path = routeToPath(route);
@@ -131,7 +144,7 @@ export default function AppShell({
       // The Android text size can double without changing viewport width.
       // Keep every destination visible, in balanced rows with whole labels.
       const columns =
-        [PAGES.length, 2, 1].find(
+        [PAGES.length, 3, 2, 1].find(
           (n) => n * widest + (n - 1) * gap <= available,
         ) ?? 1;
       nav.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
@@ -144,8 +157,17 @@ export default function AppShell({
     return () => observer.disconnect();
   }, []);
 
+  const glyphs = {
+    home: "Home",
+    relisten: "Library",
+    reading: "Library",
+    review: "Review",
+    stats: "Stats",
+    settings: "More",
+    media: "Discover",
+  } as const;
   const item = (page: PageId, layout: "side" | "bottom"): ReactNode => {
-    const isActive = page === active;
+    const isActive = page === active && !(layout === "side" && practice);
     const shared =
       "flex items-center gap-3 rounded-[10px] transition-colors " +
       (isActive
@@ -154,10 +176,26 @@ export default function AppShell({
     return (
       <button
         key={page}
+        title={
+          layout === "side"
+            ? page === "media"
+              ? "Discover"
+              : PAGE_LABELS[page]
+            : undefined
+        }
         type="button"
         // Tabs REPLACE: Android's Back never moves between bottom-tab
         // screens — only drill-downs (show → episode → synthesis) push.
-        onClick={() => navigate({ page } as Route, { replace: true })}
+        onClick={() =>
+          navigate(
+            page === "settings" && layout === "bottom"
+              ? { page, more: true }
+              : page === "media"
+                ? { page, picks: true }
+                : ({ page } as Route),
+            { replace: true },
+          )
+        }
         aria-current={isActive ? "page" : undefined}
         className={
           layout === "side"
@@ -166,13 +204,27 @@ export default function AppShell({
               `gap-0.5 px-1 text-[11px]`
         }
       >
-        <Icon name={PAGE_ICONS[page]} />
+        {layout === "bottom" ? (
+          <i aria-hidden="true">
+            <Glyph name={glyphs[page]} />
+          </i>
+        ) : (
+          <Glyph name={page === "settings" ? "Settings" : glyphs[page]} />
+        )}
         <span
           className={
             layout === "bottom" ? "whitespace-nowrap leading-none" : undefined
           }
         >
-          {PAGE_LABELS[page]}
+          {page === "settings" && layout === "bottom" ? (
+            <>
+              More<span className="sr-only"> settings</span>
+            </>
+          ) : page === "media" ? (
+            "Discover"
+          ) : (
+            PAGE_LABELS[page]
+          )}
         </span>
         {layout === "side" && <Badge count={badges?.[page] ?? 0} />}
       </button>
@@ -180,7 +232,7 @@ export default function AppShell({
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col bg-bg text-text md:flex-row">
+    <div className="coast-shell flex h-[100dvh] flex-col md:flex-row">
       {/* Sidebar — wide viewports only. */}
       <nav
         aria-label="Main"
@@ -189,12 +241,78 @@ export default function AppShell({
           "overflow-y-auto overscroll-contain bg-surface p-3 md:flex"
         }
       >
-        <div className="px-3 pb-3 pt-2 text-lg font-semibold tracking-tight">
-          savi
-        </div>
-        {PAGES.map((p) => item(p, "side"))}
+        <div className="coast-brand">soak</div>
+        <button
+          title="Import"
+          className="desk-import"
+          onClick={() => setPanel("Import")}
+        >
+          <Glyph name="Add" />
+          <span>Import</span>
+        </button>
+        {PAGES.filter((p) => p !== "settings").map((p) => item(p, "side"))}
+        <small className="desk-explore">Explore</small>
+
+        <button
+          title="Practice"
+          className="desk-practice"
+          aria-current={practice ? "page" : undefined}
+          onClick={() => navigate({ page: "review", section: "immersion" })}
+        >
+          <svg
+            width="20"
+            height="20"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          >
+            <path
+              d={
+                "M15 11H8l-4 3V5a2 2 0 0 1 " +
+                "2-2h9a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2Z"
+              }
+            />
+            <path d="M9 14v2a2 2 0 0 0 2 2h6l4 3V10a2 2 0 0 0-2-2" />
+          </svg>
+          <span>Practice</span>
+        </button>
+        <div className="grow" />
+        {item("settings", "side")}
+        <button
+          title="Progress sync"
+          className="desk-user"
+          onClick={() => setPanel("Progress sync")}
+        >
+          <b>{lang.toUpperCase()}</b>
+          <span>
+            Progress sync<small>{langName(lang)}</small>
+          </span>
+        </button>
       </nav>
 
+      {repository && (
+        <AddToSoak
+          repository={repository}
+          lang={lang}
+          onClose={close}
+          onAdded={(bookId) => {
+            close();
+            navigate({ page: "reading", bookId });
+          }}
+        />
+      )}
+      {panel && !repository && (
+        <ReadingDialog title={panel} onClose={close}>
+          {panel === "Search" ? (
+            <LibrarySearch close={close} />
+          ) : (
+            <ProgressSyncPanel />
+          )}
+        </ReadingDialog>
+      )}
       <main
         ref={main}
         className={
@@ -202,10 +320,27 @@ export default function AppShell({
           "overscroll-contain"
         }
       >
+        <div className="desk-tools">
+          <button onClick={() => setPanel("Search")}>
+            <Glyph name="Find" />
+            Search
+          </button>
+          <button
+            aria-label="Progress sync"
+            onClick={() => setPanel("Progress sync")}
+          >
+            <Icon name="cloud" />
+          </button>
+        </div>
         {/* Keyed on the route so navigating away from a broken page clears the
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
       </main>
+      <div
+        className="coast-dock"
+        data-testid="now-playing-dock"
+        ref={mountHost}
+      />
 
       {/* Bottom bar — narrow viewports. The safe-area inset matters on iOS,
           where the home indicator would otherwise sit on top of the labels. */}
@@ -213,7 +348,7 @@ export default function AppShell({
         aria-label="Main"
         ref={bottomNav}
         className={
-          "grid shrink-0 grid-cols-4 items-stretch gap-1 " +
+          "grid shrink-0 grid-cols-5 items-stretch gap-1 " +
           "border-t border-border bg-surface px-2 pt-1 " +
           "pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
         }

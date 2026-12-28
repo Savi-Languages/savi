@@ -1,3 +1,4 @@
+import { rainLookup } from "./readingLookups";
 import { test, expect } from "@playwright/test";
 
 test("AI meanings fit between selection and kanji", async ({ page }) => {
@@ -36,9 +37,7 @@ test("a failed dictionary lookup can retry without reopening the word", async ({
 }) => {
   await page.goto("/qa/reading.html?failDictionary=once");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("load the dictionary");
   await dialog
@@ -59,9 +58,13 @@ test(
       .first()
       .click();
     await page.getByText("Dictionary details", { exact: true }).click();
-    await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
-      "limited sample dictionary",
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("alert")).toContainText(
+      "load the dictionary",
     );
+    await expect(
+      dialog.getByRole("region", { name: "Dictionary details" }),
+    ).toContainText("limited sample dictionary");
     await expect(page.getByRole("dialog")).not.toContainText(
       "No dictionary entry found",
     );

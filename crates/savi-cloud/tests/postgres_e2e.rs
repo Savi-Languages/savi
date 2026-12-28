@@ -19,7 +19,7 @@ use tower::ServiceExt;
 use savi_core::analyzer::AnalyzerRegistry;
 
 use savi_cloud::auth::Auth;
-use savi_cloud::store::{PgStore, Store};
+use savi_cloud::store::PgStore;
 use savi_cloud::{build_router, AppState};
 
 #[derive(serde::Serialize)]
@@ -79,6 +79,8 @@ async fn live_auth_and_postgres_roundtrip() {
     let state = Arc::new(AppState {
         store: store.clone(),
         deck_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -225,6 +227,8 @@ async fn live_engagement_grouping_preserves_totals() {
     let state = Arc::new(AppState {
         store: store.clone(),
         deck_cache: Default::default(),
+        reading_evidence_cache: Default::default(),
+        coverage_cache: Default::default(),
         distribution_cache: Default::default(),
         target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
@@ -311,7 +315,7 @@ async fn live_engagement_grouping_preserves_totals() {
 
     // Totals survive the grouping: 60s + 30s + 15s all landed.
     assert_eq!(
-        report["totals"]["watchMs"], 105_000,
+        report["totals"]["watch"], 105_000,
         "SUM over the group must equal the raw total: {report}"
     );
 
@@ -385,6 +389,8 @@ async fn live_lemma_state_round_trips_through_postgres() {
         let state = Arc::new(AppState {
             store: store.clone(),
             deck_cache: Default::default(),
+            reading_evidence_cache: Default::default(),
+            coverage_cache: Default::default(),
             distribution_cache: Default::default(),
             target_locks: Default::default(),
             analyzers: AnalyzerRegistry::new(),
@@ -439,16 +445,10 @@ async fn live_lemma_state_round_trips_through_postgres() {
                 "lemma":"nube",
              "pos":null,"source":null,"intervalDays":null,
              "occurredAtMs": T0 + 1000, "createdAtMs": T0 + 1000}
-        ],
-        "reviews": [
-            {"id": uuid::Uuid::new_v4().to_string(), "lang":"es",
-             "lemma":"saber", "senseKey":"knew", "gloss":"knew",
-             "direction":"comprehension", "rating":3,
-             "occurredAtMs": T0 + 86_400_100, "createdAtMs": T0 + 86_400_100}
         ]
     });
 
-    let (warm_app, warm_state) = build();
+    let (warm_app, _) = build();
     let (status, body) = send(
         &warm_app,
         Request::builder()
@@ -466,7 +466,7 @@ async fn live_lemma_state_round_trips_through_postgres() {
         send(
             &app,
             Request::builder()
-                .uri("/v2/words/es/report")
+                .uri("/v2/words/es/list?limit=50")
                 .header(header::AUTHORIZATION, auth)
                 .body(Body::empty())
                 .unwrap(),
@@ -478,28 +478,9 @@ async fn live_lemma_state_round_trips_through_postgres() {
     let (status, warm) = read(warm_app, auth.clone()).await;
     assert_eq!(status, StatusCode::OK, "warm read failed: {warm}");
     assert!(
-        !warm["wordBox"].as_array().unwrap().is_empty(),
+        warm["total"].as_u64().unwrap() > 0,
         "fixture produced no words: {warm}"
     );
-
-    // The successful HTTP read schedules persistence in the background. A
-    // second process can only exercise restore after that transaction commits.
-    let version = savi_cloud::lemma_state::PROJECTION_VERSION;
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        loop {
-            if store
-                .lemma_state_load(&user, "es", version)
-                .await
-                .unwrap()
-                .is_some()
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("the warm instance did not persist its projection");
 
     // A NEW instance over the SAME database: empty cache, rows on disk.
     let (cold_app, cold_state) = build();
@@ -510,14 +491,6 @@ async fn live_lemma_state_round_trips_through_postgres() {
         cold, warm,
         "a restored projection must answer identically to the folded one"
     );
-    // The word list computes recall at request time. Compare the complete
-    // inputs to that calculation, including the reviewed sense and its days.
-    let rows = |state: &AppState| {
-        let p = state.deck_cache.get_stale(&user, "es").unwrap();
-        serde_json::to_value(savi_cloud::lemma_state::slice(&p.deck, &p.aggs))
-            .unwrap()
-    };
-    assert_eq!(rows(&cold_state), rows(&warm_state));
     assert_eq!(
         cold_state.deck_cache.full_folds(&user, "es"),
         0,

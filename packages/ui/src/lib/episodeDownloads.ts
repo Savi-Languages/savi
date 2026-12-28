@@ -8,6 +8,12 @@ export interface DownloadCursor {
   captureId: string;
 }
 export interface EpisodeDownloads {
+  /** Publish a verified batch in one index update. */
+  preserve?(
+    episodes: DriveEpisode[],
+    progress: (value: { done: number; total: number }) => void,
+    check: () => void,
+  ): Promise<void>;
   recent?(
     lang: string,
     limit: number,
@@ -51,6 +57,12 @@ export async function preserveDriveEpisodes(
   check: () => void = () => {},
 ): Promise<void> {
   progress({ done: 0, total: episodes.length });
+  if (downloads.preserve && episodes.length) {
+    check();
+    await downloads.preserve(episodes, progress, check);
+    check();
+    return disconnect();
+  }
   for (let i = 0; i < episodes.length; i++) {
     check();
     await downloads.download(driveLibraryEpisode(episodes[i]));

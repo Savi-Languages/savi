@@ -290,7 +290,10 @@ it(
 
 import { configureEpisodeDownloads } from "./episodeDownloads";
 import { driveLibraryEpisode } from "./driveLibrary";
-import { loadReadingCatalog } from "./episodeReadingLibrary";
+import {
+  loadCachedReadingCatalog,
+  loadReadingCatalog,
+} from "./episodeReadingLibrary";
 afterEach(() => configureEpisodeDownloads(null));
 it("includes saved native shows with Drive disabled", async () => {
   const remote = {
@@ -319,6 +322,16 @@ it("includes saved native shows with Drive disabled", async () => {
   state.episodes = [];
   const catalog = await loadReadingCatalog(repository);
   expect(catalog.episodes.map((e) => e.captureId)).toEqual(["saved"]);
+});
+it("returns a saved show catalog without refreshing its sources", async () => {
+  cache.set("account:test:show-catalog", [ep]);
+  state.episodes = [];
+
+  const catalog = await loadCachedReadingCatalog(repository);
+
+  expect(catalog.episodes).toEqual([ep]);
+  expect(catalog.shows).toHaveLength(1);
+  expect(state.episodes).toEqual([]);
 });
 it(
   "uses the verified saved native audio " +

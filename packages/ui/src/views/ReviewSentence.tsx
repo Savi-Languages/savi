@@ -1,3 +1,4 @@
+import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";
@@ -7,15 +8,7 @@ type Entry = {
   readings: string[];
   senses: { glosses: string[]; pos: string[] }[];
 };
-type Kanji = {
-  kanji: string;
-  keyword: string;
-  on: string[];
-  kun: string[];
-  components: string[];
-  communityStory?: string | null;
-};
-type Lookup = { entries: Entry[]; kanji: Kanji[] };
+type Lookup = { entries: Entry[]; kanji: KanjiData[] };
 async function request(path: string, body?: unknown) {
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
@@ -216,55 +209,11 @@ export default function ReviewSentence({
             Dictionary meanings · choose the sense that fits the sentence.
           </p>
           {!!lookup?.kanji.length && (
-            <section
-              aria-label="Kanji breakdown"
-              className="mt-3 border-t border-border pt-3"
-            >
-              <h3 className="mb-2 text-sm font-medium">Kanji breakdown</h3>
-              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <section className="coast-kanji-grid" aria-label="Kanji breakdown">
+              <h3>Kanji breakdown</h3>
+              <div className="coast-kanji-list">
                 {lookup.kanji.map((k) => (
-                  <div
-                    key={k.kanji}
-                    className={
-                      "min-w-0 space-y-2 rounded-lg bg-surface-2 p-3 text-sm " +
-                      "[overflow-wrap:anywhere]"
-                    }
-                  >
-                    <div className="flex items-baseline gap-3">
-                      <strong lang="ja" className="text-2xl">
-                        {k.kanji}
-                      </strong>
-                      <span>{k.keyword}</span>
-                    </div>
-                    {!!k.on?.length && (
-                      <p>
-                        <span className="text-muted">On reading: </span>
-                        <span lang="ja">{k.on.join(" · ")}</span>
-                      </p>
-                    )}
-                    {!!k.kun?.length && (
-                      <p>
-                        <span className="text-muted">Kun reading: </span>
-                        <span lang="ja">{k.kun.join(" · ")}</span>
-                      </p>
-                    )}
-                    {!!k.components?.length && (
-                      <p>
-                        <span className="text-muted">Components: </span>
-                        {k.components.join(" · ")}
-                      </p>
-                    )}
-                    {k.communityStory && (
-                      <details>
-                        <summary className="cursor-pointer text-accent">
-                          RTK story
-                        </summary>
-                        <p className="mt-2 leading-relaxed">
-                          {k.communityStory}
-                        </p>
-                      </details>
-                    )}
-                  </div>
+                  <KanjiCard key={k.kanji} {...k} />
                 ))}
               </div>
             </section>

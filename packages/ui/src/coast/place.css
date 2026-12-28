@@ -1,0 +1,63 @@
+dialog.coast-dialog[open] .place-choice label {
+  margin: 0;
+  flex-direction: row;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--coast-line);
+  font-weight: 650;
+}
+dialog.coast-dialog[open] .place-choice input[type="radio"] {
+  margin: 0;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--coast-accent);
+}
+.place-choice small,
+.place-choice p {
+  display: block;
+  margin-block: 6px;
+  color: var(--coast-muted);
+  font:
+    400 14px/1.55 DM,
+    system-ui,
+    sans-serif;
+}
+.place-choice small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.place-choice strong {
+  font-size: 19px;
+}
+.place-choice label:has(:checked) {
+  color: var(--coast-focus);
+}
+.place-choice button {
+  padding: 12px;
+  color: var(--coast-focus);
+}
+
+.export-book {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.export-book small {
+  display: block;
+  color: var(--coast-muted);
+  font-weight: 400;
+}

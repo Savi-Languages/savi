@@ -122,7 +122,11 @@ it(
     "events",
   async () => {
     const store = new MemoryQueueStore();
-    const queue = new OfflineQueue(store, () => "alice");
+    const queue = new OfflineQueue(
+      store,
+      () => "alice",
+      () => JSON.stringify(["https://savi.test", "alice"]),
+    );
     await queue.enqueue("flag", { episodeId: "ep", lineId: 1 });
     await queue.enqueue("markKnown", { lang: "ja", lemma: "猫" } as never);
     const cloud = {
@@ -135,9 +139,47 @@ it(
     } as unknown as EventPoster;
     await queue.drain(cloud, daemon);
     expect(cloud.markKnown).not.toHaveBeenCalled();
-    await queue.drain({ ...cloud, token: "dev:alice" }, daemon);
+    const stale = { ...daemon, token: "dev:bob", hasBaseUrl: true };
+    await queue.drain({ ...cloud, token: "dev:alice" }, stale);
+    expect(stale.postFlag).not.toHaveBeenCalled();
     expect(cloud.markKnown).toHaveBeenCalledTimes(1);
+    await queue.enqueue("markKnown", { lang: "ja", lemma: "犬" } as never);
+    await queue.drain({ ...cloud, token: "dev:alice" }, daemon);
+    expect(cloud.markKnown).toHaveBeenCalledTimes(2);
     expect(daemon.postFlag).not.toHaveBeenCalled();
     expect(await queue.count()).toBe(1);
   },
 );
+
+it("preserves the original queue owner during recovery", async () => {
+  const store = new MemoryQueueStore();
+  const owner = JSON.stringify(["https://savi.test", "alice"]);
+  const original = {
+    id: "prior",
+    ts: 1,
+    kind: "markKnown" as const,
+    payload: { lang: "ja", lemma: "猫" } as never,
+  };
+  await store.put({ ...original, owner });
+  await store.put({ ...original, id: "unowned" });
+  let key = JSON.stringify(["https://savi.test", "bob"]);
+  let user = "bob";
+  const q = new OfflineQueue(
+    store,
+    () => user,
+    () => key,
+  );
+  expect(await q.recoverableCount()).toBe(1);
+  expect(await q.recoverLegacy("bob")).toBe(1);
+  const api = {
+    token: "dev:bob",
+    markKnown: vi.fn(),
+  } as unknown as EventPoster;
+  expect((await q.drain(api, api)).posted).toBe(1);
+  user = "alice";
+  key = JSON.stringify(["https://other.test", "alice"]);
+  const alice = { ...api, token: "dev:alice" };
+  expect((await q.drain(alice, alice)).posted).toBe(0);
+  key = owner;
+  expect((await q.drain(alice, alice)).posted).toBe(1);
+});

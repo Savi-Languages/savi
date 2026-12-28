@@ -210,11 +210,7 @@
 .library-episodes .episode-card + .episode-card {
   border-top: 1px solid var(--border);
 }
-.episode-modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(104px, 1fr));
-  gap: 12px;
-}
+
 .episode-summary {
   display: grid;
   gap: 6px;
@@ -240,46 +236,33 @@
   content: "·";
   padding-inline-end: 9px;
 }
-.episode-listen,
-.episode-actions,
-.episode-read,
-.episode-read > span,
-.library-episodes .episode-open {
+.episode-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 7px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
-.episode-read,
-.library-episodes .episode-open {
+.library-episodes .episode-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.library-episodes .episode-summary {
   min-height: 48px;
-  min-width: 104px;
-  padding: 6px 10px;
-  border-radius: 11px;
-  color: var(--accent);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  background: var(--accent-dim);
+  text-align: left;
+  color: inherit;
+  align-content: center;
 }
-.library-episodes .episode-open::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.episode-read,
-.episode-actions,
-.episode-card .reading-episode-failure {
-  position: relative;
-}
-.episode-read {
-  flex-direction: column;
-  gap: 0;
-  color: #c4b5fd;
-  background: #292540;
+.episode-queue {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-surface);
 }
 .episode-read small {
-  color: #cec3ec;
+  color: var(--color-muted);
   font-weight: 400;
   font-size: 0.75rem;
 }
@@ -297,7 +280,7 @@
   grid-column: 1 / -1;
 }
 @media (hover: hover) {
-  .library-episodes .episode-open:hover,
+  .episode-queue:hover,
   .episode-read:hover,
   .reading-home .reading-book-open:hover,
   .reading-home .reading-show-toggle:hover,
@@ -313,15 +296,6 @@
   .episode-actions {
     grid-area: 1 / 2;
     justify-content: flex-end;
-  }
-  .episode-modes {
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .library-episodes .episode-open,
-  .episode-read {
-    min-width: 0;
   }
 }
 @media (max-width: 767px) {

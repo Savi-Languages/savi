@@ -1,6 +1,16 @@
+import { useStudyProgress } from "../lib/studyProgress";
+import { speak, speechAvailable } from "../lib/speech";
+import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
+import "./studySheet.css";
 import LoadingLabel from "./LoadingLabel";
+import "../coast/phrase-study.css";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
+import { api, daemonApi } from "../lib/instances";
+import { hasAnkiFileExport } from "../lib/ankiFileExport";
+import { exportReadingAnki } from "../lib/readingAnkiExport";
+import { readingCardAudio } from "../lib/readingCardAudio";
+import { readingClip } from "../lib/readingLocalTools";
 import { matchesLanguage } from "../lib/languageTag";
 import { toSaviError, type SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
@@ -43,7 +53,22 @@ import ReadingTextSelection from "./ReadingTextSelection";
 import ReviewCardDetails from "./ReviewCardDetails";
 import "../reading.css";
 
-type StudyAction = "save" | "learn" | "known" | "play" | "word-audio";
+type StudyAction =
+  | "translate-word"
+  | "export"
+  | "save"
+  | "learn"
+  | "known"
+  | "play"
+  | "word-audio";
+
+function isReadingAccount(scope: string) {
+  try {
+    return readingAccountScope() === scope;
+  } catch {
+    return false;
+  }
+}
 
 interface ReviewFacts {
   target: string;
@@ -73,6 +98,9 @@ interface StudyProps {
   onClose: () => void;
   onSaved: (message: string) => void;
   contextReady?: boolean;
+  loadAudio?: () => Promise<Blob | undefined>;
+  onPreferences?: (patch: Partial<ReadingPreferences>) => void;
+  onMarkedKnown?: (word: string) => void;
 }
 
 export default function WordStudyDialog(props: StudyProps) {
@@ -91,6 +119,7 @@ export default function WordStudyDialog(props: StudyProps) {
     contextReady = true,
   } = props;
   const { index, token } = selection;
+  const scope = repository?.scope ?? readingAccountScope();
   const target = JSON.stringify([
     item.episodeId,
     item.lang,
@@ -105,6 +134,13 @@ export default function WordStudyDialog(props: StudyProps) {
     () => new Map<string, DictResponse>(),
     [repository, item.lang, sentence.text],
   );
+  const studyBody = useRef<HTMLDivElement>(null);
+  // Switching study targets keeps the dialog open. Discard the previous
+  // word's scroll position only when the new selection replaces it.
+  useEffect(() => {
+    const scroller = studyBody.current?.closest(".reading-dialog-body");
+    if (scroller) scroller.scrollTop = 0;
+  }, [target]);
   const current = useRef(target);
   current.current = target;
   const tokenOffsets = useMemo(() => {
@@ -118,7 +154,15 @@ export default function WordStudyDialog(props: StudyProps) {
   const selectionStart =
     token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
   const quoteText = (word: ReadingToken, i: number) => {
-    if (!token) return word.text;
+    if (!token)
+      return word.reading && /\p{Script=Han}/u.test(word.text) ? (
+        <ruby>
+          {word.text}
+          <rt>{word.reading}</rt>
+        </ruby>
+      ) : (
+        word.text
+      );
     const from = Math.max(0, selectionStart - tokenOffsets[i]);
     const to = Math.min(
       word.text.length,
@@ -139,6 +183,12 @@ export default function WordStudyDialog(props: StudyProps) {
     () => repository && new ReadingStudyCache(repository),
     [repository],
   );
+  const [showTranslation, setShowTranslation] = useState<string | null>(null);
+  const translate =
+    showTranslation === target ||
+    (showTranslation !== `${target}:hidden` &&
+      !!token &&
+      preferences.sentenceTranslation);
   const [retryTranslation, setRetryTranslation] = useState(0);
   const [translationFailed, setTranslationFailed] = useState(false);
   const nearby = passages ? "" : (item.context ?? []).join("\n");
@@ -158,6 +208,10 @@ export default function WordStudyDialog(props: StudyProps) {
     [item.lang, sentence.text, context],
   );
   const [translation, setTranslation] = useState("");
+  const [wordTranslation, setWordTranslation] = useState<{
+    target: string;
+    text: string;
+  }>();
   const [pending, setPending] = useState<{
     kind: StudyAction;
     target: string;
@@ -167,12 +221,12 @@ export default function WordStudyDialog(props: StudyProps) {
   const [notice, setNotice] = useState<{
     target: string;
     result: string | SaviError;
+    failed?: boolean;
   } | null>(null);
   // A range lookup can finish before the translation at the top of the
   // sheet. Both use this same request, including a saved offline result.
   const loadTranslation = useMemo(() => {
     if (!contextReady) return;
-    const scope = repository?.scope ?? readingAccountScope();
     const key = (version: number) =>
       JSON.stringify([
         `contextual-translation-v${version}`,
@@ -184,13 +238,22 @@ export default function WordStudyDialog(props: StudyProps) {
     let pending: Promise<string> | undefined;
     const load = async () => {
       const cached = await studyCache?.translation(input.lang, "en", cacheKey);
-      if (readingAccountScope() !== scope) throw Error("Account changed.");
+      if (!isReadingAccount(scope)) throw Error("Account changed.");
       if (cached) return cached;
+      if (!context.replace("[SELECTED LINE]", "").trim()) {
+        const legacy = await studyCache?.translation(
+          input.lang,
+          "en",
+          input.sentence,
+        );
+        if (!isReadingAccount(scope)) throw Error("Account changed.");
+        if (legacy) return legacy;
+      }
       let text: string;
       try {
         text = await sentenceTranslation(scope, input);
       } catch (error) {
-        if (readingAccountScope() !== scope) throw error;
+        if (!isReadingAccount(scope)) throw error;
         // Retain older device-only study material when the service is offline.
         // An online visit will refresh it using the separated subtitle context.
         const previous = await studyCache?.translation(
@@ -198,38 +261,40 @@ export default function WordStudyDialog(props: StudyProps) {
           "en",
           key(3),
         );
-        if (readingAccountScope() !== scope || !previous) throw error;
+        if (!isReadingAccount(scope) || !previous) throw error;
         return previous;
       }
-      if (readingAccountScope() !== scope) throw Error("Account changed.");
+      if (!isReadingAccount(scope)) throw Error("Account changed.");
       await studyCache
         ?.saveTranslation(input.lang, "en", cacheKey, text)
         .catch(() => false);
-      if (readingAccountScope() !== scope) throw Error("Account changed.");
+      if (!isReadingAccount(scope)) throw Error("Account changed.");
       return text;
     };
     return (retry = false) => {
       if (!pending || retry) pending = load();
       return pending;
     };
-  }, [studyCache, input, item.episodeId, index, repository, contextReady]);
+  }, [studyCache, input, item.episodeId, index, scope, context, contextReady]);
   useEffect(() => {
     let alive = true;
     setTranslation("");
     setTranslationFailed(false);
+    if (!translate) return;
     void loadTranslation?.(retryTranslation > 0).then(
       (text) => {
         if (alive) setTranslation(text);
       },
       () => {
-        if (alive) setTranslationFailed(true);
+        if (alive && isReadingAccount(scope)) setTranslationFailed(true);
       },
     );
     return () => {
       alive = false;
     };
-  }, [loadTranslation, retryTranslation]);
+  }, [loadTranslation, retryTranslation, translate]);
   function saved(text: string) {
+    if (current.current !== target || !isReadingAccount(scope)) return;
     setNotice({ target, result: text });
     onSaved(text);
   }
@@ -239,6 +304,14 @@ export default function WordStudyDialog(props: StudyProps) {
     code = "save_failed",
   ) {
     if (busy) return;
+    if (!isReadingAccount(scope)) {
+      setNotice({
+        target,
+        result: "Account changed. Reopen this word.",
+        failed: true,
+      });
+      return;
+    }
     setPending({ kind: action, target });
     setNotice(null);
     try {
@@ -255,7 +328,7 @@ export default function WordStudyDialog(props: StudyProps) {
   const feedback = notice?.target === target && (
     <div className="study-action-feedback">
       {typeof notice.result === "string" ? (
-        <p role="status">{notice.result}</p>
+        <p role={notice.failed ? "alert" : "status"}>{notice.result}</p>
       ) : (
         <FaultNotice fault={notice.result} />
       )}
@@ -270,152 +343,305 @@ export default function WordStudyDialog(props: StudyProps) {
       : item;
   const isRange =
     token?.characterSelection === "range" || targetFacts?.whole === false;
+  const progress = useStudyProgress(!!token || !props.onBookmark);
+  const status = progress.status(reviewItem);
+  const checking = progress.checking && (!!token || !props.onBookmark);
+  const savedPassage = !props.onBookmark && status.saved;
   const actions = token && (
     <div className="reading-dictionary-actions">
       <button
-        disabled={busy}
-        onClick={() =>
-          void run("save", async () => {
-            await saveReadingTarget(reviewItem, false);
-            saved("Saved to your Savi bookmarks.");
-          })
-        }
-      >
-        {action === "save" ? (
-          <LoadingLabel>Saving…</LoadingLabel>
-        ) : isRange ? (
-          "Save selection"
-        ) : (
-          "Save word"
-        )}
-      </button>
-      <button
         className="reading-primary"
-        disabled={busy}
+        data-completed={status.learning || status.known || undefined}
+        aria-busy={checking || action === "learn" || undefined}
+        disabled={checking || busy || status.learning || status.known}
         onClick={() =>
           void run("learn", async () => {
-            await saveReadingTarget(reviewItem, true);
-            saved("Added to Savi review.");
+            const result = await saveReadingTarget(
+              isRange ? { ...reviewItem, reason: "Saved phrase" } : reviewItem,
+              true,
+            );
+            saved(
+              result.feedback === "already_known"
+                ? "Already known."
+                : "Added to Soak review.",
+            );
           })
         }
       >
-        {action === "learn" ? (
+        {checking ? (
+          <LoadingLabel>Checking…</LoadingLabel>
+        ) : action === "learn" ? (
           <LoadingLabel>Adding…</LoadingLabel>
+        ) : status.known ? (
+          "Already known"
+        ) : status.learning ? (
+          "In review"
         ) : isRange ? (
           "Review selection"
         ) : (
           "Learn this word"
         )}
       </button>
-      <button
-        disabled={busy || (token.characterSelection && !targetFacts?.whole)}
-        title={
-          token.characterSelection && !targetFacts?.whole
-            ? "Mark a complete word or phrase as known"
-            : undefined
-        }
-        onClick={() =>
-          void run("known", async () => {
-            await markReadingKnown(reviewItem);
-            onSaved("Marked known in your Savi vocabulary.");
-            if (current.current === target) onClose();
-          })
-        }
-      >
-        {action === "known" ? (
-          <LoadingLabel>Marking…</LoadingLabel>
-        ) : (
-          "Mark known"
-        )}
-      </button>
+      {!status.known && (
+        <button
+          aria-busy={action === "known" || undefined}
+          disabled={
+            checking ||
+            busy ||
+            (token.characterSelection && !targetFacts?.whole)
+          }
+          title={
+            token.characterSelection && !targetFacts?.whole
+              ? "Mark a complete word or phrase as known"
+              : undefined
+          }
+          onClick={() =>
+            void run("known", async () => {
+              await markReadingKnown(reviewItem);
+              if (current.current !== target || !isReadingAccount(scope))
+                return;
+              props.onMarkedKnown?.(reviewItem.focus);
+              onSaved("Marked known in your Soak vocabulary.");
+              if (current.current === target) onClose();
+            })
+          }
+        >
+          {action === "known" ? (
+            <LoadingLabel>Marking…</LoadingLabel>
+          ) : (
+            "Mark as known"
+          )}
+        </button>
+      )}
     </div>
   );
   return (
     <ReadingDialog
+      heading={
+        isRange
+          ? "Phrase in context"
+          : token
+            ? "Word study"
+            : "Study a sentence"
+      }
+      tools={
+        token && (
+          <div className="study-save">
+            <button
+              aria-busy={action === "save" || undefined}
+              data-completed={status.saved || undefined}
+              disabled={checking || busy || status.saved}
+              onClick={() =>
+                void run("save", async () => {
+                  await saveReadingTarget(
+                    isRange
+                      ? { ...reviewItem, reason: "Saved phrase" }
+                      : reviewItem,
+                    false,
+                  );
+                  saved("Saved to Soak.");
+                })
+              }
+            >
+              {action === "save" ? (
+                <LoadingLabel>Saving…</LoadingLabel>
+              ) : status.saved ? (
+                "Saved"
+              ) : isRange ? (
+                "Save selection"
+              ) : (
+                "Save word"
+              )}
+            </button>
+          </div>
+        )
+      }
       title={token?.text ?? `Passage ${index + 1}`}
       onClose={onClose}
       sheet
       footer={
-        (actions || feedback) && (
+        (actions || feedback || !token) && (
           <>
             {feedback}
             {actions}
+            {!token && (
+              <button
+                className="coast-sheet-done"
+                aria-pressed={!!props.bookmarked || savedPassage}
+                data-completed={savedPassage || undefined}
+                disabled={checking || busy || savedPassage}
+                onClick={() =>
+                  void run("save", async () => {
+                    if (props.onBookmark) {
+                      props.onBookmark();
+                    } else await saveReadingTarget(item, false);
+                    saved(
+                      props.bookmarked
+                        ? "Removed from Saved."
+                        : "Passage saved.",
+                    );
+                  })
+                }
+              >
+                {checking ? (
+                  <LoadingLabel>Checking…</LoadingLabel>
+                ) : action === "save" ? (
+                  <LoadingLabel>Saving…</LoadingLabel>
+                ) : savedPassage ? (
+                  "Passage saved"
+                ) : props.bookmarked ? (
+                  "Remove saved passage"
+                ) : (
+                  "Save passage"
+                )}
+              </button>
+            )}
           </>
         )
       }
     >
-      <div className="reading-dictionary">
-        <div className="reading-quote-card">
-          <p lang={item.lang} className="reading-quote">
-            {tokens.map((word, i) =>
-              word.lemma ? (
+      <div
+        ref={studyBody}
+        className="reading-dictionary"
+        data-phrase={isRange || undefined}
+      >
+        <WordDetails
+          passage={
+            <div className={token ? "study-context" : "coast-sentence"}>
+              {!token && <small>Passage {index + 1}</small>}
+              <div className="reading-quote-card">
+                <p lang={item.lang} className="reading-quote">
+                  {tokens.map((word, i) =>
+                    word.lemma ? (
+                      <button
+                        key={i}
+                        className="reading-word"
+                        aria-label={
+                          word.text +
+                          (word.reading ? ` (${word.reading})` : "") +
+                          ": look up"
+                        }
+                        onClick={() =>
+                          onSelect({
+                            ...word,
+                            textOffset: tokenOffsets[i],
+                            exactLookup: true,
+                          })
+                        }
+                      >
+                        {quoteText(word, i)}
+                      </button>
+                    ) : (
+                      <span key={i}>{quoteText(word, i)}</span>
+                    ),
+                  )}
+                </p>
+                {playClip &&
+                  sentence.startMs !== undefined &&
+                  sentence.endMs !== undefined && (
+                    <button
+                      className="reading-quote-play bg-accent"
+                      aria-label={
+                        action === "play"
+                          ? "Starting sentence audio"
+                          : "Play sentence"
+                      }
+                      aria-busy={action === "play" || undefined}
+                      disabled={busy}
+                      onClick={() =>
+                        void run(
+                          "play",
+                          () => playClip(sentence.startMs!, sentence.endMs!),
+                          "playback_failed",
+                        )
+                      }
+                    >
+                      {action === "play" ? (
+                        <span
+                          aria-hidden="true"
+                          className="savi-loading-mark"
+                        />
+                      ) : (
+                        <>
+                          <Icon name="play" />
+                          {!token && "Replay"}
+                        </>
+                      )}
+                    </button>
+                  )}
+                {contextReady && (
+                  <button
+                    className="coast-translate"
+                    aria-pressed={translate}
+                    onClick={() =>
+                      setShowTranslation(
+                        translate ? `${target}:hidden` : target,
+                      )
+                    }
+                  >
+                    <Icon name="globe" size={18} />
+                    {translate ? "Hide translation" : "Show translation"}
+                  </button>
+                )}
+              </div>
+              {token && contextReady && (
                 <button
-                  key={i}
-                  className="reading-word"
-                  aria-label={
-                    `${word.text}${word.reading ? ` (${word.reading})` : ""}` +
-                    ": look up"
-                  }
+                  aria-label="Translate selected word or phrase"
+                  disabled={busy}
                   onClick={() =>
-                    onSelect({
-                      ...word,
-                      textOffset: tokenOffsets[i],
-                      exactLookup: true,
+                    void run("translate-word", async () => {
+                      const result = await api.translate(
+                        token.text,
+                        "en",
+                        item.lang,
+                        sentence.text,
+                      );
+                      if (current.current === target && isReadingAccount(scope))
+                        setWordTranslation({ target, text: result.text });
                     })
                   }
                 >
-                  {quoteText(word, i)}
+                  Translate selected text
                 </button>
-              ) : (
-                <span key={i}>{quoteText(word, i)}</span>
-              ),
-            )}
-          </p>
-          {playClip &&
-            sentence.startMs !== undefined &&
-            sentence.endMs !== undefined && (
-              <button
-                className="reading-quote-play bg-accent"
-                aria-label={
-                  action === "play"
-                    ? "Starting sentence audio"
-                    : "Play sentence"
-                }
-                aria-busy={action === "play" || undefined}
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    "play",
-                    () => playClip(sentence.startMs!, sentence.endMs!),
-                    "playback_failed",
-                  )
-                }
-              >
-                {action === "play" ? (
-                  <span aria-hidden="true" className="savi-loading-mark" />
-                ) : (
-                  <Icon name="play" />
-                )}
-              </button>
-            )}
-        </div>
-        <section
-          className="reader-translation"
-          aria-label="Sentence translation"
-        >
-          {translation ||
-            (translationFailed ? (
-              <button onClick={() => setRetryTranslation((n) => n + 1)}>
-                Retry sentence translation
-              </button>
-            ) : (
-              <span role="status">
-                <LoadingLabel>Translating sentence…</LoadingLabel>
-              </span>
-            ))}
-        </section>
-        <WordDetails
-          key={target}
+              )}
+              {wordTranslation?.target === target && (
+                <p>{wordTranslation.text}</p>
+              )}
+              {translate && (
+                <section
+                  className="reader-translation"
+                  aria-label="Sentence translation"
+                >
+                  {translation ||
+                    (translationFailed ? (
+                      <>
+                        <p>
+                          Sentence translation unavailable. Check your
+                          connection and retry.
+                        </p>
+                        <button
+                          onClick={() => setRetryTranslation((n) => n + 1)}
+                        >
+                          Retry sentence translation
+                        </button>
+                      </>
+                    ) : (
+                      <span role="status">
+                        <LoadingLabel>Translating sentence…</LoadingLabel>
+                      </span>
+                    ))}
+                </section>
+              )}
+            </div>
+          }
+          key={JSON.stringify([
+            item.episodeId,
+            item.lang,
+            index,
+            token?.lemma,
+            token?.text,
+            token?.characterSelection,
+          ])}
           {...props}
           input={input}
           definitions={definitions}
@@ -425,12 +651,20 @@ export default function WordStudyDialog(props: StudyProps) {
           translation={translation}
           loadTranslation={loadTranslation}
           selectionStart={selectionStart}
+          exportCard={(task) =>
+            void run("export", async () => saved(await task()))
+          }
+          exporting={busy}
           wordAudio={
             playClip &&
             token?.startMs !== undefined &&
             token.endMs !== undefined && (
               <button
                 disabled={busy}
+                aria-label={
+                  action === "word-audio" ? "Starting word audio…" : "Play word"
+                }
+                title="Play word"
                 aria-busy={action === "word-audio" || undefined}
                 onClick={() =>
                   void run(
@@ -443,29 +677,12 @@ export default function WordStudyDialog(props: StudyProps) {
                 {action === "word-audio" ? (
                   <LoadingLabel>Starting word audio…</LoadingLabel>
                 ) : (
-                  "Play word"
+                  <Icon name="headphones" />
                 )}
               </button>
             )
           }
         />
-        {!token && (
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run("save", async () => {
-                await saveReadingTarget(item, false);
-                saved("Passage saved to your Savi bookmarks.");
-              })
-            }
-          >
-            {action === "save" ? (
-              <LoadingLabel>Saving…</LoadingLabel>
-            ) : (
-              "Save passage"
-            )}
-          </button>
-        )}
       </div>
     </ReadingDialog>
   );
@@ -478,9 +695,9 @@ function WordDetails({
   selection,
   onSelect,
   tokens,
-  bookmarked,
-  onBookmark,
+
   wordAudio,
+  passage,
   repository,
   preferences,
   studyCache,
@@ -491,8 +708,14 @@ function WordDetails({
   definitions,
   reviewTarget,
   onReviewFacts,
+  loadAudio,
+  playClip,
+  onPreferences,
+  exportCard,
+  exporting,
 }: StudyProps & {
   wordAudio: ReactNode;
+  passage: ReactNode;
   reviewTarget: string;
   onReviewFacts: (facts: ReviewFacts) => void;
   definitions: Map<string, DictResponse>;
@@ -501,14 +724,21 @@ function WordDetails({
   translation: string;
   loadTranslation?: () => Promise<string>;
   selectionStart: number;
+  exportCard: (task: () => Promise<string>) => void;
+  exporting: boolean;
 }) {
-  const { index, token } = selection;
+  const { token } = selection;
+  const [wantsAudio, setWantsAudio] = useState(true);
+  const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
+  const availableAudio = playClip && loadAudio ? cardAudio : undefined;
   const cardItem = cardEpisodeId ? { ...item, episodeId: cardEpisodeId } : item;
   const isJapanese = matchesLanguage(item.lang, "ja");
 
   const interacted = useRef(false);
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
+  const [dictionaryCopyBusy, setDictionaryCopyBusy] = useState(false);
+  const [dictionaryCopyError, setDictionaryCopyError] = useState("");
   const [showExamples, setShowExamples] = useState(false);
   const [notes, setNotes] = useState("");
   const [fragment, setFragment] = useState("");
@@ -521,6 +751,8 @@ function WordDetails({
     selected: token?.text,
     offset: selectionStart,
   };
+  const voiceRequest = useRef(0);
+  const [voiceError, setVoiceError] = useState(false);
   const [dictionaryError, setDictionaryError] = useState("");
   const [lookupRevision, setLookupRevision] = useState(0);
   const word = token?.lemma ?? token?.text ?? "";
@@ -548,14 +780,13 @@ function WordDetails({
     setDictionaryOffline(false);
     if (token) {
       void (async () => {
-        const cached =
-          definitions.get(word) ??
-          (await studyCache?.dictionary(item.lang, word));
+        const stored = await studyCache?.dictionary(item.lang, word);
+        const cached = stored ?? definitions.get(word);
         if (!alive) return;
         if (cached) {
           definitions.set(word, cached);
           setDictionary(cached);
-          setDictionarySaved(true);
+          setDictionarySaved(!!stored);
         }
         if (
           isJapanese &&
@@ -565,10 +796,7 @@ function WordDetails({
           const match = await offlineReadingDictionary
             .longest(sentence.text.slice(token.textOffset))
             .catch(() => null);
-          if (
-            !alive ||
-            (repository && readingAccountScope() !== repository.scope)
-          )
+          if (!alive || (repository && !isReadingAccount(repository.scope)))
             return;
           if (
             !interacted.current &&
@@ -605,20 +833,14 @@ function WordDetails({
           if (!(e instanceof ApiError) || e.status !== 404) throw e;
           result = { lang: item.lang, term: word, entries: [] };
         }
-        if (
-          !alive ||
-          (repository && readingAccountScope() !== repository.scope)
-        )
+        if (!alive || (repository && !isReadingAccount(repository.scope)))
           return;
         // Finish the device write before presenting a newly fetched result.
         // A navigation immediately after reading it can then reopen it offline.
         const saved = await studyCache
           ?.saveDictionary(item.lang, word, result)
           .catch(() => false);
-        if (
-          !alive ||
-          (repository && readingAccountScope() !== repository.scope)
-        )
+        if (!alive || (repository && !isReadingAccount(repository.scope)))
           return;
         definitions.set(word, result);
         setDictionary(result);
@@ -637,6 +859,26 @@ function WordDetails({
       alive = false;
     };
   }, [item.lang, token, lookupRevision, studyCache]);
+  async function updateDictionaryCopy() {
+    if (!studyCache || !dictionary || dictionaryCopyBusy) return;
+    setDictionaryCopyBusy(true);
+    setDictionaryCopyError("");
+    try {
+      if (dictionarySaved) {
+        await studyCache.removeDictionary(item.lang, word);
+        setDictionarySaved(false);
+      } else if (await studyCache.saveDictionary(item.lang, word, dictionary)) {
+        setDictionarySaved(true);
+      } else {
+        setDictionaryCopyError("Couldn’t save this definition offline.");
+      }
+    } catch {
+      setDictionaryCopyError("Couldn’t change the saved definition.");
+    } finally {
+      setDictionaryCopyBusy(false);
+    }
+  }
+
   const missing = dictionary?.entries.length === 0;
   async function lookupPieces(choice: ReadingToken) {
     const words = await rangeWords(
@@ -649,7 +891,7 @@ function WordDetails({
           .lookup(item.lang, term)
           .catch(() => undefined);
         if (local?.entries.length) return local;
-        if (repository && readingAccountScope() !== repository.scope) return;
+        if (repository && !isReadingAccount(repository.scope)) return;
         const result = await readerDictionary(cardItem, term);
         if (result?.entries.length)
           await studyCache?.saveDictionary(item.lang, term, result);
@@ -658,7 +900,7 @@ function WordDetails({
       item.lang,
       offlineReadingDictionary.longest,
     );
-    if (repository && readingAccountScope() !== repository.scope)
+    if (repository && !isReadingAccount(repository.scope))
       throw Error("Account changed. Reopen this book.");
     return words;
   }
@@ -669,7 +911,7 @@ function WordDetails({
   ) {
     const scope = repository?.scope ?? readingAccountScope();
     const translated = await loadTranslation?.().catch(() => undefined);
-    if (!active() || readingAccountScope() !== scope)
+    if (!active() || !isReadingAccount(scope))
       throw Error("Selection changed.");
     const request = {
       ...input,
@@ -678,7 +920,7 @@ function WordDetails({
       sentenceTranslation: translated,
     };
     const load = async () => {
-      if (!active() || readingAccountScope() !== scope)
+      if (!active() || !isReadingAccount(scope))
         throw Error("Selection changed.");
       return explainSelection(request, words);
     };
@@ -727,9 +969,35 @@ function WordDetails({
     loadTranslation,
   ]);
 
+  const selectedWords = useMemo(() => {
+    if (token?.characterSelection !== "range" || selectionStart < 0) return [];
+    const end = selectionStart + token.text.length;
+    let offset = 0;
+    return tokens.flatMap((part) => {
+      const start = offset;
+      offset += part.text.length;
+      if (
+        !part.lemma ||
+        start < selectionStart ||
+        offset > end ||
+        part.text === token.text
+      )
+        return [];
+      return [{ ...part, textOffset: start, exactLookup: true }];
+    });
+  }, [tokens, token, selectionStart]);
   const checkingRange = checkRange && !rangeChecked;
   const contextual = missing || (checkRange && mayClipWord(pieces));
   const shownDictionary = !contextual && !checkingRange ? dictionary : null;
+  const entry =
+    shownDictionary?.entries.length === 1
+      ? shownDictionary.entries[0]
+      : undefined;
+  const studyReading =
+    token?.reading ||
+    (token?.characterSelection === "range" && entry?.readings.length === 1
+      ? entry.readings[0]
+      : undefined);
   useEffect(() => {
     if (shownDictionary?.entries.length) {
       const senses = new Set(
@@ -770,6 +1038,45 @@ function WordDetails({
         interacted.current = true;
       }}
     >
+      {token && (
+        <div className="study-entry">
+          <strong lang={item.lang}>{token.text}</strong>
+          <span lang={item.lang}>{studyReading}</span>
+          {wordAudio ||
+            (speechAvailable() && (
+              <button
+                type="button"
+                aria-label="Hear pronunciation"
+                onClick={() => {
+                  const request = ++voiceRequest.current;
+                  let heard = false;
+                  setVoiceError(false);
+                  speak(studyReading || token.text, item.lang, {
+                    onStart: () => {
+                      heard = true;
+                    },
+                    onDone: () => {
+                      if (!heard && request === voiceRequest.current)
+                        setVoiceError(true);
+                    },
+                  });
+                }}
+              >
+                <Icon name="volume" size={20} />
+              </button>
+            ))}
+          {voiceError && (
+            <small role="status">No voice available for this word.</small>
+          )}
+        </div>
+      )}
+      {token?.lemma &&
+        token.lemma !== token.text &&
+        !!shownDictionary?.entries.length && (
+          <p className="reading-small">
+            Dictionary form <span lang={item.lang}>{token.lemma}</span>
+          </p>
+        )}
       {token?.expressionBase && (
         <p className="reading-small">
           Matched a longer expression.{" "}
@@ -782,18 +1089,7 @@ function WordDetails({
           </button>
         </p>
       )}
-      <ReadingTextSelection
-        text={sentence.text}
-        lang={item.lang}
-        tokens={tokens}
-        token={token}
-        onSelect={onSelect}
-        onTranslate={
-          loadTranslation
-            ? async (choice) => explainWords(choice, await lookupPieces(choice))
-            : undefined
-        }
-      />
+
       {dictionaryError && (
         <div role="alert" className="reading-error">
           {dictionarySaved || dictionaryOffline
@@ -802,10 +1098,6 @@ function WordDetails({
           <button onClick={() => setLookupRevision((n) => n + 1)}>
             Retry dictionary
           </button>
-          <details>
-            <summary>Dictionary details</summary>
-            <p>{dictionaryError}</p>
-          </details>
         </div>
       )}
       {token && ((!dictionary && !dictionaryError) || checkingRange) && (
@@ -835,9 +1127,27 @@ function WordDetails({
       )}
       {shownDictionary && (
         <DictionaryMeanings
+          reading={studyReading}
           data={shownDictionary}
           offline={dictionaryOffline}
         />
+      )}
+      {token && (dictionaryError || (shownDictionary && studyCache)) && (
+        <details className="reading-study-disclosure">
+          <summary>Dictionary details</summary>
+          <section aria-label="Dictionary details">
+            {dictionaryError && <p>{dictionaryError}</p>}
+            {shownDictionary && studyCache && (
+              <button
+                disabled={dictionaryCopyBusy}
+                onClick={() => void updateDictionaryCopy()}
+              >
+                {dictionarySaved ? "Remove saved copy" : "Save offline"}
+              </button>
+            )}
+            {dictionaryCopyError && <p role="alert">{dictionaryCopyError}</p>}
+          </section>
+        </details>
       )}
       {token && isJapanese && (
         <OfflineKanjiDetails
@@ -845,20 +1155,47 @@ function WordDetails({
           mnemonics
         />
       )}
-      <div className="reading-dictionary-actions">
-        {!token && onBookmark && (
-          <button
-            aria-label={
-              `${bookmarked ? "Remove" : "Add"} bookmark for ` +
-              `passage ${index + 1}`
-            }
-            aria-pressed={bookmarked}
-            onClick={onBookmark}
-          >
-            <Icon name="star" /> {bookmarked ? "Bookmarked" : "Bookmark"}
-          </button>
-        )}
-        {wordAudio}
+      {passage}
+      {selectedWords.length > 0 && !contextual && (
+        <section
+          className="coast-phrase-words"
+          aria-label="Words in this selection"
+        >
+          <h3>Words in this selection</h3>
+          {selectedWords.map((word) => (
+            <button
+              type="button"
+              className="coast-sheet-row"
+              key={word.textOffset}
+              onClick={() => onSelect(word)}
+            >
+              <span lang={item.lang}>
+                <strong>{word.text}</strong>
+                {word.reading && word.reading !== word.text && (
+                  <small>{word.reading}</small>
+                )}
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+      {item.lang.startsWith("ja") && <ReadingOfflineDictionary compact />}
+      <div className="coast-tools">
+        <ReadingTextSelection
+          key={`questions:${reviewTarget}`}
+          text={sentence.text}
+          lang={item.lang}
+          tokens={tokens}
+          words={sentence.words}
+          token={token}
+          onSelect={onSelect}
+          onTranslate={
+            loadTranslation
+              ? async (choice) =>
+                  explainWords(choice, await lookupPieces(choice))
+              : undefined
+          }
+        />
       </div>
       {token &&
         !contextual &&
@@ -877,6 +1214,7 @@ function WordDetails({
         (shownDictionary || dictionaryError) &&
         (preferences.automaticExamples || showExamples) && (
           <ReviewCardDetails
+            key={`details:${reviewTarget}`}
             item={cardItem}
             kanjiFirst
             onStudyNotes={setNotes}
@@ -893,7 +1231,102 @@ function WordDetails({
             }}
           />
         )}
+      {repository && token && preferences.showAnkiExport && (
+        <details className="reading-study-disclosure reading-export-bottom">
+          <summary>Export to Anki</summary>
+          <div className="reading-anki-fields">
+            <label>
+              Card front
+              <select
+                value={preferences.cardType}
+                onChange={(event) =>
+                  onPreferences?.({
+                    cardType: event.target.value as "word" | "sentence",
+                  })
+                }
+              >
+                <option value="sentence">Sentence</option>
+                <option value="word">Word</option>
+              </select>
+            </label>
+            <label>
+              Anki deck
+              <input
+                value={preferences.ankiDeck}
+                maxLength={200}
+                onChange={(event) =>
+                  onPreferences?.({ ankiDeck: event.target.value })
+                }
+              />
+            </label>
+          </div>
+          <label className="reading-inline-label">
+            <input
+              type="checkbox"
+              checked={!!availableAudio && wantsAudio}
+              disabled={!availableAudio}
+              onChange={(event) => setWantsAudio(event.target.checked)}
+            />
+            <span>
+              Original {cardAudio?.kind ?? "sentence"} audio on the back
+            </span>
+          </label>
+          {preferences.cardType === "word" &&
+            cardAudio?.kind === "sentence" && (
+              <p>
+                Word timing is unavailable. The audio option uses the original
+                sentence.
+              </p>
+            )}
+          <button
+            disabled={
+              exporting || (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
+            }
+            onClick={() =>
+              exportCard(async () => {
+                let audioBase64: string | undefined;
+                if (wantsAudio && availableAudio) {
+                  const blob = await loadAudio?.();
+                  if (!blob)
+                    throw Error(
+                      "Choose this audiobook on the current device first.",
+                    );
+                  if (!isReadingAccount(repository.scope))
+                    throw Error("Account changed. Reopen this word.");
+                  audioBase64 = await readingClip(
+                    blob,
+                    availableAudio.startMs,
+                    availableAudio.endMs,
+                  );
+                }
+                return exportReadingAnki({
+                  repository,
+                  item: cardItem,
+                  deck: preferences.ankiDeck,
+                  cardType: preferences.cardType,
+                  audioBase64,
+                  reading: token.reading,
+                  dictionary: shownDictionary ?? null,
+                  sourceTitle: item.episodeTitle || "Reading",
+                });
+              })
+            }
+          >
+            {hasAnkiFileExport()
+              ? "Create Anki deck file"
+              : "Export card to Anki"}
+          </button>
+          {hasAnkiFileExport() && (
+            <p>Open the deck file in Anki to import the card.</p>
+          )}
+          {!daemonApi.hasBaseUrl && !hasAnkiFileExport() && (
+            <p>Open Soak on your computer to export to AnkiConnect.</p>
+          )}
+        </details>
+      )}
       <ReaderQuestions
+        key={`selection:${reviewTarget}`}
+        sentenceOnly={!token}
         input={selectedInput}
         reading={
           isJapanese

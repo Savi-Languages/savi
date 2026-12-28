@@ -1,5 +1,10 @@
 # Working in Savi
 
+Follow [the development guide](CLAUDE.md) and [PR checks](docs/ci-cd.md#pr-checks).
+Keep package and storage identifiers compatible across hosts.
+Run `pnpm lint:architecture` when changing dependencies and
+`pnpm typecheck` for TypeScript. Keep shared code independent of host SDKs.
+
 One permanent checkout owns workspace allocation. Codex, Claude and shell
 users share the same local registry. Read-only reviews need no reservation.
 Use `git show` or `git diff` for inspection. Create an isolated checkout only

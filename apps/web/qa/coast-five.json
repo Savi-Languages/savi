@@ -1,0 +1,635 @@
+{
+  "language": "Japanese",
+  "resume": {
+    "title": "夕暮れの灯台",
+    "series": "海辺の手紙 · S1 E1",
+    "label": "Continue reading",
+    "progress": 10,
+    "time": "00:04 / 00:42"
+  },
+  "next": [
+    {
+      "title": "北へ向かう列車",
+      "series": "海辺の手紙 · S1 E2",
+      "time": "00:09"
+    },
+    {
+      "title": "朝の市場",
+      "series": "町の声 · S1 E1",
+      "time": "00:10"
+    }
+  ],
+  "ready": "15 cards ready",
+  "shows": [
+    {
+      "id": "0",
+      "name": "海辺の手紙",
+      "image": "Harbor",
+      "description": "3 episodes · Japanese",
+      "progress": "S1 E1 · 38 sec left"
+    },
+    {
+      "id": "1",
+      "name": "町の声",
+      "image": "Market",
+      "description": "3 episodes · Japanese"
+    },
+    {
+      "id": "6",
+      "name": "市場の日本語",
+      "image": "Fruit",
+      "description": "2 episodes · Japanese"
+    }
+  ],
+  "author": "森 直人 · Japanese · N3",
+  "lines": [
+    [
+      {
+        "state": "fresh",
+        "word": "夕暮れ",
+        "ruby": "ゆうぐれ"
+      },
+      {
+        "state": "fresh",
+        "word": "になると",
+        "punct": "、"
+      },
+      {
+        "state": "learned",
+        "word": "父"
+      },
+      {
+        "state": "fresh",
+        "word": "は"
+      },
+      {
+        "state": "fresh",
+        "word": "いつも"
+      },
+      {
+        "state": "remember",
+        "word": "丘",
+        "ruby": "おか"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "learned",
+        "word": "上"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "remember",
+        "word": "灯台",
+        "ruby": "とうだい"
+      },
+      {
+        "state": "fresh",
+        "word": "へ"
+      },
+      {
+        "state": "fresh",
+        "word": "向かった",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "そこ"
+      },
+      {
+        "state": "fresh",
+        "word": "から"
+      },
+      {
+        "state": "fresh",
+        "word": "見える"
+      },
+      {
+        "state": "remember",
+        "word": "海",
+        "ruby": "うみ"
+      },
+      {
+        "state": "fresh",
+        "word": "は",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "まるで"
+      },
+      {
+        "state": "remember",
+        "word": "銀色",
+        "ruby": "ぎんいろ"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "remember",
+        "word": "鏡",
+        "ruby": "かがみ"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "fresh",
+        "word": "よう"
+      },
+      {
+        "state": "fresh",
+        "word": "だった",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "私"
+      },
+      {
+        "state": "fresh",
+        "word": "は"
+      },
+      {
+        "state": "remember",
+        "word": "砂浜",
+        "ruby": "すなはま"
+      },
+      {
+        "state": "fresh",
+        "word": "に"
+      },
+      {
+        "state": "fresh",
+        "word": "座って",
+        "punct": "、"
+      },
+      {
+        "state": "learned",
+        "word": "父"
+      },
+      {
+        "state": "fresh",
+        "word": "から"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "remember",
+        "word": "合図",
+        "ruby": "あいず"
+      },
+      {
+        "state": "fresh",
+        "word": "を"
+      },
+      {
+        "state": "fresh",
+        "word": "待っていた",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "やがて",
+        "punct": "、"
+      },
+      {
+        "state": "remember",
+        "word": "灯台",
+        "ruby": "とうだい"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "remember",
+        "word": "明かり",
+        "ruby": "あかり"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "二度",
+        "ruby": "にど",
+        "punct": "、"
+      },
+      {
+        "state": "remember",
+        "word": "海",
+        "ruby": "うみ"
+      },
+      {
+        "state": "fresh",
+        "word": "を"
+      },
+      {
+        "state": "fresh",
+        "word": "照らした",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "それ"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "learned",
+        "word": "父"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "fresh",
+        "word": "おやすみ",
+        "prefix": "「",
+        "punct": "」"
+      },
+      {
+        "state": "fresh",
+        "word": "だった",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "あれ"
+      },
+      {
+        "state": "fresh",
+        "word": "から"
+      },
+      {
+        "state": "fresh",
+        "word": "十年",
+        "ruby": "じゅうねん"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "過ぎた",
+        "ruby": "すぎた",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "今"
+      },
+      {
+        "state": "fresh",
+        "word": "は"
+      },
+      {
+        "state": "fresh",
+        "word": "私"
+      },
+      {
+        "state": "fresh",
+        "word": "が",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "毎晩",
+        "ruby": "まいばん"
+      },
+      {
+        "state": "fresh",
+        "word": "この"
+      },
+      {
+        "state": "fresh",
+        "word": "坂"
+      },
+      {
+        "state": "fresh",
+        "word": "を"
+      },
+      {
+        "state": "fresh",
+        "word": "登る",
+        "ruby": "のぼる",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "小さな",
+        "ruby": "ちいさな"
+      },
+      {
+        "state": "remember",
+        "word": "窓",
+        "ruby": "まど"
+      },
+      {
+        "state": "fresh",
+        "word": "を"
+      },
+      {
+        "state": "fresh",
+        "word": "開ける",
+        "ruby": "あける"
+      },
+      {
+        "state": "fresh",
+        "word": "と",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "潮"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "remember",
+        "word": "香り",
+        "ruby": "かおり"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "した",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "浜辺",
+        "ruby": "はまべ"
+      },
+      {
+        "state": "fresh",
+        "word": "に",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "娘"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "fresh",
+        "word": "赤い",
+        "ruby": "あかい"
+      },
+      {
+        "state": "remember",
+        "word": "帽子",
+        "ruby": "ぼうし"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "見えた",
+        "ruby": "みえた",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "私"
+      },
+      {
+        "state": "fresh",
+        "word": "は"
+      },
+      {
+        "state": "fresh",
+        "word": "ゆっくり"
+      },
+      {
+        "state": "fresh",
+        "word": "と",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "二度",
+        "ruby": "にど"
+      },
+      {
+        "state": "remember",
+        "word": "明かり",
+        "ruby": "あかり"
+      },
+      {
+        "state": "fresh",
+        "word": "を"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "すると",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "小さな",
+        "ruby": "ちいさな"
+      },
+      {
+        "state": "remember",
+        "word": "手",
+        "ruby": "て"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "高く",
+        "ruby": "たかく"
+      },
+      {
+        "state": "fresh",
+        "word": "上がった",
+        "punct": "。"
+      }
+    ],
+    [
+      {
+        "state": "fresh",
+        "word": "波"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "fresh",
+        "word": "音"
+      },
+      {
+        "state": "fresh",
+        "word": "の"
+      },
+      {
+        "state": "fresh",
+        "word": "向こう",
+        "ruby": "むこう"
+      },
+      {
+        "state": "fresh",
+        "word": "で",
+        "punct": "、"
+      },
+      {
+        "state": "fresh",
+        "word": "娘"
+      },
+      {
+        "state": "fresh",
+        "word": "が"
+      },
+      {
+        "state": "fresh",
+        "word": "笑っていた",
+        "punct": "。"
+      }
+    ]
+  ],
+  "cue": 1,
+  "seconds": 4.092,
+  "length": 37.202,
+  "elapsed": "00:04",
+  "duration": "00:37",
+  "card": {
+    "position": "Card 1 of 15",
+    "term": "鏡",
+    "reading": "かがみ",
+    "meaning": "mirror",
+    "sense": "a reflection of something",
+    "on": "キョウ",
+    "kun": "かがみ",
+    "hint": "金 on the left means metal. Picture your reflection in polished metal.",
+    "again": "10 min",
+    "good": "3 days",
+    "progress": 0
+  },
+  "day": 6,
+  "days": [
+    {
+      "label": "Wed",
+      "amount": [
+        42,
+        24,
+        14,
+        4
+      ],
+      "height": 71
+    },
+    {
+      "label": "Thu",
+      "amount": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "height": 0
+    },
+    {
+      "label": "Fri",
+      "amount": [
+        59,
+        34,
+        19,
+        6
+      ],
+      "height": 100
+    },
+    {
+      "label": "Sat",
+      "amount": [
+        36,
+        21,
+        12,
+        3
+      ],
+      "height": 61
+    },
+    {
+      "label": "Sun",
+      "amount": [
+        27,
+        15,
+        9,
+        3
+      ],
+      "height": 46
+    },
+    {
+      "label": "Mon",
+      "amount": [
+        44,
+        25,
+        15,
+        4
+      ],
+      "height": 75
+    },
+    {
+      "label": "Tue",
+      "amount": [
+        30,
+        18,
+        12,
+        0
+      ],
+      "height": 51
+    }
+  ],
+  "streak": "5 days",
+  "total": "3h 58m",
+  "average": "34 min / day"
+}

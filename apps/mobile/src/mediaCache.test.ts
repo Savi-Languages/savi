@@ -23,7 +23,10 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({
     inspectFile: async ({ url }: { url: string }) => ({
       bytes: m.files.get(url.replace("file:///", ""))?.length ?? 0,
-      md5: "a".repeat(32),
+      md5:
+        m.files.get(url.replace("file:///", "")) === "new recording"
+          ? "b".repeat(32)
+          : "a".repeat(32),
     }),
   }),
 }));
@@ -90,6 +93,7 @@ vi.mock("@capacitor/filesystem", () => ({
   },
 }));
 import { mobileAudio, mobileDownloads, libraryCache } from "./mediaCache";
+import { preserveDriveEpisodes } from "@ui/lib/episodeDownloads";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 const ep = {
   id: "ep",
@@ -259,6 +263,7 @@ it(
     const key = [...m.files.keys()].find((k) => k.endsWith(".m4a"))!;
     const original = m.files.get(key)!;
     m.files.set(key, "x");
+    expect(await mobileDownloads.has(ep)).toBe(false);
     expect(await mobileDownloads.list()).toEqual([]);
     m.files.set(key, original);
     expect(await mobileDownloads.list()).toEqual([ep.drive]);
@@ -311,10 +316,60 @@ it(
       m.files.set(path.replace("file:///", ""), "not a transcript"),
     );
     await expect(mobileDownloads.download(ep)).rejects.toThrow();
+    expect(await mobileDownloads.has(ep)).toBe(false);
     expect(await mobileDownloads.list()).toEqual([]);
   },
 );
 
+it("keeps pinned Reading audio when a later transfer fails", async () => {
+  const original = {
+    ...ep.drive!,
+    audioRevision: "a".repeat(32),
+    sidecarRevision: "a".repeat(32),
+  };
+  const pinned = { ...ep, drive: original };
+  await mobileDownloads.download(pinned);
+  const updated = { ...original, audioRevision: "b".repeat(32) };
+  m.download.mockImplementationOnce(async ({ path }: { path: string }) =>
+    m.files.set(path.replace("file:///", ""), "new recording"),
+  );
+  const other = { ...original, captureId: "other", audioFileId: "other" };
+  const disconnect = vi.fn();
+  await expect(
+    preserveDriveEpisodes(
+      [updated, other],
+      mobileDownloads,
+      disconnect,
+      ({ done }) => {
+        if (done === 1) m.download.mockRejectedValue(Error("offline"));
+      },
+    ),
+  ).rejects.toThrow("offline");
+  expect(disconnect).not.toHaveBeenCalled();
+  expect(await mobileDownloads.list()).toEqual([original]);
+  expect(await mobileDownloads.verify(pinned)).toBe(true);
+
+  let cancelled = false;
+  await expect(
+    preserveDriveEpisodes(
+      [updated],
+      mobileDownloads,
+      disconnect,
+      ({ done }) => (cancelled = done === 1),
+      () => {
+        if (cancelled) throw Error("cancelled");
+      },
+    ),
+  ).rejects.toThrow("cancelled");
+  expect(await mobileDownloads.list()).toEqual([original]);
+  expect(disconnect).not.toHaveBeenCalled();
+
+  disconnect.mockImplementation(async () => {
+    expect(await mobileDownloads.list()).toEqual([updated]);
+  });
+  await preserveDriveEpisodes([updated], mobileDownloads, disconnect, () => {});
+  expect(disconnect).toHaveBeenCalledOnce();
+});
 it(
   "checks only the selected download or " +
     "the current page of an old library",

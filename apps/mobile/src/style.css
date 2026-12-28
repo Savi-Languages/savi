@@ -14,6 +14,8 @@ body,
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  /* The native root applies the top inset for all routes. */
+  --shell-safe-area-top: 0px;
   padding-top: env(safe-area-inset-top);
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
@@ -23,14 +25,51 @@ body,
   min-height: 0;
   height: auto;
 }
-.connection:empty {
+/* App keeps this wrapper as display: contents so its shell participates in
+   the root flex layout. Target the nested shell explicitly; otherwise its
+   web 100dvh starts below Android's status inset and clips the bottom nav. */
+#root > .app-shell-host > div.h-\[100dvh\] {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+/* Full-screen readers and episode players already live inside the native
+   root's safe-area box. Reusing their web 100dvh height here adds the status
+   bar inset a second time and pushes the transport controls below the
+   screen. */
+#root > .app {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  /* Auto inline margins prevent flex stretching. Give the shell a bounded
+     width so a nowrap episode title truncates instead of widening the page. */
+  width: 100%;
+  min-width: 0;
+}
+.coast-connection-status:empty {
   display: none;
 }
-.connection {
-  background: #664d16;
-  color: #fff3d3;
-  padding: 8px 16px;
-  font-size: 14px;
+.coast-connection-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--coast-space-1) var(--coast-space-2);
+  padding: var(--coast-space-2) 0.875rem;
+  margin: var(--coast-space-2) 0.875rem 0;
+  border: 1px solid var(--coast-line);
+  border-radius: var(--coast-control-radius);
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+  font-size: var(--coast-label);
+  line-height: 1.35;
+}
+.coast-connection-status strong {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--coast-choice-radius);
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font-weight: 700;
 }
 input:not([type="checkbox"]),
 textarea,
@@ -80,6 +119,9 @@ summary {
 }
 
 /* The native root already reserves the status bar; avoid reserving it twice. */
+#root .topbar {
+  padding-top: 10px;
+}
 #root .reading-reader-head {
   padding-top: 14px;
 }
@@ -89,31 +131,20 @@ summary {
   }
 }
 @media (max-height: 500px) {
+  #root .topbar,
   #root .reading-reader-head {
     padding-top: 4px;
   }
 }
-/* Modal dialogs live in the top layer, outside the root's safe-area padding. */
-html .reading-dialog:not(.reading-dialog-sheet) {
-  top: env(safe-area-inset-top);
-  bottom: env(safe-area-inset-bottom);
-  max-height: calc(
-    100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px
-  );
-}
-
-html .reading-dialog-sheet {
-  box-sizing: border-box;
-  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  margin-block: auto;
-  height: 70dvh;
-  max-height: 70dvh;
-}
-html .reading-dialog-sheet > div {
-  height: 100%;
-}
-html .reading-dialog-sheet .reading-dialog-body {
-  flex: 1;
+/* Centered native dialogs reserve system bars. The shared bottom sheet
+   owns its bottom inset and follows the keyboard's viewport. */
+@media (min-width: 768px) {
+  html .reading-dialog:not(.reading-dialog-sheet) {
+    inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+    max-height: calc(
+      100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px
+    );
+  }
 }
 
 .native-capture-entry {

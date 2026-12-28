@@ -33,6 +33,10 @@
     background-color var(--coast-quick);
 }
 
+nav.coast-choice > button {
+  flex-basis: 5.5rem;
+}
+
 .coast-choice[role="group"] > button {
   font-size: var(--coast-shelf-label);
   font-weight: 610;

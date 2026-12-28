@@ -254,7 +254,7 @@ describe("ChatDisclosure", () => {
   const html = text(raw);
 
   it("says what is stored and where", () => {
-    expect(html).toContain("stored in your Savi account");
+    expect(html).toContain("stored in your Soak account");
     expect(html).toMatch(/delete/i);
   });
 

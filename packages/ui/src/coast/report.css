@@ -1,0 +1,276 @@
+.report-page {
+  font:
+    15px/1.55 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.014em;
+  color: var(--coast-ink);
+  background: var(--coast-canvas);
+}
+.report-page main {
+  width: min(100%, 720px);
+  overflow: auto;
+  margin-inline: auto;
+  padding: 4px 24px 36px;
+}
+.report-page button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  color: var(--coast-focus);
+  font-weight: 600;
+  min-height: 42px;
+  cursor: pointer;
+}
+.report-page button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.report-page main > button:first-child {
+  margin-left: -12px;
+  width: 42px;
+  color: inherit;
+}
+.report-title,
+.report-durations p,
+.report-word {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.report-page h1 {
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 6px 0 20px;
+}
+.report-title h1 + button {
+  width: 42px;
+  color: inherit;
+  border-radius: 50%;
+  background: var(--coast-soft);
+  margin: -10px -6px 0 0;
+}
+.report-page h2 {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin: 22px 0 10px;
+}
+.report-page h3 {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 12px 0;
+}
+.report-art {
+  height: 125px;
+  background-image: url("./harbor.svg");
+  background-size: cover;
+  background-position: center;
+  border-radius: 17px;
+}
+.report-coverage,
+.recap-focus {
+  background: var(--coast-wash);
+  border-radius: 18px;
+  padding: 18px;
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.report-coverage > span {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.report-coverage strong {
+  display: block;
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  color: var(--coast-ink);
+  margin-top: 8px;
+}
+.report-coverage > div {
+  background: var(--coast-surface);
+  height: 7px;
+  border-radius: 8px;
+  margin: 10px 0 14px;
+}
+.report-coverage i {
+  display: block;
+  height: 100%;
+  background: var(--coast-accent);
+  border-radius: inherit;
+}
+.report-durations {
+  margin: 16px 0;
+}
+.report-durations p,
+.report-word {
+  min-height: 45px;
+  font-size: 14px;
+  color: var(--coast-muted);
+  margin: 0;
+}
+.report-durations strong {
+  color: var(--coast-ink);
+}
+.report-durations p + p,
+.report-word + .report-word,
+.recap-cue + .recap-cue {
+  border-top: 1px solid var(--coast-line);
+}
+.report-page .build-recap,
+.recap-controls button:nth-child(2) {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  border-radius: 28px;
+}
+.report-page .build-recap {
+  width: 100%;
+  height: 48px;
+  font-size: 16px;
+}
+.report-switch {
+  display: flex;
+  margin: 24px 0 8px;
+  padding: 4px;
+  background: var(--coast-soft);
+  border-radius: 30px;
+}
+.report-switch button {
+  flex: 1;
+  min-height: 35px;
+  color: var(--coast-muted);
+  font-size: 14px;
+  border-radius: 30px;
+}
+.report-switch button[aria-pressed="true"] {
+  color: var(--coast-ink);
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+}
+.report-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.report-word {
+  gap: 12px;
+  min-height: 75px;
+}
+.report-word .syn-word {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.report-word .syn-lemma {
+  color: var(--coast-ink);
+  font-size: 17px;
+  font-weight: 650;
+}
+.report-word .syn-reading {
+  font-size: 14px;
+}
+.report-word .syn-meta {
+  display: flex;
+  gap: 4px;
+  color: var(--coast-muted);
+}
+.recap-focus {
+  margin: 20px 0;
+  min-height: 190px;
+  overflow-wrap: anywhere;
+}
+.recap-focus strong {
+  font: 600 40px/1.45 serif;
+  color: var(--coast-ink);
+  margin-right: 10px;
+}
+.recap-focus h3 {
+  color: var(--coast-ink);
+}
+.recap-focus p[lang] {
+  font: 600 18px/1.8 serif;
+  margin-bottom: 14px;
+}
+.recap-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 18px;
+}
+.recap-controls button {
+  width: 56px;
+  height: 56px;
+  color: var(--coast-ink);
+}
+.report-page .recap-cue {
+  min-height: 74px;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--coast-ink);
+  font-size: 17px;
+  gap: 12px;
+}
+.recap-cue span {
+  flex: 1;
+}
+.recap-cue small {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+  font-weight: 450;
+}
+.recap-cue[aria-current="true"] span {
+  color: var(--coast-focus);
+}
+.report-page audio {
+  max-width: 100%;
+}
+
+.report-page main > h1 + p {
+  margin: -14px 0 20px;
+  color: var(--coast-muted);
+}
+.recap-focus > div:first-child > button {
+  float: right;
+  width: 48px;
+}
+.recap-focus + .report-title {
+  margin-top: 16px;
+}
+.recap-focus + .report-title h2 {
+  margin: 8px 0;
+}
+.recap-focus p[lang] {
+  color: var(--coast-ink);
+  font-family: inherit;
+}
+.recap-focus p:not([lang]) {
+  font-size: 14px;
+}
+.recap-cue > svg,
+.recap-cue > small {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 9px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.recap-cue > svg {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+}
+.recap-cue[aria-current="true"] small span {
+  color: inherit;
+}

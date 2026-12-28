@@ -66,7 +66,9 @@ export async function libraryListing(): Promise<{
 export async function episodeByDriveFile(
   fileId: string,
 ): Promise<LibraryEpisode | null> {
-  const saved = await nativeEpisodeDownloads()?.list?.().catch(() => []);
+  const saved = await nativeEpisodeDownloads()
+    ?.list?.()
+    .catch(() => []);
   const copy = saved?.find((episode) => episode.audioFileId === fileId);
   if (copy) return driveLibraryEpisode(copy);
   const meta = await drive.getFileMeta(fileId);

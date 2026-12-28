@@ -1,22 +1,34 @@
 # CI/CD
 
-The [workflow files](../.github/workflows/) define which events and paths
-trigger each job. The main suite and the PR checks have different scopes.
+The [workflows](../.github/workflows/) separate PR checks, full testing,
+previews and releases. The review request workflow asks Leon to review
+Khalifa’s PRs once they are ready.
 
-| Workflow | Main or manual run | Pull request |
+| Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none — see [PR checks](#pr-checks) |
+| [`test.yml`](../.github/workflows/test.yml) | the cheap tier on every merge; the macOS + Windows tier only when the merge touched platform code — see [Tests, and what they cost](#tests-and-what-they-cost) | none |
+| [Preflight](../.github/workflows/preflight.yml) | none | [PR checks](#pr-checks) |
+| [Verification](../.github/workflows/pr-verification.yml) | none | PR evidence and approval |
+| [`native-mobile.yml`](../.github/workflows/native-mobile.yml) | Android unit tests, lint and debug build plus iOS QA build for relevant paths | none |
+| [Capture regression tests](../.github/workflows/capture-tests.yml) | none | capture regressions |
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | `cargo check` (both feature sets) + Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
-| [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic** on eligible ready PRs → Firebase preview channel, URL commented |
+| [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
 | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 (+ Windows on Arm, on request) → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
-| [Heard receipts](../.github/workflows/heard-receipts.yml) | matching backend paths | backend tests on matching paths, including drafts |
-| [Native mobile](../.github/workflows/native-mobile.yml) | manual dispatch only | Android and iOS builds on matching, ready PRs |
-| [PR checks](../.github/workflows/preflight.yml) | none | ready PRs, including new pushes |
-| [PR verification](../.github/workflows/pr-verification.yml) | none | ready PRs, description changes and review events |
-| [Review request](../.github/workflows/request-review.yml) | none | requests review for eligible PRs |
+
+After production deployment the Review storage probe accepts either a
+completed batch or an idle service. The [scheduled job][review-batch] uses
+the same release image. Roll out its scheduler separately before enabling
+enrollment. No preview revision runs the queue.
+
+[review-batch]: operations/review-worker.md
 
 Web previews are automatic (a cheap static build); backend previews are
 label-gated (each is a full Rust build) — see below.
+
+Native mobile builds run on relevant pushes to `main`. Manual runs build
+both hosts by default. Select `android_only` to check the Android QA APK
+on Linux without allocating a macOS runner. The Android job checks the
+application ID, bundled web entry point and both transcription libraries.
 
 **Runtime secrets stay on the services, not in CI.** `gcloud run deploy --image`
 preserves the current revision's env vars, so `DATABASE_URL` / `SUPABASE_JWKS_URL`
@@ -49,7 +61,7 @@ about 65 billed minutes per push, and the month's allowance was gone by the
 
 **The cheap tier** is `savi-core` (with its `--release` perf guard),
 `savi-cloud --features postgres` (it deploys to Linux, so this is the right
-host for it — it used to run on macOS at 10×), `savi-study`, `version:check`,
+host for it — it used to run on macOS at 10×), `version:check`,
 `test:scripts`, and a `cargo check` of `savi-daemon` for
 `x86_64-pc-windows-gnu`. That last one is the daemon's only appearance on an
 ordinary merge: **the daemon's tests do not run on Linux** — it does not even
@@ -76,7 +88,11 @@ gate job itself), and it says yes when any of these hold:
   `cfg(windows)` in a file nobody listed still counts;
 - the run was started by hand (*Run workflow*).
 
-It diffs the merge against the previous tip of `main`, so a merge whose diff
+Manual runs on a feature branch can select `windows_only` to keep Windows
+and Ubuntu running while macOS is unavailable. The default runs both
+shipping hosts. Pushes, tags and runs on `main` ignore this option.
+
+The gate compares a merge to the previous tip of `main`, so a merge that
 never touched platform code does not pay for both hosts.
 
 **The trade, stated plainly.** On an ordinary merge the daemon is compiled but
@@ -105,66 +121,81 @@ push.
 
 ### PR checks
 
-The script suite runs the [hygiene rules](README.md#the-docs) on the full
-tree, including unchanged references to deleted files. Check the meaning
+The script suite runs the [hygiene rules](README.md#the-docs) on tracked
+paths, including unchanged references to deleted files. Check the meaning
 of comments, ownership and historical evidence during review.
 
-**Soak preflight** runs on each ready PR and new push. It checks the
-candidate merge, while **Soak evidence and approval** checks the PR head.
-Editing the PR description or submitting, editing or dismissing a review
-refreshes the latter check separately.
+**Soak preflight** checks the proposed merge on ready PRs, new pushes and
+edits, including a change of target branch. An edit reruns the full check
+so a skipped job cannot replace an in-progress result for the same head.
+It checks version alignment, line endings, Rust formatting and Prettier
+on changed source, direct workspace dependencies, the script suite and
+TypeScript. The script suite covers line width, commented-out statements
+and Coast styling. Shared contracts compile without ambient DOM or Node
+types. Frontend changes run the small-phone and desktop Chromium projects.
+When the Coast kit lands, include its component tests and approved visual
+spec in that same PR. The browser projects discover the spec automatically.
 
-| Area | Executable checks | Review still needed |
-| --- | --- | --- |
-| Repository | Version sync, line endings, workspace Rust formatting, Prettier on changed files, script tests including width, comment and Coast checks, Python utility tests | Whether documentation and explanatory comments add value |
-| Architecture | `pnpm lint:architecture` checks direct Cargo dependencies, JS/TS source imports and runtime package dependencies. Shared packages cannot import host apps. Capacitor and Tauri imports belong to their respective hosts. | Runtime paths, aliases, interface compatibility, duplicate implementations and whether to extract an abstraction |
-| Shared contracts | `pnpm typecheck` runs in the three apps, UI and shared package. Shared DTOs compile without browser or Node globals. | Backward-compatible serialization across clients and Rust, including old clients |
-| UI | Frontend changes run Coast contracts and Studio comparisons of Library and Stats on small phone and desktop. The full browser suite includes six projects. | New screens outside those references, actual usability, hardware and content variations |
-| Behavior | The paired repair tool validates a failing reproduction and a passing compatibility case when invoked. The full Tests workflow runs on main or manual dispatch. | Choose meaningful cases, verify the reason for failure and inspect affected callers. CI cannot infer whether a fix addresses the actual bug. |
-| PR evidence | The description must contain the full tested head SHA, a GitHub attachment URL, scope, checks and compatibility. One independent GitHub user must approve that head, with no outstanding change requests in the latest decisive reviews. | Play the clip, check privacy, confirm the platform, actions and resulting state, and evaluate the substance of the review. A URL cannot prove its content. |
+**Soak evidence and approval** checks the current head and refreshes on
+description changes and review events. Use the [template](../.github/pull_request_template.md).
+Put each field on one line. Use synthetic data in a reviewed GitHub video.
+Include the complete tested commit SHA, demonstrated scope, checks and
+compatibility case. For tooling changes show the closest affected flow
+and explain which technical behavior the video cannot prove. Revalidate
+after every push. A reviewer with write access must approve the current commit
+after the last edit to the description. Finish editing before requesting
+review. Ordinary discussion leaves an approval intact. Resolve outstanding
+change requests. Reviewers must watch the clip and check the claims.
+A link alone cannot establish content or privacy. The check matches approval
+IDs against GitHub's writer reviews. It fails closed if the writer list is
+missing or exceeds the 100-review snapshot.
 
-**Local coverage.** Run `pnpm test` for the workspace checks, the four
-Cargo suites, TypeScript tests and Playwright. `--quick` skips the Cargo
-test suites and `--no-mobile` omits Playwright. Real-device behavior,
-database-backed CI tests, native builds, the offline web build and Python
-checks need separate verification.
+The evidence job runs the validator and its imports from protected main,
+including for stacked PRs. Changes to the validator take effect only once
+merged. The first installation (#103) fetches a pinned validator blob
+and uses the helper already on main. Only that PR on the original main
+revision can bootstrap. The validator also checks GitHub's review decision
+during installation. A missing policy otherwise fails.
 
-Use `pnpm test:desktop-shell` on a supported host or enable the desktop
-shell input in manual Tests for both hosts. This runs the Tauri library
-tests including cloud sync and startup recovery. It can fetch FFmpeg and
-compile Whisper, so routine pushes skip it.
+From 2026-12-24 17:45 UTC until 2026-12-31 17:45 UTC, the administrator
+Gentle-mann can merge their own same-repository PRs into main without a
+second approval. This includes #103. The validator checks GitHub account
+and repository IDs, open state and branch. Evidence, matching revision,
+unresolved objections and conversation rules still apply. Other contributors
+follow the usual policy. The validator returns to normal at the deadline.
+Cached checks do not expire, so restore the native approval requirement
+on Main Branch Protection before disabling the temporary review ruleset.
+Verify the live rules before each merge.
+Keep native review protections active. Review workflow changes independently
+because the PR can also change the workflow that invokes the validator.
 
-The workspace manager coordinates writers who use it. It cannot prevent
-manual edits or enforce the rule to get permission before publishing.
+The native mobile workflow runs on relevant pushes to main and on manual
+dispatch. It checks Android and builds Android and iOS QA artifacts
+without publishing a release. Run it separately when validating changes
+to the native apps or their shared code.
 
-**Limits of static checks.** The comment scan covers selected standalone
-`//` statements and literal boolean setter narration in maintained JS/TS,
-Rust, Swift, Java and Kotlin sources. Deciding whether a comment is worth
-adding stays with the writer. When in doubt, leave it out. Coast rules
-apply inside the shared kit and to CSS and JSX/TSX that reference Coast.
-Reviewers should look for new UI that bypasses those conventions.
+**Capture regression tests** cover PR changes to the daemon, core crate,
+root Cargo files, capture workflow or host selector. The default host is
+macOS. Through the December queue pause, the listed PRs in
+`scripts/capture-host.mjs` run the same suite on Windows with FFmpeg and
+ffprobe. The macOS default resumes at 04:32 UTC on January 2, 2027.
+Manual runs and unrelated PRs keep macOS throughout.
+The job runs `cargo test --locked -p savi-daemon -- capture playback_state`
+and covers the idle sweep, recorder and playback-state regressions. It uses
+read-only repository permissions, cancels superseded runs, and has a
+30-minute timeout. The workflow also supports manual dispatch.
 
-Use the [PR template](../.github/pull_request_template.md). Keep each field
-on one line and put extra detail below. Attach only a reviewed synthetic
-recording suitable for everyone with PR access. For infrastructure changes
-use the closest observable app flow and explain the limitation. On a new
-commit refresh the recording, validation and approval. Keep private data
-and raw test artifacts out of the PR. The check never downloads a clip.
+The full Tests workflow still runs on main and manual dispatch. Before
+merging, run it on the candidate branch and verify its head. To include
+the Tauri library tests, enable the optional desktop shell input or use
+`pnpm test:desktop-shell` locally. This can fetch FFmpeg and build Whisper.
+The normal `pnpm test` command includes the four non-shell Cargo suites.
 
-The full suite also tests the built web shell offline. Native mobile CI
-runs Android tests, lint and a QA build, plus the two Swift package test
-suites and iOS QA build on matching PRs. A native simulator build does
-not cover real-device capture or background operation. The mobile QA
-reading entry point may reuse the web reading fixture. Production imports
-across host apps remain forbidden.
-
-**Repository settings.** After these jobs have run, require both named
-checks in the main ruleset. Enable stale approval dismissal, approval of
-the latest push and conversation resolution. Protect edits to workflow
-and validation code through independent review. Without required checks,
-a red job alone cannot prevent merging. Use manual Tests on the candidate
-branch and verify its SHA for full premerge coverage, including platform
-jobs, before merging. A successful preview alone cannot establish this.
+Require both named checks in the main ruleset after the workflows are
+available on main. Require conversation resolution and approval of the
+latest push, and dismiss stale approvals. Refresh older PRs against main
+so that they produce the checks. A green preview alone does not verify
+the change.
 
 ## Backend previews
 
@@ -229,15 +260,17 @@ PRs from each minting a release, and what makes the whole thing idempotent if
 it ever runs twice.
 
 **Both platforms land together.** Each runner uploads into the same *draft*
-release; a final job publishes it once both have finished. Nobody sees a
+release; a final job checks for the versioned macOS DMG and Windows x64
+NSIS and MSI installers before publishing. Nobody sees a
 release with only half its downloads. If one platform fails, the draft stays a
 draft with whatever landed — fix and re-run the workflow (`Actions` →
 `Release desktop app` → `Run workflow`), which is also the escape hatch for a
 runner hiccup, since re-merging a PR is not an option.
 
-**The builds are unsigned.** Gatekeeper and SmartScreen both object on first
-launch; the release body says how to get past each. Developer ID notarization
-and Authenticode signing are productization tasks.
+**Signing.** Windows installers are unsigned. The macOS override in
+`tauri.macos.conf.json` sets `signingIdentity: "-"` and `hardenedRuntime: false`.
+Ad-hoc signing does not verify publisher identity or provide notarization.
+Keep OS protections enabled. Stop and report any verification failure.
 
 ### Why no desktop build on PRs
 

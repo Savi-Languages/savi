@@ -12,6 +12,7 @@ export interface ShelfEpisode {
 export interface ShelfPage {
   preparing?: boolean;
   shows?: string[];
+  showCounts?: { name: string; episodes: number; due: number }[];
   episodes: ShelfEpisode[];
   items: WatchReviewItem[];
   next: string | null;
@@ -30,7 +31,9 @@ export interface ShelfQuery {
 
 /** Only an explicit season/episode label inside the same named show joins
  * Reading and watching sources. A free-form title is never an identity. */
-export function reviewEpisodeIdentity(item: WatchReviewItem) {
+export function reviewEpisodeIdentity(
+  item: Pick<WatchReviewItem, "episodeId" | "show" | "episodeTitle">,
+) {
   const show = item.show.trim();
   const title = item.episodeTitle.trim();
   const number =
@@ -260,7 +263,16 @@ export function legacyShelfPage(
       }
       names.push(group.show);
     }
-    return { ...page, shows: names };
+    const totals = new Map(
+      names.map((name) => [name, { name, episodes: 0, due: 0 }]),
+    );
+    for (const group of index.groups) {
+      const total = totals.get(group.show);
+      if (!total) continue;
+      total.episodes++;
+      total.due += readyCount(group.times, now);
+    }
+    return { ...page, shows: names, showCounts: [...totals.values()] };
   }
   const after = query.after ? order(JSON.parse(query.after)) : null;
   for (const group of index.groups) {

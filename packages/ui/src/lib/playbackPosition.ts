@@ -30,6 +30,54 @@ export const MIN_RESUME_MS = 3000;
 /** Within this of the end, treat the episode as finished and start fresh
  *  rather than resuming two seconds before the credits. */
 export const END_GUARD_MS = 3000;
+const CHECKPOINT_INTERVAL_MS = 5000;
+
+/** The total shown to the user must honor every trustworthy duration signal.
+ * Catalog metadata can lag a rebuilt capture, while the transcript and live
+ * playback clock can already prove that the recording extends farther. */
+export function playbackDisplayDurationMs(...candidates: number[]): number {
+  return candidates.reduce(
+    (maximum, candidate) =>
+      Number.isFinite(candidate) && candidate > maximum ? candidate : maximum,
+    0,
+  );
+}
+
+/**
+ * Whether a periodic checkpoint should be written now. Positions below the
+ * resume threshold deliberately do not consume the throttle window: on fast
+ * playback Android can otherwise reach several media seconds before the next
+ * eligible save, then lose that progress if the process is stopped.
+ */
+export function playbackCheckpointDue(
+  positionMs: number,
+  nowMs: number,
+  lastSavedAtMs: number,
+): boolean {
+  return (
+    Number.isFinite(positionMs) &&
+    positionMs >= MIN_RESUME_MS &&
+    Number.isFinite(nowMs) &&
+    nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS
+  );
+}
+
+/** A retained native service can report an older position before React reads
+ * and applies the local resume point. Do not let that state arm a write which
+ * can replace the newer saved checkpoint. */
+export function nativeCheckpointMayStart(
+  restoreEvaluated: boolean,
+  nativeAdvancedAway: boolean,
+  restoredTargetMs: number | null,
+  readyState: number,
+): boolean {
+  return (
+    restoreEvaluated &&
+    !nativeAdvancedAway &&
+    restoredTargetMs === null &&
+    readyState >= 1
+  );
+}
 
 /** At most one cloud write per episode per this interval while playing. Flush
  *  moments (pause, hide, freeze, close, finish) bypass it. */
@@ -320,9 +368,7 @@ export class PlaybackPositions {
   }
 
   /** Whose local rows to read and write — the auth gate sets it on sign-in
-   *  (null on sign-out). Each account sees only its own rows, plus legacy
-   *  unscoped ones, which the first account to open them adopts
-   *  ({@link loadLocal}). */
+   *  (null on sign-out). Only explicitly recovered rows change ownership. */
   setUser(userId: string | null): void {
     const user = userId || null;
     if (user === this.user) return;
@@ -542,16 +588,8 @@ export class PlaybackPositions {
     }
   }
 
-  /** The local copy, or null. `legacyId` is the episode's pre-0.76.4 key
-   *  (its display id), read when nothing is stored under `episodeKey`.
-   *
-   *  With an account set, an unscoped row (written before 0.76.12) has no
-   *  known owner. The first account to open the episode ADOPTS it: it moves
-   *  under that account, so no later account can see it, and loses its
-   *  write time (`updatedAtMs: 0`, like a pre-0.76.4 bare number). It still
-   *  resumes this device when the cloud has nothing newer, but any position
-   *  the account itself saved elsewhere beats it, so a row that may be
-   *  somebody else's can't overwrite this account's cloud row. */
+  /** An unscoped resume point on a shared device has no known owner.
+   *  Signed-in listeners can explicitly claim it via recoverLegacy. */
   loadLocal(episodeKey: string, legacyId?: string): StoredPosition | null {
     const storage = this.storage;
     if (!storage) return null;
@@ -567,20 +605,7 @@ export class PlaybackPositions {
         }
         return null;
       }
-      let adopted: StoredPosition | null = null;
-      for (const k of legacyKeys) {
-        const row = parseStored(storage.getItem(k));
-        if (row && !adopted)
-          adopted = {
-            positionMs: row.positionMs,
-            durationMs: row.durationMs,
-            updatedAtMs: 0,
-          };
-        if (row) storage.removeItem(k);
-      }
-      if (adopted)
-        storage.setItem(this.key(episodeKey), JSON.stringify(adopted));
-      return adopted;
+      return null;
     } catch {
       return null;
     }
@@ -680,9 +705,7 @@ export class PlaybackPositions {
     };
   }
 
-  /** An unscoped row this account could claim by hand ({@link recoverLegacy}),
-   *  in ms. Opening the episode adopts it anyway ({@link loadLocal}), so this
-   *  is only ever non-null before that first open. */
+  /** An earlier session offered for explicit recovery, in ms. */
   legacyPosition(episodeKey: string, legacyId?: string): number | null {
     if (!this.storage || this.user === null) return null;
     try {
@@ -696,7 +719,7 @@ export class PlaybackPositions {
     return null;
   }
 
-  /** Move an unscoped row under the account that claimed it. Like an adopted
+  /** Move an unscoped row under the account that claimed it. Like a legacy
    *  row it has no known write time, so it can't overwrite the account's own
    *  cloud position. Throws if the account changed since the offer was made. */
   recoverLegacy(
@@ -748,4 +771,15 @@ export function resumePositionMs(
     return 0;
   }
   return savedMs;
+}
+
+/** Prefer Android's durable native checkpoint when one exists. A native zero
+ * is meaningful: it is a restart/completion tombstone and must not revive an
+ * older WebView checkpoint. */
+export function resolveResumePositionMs(
+  nativeMs: number | null,
+  webMs: number | null,
+  durationMs: number,
+): number {
+  return resumePositionMs(nativeMs === null ? webMs : nativeMs, durationMs);
 }

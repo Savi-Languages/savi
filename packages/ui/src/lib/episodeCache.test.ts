@@ -470,3 +470,34 @@ describe("EpisodeCache.listDownloadedSummaries", () => {
     },
   );
 });
+
+it("preserves offline playback and metadata if refreshing fails", async () => {
+  const cs = new FakeCacheStorage();
+  const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+  const original = makeEpisodeCache({ cs, fetchFn });
+  await original.downloadEpisode("ep-1");
+  const cache = await cs.open(episodeCacheName("ep-1"));
+  const before = await matchByPathname(cache, sidecarPath("ep-1"));
+  const saved = await before?.text();
+  const failed = stubFetch({
+    [BASE + sidecarPath("ep-1")]: () => new Response("different"),
+    [BASE + audioPath("ep-1")]: () => new Response("offline", { status: 503 }),
+  });
+  const retry = makeEpisodeCache({ cs, fetchFn: failed.fetchFn });
+  await expect(retry.downloadEpisode("ep-1")).rejects.toThrow("HTTP 503");
+  expect(await original.isDownloaded("ep-1")).toBe(true);
+  const put = cache.put.bind(cache);
+  cache.put = async (key, response) => {
+    if (toUrl(key).endsWith("/audio")) throw Error("quota");
+    return put(key, response);
+  };
+  const changed = stubFetch({
+    ...happyRoutes("ep-1"),
+    [BASE + sidecarPath("ep-1")]: () => new Response("different"),
+  });
+  const full = makeEpisodeCache({ cs, fetchFn: changed.fetchFn });
+  await expect(full.downloadEpisode("ep-1")).rejects.toThrow("quota");
+  const after = await matchByPathname(cache, sidecarPath("ep-1"));
+  expect(await after?.text()).toBe(saved);
+  expect(await original.isDownloaded("ep-1")).toBe(true);
+});

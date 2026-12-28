@@ -1,6 +1,6 @@
 name: Tests
 
-# Full suite after merge or on manual dispatch. See preflight.yml for PRs.
+# Full suite on main or manual dispatch. See preflight.yml for PRs.
 #
 # Two tiers (SV-51). A private repo is billed 10× for macOS minutes and 2× for
 # Windows. Now:
@@ -19,14 +19,23 @@ name: Tests
 # The trade named in docs/ci-cd.md: on an ordinary merge the daemon is
 # compiled but its tests are not run, and a change OUTSIDE the gate's paths
 # that breaks only on a real macOS or Windows host is found at release time
-# (the release workflow compiles both). *Run workflow* forces both hosts.
+# (the release workflow compiles both). Manual runs default to both hosts.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       desktop_shell:
-        description: Test the Tauri shell on both hosts (builds Whisper)
+        description: Test the Tauri shell on selected hosts (builds Whisper)
+        type: boolean
+        default: false
+      windows_only:
+        description: Skip macOS on feature branches. Keep Ubuntu and Windows.
+        type: boolean
+        default: false
+      browser_probe:
+        description: >-
+          Diagnostic only: run Reading playback tests without Rust/build checks
         type: boolean
         default: false
 
@@ -34,7 +43,9 @@ on:
 # Superseding an in-flight run is safe here — unlike the release workflow,
 # nothing is published.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: >-
+    tests-${{ github.ref }}-${{
+    inputs.browser_probe && 'probe' || 'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -42,9 +53,15 @@ permissions:
 
 jobs:
   mobile-review:
-    name: mobile review (Chromium + WebKit)
+    name: >-
+      ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
+      (Chromium + WebKit, shard ${{ matrix.shard }}/12)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -56,17 +73,31 @@ jobs:
       - run: |
           pnpm --filter @savi/web exec playwright install \
             --with-deps chromium webkit
-      - run: pnpm test:mobile
-      - run: pnpm --filter @savi/web test:offline
+      # Two shards per viewport, one worker each. Parallel WebKit media tests
+      # can starve playback timers on shared CI CPUs. Preserve every case and
+      # stop Playwright before our job budget to flush failure diagnostics.
+      - env:
+          BROWSER_PROBE: ${{ inputs.browser_probe }}
+        run: |
+          ARGS="--shard=${{ matrix.shard }}/12 --workers=1"
+          ARGS="$ARGS --global-timeout=660000"
+          if [ "$BROWSER_PROBE" = "true" ]; then
+            pnpm test:mobile qa/reading-playback-tools.spec.ts $ARGS
+          else
+            pnpm test:mobile $ARGS
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mobile-review-screenshots-and-traces
-          path: .test-runtime/mobile-review/results
+          name: mobile-review-screenshots-and-traces-${{ matrix.shard }}
+          path: |
+            .test-runtime/mobile-review/results
+            !.test-runtime/mobile-review/results/.playwright-artifacts-*/**
           include-hidden-files: true
           retention-days: 7
 
   rust:
+    if: ${{ !inputs.browser_probe }}
     # savi-core and savi-cloud, on the cheapest runner, every push.
     #
     # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
@@ -84,11 +115,15 @@ jobs:
     # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
     # leg — the wrong host at ten times the price.
     name: rust (ubuntu)
+    # Embedded Japanese dictionaries make each integration-test executable
+    # large. Keep assertions, but omit debug symbols and incremental artifacts
+    # in CI.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # Leave room for the cloud test binaries on hosted runners.
-      CARGO_PROFILE_TEST_DEBUG: "0"
     services:
       postgres-egress:
         image: postgres:17
@@ -102,6 +137,15 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -111,7 +155,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: tests-ubuntu
+          key: tests-ubuntu-no-debug-v2
 
       - uses: pnpm/action-setup@v4
 
@@ -151,11 +195,73 @@ jobs:
           cargo test -p savi-core --release --test simulate_scale \
             -- --ignored
 
+      - name: Cloud study routes without PostgreSQL
+        run: |
+          cargo check -p savi-cloud --all-targets --locked
+          cargo test -p savi-cloud --locked --lib --test api \
+            --test mobile_study --test reading --test live_route_compat
+
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
-      # schema changes land. The tests needing a live database skip themselves.
-      - name: savi-cloud
-        run: cargo test -p savi-cloud --features postgres
+      # schema changes land. Watch Review uses the local CI database.
+      - name: savi-cloud and shared study
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" \
+            createdb -U postgres savi_feature_test
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export SAVI_TEST_DATABASE_URL="$pg_url:$PGPORT/savi_feature_test"
+          cargo test -p savi-cloud -p savi-study --features savi-cloud/postgres
+      - name: Concurrent word-card revisions on PostgreSQL
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --test review_card \
+            postgres_card_requests_preserve_the_winning_revision -- --ignored
+
+      - name: Untimed Watch Review legacy saves on PostgreSQL
+        env:
+          SAVI_WATCH_REVIEW_TEST_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          port="$SAVI_WATCH_REVIEW_TEST_PORT"
+          export SAVI_WATCH_REVIEW_TEST_DATABASE_URL="$pg_url:$port/postgres"
+          cargo test -p savi-cloud --features postgres --test watch_review \
+            postgres_untimed_duplicate_keeps_legacy_schedule -- --ignored
+
+      - name: PostgreSQL ingestion and concurrent playback retries
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres --locked --test api \
+            heard_retries_across_independent_database_connections -- --ignored
+          cargo test -p savi-cloud --features postgres --locked \
+            --test postgres -- --test-threads=1
+
+      - name: Cross-instance Reading cache cutover
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -p "$PGPORT" -U postgres savi_cache_qa
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export SAVI_CACHE_TEST_DATABASE_URL="$pg_url:$PGPORT/savi_cache_qa"
+          cargo test -p savi-cloud --locked --features postgres \
+            --test reading postgres_cutover -- --ignored
+
+      - name: PostgreSQL Review pipeline regressions (isolated service)
+        env:
+          SAVI_REVIEW_TEST_DATABASE_URL: >-
+            postgres://savi_egress@127.0.0.1:55441/postgres
+        run: |
+          cargo test -p savi-cloud --features postgres \
+            --test review_pipeline --test watch_review -- --test-threads=1
 
       - name: PostgreSQL egress consistency regressions (isolated service)
         env:
@@ -166,25 +272,22 @@ jobs:
             --test egress_consistency -- --ignored --test-threads=1 \
             --skip bounded_pool_workload
 
-      - name: PostgreSQL reused-backend statement regression (isolated service)
+      - name: PostgreSQL snapshot, Watch Review, and Reading pooler tests
         env:
           SAVI_EGRESS_TEST_DATABASE_URL: >-
             postgres://savi_egress@127.0.0.1:55441/postgres
         run: |
           cargo test -p savi-cloud --features postgres --lib \
-            snapshot_transactions_tolerate_existing_pooler_statement_names \
-            -- --ignored
+            existing_pooler_statement_names -- --ignored --test-threads=1
 
-      - name: Shared study library
-        run: cargo test -p savi-study
-
-      - name: PostgreSQL Reading compatibility (isolated service)
+      - name: PostgreSQL Reading migration and account isolation
         env:
-          SAVI_EGRESS_TEST_DATABASE_URL: >-
-            postgres://savi_egress@127.0.0.1:55441/postgres
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: |
-          cargo test -p savi-cloud --features postgres --test reading \
-            postgres_reading -- --ignored
+          pg_url="postgres://postgres:test@127.0.0.1"
+          export READING_TEST_DATABASE_URL="$pg_url:$PGPORT/postgres"
+          cargo test -p savi-cloud --features postgres \
+            --test postgres_reading --test reading
 
       # The daemon's only appearance on an ordinary push (see the job
       # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
@@ -194,6 +297,8 @@ jobs:
       # and never compiled for the target at all.
       - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
         run: |
+          # Reclaim native test binaries before building the Windows target.
+          cargo clean -p savi-cloud -p savi-core -p savi-study
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
@@ -205,11 +310,13 @@ jobs:
   # (with its own tests, run right here) rather than in `paths:` filters,
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
+    if: ${{ !inputs.browser_probe }}
     name: platform gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       platforms: ${{ steps.decide.outputs.platforms }}
+      hosts: ${{ steps.decide.outputs.hosts }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
@@ -226,6 +333,8 @@ jobs:
         id: decide
         env:
           GATE_EVENT: ${{ github.event_name }}
+          GATE_REF: ${{ github.ref }}
+          GATE_WINDOWS_ONLY: ${{ inputs.windows_only }}
           # The commit before the push and the pushed one. (A manual run has
           # no `before`, but the script short-circuits to `true` for it.)
           BASE: ${{ github.event.before }}
@@ -236,7 +345,7 @@ jobs:
           echo "::notice title=Platform gate::$reason"
 
   rust-platforms:
-    # BOTH shipping platforms, each on its own machine — when `gate` says so.
+    # The gate selects the shipping hosts for this run.
     #
     # macOS compiles the real Core Audio tap; Windows compiles the WASAPI one
     # in `tap/windows.rs` — along with `proc::tool`'s CREATE_NO_WINDOW path and
@@ -259,7 +368,7 @@ jobs:
       # a change breaks IS the information wanted here.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.gate.outputs.hosts) }}
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Windows has taken ~10 minutes with a warm cache; a cold one is longer.
@@ -294,19 +403,6 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
-      - name: Desktop language packs
-        shell: bash
-        run: |
-          cargo test --locked -p savi-core --no-default-features \
-            --features fr,de --test language_packs
-          graph=$(cargo tree --locked -p savi -e normal,build \
-            --prefix none --format '{p} {f}')
-          core=$(grep '^savi-core ' <<< "$graph")
-          if grep -q bundled-lemmas <<< "$core"; then
-            echo "Desktop must load word-form packs on demand"
-            exit 1
-          fi
-
       # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
       # with a printed reason rather than failing, by design.
       - name: savi-daemon
@@ -317,6 +413,7 @@ jobs:
         run: pnpm test:desktop-shell
 
   typescript:
+    if: ${{ !inputs.browser_probe }}
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
     # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above

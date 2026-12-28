@@ -129,3 +129,91 @@ it("settles even when the native fetch bridge ignores abort", async () => {
     await pending;
   }
 });
+
+it("a cached capability list cannot authorize transcript upload", async () => {
+  const { loadTranscriptSync, resetTranscriptSync } =
+    await import("./transcriptSyncSettings");
+  const { parseReadingImport } = await import("./reading");
+  api.setToken("dev:offline");
+  vi.spyOn(api, "getSettings").mockResolvedValue({
+    settings: { transcriptSync: { value: { enabled: true } } },
+  } as never);
+  await loadTranscriptSync(api);
+  const fetch = vi
+    .spyOn(api, "fetchRaw")
+    .mockImplementation(async () =>
+      Response.json(
+        { capabilities: ["device-capture-reading-v1"] },
+        { headers: { "x-savi-offline": "1" } },
+      ),
+    );
+  const entries = new Map<string, unknown>();
+  const cache = {
+    get: async <T>(key: string) => entries.get(key) as T,
+    put: async (key: string, v: unknown) => {
+      entries.set(key, v);
+    },
+    all: async () => [],
+  };
+  try {
+    const doc = parseReadingImport("book.txt", "猫。", "ja");
+    const repo = new ReadingRepository(undefined, cache);
+    expect((await repo.add({ ...doc, origin: "device-capture" })).pending).toBe(
+      true,
+    );
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+    expect((await repo.open(doc.id)).pending).toBe(true);
+  } finally {
+    resetTranscriptSync();
+  }
+});
+
+it("keeps progress pending after a cached write acknowledgement", async () => {
+  api.setToken("dev:cached-ack");
+  const document = {
+    id: crypto.randomUUID(),
+    title: "Offline fixture",
+    author: "",
+    lang: "ja",
+    sentences: [{ text: "雨。" }],
+  };
+  const progress = { ...emptyReadingProgress(), audioMs: 1000 };
+  const record = {
+    document,
+    progress: emptyReadingProgress(),
+    version: 1,
+    updatedAtMs: 1,
+  };
+  const memory = new Map<string, unknown>();
+  const cache = {
+    get: async <T>(key: string) => memory.get(key) as T | undefined,
+    put: async (key: string, value: unknown) => {
+      memory.set(key, value);
+    },
+    all: async () => [],
+  };
+  const fetch = vi
+    .spyOn(api, "fetchRaw")
+    .mockImplementation(async (_url, init) =>
+      init?.method === "PUT"
+        ? Response.json(
+            { ...record, version: 2 },
+            { headers: { "x-savi-offline": "1" } },
+          )
+        : Response.json(record),
+    );
+  const repo = new ReadingRepository(undefined, cache);
+  expect(await repo.add(document, undefined, progress)).toMatchObject({
+    pending: true,
+    record: { progress, version: 1 },
+  });
+  fetch.mockImplementation(async (_url, init) =>
+    Response.json(
+      init?.method === "PUT" ? { ...record, progress, version: 2 } : record,
+    ),
+  );
+  expect(await repo.sync(document.id)).toMatchObject({
+    pending: false,
+    record: { progress, version: 2 },
+  });
+});

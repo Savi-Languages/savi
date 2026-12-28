@@ -63,7 +63,7 @@ test("both transcripts follow the system motion setting", async ({ page }) => {
   }
 });
 
-test("all four navigation labels fit when text doubles", async ({ page }) => {
+test("all five navigation labels fit when text doubles", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/qa/?surface=menu");
   const nav = page.getByRole("navigation", { name: "Main" });
@@ -77,7 +77,7 @@ test("all four navigation labels fit when text doubles", async ({ page }) => {
     });
   await expect.poll(rows).toBe(2);
   const controls = nav.getByRole("button");
-  await expect(controls).toHaveCount(4);
+  await expect(controls).toHaveCount(5);
   for (const control of await controls.all()) {
     await expect(control).toBeInViewport({ ratio: 1 });
     await control.click({ trial: true });

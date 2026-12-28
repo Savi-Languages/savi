@@ -1,0 +1,38 @@
+{
+    "name": "root",
+    "private": true,
+    "workspaces": {
+        "packages": [
+            "client",
+            "extension",
+            "common"
+        ]
+    },
+    "devDependencies": {
+        "@typescript-eslint/parser": "^8.38.0",
+        "eslint": "^9.32.0",
+        "eslint-plugin-react": "^7.37.5",
+        "eslint-plugin-react-hooks": "^5.2.0",
+        "prettier": "^3.6.2",
+        "yarn-upgrade-all": "^0.7.5"
+    },
+    "scripts": {
+        "verify": "node scripts/check-resources.mjs && yarn workspace @project/common run test --runInBand && yarn workspace @project/client run test --runInBand && yarn workspace @project/extension run test --runInBand && yarn run eslint common extension/src && yarn run pretty:check",
+        "pretty": "yarn prettier --write './(client|common|extension)/**/*.(js|ts|tsx|css)'",
+        "pretty:check": "yarn prettier --check './(client|common|extension)/**/*.(js|ts|tsx|css)'",
+        "build:extension": "yarn workspace @project/extension run build",
+        "build:extension:dev": "yarn workspace @project/extension run build:dev",
+        "build:extension:firefox": "yarn workspace @project/extension run build:firefox",
+        "dev:extension": "yarn workspace @project/extension run dev",
+        "test:extension": "yarn workspace @project/extension run test",
+        "pr-review": "cd ../.. && node scripts/pr-review.mjs setup",
+        "pr-review:setup": "cd ../.. && node scripts/pr-review.mjs setup",
+        "pr-review:clean": "cd ../.. && node scripts/pr-review.mjs clean"
+    },
+    "packageManager": "yarn@3.2.0",
+    "resolutions": {
+        "lamejs@1.2.0": "patch:lamejs@npm:1.2.0#.yarn/patches/lamejs-npm-1.2.0-b0315d05aa.patch",
+        "vite": "8.0.0",
+        "@vitejs/plugin-react": "^6.0.1"
+    }
+}

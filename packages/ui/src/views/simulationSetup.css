@@ -1,58 +1,156 @@
-.simulation-setup {
+.simulation-setup,
+.simulation-metadata,
+.simulation-rates {
   display: grid;
   gap: 16px;
-  padding-top: 12px;
+  min-width: 0;
 }
-
+dialog.coast-dialog:has(.simulation-setup) .plan-cover > :is(svg, img) {
+  aspect-ratio: 364 / 186;
+}
 .simulation-metadata {
-  display: grid;
-  gap: 8px;
+  margin-bottom: -10px;
+  gap: 34px;
 }
-
 .reading-dialog .simulation-setup label {
   margin: 0;
   min-width: 0;
+  font-size: 15px;
+  color: var(--coast-ink);
+  font-weight: 610;
 }
-
 .reading-dialog .simulation-season,
-.reading-dialog .simulation-gloss {
+.reading-dialog .simulation-gloss,
+.reading-dialog .routine-rate label {
   flex-direction: row;
   align-items: center;
-  gap: 12px;
-  min-height: 48px;
-}
-
-.reading-dialog .simulation-season {
+  gap: 8px;
+  min-height: 44px;
   justify-content: space-between;
 }
-
 .simulation-rates {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 12px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  gap: 8px;
 }
-
-.simulation-rates label,
-.simulation-runtime {
-  color: var(--muted);
+.simulation-rates legend {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  font-weight: 680;
+  margin-bottom: 8px;
 }
-
-.reading-dialog .simulation-setup input[type="number"] {
+.simulation-setup small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--coast-muted);
+}
+.simulation-runtime small {
+  margin-top: 15px;
+}
+.reading-dialog .simulation-runtime input[type="number"] {
   width: 100%;
   min-height: 48px;
+  border: none;
+  border-radius: 12px;
+  background: var(--coast-soft);
+  padding: 12px;
 }
-
+dialog.coast-dialog[open] .routine-rate input[type="number"] {
+  margin-left: auto;
+  width: 5rem;
+  min-height: 44px;
+  text-align: end;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--coast-focus);
+}
+.routine-rate label > span {
+  color: var(--coast-focus);
+}
+dialog.reading-dialog .simulation-rates input[type="range"] {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  accent-color: var(--coast-accent);
+  border: none;
+  background: transparent;
+}
+.simulation-gloss {
+  margin-top: 12px;
+}
 .simulation-gloss input {
   flex: none;
+  width: 42px;
+  height: 26px;
+  appearance: none;
+  border-radius: 20px;
+  background: var(--coast-muted);
+  cursor: pointer;
+}
+.simulation-gloss input:checked {
+  background: var(--coast-accent);
+}
+.simulation-gloss input::after {
+  content: "";
+  display: block;
   width: 20px;
   height: 20px;
+  border-radius: 50%;
+  margin: 3px;
+  background: var(--coast-on-accent);
+}
+.simulation-gloss input:checked::after {
+  margin-left: 19px;
+}
+@media (forced-colors: active) {
+  .simulation-gloss input {
+    appearance: auto;
+  }
+  .simulation-gloss input::after {
+    display: none;
+  }
+}
+.routine-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+dialog.reading-dialog .routine-actions button {
+  min-height: var(--coast-control);
+  border-radius: var(--coast-choice-radius);
+}
+dialog.reading-dialog .routine-actions button:last-child {
+  flex: 1;
+  font-weight: 650;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
 }
 
-@media (max-width: 350px) {
-  .simulation-rates {
-    grid-template-columns: minmax(0, 1fr);
+dialog.coast-dialog[open] .routine-rate input[type="number"]:not(:focus) {
+  appearance: textfield;
+}
+.routine-rate input:not(:focus)::-webkit-inner-spin-button {
+  appearance: none;
+}
+.routine-rate input[type="range"]::-webkit-slider-runnable-track {
+  background: var(--coast-line);
+  height: 6px;
+  border-radius: 6px;
+}
+.routine-rate input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -8px;
+  width: 22px;
+  height: 22px;
+  border: 3px solid var(--coast-accent);
+  border-radius: 50%;
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+}
+@media (forced-colors: none) {
+  .routine-rate input[type="range"] {
+    appearance: none;
   }
 }

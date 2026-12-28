@@ -67,6 +67,20 @@ fn validate(tmdb: i64, season: i32, episode: i32, lang: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn target_language(
+    tmdb: i64,
+    season: i32,
+    episode: i32,
+    raw: &str,
+) -> ApiResult<String> {
+    validate(tmdb, season, episode, raw)?;
+    let lang = crate::routes::base_lang(raw);
+    if lang.is_empty() {
+        return Err(ApiError::bad_request("missing target language"));
+    }
+    Ok(lang)
+}
+
 /// This path deliberately never reads subtitle_uploads. Do not reuse the
 /// simulation endpoint: it prioritizes private uploaded subtitles over provider
 /// content.
@@ -182,7 +196,7 @@ pub async fn get_episode_targets(
     Path((tmdb, season, episode)): Path<(i64, i32, i32)>,
     Query(query): Query<TargetQuery>,
 ) -> ApiResult<Json<TargetResponse>> {
-    let lang = &query.lang;
+    let lang = &target_language(tmdb, season, episode, &query.lang)?;
     let profile =
         public_profile(&state, &user, lang, tmdb, season, episode).await?;
     let key = format!("{lang}:{tmdb}:{season}:{episode}");
@@ -197,10 +211,11 @@ pub async fn get_episode_targets(
     let projections = crate::routes::projections(&state, &user, lang).await?;
     let now = now_ms();
     let version = format!(
-        "{}:{}:{}:{}:{SCORER_VERSION}",
+        "{}:{}:{}:{}:{}:{SCORER_VERSION}",
         crate::lemma_state::PROJECTION_VERSION,
         projections.folded_through_seq,
         projections.folded_rows,
+        projections.knowledge_revision,
         now.div_euclid(86_400_000)
     );
     let profile_hash = hash(
@@ -354,8 +369,7 @@ pub async fn get_season_targets(
     Path((tmdb, season)): Path<(i64, i32)>,
     Query(query): Query<TargetQuery>,
 ) -> ApiResult<Json<SeasonTargets>> {
-    let lang = &query.lang;
-    validate(tmdb, season, 1, lang)?;
+    let lang = &target_language(tmdb, season, 1, &query.lang)?;
     let analyzer = state.analyzers.get(lang).ok_or_else(|| {
         ApiError::not_implemented("No analyzer for this language")
     })?;
@@ -449,7 +463,7 @@ pub async fn check_targets(
     AuthUser(user): AuthUser,
     Json(body): Json<CheckTargetsBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    validate(body.tmdb, 1, 1, &body.lang)?;
+    let lang = target_language(body.tmdb, 1, 1, &body.lang)?;
     if body.lemmas.len() > 15
         || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256)
     {
@@ -458,11 +472,11 @@ pub async fn check_targets(
         ));
     }
     state.deck_cache.invalidate_user(&user);
-    let p = crate::routes::projections(&state, &user, &body.lang).await?;
+    let p = crate::routes::projections(&state, &user, &lang).await?;
     let standings = review::bucket_standings(&p.deck, &p.aggs);
     let suppressed: HashSet<_> = state
         .store
-        .target_feedback(&user, &body.lang, body.tmdb)
+        .target_feedback(&user, &lang, body.tmdb)
         .await?
         .into_iter()
         .map(|a| a.lemma)

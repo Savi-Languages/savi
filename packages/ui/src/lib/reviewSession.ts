@@ -12,9 +12,9 @@ import type {
 
 /** FSRS grades, in hotkey order 1–4. */
 export const GRADES = [
-  { rating: 1, key: "1", label: "Again" },
+  { rating: 1, key: "1", label: "Forgot" },
   { rating: 2, key: "2", label: "Hard" },
-  { rating: 3, key: "3", label: "Good" },
+  { rating: 3, key: "3", label: "Remembered" },
   { rating: 4, key: "4", label: "Easy" },
 ] as const;
 

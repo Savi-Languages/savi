@@ -14,9 +14,7 @@ vi.mock("@capacitor/preferences", () => ({
 }));
 import { cachedNativeFetch } from "./nativeFetch";
 import { api } from "../../../packages/ui/src/lib/instances";
-import {
-  ReadingRepository,
-} from "../../../packages/ui/src/lib/readingRepository";
+import { ReadingRepository } from "@ui/lib/readingRepository";
 import {
   emptyReadingProgress,
   readingSummary,
@@ -235,6 +233,94 @@ it(
   },
 );
 
+it("keeps both settings patches when writes overlap", async () => {
+  const { Preferences } = await import("@capacitor/preferences");
+  const headers = { authorization: "Bearer dev:learner" };
+  const url = "https://savi.example/v2/settings";
+  const transport = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL((input as Request).url).pathname;
+    if (path.endsWith("/daily")) return Response.json({ value: 12 });
+    if (path.endsWith("/transcriptSync"))
+      return Response.json({ value: { enabled: false } });
+    return Response.json({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    });
+  });
+  const fetch = cachedNativeFetch(transport);
+  await fetch(new Request(url, { headers }));
+  const [key] = data.keys();
+  let release!: () => void;
+  let begin!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(Preferences.get).mockImplementationOnce(async ({ key }) => {
+    const value = data.get(key) ?? null;
+    begin();
+    await gate;
+    return { value };
+  });
+  const put = (field: string) =>
+    fetch(new Request(url + "/" + field, { headers, method: "PUT" }));
+  const first = put("daily");
+  await waiting;
+  const second = put("transcriptSync");
+  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(3));
+  release();
+  await Promise.all([first, second]);
+  transport.mockRejectedValue(Error("offline"));
+  const cached = await fetch(new Request(url, { headers }));
+  // Both patches must persist, even though a cached response can never
+  // supply the learner's current transcript consent while offline.
+  expect((await cached.json()).settings).toEqual({ daily: { value: 12 } });
+  expect(JSON.parse(data.get(key)!).settings).toEqual({
+    daily: { value: 12 },
+    transcriptSync: { value: { enabled: false } },
+  });
+});
+it(
+  "a coverage read neither overwrites nor invalidates the offline study " +
+    "snapshot",
+  async () => {
+    const transport = vi.fn();
+    const f = cachedNativeFetch(transport);
+    const token =
+      "header." + btoa(JSON.stringify({ sub: "coverage-reader" })) + ".sig";
+    const headers = {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+    };
+    const study = {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ episodeId: "e", lang: "ja", lines: [] }),
+    };
+    transport.mockResolvedValueOnce(
+      new Response(JSON.stringify({ annotated: { lines: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await f("https://savi.example/v2/study/episode", study);
+    const before = [...data.entries()];
+    transport.mockResolvedValueOnce(
+      new Response(JSON.stringify({ revision: "same" }), { status: 200 }),
+    );
+    await f("https://savi.example/v2/study/coverage", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ lang: "ja", terms: [], previous: "same" }),
+    });
+    expect([...data.entries()]).toEqual(before);
+    transport.mockRejectedValueOnce(Error("offline"));
+    const offline = await f("https://savi.example/v2/study/episode", study);
+    expect(offline.headers.get("x-savi-offline")).toBe("1");
+    expect(await offline.json()).toEqual({ annotated: { lines: [] } });
+  },
+);
 it("keeps supported reviews available offline", async () => {
   const send = vi.fn<typeof fetch>();
   const read = cachedNativeFetch(send);

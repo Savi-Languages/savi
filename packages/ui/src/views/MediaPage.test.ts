@@ -45,26 +45,47 @@ afterEach(() => {
 
 it("can clear an active filter even when every film matches", async () => {
   const film: ShowSimulationSummary = {
-    id: "one", tmdbId: 1, mediaType: "movie", title: "Rain", lang: "ja",
-    rating: 8, genres: ["Drama"], knownRatio: 0.65, gainPerHour: 4,
-    seasonNumber: null, posterUrl: null, episodeCount: 1,
-    totalRuntimeMinutes: 90, gainedCount: 6, seededCount: 12,
-    wordsPerMinute: 60, speakingMs: 1000, tokenCount: 100,
-    reviewsPerDay: 10, viewMinutesPerDay: 30, watchGlossed: false,
-    simDays: 3, createdAtMs: 0,
+    id: "one",
+    tmdbId: 1,
+    mediaType: "movie",
+    title: "Rain",
+    lang: "ja",
+    rating: 8,
+    genres: ["Drama"],
+    knownRatio: 0.65,
+    gainPerHour: 4,
+    seasonNumber: null,
+    posterUrl: null,
+    episodeCount: 1,
+    totalRuntimeMinutes: 90,
+    gainedCount: 6,
+    seededCount: 12,
+    wordsPerMinute: 60,
+    speakingMs: 1000,
+    tokenCount: 100,
+    reviewsPerDay: 10,
+    viewMinutesPerDay: 30,
+    watchGlossed: false,
+    simDays: 3,
+    createdAtMs: 0,
   };
   vi.spyOn(api, "listSimulations").mockResolvedValue({ simulations: [film] });
   vi.spyOn(api, "engagementStats").mockRejectedValue(Error("offline"));
   render(createElement(MediaPage, { tab: "movies" }));
-  fireEvent.click(await screen.findByText("Sort and filter"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sort and filter" }),
+  );
   const known = await screen.findByLabelText("Minimum known (%)");
+  fireEvent.click(screen.getByRole("button", { name: "Sort lowest first" }));
   fireEvent.change(known, { target: { value: "30" } });
-  fireEvent.click(screen.getByText("Sort and filter"));
+  fireEvent.click(screen.getByRole("button", { name: "Show results" }));
+  expect(screen.getByText(/Gain per hour ↑/)).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("1 of 1 shown");
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
-  fireEvent.click(screen.getByText("Sort and filter"));
-  expect((known as HTMLInputElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Sort and filter" }));
+  const reset = await screen.findByLabelText("Minimum known (%)");
+  expect((reset as HTMLInputElement).value).toBe("");
 });
 
 describe("SimulationExplainer", () => {
@@ -120,7 +141,7 @@ describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
   it("closes the panel when the tab changes", async () => {
     const { rerender } = renderPage("movies");
     fireEvent.click(
-      await screen.findByRole("button", { name: "Simulate a film" }),
+      await screen.findByRole("button", { name: "New forecast" }),
     );
     expect(screen.getByTestId("add-simulation-flow")).toBeTruthy();
 
@@ -152,7 +173,7 @@ describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
 
     const { rerender } = renderPage("movies");
     fireEvent.click(
-      await screen.findByRole("button", { name: "Simulate a film" }),
+      await screen.findByRole("button", { name: "New forecast" }),
     );
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "pan's labyrinth" },

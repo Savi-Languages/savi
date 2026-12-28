@@ -9,13 +9,17 @@ import {
 export class ReadingPlaybackError extends Error {}
 
 const unsupportedAudio = "This device cannot play this audio format.";
+const outsideAudio = "This passage starts outside this audiobook.";
 export interface ReadingPlayback {
   timeMs: number;
   durationMs: number;
   playing: boolean;
   active: number;
+  displayActive: number;
   rate: number;
   intensive: boolean;
+  repeating?: boolean;
+  repeatCount?: 1 | 2 | 5 | "infinite";
   waiting: boolean;
   sleepUntil: number | null;
   error: string;
@@ -28,12 +32,15 @@ type ReaderAudio = HTMLAudioElement & {
 };
 export class ReadingPlayer {
   private listeners = new Set<() => void>();
+  private pass = 1;
+  private wantsPlay = false;
   private playRequest = 0;
   private state: ReadingPlayback = {
     timeMs: 0,
     durationMs: 0,
     playing: false,
     active: -1,
+    displayActive: -1,
     rate: 1,
     intensive: false,
     waiting: false,
@@ -46,6 +53,14 @@ export class ReadingPlayer {
   private resumeAttempts = 0;
   private resumeSeekAt = 0;
   private stopAt: number | null = null;
+  private readonly catalogDurationMs: number;
+  private pendingSeek: { target: number; landed: boolean } | null = null;
+  private resumeReady: (() => void) | null = null;
+  private primedStream = false;
+  private pendingStartMs: number | null = null;
+  private awaitingBoundarySeekMs: number | null = null;
+  private endMs: number | null = null;
+  private continuingTail = false;
   private settling: { seconds: number; retries: number } | null = null;
   private stoppedAtBoundary = false;
   private waitingAfter = -1;
@@ -56,9 +71,14 @@ export class ReadingPlayer {
     readonly audio: ReaderAudio,
     readonly sentences: ReadingSentence[],
     private hold: () => () => void = () => () => {},
+    initialMs = 0,
     private onEpisodeEnded?: () => void,
     private dialogue?: readonly number[],
   ) {
+    this.catalogDurationMs = sentences.reduce(
+      (duration, sentence) => Math.max(duration, sentence.endMs ?? 0),
+      0,
+    );
     audio.preservesPitch = true;
     const listen = (name: string, fn: () => void) => {
       audio.addEventListener(name, fn);
@@ -68,7 +88,7 @@ export class ReadingPlayer {
       this.timer ??= setInterval(this.tick, 50);
       this.release ??= this.hold();
       this.update({ error: "" });
-      this.tick();
+      this.tick(true);
     });
     listen("pause", () => {
       this.stopPolling();
@@ -94,7 +114,7 @@ export class ReadingPlayer {
       "progress",
       "canplay",
     ])
-      listen(event, this.tick);
+      listen(event, () => this.tick(true));
     listen("seeked", () => {
       const stop = this.settling;
       if (stop && !audio.seeking && audio.paused) {
@@ -121,6 +141,8 @@ export class ReadingPlayer {
       });
     });
     if (!audio.paused && !audio.ended) this.timer = setInterval(this.tick, 50);
+    if (initialMs) this.restorePosition(initialMs);
+    else this.tick();
   }
   private stopPolling() {
     clearInterval(this.timer);
@@ -152,6 +174,41 @@ export class ReadingPlayer {
       this.restoreRate = null;
     }
   }
+  private get durationMs() {
+    const seconds = this.audio.duration;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Infinity;
+  }
+  private get positionMs() {
+    return (
+      this.pendingSeek?.target ??
+      this.resumeMs ??
+      this.endMs ??
+      this.audio.currentTime * 1000
+    );
+  }
+  private get streamedAudio() {
+    return !this.audio.setPlaybackBoundary && /^https?:/.test(this.audio.src);
+  }
+  private setPosition(ms: number) {
+    // WebKit can request a byte range past the local file at exact EOF.
+    if (
+      !this.audio.setPlaybackBoundary &&
+      this.audio.src?.startsWith("blob:") &&
+      ms >= this.durationMs
+    ) {
+      this.endMs = this.durationMs;
+      if (!this.audio.paused) this.audio.pause();
+      return;
+    }
+    this.endMs = null;
+    if (
+      this.audio.prepareClipSeek ||
+      this.audio.setPlaybackBoundary ||
+      this.audio.seeking ||
+      this.audio.currentTime !== ms / 1000
+    )
+      this.audio.currentTime = ms / 1000;
+  }
   recentPassage(time: number) {
     const i = mostRecentReadingIndex(this.sentences, time);
     return this.dialogue?.[i] ?? i;
@@ -162,6 +219,7 @@ export class ReadingPlayer {
         i > after &&
         s.startMs !== undefined &&
         s.startMs >= fromMs &&
+        s.startMs < this.durationMs &&
         (!this.dialogue || this.dialogue[i] === i),
     );
   }
@@ -169,22 +227,55 @@ export class ReadingPlayer {
     return this.nextPassage(after) >= 0;
   }
   private armIntensive() {
-    if (!this.state.intensive) return;
-    const time = this.audio.currentTime * 1000;
-    const i = this.recentPassage(time);
+    if ((!this.state.intensive && !this.state.repeating) || this.continuingTail)
+      return;
+    const time = this.positionMs;
+    const active = activeReadingIndex(this.sentences, time);
+    const i = this.dialogue?.[active] ?? active;
     const next =
-      i >= 0 && time < this.sentences[i].endMs! ? i : this.nextPassage(i, time);
+      i >= 0 && time < this.sentences[i].endMs!
+        ? i
+        : this.nextPassage(this.recentPassage(time), time);
+    if (
+      next >= 0 &&
+      this.state.repeating &&
+      this.pass === this.state.repeatCount &&
+      !this.hasNextPassage(next)
+    )
+      return;
     if (next >= 0) {
-      this.stopAt = this.sentences[next].endMs!;
+      this.stopAt = Math.min(this.sentences[next].endMs!, this.durationMs);
       this.waitingAfter = next;
     } else this.stopAt = null;
     setPlaybackBoundary(this.audio, this.stopAt);
   }
   get positionRestored() {
-    return this.resumeMs === null;
+    return this.resumeMs === null && this.pendingSeek === null;
+  }
+  get checkpointPositionMs() {
+    // A timeline seek can be saved before the decoder is ready. Preserve
+    // the existing checkpoint while restoring it or validating a passage.
+    if (this.resumeMs !== null || this.pendingStartMs !== null) return;
+    return this.pendingSeek
+      ? Math.round(this.pendingSeek.target)
+      : this.state.timeMs;
+  }
+  resumeAt(ms: number, ready: () => void) {
+    this.resumeReady = ready;
+    this.primedStream = false;
+    if (this.streamedAudio && this.audio.readyState === 0) {
+      try {
+        if (ms > 0) this.setPosition(ms);
+        this.primedStream = true;
+      } catch {
+        // Some elements cannot accept a default start before metadata.
+      }
+    }
+    this.restorePosition(ms);
   }
   restorePosition(ms: number) {
     this.settling = null;
+    this.pendingSeek = null;
     this.resumeMs = Math.max(0, ms);
     this.resumeAttempts = 0;
     this.tick();
@@ -231,7 +322,8 @@ export class ReadingPlayer {
           1000
         : 0;
     const offset = this.audio.currentTime - target;
-    if (offset < -tolerance || offset > tolerance + advance) {
+    const advancing = this.primedStream && !this.audio.paused && offset >= 0;
+    if (!advancing && (offset < -tolerance || offset > tolerance + advance)) {
       if (this.resumeAttempts >= 3) {
         if (!this.audio.paused) this.audio.pause();
         this.update({
@@ -243,36 +335,91 @@ export class ReadingPlayer {
       }
       this.resumeAttempts++;
       this.resumeSeekAt = performance.now();
-      this.audio.currentTime = target;
+      this.setPosition(target * 1000);
       if (
-        this.audio.seeking ||
-        Math.abs(this.audio.currentTime - target) > 0.125
+        this.endMs === null &&
+        (this.audio.seeking ||
+          Math.abs(this.audio.currentTime - target) > 0.125)
       )
         return;
     }
     this.resumeMs = null;
+    this.primedStream = false;
     this.stoppedAtBoundary = false;
     this.stopAt = null;
     setPlaybackBoundary(this.audio, null);
-    this.update({ waiting: false, timeMs: Math.round(target * 1000) });
+    this.update({ waiting: false, timeMs: Math.round(this.positionMs) });
     this.armIntensive();
   }
-  tick = () => {
+  private applyPendingSeek() {
+    const seek = this.pendingSeek;
+    if (!seek || this.audio.readyState === 0) return;
+    this.pendingSeek = null;
+    const target = Math.min(seek.target, this.durationMs);
+    const delta = this.audio.currentTime * 1000 - target;
+    const advancing =
+      this.streamedAudio && seek.landed && !this.audio.paused && delta > 0;
+    if (!advancing && Math.abs(delta) > 50) this.setPosition(target);
+    if (this.stopAt === null) this.armIntensive();
+  }
+  tick = (observedMediaState = false) => {
+    if (
+      this.pendingStartMs !== null &&
+      this.audio.readyState > 0 &&
+      Number.isFinite(this.durationMs)
+    ) {
+      const start = this.pendingStartMs;
+      this.pendingStartMs = null;
+      if (start >= this.durationMs) {
+        this.pendingSeek = null;
+        this.awaitingBoundarySeekMs = null;
+        this.stopAt = null;
+        setPlaybackBoundary(this.audio, null);
+        this.pause();
+        this.update({ error: outsideAudio });
+        return;
+      }
+    }
+    this.applyPendingSeek();
     this.resumeIfReady();
     if (this.state.sleepUntil !== null && Date.now() >= this.state.sleepUntil) {
+      this.setRepeat(false);
       this.setSleep(null);
       this.audio.pause();
       this.restore();
     }
+    if (this.stopAt !== null && this.stopAt > this.durationMs) {
+      this.stopAt = this.durationMs;
+      setPlaybackBoundary(this.audio, this.stopAt);
+    }
+    const mediaMs = this.audio.currentTime * 1000;
+    const awaited = this.awaitingBoundarySeekMs;
+    if (
+      awaited !== null &&
+      observedMediaState &&
+      !this.audio.paused &&
+      !this.audio.ended &&
+      mediaMs >= Math.max(0, awaited - 100) &&
+      mediaMs <= awaited + 1000
+    )
+      this.awaitingBoundarySeekMs = null;
     const duration = this.audio.duration;
     // A transcript ends on a whole millisecond, audio on an exact sample.
     const stopSeconds =
       this.stopAt === null
         ? null
         : Math.min(this.stopAt / 1000, duration > 0 ? duration : Infinity);
-    if (stopSeconds !== null && this.audio.currentTime >= stopSeconds) {
+    if (
+      stopSeconds !== null &&
+      this.awaitingBoundarySeekMs === null &&
+      this.pendingSeek === null &&
+      this.resumeMs === null &&
+      this.positionMs >= stopSeconds * 1000
+    ) {
       // NativeAudio delivers timeupdate before ended. Retain why we stopped
       // after consuming the boundary, including repeated native snapshots.
+      const loop = this.sentences[this.waitingAfter];
+      const repeat = this.state.repeating && this.wantsPlay;
       this.stoppedAtBoundary = true;
       this.stopAt = null;
       setPlaybackBoundary(this.audio, null);
@@ -281,19 +428,47 @@ export class ReadingPlayer {
         // WebKit can expose the requested time before the decoder lands.
         if (!this.audio.setPlaybackBoundary)
           this.settling = { seconds: stopSeconds, retries: 2 };
-        this.audio.currentTime = stopSeconds;
+        this.setPosition(stopSeconds * 1000);
       }
       this.restore();
+      if (
+        repeat &&
+        loop?.startMs !== undefined &&
+        loop.endMs !== undefined &&
+        loop.startMs < stopSeconds * 1000
+      ) {
+        const more =
+          this.state.repeatCount === "infinite" ||
+          this.pass < (this.state.repeatCount ?? 1);
+        const target = more
+          ? this.waitingAfter
+          : this.nextPassage(this.waitingAfter);
+        if (target >= 0)
+          void this.playFromTime(
+            this.sentences[target].startMs!,
+            more ? this.pass + 1 : 1,
+          ).catch(() => this.setRepeat(false));
+        return;
+      }
       this.update({ waiting: this.state.intensive });
     }
+    const active = this.state.waiting
+      ? this.waitingAfter
+      : activeReadingIndex(this.sentences, this.positionMs);
     this.update({
-      timeMs: Math.max(0, Math.round(this.audio.currentTime * 1000)),
-      durationMs: Number.isFinite(duration) ? Math.round(duration * 1000) : 0,
+      timeMs: Math.max(0, Math.round(this.positionMs)),
+      durationMs: Number.isFinite(this.durationMs)
+        ? Math.round(this.durationMs)
+        : this.catalogDurationMs,
       playing: !this.audio.paused && !this.audio.ended,
-      active: this.state.waiting
-        ? this.waitingAfter
-        : activeReadingIndex(this.sentences, this.audio.currentTime * 1000),
+      active,
+      displayActive: active >= 0 ? active : this.state.displayActive,
     });
+    if (this.positionRestored && this.resumeReady) {
+      const ready = this.resumeReady;
+      this.resumeReady = null;
+      ready();
+    }
   };
   async play() {
     this.settling = null;
@@ -303,24 +478,29 @@ export class ReadingPlayer {
     if (this.state.waiting) {
       const next = this.nextPassage(this.waitingAfter);
       this.update({ waiting: false });
-      if (next >= 0)
-        this.audio.currentTime = this.sentences[next].startMs! / 1000;
-      else if (
-        this.audio.ended ||
-        (Number.isFinite(this.audio.duration) &&
-          this.audio.currentTime >= this.audio.duration)
-      )
-        return;
+      if (next >= 0) this.setPosition(this.sentences[next].startMs!);
+      else if (this.audio.ended || this.positionMs >= this.durationMs) return;
+      else this.continuingTail = true;
+    } else if (this.endMs !== null || this.positionMs >= this.durationMs) {
+      this.seek(0);
     }
     if (this.stopAt === null) this.armIntensive();
     try {
       this.stoppedAtBoundary = false;
+      this.wantsPlay = true;
+      this.update({ playing: true });
       await this.audio.play();
+      if (request !== this.playRequest) return;
       this.tick();
+      if (this.state.error === outsideAudio) throw Error(outsideAudio);
     } catch (e) {
       if (request !== this.playRequest) return;
+      this.wantsPlay = false;
       const name = e instanceof Error ? e.name : "";
-      if (name === "AbortError") return;
+      if (name === "AbortError") {
+        this.tick();
+        return;
+      }
       this.release?.();
       this.release = undefined;
       this.restore();
@@ -329,42 +509,79 @@ export class ReadingPlayer {
           ? "Tap Play to start the audio."
           : name === "NotSupportedError"
             ? unsupportedAudio
-            : "Audio could not play. Try again.";
+            : this.state.error === outsideAudio
+              ? outsideAudio
+              : "Audio could not play. Try again.";
+      this.stopAt = null;
+      this.awaitingBoundarySeekMs = null;
+      setPlaybackBoundary(this.audio, null);
       this.update({ playing: false, error: message });
+      if (e instanceof Error && e.name === "Error" && message !== outsideAudio)
+        throw e;
       throw new ReadingPlaybackError(message, { cause: e });
     }
   }
   pause() {
+    this.wantsPlay = false;
     this.playRequest++;
     this.audio.pause();
     this.restore();
     this.tick();
   }
   seekBy(offsetMs: number) {
-    // Input and media-session actions may arrive between clock updates.
-    this.seek((this.resumeMs ?? this.audio.currentTime * 1000) + offsetMs);
+    // Media-session actions can arrive between published clock updates.
+    this.seek(this.positionMs + offsetMs);
   }
-  seek(ms: number, armIntensive = true) {
+  seek(ms: number) {
+    const duration = Number.isFinite(this.durationMs)
+      ? this.durationMs
+      : this.catalogDurationMs || Infinity;
+    this.seekPosition(Math.max(0, Math.min(ms, duration)));
+  }
+  seekToAudio(ms: number) {
+    this.seekAudio(ms, true);
+  }
+  private seekAudio(ms: number, arm: boolean) {
+    if (ms >= this.durationMs) throw Error(outsideAudio);
+    this.seekPosition(Math.max(0, ms), arm);
+    if (!Number.isFinite(this.durationMs)) this.pendingStartMs = ms;
+  }
+  private seekPosition(target: number, arm = true) {
+    this.pass = 1;
     this.settling = null;
-    const restoring = this.resumeMs !== null;
+    const restoring = !this.positionRestored;
     this.resumeMs = null;
-    if (restoring) this.update({ error: "" });
+    this.primedStream = false;
     this.stoppedAtBoundary = false;
+    this.continuingTail = false;
+    this.pendingStartMs = null;
+    this.awaitingBoundarySeekMs = null;
+    this.endMs = null;
     this.restore();
     this.stopAt = null;
     setPlaybackBoundary(this.audio, null);
-    this.update({ waiting: false });
-    const target = Math.max(
-      0,
-      Math.min(ms / 1000, this.audio.duration || Infinity),
-    );
+    this.update({
+      waiting: false,
+      displayActive: -1,
+      ...(restoring ? { error: "" } : {}),
+    });
+    this.pendingSeek =
+      this.audio.readyState === 0 ? { target, landed: false } : null;
+    try {
+      this.setPosition(target);
+      if (this.pendingSeek)
+        this.pendingSeek.landed =
+          Math.abs(this.audio.currentTime * 1000 - target) <= 50;
+    } catch (error) {
+      if (!this.pendingSeek) throw error;
+    }
+    if (arm) this.armIntensive();
     if (
-      this.audio.prepareClipSeek ||
-      this.audio.seeking ||
-      this.audio.currentTime !== target
+      this.audio.setPlaybackBoundary &&
+      !this.audio.prepareClipSeek &&
+      this.stopAt !== null
     )
-      this.audio.currentTime = target;
-    if (armIntensive) this.armIntensive();
+      this.awaitingBoundarySeekMs = target;
     this.tick();
   }
   setRate(rate: number) {
@@ -373,14 +590,32 @@ export class ReadingPlayer {
     this.audio.playbackRate = rate;
     this.update({ rate });
   }
-  setIntensive(enabled: boolean) {
+  setRepeat(value: boolean | 1 | 2 | 5 | "infinite") {
+    const repeatCount =
+      value === true ? "infinite" : value === false ? 1 : value;
+    if (this.state.repeatCount === repeatCount) return;
+    this.pass = 1;
     this.stopAt = null;
     setPlaybackBoundary(this.audio, null);
+    this.update({ repeating: repeatCount !== 1, repeatCount, waiting: false });
+    this.armIntensive();
+  }
+  setIntensive(enabled: boolean) {
+    this.continuingTail = false;
+    this.awaitingBoundarySeekMs = null;
+    this.stopAt = null;
+    setPlaybackBoundary(this.audio, null);
+    if (enabled) this.setRepeat(false);
     this.update({ intensive: enabled, waiting: false });
     this.armIntensive();
   }
-  async clip(startMs: number, endMs: number, slow = false) {
-    if (endMs <= startMs) return;
+  private async startAt(
+    startMs: number,
+    endMs?: number,
+    slow = false,
+    pass = 1,
+  ) {
+    if (startMs >= this.durationMs) throw Error(outsideAudio);
     this.pause();
     if (this.audio.prepareClipSeek) {
       const request = this.playRequest;
@@ -388,16 +623,28 @@ export class ReadingPlayer {
         await this.audio.prepareClipSeek(() => {
           // A paused device can still report the previous clip's end while
           // seeking. Arm the new boundary after the seek is acknowledged.
-          if (request === this.playRequest) this.seek(startMs, false);
+          if (request === this.playRequest) this.seekAudio(startMs, false);
         });
       } catch (error) {
         if (request === this.playRequest) throw error;
         return;
       }
       if (request !== this.playRequest) return;
-    } else this.seek(startMs, false);
-    this.stopAt = endMs;
-    setPlaybackBoundary(this.audio, endMs);
+    } else this.seekAudio(startMs, false);
+    this.pass = pass;
+    if (endMs === undefined) {
+      this.armIntensive();
+      if (
+        this.audio.setPlaybackBoundary &&
+        !this.audio.prepareClipSeek &&
+        this.stopAt !== null
+      )
+        this.awaitingBoundarySeekMs = startMs;
+      return this.play();
+    }
+    this.stopAt = Math.min(endMs, this.durationMs);
+    if (!this.audio.prepareClipSeek) this.awaitingBoundarySeekMs = startMs;
+    setPlaybackBoundary(this.audio, this.stopAt);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);
     if (slow) {
       this.restoreRate = this.state.rate;
@@ -405,17 +652,21 @@ export class ReadingPlayer {
     }
     await this.play();
   }
+  async clip(startMs: number, endMs: number, slow = false) {
+    if (endMs > startMs) await this.startAt(startMs, endMs, slow);
+  }
+  playFromTime(timeMs: number, pass = 1) {
+    return this.startAt(timeMs, undefined, false, pass);
+  }
   /** Start a selected passage and continue naturally into later passages.
    * Sentence mode still arms its normal stop boundary through seek(). */
   async playFromSentence(index: number) {
     const sentence = this.sentences[index];
     if (sentence?.startMs === undefined) return;
-    this.pause();
-    this.seek(sentence.startMs);
-    await this.play();
+    await this.playFromTime(sentence.startMs);
   }
   async replay(slow = false, previous = false) {
-    const time = this.audio.currentTime * 1000;
+    const time = this.positionMs;
     let i = this.state.waiting ? this.waitingAfter : this.recentPassage(time);
     if (previous) {
       for (let n = i - 1; n >= 0; n--) {
@@ -450,6 +701,7 @@ export class ReadingPlayer {
     this.update({ sleepUntil: deadline });
   }
   dispose() {
+    this.resumeReady = null;
     this.settling = null;
     setPlaybackBoundary(this.audio, null);
     this.audio.setSleepDeadline?.(null);

@@ -1,9 +1,10 @@
 {
   "name": "savi",
-  "version": "0.80.0",
+  "version": "0.87.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "extension": "node scripts/extension.mjs",
     "repair": "node scripts/repair.mjs",
     "workspace:start": "node scripts/workspace.mjs start",
     "workspace:finish": "node scripts/workspace.mjs finish",

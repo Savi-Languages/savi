@@ -1,3 +1,7 @@
+> **Historical evidence.** These results apply to the revision and environment tested.
+
+> Historical report. Current release status: [October 11 final readiness](egress-final-readiness-2026-10-11.md).
+
 # Final Pixel egress verification — October 11, 2026
 
 > **Historical evidence.** These observations apply to the revision and environment described here. Recheck the current revision before relying on them. [Docs guide](README.md#which-docs-to-use)

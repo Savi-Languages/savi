@@ -333,11 +333,22 @@ function mediaEvent(
       target.removeEventListener(event, done);
       signal?.removeEventListener("abort", abort);
     };
-    const done = () => { clear(); resolve(); };
-    const abort = () => { clear(); reject(signal?.reason); };
+    const done = () => {
+      clear();
+      resolve();
+    };
+    const abort = () => {
+      clear();
+      reject(signal?.reason);
+    };
     signal?.addEventListener("abort", abort, { once: true });
     target.addEventListener(event, done, { once: true });
-    try { start(); } catch (error) { clear(); reject(error); }
+    try {
+      start();
+    } catch (error) {
+      clear();
+      reject(error);
+    }
   });
 }
 

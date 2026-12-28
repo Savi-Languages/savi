@@ -13,7 +13,7 @@ test(
     await page.getByRole("button", { name: "Close Add a book" }).click();
     await page.getByRole("button", { name: "Open file import" }).click();
     await expect(
-      page.getByRole("heading", { name: "Review transcript" }),
+      page.getByRole("heading", { name: "Check the transcript" }),
     ).toHaveCount(0);
     await expect(
       page.getByText("Device recording.wav", { exact: true }),

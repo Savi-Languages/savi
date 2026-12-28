@@ -1,3 +1,5 @@
+import Icon from "./Icon";
+import "../coast/recording-words.css";
 import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { guardAccount } from "../lib/accountSubject";
@@ -22,12 +24,14 @@ const JMDICT_PROJECT_URL =
 export default function EpisodeDiscoveryPanel({
   items,
   onAdded,
+  onDecisions,
   onEnabledChange,
   expanded = true,
   loadPage = discoveryRecordings,
 }: {
   items: WatchReviewItem[];
   onAdded: () => void;
+  onDecisions?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
   expanded?: boolean;
   loadPage?: typeof discoveryRecordings;
@@ -51,7 +55,9 @@ export default function EpisodeDiscoveryPanel({
   useEffect(() => {
     if (expanded) setBrowsing(true);
   }, [expanded]);
-  const needsRecordings = !!status?.enabled && (browsing || !!status.remaining);
+  const needsRecordings =
+    !!status &&
+    (!!onDecisions || (status.enabled && (browsing || !!status.remaining)));
   useEffect(() => {
     const version = ++request.current;
     if (!needsRecordings) {
@@ -189,7 +195,7 @@ export default function EpisodeDiscoveryPanel({
   // Opening Review with the option enabled scans the latest recording once.
   // Browsing or selecting another recording requires a manual scan.
   useEffect(() => {
-    if (saving || !status) return;
+    if (saving || !status || onDecisions) return;
     if (!status.enabled) {
       autoAttempted.current = false;
       return;
@@ -201,33 +207,49 @@ export default function EpisodeDiscoveryPanel({
       autoAttempted.current = true;
       void scan(choices[0]);
     }
-  }, [saving, status?.enabled, status?.remaining, choices]);
+  }, [saving, status?.enabled, status?.remaining, choices, onDecisions]);
   return (
     <section
       aria-label="Extra discoveries"
-      className="rounded-2xl border border-border bg-surface p-4 sm:p-5"
+      className="discovery-page recording-words"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Words you may have missed</h2>
-        <span className="text-sm text-muted">
-          {status ? (
-            `${status.used} / ${status.limit} today`
-          ) : statusError ? (
-            <button className="linklike" onClick={() => void refresh()}>
-              Retry allowance check
-            </button>
-          ) : (
-            <LoadingLabel>Checking allowance…</LoadingLabel>
-          )}
-        </span>
+      <div className="discovery-limit">
+        <div>
+          <h2 className="font-semibold">Daily allowance</h2>
+          <span className="text-sm text-muted">
+            {status ? (
+              <>
+                <span className="sr-only">
+                  {status.used} / {status.limit} today
+                </span>
+                {status.remaining} left
+              </>
+            ) : statusError ? (
+              <button className="linklike" onClick={() => void refresh()}>
+                Retry allowance check
+              </button>
+            ) : (
+              <LoadingLabel>Checking allowance…</LoadingLabel>
+            )}
+          </span>
+        </div>
+        {status && (
+          <progress
+            value={status.used}
+            max={status.limit}
+            aria-label="Daily discoveries used"
+          />
+        )}
+        <p>
+          Up to {status?.limit ?? 10} additional picks per day, separate from
+          hover picks. Resets at 00:00 UTC.
+        </p>
       </div>
-      <p className="mt-2 text-sm text-muted">
-        Up to 10 extra AI picks from your episode, beyond your hover choices.
-        Fewer when there aren’t enough useful gaps.
-      </p>
-      <label className="mt-3 flex items-start gap-3 text-sm">
+      <label className="discovery-toggle">
         <input
           type="checkbox"
+          aria-label="Find extra words when I open episode review"
+          aria-describedby="discovery-privacy"
           className="mt-1"
           checked={status?.enabled ?? false}
           disabled={busy || saving || !status}
@@ -248,15 +270,9 @@ export default function EpisodeDiscoveryPanel({
             }
           }}
         />
-        <span>
-          Find extra words when I open episode review
-          <span className="mt-1 block text-xs text-muted">
-            Sends the full saved subtitles and relevant Anki/Savi evidence to
-            your configured AI. Only recorded scenes can become review cards.
-          </span>
-        </span>
+        <span>Find extra words on open</span>
       </label>
-      {status?.enabled && (
+      {status && (
         <div className="mt-4 space-y-3">
           {choices.length ? (
             <label className="block text-sm">
@@ -317,6 +333,14 @@ export default function EpisodeDiscoveryPanel({
               </button>
             </p>
           )}
+          <p id="discovery-privacy">
+            <Icon name="privacy" size={18} />
+            <span>
+              Analysis sends full saved subtitles and relevant vocabulary
+              evidence to your configured AI provider. Only recorded scenes
+              become cards.
+            </span>
+          </p>
           {busy ? (
             <ReviewLoadingIndicator
               label={
@@ -327,24 +351,31 @@ export default function EpisodeDiscoveryPanel({
           ) : (
             <button
               type="button"
-              disabled={saving || !episode || status.remaining === 0}
-              onClick={() => void scan()}
-              className={
-                "min-h-11 rounded-xl bg-accent px-4 py-3 font-medium " +
-                "text-accent-ink disabled:opacity-50"
+              disabled={
+                !status.enabled || saving || !episode || status.remaining === 0
               }
+              onClick={() => void scan()}
+              aria-label={
+                status.remaining && !error
+                  ? "Find useful words I missed"
+                  : undefined
+              }
+              className="coast-sheet-done"
             >
+              <Icon name="find-word" size={18} />
               {status.remaining === 0
                 ? "Today’s 10 discoveries are saved"
                 : error
                   ? "Retry episode analysis"
-                  : "Find useful words I missed"}
+                  : "Find words I missed"}
             </button>
           )}
-          <p className="text-xs text-muted">
-            Separate from your 20 hover picks. Daily allowances reset at 00:00
-            UTC; due reviews don’t use a new-item slot.
-          </p>
+          {onDecisions && (
+            <button className="coast-sheet-row" onClick={onDecisions}>
+              <Icon name="clock" size={20} />
+              <span>All decisions</span>
+            </button>
+          )}
         </div>
       )}
       {error && (

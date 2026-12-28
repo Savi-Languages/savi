@@ -1,8 +1,11 @@
 # GET /v2/dict/{lang}/{term}
 
-Supabase bearer required. Japanese only; term at most 500 UTF-8 bytes. Returns `{entries,kanji}` using the same embedded JMdict and kanji/RTK datasets and ranking as desktop.
+Returns dictionary entries and kanji details for a selected Japanese word. The read requires a bearer token. URL-encode the term, up to 500 UTF-8 bytes. Language tags such as `ja-JP` resolve to their base language.
 
-Entry: `{kanji:string[], readings:string[], senses:[{pos:string[],glosses:string[]}]}`.
-Kanji: `{kanji,keyword,on,kun,meanings,components,story,communityStory}`. Missing entries are empty arrays. No AI, external dictionary requests, learner grades or knowledge writes.
+The response includes `entries` with readings and senses and `kanji` with readings, components, meanings, and available community mnemonics. Missing entries and languages without dictionary coverage return empty arrays.
 
-The optional `metadata` object adds JMdict `common`, `frequencyBand:{min,max,source}|null` (bands of 500 newspaper-frequency words, not exact rank), and `kanjiLevels:[{kanji,level}]` with `levelSource`. The kanji levels are unofficial study references, not vocabulary JLPT assignments. The reader shows this distinction explicitly.
+Japanese responses include `metadata.common`, a nullable `frequencyBand`
+with a named source, and `kanjiLevels` with an unofficial level source.
+These describe the term and its kanji. They do not measure the learner's
+knowledge. Only community mnemonics appear in `communityStory`.
+The dictionary endpoint omits the personal `story` field.

@@ -6,7 +6,10 @@ async function ratingsStayPut(page: Page, selector: string) {
   const footerTop = async () =>
     footer.evaluate((el) => {
       const r = el.getBoundingClientRect();
-      const container = el.closest("main")!.getBoundingClientRect();
+      const container = (
+        el.closest("main") ??
+        (el.getRootNode() as ShadowRoot).host.closest("main")!
+      ).getBoundingClientRect();
       return {
         top: Math.round(r.top),
         fits: r.bottom <= container.bottom + 1 && r.top >= 0,
@@ -29,14 +32,25 @@ test("card settings, sentence meaning, grading and review navigation", async ({
 }) => {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&cardMeanings");
   await page.screenshot({ path: "../../.test-runtime/mixed-home.png" });
+  await page.getByRole("button", { name: "Review options" }).click();
   await page.getByText("Card display", { exact: true }).click();
-  await page.getByLabel("Show play button before the answer").uncheck();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const display = page.getByRole("dialog", { name: "Card display" });
+  const audio = display.getByRole("checkbox", { name: "Word audio" });
+  await expect(audio).toBeChecked();
+  await audio.uncheck();
+  await expect(audio).not.toBeChecked();
+  await display.getByRole("button", { name: "Done", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Review options" })
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
   await expect(page.locator(".review-context-line")).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Play this line/ }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Show answer" }).click();
+  await page.getByRole("button", { name: "Card details", exact: true }).click();
   await expect(page.getByText("Full sentence in context.")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Kanji and mnemonics" }),
@@ -44,9 +58,15 @@ test("card settings, sentence meaning, grading and review navigation", async ({
   await expect(
     page.getByRole("button", { name: /Play this line/ }),
   ).toBeVisible();
-  await ratingsStayPut(page, ".review-actions");
+  await expect(page.getByText("いちじるしい", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("hang, put on")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Card details" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await ratingsStayPut(page, ".rateFoot");
   await page.screenshot({ path: "../../.test-runtime/mixed-answer.png" });
-  await page.getByRole("button", { name: /Good/ }).click();
+  await page.getByRole("button", { name: /Remembered/ }).click();
   await expect(page.locator(".review-stage")).toBeVisible();
 });
 
@@ -104,7 +124,35 @@ test("pending settings never flash a download hint or wrong size", async ({
     });
   });
   await page.goto("/qa/?surface=menu&slowSetup&largeShelf");
+  await page.getByRole("button", { name: "Review options" }).click();
   await expect(page.getByLabel("Session size")).toHaveValue("12");
-  await expect(page.getByRole("button", { name: "Start" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Start review", exact: true }),
+  ).toBeEnabled();
   await expect(page.locator("body")).not.toHaveAttribute("data-flashed");
+});
+
+test("saves both grades and returns to the show", async ({ page }) => {
+  await page.goto("/qa/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Antihero").click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await button("Show answer").click();
+  await button("I remembered it").click();
+  await button("Show answer").click();
+  await page.getByRole("button", { name: /^Forgot/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Session complete" }),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+  const totals = page.locator(".due-finish dl");
+  await expect(totals.locator("dt")).toHaveText(["Forgot", "Remembered"]);
+  await expect(totals.locator("dd")).toHaveText(["1", "1"]);
+  await button("Back to episodes").click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Antihero", exact: true }),
+  ).toBeVisible();
 });

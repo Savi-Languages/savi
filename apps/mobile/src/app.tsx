@@ -53,17 +53,26 @@ import {
 import { configureLibraryCache } from "@ui/lib/driveLibrary";
 import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import {
-  compareEpisodesLatestFirst,
-  showGroups,
-} from "../../../packages/ui/src/lib/episodeDisplay";
+  buildContinuousPlaybackQueue,
+  continuousShowKey,
+} from "../../../packages/ui/src/lib/continuousPlaybackQueue";
 import { selectAccountCache } from "./accountCache";
-import { authCode, playerEpisodeId } from "./deepLink";
+import {
+  createAuthCallback,
+  listenForAppUrls,
+  playerEpisodeId,
+} from "./deepLink";
 import { nativeAudio, stopAccountPlayback } from "./nativeAudio";
+import { installNativeListening } from "./nativeListening";
+import { selectPlaybackAccount } from "./playbackAccount";
 import { configurePlaybackElement } from "@ui/lib/playbackElement";
+import { configureReadingAudioStorage } from "@ui/lib/readingRepository";
+import { mobileReadingAudioStorage } from "./readingAudioStorage";
 import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
-import { mobileCloudUrl } from "./buildConfig";
+import { mobileApiOrigin } from "./buildConfig";
 configurePlaybackElement(nativeAudio);
+configureReadingAudioStorage(mobileReadingAudioStorage);
 if (Capacitor.getPlatform() === "android")
   configureEpisodeReadingStorage(new NativeEpisodeReadingStorage());
 configureLibraryCache(libraryCache);
@@ -72,7 +81,7 @@ configureRecapHost(nativeRecap);
 configureReadingClip(nativeStudyClip);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
-api.setBaseUrl(mobileCloudUrl);
+api.setBaseUrl(mobileApiOrigin(import.meta.env.VITE_SAVI_API_URL));
 api.setFetchFn(cachedNativeFetch((input, init) => fetch(input, init)));
 drive.setFetchFn((input, init) => fetch(input, init));
 daemonApi.setBaseUrl("");
@@ -86,13 +95,35 @@ const auth =
         detectSessionInUrl: false,
       })
     : null;
+const authCallback = auth
+  ? createAuthCallback(
+      async (code) => {
+        const { error } = await auth.auth.exchangeCodeForSession(code);
+        if (error) throw error;
+      },
+      () => auth.auth.signOut(),
+      () =>
+        window.alert(
+          "Sign-in link could not be completed. Sign in with your email " +
+            "and password.",
+        ),
+    )
+  : null;
+
+// Auth removal (including expiry) invalidates resumable controls even if the
+// player service is not alive. Do not tie this to an Activity cleanup effect.
+auth?.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") void selectPlaybackAccount("");
+});
 
 function AccountApp({
+  email,
   owner,
   signOut,
   pendingEpisodeId,
   onEpisodeHandled,
 }: {
+  email?: string;
   owner: string;
   signOut: () => void;
   pendingEpisodeId: string | null;
@@ -127,24 +158,18 @@ function AccountApp({
         );
         if (episode) {
           // A notification opens the player directly rather than through the
-          // episode list. Carry the same oldest-to-newest cached queue so its
-          // completion can continue into the next episode offline as well.
+          // episode list. Carry the full circular cached-library queue so its
+          // completion crosses show boundaries offline as well.
           const cachedEpisodes = episodes.map(driveLibraryEpisode);
           const currentEpisode = cachedEpisodes.find(
             (item) => item.id === pendingEpisodeId,
           )!;
-          const groups = showGroups(cachedEpisodes);
-          const showKey = groups.keyFor(currentEpisode);
-          const episodeQueue = cachedEpisodes
-            .filter(
-              (candidate) =>
-                showKey !== null && groups.keyFor(candidate) === showKey,
-            )
-            .sort((a, b) => compareEpisodesLatestFirst(b, a));
+          const episodeQueue = buildContinuousPlaybackQueue(cachedEpisodes);
           navigate({
             page: "relisten",
             episode: currentEpisode,
             view: "player",
+            showKey: continuousShowKey(episodeQueue, currentEpisode),
             episodeQueue,
           });
         }
@@ -160,7 +185,8 @@ function AccountApp({
   useEffect(() => {
     let live = true;
     setReady(false);
-    void selectAccountCache(owner)
+    void selectPlaybackAccount(owner)
+      .then(() => selectAccountCache(owner))
       .then(() => {
         if (live) setReady(true);
       })
@@ -171,6 +197,9 @@ function AccountApp({
       live = false;
     };
   }, [owner]);
+  useEffect(() => {
+    if (ready) return installNativeListening(owner);
+  }, [owner, ready]);
   if (error)
     return (
       <div className="auth">
@@ -183,13 +212,21 @@ function AccountApp({
     <>
       <NativeAnkiImportDialog owner={owner} />
       <SaviApp
+        accountId={owner}
+        email={email}
         mobile
         mobileCapture={
-          captureAvailable ? (
-            <NativeCapturePanel key={owner} owner={owner} />
-          ) : undefined
+          captureAvailable
+            ? (entry) => (
+                <NativeCapturePanel key={owner} owner={owner} entry={entry} />
+              )
+            : undefined
         }
-        onSignOut={signOut}
+        onSignOut={() => {
+          void selectPlaybackAccount("")
+            .then(signOut)
+            .catch(() => setError(true));
+        }}
         openExternal={(url) => void Browser.open({ url })}
       />
     </>
@@ -199,21 +236,9 @@ function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
   const [pendingEpisodeId, setPendingEpisodeId] = useState<string | null>(null);
   useEffect(() => {
-    const open = NativeApp.addListener("appUrlOpen", ({ url }) => {
-      const code = authCode(url);
-      if (code && auth)
-        void auth.auth.exchangeCodeForSession(code).then(({ error }) => {
-          if (error)
-            window.alert(
-              "Sign-in link could not be completed. Sign in with your email " +
-                "and password.",
-            );
-        });
+    const stopUrls = listenForAppUrls(NativeApp, (url) => {
+      void authCallback?.handle(url);
       const episode = playerEpisodeId(url);
-      if (episode) setPendingEpisodeId(episode);
-    });
-    void NativeApp.getLaunchUrl().then((launch) => {
-      const episode = launch?.url ? playerEpisodeId(launch.url) : null;
       if (episode) setPendingEpisodeId(episode);
     });
     const state = NativeApp.addListener("appStateChange", ({ isActive }) => {
@@ -229,7 +254,7 @@ function MobileApp() {
       window.dispatchEvent(new Event(connected ? "online" : "offline"));
     });
     return () => {
-      void open.then((h) => h.remove());
+      stopUrls();
       void state.then((h) => h.remove());
       void back.then((h) => h.remove());
       void net.then((h) => h.remove());
@@ -246,18 +271,22 @@ function MobileApp() {
     );
   return (
     <>
-      <div className="connection" role="status">
-        {offline
-          ? "Offline · Saved audio remains available. Changes that need the " +
-            "cloud will offer retry."
-          : ""}
+      <div className="coast-connection-status" role="status">
+        {offline && (
+          <>
+            <strong>Offline</strong>
+            <span>Downloaded audio can still play.</span>
+          </>
+        )}
       </div>
       <AuthGate
         client={auth}
+        signOutSession={authCallback?.signOut}
         signedIn={(session, signOut) => (
           <AccountApp
             key={session.user.id}
             owner={session.user.id}
+            email={session.user.email}
             signOut={signOut}
             pendingEpisodeId={pendingEpisodeId}
             onEpisodeHandled={() => setPendingEpisodeId(null)}

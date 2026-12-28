@@ -1,6 +1,11 @@
+import { useStudyProgress } from "../lib/studyProgress";
+import { listeningReviewItem } from "../lib/readingStudy";
 import LoadingLabel from "./LoadingLabel";
-import PageHeader from "./PageHeader";
-import SettingsGroup from "./SettingsGroup";
+import PracticeHome from "./PracticeHome";
+import ReadingDialog from "./ReadingDialog";
+import SubtitleContext from "./SubtitleContext";
+import "../coast/practice.css";
+
 import FaultNotice from "./FaultNotice";
 import Icon from "./Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +25,6 @@ import {
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import type { Sidecar, SidecarLine } from "../lib/types";
 import { watchReviewRequest } from "../lib/watchReview";
-import { navigate } from "../lib/navigation";
 import { toSaviError, type SaviError } from "../lib/saviError";
 
 type RecordedLine = { id: string; episode: LibraryEpisode; line: SidecarLine };
@@ -36,13 +40,12 @@ const btn =
   "disabled:opacity-50";
 const panel =
   "rounded-xl border border-border bg-surface p-5 flex flex-col gap-4";
-const momentNav =
-  "grid size-12 shrink-0 place-items-center rounded-lg bg-surface-2 " +
-  "text-text disabled:opacity-40";
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [mode, setMode] = useState<ImmersionMode>("watch");
-  const [tab, setTab] = useState("listen");
+  const [tab, setTab] = useState("home");
+  const [preferences, configure] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [episodes, setEpisodes] = useState<LibraryEpisode[]>([]);
   const [episodeId, setEpisodeId] = useState("");
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
@@ -58,6 +61,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const [captionAttempt, retryCaptions] = useState(0);
   const [libraryAttempt, retryLibrary] = useState(0);
   const [error, setError] = useState("");
+  const [libraryWarning, warn] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -81,6 +85,19 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   );
   const lines = sidecar?.lines ?? [];
   const line = lines[index];
+  const history = useStudyProgress(
+    tab !== "home" && (!!line || tab === "search"),
+  );
+  const [saving, setSaving] = useState<string>();
+  const savedMoment = (e: LibraryEpisode, l: SidecarLine) =>
+    history.status({
+      lang: e.lang ?? lang,
+      episodeId: e.id,
+      focus: "",
+      lineText: l.text,
+      lineStartMs: l.sourceStartMs,
+    });
+  const moment = episode && line ? savedMoment(episode, line) : undefined;
   const scene = coherentScene(lines, index);
   const canPlay = !!audio && !audioFault;
   useEffect(() => {
@@ -90,6 +107,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     setEpisodes([]);
     setEpisodeId("");
     setNotice("");
+    warn("");
     setError("");
     setCorpus([]);
     setSearched([]);
@@ -104,7 +122,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         }
         setEpisodes(eps);
         setEpisodeId(eps[0]?.id ?? "");
-        setNotice(library.warnings.join(" "));
+        warn(library.warnings.join(" "));
       })
       .catch((e) => {
         if (live)
@@ -147,6 +165,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     setError("");
     rangeEnd.current = null;
     seekTo.current = null;
+    setNotice("");
     setIndex(0);
     setRevealed(mode === "explore");
     setAnswer(null);
@@ -210,6 +229,8 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     setResponse("");
     setPracticePrompt("");
     coachGeneration.current++;
+    setNotice("");
+    setBusy(false);
   }, [index, mode]);
   async function changeMode(next: ImmersionMode) {
     modeRevision.current++;
@@ -254,40 +275,41 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   async function saveMoment(source?: RecordedLine, listening = false) {
     const l = source?.line ?? line,
       e = source?.episode ?? episode;
-    if (!l || !e) return;
+    if (!l || !e || busy) return;
+    const state = savedMoment(e, l);
+    if (listening ? state.listening : state.saved) return;
+    const generation = coachGeneration.current;
     setBusy(true);
+    setSaving(source?.id ?? (listening ? "listening" : "moment"));
+    setNotice("");
     setError("");
     try {
-      const saved = await watchReviewRequest<{ id: string }>("", "POST", {
-        lang,
-        episodeId: e.id,
-        show: e.show ?? "",
-        episodeTitle: e.title,
-        lineStartMs: l.sourceStartMs,
-        lineEndMs: l.sourceStartMs + l.endMs - l.startMs,
-        lineText: l.text,
-        kind: "bookmark",
-        context: source
-          ? []
-          : scene
-              .filter((v) => v !== l)
-              .slice(0, 4)
-              .map((v) => v.text),
-      });
-      if (listening)
-        await watchReviewRequest(`/${saved.id}`, "PUT", {
-          rating: "listening",
-          actionId: crypto.randomUUID(),
-        });
+      const target = listeningReviewItem(e, lang, l, [l], 0);
+      await history.write(
+        {
+          ...target,
+          context: source
+            ? []
+            : scene
+                .filter((v) => v !== l)
+                .slice(0, 4)
+                .map((v) => v.text),
+        },
+        listening ? "listening" : "bookmark",
+      );
+      if (generation !== coachGeneration.current) return;
       setNotice(
         listening
           ? "Saved as a listening candidate. Add it to review when you want."
-          : "Moment bookmarked. It has no review deadline.",
+          : "Moment saved. It has no review deadline.",
       );
     } catch (e) {
-      setError(String(e));
+      if (generation === coachGeneration.current) setError(String(e));
     } finally {
-      setBusy(false);
+      if (generation === coachGeneration.current) {
+        setSaving(undefined);
+        setBusy(false);
+      }
     }
   }
   async function ask(task: "search" | "prompt" | "feedback") {
@@ -386,303 +408,467 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     seekTo.current = null;
     setIndex(Math.max(0, Math.min(lines.length - 1, next)));
   }
-  return (
-    <div className="mx-auto max-w-4xl p-6 flex flex-col gap-5">
-      <PageHeader title="Immersion practice" onBack={onBack} />
-      <nav
-        aria-label="Immersion activities"
-        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-      >
-        {[
-          ["listen", "Listen again"],
-          ["discover", "What next?"],
-          ["search", "Find an expression"],
-          ["speak", "Try saying it"],
-        ].map(([key, label]) => (
-          <button
-            className={
-              `${btn} aria-pressed:bg-accent-dim ` +
-              `aria-pressed:text-accent aria-pressed:border-accent`
-            }
-            key={key}
-            aria-pressed={tab === key}
-            onClick={() => {
-              coachGeneration.current++;
-              setBusy(false);
-              setTab(key);
-              setAnswer(null);
-              setError("");
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-      {error && (
-        <p role="alert" className="text-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="text-sm text-muted">
-          {notice}
-        </p>
-      )}
-      {loading ? (
-        <p>
-          <LoadingLabel>Loading your recordings…</LoadingLabel>
-        </p>
-      ) : libraryFault ? (
-        <div className={panel}>
-          <FaultNotice fault={libraryFault} />
-          <button className={btn} onClick={() => retryLibrary((n) => n + 1)}>
-            Retry recordings
-          </button>
-        </div>
-      ) : episodes.length === 0 ? (
-        <p>
-          No recordings in this language yet. Record a subtitled scene, or
-          enable Drive audio sync in Settings for recordings from another
-          device.
-        </p>
+
+  function switchTab(next: string) {
+    player.current?.pause();
+    rangeEnd.current = null;
+    seekTo.current = null;
+    setAutoplayId("");
+    coachGeneration.current++;
+    setPlaying(false);
+    setBusy(false);
+    setPracticePrompt("");
+    setResponse("");
+    setNotice("");
+    setTab(next);
+    setAnswer(null);
+    setError("");
+  }
+  useEffect(() => {
+    function back(e: Event) {
+      if (
+        e.defaultPrevented ||
+        tab === "home" ||
+        preferences ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      e.preventDefault();
+      switchTab("home");
+    }
+    window.addEventListener("savi:native-back", back);
+    return () => window.removeEventListener("savi:native-back", back);
+  }, [tab, preferences]);
+  const titles: Record<string, string> = {
+    home: "Practice",
+    listen: "Listen to a moment",
+    discover: "Connected viewing",
+    search: "How did they say it?",
+    speak: "Try a reply",
+  };
+  const autoplay = (
+    <label className="subtitle-pref practice-autoplay">
+      {preferences ? (
+        <span>
+          <strong>Play the next episode</strong>
+          <small>
+            Continue with the next available recording in this show.
+          </small>
+        </span>
       ) : (
+        <span>Autoplay next episode</span>
+      )}
+      <input
+        type="checkbox"
+        role="switch"
+        checked={continueQueue}
+        onChange={(e) => setContinueQueue(e.target.checked)}
+      />
+    </label>
+  );
+  const choose = (id: string) => {
+    setAutoplayId("");
+    setEpisodeId(id);
+    switchTab("listen");
+  };
+  const recording = (
+    <label className="practice-recording">
+      Recording
+      <select
+        aria-label="Recording"
+        value={episodeId}
+        disabled={busy}
+        onChange={(e) => {
+          setAutoplayId("");
+          setEpisodeId(e.target.value);
+        }}
+      >
+        {episodes.map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.title}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <div className="coast-practice" key={tab}>
+      <button
+        className="practice-back"
+        aria-label={tab === "home" ? "Back" : "Back to Practice"}
+        onClick={() => (tab === "home" ? onBack() : switchTab("home"))}
+      >
+        <Icon name="back" size={18} />
+      </button>
+      <header>
+        <h1>{titles[tab]}</h1>
+        {(tab === "home" || tab === "listen") && (
+          <button
+            aria-label="Immersion preferences"
+            onClick={() => configure(true)}
+          >
+            <Icon name="sliders" size={20} />
+          </button>
+        )}
+      </header>
+      {preferences && (
+        <ReadingDialog
+          title="Immersion preferences"
+          onClose={() => configure(false)}
+        >
+          <div className="subtitle-prefs">
+            {(["watch", "explore", "listen"] as const).map((m, i) => (
+              <label key={m} className="subtitle-pref">
+                <span>
+                  <strong>{["Watch", "Explore", "Listen"][i]}</strong>
+                  <small>
+                    {
+                      [
+                        "Keep subtitles out of the way until you ask for help.",
+                        "Show dialogue and make expressions easy to inspect.",
+                        "Hear the moment first, then reveal the words.",
+                      ][i]
+                    }
+                  </small>
+                </span>
+                <input
+                  type="radio"
+                  name="immersion-mode"
+                  aria-label={["Watch", "Explore", "Listen"][i]}
+                  checked={mode === m}
+                  disabled={busy}
+                  onChange={() => void changeMode(m)}
+                />
+              </label>
+            ))}
+            {autoplay}
+            <p>
+              This choice also applies to the extension. Paused hover
+              suggestions require separate consent.
+            </p>
+            {error && <p role="alert">{error}</p>}
+          </div>
+        </ReadingDialog>
+      )}
+      {error && !preferences && <p role="alert">{error}</p>}
+      {libraryWarning && <p role="status">{libraryWarning}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {tab === "home" && <PracticeHome episode={episode} change={switchTab} />}
+      {tab !== "home" && (
         <>
-          <label className="flex flex-col gap-2">
-            Recording{" "}
-            <select
-              className={`savi-select ${btn}`}
-              value={episodeId}
-              disabled={busy}
-              onChange={(e) => {
-                setAutoplayId("");
-                setEpisodeId(e.target.value);
-              }}
-            >
-              {episodes.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.show ? `${e.show} · ` : ""}
-                  {e.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {audio && !audioFault && (
-            <audio
-              ref={player}
-              controls
-              src={audio.url}
-              className="w-full"
-              onError={(e) => {
-                const cause = e.currentTarget.error;
-                setAudioFault(
-                  toSaviError(cause?.message || "Media error", {
-                    component: "ui.immersion",
-                    code: "audio_unloadable",
-                    facts: { mediaCode: cause?.code ?? 0 },
-                  }),
-                );
-              }}
-              onEnded={() => {
-                if (continueQueue && episode) {
-                  const next = related.find(
-                    (e) => episodes.indexOf(e) > episodes.indexOf(episode),
-                  );
-                  if (next) {
-                    setAutoplayId(next.id);
-                    setEpisodeId(next.id);
-                  } else setNotice("End of this familiar-show queue.");
-                }
-              }}
-              onLoadedMetadata={() => {
-                if (autoplayId === episodeId && player.current) {
-                  setAutoplayId("");
-                  rangeEnd.current = null;
-                  void player.current
-                    .play()
-                    .catch(() =>
-                      setNotice(
-                        "Next recording is ready. Press play to continue.",
-                      ),
-                    );
-                }
-                if (player.current && seekTo.current !== null) {
-                  player.current.currentTime = seekTo.current;
-                  seekTo.current = null;
-                }
-              }}
-              onTimeUpdate={() => {
-                if (
-                  player.current &&
-                  rangeEnd.current !== null &&
-                  player.current.currentTime >= rangeEnd.current
-                ) {
-                  player.current.pause();
-                  rangeEnd.current = null;
-                }
-              }}
-            />
-          )}
-          {audioFault && (
+          {" "}
+          {loading ? (
+            <p>
+              <LoadingLabel>Loading your recordings…</LoadingLabel>
+            </p>
+          ) : libraryFault ? (
             <div className={panel}>
-              <FaultNotice fault={audioFault} />
-              <button className={btn} onClick={() => retryAudio((n) => n + 1)}>
-                Retry audio
-              </button>
-            </div>
-          )}
-          {captionFault && (
-            <div className={panel}>
-              <FaultNotice fault={captionFault} />
+              <FaultNotice fault={libraryFault} />
               <button
                 className={btn}
-                onClick={() => retryCaptions((n) => n + 1)}
+                onClick={() => retryLibrary((n) => n + 1)}
               >
-                Retry subtitles
+                Retry recordings
               </button>
             </div>
-          )}
-          {!sidecar &&
-            !captionFault &&
-            (tab === "listen" || tab === "speak") && (
-              <p role="status">
-                <LoadingLabel>Loading dialogue…</LoadingLabel>
-              </p>
-            )}
-          {sidecar && !lines.length && (
-            <p>This recording has no subtitle lines.</p>
-          )}
-          {tab === "discover" && episode ? (
-            <div className={panel}>
-              <h2 className="text-xl font-medium">More from this show</h2>
-              {related.length ? (
-                related.map((e) => (
-                  <button
-                    key={e.id}
-                    className={btn}
-                    onClick={() => {
+          ) : episodes.length === 0 ? (
+            <p>
+              No recordings in this language yet. Record a subtitled scene, or
+              enable Drive audio sync in Settings for recordings from another
+              device.
+            </p>
+          ) : (
+            <>
+              {audio && !audioFault && (
+                <audio
+                  ref={player}
+                  hidden
+                  onPlay={() => setPlaying(true)}
+                  onPause={() => setPlaying(false)}
+                  src={audio.url}
+                  className="w-full"
+                  onError={(e) => {
+                    const cause = e.currentTarget.error;
+                    setAudioFault(
+                      toSaviError(cause?.message || "Media error", {
+                        component: "ui.immersion",
+                        code: "audio_unloadable",
+                        facts: { mediaCode: cause?.code ?? 0 },
+                      }),
+                    );
+                  }}
+                  onEnded={() => {
+                    if (continueQueue && episode) {
+                      const next = related.find(
+                        (e) => episodes.indexOf(e) > episodes.indexOf(episode),
+                      );
+                      if (next) {
+                        setAutoplayId(next.id);
+                        setEpisodeId(next.id);
+                      } else setNotice("End of this familiar-show queue.");
+                    }
+                  }}
+                  onLoadedMetadata={() => {
+                    if (autoplayId === episodeId && player.current) {
                       setAutoplayId("");
-                      setEpisodeId(e.id);
+                      rangeEnd.current = null;
+                      void player.current
+                        .play()
+                        .catch(() =>
+                          setNotice(
+                            "Next recording is ready. Press play to continue.",
+                          ),
+                        );
+                    }
+                    if (player.current && seekTo.current !== null) {
+                      player.current.currentTime = seekTo.current;
+                      seekTo.current = null;
+                    }
+                  }}
+                  onTimeUpdate={() => {
+                    if (
+                      player.current &&
+                      rangeEnd.current !== null &&
+                      player.current.currentTime >= rangeEnd.current
+                    ) {
+                      player.current.pause();
+                      rangeEnd.current = null;
+                    }
+                  }}
+                />
+              )}
+              {audioFault && (
+                <div className={panel}>
+                  <FaultNotice fault={audioFault} />
+                  <button
+                    className={btn}
+                    onClick={() => retryAudio((n) => n + 1)}
+                  >
+                    Retry audio
+                  </button>
+                </div>
+              )}
+              {captionFault && (
+                <div className={panel}>
+                  <FaultNotice fault={captionFault} />
+                  <button
+                    className={btn}
+                    onClick={() => retryCaptions((n) => n + 1)}
+                  >
+                    Retry subtitles
+                  </button>
+                </div>
+              )}
+              {!sidecar &&
+                !captionFault &&
+                (tab === "listen" || tab === "speak") && (
+                  <p role="status">
+                    <LoadingLabel>Loading dialogue…</LoadingLabel>
+                  </p>
+                )}
+              {sidecar && !lines.length && (
+                <p>This recording has no subtitle lines.</p>
+              )}
+
+              {tab === "discover" && episode && (
+                <>
+                  <h2>{episode.show || "Your recordings"}</h2>
+                  <button
+                    className="practice-selection"
+                    disabled={!canPlay}
+                    onClick={() => {
                       setTab("listen");
+                      setAutoplayId(episode.id);
                     }}
                   >
-                    {e.title}
+                    <i className="practice-art" />
+                    <span>
+                      {episode.title}
+                      <small>Replay this episode</small>
+                    </span>
+                    <Icon name="refresh" size={18} />
                   </button>
-                ))
-              ) : (
-                <p className="text-muted">
-                  No other recordings from this show were found.
-                </p>
-              )}
-              <button
-                className={btn}
-                disabled={!canPlay}
-                onClick={() => {
-                  setTab("listen");
-                  void play(true);
-                }}
-              >
-                Replay this episode
-              </button>
-              <button
-                className={btn}
-                onClick={() => navigate({ page: "media", tab: "shows" })}
-              >
-                Explore shows and vocabulary overlap
-              </button>
-            </div>
-          ) : null}
-          {(tab === "listen" || tab === "speak") && line ? (
-            <article className={panel}>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="mr-auto text-lg font-medium">
-                  Moment{" "}
-                  <span className="whitespace-nowrap tabular-nums">
-                    {index + 1} of {lines.length}
-                  </span>
-                </h2>
-                <div className="flex gap-1">
-                  <button
-                    className={momentNav}
-                    aria-label="Previous moment"
-                    disabled={index === 0 || busy}
-                    onClick={() => selectLine(index - 1)}
-                  >
-                    <Icon name="skip-back" size={20} />
-                  </button>
-                  <button
-                    className={momentNav}
-                    aria-label="Next moment"
-                    disabled={index >= lines.length - 1 || busy}
-                    onClick={() => selectLine(index + 1)}
-                  >
-                    <Icon name="skip-forward" size={20} />
-                  </button>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  className={
-                    "min-h-12 grow rounded-lg bg-accent px-3 py-2 " +
-                    "font-medium text-bg disabled:opacity-50"
-                  }
-                  disabled={!canPlay}
-                  onClick={() => void play()}
-                >
-                  Hear the scene
-                </button>
-                <button
-                  className={`${btn} grow min-h-12`}
-                  aria-expanded={revealed}
-                  onClick={() => setRevealed(!revealed)}
-                >
-                  {revealed ? "Hide dialogue" : "Reveal dialogue"}
-                </button>
-              </div>
-              {revealed && (
-                <div lang={lang} className="space-y-3 text-lg">
-                  {scene.map((l) => (
-                    <p
-                      key={l.index}
-                      className={
-                        l.index === line.index
-                          ? "text-text font-medium"
-                          : "text-muted"
-                      }
+                  {related.map((e) => (
+                    <button
+                      className="practice-selection"
+                      key={e.id}
+                      onClick={() => choose(e.id)}
                     >
-                      {l.text}
-                    </p>
+                      <i className="practice-art" />
+                      <span>
+                        {e.title}
+                        <small>{e.show}</small>
+                      </span>
+                      <Icon name="forward" size={16} />
+                    </button>
                   ))}
-                </div>
+                  {!related.length && (
+                    <p>No other recordings from this show were found.</p>
+                  )}
+                  {autoplay}
+                  <h2>Try another show</h2>
+                  {episodes
+                    .filter((e) => e.id !== episode.id && !related.includes(e))
+                    .map((e) => (
+                      <button
+                        className="practice-selection"
+                        key={e.id}
+                        onClick={() => choose(e.id)}
+                      >
+                        <i className="practice-art" />
+                        <span>
+                          {e.title}
+                          <small>{e.show}</small>
+                        </span>
+                        <Icon name="forward" size={16} />
+                      </button>
+                    ))}
+                </>
               )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  className="flex min-h-12 items-center gap-2 px-1 text-accent"
-                  disabled={busy}
-                  onClick={() => void saveMoment()}
-                >
-                  <Icon name="flag" size={16} /> Bookmark this moment
-                </button>
-                {revealed && (
-                  <button
-                    className={btn}
-                    disabled={busy}
-                    onClick={() => void saveMoment(undefined, true)}
-                  >
-                    Save for listening practice
-                  </button>
-                )}
-              </div>
-              {tab === "speak" && (
+              {tab === "listen" && (
                 <>
-                  <p>
-                    Listen to the scene, then try a reply in your own words.
-                  </p>
+                  <div className="practice-art" />
+                  <div className="practice-episode">
+                    <h2>{episode?.title}</h2>
+                    {line && (
+                      <small>
+                        {index + 1} / {lines.length}
+                      </small>
+                    )}
+                  </div>
+                  {line && (
+                    <>
+                      <div className="practice-wave" aria-hidden="true">
+                        {Array.from({ length: 72 }, (_, i) => (
+                          <i
+                            key={i}
+                            data-active={i * lines.length < 72 * (index + 1)}
+                            style={{
+                              height: Math.round(
+                                4 +
+                                  36 *
+                                    Math.abs(
+                                      Math.sin(i / 7) * Math.cos(i / 17),
+                                    ),
+                              ),
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div className="practice-transport">
+                        <button
+                          aria-label="Previous moment"
+                          disabled={index === 0 || busy}
+                          onClick={() => selectLine(index - 1)}
+                        >
+                          <Icon name="skip-back" size={22} />
+                        </button>
+                        <button
+                          aria-label={playing ? "Pause" : "Hear the scene"}
+                          disabled={!canPlay}
+                          onClick={() =>
+                            playing ? player.current?.pause() : void play()
+                          }
+                        >
+                          <Icon name={playing ? "pause" : "play"} size={26} />
+                        </button>
+                        <button
+                          aria-label="Next moment"
+                          disabled={index >= lines.length - 1 || busy}
+                          onClick={() => selectLine(index + 1)}
+                        >
+                          <Icon name="skip-forward" size={22} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {recording}
+                  {line && (
+                    <>
+                      <button
+                        className="practice-soft"
+                        aria-expanded={revealed}
+                        onClick={() => setRevealed(!revealed)}
+                      >
+                        <Icon name="captions" size={18} />
+                        {revealed ? "Hide dialogue" : "Reveal dialogue"}
+                      </button>
+                      {revealed && (
+                        <div lang={lang} className="practice-dialogue">
+                          {scene.map((l) => (
+                            <p
+                              key={l.index}
+                              aria-current={l.index === line.index}
+                            >
+                              {l.text}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        className="practice-item"
+                        disabled={history.checking || busy || moment?.saved}
+                        onClick={() => void saveMoment()}
+                      >
+                        <Icon name="flag" />
+                        <span>
+                          {busy && saving === "moment" ? (
+                            <LoadingLabel>Saving…</LoadingLabel>
+                          ) : moment?.saved ? (
+                            "Moment saved"
+                          ) : (
+                            "Save this moment"
+                          )}
+                        </span>
+                      </button>
+                      <button
+                        className="practice-item"
+                        disabled={history.checking || busy || moment?.listening}
+                        onClick={() => void saveMoment(undefined, true)}
+                      >
+                        <Icon name="headphones" />
+                        <span>
+                          {busy && saving === "listening" ? (
+                            <LoadingLabel>Saving…</LoadingLabel>
+                          ) : moment?.listening ? (
+                            "Saved for listening practice"
+                          ) : (
+                            "Save for listening practice"
+                          )}
+                          <small>
+                            I understood it, but the sound was difficult.
+                          </small>
+                        </span>
+                      </button>
+                    </>
+                  )}
                   <button
-                    className={btn}
+                    className="practice-item"
+                    disabled={!canPlay}
+                    onClick={() => void play(true)}
+                  >
+                    <Icon name="play" />
+                    <span>Play episode from the beginning</span>
+                  </button>
+                </>
+              )}
+              {tab === "speak" && line && (
+                <>
+                  <div className="practice-art small" />
+                  <h2>{episode?.title}</h2>
+                  <SubtitleContext
+                    key={episodeId + index}
+                    line={line.text}
+                    lang={lang}
+                    focus=""
+                  />
+                  <button
+                    className="practice-soft"
                     disabled={busy}
                     onClick={() => void ask("prompt")}
                   >
-                    Give me a situation from this scene
+                    <Icon name="speech" size={18} />
+                    Give me a situation
                   </button>
                   {practicePrompt && (
                     <p className="text-lg">{practicePrompt}</p>
@@ -690,147 +876,115 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   <label className="flex flex-col gap-2">
                     Your response
                     <textarea
-                      className={`${btn} min-h-24`}
+                      placeholder="Write your reply…"
                       value={response}
                       onChange={(e) => setResponse(e.target.value)}
                       aria-label="Your response"
                     />
                   </label>
                   <button
-                    className={btn}
+                    className="practice-primary"
                     disabled={busy || !response.trim()}
                     onClick={() => void ask("feedback")}
                   >
-                    Feedback when I'm ready
+                    Get feedback
                   </button>
                   <p className="text-xs text-muted">
-                    Feedback sends the scene text and your reply to Savi’s AI
+                    Feedback sends the scene text and your reply to Soak’s AI
                     provider. Your review grades stay the same.
                   </p>
+
+                  {recording}
                 </>
               )}
-            </article>
-          ) : null}
-          {tab === "search" && (
-            <div className={panel}>
-              <h2 className="text-xl font-medium">How did they say it?</h2>
-              <p>Find how a speaker expresses an idea in your recordings.</p>
-              <label className="flex flex-col gap-2">
-                What do you want to express?
-                <input
-                  className={btn}
-                  value={intention}
-                  onChange={(e) => setIntention(e.target.value)}
-                  placeholder="Politely decline an offer"
-                  aria-label="Intention"
-                />
-              </label>
-              <button
-                className={btn}
-                disabled={busy || !intention.trim()}
-                onClick={() => void ask("search")}
-              >
-                {busy ? (
-                  <LoadingLabel>Working…</LoadingLabel>
-                ) : (
-                  "Search my recorded dialogue"
-                )}
-              </button>
-              <p className="text-xs text-muted">
-                Sends up to 300 recorded lines to strong AI per search,
-                prioritizing literal matches and the selected episode.{" "}
-                {scopeCount > 0
-                  ? `Last request searched ${scopeCount} lines.`
-                  : ""}
-              </p>
-            </div>
-          )}
-          {answer && (
-            <div className={panel}>
-              {answer.explanation && <p>{answer.explanation}</p>}
-              {answer.feedback && <p>{answer.feedback}</p>}
-              {tab === "search" &&
-                searched.map((r) => (
-                  <div key={r.id} className="border-t border-border pt-3">
-                    <p lang={lang} className="text-lg">
-                      {r.line.text}
-                    </p>
-                    <p className="text-sm text-muted">
-                      {r.episode.show} · {r.episode.title}
-                    </p>
-                    <button
-                      className={btn}
-                      disabled={busy}
-                      onClick={() => void saveMoment(r)}
-                    >
-                      Bookmark
-                    </button>
+              {tab === "search" && (
+                <>
+                  <label>
+                    What do you want to express?
+                    <input
+                      value={intention}
+                      onChange={(e) => setIntention(e.target.value)}
+                      placeholder="Ask for directions politely"
+                      aria-label="Intention"
+                    />
+                  </label>
+                  <div className="practice-picks">
+                    {["Order tea", "Ask for directions", "Ask for more"].map(
+                      (s) => (
+                        <button key={s} onClick={() => setIntention(s)}>
+                          {s}
+                        </button>
+                      ),
+                    )}
                   </div>
-                ))}
-              {answer.alternatives.length > 0 && (
-                <details>
-                  <summary>Other ways to say it (AI examples)</summary>
-                  {answer.alternatives.map((a, i) => (
-                    <p key={i} lang={lang}>
-                      {a}
-                    </p>
-                  ))}
-                </details>
+                  <button
+                    className="practice-primary"
+                    disabled={busy || !intention.trim()}
+                    onClick={() => void ask("search")}
+                  >
+                    <Icon name="search" size={18} />
+                    {busy ? "Working…" : "Find examples"}
+                  </button>
+                  <p>
+                    Soak sends up to 300 recorded lines to your AI provider.
+                    Literal matches and the current episode come first.{" "}
+                    {scopeCount > 0 && "Last search: " + scopeCount + " lines."}
+                  </p>
+                  {!answer && <div className="practice-art" />}
+                </>
               )}
-              <p className="text-xs text-muted">
-                {model} · Generated guidance can be mistaken; original subtitle
-                quotations are shown separately.
-              </p>
-            </div>
+              {answer && (
+                <div className={panel}>
+                  {answer.explanation && <p>{answer.explanation}</p>}
+                  {answer.feedback && <p>{answer.feedback}</p>}
+                  {tab === "search" &&
+                    searched.map((r) => (
+                      <div key={r.id} className="border-t border-border pt-3">
+                        <p lang={lang} className="text-lg">
+                          {r.line.text}
+                        </p>
+                        <p className="text-sm text-muted">
+                          {r.episode.show} · {r.episode.title}
+                        </p>
+                        <button
+                          className={btn}
+                          disabled={
+                            history.checking ||
+                            busy ||
+                            savedMoment(r.episode, r.line).saved
+                          }
+                          onClick={() => void saveMoment(r)}
+                        >
+                          {busy && saving === r.id ? (
+                            <LoadingLabel>Saving…</LoadingLabel>
+                          ) : savedMoment(r.episode, r.line).saved ? (
+                            "Saved"
+                          ) : (
+                            "Save moment"
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  {answer.alternatives.length > 0 && (
+                    <details>
+                      <summary>Other ways to say it (AI examples)</summary>
+                      {answer.alternatives.map((a, i) => (
+                        <p key={i} lang={lang}>
+                          {a}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                  <p className="text-xs text-muted">
+                    {model} · Generated guidance can be mistaken; original
+                    subtitle quotations are shown separately.
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
-      <SettingsGroup title="Practice settings" icon="sliders">
-        <h2 className="font-medium">Viewing mode</h2>
-        <div className="flex flex-wrap gap-2" aria-label="Immersion mode">
-          {(["watch", "explore", "listen"] as const).map((m) => (
-            <button
-              key={m}
-              className={
-                `${btn} aria-pressed:bg-accent-dim ` +
-                "aria-pressed:text-accent aria-pressed:border-accent"
-              }
-              aria-pressed={m === mode}
-              disabled={busy}
-              onClick={() => void changeMode(m)}
-            >
-              {m[0].toUpperCase() + m.slice(1)}
-            </button>
-          ))}
-        </div>
-        <p className="text-sm text-muted">
-          {mode === "watch"
-            ? "Watch with manual bookmarks and no automatic word prompts."
-            : mode === "explore"
-              ? "Explore expressions. AI uses paused hovers only with consent."
-              : "Listen first, then reveal the dialogue."}{" "}
-          This also applies to the browser extension.
-        </p>
-        {episode && (
-          <>
-            <label className="flex min-h-12 items-center gap-3">
-              <input
-                type="checkbox"
-                checked={continueQueue}
-                onChange={(e) => setContinueQueue(e.target.checked)}
-              />
-              Autoplay the next episode of this show
-            </label>
-            <button
-              className={btn}
-              disabled={!canPlay}
-              onClick={() => void play(true)}
-            >
-              Play episode from the beginning
-            </button>
-          </>
-        )}
-      </SettingsGroup>
     </div>
   );
 }

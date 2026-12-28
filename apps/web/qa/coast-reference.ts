@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 
-// Frozen from Coast Studio ?review#android/{shows,books,stats,vocabulary}.
+// Coast Studio ?review#android/{shows,books,stats,vocabulary,saved}.
 // Keep app labels, 48px targets and the offline host font. Never import the
 // production theme or record an app screenshot as its own design reference.
 export async function compareChoice(
@@ -19,21 +19,32 @@ export async function compareChoice(
     const host = document.createElement("div");
     host.dataset.visualReference = "choice";
     host.style.cssText = "display:block;width:100%;";
-    if (library) host.style.maxWidth = "35rem";
+    const width = el.closest("#device")!.clientWidth;
+    const wide = width >= 880;
+    const weightSize = library
+      ? "610 15px"
+      : width <= 369
+        ? "640 13px"
+        : "640 14px";
+    host.style.maxWidth = library ? "710px" : "500px";
     const root = host.attachShadow({ mode: "open" });
     const css = document.createElement("style");
     css.textContent = `
       div {
-        display:flex; padding:4px; gap:2px; border-radius:30px;
+        display:${library ? "flex" : "grid"}; padding:4px; gap:2px;
+        grid-template-columns:1fr 1.35fr 1fr;
+        height:${library ? 43 : 46}px;box-sizing:border-box;
+        border-radius:${wide ? 13 : 30}px;
         background:${dark ? "#192b42" : "#f1f5f9"};
       }
       button {
-        appearance:auto; border:0; padding:8px; background:transparent;
+        display:inline-flex;align-items:center;justify-content:center;
+        border:0; padding:0; background:transparent;
         box-sizing:border-box;
-        flex:1 1 0; height:48px; border-radius:30px;
-        font: ${library ? "610 15px" : "640 14px"}/1.32
-          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-          "Hiragino Sans", "Noto Sans JP", sans-serif;
+        flex:1 1 0; min-width:0; border-radius:${wide ? 10 : 30}px;
+        letter-spacing:-.224px;
+        font: ${weightSize}/1.32
+          DM, "Segoe UI", system-ui,sans-serif;
         color:${dark ? "#aec3dc" : "#4b617e"};
       }
       .selected {
@@ -42,7 +53,9 @@ export async function compareChoice(
         box-shadow:0 1px 5px #132e4c12,0 1px 2px #132e4c14;
       }`;
     const row = document.createElement("div");
-    const labels = library ? ["Shows", "Books"] : ["Learning time", "Words"];
+    const labels = library
+      ? ["Shows", "Books"]
+      : ["Time", "Vocabulary", "Saved"];
     labels.forEach((label, i) => {
       const item = document.createElement("button");
       item.textContent = label;

@@ -4,7 +4,7 @@ use crate::{
     ai::{self, ChatMessage},
     auth::AuthUser,
     error::{ApiError, ApiResult},
-    watch_review::{SaveItem, WatchItem},
+    watch_review::{ReviewScope, SaveItem, WatchItem},
     AppState,
 };
 use axum::{
@@ -272,10 +272,6 @@ pub fn validate_decision(
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub episode_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_timing: Option<String>,
     pub lang: String,
     #[serde(default)]
     pub evidence_version: String,
@@ -306,12 +302,6 @@ pub struct KnowledgeEntry {
     pub suspended: bool,
     pub reviewed: bool,
 }
-impl KnowledgeEntry {
-    pub(super) fn is_mature(&self) -> bool {
-        self.reviewed && !self.suspended && self.interval_days >= 21
-    }
-}
-
 pub async fn get_knowledge_status(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -350,6 +340,14 @@ pub async fn put_knowledge(
     AuthUser(user): AuthUser,
     Json(b): Json<KnowledgeSnapshot>,
 ) -> ApiResult<Json<Value>> {
+    if crate::review_pipeline::enabled(&s, &user).await?
+        || s.store.review_imported(&user).await?
+    {
+        return Err(ApiError::bad_request(
+            "Savi owns this vocabulary baseline; \
+             recurring Anki snapshots are disabled",
+        ));
+    }
     if b.lang.is_empty()
         || b.lang.len() > 20
         || b.observed_at_ms <= 0
@@ -383,6 +381,7 @@ pub async fn put_knowledge(
         }
     }
     s.store.watch_context_put(&user, &key, &text).await?;
+    s.reading_evidence_cache.invalidate_user(&user);
     Ok(Json(json!({"saved":true,"entries":b.entries.len()})))
 }
 
@@ -494,8 +493,6 @@ pub async fn assess(
     let now = now_ms();
     let mut result = Assessment {
         id: id.into(),
-        episode_id: Some(b.episode_id.clone()),
-        text_timing: Some(b.text_timing.clone()),
         lang: b.lang.clone(),
         evidence_version: String::new(),
         status: "pending".into(),
@@ -537,7 +534,10 @@ pub async fn assess(
     result.knowledge_observed_at_ms =
         snapshot.as_ref().map(|v| v.observed_at_ms);
     let baseline = knowledge_baseline(s, user).await?;
-    let saved = s.store.watch_review_list(user).await?;
+    let saved = s
+        .store
+        .watch_review_scoped(user, ReviewScope::Language(&b.lang))
+        .await?;
     result.evidence_version = evidence_version(
         projections.folded_through_seq,
         projections.folded_rows,
@@ -571,7 +571,9 @@ pub async fn assess(
             .iter()
             .filter(|e| e.text == t.lemma || e.text == t.surface)
             .collect();
-        let anki_known = matching.iter().any(|e| e.is_mature());
+        let anki_known = matching
+            .iter()
+            .any(|e| e.reviewed && !e.suspended && e.interval_days >= 21);
         let known = anki_known
             || agg.and_then(|a| a.bucket()) == Some(Bucket::Known)
             || (mature.contains(&t.lemma) && reviews > 0);
@@ -760,6 +762,7 @@ mod tests {
     fn item(lang: &str) -> WatchItem {
         WatchItem {
             text_timing: "timed".into(),
+            learning_point: None,
             id: "one".into(),
             lang: lang.into(),
             episode_id: "episode".into(),

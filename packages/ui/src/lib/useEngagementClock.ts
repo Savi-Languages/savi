@@ -11,7 +11,7 @@
 
 import { useEffect, useRef } from "react";
 import { EngagementClock, type ActivityKind } from "./engagementClock";
-import { queue } from "./instances";
+import { drainSoon, queue } from "./instances";
 import type { EngagementSessionPayload } from "./types";
 
 /** Poll cadence. Deliberately `setInterval` rather than rAF: rAF is paused
@@ -76,6 +76,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
   optsRef.current = options;
   const sampleRef = useRef<() => void>(() => {});
   const owner = queue.currentOwner();
+  const scope = queue.currentScope();
 
   useEffect(() => {
     let lastInteractionAt = performance.now();
@@ -112,13 +113,28 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
         };
         // Through the queue, so a flush while offline survives to the next
         // drain instead of being dropped on a failed fetch.
-        void queue.enqueue("session", payload, { owner });
+        // The next online event may never fire on an already connected host.
+        void queue
+          .enqueue("session", payload, { owner, scope })
+          .then(drainSoon, () => {
+            // A sign-out can disarm the queue before the player unmounts.
+            console.warn("Could not queue the last activity session.");
+          });
       },
     });
 
     const sample = (): void => {
       const o = optsRef.current;
-      if (o.enabled === false || !o.lang) return;
+      if (!o.lang) return;
+      if (o.enabled === false) {
+        clock.tick(performance.now(), Date.now(), {
+          playing: false,
+          visible: false,
+          focused: false,
+          lastInteractionAt,
+        });
+        return;
+      }
       clock.tick(performance.now(), Date.now(), {
         playing: o.playing?.() ?? false,
         visible: document.visibilityState === "visible",
@@ -142,7 +158,12 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
     // Best effort: a closing tab may not run cleanup, and `pagehide` is the
     // most reliable of a bad set. The clock's 5-minute chunking is what
     // actually bounds the loss.
-    const onPageHide = (): void => clock.flush();
+    const onPageHide = (): void => {
+      // Include playback since the last timer tick before applying the
+      // minimum session length. A hidden WebView may skip several ticks.
+      sample();
+      clock.flush();
+    };
     window.addEventListener("pagehide", onPageHide);
 
     return () => {
@@ -157,7 +178,7 @@ export function useEngagementClock(options: UseEngagementClockOptions): {
     // Re-created only when the identity of what's being measured changes;
     // everything else is read through optsRef so a re-render can't restart the
     // clock and lose the open block.
-  }, [options.kind, options.backgroundKind, owner]);
+  }, [options.kind, options.backgroundKind, owner, scope]);
 
   return { sample: () => sampleRef.current() };
 }

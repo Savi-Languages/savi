@@ -1,5 +1,4 @@
-// The roaming `audioSync` setting (Drive audio sync config). Unlike appLang
-// (localStorage only), this lives in the CLOUD settings table so it follows
+// The roaming audioSync setting lives in the cloud settings table and follows
 // the user across devices — but it's cached in memory here and exposed via
 // useSyncExternalStore, the same reactive-store shape as appLang.
 //
@@ -14,11 +13,12 @@ import type { AudioSyncSettings } from "./types";
 const SETTING_KEY = "audioSync";
 
 let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
+let settingsToken: string | null = null;
 let loaded = false;
 let loadFailed = false;
 let generation = 0;
 let accountGeneration = 0;
-let writeGeneration = 0;
+let pendingWrite: Promise<AudioSyncSettings> | undefined;
 const listeners = new Set<() => void>();
 
 export type AudioSyncLoadResult = "loaded" | "failed" | "stale";
@@ -34,6 +34,15 @@ function subscribe(listener: () => void): () => void {
 
 export function getAudioSync(): AudioSyncSettings {
   return current;
+}
+
+/** Sync may only use a vault checked with its own cloud credentials. */
+export function getAudioSyncForSession(
+  token: string | null,
+): AudioSyncSettings {
+  return token && token === settingsToken && !loadFailed
+    ? current
+    : DEFAULT_AUDIO_SYNC;
 }
 
 /** Whether the cloud value has been loaded yet (vs. the default placeholder).
@@ -71,19 +80,25 @@ function normalize(value: unknown): AudioSyncSettings {
  *  default in place — same code path as offline / opted-out. */
 export async function loadAudioSync(
   api: ApiClient,
+  settings = api.getSettings("audioSyncSettings"),
+  active = () => true,
 ): Promise<AudioSyncLoadResult> {
+  const token = api.token;
   const request = ++generation;
   try {
-    const res = await api.getSettings("audioSyncSettings");
-    if (request !== generation) return "stale";
+    const res = await settings;
+    if (!active() || request !== generation || token !== api.token)
+      return "stale";
     const row = res.settings[SETTING_KEY];
     current = row ? normalize(row.value) : { ...DEFAULT_AUDIO_SYNC };
+    settingsToken = token;
     loadFailed = false;
     loaded = true;
     emit();
     return "loaded";
   } catch {
-    if (request !== generation) return "stale";
+    if (!active() || request !== generation || token !== api.token)
+      return "stale";
     // Unreachable cloud → keep the default (disabled); retried on next load.
     //
     // But REMEMBER that it failed. The default is indistinguishable from a
@@ -103,25 +118,42 @@ export async function loadAudioSync(
  *  in-memory value adopts the server winner after confirmation. Throws if the
  *  cloud write fails so the caller can surface it (and the toggle can revert).
  */
-export async function updateAudioSync(
+export function updateAudioSync(
   api: ApiClient,
   patch: Partial<AudioSyncSettings>,
 ): Promise<AudioSyncSettings> {
-  generation++;
   const account = accountGeneration;
-  const write = ++writeGeneration;
-  const next = normalize({ ...current, ...patch });
-  const winner = await api.putSetting(SETTING_KEY, next, Date.now());
-  if (account !== accountGeneration)
-    throw new Error("The account changed while saving audio sync settings.");
-  if (write !== writeGeneration) return normalize(winner.value);
-  // A successful save fences reads that began while the write was pending.
-  generation++;
-  loaded = true;
-  loadFailed = false;
-  current = normalize(winner.value);
-  emit();
-  return current;
+  const token = api.token;
+  const previous = pendingWrite;
+  const save = async () => {
+    // Partial writes must start from the previous server winner. A failed
+    // save does not block later changes or leak them into a new session.
+    if (previous) await previous.catch(() => {});
+    if (
+      account !== accountGeneration ||
+      token !== api.token ||
+      (settingsToken !== null && settingsToken !== token)
+    )
+      throw new Error("The account changed before saving audio sync settings.");
+    generation++;
+    const next = normalize({ ...current, ...patch });
+    const winner = await api.putSetting(SETTING_KEY, next, Date.now());
+    if (account !== accountGeneration || token !== api.token)
+      throw new Error("The account changed while saving audio sync settings.");
+    // A successful save fences reads that began while the write was pending.
+    generation++;
+    loaded = true;
+    loadFailed = false;
+    current = normalize(winner.value);
+    settingsToken = token;
+    emit();
+    return current;
+  };
+  const write = save().finally(() => {
+    if (pendingWrite === write) pendingWrite = undefined;
+  });
+  pendingWrite = write;
+  return write;
 }
 
 /** Reset to the disabled default in memory (on sign-out — does not touch the
@@ -129,9 +161,10 @@ export async function updateAudioSync(
 export function resetAudioSync(): void {
   generation++;
   accountGeneration++;
-  writeGeneration++;
+  pendingWrite = undefined;
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
+  settingsToken = null;
   loadFailed = false;
   emit();
 }

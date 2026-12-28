@@ -1,12 +1,24 @@
-export const mobileCloudUrl = "https://savi.tianxiaocao.com";
+const defaultApiOrigin = "https://savi.tianxiaocao.com";
+const trustedApiOrigins = new Set([
+  defaultApiOrigin,
+  "https://savi-languages-prod.web.app",
+]);
+
+export function mobileApiOrigin(value: string | undefined): string {
+  const origin = (value?.trim() || defaultApiOrigin).replace(/\/$/, "");
+  if (!trustedApiOrigins.has(origin))
+    throw new Error("VITE_SAVI_API_URL must be an approved Savi HTTPS origin.");
+  return origin;
+}
 
 /**
  * Fail before packaging an ordinary app that cannot initialize account access.
  */
 export function validateMobileBuildConfig(
   env: Record<string, string | undefined>,
-): void {
-  if (env.VITE_SAVI_MOBILE_QA === "1") return;
+): string {
+  if (env.VITE_SAVI_MOBILE_QA === "1")
+    return mobileApiOrigin(env.VITE_SAVI_API_URL);
   const missing = [
     "VITE_SUPABASE_URL",
     "VITE_SUPABASE_ANON_KEY",
@@ -17,11 +29,5 @@ export function validateMobileBuildConfig(
       `Missing mobile build configuration: ${missing.join(", ")}. Set these ` +
         `in apps/.env or the build environment before packaging.`,
     );
-  const configured = env.VITE_SAVI_API_URL!.trim();
-  const target = URL.canParse(configured) ? new URL(configured) : null;
-  if (target?.href.replace(/\/+$/, "") !== mobileCloudUrl)
-    throw new Error(
-      `Set VITE_SAVI_API_URL to ${mobileCloudUrl}. The native app uses ` +
-        "this cloud for signed-in requests.",
-    );
+  return mobileApiOrigin(env.VITE_SAVI_API_URL);
 }

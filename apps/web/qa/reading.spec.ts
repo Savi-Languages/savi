@@ -1,3 +1,5 @@
+import { catLookup, rainLookup } from "./readingLookups";
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 import { waitForAudioProgress } from "./audioProgress";
 test.beforeEach(async ({ page }) => {
@@ -24,9 +26,7 @@ test(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await expect(
       page.getByRole("dialog", { name: "雨", exact: true }),
     ).toBeVisible();
@@ -41,13 +41,21 @@ test(
         .locator(".reader-phrase-meaning p")
         .first(),
     ).toHaveText("rain");
-    await page.getByRole("button", { name: "Close 雨", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Select a phrase" })
+      .getByRole("button", { name: "Close Select a phrase", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "雨", exact: true })
+      .getByRole("button", { name: "Close 雨", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
     await page.getByText("Listening", { exact: true }).click();
     await page.getByLabel("Pause after each sentence").check();
-    await page.getByLabel("Warm night colors").check();
+    await page.getByLabel("Night reading").check();
     await page
       .getByRole("button", { name: "Close Reader settings", exact: true })
       .click();
@@ -74,21 +82,32 @@ test(
       .click();
     await expect
       .poll(
-        () => page.locator("audio").evaluate(
-          (el: HTMLAudioElement) => el.paused ? el.currentTime : -1,
-        ),
+        () =>
+          page
+            .locator("audio")
+            .evaluate((el: HTMLAudioElement) =>
+              el.paused ? el.currentTime : -1,
+            ),
         { timeout: 8000 },
       )
       .toBeCloseTo(7, 1);
     await page
       .getByRole("button", { name: "Open passage 2", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "Add bookmark for passage 2", exact: true })
+    const passageSheet = page.getByRole("dialog", {
+      name: "Passage 2",
+      exact: true,
+    });
+    await passageSheet
+      .getByRole("button", { name: "Save passage", exact: true })
       .click();
-    await page
+    await expect(
+      passageSheet.getByRole("button", { name: "Remove saved passage" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await passageSheet
       .getByRole("button", { name: "Close Passage 2", exact: true })
       .click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("25");
     await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -115,11 +134,16 @@ test(
       page.getByRole("button", { name: "Open passage 25" }),
     ).toBeInViewport();
     await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await expect(page.getByLabel("Go to passage", { exact: true })).toHaveValue(
       "25",
     );
-    await expect(page.getByRole("button", { name: /2 · 猫/ })).toBeVisible();
+    const contents = page.getByRole("dialog", { name: "Book contents" });
+    await contents.getByRole("button", { name: "Saved", exact: true }).click();
+    await expect(
+      contents.getByRole("button", { name: /^Passage 2.*猫/ }),
+    ).toBeVisible();
   },
 );
 test(
@@ -127,7 +151,7 @@ test(
     "text",
   async ({ page }) => {
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page
       .locator("input[type=file]")
       .first()
@@ -156,10 +180,17 @@ test(
   async ({ page }) => {
     await page.goto("/qa/reading.html");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    const word = page.getByRole("button", {
-      name: "猫 (ねこ): look up",
-      exact: true,
-    });
+    const word = page
+      .locator('[data-sentence="1"]')
+      .getByRole("button", catLookup);
+    await expect(
+      page.getByRole("button", { name: "Play passage 2", exact: true }),
+    ).toBeVisible();
+    await page.waitForFunction(
+      () =>
+        (document.querySelector("audio")?.readyState ?? 0) >=
+        HTMLMediaElement.HAVE_CURRENT_DATA,
+    );
     await word.scrollIntoViewIfNeeded();
     await word.dispatchEvent("pointerdown", {
       button: 0,
@@ -179,25 +210,31 @@ test(
       .toBeGreaterThan(4);
     await page.getByRole("button", { name: "Back to reading library" }).click();
     await page
-      .getByRole("button", { name: "Read an original Savi short story" })
+      .getByRole("button", { name: "Read an original Soak short story" })
       .click();
     await expect(
       page.getByRole("heading", { name: "雨の日の手紙", exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Book contents", exact: true })
       .click();
-    await page
+    const contents = page.getByRole("dialog", { name: "Book contents" });
+    await contents.getByText("Chapters", { exact: true }).click();
+    await contents
       .getByRole("button", { name: "二 · 駅までの道", exact: true })
       .click();
     await expect(
       page.getByRole("heading", { name: "二 · 駅までの道", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to reading library" }).click();
-    await expect(page.getByRole("button", { name: /雨の日の手紙/ }))
-      .toBeVisible();
-    await expect(page.getByRole("button", {
-      name: "Read an original Savi short story",
-    })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /雨の日の手紙/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: "Read an original Soak short story",
+      }),
+    ).toHaveCount(0);
   },
 );

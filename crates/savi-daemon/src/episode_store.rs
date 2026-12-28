@@ -91,6 +91,30 @@ pub fn store_lock(capture_id: &str) -> Arc<StoreLock> {
     )
 }
 
+fn library_id_key(id: &str) -> String {
+    if cfg!(windows) {
+        id.to_lowercase()
+    } else {
+        id.to_owned()
+    }
+}
+
+/// Reservation shared by vacant-path writers and new take stores.
+pub(crate) fn library_id_lock(library: &Path, id: &str) -> Arc<StoreLock> {
+    store_lock(&library_id_key(&format!(
+        "@library-id:{}/{id}",
+        library.display()
+    )))
+}
+
+pub(crate) fn recording_lock(
+    library: &Path,
+    id: &str,
+    capture_id: Option<&str>,
+) -> Arc<StoreLock> {
+    capture_id.map_or_else(|| library_id_lock(library, id), store_lock)
+}
+
 /// A RE-ENTRANT mutex guarding one episode store (see [`store_lock`]).
 ///
 /// Re-entrancy is the point: the lock is taken at every entry point that
@@ -110,6 +134,8 @@ struct StoreLockState {
     holder: Option<std::thread::ThreadId>,
     depth: usize,
     pending_finishes: usize,
+    finished_generation: Option<u32>,
+    published_capture_subtitles: Option<(u32, String)>,
 }
 
 impl StoreLock {
@@ -119,6 +145,8 @@ impl StoreLock {
                 holder: None,
                 depth: 0,
                 pending_finishes: 0,
+                finished_generation: None,
+                published_capture_subtitles: None,
             }),
             free: Condvar::new(),
         }
@@ -134,7 +162,7 @@ impl StoreLock {
             .unwrap_or_else(|e| e.into_inner())
             .pending_finishes += 1;
         PendingFinish {
-            lock: Arc::clone(self),
+            lock: Some(Arc::clone(self)),
         }
     }
 
@@ -143,6 +171,45 @@ impl StoreLock {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pending_finishes
+    }
+
+    /// These two methods are called while holding the episode store guard.
+    /// The watermark only describes overlapping capture finishes.
+    pub(crate) fn newer_capture_subtitle_format(
+        &self,
+        generation: u32,
+    ) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .published_capture_subtitles
+            .as_ref()
+            .filter(|(published, _)| *published > generation)
+            .map(|(_, format)| format.clone())
+    }
+
+    pub(crate) fn note_capture_subtitles(&self, generation: u32, format: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending_finishes != 0 {
+            state.published_capture_subtitles =
+                Some((generation, format.into()));
+        }
+    }
+
+    fn release_finish(&self, success: Option<u32>) -> Option<u32> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.finished_generation = state.finished_generation.max(success);
+        state.pending_finishes -= 1;
+        if state.pending_finishes != 0 {
+            return None;
+        }
+        state.published_capture_subtitles = None;
+        state.finished_generation.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held_by_current_thread(&self) -> bool {
+        self.state.lock().unwrap().holder == Some(std::thread::current().id())
     }
 
     /// Block until this thread owns the store. A thread that already owns it
@@ -167,14 +234,20 @@ impl StoreLock {
 /// panic unwind) makes cleanup accounting fail-safe without conflating other
 /// store-lock users with queued finishes.
 pub struct PendingFinish {
-    lock: Arc<StoreLock>,
+    lock: Option<Arc<StoreLock>>,
+}
+
+impl PendingFinish {
+    pub(crate) fn complete(mut self, success: Option<u32>) -> Option<u32> {
+        self.lock.take().unwrap().release_finish(success)
+    }
 }
 
 impl Drop for PendingFinish {
     fn drop(&mut self) {
-        let mut state =
-            self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.pending_finishes = state.pending_finishes.saturating_sub(1);
+        if let Some(lock) = self.lock.take() {
+            lock.release_finish(None);
+        }
     }
 }
 
@@ -329,6 +402,10 @@ struct EpisodeRecord {
     /// drifts, so the episode file never moves out from under the user.
     library_id: String,
     take_order: Vec<String>,
+    #[serde(default)]
+    sync_owner: Option<String>,
+    #[serde(default)]
+    sync_generation: Option<String>,
     #[serde(default = "one")]
     next_take_seq: u64,
 }
@@ -398,30 +475,47 @@ impl EpisodeStore {
             return Ok(store);
         }
 
-        let library_id = assign_library_id(
-            library_dir,
-            capture_id,
-            show.as_deref(),
-            title.as_deref(),
-        );
-        let record = EpisodeRecord {
-            episode_id: episode_id.to_string(),
-            capture_id: capture_id.to_string(),
-            show,
-            show_id,
-            title,
-            lang,
-            subtitles_format: subtitles_format.to_string(),
-            library_id,
-            take_order: Vec::new(),
-            next_take_seq: 1,
-        };
-        let store = EpisodeStore {
-            dir: episodes_root(library_dir).join(capture_id),
-            record,
-        };
-        store.persist()?;
-        Ok(store)
+        loop {
+            let library_id = assign_library_id(
+                library_dir,
+                capture_id,
+                show.as_deref(),
+                title.as_deref(),
+            )?;
+            let reservation = library_id_lock(library_dir, &library_id);
+            let _reserved = reservation.lock();
+            // A restore or another capture may have claimed the path after
+            // the scan. Publish the record before releasing the reservation.
+            if assign_library_id(
+                library_dir,
+                capture_id,
+                show.as_deref(),
+                title.as_deref(),
+            )? != library_id
+            {
+                continue;
+            }
+            let record = EpisodeRecord {
+                episode_id: episode_id.to_string(),
+                capture_id: capture_id.to_string(),
+                show,
+                show_id,
+                title,
+                lang,
+                subtitles_format: subtitles_format.to_string(),
+                library_id,
+                take_order: Vec::new(),
+                sync_owner: None,
+                sync_generation: Some(uuid::Uuid::new_v4().to_string()),
+                next_take_seq: 1,
+            };
+            let store = EpisodeStore {
+                dir: episodes_root(library_dir).join(capture_id),
+                record,
+            };
+            store.persist()?;
+            return Ok(store);
+        }
     }
 
     /// Propagate the latest-read show name to every sibling store of the same
@@ -482,6 +576,7 @@ impl EpisodeStore {
         library_dir: &Path,
         library_id: &str,
     ) -> Result<Option<EpisodeStore>, CaptureError> {
+        let id_key = library_id_key(library_id);
         let entries = match std::fs::read_dir(episodes_root(library_dir)) {
             Ok(e) => e,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -492,7 +587,7 @@ impl EpisodeStore {
             if let Ok(raw) = std::fs::read_to_string(path.join(RECORD_FILE)) {
                 if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw)
                 {
-                    if record.library_id == library_id {
+                    if library_id_key(&record.library_id) == id_key {
                         return Ok(Some(EpisodeStore { dir: path, record }));
                     }
                 }
@@ -562,6 +657,22 @@ impl EpisodeStore {
             .join(format!("subtitles.{}", self.record.subtitles_format))
     }
 
+    pub(crate) fn has_alternate_subtitles(&self) -> Result<bool, CaptureError> {
+        let current = self.subtitles_path();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("subtitles.")
+                && entry.path() != current
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Read one take's metadata. Errors if the take id is unknown.
     pub fn take(&self, take_id: &str) -> Result<TakeRecord, CaptureError> {
         let raw = std::fs::read_to_string(self.take_record_path(take_id))
@@ -585,6 +696,53 @@ impl EpisodeStore {
     ) -> Result<(), CaptureError> {
         std::fs::create_dir_all(&self.dir)?;
         std::fs::write(self.dir.join(format!("subtitles.{format}")), content)?;
+        Ok(())
+    }
+
+    pub(crate) fn sync_revision(&self) -> (Option<&str>, u64) {
+        (
+            self.record.sync_generation.as_deref(),
+            self.record.next_take_seq,
+        )
+    }
+
+    pub(crate) fn sync_owner(&self) -> Option<&str> {
+        self.record.sync_owner.as_deref()
+    }
+
+    pub(crate) fn may_sync_to(&self, owner: &str) -> bool {
+        self.sync_owner() == Some(owner)
+    }
+
+    pub(crate) fn add_captured_take(
+        &mut self,
+        audio_src: &Path,
+        covered: Vec<(i64, i64)>,
+        created_at_ms: i64,
+        owner: Option<&str>,
+    ) -> Result<String, CaptureError> {
+        // Existing unidentified audio, or a mix of recordings from different
+        // accounts, stays local. Never adopt it on a new capture or sync.
+        if self.record.next_take_seq == 1 && self.record.take_order.is_empty() {
+            self.record.sync_owner = owner.map(str::to_owned);
+        } else if self.record.sync_owner.as_deref() != owner {
+            self.record.sync_owner = None;
+        }
+        self.add_take_inner(audio_src, covered, created_at_ms, None)
+    }
+
+    /// Publish the file before switching readers to its format.
+    /// The caller holds the episode store lock.
+    pub(crate) fn publish_subtitles(
+        &mut self,
+        content: &str,
+        format: &str,
+    ) -> Result<(), CaptureError> {
+        self.write_subtitles(content, format)?;
+        if self.record.subtitles_format != format {
+            self.record.subtitles_format = format.to_owned();
+            self.persist()?;
+        }
         Ok(())
     }
 
@@ -731,7 +889,7 @@ fn assign_library_id(
     capture_id: &str,
     show: Option<&str>,
     title: Option<&str>,
-) -> String {
+) -> Result<String, CaptureError> {
     let safe_show = show
         .and_then(sanitize)
         .unwrap_or_else(|| "Unknown Show".to_string());
@@ -751,23 +909,35 @@ fn assign_library_id(
             {
                 if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw)
                 {
-                    taken.insert(record.library_id);
+                    taken.insert(library_id_key(&record.library_id));
                 }
             }
         }
     }
 
+    // A standalone restore or ingest may already occupy the deliverable path.
+    // A new take store cannot establish ownership of those existing artifacts.
+    let available = |id: &str| {
+        !taken.contains(&library_id_key(id))
+            && ["m4a", "sidecar.json", "recap.m4a"].iter().all(|suffix| {
+                !library_dir.join(format!("{id}.{suffix}")).exists()
+            })
+    };
     let base = format!("{safe_show}/{safe_episode}");
-    if !taken.contains(&base) {
-        return base;
+    if available(&base) {
+        return Ok(base);
     }
     for n in 2..10_000 {
         let candidate = format!("{safe_show}/{safe_episode} ({n})");
-        if !taken.contains(&candidate) {
-            return candidate;
+        if available(&candidate) {
+            return Ok(candidate);
         }
     }
-    base
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "Could not reserve a unique episode path",
+    )
+    .into())
 }
 
 /// Per-library-id store metadata for the episode list.
@@ -936,13 +1106,30 @@ pub fn delete_episode_artifacts(
     library_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let discovered = EpisodeStore::find_by_library_id(library_dir, library_id)?;
-    let lock_key = discovered
-        .as_ref()
-        .map(|store| store.capture_id().to_string())
-        .unwrap_or_else(|| library_id.to_string());
-    let lock = store_lock(&lock_key);
+    let lock = recording_lock(
+        library_dir,
+        library_id,
+        discovered.as_ref().map(EpisodeStore::capture_id),
+    );
     let _serialized = lock.lock();
     delete_episode_artifacts_unlocked(library_dir, library_id)
+}
+
+const RESTORED_SUBTITLES_SUFFIX: &str = "subtitles.txt";
+const RESTORE_REVISION_SUFFIX: &str = "restore-revision";
+
+pub(crate) fn restored_subtitles_path(
+    library_dir: &Path,
+    library_id: &str,
+) -> PathBuf {
+    library_dir.join(format!("{library_id}.{RESTORED_SUBTITLES_SUFFIX}"))
+}
+
+pub(crate) fn restore_revision_path(
+    library_dir: &Path,
+    library_id: &str,
+) -> PathBuf {
+    library_dir.join(format!("{library_id}.{RESTORE_REVISION_SUFFIX}"))
 }
 
 pub(crate) fn delete_episode_artifacts_unlocked(
@@ -950,7 +1137,13 @@ pub(crate) fn delete_episode_artifacts_unlocked(
     library_id: &str,
 ) -> Result<Vec<String>, CaptureError> {
     let mut deleted = Vec::new();
-    for suffix in ["m4a", "sidecar.json", "recap.m4a"] {
+    for suffix in [
+        "m4a",
+        "sidecar.json",
+        "recap.m4a",
+        RESTORED_SUBTITLES_SUFFIX,
+        RESTORE_REVISION_SUFFIX,
+    ] {
         let rel = format!("{library_id}.{suffix}");
         match std::fs::remove_file(library_dir.join(&rel)) {
             Ok(()) => deleted.push(rel),

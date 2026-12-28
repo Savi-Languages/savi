@@ -1,5 +1,10 @@
+import KanjiCard from "./KanjiCard";
+import Icon from "./Icon";
+import ReviewDetailsSheet from "./ReviewDetailsSheet";
+import SubtitleContext from "./SubtitleContext";
+import { speak } from "../lib/speech";
 import type { ReadingStudyCache } from "../lib/readingStudyCache";
-import { frontAudioEnabled } from "../lib/reviewCard";
+import CardPreferences from "./CardPreferences";
 import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
@@ -87,6 +92,44 @@ export function safeCardNode(
     ].includes(tag)
   )
     return null;
+  if (el.classList.contains("kanji-block")) {
+    const glyph = el.querySelector(".kanji-char")?.textContent?.trim();
+    if (glyph && /^\p{Script=Han}$/u.test(glyph)) {
+      const field = (name: string) =>
+        el.querySelector(name)?.textContent?.trim();
+      const readings = (label: string) =>
+        Array.from(el.querySelectorAll(".kanji-reading-row"))
+          .filter(
+            (row) =>
+              row.querySelector(".kanji-reading-label")?.textContent?.trim() ===
+              label,
+          )
+          .flatMap((row) =>
+            Array.from(
+              row.querySelectorAll(".kanji-reading-chip"),
+              (node) => node.textContent?.trim() || "",
+            ).filter(Boolean),
+          );
+      const story = Array.from(el.querySelectorAll(".kanji-story")).find(
+        (node) =>
+          node.querySelector(".kanji-story-src")?.textContent?.trim() === "RTK",
+      );
+      return (
+        <KanjiCard
+          key={key}
+          kanji={glyph}
+          keyword={field(".kanji-meaning")}
+          on={readings("音")}
+          kun={readings("訓")}
+          components={field(".kanji-comp")
+            ?.replace(/^構成[:：]\s*/, "")
+            .split(/[,;]\s*/)}
+          examples={field(".kanji-examples")?.replace(/^例[：:\s]+/, "")}
+          communityStory={story?.textContent?.trim().replace(/^RTK\s*/, "")}
+        />
+      );
+    }
+  }
   // Legacy Anki cards may contain both personal and community mnemonics.
   // Only render explicitly sourced RTK stories; do not guess unlabelled ones.
   if (
@@ -142,57 +185,42 @@ export function safeCardNode(
   );
 }
 export function CardDisplayOptions({
-  children,
   value,
   onChange,
 }: {
-  children?: React.ReactNode;
   value: CardDisplay;
   onChange: (v: CardDisplay) => void;
 }) {
-  const [frontAudio, setFrontAudio] = useState(frontAudioEnabled);
+  const [open, setOpen] = useState(false);
   return (
-    <details className="rounded-xl border border-border p-3 text-sm">
-      <summary className="cursor-pointer font-medium">Card display</summary>
-      <p className="mt-2 text-muted">
-        Choose what appears after Show answer. Saved on this device.
-      </p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={frontAudio}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              setFrontAudio(checked);
-              try {
-                localStorage.setItem("savi.frontAudio", checked ? "on" : "off");
-              } catch {
-                /* storage disabled */
-              }
-            }}
-          />
-          Show play button before the answer
-        </label>
-        {children}
-        {Object.entries(cardSections).map(([key, label]) => (
-          <label key={key} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={value[key as CardSection]}
-              onChange={(e) => onChange({ ...value, [key]: e.target.checked })}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-    </details>
+    <>
+      <button
+        type="button"
+        className="coast-sheet-row episode-display-open"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="sliders" size={20} />
+        <span>Card display</span>
+      </button>
+      {open && (
+        <CardPreferences
+          episode
+          value={value}
+          onChange={onChange}
+          close={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 export default function ReviewCardDetails({
   item,
   display,
   kanjiFirst = false,
+  episodeCard = false,
+  insideSheet = false,
+  onDisplayChange,
   onStudyNotes,
   studyCache,
   studyContext = "",
@@ -200,16 +228,22 @@ export default function ReviewCardDetails({
   item: WatchReviewItem;
   display: CardDisplay;
   kanjiFirst?: boolean;
+  episodeCard?: boolean;
+  insideSheet?: boolean;
+  onDisplayChange?: (value: CardDisplay) => void;
   onStudyNotes?: (text: string) => void;
   studyCache?: ReadingStudyCache;
   studyContext?: string;
 }) {
+  const [detailId, showDetail] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     setScreenshot(null);
     if (display.screenshot)
-      void watchReviewRequest<{ dataUrl?: string }>(`/${item.id}/screenshot`)
+      void watchReviewRequest<{ dataUrl?: string }>(
+        `/${encodeURIComponent(item.id)}/screenshot`,
+      )
         .then((r) => {
           if (
             alive &&
@@ -466,22 +500,25 @@ export default function ReviewCardDetails({
     }
     if (key === "kanji" && !elements.length)
       return <OfflineKanjiDetails key={key} term={item.focus} mnemonics />;
-    if (!elements.length && key !== "context") return null;
+    if (!elements.length) return null;
+    if (key === "context") {
+      if (card.source === "savi" && !card.enriched) return null;
+      const hasExplanation = elements.some((element) => {
+        const body = element.cloneNode(true) as Element;
+        body
+          .querySelectorAll(".section-title, .ctx-translation")
+          .forEach((node) => node.remove());
+        return body.textContent?.trim();
+      });
+      if (!hasExplanation) return null;
+    }
     return (
-      <section key={key} aria-label={cardSections[key]} className="space-y-2">
-        {key === "context" && !onStudyNotes && (
-          <ReviewPromptEditor
-            key={item.id}
-            item={item}
-            card={card}
-            onRegenerated={(next) => {
-              setGenerationError("");
-              setCard(next);
-            }}
-            disabled={enriching}
-            onBusyChange={setEditing}
-          />
-        )}
+      <section
+        key={key}
+        data-card-section={key}
+        aria-label={cardSections[key]}
+        className={key === "kanji" ? "coast-kanji-grid" : "space-y-2"}
+      >
         <h3 className="font-medium">
           {cardSections[key]}
           {key === "pitch" && card.source === "savi" ? " · AI suggestion" : ""}
@@ -490,35 +527,52 @@ export default function ReviewCardDetails({
       </section>
     );
   };
+  const inline: CardSection[] = kanjiFirst
+    ? ["kanji"]
+    : ["reading", "meaning", "kanji"];
+  const reading = sections.reading?.[0]?.textContent?.trim();
+  const useFollowUp = episodeCard || insideSheet;
   const extraDetails = (
     <div className="space-y-4">
       {passageDetails}
+      {!chatFallback && display.context && !onStudyNotes && !useFollowUp && (
+        <ReviewPromptEditor
+          key={item.id}
+          item={item}
+          card={card}
+          onRegenerated={(next) => {
+            setGenerationError("");
+            setCard(next);
+          }}
+          disabled={enriching}
+          onBusyChange={setEditing}
+        />
+      )}
       {!chatFallback && (card.source === "anki" || card.enriched) && (
         <p className="text-xs text-muted">
           {card.source === "anki"
-            ? "From your existing Anki Savi card"
+            ? "From your imported Anki card"
             : "Dictionary readings and kanji · AI-generated explanations"}
         </p>
       )}
-      {card.source === "savi" && !card.enriched && !display.context && (
-        <button
-          type="button"
-          disabled={enriching || editing}
-          onClick={() => void generateDetails()}
-          className={
-            "w-full rounded-xl bg-accent px-4 py-3 font-medium " +
-            "text-accent-ink disabled:opacity-50 sm:w-auto"
-          }
-        >
-          {enriching ? (
-            <LoadingLabel>Generating AI details…</LoadingLabel>
-          ) : generationError ? (
-            "Retry AI details"
-          ) : (
-            "Generate AI details"
-          )}
-        </button>
-      )}
+      {card.source === "savi" &&
+        !card.enriched &&
+        (useFollowUp || !display.context) && (
+          <button
+            type="button"
+            disabled={enriching || editing}
+            onClick={() => void generateDetails()}
+            className="coast-generate-details"
+          >
+            {enriching ? (
+              <LoadingLabel>Generating AI details…</LoadingLabel>
+            ) : generationError ? (
+              "Retry AI details"
+            ) : (
+              "Generate AI details"
+            )}
+          </button>
+        )}
       {enriching && (
         <ReviewLoadingIndicator
           label={"AI is generating your explanation… You can keep reviewing."}
@@ -530,20 +584,84 @@ export default function ReviewCardDetails({
         </p>
       )}
       {visibleSections
-        .filter((key) => !kanjiFirst || key !== "kanji")
+        .filter(
+          (key) => !inline.includes(key) && !(episodeCard && key === "pitch"),
+        )
         .map(renderSection)}
     </div>
   );
   return (
-    <div className="space-y-4 border-t border-border pt-4">
-      {kanjiFirst && display.kanji && renderSection("kanji")}
+    <div
+      data-episode-details={episodeCard || undefined}
+      className="space-y-4 border-t border-border pt-4"
+    >
+      {inline.filter((key) => visibleSections.includes(key)).map(renderSection)}
       {kanjiFirst ? (
         <details open className="reading-study-disclosure">
           <summary>Examples and AI explanation</summary>
           {extraDetails}
         </details>
-      ) : (
+      ) : episodeCard ? (
+        <>
+          <button
+            className="episode-detail-trigger"
+            aria-haspopup="dialog"
+            onClick={() => showDetail(item.id)}
+          >
+            Card details
+          </button>
+          <ReviewDetailsSheet
+            key={JSON.stringify([
+              item.episodeId,
+              item.id,
+              item.lang,
+              item.focus,
+              item.lineText,
+            ])}
+            open={detailId === item.id}
+            episode
+            display={display}
+            onDisplayChange={onDisplayChange}
+            close={() => showDetail(null)}
+            lang={item.lang}
+            word={item.focus}
+            reading={reading}
+            source={item.episodeTitle || item.show}
+            sentence={item.lineText}
+            meaning={item.meaning ?? ""}
+          >
+            <div className="review-followup episode-detail-content">
+              <div className="recall-word">
+                <strong lang={item.lang}>{item.focus}</strong>
+                {display.reading && reading && (
+                  <span lang={item.lang}>{reading}</span>
+                )}
+                <button
+                  aria-label="Play word"
+                  onClick={() => speak(reading || item.focus, item.lang)}
+                >
+                  <Icon name="volume" size={18} />
+                </button>
+              </div>
+              {item.meaning && <p>{item.meaning}</p>}
+              {display.pitch && renderSection("pitch")}
+              <h3>{item.episodeTitle}</h3>
+              <SubtitleContext
+                line={item.lineText}
+                lang={item.lang}
+                focus={item.focus}
+              />
+              {extraDetails}
+            </div>
+          </ReviewDetailsSheet>
+        </>
+      ) : insideSheet ? (
         extraDetails
+      ) : (
+        <details open key={item.id} className="reading-study-disclosure">
+          <summary>Examples and AI explanation</summary>
+          {extraDetails}
+        </details>
       )}
     </div>
   );

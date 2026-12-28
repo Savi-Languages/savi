@@ -4,6 +4,7 @@ import {
   getTranscriptSync,
   loadTranscriptSync,
 } from "./transcriptSyncSettings";
+import type { DrainResult } from "./offlineQueue";
 import { withRequestTimeout } from "./requestTimeout";
 
 export async function pendingProgress() {
@@ -50,7 +51,7 @@ async function syncReading(repository: ReadingRepository) {
     await repository.syncAll(pending);
 }
 
-const runs = new Map<string, Promise<void>>();
+const runs = new Map<string, Promise<DrainResult>>();
 const listeners = new Set<() => void>();
 export function onProgressSync(listener: () => void) {
   listeners.add(listener);
@@ -72,8 +73,14 @@ export async function syncAccountProgress() {
   ])
     .then((results) => {
       if (scope !== readingAccountScope()) throw Error("Account changed");
-      if (results.some((result) => result.status === "rejected"))
+      const [activity, listening, reading] = results;
+      if (
+        activity.status === "rejected" ||
+        listening.status === "rejected" ||
+        reading.status === "rejected"
+      )
         throw Error("Some changes could not sync.");
+      return activity.value;
     })
     .finally(() => {
       runs.delete(scope);

@@ -6,10 +6,18 @@ Changing any of those calls for its own compatibility plan.
 
 ## Start here
 
-The first slice is the Shows / Books switch and the Learning time / Words
-switch. Try the real web fixture at `/qa/reading.html?shows&library`.
-Use the existing navigation to open Stats. This slice changes the controls
-only. It does not introduce Home, Saved, a new scheduler or a global theme.
+Try the web fixture at `/qa/reading.html?shows&library`. The shared app
+shell has Home, Library, Review, Stats and Settings. The root URL opens
+`/home`. Existing Library and Reader URLs still work. Home uses the current
+language and account's reading summaries. Its illustration is a shared
+fallback. Image and title open the same Reader. Back follows the stored
+entry page. Saved under Stats groups passage bookmarks by book and links
+to episode review. It does not list individual saved words or phrases yet.
+
+Appearance and flashcard button count are local device preferences.
+Simple grading exposes ratings 1 and 3. The four-button preference also
+allows 2 and 4. Both use the existing scheduler. Keep answer visibility
+and shortcut eligibility in sync with the rendered buttons.
 
 | Decision | Owner |
 | --- | --- |
@@ -145,11 +153,12 @@ Failures save actual, expected and highlighted differences under the private
 
 The [reference](../apps/web/qa/coast-reference.ts) freezes the appearance of
 the switches from Soak Coast Studio, December 2026. In Studio open
-`?review#android/shows`, then `books`, `stats` and `vocabulary` in both
+`?review#android/shows`, then `books`, `stats`, `vocabulary` and `saved` in both
 themes. The pill radius, 4 px inset, 2 px gap, label sizes, colors and shadow
-come from those rendered controls. The app keeps its 48 px touch targets,
-host fonts and existing two Stats actions. Studio also has Saved. The test
-exercises each theme on the switch itself and compares only that region.
+come from those rendered controls. The app keeps its host fonts and a 48 px
+minimum button height. Learning time can wrap within its button on a narrow
+phone. Saved is the third Stats action. The test exercises each theme on
+the switch itself and compares only that region.
 
 The [browser test](../apps/web/qa/coast.visual.spec.ts) drives the real views
 with synthetic data. It renders the independent reference at the same location
@@ -160,9 +169,32 @@ and a reproducible fixture. Keep interaction checks for focus and routing.
 
 ## Rollback
 
-This first slice writes no account data, flags, routes or schema. Revert the
-slice as one change before dependent views land. Later changes should tolerate
-old URLs and existing persisted values for the entire rollout. Keep each
-surface independently reversible. Revert presentation separately from
-compatible data readers. Test a return to the older client with a pending
-queue before removing recovery code.
+Older clients ignore `soak.appearance` and `soak.review.grades`. They fall
+back to Library for Home and to learning time for Saved. Keep persisted
+ratings, bookmarks and offline queues intact when reverting presentation.
+Test a return to the older client with a pending queue before removing
+recovery code.
+
+## Five-screen visual pilot
+
+Open `/qa/coast-five.html?review#home` on the web dev server. The other entries are
+`#shows`, `#reader`, `#answer` and `#stats`. These views use the shared React
+components in `packages/ui/src/coast/studio`. The preview adapter supplies
+the Japanese data in `apps/web/qa/coast-five.json`. The review query selects
+the original illustrated covers, Discover shortcut and plain mnemonic.
+Omit the query to exercise current defaults including the shared kanji
+card. Keep the fixture and simulated Android bars out of production.
+
+The reference PNGs in `apps/web/qa/studio-android` came from the approved
+Soak Coast Studio HTML with `?review#android/home` and the corresponding
+four screen IDs. Capture the device element at 412 by 892, light mode,
+reduced motion, Windows Chromium. Never refresh the references from the
+React output. The test compares every pixel and allows a channel difference
+of seven only inside the lower 30-pixel corners of the rounded frame.
+
+On Windows run
+`pnpm --filter @savi/web exec playwright test coast-five.spec.ts --project=desktop`.
+The desktop project provides the Windows Chromium rasterizer. The app frame
+it captures is Android. This check covers visual fidelity of five initial
+states. Check navigation, live data, audio, progress and grading separately
+before switching a route to these components.

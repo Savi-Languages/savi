@@ -104,7 +104,28 @@ main_tip="$(commit main-tap)"
 expect "main touched tap/ after fork, branch did not" false \
   "$main_tip" "$head_docs"
 
+expect "empty push" false "$main_tip" "$main_tip" push
 expect "workflow_dispatch" true "$base" "$head_docs" workflow_dispatch
+both='["macos-latest","windows-latest"]'
+expect_hosts() {
+  local event="$1" ref="$2" windows="$3" want="$4"
+  local output="$work/hosts.txt"
+  : > "$output"
+  GATE_EVENT="$event" GATE_REF="$ref" GATE_WINDOWS_ONLY="$windows" \
+    GITHUB_OUTPUT="$output" bash "$gate" "$base" "$main_tip" > /dev/null
+  if grep -Fxq "hosts=$want" "$output" \
+    && grep -Fxq platforms=true "$output"; then
+    pass=$((pass + 1)); echo "ok   - $event $ref hosts $want"
+  else
+    fail=$((fail + 1)); echo "FAIL - $event $ref expected $want"
+  fi
+}
+expect_hosts workflow_dispatch refs/heads/topic true '["windows-latest"]'
+expect_hosts workflow_dispatch refs/heads/topic false "$both"
+expect_hosts workflow_dispatch refs/heads/topic "" "$both"
+expect_hosts workflow_dispatch refs/heads/main true "$both"
+expect_hosts workflow_dispatch refs/tags/v1 true "$both"
+expect_hosts push refs/heads/main true "$both"
 expect "label 'platform tests'" true "$base" "$head_docs" pull_request \
   $'other\nplatform tests'
 expect "an unrelated label" false "$base" "$head_docs" pull_request \

@@ -27,6 +27,7 @@ JSON body (`EpisodeTranscriptBody`):
 | `200 OK` | Body `{ "ok": true }`. |
 | `400 Bad Request` | `episodeId` or `content` empty (`{ "error": "episodeId required" }` / `"content required"`). |
 | `401 Unauthorized` | Missing/wrong token. |
+| `409 Conflict` | The stored capture belongs to a different sync account or the request cannot verify its owner. The captured track is kept. |
 | `500 Internal Server Error` | Transcript task / write failure. |
 
 ```json
@@ -35,7 +36,7 @@ JSON body (`EpisodeTranscriptBody`):
 
 ## Behaviour
 
-Writes the track to `<library>/.episodes/<safe(episodeId)>/subtitles.<ext>` off the request thread (`spawn_blocking`), creating the dir as needed. This is exactly where `episode_transcript(...)` reads from when computing the episode gist for `/v2/segment`, `/v2/explain`, and `/v2/anki/mine` — so the whole-episode scene lens works even when the user only hover-mines and never records. Idempotent: re-sending the same track overwrites with identical bytes (the gist cache key is unchanged); a later real capture writes the same path harmlessly. The extension sends `currentSubtitles()` once per episode. No event rows written.
+Writes the track to `<library>/.episodes/<safe(episodeId)>/subtitles.<ext>` off the request thread (`spawn_blocking`), creating the dir as needed. This is exactly where `episode_transcript(...)` reads from when computing the episode gist for `/v2/segment`, `/v2/explain`, and `/v2/anki/mine` — so the whole-episode scene lens works even when the user only hover-mines and never records. Repeat uploads of the same track keep the gist cache key. The route shares the capture lock and checks the recorded sync owner before replacing a captured track. The extension sends `currentSubtitles()` once per episode. No event rows written.
 
 ## Related
 

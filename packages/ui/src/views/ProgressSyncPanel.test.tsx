@@ -144,3 +144,15 @@ it("a failed queue does not block other progress", async () => {
   expect(screen.getByText(/2 study events/)).toBeTruthy();
   expect(playback).toHaveBeenCalledOnce();
 });
+
+it("reports listening events that need repair", async () => {
+  vi.mocked(queue.drain).mockResolvedValue({
+    posted: 1,
+    remaining: 1,
+    conflicts: 1,
+  });
+  vi.mocked(queue.count).mockResolvedValue(1);
+  render(<ProgressSyncPanel />);
+  fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
+  expect(await screen.findByText(/needs sync repair/)).toBeTruthy();
+});

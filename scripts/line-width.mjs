@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// The browser workspace has its own Prettier check.
 // Use --all to see every violation. Preserve prompt text when wrapping
 // literals, since a new line can change what the model receives.
 
@@ -39,6 +40,8 @@ export const EXCLUDED = [
 ];
 
 export function isChecked(path) {
+  // Only this imported Yarn project uses its upstream 120-column formatter.
+  if (path.startsWith("apps/extension/")) return false;
   if (EXCLUDED.some((bad) => `/${path}`.includes(bad))) return false;
   return EXTENSIONS.some((ext) => path.endsWith(ext));
 }

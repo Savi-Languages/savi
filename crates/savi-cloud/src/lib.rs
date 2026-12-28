@@ -27,6 +27,11 @@ pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
 pub mod reading;
+pub mod reading_evidence_cache;
+pub mod reading_knowledge;
+mod review_card;
+mod review_lookup;
+pub mod review_pipeline;
 pub mod routes;
 pub mod scene_coach;
 pub mod shows;
@@ -34,7 +39,8 @@ pub mod sim;
 pub mod store;
 pub mod stt;
 pub mod stt_route;
-pub mod study;
+mod study;
+mod study_coverage;
 pub mod supersense;
 mod target_dictionary;
 pub mod targets;
@@ -63,6 +69,8 @@ pub struct AppState {
     /// Belongs to the instance, not the process: it is only valid for the
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
+    pub reading_evidence_cache: reading_evidence_cache::ReadingEvidenceCache,
+    pub coverage_cache: study_coverage::CoverageCache,
     /// The built `GET /v2/words/{lang}/distribution` response, memoised
     /// against the fold it was built from (SV-26). Separate from `deck_cache`
     /// because the expensive half of that endpoint is NOT the fold — it is the
@@ -127,10 +135,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // reached through the same-origin Firebase `/v2/**` proxy (and matches
         // the daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
-        .route("/v2/tokenize", post(study::tokenize))
-        .route("/v2/study/episode", post(study::episode))
-        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
-        .route("/v2/review/card", post(study::review_card))
+        .route(
+            "/v2/study/coverage",
+            post(study_coverage::coverage)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route(
             "/v2/reading",
             get(reading::list)
@@ -140,14 +149,58 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/reading/{id}", get(reading::get).put(reading::update))
         .route("/v2/reading/{id}/evidence", get(reading::evidence))
         .route(
+            "/v2/review-worker/health",
+            get(review_pipeline::worker_health),
+        )
+        .route(
             "/v2/watch-review",
             get(watch_review::list).post(watch_review::save),
+        )
+        .route(
+            "/v2/watch-review/vocabulary",
+            get(review_pipeline::vocabulary),
+        )
+        .route(
+            "/v2/watch-review/reconcile",
+            post(review_pipeline::reconcile_legacy),
+        )
+        .route(
+            "/v2/watch-review/retry",
+            post(review_pipeline::retry_failed),
+        )
+        .route("/v2/watch-review/prepare", post(review_pipeline::prepare))
+        .route(
+            "/v2/watch-review/content",
+            get(review_pipeline::content::get)
+                .put(review_pipeline::content::commit)
+                .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/v2/watch-review/analysis/{id}",
+            get(review_pipeline::status).post(review_pipeline::retry),
+        )
+        .route(
+            "/v2/watch-review/baseline",
+            put(review_pipeline::bootstrap)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
         .route(
             "/v2/watch-review/discover",
             get(watch_discovery::status).post(watch_discovery::discover),
         )
-        .route("/v2/watch-review/episodes", get(watch_shelf::browse))
+        .route("/v2/review/card", post(review_card::review_card))
+        .route(
+            "/v2/study/episode",
+            // Escaped JSON may need six bytes per decoded ASCII byte.
+            post(study::episode)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route("/v2/tokenize", post(review_lookup::tokenize))
+        .route("/v2/dict/{lang}/{term}", get(review_lookup::dictionary))
+        .route(
+            "/v2/watch-review/episodes",
+            get(watch_shelf::browse).head(watch_shelf::available),
+        )
         .route("/v2/watch-review/activity", get(watch_shelf::activity))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route(
@@ -158,7 +211,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/watch-review/{id}", put(watch_review::rate))
         .route(
             "/v2/watch-review/{id}/targets",
-            post(watch_review::add_targets),
+            get(watch_review::saved_targets).post(watch_review::add_targets),
         )
         .route(
             "/v2/watch-review/{id}/screenshot",
@@ -411,8 +464,15 @@ fn cors_layer() -> CorsLayer {
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
             origin.to_str().map(is_allowed_web_origin).unwrap_or(false)
         }))
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .expose_headers([header::RETRY_AFTER])
 }
 
 #[cfg(test)]
@@ -433,7 +493,63 @@ mod no_store_tests {
 
 #[cfg(test)]
 mod cors_tests {
-    use super::is_allowed_web_origin;
+    use super::{cors_layer, is_allowed_web_origin};
+
+    #[tokio::test]
+    async fn preview_can_read_retry_after_from_a_service_unavailable() {
+        use axum::body::Body;
+        use axum::http::{header, Request, StatusCode};
+        use axum::routing::get;
+        use axum::Router;
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(
+                "/v2/settings",
+                get(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [(header::RETRY_AFTER, "2")],
+                    )
+                }),
+            )
+            .layer(cors_layer());
+        let allowed = "https://savi-languages-prod--pr5-ab12cd.web.app";
+        for origin in [allowed, "https://evil.web.app"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get("/v2/settings")
+                        .header(header::ORIGIN, origin)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let headers = response.headers();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(headers[header::RETRY_AFTER], "2");
+            assert!(
+                !headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            );
+            if origin == allowed {
+                assert_eq!(
+                    headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                    origin
+                );
+                let exposed = headers[header::ACCESS_CONTROL_EXPOSE_HEADERS]
+                    .to_str()
+                    .unwrap();
+                assert!(exposed.split(',').any(|name| {
+                    name.trim().eq_ignore_ascii_case("retry-after")
+                }));
+            } else {
+                assert!(
+                    !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                );
+            }
+        }
+    }
 
     #[test]
     fn allows_our_live_and_preview_firebase_origins() {

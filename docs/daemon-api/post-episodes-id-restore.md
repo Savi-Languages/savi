@@ -26,11 +26,12 @@ JSON body (audio rides as base64 — the body limit on this route is 96 MiB):
 | --- | --- |
 | `200 OK` | `{ "ok": true, "episodeId": "Show/Ep1" }`. |
 | `400 Bad Request` | Invalid id, unparseable sidecar, or non-base64 audio/recap. Nothing is written. |
+| `409 Conflict` | The local episode belongs to a different sync account, or the desktop has different local files without a verified owner. Nothing is written. |
 | `500 Internal Server Error` | Filesystem write failure. |
 
 ## Behaviour
 
-Writes `<id>.m4a` (+ `.recap.m4a` if provided) then the sidecar **last** — the library lists by sidecar presence, so a mid-write failure never surfaces a half-written episode. Creates the `<show>/` directory as needed. An existing local episode at the same id is overwritten (restore is idempotent). No take store is created.
+Writes `<id>.m4a` (+ `.recap.m4a` if provided) then the sidecar **last** — the library lists by sidecar presence, so a mid-write failure never surfaces a half-written episode. Creates the `<show>/` directory as needed. An existing take store with a sync owner can only be updated by that verified account. On desktop, an unowned local copy can be completed with missing files or restored again with identical bytes. A conflict leaves the local recording intact and the Drive disconnect flow keeps the connection. No take store is created.
 
 ## Related
 

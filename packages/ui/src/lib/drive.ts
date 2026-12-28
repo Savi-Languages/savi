@@ -163,10 +163,36 @@ export class DriveClient {
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
   private generation = 0;
+  private pendingToken: Promise<string> | null = null;
+
+  private checkGeneration(start: number): void {
+    if (start !== this.generation) throw new Error("Drive session changed.");
+  }
 
   constructor(options: DriveClientOptions) {
     this.mintToken = options.mintToken;
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
+  }
+
+  /** Keep a sync's credentials and requests tied to its session. */
+  forSession(assertCurrent: () => void): DriveClient {
+    const guard =
+      (fetchFn: typeof fetch): typeof fetch =>
+      (input, init) => {
+        assertCurrent();
+        return fetchFn(input, init);
+      };
+    const scoped = new DriveClient({
+      mintToken: async () => {
+        assertCurrent();
+        const minted = await this.mintToken();
+        assertCurrent();
+        return minted;
+      },
+      fetchFn: guard(this.fetchFn),
+    });
+    if (this.uploadFetchFn) scoped.setUploadFetchFn(guard(this.uploadFetchFn));
+    return scoped;
   }
 
   setFetchFn(fn: typeof fetch): void {
@@ -191,6 +217,7 @@ export class DriveClient {
   clearToken(): void {
     this.generation++;
     this.cached = null;
+    this.pendingToken = null;
   }
 
   /** A valid access token, minting (or re-minting near expiry) as needed. */
@@ -198,16 +225,24 @@ export class DriveClient {
     if (this.cached && this.cached.expiresAtMs - TOKEN_SLACK_MS > now) {
       return this.cached.accessToken;
     }
-    const generation = this.generation;
-    const minted = await this.mintToken();
-    if (generation !== this.generation)
-      throw new Error("Account changed while connecting Drive");
-    this.cached = minted;
-    return minted.accessToken;
+    const start = this.generation;
+    this.pendingToken ??= this.mintToken()
+      .then((token) => {
+        this.checkGeneration(start);
+        this.cached = token;
+        return token.accessToken;
+      })
+      .finally(() => {
+        if (start === this.generation) this.pendingToken = null;
+      });
+    return this.pendingToken;
   }
 
-  private async authHeader(): Promise<Record<string, string>> {
-    return { authorization: `Bearer ${await this.accessToken()}` };
+  /** A 401 invalidates the token, while the account stays signed in. */
+  renewAccessToken(rejectedToken?: string): Promise<string> {
+    if (!rejectedToken || this.cached?.accessToken === rejectedToken)
+      this.cached = null;
+    return this.accessToken();
   }
 
   /** One Drive request with a single auto-remint-on-401 retry. */
@@ -217,13 +252,18 @@ export class DriveClient {
     retryOn401 = true,
     fetchFn: typeof fetch = this.fetchFn,
   ): Promise<Response> {
+    const start = this.generation;
+    const token = await this.accessToken();
     const headers = {
       ...(init.headers as Record<string, string>),
-      ...(await this.authHeader()),
+      authorization: `Bearer ${token}`,
     };
+    this.checkGeneration(start);
     const res = await fetchFn(url, { ...init, headers });
+    this.checkGeneration(start);
     if (res.status === 401 && retryOn401) {
-      this.cached = null; // force a re-mint, then retry once
+      await this.renewAccessToken(token);
+      this.checkGeneration(start);
       return this.driveFetch(url, init, false, fetchFn);
     }
     return res;
@@ -245,27 +285,63 @@ export class DriveClient {
    *  so a same-named pre-existing folder is invisible and a fresh one is made
    *  (documented caveat). Idempotent: re-running returns the same ids. */
   async ensureFolderPath(path: string, startParent = "root"): Promise<string> {
+    const start = this.generation;
     let parent = startParent;
     for (const segment of vaultSegments(path)) {
       parent = await this.findOrCreateFolder(segment, parent);
+      this.checkGeneration(start);
     }
     return parent;
+  }
+
+  private async findFolder(name: string, parentId: string) {
+    const q =
+      `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
+      `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
+    const query = encodeURIComponent(q);
+    const url =
+      `${DRIVE_API}/files?q=${query}` +
+      "&fields=files(id,capabilities(canAddChildren))&pageSize=1";
+    const found = await this.json<{
+      files: { id: string; capabilities?: { canAddChildren?: boolean } }[];
+    }>(url, {
+      method: "GET",
+    });
+    return found.files[0];
+  }
+
+  // A preview must never create folders. Missing also includes folders
+  // outside Soak's Drive scope, so do not claim the path is unused.
+  async checkFolderPath(
+    path: string,
+  ): Promise<"available" | "missing" | "readonly" | "unknown"> {
+    const start = this.generation;
+    const segments = vaultSegments(path);
+    if (!segments.length) throw Error("Enter a folder name.");
+    let parent = "root";
+    let writable: boolean | undefined;
+    for (const segment of segments) {
+      const folder = await this.findFolder(segment, parent);
+      this.checkGeneration(start);
+      if (!folder) return writable === false ? "readonly" : "missing";
+      parent = folder.id;
+      writable = folder.capabilities?.canAddChildren;
+    }
+    return writable === undefined
+      ? "unknown"
+      : writable
+        ? "available"
+        : "readonly";
   }
 
   private async findOrCreateFolder(
     name: string,
     parentId: string,
   ): Promise<string> {
-    const q =
-      `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME}' ` +
-      `and '${escapeQueryValue(parentId)}' in parents and trashed = false`;
-    const query = encodeURIComponent(q);
-    const url = `${DRIVE_API}/files?q=${query}&fields=files(id)&pageSize=1`;
-    const found = await this.json<{ files: { id: string }[] }>(url, {
-      method: "GET",
-    });
-    if (found.files.length > 0) return found.files[0].id;
-
+    const start = this.generation;
+    const found = await this.findFolder(name, parentId);
+    this.checkGeneration(start);
+    if (found) return found.id;
     const created = await this.json<{ id: string }>(
       `${DRIVE_API}/files?fields=id`,
       {
@@ -419,6 +495,7 @@ export class DriveClient {
     const fields =
       "nextPageToken,files(id,name,description,size,md5Checksum," +
       "appProperties,createdTime,modifiedTime,parents)";
+    const start = this.generation;
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -437,6 +514,7 @@ export class DriveClient {
         files?: DriveFile[];
         nextPageToken?: string;
       }>(`${DRIVE_API}/files?${params.toString()}`, { method: "GET" });
+      this.checkGeneration(start);
       for (const f of page.files ?? []) {
         files.push({
           ...f,
@@ -486,6 +564,7 @@ export class DriveClient {
       appProperties: SaviAppProperties;
       description?: string;
     },
+    checkPermission?: () => void,
   ): Promise<DriveFile> {
     return this.upload(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -493,6 +572,7 @@ export class DriveClient {
       metadata,
       body,
       mimeType,
+      checkPermission,
     );
   }
 
@@ -526,7 +606,10 @@ export class DriveClient {
     metadata: unknown,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
+    checkPermission?: () => void,
   ): Promise<DriveFile> {
+    const start = this.generation;
+    checkPermission?.();
     const fast = this.uploadFetchFn;
     if (fast) {
       let session: string | null = null;
@@ -536,6 +619,8 @@ export class DriveClient {
         if (!(e instanceof TypeError) && !(e instanceof SessionUnreadable))
           throw e;
       }
+      this.checkGeneration(start);
+      checkPermission?.();
       if (session !== null)
         return this.uploadBytes(session, body, mimeType, fast);
     }
@@ -545,6 +630,8 @@ export class DriveClient {
       metadata,
       this.fetchFn,
     );
+    this.checkGeneration(start);
+    checkPermission?.();
     return this.uploadBytes(session, body, mimeType, this.fetchFn);
   }
 
@@ -630,7 +717,10 @@ export class DriveClient {
    *  properties existed, and to refresh them after a show rename. */
   async updateMetadata(
     fileId: string,
-    metadata: { appProperties?: SaviAppProperties; description?: string },
+    metadata: {
+      appProperties?: Partial<SaviAppProperties>;
+      description?: string;
+    },
   ): Promise<void> {
     const res = await this.driveFetch(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,

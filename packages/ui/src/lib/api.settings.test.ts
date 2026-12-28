@@ -1,3 +1,10 @@
+import { getAppLang, loadAppLang, setAppLang } from "./appLang";
+import {
+  getConsentState,
+  resetCaptureConsent,
+  loadCaptureConsent,
+} from "./captureConsent";
+
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient } from "./api";
 function setup(handler: () => Promise<Response> = async () => response(200)) {
@@ -52,7 +59,9 @@ it(
     for (let n = 0; n < 100; n++) await api.getSettings().catch(() => {});
     expect(fetch).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(19000);
-    await api.getSettings().catch(() => {});
+    await expect(
+      api.getSettings("captureConsent", { retry: "immediate" }),
+    ).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockResolvedValue(response(200));
     vi.advanceTimersByTime(1001);
@@ -60,6 +69,19 @@ it(
     expect(fetch).toHaveBeenCalledTimes(2);
   },
 );
+it("cancels a deferred settings retry after an account switch", async () => {
+  vi.useFakeTimers();
+  const { api, fetch } = setup(async () =>
+    response(503, {}, { "Retry-After": "2" }),
+  );
+  await expect(api.getSettings()).rejects.toThrow();
+  const waiting = api.getSettings("audioSyncSettings", { retry: "wait" });
+  const rejected = expect(waiting).rejects.toThrow(/changed|superseded/i);
+  api.setToken("second");
+  await vi.advanceTimersByTimeAsync(2000);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 it(
   "expires successful settings and does not leak them between " +
     "accounts/backends",
@@ -197,3 +219,48 @@ it(
     await expect(saving).resolves.toMatchObject({ value: 2 });
   },
 );
+
+it.each([null, {}, { settings: [] }, { settings: "x" }, { settings: null }])(
+  "rejects malformed settings %j",
+  async (body) => {
+    const { api } = setup(async () => response(200, body));
+    await expect(api.getSettings()).rejects.toThrow("Invalid settings");
+  },
+);
+
+it("recovers from a blank body and accepts empty settings", async () => {
+  vi.useFakeTimers();
+  const { api, fetch } = setup(async () => response(200, { settings: {} }));
+  fetch.mockResolvedValueOnce(new Response(""));
+  await expect(api.getSettings()).rejects.toThrow();
+  vi.advanceTimersByTime(6000);
+  expect(await api.getSettings()).toEqual({ settings: {} });
+});
+
+it.each([200, 503])("keeps a local edit across PUT %i", async (status) => {
+  const previous = getAppLang();
+  const { api, fetch } = setup(async () =>
+    response(200, { settings: { targetLanguage: { value: "ja" } } }),
+  );
+  fetch.mockResolvedValueOnce(response(200, { settings: {} }));
+  fetch.mockResolvedValueOnce(response(status, { value: "fr" }));
+  const loading = loadAppLang(api);
+  setAppLang("fr", api);
+  await loading;
+  expect(getAppLang()).toBe("fr");
+  setAppLang(previous);
+});
+
+it("retries unknown consent until a valid response", async () => {
+  vi.useFakeTimers();
+  resetCaptureConsent();
+  const { api, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(503));
+  await loadCaptureConsent(api);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(getConsentState().status).toBe("error");
+  await vi.advanceTimersByTimeAsync(6000);
+  await loadCaptureConsent(api, { retry: true });
+  expect(getConsentState().status).toBe("needed");
+  resetCaptureConsent();
+});

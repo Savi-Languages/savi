@@ -1,7 +1,22 @@
-//! Desktop adapter for the shared read-only synthesis projection.
+//! Episode synthesis: diff an episode's transcript against the bucket
+//! projections — "which words in this episode don't I know yet?"
+//!
+//! Synthesis is READ-ONLY by design. It emits no events: exposure (`heard`)
+//! events come from actual playback (daemon receipt), and `mined` /
+//! `flagged` / `marked_known` events come from the user acting on this
+//! report in the UI. That separation keeps "what the episode contains"
+//! distinct from "what the user actually heard."
+//!
+//! Noise policy (proper nouns, function words, …) is the analyzer's job —
+//! see `analyzer::AnalyzedToken::is_reportable`. M1 known limitation:
+//! orthographic variants (kana vs kanji spellings of one word) stay split
+//! until JMdict canonical folding lands with the dictionary integration.
+
 use savi_core::analyzer::Analyzer;
 use savi_core::vocab::{buckets, EventLog};
 pub use savi_study::synthesis::{EpisodeSynthesis, SynthesisEntry};
+
+/// Use the local event log for the same episode report as cloud study.
 pub fn synthesize<L: EventLog>(
     log: &L,
     analyzer: &dyn Analyzer,
@@ -15,6 +30,7 @@ pub fn synthesize<L: EventLog>(
             .next()
             .map(|t| t.lemma)
     })?;
+
     Ok(savi_study::synthesis::synthesize_from_buckets(
         &prior, analyzer, episode_id, lines,
     ))
@@ -86,6 +102,7 @@ mod tests {
     fn known_lemmas_are_excluded_but_counted_for_comprehension() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::marked_known("xx", "wakaru"))
             .unwrap();
 
@@ -108,6 +125,7 @@ mod tests {
     fn word_box_lemmas_partition_separately_with_prior_bucket() {
         let store = EventStore::open_in_memory().unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("xx", "muzukashii", None))
             .unwrap();
 
@@ -172,6 +190,7 @@ mod ja_tests {
         let store = EventStore::open_in_memory().unwrap();
         // 続ける is mature in Anki; 黙秘 was flagged once before.
         store
+            .outbox(None)
             .insert_action(&LearningAction::anki_seed(
                 "ja",
                 "続ける",
@@ -180,6 +199,7 @@ mod ja_tests {
             ))
             .unwrap();
         store
+            .outbox(None)
             .insert_action(&LearningAction::flagged("ja", "黙秘", None))
             .unwrap();
 

@@ -91,33 +91,46 @@ describe("the simulation watchlist", () => {
     fireEvent.error(container.querySelector("img")!);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("PL")).toBeTruthy();
-    rerender(createElement(SimulationRow, {
-      ...props, sim: { ...sim, posterUrl: "/replacement.jpg" },
-    }));
-    expect(container.querySelector("img")?.getAttribute("src"))
-      .toBe("/replacement.jpg");
+    rerender(
+      createElement(SimulationRow, {
+        ...props,
+        sim: { ...sim, posterUrl: "/replacement.jpg" },
+      }),
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "/replacement.jpg",
+    );
   });
 
   it("requests season targets only for TV, including specials", () => {
     const get = vi.spyOn(api, "getJson").mockResolvedValue({
-      episodes: [], topWords: [], source: "rules",
+      episodes: [],
+      topWords: [],
+      source: "rules",
     });
     const sim = baseSim({});
     const view = render(createElement(SimulationRow, { ...props, sim }));
     expect(get).not.toHaveBeenCalled();
-    view.rerender(createElement(SimulationRow, {
-      ...props, sim: { ...sim, mediaType: "tv", seasonNumber: 0 },
-    }));
+    view.rerender(
+      createElement(SimulationRow, {
+        ...props,
+        sim: { ...sim, mediaType: "tv", seasonNumber: 0 },
+      }),
+    );
     expect(get).toHaveBeenCalledWith("/v2/shows/1417/season/0/targets?lang=es");
   });
 
   it("retries details in place and clears the failed read", async () => {
     const sim = baseSim({});
     const detail = {
-      ...sim, distributionAvailable: false, gainBands: [], gainOffList: 0,
+      ...sim,
+      distributionAvailable: false,
+      gainBands: [],
+      gainOffList: 0,
       gainSupersenses: [],
     };
-    const read = vi.spyOn(api, "getSimulation")
+    const read = vi
+      .spyOn(api, "getSimulation")
       .mockRejectedValueOnce(Error("Temporarily unavailable"))
       .mockResolvedValueOnce(detail);
     const view = render(createElement(SimulationRow, { ...props, sim }));

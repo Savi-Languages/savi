@@ -77,7 +77,7 @@ if (target === "ios" || target === "ios-device" || target === "all") {
       : ["CODE_SIGN_IDENTITY=-"]),
     "SAVI_BUNDLE_ID=" + bundle,
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=" + (qa ? "DEBUG SAVI_QA" : "DEBUG"),
-    "SAVI_APP_NAME=" + (qa ? "Savi QA" : "Savi"),
+    "SAVI_APP_NAME=" + (qa ? "Soak QA" : "Soak"),
     "SAVI_URL_SCHEME=" + (qa ? "savi-qa" : "savi"),
     "build",
   ]);

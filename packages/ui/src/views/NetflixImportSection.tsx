@@ -1,3 +1,6 @@
+import "../coast/history-import.css";
+import Icon from "./Icon";
+import ReadingDialog from "./ReadingDialog";
 import LoadingLabel from "./LoadingLabel";
 import { createNetflixAi } from "../lib/netflixAi";
 import NetflixImportPreview from "./NetflixImportPreview";
@@ -6,7 +9,7 @@ import {
   type NetflixPreviewRow as PreviewRow,
 } from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import { LANGS, langName, useAppLang } from "../lib/appLang";
@@ -34,13 +37,22 @@ import type { SaviError } from "../lib/saviError";
 import FaultNotice from "./FaultNotice";
 
 const DAY = 86_400_000;
-export default function NetflixImportSection() {
+const languages = new Intl.DisplayNames(["en"], { type: "language" });
+const zones = Intl.supportedValuesOf?.("timeZone") ?? [];
+
+export default function NetflixImportSection({
+  page = false,
+}: {
+  page?: boolean;
+}) {
   const appLang = useAppLang();
   const [lang, setLang] = useState(appLang);
   const pickedLanguage = useRef(false);
   const [profile, setProfile] = useState("");
   const [order, setOrder] = useState<DateOrder>("mdy");
   const [zone, setZone] = useState(currentTimeZone);
+  const zoneList = useId();
+  const [filename, setFilename] = useState("");
   const [csv, setCsv] = useState("");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -54,6 +66,7 @@ export default function NetflixImportSection() {
   const [options, setOptions] = useState<ImportOptions | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [checking, showPreview] = useState(false);
   const [matching, setMatching] = useState<number | null>(null);
   const revision = useRef(0);
   const fileSelection = useRef(0);
@@ -252,6 +265,7 @@ export default function NetflixImportSection() {
         },
       });
       setRows(result);
+      showPreview(true);
       setHistory(events);
       setCaptureMap(map);
       setOptions(opts);
@@ -429,32 +443,16 @@ export default function NetflixImportSection() {
   ).length;
   return (
     <section
-      className={
-        "flex min-w-0 flex-col gap-3 rounded-card border border-border " +
-        "bg-surface p-4"
-      }
+      className="coast-history-import"
       aria-label="Import Netflix history"
     >
-      <h2 className="font-medium">Import Netflix history</h2>
-      <p className="text-sm text-muted">
-        Download your profile’s viewing activity from Netflix, then choose the
-        CSV here. This adds estimated runtime, without changing your vocabulary
-        or review queue.
-      </p>
-      <a
-        className="flex min-h-11 items-center text-sm text-accent"
-        href="https://help.netflix.com/en/node/101917"
-        target="_blank"
-        rel="noreferrer"
-      >
-        How to download viewing activity
-      </a>
+      {!page && <h2 className="font-medium">Import Netflix history</h2>}
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm">
           Netflix profile
           <input
             className={input}
-            placeholder="Profile name used for this file"
+            placeholder="Use the same name each time"
             value={profile}
             onChange={(e) => {
               reset();
@@ -491,16 +489,17 @@ export default function NetflixImportSection() {
             >
               {LANGS.map((code) => (
                 <option key={code} value={code}>
-                  {langName(code)}
+                  {languages.of(code) ?? langName(code)}
                 </option>
               ))}
             </select>
           </label>
         </div>
         <label className="flex flex-col gap-1 text-sm">
-          Timezone for this history
+          Time zone
           <input
             className={input}
+            list={zoneList}
             value={zone}
             onChange={(e) => {
               reset();
@@ -508,48 +507,76 @@ export default function NetflixImportSection() {
             }}
           />
         </label>
-        <p className="text-xs text-muted">
-          Use the same profile name when importing again. Choose a file or
-          subset watched in one language. Runtime is an estimate; repeated rows
-          may reflect a replay or a resumed watch.
-        </p>
-        <label className="flex flex-col gap-2 text-sm">
-          Viewing activity CSV
-          <input
-            className="min-h-11 w-full min-w-0 max-w-full text-base"
-            type="file"
-            accept=".csv,text/csv"
-            onChange={(e) => {
-              reset();
-              setCsv("");
-              const selection = ++fileSelection.current;
-              const file = e.target.files?.[0];
-              if (file) {
-                if (file.size > 10_000_000) {
-                  setErrors(["Choose a CSV smaller than 10 MB."]);
-                  return;
+        <datalist id={zoneList}>
+          {zones.map((id) => (
+            <option key={id} value={id} />
+          ))}
+        </datalist>
+        <div className="coast-activity-file">
+          <Icon name="media" />
+          <strong>Viewing activity</strong>
+          <p>
+            Choose records watched in one language. Runtime is estimated by date
+            and won’t affect your vocabulary or review queue.
+          </p>
+          <label className="coast-sheet-done">
+            <Icon name="copies" size={18} />
+            {filename ? "Change CSV" : "Choose a CSV"}
+            <input
+              aria-label="Viewing activity CSV"
+              className="sr-only"
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                reset();
+                setCsv("");
+                setFilename("");
+                const selection = ++fileSelection.current;
+                const file = e.target.files?.[0];
+                if (file) {
+                  if (file.size > 10_000_000) {
+                    setErrors(["Choose a CSV smaller than 10 MB."]);
+                    return;
+                  }
+                  void file
+                    .text()
+                    .then((text) => {
+                      if (selection !== fileSelection.current) return;
+                      setFilename(file.name);
+                      if (!text.trim()) {
+                        setErrors(["Choose a CSV with viewing activity."]);
+                        return;
+                      }
+                      setCsv(text);
+                    })
+                    .catch(() => {
+                      if (selection === fileSelection.current)
+                        setErrors(["Could not read the file."]);
+                    });
                 }
-                void file
-                  .text()
-                  .then((text) => {
-                    if (selection === fileSelection.current) setCsv(text);
-                  })
-                  .catch(() => {
-                    if (selection === fileSelection.current)
-                      setErrors(["Could not read the file."]);
-                  });
-              }
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          className={input}
-          disabled={!csv || !profile.trim()}
-          onClick={() => void preview()}
-        >
-          Preview import
-        </button>
+              }}
+            />
+          </label>
+          {filename && <p role="status">{filename}</p>}
+          <a
+            className="flex min-h-11 items-center text-sm text-accent"
+            href="https://help.netflix.com/en/node/101917"
+            target="_blank"
+            rel="noreferrer"
+          >
+            How to download viewing activity
+          </a>
+        </div>
+        {csv && (
+          <button
+            type="button"
+            className="coast-sheet-done"
+            disabled={!csv || !profile.trim()}
+            onClick={() => void preview()}
+          >
+            Preview import
+          </button>
+        )}
       </fieldset>
       {status && (
         <p role="status" className="text-sm text-muted">
@@ -567,99 +594,114 @@ export default function NetflixImportSection() {
       )}
       {rows.length > 0 && (
         <>
-          <NetflixImportPreview
-            key={revision.current}
-            rows={rows}
-            busy={busy}
-            onMatch={setMatching}
-            onSuggest={async (group) => {
-              const generation = revision.current;
-              const ensureCurrent = () => {
-                if (
-                  !options ||
-                  generation !== revision.current ||
-                  importAccount(api.token) !== options.account
-                )
-                  throw new Error(
-                    "Account or file changed. Preview the file again.",
-                  );
-              };
-              ensureCurrent();
-              if (!ai.current) throw new Error("Preview the file again.");
-              const result = await ai.current(group);
-              ensureCurrent();
-              return result;
-            }}
-            onApplySuggestions={(suggestions) =>
-              updateIdentities(
-                suggestions.filter(
-                  (s) =>
-                    rows[s.index]?.status === "needs-match" &&
-                    !rows[s.index]?.skip,
-                ),
-              )
-            }
-            onRuntime={(index, minutes) => {
-              const identity = rows[index].identity;
-              if (identity)
-                void updateIdentity(index, {
-                  ...identity,
-                  runtimeMinutes: minutes,
-                });
-            }}
-            onRuntimeBatch={(indices, minutes) => {
-              void updateIdentities(
-                indices.flatMap((index) => {
-                  const r = rows[index];
-                  return r?.identity && r.status === "needs-runtime" && !r.skip
-                    ? [
-                        {
-                          index,
-                          identity: { ...r.identity, runtimeMinutes: minutes },
-                          onlyMissingRuntime: true,
-                        },
-                      ]
-                    : [];
-                }),
-              );
-            }}
-            onSkip={(index, skip) =>
-              setRows((prev) =>
-                prev.map((r, i) => (i === index ? { ...r, skip } : r)),
-              )
-            }
-            onOverrideCapture={(index, overrideCapture) =>
-              setRows((prev) =>
-                prev.map((r, i) =>
-                  i === index ? { ...r, overrideCapture } : r,
-                ),
-              )
-            }
-          />
-          {matching !== null && rows[matching] && (
-            <MediaIdentityPicker
-              key={matching}
-              initialTitle={rows[matching].row.title}
-              onChoose={(identity) => void updateIdentity(matching, identity)}
-              onCancel={() => setMatching(null)}
-            />
-          )}
           <button
-            type="button"
-            disabled={busy || !ready}
-            className={
-              "min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg " +
-              "disabled:opacity-50"
-            }
-            onClick={() => void importRows()}
+            className="coast-sheet-done"
+            onClick={() => showPreview(true)}
           >
-            Import {viewingRecords(ready)}
+            Check viewing history
           </button>
-          <p className="text-xs text-muted">
-            Unresolved rows remain here until matched. Confirmed show choices
-            are reused when you preview again. Already imported or captured rows
-            are skipped.
-          </p>
+          {checking && (
+            <ReadingDialog
+              title="Check viewing history"
+              page
+              onClose={() => showPreview(false)}
+            >
+              {errors.length > 0 && <p role="alert">{errors[0]}</p>}
+              <NetflixImportPreview
+                key={revision.current}
+                rows={rows}
+                eligible={ready}
+                source={[profile, langName(lang), zone].join(" · ")}
+                onImport={() => void importRows()}
+                busy={busy}
+                onMatch={setMatching}
+                onSuggest={async (group) => {
+                  const generation = revision.current;
+                  const ensureCurrent = () => {
+                    if (
+                      !options ||
+                      generation !== revision.current ||
+                      importAccount(api.token) !== options.account
+                    )
+                      throw new Error(
+                        "Account or file changed. Preview the file again.",
+                      );
+                  };
+                  ensureCurrent();
+                  if (!ai.current) throw new Error("Preview the file again.");
+                  const result = await ai.current(group);
+                  ensureCurrent();
+                  return result;
+                }}
+                onApplySuggestions={(suggestions) =>
+                  updateIdentities(
+                    suggestions.filter(
+                      (s) =>
+                        rows[s.index]?.status === "needs-match" &&
+                        !rows[s.index]?.skip,
+                    ),
+                  )
+                }
+                onRuntime={(index, minutes) => {
+                  const identity = rows[index].identity;
+                  if (identity)
+                    void updateIdentity(index, {
+                      ...identity,
+                      runtimeMinutes: minutes,
+                    });
+                }}
+                onRuntimeBatch={(indices, minutes) => {
+                  void updateIdentities(
+                    indices.flatMap((index) => {
+                      const r = rows[index];
+                      return r?.identity &&
+                        r.status === "needs-runtime" &&
+                        !r.skip
+                        ? [
+                            {
+                              index,
+                              identity: {
+                                ...r.identity,
+                                runtimeMinutes: minutes,
+                              },
+                              onlyMissingRuntime: true,
+                            },
+                          ]
+                        : [];
+                    }),
+                  );
+                }}
+                onSkip={(index, skip) =>
+                  setRows((prev) =>
+                    prev.map((r, i) => (i === index ? { ...r, skip } : r)),
+                  )
+                }
+                onOverrideCapture={(index, overrideCapture) =>
+                  setRows((prev) =>
+                    prev.map((r, i) =>
+                      i === index ? { ...r, overrideCapture } : r,
+                    ),
+                  )
+                }
+              />
+              {matching !== null && rows[matching] && (
+                <MediaIdentityPicker
+                  key={matching}
+                  initialTitle={rows[matching].row.title}
+                  onChoose={(identity) =>
+                    void updateIdentity(matching, identity)
+                  }
+                  onCancel={() => setMatching(null)}
+                />
+              )}
+              {status && <p role="status">{status}</p>}
+              <p className="text-xs text-muted">
+                Unresolved rows remain here until matched. Confirmed show
+                choices are reused when you preview again. Already imported or
+                captured rows are skipped.
+              </p>
+            </ReadingDialog>
+          )}
         </>
       )}
     </section>

@@ -1,3 +1,5 @@
+import { readingPercent } from "../lib/reading";
+import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReadingSummary } from "../lib/reading";
 import { ReadingRepository } from "../lib/readingRepository";
@@ -13,12 +15,7 @@ import { toSaviError, type SaviError } from "../lib/saviError";
 export function readingProgress(book?: ReadingSummary) {
   if (!book || book.progress.archived) return "";
   if (book.progress.finished) return "Finished";
-  const percent = Math.min(
-    99,
-    Math.round(
-      (book.progress.sentence / Math.max(1, book.sentenceCount)) * 100,
-    ),
-  );
+  const percent = readingPercent(book);
   return percent ? `${percent}% read` : "Started";
 }
 
@@ -26,7 +23,10 @@ export function readingProgress(book?: ReadingSummary) {
  * Read action can create a transcript snapshot. */
 export function useEpisodeReading(showKey?: string) {
   const repository = useMemo(() => new ReadingRepository(), []);
-  const [books, setBooks] = useState(new Map<string, ReadingSummary>());
+  const [books, setBooks] = usePageSnapshot(
+    "episode-map",
+    new Map<string, ReadingSummary>(),
+  );
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState("");
@@ -49,7 +49,7 @@ export function useEpisodeReading(showKey?: string) {
       },
       () => {
         if (!alive) return;
-        setBooks(new Map());
+
         setFailed(true);
       },
     );

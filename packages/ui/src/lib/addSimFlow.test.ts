@@ -177,3 +177,14 @@ describe("the staged-fetch run state", () => {
     expect(payloads(state)?.map((p) => p.episodeNumber)).toEqual([1, 2, 3]);
   });
 });
+
+it("keeps a local upload in progress when the provider hits quota", () => {
+  const reading = runReducer(initialRun([1, 2]), {
+    type: "uploading",
+    episode: 1,
+  });
+  expect(nextPending(reading)).toBe(2);
+  const halted = runReducer(reading, { type: "quota", fault: boom });
+  expect(halted.episodes[1].status).toBe("uploading");
+  expect(payloads(halted)).toBeNull();
+});

@@ -4,7 +4,13 @@ import type { ReactNode } from "react";
 export default function LoadingLabel({ children }: { children: ReactNode }) {
   return (
     <span className="savi-loading">
-      <span aria-hidden="true" className="savi-loading-mark" />
+      <span aria-hidden="true" className="coast-wave">
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
       {children}
     </span>
   );

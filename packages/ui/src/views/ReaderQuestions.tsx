@@ -1,27 +1,108 @@
+import ReadingDialog from "./ReadingDialog";
+import SubtitleContext from "./SubtitleContext";
+import { speak } from "../lib/speech";
+import Icon from "./Icon";
 import LoadingLabel from "./LoadingLabel";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
 import { pronunciationAnswer } from "../lib/readerPronunciation";
 
-export default function ReaderQuestions({
-  input,
-  notes,
-  reading,
-}: {
+type QuestionProps = {
+  episode?: string;
+  sentenceOnly?: boolean;
+  primary?: boolean;
   input: ReaderInput;
   notes: string;
   reading?: string;
-}) {
-  const field = useId();
-  const composer = useRef<HTMLFormElement>(null);
+};
+
+export function useQuestionThread() {
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState("");
   const [failed, setFailed] = useState("");
+  return {
+    turns,
+    setTurns,
+    question,
+    setQuestion,
+    pending,
+    setPending,
+    failed,
+    setFailed,
+  };
+}
+
+export default function ReaderQuestions(props: QuestionProps) {
+  const conversation = useQuestionThread();
+  return <QuestionPanel {...props} conversation={conversation} />;
+}
+
+export function QuestionPanel({
+  episode,
+  sentenceOnly,
+  primary = false,
+  input,
+  notes,
+  reading,
+  conversation,
+}: QuestionProps & { conversation: ReturnType<typeof useQuestionThread> }) {
+  const [open, setOpen] = useState(false);
+  const field = useId();
+  const composer = useRef<HTMLFormElement>(null);
+  const {
+    turns,
+    setTurns,
+    question,
+    setQuestion,
+    pending,
+    setPending,
+    failed,
+    setFailed,
+  } = conversation;
+  const thread = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const field = composer.current?.querySelector("textarea");
+    if (!field) return;
+    const resize = () => {
+      const top = field.scrollTop;
+      field.style.height = "auto";
+      field.style.height = field.scrollHeight + "px";
+      field.scrollTop = top;
+    };
+    resize();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth === width) return;
+      width = field.clientWidth;
+      resize();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [question, open]);
+  useEffect(() => {
+    if (!open) return;
+    const log = thread.current;
+    const body = log?.closest<HTMLElement>(".reading-dialog-body");
+    const latest = log?.lastElementChild;
+    if (!body || !latest) return;
+    // Start a long reply at its first line. Don't scroll the card behind it.
+    const frame = requestAnimationFrame(() => {
+      const viewport = body.getBoundingClientRect();
+      const message = latest.getBoundingClientRect();
+      body.scrollTop += Math.min(
+        message.top - viewport.top - 12,
+        Math.max(0, message.bottom - viewport.bottom + 12),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, pending, turns, failed]);
   useEffect(() => {
     const form = composer.current;
+    if (form?.parentElement?.closest(".reading-dialog-footer")) return;
     const body = form?.closest<HTMLElement>(".reading-dialog-body");
     if (!form || !body || typeof ResizeObserver === "undefined") return;
     // Android resizes the sheet after focusing the input. The browser may
@@ -46,7 +127,7 @@ export default function ReaderQuestions({
       window.visualViewport?.removeEventListener("resize", revealComposer);
       form.removeEventListener("focusin", revealComposer);
     };
-  }, []);
+  }, [open]);
   async function ask(text: string) {
     if (!text || pending) return;
     setPending(text);
@@ -71,13 +152,57 @@ export default function ReaderQuestions({
       setPending("");
     }
   }
-  return (
-    <details className="reader-disclosure">
-      <summary>Ask a follow-up</summary>
-      <div className="reader-thread" role="log" aria-label="Passage discussion">
+  const followUp = episode !== undefined || !!sentenceOnly;
+  const title = sentenceOnly ? "Passage discussion" : "Ask a follow-up";
+  const form = (
+    <form
+      ref={composer}
+      className="follow-composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const q = question.trim();
+        if (!q || pending) return;
+        setQuestion("");
+        void ask(q);
+      }}
+    >
+      <label htmlFor={field}>
+        {sentenceOnly
+          ? "Ask a follow-up"
+          : input.selected
+            ? `Ask about ${input.selected}`
+            : "Ask about this line"}
+      </label>
+      <textarea
+        id={field}
+        placeholder={followUp ? "Write a question…" : "What does it mean here?"}
+        maxLength={600}
+        rows={2}
+        className="coast-question-input"
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+      />
+      <button
+        className="reading-primary"
+        aria-label="Ask"
+        disabled={!question.trim() || !!pending}
+      >
+        ↑
+      </button>
+    </form>
+  );
+  const messages = (
+    <>
+      {" "}
+      <div
+        ref={thread}
+        className="reader-thread"
+        role="log"
+        aria-label="Passage discussion"
+      >
         {turns.map((turn, i) => (
           <div className={"reader-message reader-message-" + turn.role} key={i}>
-            <strong>{turn.role === "user" ? "You" : "SAVI"}</strong>
+            <strong>{turn.role === "user" ? "You" : "Soak"}</strong>
             <p className="reader-answer">
               {turn.role === "assistant" ? (
                 <ReaderAnswerText text={turn.content} />
@@ -107,36 +232,98 @@ export default function ReaderQuestions({
           </div>
         )}
       </div>
-      <form
-        ref={composer}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const q = question.trim();
-          if (!q || pending) return;
-          setQuestion("");
-          void ask(q);
-        }}
-      >
-        <label htmlFor={field}>
-          {input.selected
-            ? `Ask about ${input.selected}`
-            : "Ask about this line"}
-        </label>
-        <textarea
-          id={field}
-          placeholder="What does it mean here?"
-          maxLength={600}
-          rows={2}
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-        />
+      {!turns.length && !pending && !failed && (
+        <div className="study-prompts">
+          {(episode !== undefined
+            ? ["How is it used here?", "Another example", "How do I read it?"]
+            : ["What does it mean here?", "Another example"]
+          ).map((q) => (
+            <button key={q} type="button" onClick={() => void ask(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+  if (followUp)
+    return (
+      <>
         <button
-          className="reading-primary"
-          disabled={!question.trim() || !!pending}
+          className={primary ? "coast-sheet-done" : "coast-sheet-row"}
+          onClick={() => setOpen(true)}
         >
-          Ask
+          {(sentenceOnly || primary) && <Icon name="speech" size={20} />}
+          {sentenceOnly ? "Ask about this line" : "Ask a follow-up"}
         </button>
-      </form>
+        {open && (
+          <ReadingDialog
+            title={title}
+            onClose={() => setOpen(false)}
+            footer={form}
+          >
+            <div className="review-followup coast-questions">
+              {input.selected && (
+                <div className="recall-word">
+                  <strong lang={input.lang}>{input.selected}</strong>
+                  {reading && <span>{reading}</span>}
+                  <button
+                    aria-label="Play word"
+                    onClick={() =>
+                      speak(reading || input.selected || "", input.lang)
+                    }
+                  >
+                    <Icon name="volume" size={20} />
+                  </button>
+                </div>
+              )}
+              {episode !== undefined && (
+                <>
+                  <p>{notes}</p>
+                  {episode && <h3>{episode}</h3>}
+                </>
+              )}
+              {input.sentence.trim() && (
+                <SubtitleContext
+                  line={input.sentence}
+                  lang={input.lang}
+                  focus={input.selected || ""}
+                />
+              )}
+              {sentenceOnly && (
+                <details className="discussion-context">
+                  <summary>
+                    <Icon name="privacy" size={18} />
+                    <span>
+                      Study context
+                      <small>
+                        {input.context.trim()
+                          ? "Passage and surrounding text"
+                          : "Only this passage"}
+                      </small>
+                    </span>
+                  </summary>
+                  <p>
+                    Asking a question shares this text and the conversation with
+                    your AI provider.
+                  </p>
+                  <p lang={input.lang}>{input.context || input.sentence}</p>
+                </details>
+              )}
+              {messages}
+            </div>
+          </ReadingDialog>
+        )}
+      </>
+    );
+  return (
+    <details
+      className="reader-disclosure coast-questions"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>Ask a follow-up</summary>
+      {messages}
+      {form}
     </details>
   );
 }

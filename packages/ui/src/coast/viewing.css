@@ -1,0 +1,343 @@
+.history-match,
+.history-check,
+.history-research {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  color: var(--coast-ink);
+  font-size: 15px;
+}
+.history-count {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 18px;
+  background: var(--coast-wash);
+  border-radius: 18px;
+}
+.history-count strong {
+  font-size: 18px;
+}
+.history-count span {
+  color: var(--coast-focus);
+}
+.history-count progress {
+  grid-column: 1/-1;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--coast-accent);
+}
+dialog.coast-dialog[open] .history-match label {
+  margin: 0;
+}
+dialog.coast-dialog[open] .history-match :is(input, select),
+dialog.coast-dialog[open] .history-check input:not([type="checkbox"]) {
+  border: none;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border-radius: 14px;
+  padding: 12px;
+  width: 100%;
+  min-width: 0;
+}
+dialog.coast-dialog[open] .history-match > div {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 14px;
+}
+dialog.reading-dialog.coast-dialog[open] .history-match > div > button,
+dialog.reading-dialog.coast-dialog[open] .history-check ~ button {
+  grid-column: 1/-1;
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+  border-radius: 28px;
+  min-height: 48px;
+  width: 100%;
+}
+.history-proposals article {
+  background: var(--coast-surface);
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--coast-line);
+}
+.history-check input[type="checkbox"],
+.history-research input[type="checkbox"] {
+  accent-color: var(--coast-accent);
+  width: 20px;
+  height: 20px;
+}
+
+.history-match fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.history-match legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+dialog.coast-dialog[open] .history-match > .match-search {
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+dialog.coast-dialog[open] .history-match .match-search label {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+dialog.coast-dialog[open] .history-match .match-search input {
+  width: 88px;
+}
+.history-match .match-search button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.history-match ul:empty {
+  display: none;
+}
+
+/* Anchor the search field when suggestions disappear or results arrive.
+   The shared dialog cap keeps short viewports scrollable. */
+@media (min-width: 768px) {
+  dialog.coast-dialog[open]:has(.coast-title-search) {
+    height: 589px;
+  }
+}
+.coast-title-search {
+  padding-top: 4px;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+dialog.coast-dialog[open] .coast-title-search .coast-choice button {
+  border-radius: var(--coast-choice-radius);
+  min-height: 36px;
+  font-size: 14px;
+  padding-block: 6px;
+}
+dialog.coast-dialog[open]
+  .coast-title-search
+  .coast-choice
+  button[aria-pressed="true"] {
+  color: var(--coast-ink);
+  background: var(--coast-surface);
+}
+dialog.coast-dialog[open] .coast-title-search li:last-child button {
+  border-bottom: none;
+}
+dialog.coast-dialog[open] .coast-title-search .coast-sheet-row {
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+dialog.coast-dialog[open] .coast-title-search .coast-sheet-row span {
+  min-width: 0;
+}
+.coast-title-search h3 {
+  margin-block: 4px;
+  font-size: 17px;
+  font-weight: 680;
+}
+.coast-title-search form input {
+  min-width: 0;
+  width: 100%;
+  border: none;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  border-radius: 14px;
+  padding: 12px;
+}
+.coast-title-search form button {
+  min-height: 45px;
+  border-radius: 14px;
+}
+.coast-title-search .coast-sheet-row img {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  object-fit: cover;
+}
+
+.coast-title-search form {
+  position: relative;
+}
+.coast-title-search form > svg {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--coast-muted);
+  pointer-events: none;
+}
+dialog.coast-dialog.reading-dialog[open] .coast-title-search form input {
+  padding-left: 40px;
+  min-height: 45px;
+  font-size: 16px;
+  border: none;
+  border-radius: 12px;
+}
+.coast-title-search b[data-coast-art] svg {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+}
+.coast-title-search em {
+  font-size: 13px;
+  font-style: normal;
+  color: var(--coast-muted);
+  background: var(--coast-soft);
+  padding: 5px 9px;
+  border-radius: 8px;
+}
+
+.history-proposals {
+  display: grid;
+  gap: 16px;
+}
+.history-proposals article > small {
+  color: var(--coast-muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.history-proposal {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+.history-proposal > span:first-child {
+  font-size: 17px;
+  font-weight: 650;
+}
+.history-proposal summary {
+  cursor: pointer;
+  padding-block: 12px;
+  color: var(--coast-focus);
+}
+.history-privacy,
+.history-numbering {
+  border-radius: 16px;
+  padding: 14px;
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.history-numbering {
+  color: var(--coast-warning);
+  background: color-mix(in srgb, var(--coast-warning) 14%, transparent);
+}
+dialog.coast-dialog[open] .history-proposals label {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  font-weight: 600;
+  border-top: 1px solid var(--coast-line);
+  padding-top: 12px;
+}
+.history-proposals label small {
+  display: block;
+  color: var(--coast-muted);
+  font-weight: 400;
+}
+
+.history-count span {
+  padding: 4px 8px;
+  background: var(--coast-surface);
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.history-count small,
+.history-count button {
+  grid-column: 1/-1;
+}
+.history-count small {
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+.history-count progress {
+  appearance: none;
+  background: var(--coast-surface);
+  border: 0;
+  border-radius: 8px;
+  height: 8px;
+  overflow: hidden;
+}
+.history-count progress::-webkit-progress-bar {
+  background: var(--coast-surface);
+}
+.history-count progress::-webkit-progress-value {
+  background: var(--coast-accent);
+}
+.history-count progress::-moz-progress-bar {
+  background: var(--coast-accent);
+}
+.history-filter {
+  display: grid;
+  gap: 6px;
+}
+.history-filter label,
+dialog.coast-dialog[open] .history-filter label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  font-weight: 600;
+}
+.history-match legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.history-check input:not([type="checkbox"]),
+.history-check select,
+.history-match input:not([type="checkbox"]) {
+  font-size: 16px;
+}
+.history-filter input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 48px;
+}
+
+@media (min-width: 768px) {
+  dialog.reading-dialog.coast-dialog[open].reading-dialog-sheet:has(
+      .history-research
+    ) {
+    height: min(89dvh, 760px);
+    max-height: calc(100dvh - env(safe-area-inset-top) - 24px);
+  }
+}
+.history-research .history-privacy {
+  display: flex;
+  gap: 10px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.history-research .history-privacy svg {
+  flex: none;
+}
+dialog.coast-dialog[open] .history-proposals label {
+  color: var(--coast-ink);
+  font-size: 16px;
+}
+.history-research input[type="checkbox"] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}

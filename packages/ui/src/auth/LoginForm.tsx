@@ -1,3 +1,9 @@
+import WelcomeIntro from "./WelcomeIntro";
+import "../lib/appearance";
+import "../coast/studio/fonts.css";
+import { Glyph } from "../coast/studio/Glyph";
+import FreeStory from "./FreeStory";
+import "./entry.css";
 import LoadingLabel from "../views/LoadingLabel";
 import { useId, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
@@ -5,8 +11,10 @@ import type { Session, SupabaseClient } from "@supabase/supabase-js";
 type Mode = "signin" | "signup";
 
 interface Props {
-  client: SupabaseClient;
-  /** Optional title above the form (defaults to "Savi"). */
+  client: {
+    auth: Pick<SupabaseClient["auth"], "signUp" | "signInWithPassword">;
+  };
+  /** Optional title above the form (defaults to "Soak"). */
   title?: string;
   /**
    * Called with the session once sign-in (or a confirmation-free sign-up)
@@ -21,16 +29,17 @@ interface Props {
  *  Self-styled via `.auth-*` in styles.css. */
 export default function LoginForm({
   client,
-  title = "Savi",
+  title = "Soak",
   onSignedIn,
 }: Props) {
+  const [step, setStep] = useState<"welcome" | "form" | "story">("welcome");
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const passwordId = useId();
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [verify, setVerify] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const signup = mode === "signup";
@@ -40,7 +49,7 @@ export default function LoginForm({
     if (busy) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
+    setVerify(false);
 
     try {
       const { data, error } = signup
@@ -56,7 +65,8 @@ export default function LoginForm({
         return; // stay busy; the host swaps the view on the auth-state change
       }
       if (signup) {
-        setNotice("Check your email to confirm your account, then sign in.");
+        setVerify(true);
+        setPassword("");
         setMode("signin");
         setVisible(false);
       } else {
@@ -69,24 +79,122 @@ export default function LoginForm({
   }
 
   function switchMode() {
+    setPassword("");
     setVisible(false);
     setMode(signup ? "signin" : "signup");
     setError(null);
-    setNotice(null);
+    setVerify(false);
   }
 
+  function openForm(next: Mode) {
+    setMode(next);
+    setStep("form");
+    setPassword("");
+    setVisible(false);
+    setError(null);
+    setVerify(false);
+  }
+  if (verify)
+    return (
+      <main className="auth entry">
+        <section className="auth-card entry-result" role="status">
+          <div className="entry-symbol">
+            <svg
+              width="30"
+              height="30"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              fill="none"
+              strokeWidth="1.8"
+            >
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="m3 6 9 7 9-7" />
+            </svg>
+          </div>
+          <h1>Check your email</h1>
+          <p>
+            Confirm the link sent to <bdi>{email}</bdi>, then sign in to {title}
+            .
+          </p>
+          <div className="entry-actions">
+            <button className="auth-button" onClick={() => openForm("signin")}>
+              Return to sign in
+            </button>
+            <button
+              className="auth-switch"
+              onClick={() => {
+                setEmail("");
+                openForm("signup");
+              }}
+            >
+              Use another email
+            </button>
+          </div>
+          <small>Check your spam folder if the email hasn’t arrived.</small>
+        </section>
+      </main>
+    );
+  if (step === "welcome")
+    return (
+      <main className="auth entry">
+        <section className="welcome">
+          <WelcomeIntro />
+          <button className="auth-button" onClick={() => setStep("story")}>
+            <Glyph name="Play" /> Try a Japanese story
+          </button>
+          <button
+            className="entry-secondary"
+            onClick={() => openForm("signin")}
+          >
+            Sign in
+          </button>
+          <button className="auth-switch" onClick={() => openForm("signup")}>
+            Create an account
+          </button>
+        </section>
+      </main>
+    );
+  if (step === "story")
+    return (
+      <main className="auth entry">
+        <FreeStory
+          back={() => setStep("welcome")}
+          login={() => openForm("signin")}
+        />
+      </main>
+    );
   return (
-    <main className="auth">
+    <main className="auth entry">
       <form className="auth-card" onSubmit={onSubmit} aria-busy={busy}>
-        <h1 className="auth-title">
-          {signup ? `Create a ${title} account` : `Sign in to ${title}`}
-        </h1>
+        <button
+          className="story-round"
+          type="button"
+          aria-label="Back"
+          disabled={busy}
+          onClick={() => {
+            setStep("welcome");
+            setPassword("");
+            setVisible(false);
+          }}
+        >
+          ←
+        </button>
+        <h1 className="auth-title">{signup ? "Create account" : "Sign in"}</h1>
+        <p>
+          {signup
+            ? "Use your email to start learning with "
+            : "Continue learning with "}
+          {title}.
+        </p>
         <label className="auth-label">
           Email
           <input
             className="auth-input"
             type="email"
             name="email"
+            placeholder="you@example.com"
+            readOnly={busy}
             autoCapitalize="none"
             spellCheck={false}
             enterKeyHint="next"
@@ -102,6 +210,8 @@ export default function LoginForm({
             <input
               id={passwordId}
               name="password"
+              readOnly={busy}
+              placeholder={signup ? "At least 6 characters" : "Password"}
               className="auth-input"
               type={visible ? "text" : "password"}
               enterKeyHint="go"
@@ -119,18 +229,25 @@ export default function LoginForm({
               aria-controls={passwordId}
               onClick={() => setVisible(!visible)}
             >
-              {visible ? "Hide" : "Show"}
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M2 12Q12 -4 22 12Q12 28 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+                {visible && <path d="M3 3l18 18" />}
+              </svg>
             </button>
           </div>
         </div>
         {error && (
           <p className="auth-error" role="alert">
             {error}
-          </p>
-        )}
-        {notice && (
-          <p className="auth-notice" role="status">
-            {notice}
           </p>
         )}
         <button className="auth-button" type="submit" disabled={busy}>
@@ -146,13 +263,23 @@ export default function LoginForm({
         </button>
         <button
           type="button"
+          disabled={busy}
+          className="entry-secondary"
+          onClick={() => {
+            setStep("story");
+            setPassword("");
+            setVisible(false);
+          }}
+        >
+          Try the free story
+        </button>
+        <button
+          type="button"
           className="auth-switch"
           onClick={switchMode}
           disabled={busy}
         >
-          {signup
-            ? "Already have an account? Sign in"
-            : "Need an account? Sign up"}
+          {signup ? "Already registered? Sign in" : "Create an account"}
         </button>
       </form>
     </main>

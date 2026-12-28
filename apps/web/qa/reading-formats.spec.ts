@@ -1,3 +1,4 @@
+import { openBookImport } from "./openBookImport";
 import { test, expect } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -6,7 +7,7 @@ test("a mistaken attachment can be removed before importing", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   const sheet = page.getByRole("dialog", { name: "Add a book" });
   const add = sheet.getByRole("button", { name: "Add to my library" });
   const text = sheet.getByLabel("Text or aligned transcript", { exact: true });
@@ -26,23 +27,27 @@ test("a mistaken attachment can be removed before importing", async ({
     mimeType: "audio/wav",
     buffer: Buffer.from([0, 1]),
   });
-  await expect(sheet.getByLabel("Align audio to this text on my computer"))
-    .toHaveCount(0);
+  await expect(
+    sheet.getByLabel("Align audio to this text on my computer"),
+  ).toHaveCount(0);
   await sheet.getByRole("button", { name: "Remove audiobook" }).click();
   await expect(audio).toBeFocused();
   await expect(sheet.getByText("Other.wav")).toHaveCount(0);
   await expect(sheet.getByText("Walk.txt")).toBeVisible();
-  await sheet.getByRole("button", { name: "Remove text or aligned transcript" })
+  await sheet
+    .getByRole("button", { name: "Remove text or aligned transcript" })
     .click();
   await expect(text).toBeFocused();
   await expect(add).toBeDisabled();
   await text.setInputFiles(file);
   await expect(title).toHaveValue("An evening walk");
   await add.click();
-  await expect(page.getByRole("heading", { name: "An evening walk" }))
-    .toBeVisible();
-  await expect(page.getByText("Add the audiobook on this device to listen."))
-    .toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "An evening walk" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Add the audiobook on this device to listen."),
+  ).toBeVisible();
 });
 
 const cases = [
@@ -75,7 +80,7 @@ for (const sample of cases)
       (ws) => ws.close(),
     );
     await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: "＋ Add a book" }).click();
+    await openBookImport(page);
     await page
       .getByLabel("Text or aligned transcript", { exact: true })
       .setInputFiles({

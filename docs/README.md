@@ -1,48 +1,45 @@
-# Soak developer guide
+# Savi docs
 
-## Which docs to use
-
-| If you need to… | Start here |
-| --- | --- |
-| Work in this checkout | [Instructions](../AGENTS.md), [workspaces](workspaces.md), [repairs](repair.md) |
-| Change the UI | [Soak UI rules](../AGENTS.md#soak-ui), [mobile checks](mobile-review-qa.md), shared components in [packages/ui](../packages/ui/src/) |
-| Change an endpoint or table | [Cloud API](cloud-api/), [daemon API](daemon-api/), [database](database/). Update the matching reference with the change. |
-| Understand product constraints | [Architecture and privacy](../CLAUDE.md), [capture and re-listen decisions](immersion-loop-design.md), [data licenses](third-party-data.md) |
-| Verify a release | [CI guide](ci-cd.md), [workflow definitions](../.github/workflows/) and results for the revision you intend to ship |
+[Browser extension](browser-extension.md) covers development, tests,
+packaging and release coordination for `apps/extension/`.
 
 For historical plans and one-off QA reports, search Git history with
 `git log --all -- docs/`. To read a deleted file, use
 `git show <deletion-commit>^:<path>`. Check [design decisions](superpowers/specs/)
 against the current implementation before relying on them.
 
-**Writing docs.** Update the relevant reference in place. Keep routine fix notes in the PR. Store visual evidence privately and link only safe examples. Keep a regression in the owning suite. When a decision needs a permanent record, include its scope and date and link the superseding decision when it changes.
-
-For Soak UI work, run `pnpm lint:ui` before staging. The regular script suite also runs it. It checks the shared Coast folder plus app and package CSS, JSX and TSX that reference Coast. The script suite expects a shared token palette and matching Coast source. Review any new UI that bypasses those conventions. On branches with the foundation, see `docs/coast-migration.md` for component examples.
-
-## Overview
-
-Soak is a language-learning tool that turns what you listen to, watch, and read
+Savi is a language-learning tool that turns what you listen to, watch, and read
 into learning data — vocabulary tracking, spaced review, and AI-generated
 practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
-For specific topics, see [review scheduling](review-algorithm.md),
-[show simulation](show-simulation.md), [observability](observability.md)
-and [Windows builds](windows.md).
+(Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
+and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
+scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+the Savi-owned vocabulary and background Review implementation status is tracked
+in [`review-knowledge-roadmap.md`](review-knowledge-roadmap.md);
+the show-selector's learning simulation in
+[`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
+and the attribution they oblige us to show before shipping are in
+[`third-party-data.md`](third-party-data.md); how the cloud logs and what the
+clients report is in [`observability.md`](observability.md); what the Windows
+desktop build needs and does differently is in [`windows.md`](windows.md).
+This page is the orientation;
+the per-endpoint and per-table pages are the detail.)
 
 ## Project structure
 
 | Path | What it is |
 |---|---|
-| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Has no UI/HTTP of its own — both backends below link it (the cloud links *only* this shared slice). All Level-1 / serving / dictionary code was moved out to `savi-daemon`. |
-| `crates/savi-study` | Shared dictionary, annotation, kanji/RTK, card-rendering, and study-prompt logic used by both backends. |
+| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Both backends link this crate. |
+| `crates/savi-study` | Shared dictionary lookup, kanji data, annotation, episode synthesis, card rendering, prompts and enrichment parsing for the daemon and cloud. |
 | `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
-| `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
-| `apps/mobile` | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
-| `apps/web` | The browser client — the shared UI pointed at the cloud. |
-| `packages/ui` | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
-| `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
+| [apps/desktop](../apps/desktop) | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| [apps/mobile](../apps/mobile) | Capacitor iOS/Android hosts for the shared UI and native media, storage, transcription, and capture bridges. |
+| [apps/web](../apps/web) | The browser client — the shared UI pointed at the cloud. |
+| [packages/ui](../packages/ui) | The **shared UI** (React): Reading, re-listen, review, word lists, and synthesis. One codebase for desktop, web, and mobile. |
+| [packages/shared](../packages/shared) | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
 | `docs/` | You are here. See the [map](#the-docs) at the bottom. |
 
 ## Concepts
@@ -278,24 +275,32 @@ cloud's is unauthenticated text.
 
 | Owning code | Purpose | References |
 | --- | --- | --- |
+| [scripts/review-eval](../scripts/review-eval) | Evaluating review quality | [TRIALS](../scripts/review-eval/TRIALS.md) |
+| [scripts/workspace.mjs](../scripts/workspace.mjs) | Managing local development workspaces | [workspaces](workspaces.md) |
+| [scripts/repair.mjs](../scripts/repair.mjs) | Reproducing and verifying fixes | [repair](repair.md) |
+| [apps/mobile](../apps/mobile) | Mobile study features and storage | [mobile study](mobile-study.md) |
+| [packages/ui/src/lib/episodeStudy.ts](../packages/ui/src/lib/episodeStudy.ts) | Analysis cache and freshness | [episode analysis cache](episode-analysis-cache.md) |
+| [packages/ui/src/coast](../packages/ui/src/coast) | Shared interaction and layout guidelines | [coast migration](coast-migration.md) |
+| [packages/ui/src/lib/accountProgress.ts](../packages/ui/src/lib/accountProgress.ts) | Account progress and retry semantics | [account progress](account-progress.md) |
 | [Cloud](../crates/savi-cloud/) | HTTP contract | [Endpoints](cloud-api/README.md) |
 | [Daemon](../crates/savi-daemon/) | Local HTTP contract | [Endpoints](daemon-api/README.md) |
 | [Storage](../crates/savi-cloud/migrations/) | SQLite and Postgres schema | [Tables](database/README.md) |
-| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](auth-architecture-decision.md), [Observability](observability.md), [Progress](account-progress.md), [Compatibility](live-backend-compat.md) |
+| [Cloud](../crates/savi-cloud/) | Account and service boundaries | [Auth](auth-architecture-decision.md), [Observability](observability.md) |
 | [Learning UI](../packages/ui/) | Learning and capture decisions | [Capture](immersion-loop-design.md), [Scope](immersion-learning-scope.md), [Targets](target-words-design.md), [Discovery](episode-discovery-design.md) |
 | [Core](../crates/savi-core/) | Vocabulary and scheduling | [Review](review-algorithm.md), [Licenses](third-party-data.md), [Depth weights](superpowers/specs/2026-07-31-depth-weight-training-design.md), [Hover grading](superpowers/specs/2026-08-18-hover-gloss-as-partial-again-design.md) |
 | [Cloud](../crates/savi-cloud/) | Speaking and scene practice | [Chat](chat-scenes.md), [Shows](show-simulation.md), [Media design](superpowers/specs/2026-08-29-media-simulation-design.md) |
+| [Learning UI](../packages/ui/) | Reading and playback | [Reading parity](ondoku-reading-parity.md), [Visual checks](reading-visual-qa.md) |
+| [Cloud](../crates/savi-cloud/) | Reading synchronization and service costs | [Rollout](reading-cloud-rollout.md), [Compatibility](live-backend-compat.md), [Egress](egress-controls.md) |
+| [Mobile](../apps/mobile/) | Native acceptance and platform differences | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md), [Playback history](mobile/PR-RECONCILIATION-2026-10-02.md) |
+| [Mobile](../apps/mobile/) | Recording and playback | [Capture](mobile/CAPTURE.md), [iOS](mobile/IOS-CAPTURE.md), [Listening time](mobile/LISTENING-ACCOUNTING.md), [Transcription](mobile/LOCAL-TRANSCRIPTION.md), [Rollout](mobile/CLOUD-ROLLOUT.md) |
+| [Mobile](../apps/mobile/) | Anki integration | [Evidence](mobile/ANKI-EVIDENCE.md), [Deck export](mobile/ANKI-EXPORT.md) |
+| [Learning UI](../packages/ui/) | Reading sources and device checks | [Shows](reading-from-shows.md), [Device results](reading-phone-qa-2026-09-22.md), [Validation](reading-validation.md), [Spotify](spotify-web.md) |
+| [Cloud](../crates/savi-cloud/) | Review operations | [Worker](operations/review-worker.md), [Knowledge](review-knowledge-roadmap.md), [Provider pilot](review-provider-pilot.md) |
+| [Cloud](../crates/savi-cloud/) | Prior review evidence | [Coverage](study-coverage-review-2026-10-11.md), [Findings](review-79-adversarial-review.md), [Acceptance](review-79-completion.md) |
+| [Cloud](../crates/savi-cloud/) | Network and deployment evidence | [Hosting](firebase-egress.md), [Latency](egress-latency-2026-10-11.md), [October 10](egress-verification-2026-10-10.md), [October 11](egress-verification-2026-10-11.md), [Release checks](egress-final-readiness-2026-10-11.md) |
+| [Browser](../apps/extension/extension/) | Development and packaging | [Build guide](browser-extension.md), [Integration](../apps/extension/SAVI.md), [Anki](../apps/extension/plugins/anki/asbplayer-plugin/config.md) |
+| [Browser](../apps/extension/extension/) | Design decisions | [Layout](../apps/extension/docs/design/savi-extension-redesign.md), [Language selection](../apps/extension/docs/superpowers/specs/2026-08-06-language-gate-design.md) |
 | [CI](../.github/workflows/) | Build and release checks | [CI](ci-cd.md), [Windows](windows.md), [Runbook](manual-verification.md), [Phone QA](mobile-review-qa.md) |
-| [Tooling](../scripts/) | Workspace and regression checks | [Workspaces](workspaces.md), [Repairs](repair.md) |
-| [Learning UI](../packages/ui/) | Shared component migration | [Coast](coast-migration.md) |
-| [Cloud](../crates/savi-cloud/) | Egress and playback caching | [Controls](egress-controls.md), [Cache](episode-analysis-cache.md) |
-| [Cloud](../crates/savi-cloud/) | Historical deployment evidence | [Latency](egress-latency-2026-10-11.md), [Pixel](egress-verification-2026-10-11.md), [Release](egress-final-readiness-2026-10-11.md) |
-| [Learning UI](../packages/ui/) | Reading and rollout | [Parity](ondoku-reading-parity.md), [Rollout](reading-cloud-rollout.md), [Visual QA](reading-visual-qa.md), [Device QA](reading-phone-qa-2026-09-22.md) |
-| [Cloud](../crates/savi-cloud/) | Playback receipts | [Review](heard-receipt-review.md), [Rollout](heard-receipt-rollout.md) |
-| [Web](../apps/web/) | Playback integrations | [Spotify](spotify-web.md) |
-| [Mobile](../apps/mobile/) | Native architecture and parity | [Acceptance](mobile/ACCEPTANCE.md), [Parity](mobile/PARITY.md), [QA](mobile/QA.md), [Rollout](mobile/CLOUD-ROLLOUT.md), [Study](mobile-study.md) |
-| [Mobile](../apps/mobile/) | Audio and transcription | [Capture](mobile/CAPTURE.md), [iOS](mobile/IOS-CAPTURE.md), [Transcription](mobile/LOCAL-TRANSCRIPTION.md), [Sleep timer](mobile/SLEEP-TIMER-QA.md) |
-| [Mobile](../apps/mobile/) | Anki interchange | [Export](mobile/ANKI-EXPORT.md), [Evidence](mobile/ANKI-EVIDENCE.md) |
 
 The owning module maintains these references. Keep each endpoint or table
 in its section index. READMEs, licenses, skills and repository instructions
@@ -303,6 +308,9 @@ belong beside the code or workflow they describe.
 
 Keep temporary plans, fix logs and one-off QA reports in issues or PRs.
 At completion, retain decisions and reusable checks in the existing reference.
+Script tests inspect tracked paths. The local lint command also checks new,
+non-ignored files before staging.
+
 Reviewers verify the scope and relevance of each change. Run `pnpm lint:hygiene`
 before sharing changes. It checks repository paths, documented ownership,
 relative inline links, generated output, asset budgets and comment patterns.
@@ -447,3 +455,9 @@ keeping some silence.
 
 **Existing deliverables are not repaired by this** — they are already written.
 Re-capturing or rebuilding an affected episode regenerates it correctly.
+
+### Cloud study and request costs
+
+- [Episode analysis](cloud-api/post-study-episode.md), [tokenization](cloud-api/post-tokenize.md), [dictionary](cloud-api/get-dict-lang-term.md), and [review cards](cloud-api/post-review-card.md).
+- [Reading routes](cloud-api/get-reading.md) and [reading_documents](database/reading_documents.md).
+- [Live backend compatibility](live-backend-compat.md) and the [request and database egress controls](egress-controls.md).

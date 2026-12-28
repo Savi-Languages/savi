@@ -1,11 +1,10 @@
+import { rainLookup } from "./readingLookups";
 import { test, expect, type Page } from "@playwright/test";
 
 async function openWord(page: Page, query: string) {
   await page.goto("/qa/reading.html" + query);
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   return page.getByRole("dialog", { name: "雨", exact: true });
 }
 
@@ -49,9 +48,7 @@ test("a saved word definition and contextual translation open offline", async ({
 test("the word sheet plays both word and sentence audio", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-  await page
-    .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-    .click();
+  await page.getByRole("button", rainLookup).click();
   const sheet = page.getByRole("dialog", { name: "雨", exact: true });
   for (const name of ["Play word", "Play sentence"]) {
     await sheet.getByRole("button", { name, exact: true }).click();

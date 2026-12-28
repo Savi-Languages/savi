@@ -2,26 +2,45 @@ import { drive } from "./instances";
 import { getAudioSync } from "./audioSyncSettings";
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
 import type { ReadingRecord } from "./reading";
+function checkSync(
+  repo: ReadingRepository,
+  initial: ReturnType<typeof getAudioSync>,
+) {
+  if (readingAccountScope() !== repo.scope)
+    throw Error("Account changed. Reopen this book.");
+  const active = getAudioSync();
+  if (
+    !active.enabled ||
+    active.vaultFolderId !== initial.vaultFolderId ||
+    active.vaultPath !== initial.vaultPath
+  )
+    throw Error("Audio sync changed. Reopen this book.");
+}
+
 export async function loadReadingAudio(
   repository: ReadingRepository,
   record: ReadingRecord,
 ): Promise<Blob | undefined> {
+  const setting = getAudioSync();
   if (record.document.source) {
     const { episodeReadingAudioBlob } = await import("./episodeReadingLibrary");
     return episodeReadingAudioBlob(repository, record);
   }
   const local = await repository.audio(record.document.id);
+  if (readingAccountScope() !== repository.scope)
+    throw Error("Account changed. Reopen this book.");
   if (local) return local;
-  if (!record.progress.audioFileId || !getAudioSync().enabled) return undefined;
+  if (!record.progress.audioFileId || !setting.enabled) return undefined;
+  checkSync(repository, setting);
   const response = await drive.getMedia(record.progress.audioFileId);
   if (!response.ok) throw Error("Could not restore this audiobook from Drive.");
   const blob = await response.blob();
-  if (readingAccountScope() !== repository.scope)
-    throw Error("Account changed. Reopen this book.");
+  checkSync(repository, setting);
   if (blob.size > 500 * 1024 * 1024)
     throw Error("Audiobook exceeds this device’s 500 MB import limit.");
-  await repository.setAudio(record.document.id, blob);
-  return blob;
+  return repository.restoreAudio(record.document.id, blob, () =>
+    checkSync(repository, setting),
+  );
 }
 export async function uploadReadingAudio(
   repository: ReadingRepository,
@@ -34,6 +53,14 @@ export async function uploadReadingAudio(
     throw Error(
       "Enable audio sync in Settings before uploading this audiobook.",
     );
+  checkSync(repository, setting);
+  const revision = await repository.audioRevision(record.document.id);
+  const confirm = async (id: string) => {
+    if ((await repository.audioRevision(record.document.id)) !== revision)
+      throw Error("Audio was replaced. Upload the new recording.");
+    checkSync(repository, setting);
+    return id;
+  };
   const blob = await repository.audio(record.document.id);
   if (!blob) throw Error("Choose the audiobook file on this device first.");
   const bytes = await blob.arrayBuffer();
@@ -41,12 +68,10 @@ export async function uploadReadingAudio(
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
-  if (readingAccountScope() !== repository.scope)
-    throw Error("Account changed. Reopen this book.");
+  checkSync(repository, setting);
   const folder =
     setting.vaultFolderId ?? (await drive.ensureFolderPath(setting.vaultPath));
-  if (readingAccountScope() !== repository.scope)
-    throw Error("Account changed. Reopen this book.");
+  checkSync(repository, setting);
   const identity = `reading:${record.document.id}:${digest}`;
   // Reconcile a completed upload whose progress response was lost.
   const existing = (await drive.listSaviFiles()).find(
@@ -54,9 +79,8 @@ export async function uploadReadingAudio(
       f.appProperties?.saviCaptureId === identity &&
       f.appProperties?.saviType === "reading-audio",
   );
-  if (readingAccountScope() !== repository.scope)
-    throw Error("Account changed. Reopen this book.");
-  if (existing) return existing.id;
+  checkSync(repository, setting);
+  if (existing) return confirm(existing.id);
   const result = await drive.resumableCreate(
     bytes,
     blob.type || "application/octet-stream",
@@ -71,8 +95,8 @@ export async function uploadReadingAudio(
         saviLang: record.document.lang,
       },
     },
+    () => checkSync(repository, setting),
   );
-  if (readingAccountScope() !== repository.scope)
-    throw Error("Account changed. Reopen this book.");
-  return result.id;
+  checkSync(repository, setting);
+  return confirm(result.id);
 }

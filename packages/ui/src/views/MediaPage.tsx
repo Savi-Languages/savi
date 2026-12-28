@@ -1,3 +1,7 @@
+import ChoiceGroup from "../coast/ChoiceGroup";
+import Icon from "./Icon";
+import ReadingDialog from "./ReadingDialog";
+import "../coast/forecast.css";
 import LoadingLabel from "./LoadingLabel";
 // The media selector (SV-30; split into Shows/Movies sub-tabs at SV-48): a
 // watchlist of simulated shows and films — how much vocabulary each would
@@ -26,8 +30,7 @@ import {
 import { useShowLibrary } from "../lib/showLibrary";
 import type { ShowSimulationSummary } from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
-import PageHeader from "./PageHeader";
-import SettingsGroup from "./SettingsGroup";
+
 import SimulationRow from "./SimulationRow";
 import FaultNotice from "./FaultNotice";
 
@@ -38,10 +41,10 @@ const SORT_LABELS: Record<SimSortKey, string> = {
   rating: "Rating",
 };
 
-const TAB_LABELS: Record<MediaTab, string> = {
-  shows: "Shows",
-  movies: "Movies",
-};
+const MEDIA_OPTIONS = [
+  { value: "shows", label: "Shows" },
+  { value: "movies", label: "Movies" },
+] as const;
 
 interface Props {
   tab: MediaTab;
@@ -57,6 +60,12 @@ export default function MediaPage({ tab }: Props) {
     key: "gainPerHour",
     dir: "desc",
   });
+  const [draft, change] = useState<{
+    sort: SimSort;
+    filters: SimFilters;
+    gain: number;
+  }>();
+  const [gain, setGain] = useState(0);
   const [filters, setFilters] = useState<SimFilters>(NO_FILTERS);
   const [wpm, setWpm] = useState<WpmThreshold>({
     thresholdWpm: DEFAULT_WPM_THRESHOLD,
@@ -88,6 +97,8 @@ export default function MediaPage({ tab }: Props) {
   if (flowTab !== tab) {
     setFlowTab(tab);
     setFilters(NO_FILTERS);
+    setGain(0);
+    change(undefined);
     if (flow.open) setFlow({ open: false, prefill: null });
   }
 
@@ -173,99 +184,171 @@ export default function MediaPage({ tab }: Props) {
   const tabMediaType: "tv" | "movie" = tab === "movies" ? "movie" : "tv";
   const tabSims =
     sims !== null ? sims.filter((s) => s.mediaType === tabMediaType) : null;
-  const simulateLabel =
-    tabMediaType === "movie" ? "Simulate a film" : "Simulate a show";
-
   const genres = tabSims !== null ? allGenres(tabSims) : [];
-  const visible = tabSims !== null ? sortAndFilter(tabSims, sort, filters) : [];
+  const visible =
+    tabSims !== null
+      ? sortAndFilter(tabSims, sort, filters).filter(
+          (x) => x.gainPerHour >= gain,
+        )
+      : [];
   const filtering =
+    gain > 0 ||
     filters.genres.length > 0 ||
     filters.minRating !== null ||
     filters.minKnownRatio !== null ||
     filters.maxWpm !== null;
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader
-        title="Media"
-        actions={
-          <>
-            <button
-              type="button"
-              onClick={() => setExplainerOpen((open) => !open)}
-              aria-expanded={explainerOpen}
-              aria-controls="media-explainer"
-              aria-label="What is a simulation?"
-              title="What is a simulation?"
-              className={
-                "flex min-h-11 min-w-11 items-center justify-center " +
-                "rounded-[10px] border border-border text-muted " +
-                "transition-colors hover:border-accent hover:text-accent"
-              }
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.8}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                width={18}
-                height={18}
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 11v5" />
-                <path d="M12 8h.01" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => setFlow({ open: true, prefill: null })}
-              className={
-                "rounded-[10px] bg-accent px-3 py-2 text-sm font-medium " +
-                "text-accent-ink transition-opacity hover:opacity-90"
-              }
-            >
-              {simulateLabel}
-            </button>
-          </>
-        }
-      />
-
-      {/* The Shows/Movies sub-tabs — mirrors the Stats page's section nav. */}
-      <nav
-        className="flex gap-1 border-b border-border"
-        aria-label="Media sections"
-      >
-        {(["shows", "movies"] as const).map((id) => (
+    <div className="forecast-shelf">
+      <div className="forecast-heading">
+        <h2>Your forecasts</h2>
+        <button
+          type="button"
+          aria-label="New forecast"
+          onClick={() => setFlow({ open: true, prefill: null })}
+        >
+          <Icon name="plus" />
+          <span>New forecast</span>
+        </button>
+      </div>
+      <div className="forecast-tools">
+        <ChoiceGroup
+          kind="navigation"
+          label="Media sections"
+          options={MEDIA_OPTIONS}
+          value={tab}
+          onChange={(id) =>
+            navigate({ page: "media", tab: id }, { replace: true })
+          }
+        />
+        <button
+          type="button"
+          aria-label="Sort and filter"
+          aria-haspopup="dialog"
+          data-filtered={filtering}
+          onClick={() => change({ sort, filters, gain })}
+        >
+          <Icon name="sliders" />
+        </button>
+      </div>
+      <div className="forecast-summary">
+        <span>
+          {filtering && tabSims && (
+            <>
+              <span role="status">
+                {visible.length} of {tabSims.length} shown
+              </span>{" "}
+              ·{" "}
+            </>
+          )}
+          {SORT_LABELS[sort.key]}
+          {sort.dir === "asc" && " ↑"}
+        </span>
+        {filtering ? (
           <button
-            key={id}
             type="button"
-            onClick={() =>
-              navigate({ page: "media", tab: id }, { replace: true })
-            }
-            aria-current={tab === id ? "true" : undefined}
-            className={
-              "-mb-px min-h-11 border-b-2 px-4 text-[15px] transition-colors " +
-              (tab === id
-                ? "border-accent text-accent"
-                : "border-transparent text-muted hover:text-text")
-            }
+            onClick={() => {
+              setFilters(NO_FILTERS);
+              setGain(0);
+            }}
           >
-            {TAB_LABELS[id]}
+            Clear filters
           </button>
-        ))}
-      </nav>
+        ) : (
+          <button type="button" onClick={() => setExplainerOpen(true)}>
+            How forecasts work <Icon name="info" size={16} />
+          </button>
+        )}
+      </div>
 
-      {explainerOpen && <SimulationExplainer mediaType={tabMediaType} />}
+      {explainerOpen && (
+        <ReadingDialog
+          title="How forecasts work"
+          onClose={() => setExplainerOpen(false)}
+          footer={
+            <button
+              className="coast-sheet-done"
+              onClick={() => {
+                setExplainerOpen(false);
+                setFlow({ open: true, prefill: null });
+              }}
+            >
+              <Icon name="search" /> Find a title
+            </button>
+          }
+        >
+          <SimulationExplainer mediaType={tabMediaType} />
+        </ReadingDialog>
+      )}
+      {draft && (
+        <ReadingDialog
+          title="Sort and filter"
+          onClose={() => change(undefined)}
+          footer={
+            <div className="forecast-actions">
+              <button
+                onClick={() =>
+                  change({
+                    sort: { key: "gainPerHour", dir: "desc" },
+                    filters: NO_FILTERS,
+                    gain: 0,
+                  })
+                }
+              >
+                Reset
+              </button>
+              <button
+                className="coast-sheet-done"
+                onClick={() => {
+                  setSort(draft.sort);
+                  setFilters(draft.filters);
+                  setGain(draft.gain);
+                  change(undefined);
+                }}
+              >
+                Show results
+              </button>
+            </div>
+          }
+        >
+          <SortFilterBar
+            sort={draft.sort}
+            onSort={(sort) => change({ ...draft, sort })}
+            filters={draft.filters}
+            onFilters={(filters) => change({ ...draft, filters })}
+            genres={genres}
+          />
+          <label className="gain-limit">
+            Minimum gains <span>{draft.gain} words/h</span>
+            <input
+              type="range"
+              aria-label="Minimum gains"
+              aria-valuetext={draft.gain + " words per hour"}
+              min={0}
+              max={Math.max(
+                60,
+                ...(tabSims ?? []).map((s) => Math.ceil(s.gainPerHour)),
+              )}
+              value={draft.gain}
+              onChange={(e) =>
+                change({ ...draft, gain: Number(e.target.value) })
+              }
+            />
+          </label>
+        </ReadingDialog>
+      )}
 
       {flow.open && (
         <AddSimulationFlow
+          suggestions={sims ?? []}
           mediaType={tabMediaType}
           prefill={flow.prefill}
           onClose={() => setFlow({ open: false, prefill: null })}
-          onDone={() => {
+          onDone={(detail) => {
+            if (detail.mediaType !== tabMediaType) {
+              const tab = detail.mediaType === "tv" ? "shows" : "movies";
+              navigate({ page: "media", tab }, { replace: true });
+            }
             setFlow({ open: false, prefill: null });
             load();
           }}
@@ -311,29 +394,6 @@ export default function MediaPage({ tab }: Props) {
 
       {tabSims !== null && tabSims.length > 0 && (
         <>
-          <SettingsGroup title="Sort and filter" icon="sliders">
-            <SortFilterBar
-              sort={sort}
-              onSort={setSort}
-              filters={filters}
-              onFilters={setFilters}
-              genres={genres}
-            />
-          </SettingsGroup>
-          {filtering && (
-            <p className="-mt-4 text-xs text-muted">
-              <span role="status">
-                {visible.length} of {tabSims.length} shown
-              </span>{" "}
-              <button
-                type="button"
-                className="min-h-11 px-2 text-accent"
-                onClick={() => setFilters(NO_FILTERS)}
-              >
-                Clear filters
-              </button>
-            </p>
-          )}
           <ul className="flex flex-col gap-3">
             {visible.map((sim) => (
               <SimulationRow
@@ -382,60 +442,70 @@ export function SimulationExplainer({
     : "words the show taught you";
   const segmentPhrase = isMovie ? "scene by scene" : "episode by episode";
   return (
-    <section
-      id="media-explainer"
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface " +
-        "p-4 text-sm text-muted"
-      }
-    >
+    <section id="media-explainer">
       <p>
-        A simulation answers one question:{" "}
-        <span className="text-text">
-          what would this {unit} actually teach me?
-        </span>{" "}
-        Savi fetches {sourceWord} real subtitles and runs your current
-        vocabulary through them, {segmentPhrase}, day by day.
+        Soak compares two possible routines, one with watching and one with
+        reviews alone.
       </p>
-      <p>
-        It runs the same spaced-repetition model your reviews use, twice — once
-        for watching plus reviewing, once for reviewing alone. Comparing the two
-        is what separates {taughtBy} from words you would have learned anyway.
-      </p>
-      <ul className="flex flex-col gap-1.5">
-        <li>
-          <span className="text-text">Words/h gained</span> — words that reach
-          lasting recall within about two months of watching, beyond what your
-          reviews alone would have taught, per hour of screen time.
+      <ul>
+        <li className="coast-sheet-row">
+          <Icon name="stats" />
+          <span>
+            Words gained per hour
+            <small>
+              Additional words predicted to last about two months per hour of
+              screen time.
+            </small>
+          </span>
         </li>
-        <li>
-          <span className="text-text">% known</span> — how much of the dialogue
-          you would follow today, without help.
+        <li className="coast-sheet-row">
+          <Icon name="book" />
+          <span>
+            Words known
+            <small>
+              The share of the dialogue you could follow today without help.
+            </small>
+          </span>
         </li>
-        <li>
-          <span className="text-text">Speaking speed</span> — words per minute,
-          flagged when a {unit} talks faster than you have handled comfortably
-          before.
+        <li className="coast-sheet-row">
+          <Icon name="headphones" />
+          <span>
+            Speaking pace
+            <small>Words per minute compared with your usual pace.</small>
+          </span>
         </li>
-        <li>
-          <span className="text-text">Seeded</span> —{" "}
-          {isMovie
-            ? "new words the film would put"
-            : "new words the show would put"}{" "}
-          into your review queue.
+        <li className="coast-sheet-row">
+          <Icon name="cards" />
+          <span>
+            New words
+            <small>
+              Expected additions to your review queue from watching.
+            </small>
+          </span>
         </li>
       </ul>
-      <p>
-        It is a <span className="text-text">forecast, not a promise</span>: it
-        assumes the review and viewing minutes you set, and your vocabulary
-        keeps moving underneath it. Re-run a simulation and the numbers will
-        have shifted.
-      </p>
-      <p>
-        Subtitles come from OpenSubtitles, so a {unit} needs an API key in
-        Settings; {isMovie ? "a film" : "episodes"} it does not carry can be
-        uploaded by hand.
-      </p>
+      <details>
+        <summary>Forecast assumptions and subtitle sources</summary>
+        <p>
+          Ask “what would this {unit} actually teach me?” Soak fetches{" "}
+          {sourceWord} real subtitles and checks your vocabulary,
+          {segmentPhrase}.
+        </p>
+        <p>
+          Your review schedule, viewing time and current vocabulary affect the
+          estimate. Running the same review model twice isolates {taughtBy}.
+        </p>
+        <p>
+          We flag when a {unit} talks faster than you have comfortably followed
+          before. The queue estimate counts new words the{" "}
+          {isMovie ? "film" : "show"} would put into review.
+        </p>
+        <p>
+          To get subtitles from OpenSubtitles, a {unit} needs an API key in
+          Settings. You can upload subtitles for{" "}
+          {isMovie ? "a film" : "episodes"} it does not carry.
+        </p>
+      </details>
     </section>
   );
 }

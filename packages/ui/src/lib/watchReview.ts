@@ -1,10 +1,17 @@
 import { ApiError } from "./api";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
 import { api } from "./instances";
 import { recordingSources } from "./recordingSources";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
+  learningPoint?: {
+    id: string;
+    term: string;
+    meaning: string;
+    forms: string[];
+  } | null;
   id: string;
   lang: string;
   episodeId: string;
@@ -12,8 +19,8 @@ export interface WatchReviewItem {
   episodeTitle: string;
   lineStartMs: number;
   lineEndMs: number;
-  lineText: string;
   textTiming?: "timed" | "untimed";
+  lineText: string;
   focus: string;
   meaning: string;
   reason: string;
@@ -28,6 +35,7 @@ export interface WatchReviewItem {
     anchor_ms: number;
     reviews: number;
   };
+  admittedAtMs?: number | null;
   createdAtMs: number;
   dueAtMs: number;
   dismissed: boolean;
@@ -54,10 +62,19 @@ export async function watchReviewRequest<T>(
       detail?.error ||
         `Watching review unavailable (${response.status}). Your saved items ` +
           `are unchanged.`,
-      "/v2/watch-review" + path,
+      `${api.baseUrl}/v2/watch-review${path}`,
     );
   }
-  return response.json() as Promise<T>;
+  const result = (await response.json()) as T;
+  if (
+    method === "PUT" &&
+    body &&
+    ["already_known", "learn", "undo_known"].includes(
+      (body as { rating?: string }).rating ?? "",
+    )
+  )
+    notifyKnowledgeChanged();
+  return result;
 }
 /**
  * Browser times are source times; audio in the library uses condensed times.
@@ -137,12 +154,33 @@ export function dueWatchItems(
   now = Date.now(),
 ): WatchReviewItem[] {
   return items
-    .filter(
-      (i) =>
-        i.lang === lang &&
-        !i.dismissed &&
-        (i.state ?? "scheduled") === "scheduled" &&
-        i.dueAtMs <= now,
-    )
+    .filter((i) => i.lang === lang && isWatchReviewReady(i, now))
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs);
+}
+
+// A subtitle timestamp can be present without a corresponding audio file.
+export function canRateListening(
+  item: WatchReviewItem,
+  playedId: string | null,
+): boolean {
+  return (
+    hasReviewTiming(item) &&
+    (!item.episodeId.startsWith("reading:") || item.id === playedId)
+  );
+}
+
+/**
+ * One readiness contract for every review kind; saved interest is not
+ * admission.
+ */
+export function isWatchReviewReady(
+  item: WatchReviewItem,
+  now: number,
+): boolean {
+  return (
+    !item.dismissed &&
+    item.feedback !== "already_known" &&
+    (item.state ?? "scheduled") === "scheduled" &&
+    item.dueAtMs <= now
+  );
 }

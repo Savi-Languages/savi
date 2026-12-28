@@ -1,3 +1,4 @@
+import type { ReadingWord } from "./reading";
 import type { ReadingToken } from "./readingStudy";
 
 export function readingExpression(
@@ -33,4 +34,24 @@ export function readingExpression(
         }
       : {}),
   };
+}
+
+// Preserve source offsets in gaps between timed words. The reader also
+// segments those gaps for dictionary taps, but selection needs only the text.
+export function importedReadingTokens(
+  text: string,
+  words: ReadingWord[],
+  gap: (value: string) => ReadingToken[] = (text) => [{ text }],
+): ReadingToken[] {
+  const out: ReadingToken[] = [];
+  let cursor = 0;
+  for (const word of words) {
+    const at = text.indexOf(word.text, cursor);
+    if (at < 0) continue;
+    if (at > cursor) out.push(...gap(text.slice(cursor, at)));
+    out.push({ ...word, lemma: word.text });
+    cursor = at + word.text.length;
+  }
+  if (cursor < text.length) out.push(...gap(text.slice(cursor)));
+  return out;
 }

@@ -1,8 +1,21 @@
+import RatingRecovery, { storeRating } from "./RatingRecovery";
+import ReviewHome from "./ReviewHome";
+import ReviewDetailsSheet from "./ReviewDetailsSheet";
+import CoastPage from "./CoastPage";
+import OfflineKanjiDetails from "./OfflineKanjiDetails";
+import "./episodeReview.css";
+import { Glyph } from "../coast/studio/Glyph";
+import { Answer } from "./studio/Answer";
+import { loadReviewCard, splitCardSections } from "../lib/reviewCard";
+import { visibleGrades } from "../lib/gradeDisplay";
+import "../coast/grades.css";
 import type { ReactNode } from "react";
-import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
+import CardPreferences, { playAfterReveal } from "./CardPreferences";
+import ReviewCardDetails from "./ReviewCardDetails";
 import ReviewLineMeaning from "./ReviewLineMeaning";
 import {
   frontAudioEnabled,
+  type CardDisplay,
   readCardDisplay,
   saveCardDisplay,
 } from "../lib/reviewCard";
@@ -140,8 +153,10 @@ interface Presented {
 }
 
 interface Props {
+  chooseShow?: (show: string) => void;
   episodeChoice?: ReactNode;
-  belowSetup?: ReactNode;
+  downloadReviews?: () => void;
+  belowSetup?: ReactNode | ((onSaved: () => void) => ReactNode);
   /** Optional: the shell has no global back button, and Review is a top-level
    *  destination rather than a drill-down. */
   onBack?(): void;
@@ -194,10 +209,16 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export default function ReviewView({
   onBack,
   embedded,
+  chooseShow,
   episodeChoice,
+  downloadReviews,
   belowSetup,
 }: Props) {
   const [display, setDisplay] = useState(readCardDisplay);
+  const updateDisplay = (next: CardDisplay) => {
+    setDisplay(next);
+    saveCardDisplay(next);
+  };
   const lang = useAppLang();
   // Review time counts toward Stats like everything else (SV-21). `playing` is
   // false and `backgroundKind` null: a card session has no media, and a hidden
@@ -206,6 +227,7 @@ export default function ReviewView({
   const sessionIdRef = useRef<string>(newId());
   // Whether this machine can pronounce the target language at all. Re-checked
   // when the platform's voice list arrives, since it is empty on first paint.
+  const [dismissedVoice, dismissVoice] = useState<string>();
   const [voices, setVoices] = useState<VoiceStatus>(() => voiceStatus(lang));
   useEffect(() => {
     setVoices(voiceStatus(lang));
@@ -239,6 +261,8 @@ export default function ReviewView({
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
+  const [estimateError, setEstimateError] = useState(false);
+  const [estimateSaving, setEstimateSaving] = useState(false);
   const [estimates, setEstimates] = useState(false);
   const estimatesTouched = useRef(false);
   const placement = useRef<Placement | undefined>(undefined);
@@ -286,11 +310,11 @@ export default function ReviewView({
           recentSize = { owner: check, size: current };
           setSize((old) => old ?? current);
         }
-        if (
-          !estimatesTouched.current &&
-          typeof value?.showRecallEstimates === "boolean"
-        )
-          setEstimates(value.showRecallEstimates);
+        const recall =
+          res.settings?.["review.showRecallEstimates"]?.value ??
+          value?.showRecallEstimates;
+        if (!estimatesTouched.current && typeof recall === "boolean")
+          setEstimates(recall);
       })
       .catch(() => {})
       .finally(() => {
@@ -739,9 +763,7 @@ export default function ReviewView({
         review.id,
       );
     }
-    void queue
-      .enqueue("review", pending.payload, { owner: pending.owner })
-      .then(drainSoon);
+    void storeRating({ ...pending, ts: Date.now() });
   }, []);
 
   // A closed tab must not eat the last rating of the session.
@@ -821,11 +843,22 @@ export default function ReviewView({
     [cancelAudio],
   );
 
-  // Hotkeys: Space/Enter flip, 1-4 rate (Space = Good when flipped).
+  const reveal = useCallback(
+    (session: SessionState) => {
+      setPhase({ name: "review", session: flip(session) });
+      if (!playAfterReveal() || session.flipped) return;
+      const { line, context } = presentedFor(session);
+      if (line) playLine(line, context?.surface);
+    },
+    [presentedFor, playLine],
+  );
+
+  // Hotkeys: Space/Enter flip, visible grades rate (Space = Remembered).
   useEffect(() => {
     if (phase.name !== "review") return;
     const session = phase.session;
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (
         e.defaultPrevented ||
         e.isComposing ||
@@ -839,14 +872,20 @@ export default function ReviewView({
       if (
         (e.key === " " || e.key === "Enter") &&
         e.target instanceof Element &&
-        e.target.closest("button, a[href], [role=button]")
+        e
+          .composedPath()
+          .some(
+            (node) =>
+              node instanceof Element &&
+              node.matches("button, a[href], [role=button]"),
+          )
       )
         return;
       const action = keyAction(session, e.key);
       if (!action) return;
       e.preventDefault();
       if (action.type === "flip") {
-        setPhase({ name: "review", session: flip(session) });
+        reveal(session);
       } else if (action.type === "undo") {
         applyUndo(session);
       } else if (action.type === "replay" || action.type === "replay-line") {
@@ -861,13 +900,16 @@ export default function ReviewView({
           else if (!resolving && action.type === "replay") playWord(card.lemma);
         }
       } else {
-        applyRate(session, action.rating);
+        if (visibleGrades().some((grade) => grade.rating === action.rating)) {
+          applyRate(session, action.rating);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
     phase,
+    reveal,
     applyRate,
     applyUndo,
     presentedFor,
@@ -884,12 +926,10 @@ export default function ReviewView({
   const Container = embedded ? "div" : "main";
   return (
     <Container className={embedded ? "flashcard-view" : "screen"}>
-      {embedded ? (
+      <RatingRecovery end={exitSession} />
+      {phase.name === "setup" || phase.name === "review" ? null : embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader
-            title="Review"
-            onBack={phase.name === "review" ? exitSession : onBack}
-          />
+          <PageHeader title="Review" onBack={onBack} />
         </div>
       ) : (
         <header className="topbar">
@@ -902,99 +942,131 @@ export default function ReviewView({
         </header>
       )}
 
+      {phase.name === "setup" &&
+        voices === "missing" &&
+        speechAvailable() &&
+        dismissedVoice !== lang && (
+          <MissingVoiceNotice lang={lang} close={() => dismissVoice(lang)} />
+        )}
       {phase.name === "setup" && (
-        <section className="review-setup">
-          <h2 className="text-lg font-semibold">Mixed practice</h2>
-          {/* Before the session, not during it: the learner should know the
-              cards will be silent while they can still act on it, rather than
-              wondering mid-review why nothing is being read aloud. */}
-          {voices === "missing" && speechAvailable() && (
-            <MissingVoiceNotice lang={lang} />
-          )}
-          <div
-            className="review-modes"
-            role="radiogroup"
-            aria-label="Review mode"
-          >
-            <button
-              className={mode === "comprehension" ? "chip on" : "chip"}
-              role="radio"
-              aria-checked={mode === "comprehension"}
-              onClick={() => setMode("comprehension")}
-            >
-              Comprehension
-            </button>
-            <button
-              className={mode === "production" ? "chip on" : "chip"}
-              role="radio"
-              aria-checked={mode === "production"}
-              onClick={() => setMode("production")}
-            >
-              Production
-            </button>
-          </div>
-          <p className="review-mode-hint">
-            {mode === "comprehension"
-              ? "See the word, recall the meaning."
-              : "See the meaning, recall the word."}
-          </p>
-
-          <label className="review-size">
-            <span>
-              Cards this session: <strong>{size ?? "…"}</strong>
-            </span>
-            <input
-              type="range"
-              min={MIN_SESSION_SIZE}
-              max={MAX_SESSION_SIZE}
-              value={size ?? DEFAULT_SESSION_SIZE}
-              disabled={size === undefined}
-              style={{ visibility: size === undefined ? "hidden" : undefined }}
-              onChange={(e) => {
-                sizeTouched.current = true;
-                setSize(clampSessionSize(Number(e.target.value)));
-              }}
-              aria-label="Session size"
+        <ReviewHome
+          cardPreferences={(close) => (
+            <CardPreferences
+              close={close}
+              value={display}
+              onChange={updateDisplay}
             />
-          </label>
+          )}
+          mode={mode}
+          lang={lang}
+          start={start}
+          disabled={size === undefined}
+          episodes={episodeChoice}
+          downloadReviews={downloadReviews}
+          chooseShow={chooseShow}
+          below={belowSetup}
+          back={onBack}
+        >
+          <section className="review-setup">
+            <h2 className="review-question">Question</h2>
+            {voices === "missing" && speechAvailable() && (
+              <button
+                type="button"
+                className="coast-sheet-row"
+                onClick={() => dismissVoice(undefined)}
+              >
+                How to install a pronunciation voice
+              </button>
+            )}
+            <div
+              className="review-modes"
+              role="radiogroup"
+              aria-label="Review mode"
+            >
+              <button
+                className={mode === "comprehension" ? "chip on" : "chip"}
+                role="radio"
+                aria-checked={mode === "comprehension"}
+                onClick={() => setMode("comprehension")}
+              >
+                Comprehension
+              </button>
+              <button
+                className={mode === "production" ? "chip on" : "chip"}
+                role="radio"
+                aria-checked={mode === "production"}
+                onClick={() => setMode("production")}
+              >
+                Production
+              </button>
+            </div>
+            <p className="review-mode-hint">
+              {mode === "comprehension"
+                ? "See the word and recall its meaning."
+                : "See the meaning and recall the word."}
+            </p>
 
-          <button
-            className="primary-btn"
-            onClick={start}
-            disabled={size === undefined}
-          >
-            Start
-          </button>
-          {episodeChoice}
-          <CardDisplayOptions
-            value={display}
-            onChange={(value) => {
-              setDisplay(value);
-              saveCardDisplay(value);
-            }}
-          >
-            <label className="review-estimates-setting">
+            <label className="review-size">
+              <span>
+                Cards per session <strong>{size ?? "…"}</strong>
+              </span>
+              <input
+                type="range"
+                min={MIN_SESSION_SIZE}
+                max={MAX_SESSION_SIZE}
+                value={size ?? DEFAULT_SESSION_SIZE}
+                disabled={size === undefined}
+                style={{
+                  visibility: size === undefined ? "hidden" : undefined,
+                }}
+                onChange={(e) => {
+                  sizeTouched.current = true;
+                  setSize(clampSessionSize(Number(e.target.value)));
+                }}
+                aria-label="Session size"
+              />
+            </label>
+
+            <label className="subtitle-pref">
+              <span>
+                <strong>Show estimated recall</strong>
+                <small>Visible once you reveal the answer.</small>
+              </span>
               <input
                 type="checkbox"
+                role="switch"
+                aria-label="Show estimated recall on answers"
                 checked={estimates}
-                onChange={(event) => {
+                aria-disabled={estimateSaving}
+                onChange={async (event) => {
+                  // Preserve keyboard focus while saving so Escape and Tab
+                  // still work. React controls the value during repeat taps.
+                  if (estimateSaving) return;
                   const enabled = event.currentTarget.checked;
                   estimatesTouched.current = true;
                   setEstimates(enabled);
-                  void api
-                    .putSetting(
+                  setEstimateSaving(true);
+                  setEstimateError(false);
+                  try {
+                    await api.putSetting(
                       "review.showRecallEstimates",
                       enabled,
                       Date.now(),
-                    )
-                    .catch(() => {});
+                    );
+                  } catch {
+                    setEstimates(!enabled);
+                    setEstimateError(true);
+                  } finally {
+                    setEstimateSaving(false);
+                  }
                 }}
               />
-              Show estimated recall on answers
             </label>
-          </CardDisplayOptions>
-          {belowSetup}
-        </section>
+            {estimateError && (
+              <p role="alert">Couldn’t save recall settings. Try again.</p>
+            )}
+          </section>
+        </ReviewHome>
       )}
 
       {phase.name === "loading" && (
@@ -1010,7 +1082,7 @@ export default function ReviewView({
           <div>
             <p>No words to review for “{lang}” yet.</p>
             <p className="state-detail">
-              Watch or listen with savi first — encountered words show up here.
+              Watch or listen with Soak first — encountered words show up here.
             </p>
             <button
               className="primary-btn"
@@ -1039,6 +1111,9 @@ export default function ReviewView({
 
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
+          display={display}
+          updateDisplay={updateDisplay}
+          onExit={exitSession}
           session={phase.session}
           lang={lang}
           key={phase.session.pos}
@@ -1052,9 +1127,7 @@ export default function ReviewView({
           forecasts={forecast.current}
           recordedAudio={clipSupported}
           voices={voices}
-          onFlip={() =>
-            setPhase({ name: "review", session: flip(phase.session) })
-          }
+          onFlip={() => reveal(phase.session)}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
         />
@@ -1072,6 +1145,9 @@ export default function ReviewView({
 }
 
 function CardStage({
+  display,
+  updateDisplay,
+  onExit,
   resolving,
   session,
   lang,
@@ -1088,6 +1164,9 @@ function CardStage({
   onRate,
   onUndo,
 }: {
+  display: CardDisplay;
+  updateDisplay(next: CardDisplay): void;
+  onExit(): void;
   resolving: boolean;
   session: SessionState;
   lang: string;
@@ -1116,11 +1195,64 @@ function CardStage({
   // the flip in production (speaking it early would give the answer away).
   const targetVisible =
     card !== null && (card.direction === "comprehension" || session.flipped);
-  const stage = useRef<HTMLElement>(null);
+  const [panel, setPanel] = useState("");
+  const [detail, setDetail] = useState({
+    term: "",
+    reading: "",
+    definition: "",
+    hint: "",
+  });
+  const lineData = presented.line;
+  const item = useMemo(() => {
+    if (!card || !session.flipped || lang !== "ja") return null;
+    const line = lineData;
+    return {
+      id: "mixed:" + card.lemma,
+      lang,
+      focus: card.lemma,
+      meaning: card.senses[0]?.gloss ?? "",
+      episodeId: line?.episode.id ?? "",
+      episodeTitle: line?.episode.title ?? "",
+      show: line?.episode.show ?? "",
+      lineText: line?.text ?? "",
+      lineStartMs: line?.startMs ?? 0,
+      lineEndMs: line?.endMs ?? 0,
+      context: line?.context,
+      kind: "refresh" as const,
+      reason: "",
+      createdAtMs: 0,
+      dueAtMs: 0,
+      dismissed: false,
+    };
+  }, [card, session.flipped, lang, lineData]);
   useEffect(() => {
-    const main = stage.current?.closest("main");
-    if (main) main.scrollTop = 0;
-  }, [session.pos]);
+    let active = true;
+    if (item && (display.reading || display.meaning || display.kanji))
+      void loadReviewCard(item)
+        .then(({ html }) => {
+          if (!active) return;
+          const sections = splitCardSections(html);
+          const gloss = sections.meaning?.[0]?.querySelector(".sense .gloss");
+          const block = sections.kanji?.[0]?.querySelector(".kanji-block");
+          const story = block?.querySelector(".kanji-story");
+          const approved = story?.querySelector(".kanji-story-src");
+          const single = block?.querySelector(".kanji-char")?.textContent;
+          const tip =
+            approved?.textContent === "RTK" && single === item.focus
+              ? story?.textContent?.replace(/^RTK\s*/, "").trim()
+              : "";
+          setDetail({
+            term: item.focus,
+            reading: sections.reading?.[0]?.textContent?.trim() ?? "",
+            definition: gloss?.textContent?.trim() ?? "",
+            hint: tip ?? "",
+          });
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [item, display.reading, display.meaning, display.kanji]);
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
   const canSpeak = voices !== "missing" && speechAvailable();
@@ -1147,147 +1279,285 @@ function CardStage({
       />
     ) : null;
 
-  // Front: comprehension shows the word; production shows the meaning(s).
-  // Back adds the other side as the sense-card row, rated one by one.
+  const focus = focusedSenseIndex(session);
+  const multi = currentSenses(session).length > 1;
+  const grades = visibleGrades();
+  const rich = detail.term === card.lemma ? detail : null;
+  const definition =
+    display.meaning &&
+    rich?.definition &&
+    rich.definition !== card.senses[focus]?.gloss
+      ? rich.definition
+      : "";
   return (
-    <section className="review-stage" ref={stage}>
-      <div className="review-progress">
-        <span>
-          Card {session.pos + 1} of {session.queue.length}
-        </span>
-        <progress
-          aria-label="Session progress"
-          value={session.pos}
-          max={session.queue.length}
-        />
-        {session.past.length > 0 && (
-          <button
-            type="button"
-            className="review-undo"
-            onClick={onUndo}
-            aria-label="Undo last rating"
-            title="Undo last rating (Left arrow)"
-          >
-            Undo
-          </button>
-        )}
-      </div>
-
-      <div
-        className="review-card"
-        onClick={session.flipped ? undefined : onFlip}
+    <section className="review-stage live-session">
+      <CoastPage
+        page="answer"
+        onCommand={(cmd) => {
+          if (cmd === "leaveReview") onExit();
+          if (cmd === "undoRating") onUndo();
+          if (cmd === "go:cardDetails") setPanel("details");
+          if (cmd === "go:cardSettings") setPanel("settings");
+          if (cmd === "clip:w17") onPlayWord(card.lemma);
+        }}
       >
-        {targetVisible && (
-          <>
-            <div className="review-front-word">
-              <h2 lang={lang}>{card.lemma}</h2>
-              {replay}
-            </div>
-            {context}
-          </>
-        )}
-        {(session.flipped || !comprehension) && (
-          <ul aria-label="Meanings" className="review-senses">
-            {card.senses.map((sense, index) => {
-              const active =
-                session.flipped && index === focusedSenseIndex(session);
-              return (
-                <li
-                  key={sense.senseKey}
-                  className="review-sense"
-                  aria-current={active ? "step" : undefined}
-                >
-                  <span>{sense.gloss}</span>
-                  {session.flipped && sense.generated && (
-                    <small className="review-generic-badge">
-                      General definition
-                    </small>
+        <Answer
+          lang={lang}
+          canUndo={!!session.past.length}
+          canPlay={canSpeak && !resolving}
+          data={{
+            card: {
+              position:
+                "Card " + (session.pos + 1) + " of " + session.queue.length,
+              progress: (100 * session.pos) / session.queue.length,
+              term: card.lemma,
+              reading: display.reading ? (rich?.reading ?? "") : "",
+              meaning: card.senses[focus]?.gloss ?? "",
+              sense: multi
+                ? "Rate meaning " +
+                  (session.slot + 1) +
+                  " of " +
+                  currentSenses(session).length
+                : definition,
+              on: "",
+              kun: "",
+              hint: "",
+              again: "",
+              good: "",
+            },
+          }}
+          front={
+            session.flipped ? undefined : (
+              <div className="questionBody moveTarget">
+                <div className="questionFace">
+                  <span className="eyebrow">
+                    {comprehension
+                      ? "What does this mean?"
+                      : lang === "ja"
+                        ? "What’s the Japanese word?"
+                        : "What’s the word?"}
+                  </span>
+                  {targetVisible ? (
+                    <div className="answerTerm">
+                      <h1 lang={lang}>
+                        <button type="button" onClick={onFlip}>
+                          {card.lemma}
+                        </button>
+                      </h1>
+                    </div>
+                  ) : (
+                    card.senses.map((s) => (
+                      <h2 className="gloss" key={s.senseKey}>
+                        {s.gloss}
+                      </h2>
+                    ))
                   )}
-                  {session.flipped && estimates && (
-                    <small className="review-estimate">
-                      Estimated recall{" "}
-                      {Math.round(
-                        ((index === 0
-                          ? forecasts?.prediction(card)
-                          : undefined) ?? sense.retrievability) * 100,
-                      )}
-                      %
-                    </small>
+                  {targetVisible &&
+                    canPlay &&
+                    !resolving &&
+                    (canSpeak || (line && recordedAudio)) && (
+                      <div className="flex mid listenPair">
+                        {canSpeak && (
+                          <button
+                            type="button"
+                            className="btn secondary sm pill"
+                            aria-label={`Play ${card.lemma} again`}
+                            onClick={() => onPlayWord(card.lemma)}
+                          >
+                            <Glyph name="Speaker" />
+                            Word
+                          </button>
+                        )}
+                        {line && (recordedAudio || canSpeak) && (
+                          <button
+                            type="button"
+                            className="btn soft sm pill"
+                            aria-label={
+                              failedLine === line.text
+                                ? "Retry line audio"
+                                : "Play this line (o)"
+                            }
+                            aria-busy={loadingLine === line.text}
+                            disabled={loadingLine === line.text}
+                            onClick={() => onPlayLine(line, shown?.surface)}
+                          >
+                            <Glyph name="Play" />
+                            {loadingLine === line.text
+                              ? "Loading…"
+                              : failedLine === line.text
+                                ? "Retry"
+                                : "Line"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  {targetVisible && line && (
+                    <EncounterLine
+                      lang={lang}
+                      line={line.text}
+                      surface={shown?.surface ?? ""}
+                      playable={false}
+                      onPlay={() => onPlayLine(line, shown?.surface)}
+                      failed={failedLine === line.text}
+                    />
                   )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {session.flipped && line && (
-          <ReviewLineMeaning
-            key={line.text}
-            line={line.text}
-            lang={lang}
-            context={line.context}
-          />
-        )}
-        {session.flipped && lang === "ja" && (
-          <div className="w-full min-w-0 text-left">
-            <ReviewCardDetails
-              display={{ ...readCardDisplay(), screenshot: false }}
-              item={{
-                id: "mixed:" + card.lemma,
-                lang,
-                focus: card.lemma,
-                meaning: card.senses[0]?.gloss ?? "",
-                episodeId: line?.episode.id ?? "",
-                episodeTitle: line?.episode.title ?? "",
-                show: line?.episode.show ?? "",
-                lineText: line?.text ?? "",
-                lineStartMs: line?.startMs ?? 0,
-                lineEndMs: line?.endMs ?? 0,
-                context: line?.context,
-                kind: "refresh",
-                reason: "",
-                createdAtMs: 0,
-                dueAtMs: 0,
-                dismissed: false,
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {session.flipped ? (
-        <div className="review-actions">
-          {currentSenses(session).length > 1 && (
-            <p className="review-focus-hint" role="status">
-              Rate meaning {session.slot + 1} of {currentSenses(session).length}
-              <span className="sr-only">
-                {" "}
-                — {card.senses[focusedSenseIndex(session)].gloss}
-              </span>
-            </p>
-          )}
-          <div className="review-grades">
-            {GRADES.map((g) => (
-              <button
-                key={g.rating}
-                className={`grade-btn grade-${g.rating}`}
-                onClick={() => onRate(g.rating)}
+                </div>
+              </div>
+            )
+          }
+          extra={
+            <>
+              {estimates &&
+                card.senses.map((sense, index) => (
+                  <p key={sense.senseKey} className="hint">
+                    Estimated recall{" "}
+                    {Math.round(
+                      ((index === 0
+                        ? forecasts?.prediction(card)
+                        : undefined) ?? sense.retrievability) * 100,
+                    )}
+                    %
+                  </p>
+                ))}
+              {lang === "ja" && display.kanji ? (
+                <OfflineKanjiDetails
+                  term={card.lemma}
+                  coast
+                  mnemonics
+                  hint={rich?.hint}
+                />
+              ) : null}
+            </>
+          }
+          grades={
+            session.flipped ? (
+              <div
+                className="rateKeys coast-grades"
+                aria-label="Did you remember?"
               >
-                <span className="grade-key">{g.key}</span>
-                {g.label}
+                {grades.map((g) => (
+                  <button
+                    key={g.rating}
+                    className={"rateKey rating" + g.rating}
+                    data-grade={g.rating}
+                    aria-keyshortcuts={g.key}
+                    onClick={() => onRate(g.rating)}
+                  >
+                    <strong>
+                      {grades.length === 2
+                        ? g.rating === 1
+                          ? "Forgot"
+                          : "Remembered"
+                        : g.label}
+                    </strong>
+                    {grades.length === 2 && (
+                      <small aria-hidden="true">
+                        {g.rating === 1 ? "This session" : "Future review"}
+                      </small>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button className="btn primary block" onClick={onFlip}>
+                Show answer
               </button>
-            ))}
+            )
+          }
+        />
+      </CoastPage>
+      {panel === "settings" && (
+        <CardPreferences
+          close={() => setPanel("")}
+          value={display}
+          onChange={updateDisplay}
+        />
+      )}
+      {session.flipped && (
+        <ReviewDetailsSheet
+          key={JSON.stringify([
+            lang,
+            card.lemma,
+            focus,
+            line?.episode.id,
+            line?.startMs,
+            line?.text,
+          ])}
+          open={panel === "details"}
+          close={() => setPanel("")}
+          display={display}
+          onDisplayChange={updateDisplay}
+          lang={lang}
+          word={card.lemma}
+          reading={rich?.reading}
+          source={line?.episode.title ?? ""}
+          sentence={line?.text ?? ""}
+          meaning={
+            card.senses[focusedSenseIndex(session)]?.gloss ??
+            card.senses[0]?.gloss ??
+            ""
+          }
+        >
+          <div className="review-card coast-card-content">
+            {targetVisible && (
+              <>
+                <div className="review-front-word">
+                  <h2 lang={lang}>{card.lemma}</h2>
+                  {replay}
+                </div>
+                {context}
+              </>
+            )}
+            {(session.flipped || !comprehension) && (
+              <ul aria-label="Meanings" className="review-senses">
+                {card.senses.map((sense, index) => {
+                  const active =
+                    session.flipped && index === focusedSenseIndex(session);
+                  return (
+                    <li
+                      key={sense.senseKey}
+                      className="review-sense"
+                      aria-current={active ? "step" : undefined}
+                    >
+                      <span>{sense.gloss}</span>
+                      {session.flipped && sense.generated && (
+                        <small className="review-generic-badge">
+                          General definition
+                        </small>
+                      )}
+                      {session.flipped && estimates && (
+                        <small className="review-estimate">
+                          Estimated recall{" "}
+                          {Math.round(
+                            ((index === 0
+                              ? forecasts?.prediction(card)
+                              : undefined) ?? sense.retrievability) * 100,
+                          )}
+                          %
+                        </small>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {session.flipped && line && (
+              <ReviewLineMeaning
+                key={line.text}
+                line={line.text}
+                lang={lang}
+                context={line.context}
+              />
+            )}
+            {item && (
+              <ReviewCardDetails
+                insideSheet
+                display={{ ...display, screenshot: false }}
+                item={item}
+              />
+            )}
           </div>
-        </div>
-      ) : (
-        <div className="review-actions">
-          <button
-            className="primary-btn"
-            onClick={onFlip}
-            title="Show answer (Space)"
-          >
-            Show answer
-          </button>
-        </div>
+        </ReviewDetailsSheet>
       )}
     </section>
   );
@@ -1306,6 +1576,7 @@ function Summary({
   onBack?(): void;
 }) {
   const s = summarize(session.ratings);
+  const words = new Set(session.ratings.map((r) => r.lemma)).size;
   useEffect(() => {
     trackAnalyticsEvent({
       event: "flashcard_session_completed",
@@ -1313,27 +1584,33 @@ function Summary({
     });
   }, [s.total]);
   return (
-    <section className="review-summary">
-      <h2>Session done</h2>
-      <p className="review-summary-total">{s.total} ratings</p>
-      <ul className="review-summary-grades">
-        {GRADES.map((g) => (
-          <li key={g.rating}>
-            <span className={`grade-dot grade-${g.rating}`} />
-            {g.label}: {s.byRating[g.rating] ?? 0}
-          </li>
+    <section className="due-finish">
+      <div data-coast-art="" aria-hidden="true">
+        <Glyph name="Harbor" />
+      </div>
+      <h2>Session complete</h2>
+      <p>
+        {words} {words === 1 ? "word" : "words"} reviewed
+        {s.total !== words && <> · {s.total} ratings</>}
+      </p>
+      <dl>
+        {GRADES.filter(
+          (g) => g.rating === 1 || g.rating === 3 || s.byRating[g.rating],
+        ).map((g) => (
+          <div key={g.rating}>
+            <dt>{g.label}</dt>
+            <dd>{s.byRating[g.rating] ?? 0}</dd>
+          </div>
         ))}
-      </ul>
-      <div className="review-summary-actions">
-        <button className="primary-btn" onClick={onAgain}>
+      </dl>
+      <button className="primary-btn" onClick={onBack ?? onAgain}>
+        Done
+      </button>
+      {onBack && (
+        <button className="linklike" onClick={onAgain}>
           Review more
         </button>
-        {onBack && (
-          <button className="linklike" onClick={onBack}>
-            Done
-          </button>
-        )}
-      </div>
+      )}
     </section>
   );
 }

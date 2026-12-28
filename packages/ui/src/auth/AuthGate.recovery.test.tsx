@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
     user: { id: string };
   } | null,
   settings: vi.fn(),
+  delay: vi.fn(),
+  reconnect: vi.fn(),
   audio: vi.fn(),
   setToken: vi.fn(),
   signOut: vi.fn(),
@@ -32,7 +34,13 @@ vi.mock("./useSession", () => ({
   }),
 }));
 vi.mock("../lib/instances", () => ({
-  api: { getSettings: mocks.settings, setToken: mocks.setToken },
+  api: {
+    getSettings: mocks.settings,
+    setToken: mocks.setToken,
+    settingsRetryDelay: mocks.delay,
+    retrySettingsConnection: mocks.reconnect,
+  },
+  drive: { clearToken: vi.fn() },
   positions: { setUser: vi.fn() },
 }));
 vi.mock("../lib/audioSyncSettings", () => ({
@@ -40,10 +48,12 @@ vi.mock("../lib/audioSyncSettings", () => ({
   resetAudioSync: mocks.resetAudio,
 }));
 vi.mock("../lib/condensedPlayback", () => ({
+  playbackChoice: () => 0,
   loadCondensedPlayback: mocks.condensed,
   resetCondensedPlayback: mocks.resetCondensed,
 }));
 vi.mock("../lib/appLang", () => ({
+  languageChoice: () => 0,
   loadAppLang: mocks.lang,
   resetAppLang: mocks.resetLang,
 }));
@@ -58,6 +68,7 @@ vi.mock("../lib/wordToolsPreference", () => ({
 vi.mock("./ConsentScreen", () => ({ default: () => <p>Consent required</p> }));
 vi.mock("./LoginForm", () => ({ default: () => <p>Sign in</p> }));
 
+import { ApiClient } from "../lib/api";
 import AuthGate from "./AuthGate";
 import { resetCaptureConsent } from "../lib/captureConsent";
 const accepted = {
@@ -65,7 +76,12 @@ const accepted = {
 };
 const props = {
   client: { auth: { signOut: mocks.signOut } } as never,
-  signedIn: () => <p>Library and upload loop</p>,
+  signedIn: (_session: unknown, signOut: () => void) => (
+    <div>
+      <p>Library and upload loop</p>
+      <button onClick={signOut}>Sign out</button>
+    </div>
+  ),
 };
 async function mount() {
   const view = render(<AuthGate {...props} />);
@@ -77,6 +93,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.session = { access_token: "first", user: { id: "alice" } };
   mocks.settings.mockRejectedValue(new Error("offline"));
+  mocks.delay.mockReturnValue(0);
   mocks.audio.mockResolvedValue("loaded");
   mocks.lang.mockResolvedValue("loaded");
   mocks.condensed.mockResolvedValue("loaded");
@@ -223,6 +240,7 @@ it("cancels retries and ignores in-flight results on sign-out", async () => {
   expect(mocks.settings).toHaveBeenCalledTimes(2);
   expect(mocks.resetAudio).toHaveBeenCalledTimes(1);
   expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+  expect(mocks.resetLang).toHaveBeenCalledWith("", undefined);
   expect(mocks.resetCondensed).toHaveBeenCalledTimes(1);
 });
 
@@ -305,17 +323,16 @@ it(
 );
 
 it(
-  "preserves the cached language at first boot but clears it on account " +
-    "transition",
+  "selects the matching language cache on boot and on account " + "transition",
   async () => {
     mocks.settings.mockResolvedValue(accepted);
     const view = await mount();
-    expect(mocks.resetLang).not.toHaveBeenCalled();
+    expect(mocks.resetLang).toHaveBeenLastCalledWith("alice", undefined);
     await act(async () => {
       mocks.session = { access_token: "bob", user: { id: "bob" } };
       view.rerender(<AuthGate {...props} />);
     });
-    expect(mocks.resetLang).toHaveBeenCalledTimes(1);
+    expect(mocks.resetLang).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -335,10 +352,236 @@ it.each(["lang", "condensed", "audio"] as const)(
   },
 );
 
+it(
+  "holds the login form while " + "desktop sync is stopping after sign-out",
+  async () => {
+    mocks.session = null;
+    const view = render(<AuthGate {...props} signInPaused />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toMatch(
+      /stopping desktop sync/i,
+    );
+    expect(screen.queryByText("Sign in")).toBeNull();
+    view.rerender(<AuthGate {...props} />);
+    expect(screen.getByText("Sign in")).toBeTruthy();
+  },
+);
+
+it(
+  "holds a direct replacement " + "account until desktop sync has stopped",
+  async () => {
+    mocks.settings.mockResolvedValue(accepted);
+    const view = await mount();
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+    mocks.session = { access_token: "second", user: { id: "bob" } };
+    view.rerender(<AuthGate {...props} signInPaused />);
+    await act(async () => {});
+    expect(screen.queryByText("Library and upload loop")).toBeNull();
+    expect(screen.getByRole("status").textContent).toMatch(
+      /stopping desktop sync/i,
+    );
+    view.rerender(<AuthGate {...props} />);
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  },
+);
+
+it(
+  "waits for desktop sync to stop " + "before signing out and can retry",
+  async () => {
+    mocks.settings.mockResolvedValue(accepted);
+    let finish!: (cleared: boolean) => void;
+    const beforeSignOut = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(true);
+    render(<AuthGate {...props} beforeSignOut={beforeSignOut} />);
+    await act(async () => {});
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" })),
+    );
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    await act(async () => finish(false));
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Retry sign out" })),
+    );
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+  },
+);
+
+it("keeps sign-out visible while mobile finishes a pending login", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const signOutSession = vi.fn(async () => {
+    await pending;
+    throw new Error("offline");
+  });
+  render(<AuthGate {...props} signOutSession={signOutSession} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(screen.getByRole("status").textContent).toMatch(/signing out/i);
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  expect(signOutSession).toHaveBeenCalledOnce();
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(screen.getByRole("alert").textContent).toMatch(/could not finish/i);
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
 it("shows a failed sign-out instead of silently ignoring it", async () => {
   await mount();
   mocks.signOut.mockResolvedValue({ error: new Error("offline") });
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await act(async () => {});
   expect(screen.getByText(/Sign out could not finish/)).toBeTruthy();
+});
+
+it.each(["manual", "online", "timer"])(
+  "reaches the recovered settings transport on %s retry",
+  async (trigger) => {
+    const fetchFn = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(new Response(JSON.stringify(accepted)));
+    const client = new ApiClient({
+      fetchFn,
+      defaultOrigin: "https://example.invalid",
+    });
+    mocks.settings.mockImplementation(() => client.getSettings());
+    mocks.audio.mockImplementation(async () =>
+      client.getSettings().then(
+        () => "loaded",
+        () => "failed",
+      ),
+    );
+    mocks.delay.mockImplementation(() => client.settingsRetryDelay());
+    mocks.reconnect.mockImplementation(() => client.retrySettingsConnection());
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      await mount();
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        if (trigger === "manual")
+          fireEvent.click(screen.getByRole("button", { name: /retry now/i }));
+        else if (trigger === "online")
+          window.dispatchEvent(new Event("online"));
+        else await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Library and upload loop")).toBeTruthy();
+    } finally {
+      random.mockRestore();
+    }
+  },
+);
+it.each([401, 429, 503])(
+  "keeps HTTP %i cooldowns on manual retry and reconnect",
+  async (status) => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("{}", {
+          status,
+          headers: status === 401 ? {} : { "Retry-After": "45" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(accepted)));
+    const client = new ApiClient({
+      fetchFn,
+      defaultOrigin: "https://example.invalid",
+    });
+    mocks.settings.mockImplementation(() => client.getSettings());
+    mocks.delay.mockImplementation(() => client.settingsRetryDelay());
+    mocks.reconnect.mockImplementation(() => client.retrySettingsConnection());
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /retry now/i }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(status === 401 ? 29999 : 44999);
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  },
+);
+
+it("rechecks consent on token refresh before continuing capture", async () => {
+  mocks.settings.mockResolvedValueOnce(accepted);
+  const view = await mount();
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  mocks.settings.mockResolvedValueOnce({ settings: {} });
+  await act(async () => {
+    mocks.session = { access_token: "fresh", user: { id: "alice" } };
+    view.rerender(<AuthGate {...props} />);
+  });
+  expect(screen.getByText("Consent required")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+});
+
+it("keeps sync unmounted until a failed sign-out is dismissed", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let fail!: (reason: Error) => void;
+  mocks.signOut.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  await act(async () => fail(new Error("offline")));
+  expect(screen.getByRole("alert").textContent).toContain("could not finish");
+  mocks.session = { user: { id: "alice" }, access_token: "renewed" };
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("ignores late sign-out errors from the previous account", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  let fail!: (reason: Error) => void;
+  mocks.signOut.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  mocks.session = { user: { id: "bob" }, access_token: "other" };
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => fail(new Error("offline")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("keeps sync stopped on sign-out retry through SIGNED_OUT", async () => {
+  mocks.settings.mockResolvedValue(accepted);
+  mocks.signOut
+    .mockResolvedValueOnce({ error: new Error("offline") })
+    .mockResolvedValueOnce({ error: null });
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Retry sign out" }));
+  await act(async () => {});
+  expect(mocks.signOut).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  mocks.session = null;
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.getByText("Sign in")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
 });

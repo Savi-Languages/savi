@@ -1,3 +1,4 @@
+import { sceneArt } from "./SceneSetup";
 import LoadingLabel from "../LoadingLabel";
 // After the scene: what happened, and what to do about it.
 //
@@ -126,7 +127,14 @@ export default function SceneDebrief({
   ]);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="scene-report">
+      <h1>Looking back</h1>
+      <div
+        className={
+          "practice-art scene-" +
+          sceneArt(scene.brief.title + " " + scene.brief.goal)
+        }
+      />
       <div>
         <h2 className="text-lg font-medium text-text">
           {ending.outcome === "succeeded"
@@ -135,15 +143,39 @@ export default function SceneDebrief({
               ? "That did not go your way"
               : "You called it there"}
         </h2>
-        <p className="mt-1 text-sm text-muted">{scene.brief.goal}</p>
+        <p className="mt-1 text-sm text-muted">
+          {scene.brief.goal} · {scene.turn}{" "}
+          {scene.turn === 1 ? "turn" : "turns"}
+        </p>
       </div>
 
-      {/* Counted, not generated. */}
-      <section
-        className={
-          "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-        }
-      >
+      <div className="scene-actions">
+        <button
+          type="button"
+          onClick={onKeepGoing}
+          disabled={busy}
+          className={
+            "min-h-11 rounded-[10px] border border-border px-4 text-[15px] " +
+            "text-text transition-colors hover:border-accent " +
+            "hover:text-accent disabled:opacity-50"
+          }
+        >
+          {busy ? <LoadingLabel>Working…</LoadingLabel> : "Keep going"}
+        </button>
+        <button
+          type="button"
+          onClick={onNewScene}
+          disabled={busy}
+          className={
+            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
+            "text-accent-ink transition-opacity hover:opacity-90 " +
+            "disabled:opacity-50"
+          }
+        >
+          New scene
+        </button>
+      </div>
+      <section>
         <WordRow
           label="You used"
           hint="said them yourself"
@@ -203,33 +235,6 @@ export default function SceneDebrief({
           ))}
         </section>
       )}
-
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={onKeepGoing}
-          disabled={busy}
-          className={
-            "min-h-11 rounded-[10px] border border-border px-4 text-[15px] " +
-            "text-text transition-colors hover:border-accent " +
-            "hover:text-accent disabled:opacity-50"
-          }
-        >
-          {busy ? <LoadingLabel>Working…</LoadingLabel> : "Keep going"}
-        </button>
-        <button
-          type="button"
-          onClick={onNewScene}
-          disabled={busy}
-          className={
-            "min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium " +
-            "text-accent-ink transition-opacity hover:opacity-90 " +
-            "disabled:opacity-50"
-          }
-        >
-          New scene
-        </button>
-      </div>
     </div>
   );
 }
@@ -250,7 +255,11 @@ function WordRow({
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
       <span className={`font-medium ${tone}`}>{label}</span>
       <span className="text-xs text-muted">({hint})</span>
-      <span className="text-text">{words.join(", ")}</span>
+      <ul className="w-full">
+        {words.map((word) => (
+          <li key={word}>{word}</li>
+        ))}
+      </ul>
     </div>
   );
 }

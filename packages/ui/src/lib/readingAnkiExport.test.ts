@@ -87,7 +87,7 @@ it("preserves desktop queue delivery and confirmed note IDs", async () => {
     .mockResolvedValue({ key: "pending" } as never);
   const send = vi
     .spyOn(ReadingAnkiQueue.prototype, "send")
-    .mockResolvedValue(1234);
+    .mockResolvedValue({ noteId: 1234 });
   const message = await exportReadingAnki({
     repository: { scope: readingAccountScope() } as never,
     item,

@@ -1,0 +1,129 @@
+import { expect, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/qa/reading.html?shows&library&coastListen");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Stats" })
+    .click();
+});
+
+test("calendar paging and activity details keep independent controls", async ({
+  page,
+}) => {
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("button", { name: /View streak calendar/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Streak calendar" });
+  await expect(dialog.getByText("Best in 90 days")).toBeVisible();
+  await expect(dialog.getByRole("button", { pressed: true })).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await click("Earlier dates");
+  await expect(
+    dialog.getByRole("button", { name: "Earlier dates" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await click("Activity details");
+  await click("Table");
+  await expect(page.getByRole("table")).toBeVisible();
+  await click("Chart");
+  await click("Activity breakdown and sources");
+  await click("Back to Activity details");
+  await click("Back to Stats");
+  await expect(
+    page.getByRole("button", { name: /View streak calendar/ }),
+  ).toBeVisible();
+});
+
+test("word filters, search, dictionary and back navigation", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Vocabulary" }).click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByLabel("Words gained period").selectOption("30");
+  await expect(page.getByText("+82", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Known/ }).click();
+  const status = page.getByRole("button", { name: /Word status/ });
+  await expect(status).toContainText("Known");
+  await expect(page.getByText("6 words", { exact: true })).toBeVisible();
+  await status.click();
+  await page.getByRole("button", { name: "All statuses", exact: true }).click();
+  await page.getByRole("searchbox").fill("鏡");
+  await expect(page.getByText("1 word", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /鏡/ }).click();
+  await expect(page.getByText("mirror", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Dictionary meanings" }).click();
+  await expect(page.getByText("JMdict / EDRDG")).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: "Dictionary", exact: true }),
+  ).toContainText("mirror");
+  await page.getByRole("button", { name: "Kanji breakdown" }).click();
+  await expect(page.locator(".kanji-sheet strong")).toHaveText("鏡");
+  await expect(page.locator(".kanji-sheet")).toContainText("かがみ");
+  const card = page.locator(".kanji-sheet .coast-kanji-card");
+  await expect(card).toHaveCSS("text-align", "left");
+  await expect(card.locator(".coast-kanji-info")).toHaveCSS(
+    "text-align",
+    "left",
+  );
+  await expect(card).toContainText("RTK #522");
+  await expect(card).toContainText(/JLPT N[1-5]/);
+  expect(
+    await card.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Offline dictionary", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Download Japanese dictionary" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("dialog", { name: "Word progress" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back to word stats" }).click();
+  await expect(
+    page.getByRole("button", { name: "Browse all words" }),
+  ).toBeVisible();
+});
+
+for (const night of [false, true]) {
+  test(
+    "mixed review uses the shared kanji card in " +
+      (night ? "dark" : "light") +
+      " mode",
+    async ({ page }) => {
+      await page.goto(
+        "/qa/coast-five.html" + (night ? "?night" : "") + "#answer",
+      );
+      const card = page.locator(".coast-kanji-card");
+      await expect(card).toHaveCSS("display", "grid");
+      await expect(card).toHaveCSS("text-align", "left");
+      await expect(card).toHaveCSS("padding-left", "14px");
+      await expect(card).toHaveCSS(
+        "background-color",
+        night ? "rgb(25, 43, 66)" : "rgb(241, 245, 249)",
+      );
+      await expect(card).toContainText("RTK #522");
+      await expect(card).toContainText(/JLPT N[1-5]/);
+      await card.locator("summary").click();
+      await expect(card.locator("details p")).toBeVisible();
+      expect(
+        await card.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+    },
+  );
+}
+
+test("current library tools and fallback artwork", async ({ page }) => {
+  await page.goto("/qa/coast-five.html#shows");
+  await expect(page.getByRole("button", { name: "Downloads" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Discover/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page.locator(".heroart .coast-cover-placeholder")).toHaveText(
+    "夕暮",
+  );
+});

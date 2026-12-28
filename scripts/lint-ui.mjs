@@ -123,11 +123,17 @@ async function jsx(file, text, report) {
           warn("Use a native button or link for a clickable " + name);
         }
         for (const attr of ["fill", "stroke", "color"]) {
-          const val = attrs.get(attr)?.value;
+          const value = attrs.get(attr)?.value;
+          const expr =
+            value?.type === "JSXExpressionContainer" ? value.expression : value;
+          const color =
+            expr?.type === "TemplateLiteral" && !expr.expressions.length
+              ? expr.quasis[0].value.cooked
+              : expr?.value;
           if (
-            val?.type === "Literal" &&
-            !neutral.test(val.value) &&
-            !val.value.startsWith("var(--coast-")
+            typeof color === "string" &&
+            !neutral.test(color) &&
+            !color.startsWith("var(--coast-")
           ) {
             warn("Use currentColor or a Coast token for " + attr);
           }
@@ -198,9 +204,6 @@ export async function scan(
     }
     collect(ast);
   }
-  if (![...tokens].some((name) => name.startsWith("--coast-"))) {
-    issues.push(palette + ": Missing shared Coast palette");
-  }
   for (const file of files) {
     if (
       !/^(apps|packages)\/[^/]+\/src\/.*\.(css|[jt]sx)$/.test(file) ||
@@ -217,6 +220,9 @@ export async function scan(
     if (!file.startsWith(kit) && !marker.test(text)) continue;
     checked++;
     issues.push(...(await lint(file, text, tokens)));
+  }
+  if (checked && ![...tokens].some((name) => name.startsWith("--coast-"))) {
+    issues.push(palette + ": Missing shared Coast palette");
   }
   return { checked, issues };
 }

@@ -192,3 +192,32 @@ it(
     expect(getTranscriptSync().enabled).toBe(false);
   },
 );
+
+it("an offline settings snapshot cannot grant upload permission", async () => {
+  const api = {
+    getSettings: async () => ({
+      offline: true,
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+  };
+  await loadTranscriptSync(api as never);
+  expect(getTranscriptSync().enabled).toBe(false);
+});
+
+it("suspends uploads while a disable is pending and if it fails", async () => {
+  const api = {
+    getSettings: async () => ({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+    putSetting: async () => {
+      throw Error("offline");
+    },
+  };
+  await loadTranscriptSync(api as never);
+  expect(getTranscriptSync().enabled).toBe(true);
+  const pending = updateTranscriptSync(api as never, false);
+  const enabled = getTranscriptSync().enabled;
+  await expect(pending).rejects.toThrow("offline");
+  expect(enabled).toBe(false);
+  expect(getTranscriptSync().enabled).toBe(false);
+});

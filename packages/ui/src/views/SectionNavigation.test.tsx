@@ -55,12 +55,14 @@ it("changes shelves in place and keeps all languages on Shows", () => {
 
 it("replaces the Stats section but pushes the word drill-down", () => {
   const depth = history.length;
-  const { rerender } = render(<StatsPage tab="time" />);
-  const nav = screen.getByRole("navigation", { name: "Stats sections" });
-  const time = within(nav).getByRole("button", { name: "Learning time" });
+  const { rerender } = render(<StatsPage tab="words" />);
+  const nav = document
+    .querySelector(".coast-studio")!
+    .shadowRoot!.querySelector<HTMLElement>('[aria-label="Stats sections"]')!;
+  const time = within(nav).getByRole("button", { name: "Vocabulary" });
   expect(time.getAttribute("aria-current")).toBe("true");
-  fireEvent.click(within(nav).getByRole("button", { name: "Words" }));
-  expect(location.pathname).toBe("/stats/words");
+  fireEvent.click(within(nav).getByRole("button", { name: "Time" }));
+  expect(location.pathname).toBe("/stats");
   expect(history.length).toBe(depth);
   rerender(<StatsPage tab="words" />);
   fireEvent.click(screen.getByRole("button", { name: "Browse all words" }));

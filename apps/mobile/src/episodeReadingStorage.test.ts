@@ -105,58 +105,67 @@ it("restores pending bookmark removals and their acknowledgement", async () => {
   expect(await cache.get(key)).toEqual(book);
 });
 
-it("migrates an existing episode, preserves its bookmarks " +
-  "after WebView storage loss, and isolates accounts", async () => {
-  const first = memory(),
-    key = "account:a:book:" + id,
-    book = captured();
-  await first.put(key, book);
-  const store = new NativeEpisodeReadingStorage();
-  await store.restore("a", first);
-  book.record.updatedAtMs++;
-  book.record.progress = {
-    ...book.record.progress,
-    sentence: 1,
-    audioMs: 950,
-    bookmarks: [1],
-  };
-  await store.save("a", book);
-  expect(Filesystem.writeFile).toHaveBeenCalledTimes(1);
-  const empty = memory(),
-    restarted = new NativeEpisodeReadingStorage();
-  await restarted.restore("b", empty);
-  expect(await empty.all("account:")).toEqual([]);
-  await restarted.restore("a", empty);
-  expect(await empty.get(key)).toEqual(book);
-  await restarted.remove("a", id);
-  const next = memory();
-  await new NativeEpisodeReadingStorage().restore("a", next);
-  expect(await next.get(key)).toBeUndefined();
-});
+it(
+  "migrates an existing episode, preserves its bookmarks " +
+    "after WebView storage loss, and isolates accounts",
+  async () => {
+    const first = memory(),
+      key = "account:a:book:" + id,
+      book = captured();
+    await first.put(key, book);
+    const store = new NativeEpisodeReadingStorage();
+    await store.restore("a", first);
+    book.record.updatedAtMs++;
+    book.record.progress = {
+      ...book.record.progress,
+      sentence: 1,
+      audioMs: 950,
+      bookmarks: [1],
+    };
+    await store.save("a", book);
+    expect(Filesystem.writeFile).toHaveBeenCalledTimes(1);
+    const empty = memory(),
+      restarted = new NativeEpisodeReadingStorage();
+    await restarted.restore("b", empty);
+    expect(await empty.all("account:")).toEqual([]);
+    await restarted.restore("a", empty);
+    expect(await empty.get(key)).toEqual(book);
+    await restarted.remove("a", id);
+    const next = memory();
+    await new NativeEpisodeReadingStorage().restore("a", next);
+    expect(await next.get(key)).toBeUndefined();
+  },
+);
 
-it("recovers progress when the process stopped between " +
-  "its native and IndexedDB writes", async () => {
-  const cache = memory(),
-    book = captured(),
-    key = "account:a:book:" + id;
-  await cache.put(key, structuredClone(book));
-  book.record.progress.bookmarks = [1];
-  await new NativeEpisodeReadingStorage().save("a", book);
-  await new NativeEpisodeReadingStorage().restore("a", cache);
-  expect(await cache.get(key)).toEqual(book);
-});
+it(
+  "recovers progress when the process stopped between " +
+    "its native and IndexedDB writes",
+  async () => {
+    const cache = memory(),
+      book = captured(),
+      key = "account:a:book:" + id;
+    await cache.put(key, structuredClone(book));
+    book.record.progress.bookmarks = [1];
+    await new NativeEpisodeReadingStorage().save("a", book);
+    await new NativeEpisodeReadingStorage().restore("a", cache);
+    expect(await cache.get(key)).toEqual(book);
+  },
+);
 
-it("keeps the acknowledged server revision when the " +
-  "earlier device clock ran ahead", async () => {
-  const cache = memory(),
-    book = captured(),
-    key = "account:a:book:" + id;
-  const local = structuredClone(book);
-  local.record.updatedAtMs += 10_000;
-  await cache.put(key, local);
-  book.record.version = 1;
-  book.pending = false;
-  await new NativeEpisodeReadingStorage().save("a", book);
-  await new NativeEpisodeReadingStorage().restore("a", cache);
-  expect(await cache.get(key)).toEqual(book);
-});
+it(
+  "keeps the acknowledged server revision when the " +
+    "earlier device clock ran ahead",
+  async () => {
+    const cache = memory(),
+      book = captured(),
+      key = "account:a:book:" + id;
+    const local = structuredClone(book);
+    local.record.updatedAtMs += 10_000;
+    await cache.put(key, local);
+    book.record.version = 1;
+    book.pending = false;
+    await new NativeEpisodeReadingStorage().save("a", book);
+    await new NativeEpisodeReadingStorage().restore("a", cache);
+    expect(await cache.get(key)).toEqual(book);
+  },
+);

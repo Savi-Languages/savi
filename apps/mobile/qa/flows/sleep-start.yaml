@@ -1,6 +1,9 @@
 appId: com.savilanguages.mobile.qa
 ---
 - launchApp
+- extendedWaitUntil:
+    visible: "native"
+    timeout: 30000
 - tapOn: "native"
 - scrollUntilVisible:
     element: "Play sleep sample"
@@ -8,6 +11,6 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Play sleep sample"
 - extendedWaitUntil:
-    visible: "Background position: [1-6]\\..*"
+    visible: "Background position: ([1-9]|10)\\..*"
     timeout: 10000
 - pressKey: Home

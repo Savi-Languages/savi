@@ -153,6 +153,7 @@ async function fragmentViaDaemon(
  */
 export async function fragmentDriveAudio(
   deps: FragmentMigrationDeps,
+  active = () => true,
 ): Promise<FragmentMigrationResult> {
   const files = await deps.files();
   // Audio and recap are the two streamed kinds; sidecars and subtitles are
@@ -170,6 +171,7 @@ export async function fragmentDriveAudio(
     try {
       // The head alone says whether a file is current: don't download a whole
       // episode to learn there is nothing to do.
+      if (!active()) break;
       const head = await deps.drive.getMedia(
         file.id,
         `bytes=0-${HEAD_CHECK_BYTES - 1}`,
@@ -181,6 +183,7 @@ export async function fragmentDriveAudio(
         alreadyCurrent += 1;
         continue;
       }
+      if (!active()) break;
       const res = await deps.drive.getMedia(file.id);
       if (!res.ok) throw new Error(`Drive get ${res.status}`);
       const original = new Uint8Array(await res.arrayBuffer());
@@ -188,12 +191,14 @@ export async function fragmentDriveAudio(
         alreadyCurrent += 1;
         continue;
       }
+      if (!active()) break;
       const fragmented = await fragmentViaDaemon(deps, original);
       // Belt and braces: never write back something that is not actually in
       // the current format, or a "successful" pass would achieve nothing and
       // then stamp itself done, making the failure permanent.
       if (!isIndexedFragmentedMp4(fragmented))
         throw new Error("daemon returned audio without the index");
+      if (!active()) break;
       await deps.drive.resumableUpdate(file.id, fragmented, "audio/mp4", {
         appProperties: (file.appProperties ?? {}) as SaviAppProperties,
       });
@@ -203,7 +208,7 @@ export async function fragmentDriveAudio(
     }
   }
 
-  const completed = failed === 0;
+  const completed = failed === 0 && active();
   if (completed) await deps.markDone(deps.now());
   return { converted, alreadyCurrent, failed, completed };
 }
@@ -223,6 +228,13 @@ export function startFragmentMigration(
   let stopped = false;
   const timer = setTimeout(() => {
     if (stopped) return;
+    const owner = api.token;
+    const vault = currentVault();
+    const active = () =>
+      !stopped &&
+      api.token === owner &&
+      getAudioSync().enabled &&
+      vault === currentVault();
     void (async () => {
       try {
         const settings = getAudioSync();
@@ -231,7 +243,9 @@ export function startFragmentMigration(
         if (!settings.enabled) return;
         if (!api.token) return;
         const d = deps ?? tauriMigrationDeps();
-        if (await d.isDone()) {
+        const done = await d.isDone();
+        if (!active()) return;
+        if (done) {
           // Already done on a previous launch — say so, rather than leaving
           // the user with no way to tell it ever happened.
           setDriveSyncStatus({ fragmentMigration: "done" });
@@ -239,7 +253,8 @@ export function startFragmentMigration(
         }
 
         setDriveSyncStatus({ fragmentMigration: "running" });
-        const result = await fragmentDriveAudio(d);
+        const result = await fragmentDriveAudio(d, active);
+        if (!active()) return;
         setDriveSyncStatus({
           // "done" only on a clean pass — the same rule the stamp follows, so
           // the UI can never claim completion the flag does not back.
@@ -253,6 +268,7 @@ export function startFragmentMigration(
             `${result.failed} failed`,
         );
       } catch {
+        if (!active()) return;
         // Never block startup on this; the next launch retries.
         setDriveSyncStatus({ fragmentMigration: "idle" });
       }

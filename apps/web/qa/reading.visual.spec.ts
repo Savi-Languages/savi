@@ -1,3 +1,5 @@
+import { rainInPassage, rainLookup } from "./readingLookups";
+import { openBookImport } from "./openBookImport";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -42,12 +44,13 @@ test("reader settings, replay controls, timer, and display persist", async ({
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
   await shot(page, info, "reader");
+  await page.getByRole("button", { name: "Book options" }).click();
   await page
     .getByRole("button", { name: "Reader settings", exact: true })
     .click();
   await page.getByText("Listening", { exact: true }).click();
   await page.getByLabel("Furigana", { exact: true }).uncheck();
-  await page.getByLabel("Warm night colors", { exact: true }).check();
+  await page.getByLabel("Night reading", { exact: true }).check();
   await page
     .getByRole("combobox", { name: "Reading text size", exact: true })
     .selectOption("24");
@@ -69,7 +72,10 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page.getByRole("button", { name: /^Sleep timer/ }).click();
   await page.getByRole("button", { name: "Cancel sleep timer" }).click();
   await options.click();
-  await page.getByLabel("Playback speed").selectOption("1.5");
+  await page
+    .getByRole("group", { name: "Playback speed" })
+    .getByRole("button", { name: "1.5×", exact: true })
+    .click();
   const audio = page.locator("audio");
   await audio.evaluate((a: HTMLAudioElement) => {
     a.addEventListener(
@@ -112,7 +118,10 @@ test("reader settings, replay controls, timer, and display persist", async ({
   await page
     .getByRole("button", { name: "Replay previous sentence", exact: true })
     .click();
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect
+    .poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime))
+    .toBeGreaterThan(0.1);
+  await audio.evaluate((a: HTMLAudioElement) => a.pause());
   await page
     .getByRole("button", { name: "Playback options", exact: true })
     .click();
@@ -178,6 +187,11 @@ test("reader settings, replay controls, timer, and display persist", async ({
     page.getByRole("button", { name: "Open passage 1", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("group", { name: "Reader mode" })).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("group", { name: "Reading and listening" })
+      .getByRole("button", { name: "Read", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 test(
@@ -185,7 +199,7 @@ test(
   async ({ page }, info) => {
     await page.goto("/qa/reading.html");
     await page
-      .getByRole("textbox", { name: "Search reading library" })
+      .getByRole("searchbox", { name: "Search reading library" })
       .fill("no-match-qa");
     await expect(
       page.getByText("No matching books", { exact: true }),
@@ -195,26 +209,27 @@ test(
       .getByRole("button", { name: "Clear search", exact: true })
       .click();
     await expect(
-      page.getByRole("textbox", { name: "Search reading library" }),
+      page.getByRole("searchbox", { name: "Search reading library" }),
     ).toHaveValue("");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
+    await page.getByRole("button", rainLookup).click();
     await page
       .getByRole("button", { name: "Learn this word", exact: true })
       .click();
     await expect(
-      page.getByText("Added to Savi review.", { exact: true }),
-    ).toHaveText("Added to Savi review.");
+      page.getByText("Added to Soak review.", { exact: true }),
+    ).toHaveText("Added to Soak review.");
     await shot(page, info, "study");
     await expect(page.getByText("Export to Anki", { exact: true })).toHaveCount(
       0,
     );
     await page.getByText("Ask a follow-up").click();
     await shot(page, info, "follow-up");
-    await page.getByRole("button", { name: "Mark known", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Mark as known", exact: true })
+      .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Book options" }).click();
     await page.getByRole("button", { name: "Book contents" }).click();
     await page.getByLabel("Go to passage", { exact: true }).fill("60");
     await page.getByRole("button", { name: "Go", exact: true }).click();
@@ -236,6 +251,7 @@ test(
     ).toHaveAttribute("aria-pressed", "true");
     await shot(page, info, "finished-library");
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+    await page.getByRole("button", { name: "Book options" }).click();
     await page
       .getByRole("button", { name: "Reader settings", exact: true })
       .click();
@@ -268,7 +284,7 @@ test("import validation and subtitle formats retain readable text", async ({
   page,
 }, info) => {
   await page.goto("/qa/reading.html");
-  await page.getByRole("button", { name: "＋ Add a book" }).click();
+  await openBookImport(page);
   await page
     .getByLabel("Text or aligned transcript", { exact: true })
     .setInputFiles({
@@ -301,8 +317,6 @@ test("import validation and subtitle formats retain readable text", async ({
       exact: true,
     }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "雨: look up", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", rainInPassage)).toBeVisible();
   await shot(page, info, "text-only");
 });

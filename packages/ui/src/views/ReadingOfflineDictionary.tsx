@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useSyncExternalStore } from "react";
 import {
@@ -5,16 +6,52 @@ import {
   readingDictionaryInfo,
 } from "../lib/offlineReadingDictionary";
 
-export default function ReadingOfflineDictionary() {
+export default function ReadingOfflineDictionary({
+  compact = false,
+}: { compact?: boolean } = {}) {
   const status = useSyncExternalStore(dictionary.subscribe, dictionary.status);
   useEffect(() => {
     if (dictionary.status().state === "idle") void dictionary.available();
   }, []);
+  if (compact && status.state === "ready") return null;
+  if (
+    compact &&
+    status.state !== "downloading" &&
+    status.state !== "checking" &&
+    status.state !== "removing"
+  )
+    return (
+      <div className="coast-offline-shortcut">
+        {status.error && <p role="alert">{status.error}</p>}
+        <button
+          className="coast-sheet-row"
+          onClick={() => void dictionary.install()}
+        >
+          <Icon name="download" />
+          <span>
+            Download Japanese dictionary
+            <small>
+              Offline lookups ·{" "}
+              {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB
+            </small>
+          </span>
+        </button>
+      </div>
+    );
   return (
     <section
       className="reader-dictionary-download"
       aria-label="Offline Japanese dictionary"
     >
+      <div className="dict-status">
+        <Icon name="book" />
+        <div>
+          <strong>Japanese to English</strong>
+          <small>
+            {status.state === "ready" ? "Available offline" : "Offline lookups"}
+          </small>
+        </div>
+      </div>
       <p className="reading-small">
         {readingDictionaryInfo.entries.toLocaleString()} entries ·{" "}
         {(readingDictionaryInfo.bytes / 1_000_000).toFixed(1)} MB download ·
@@ -30,6 +67,7 @@ export default function ReadingOfflineDictionary() {
             )}
           </p>
           <button
+            className="dict-remove"
             disabled={status.state === "removing"}
             onClick={() => void dictionary.remove()}
           >
@@ -44,11 +82,13 @@ export default function ReadingOfflineDictionary() {
         <>
           <p role="status">
             {status.progress >= 99 ? (
-              "Saving dictionary…"
-            ) : status.progress > 90 ? (
-              "Preparing offline lookups…"
-            ) : status.progress === 90 ? (
-              "Verifying dictionary…"
+              <LoadingLabel>Saving dictionary…</LoadingLabel>
+            ) : status.progress > 80 ? (
+              <LoadingLabel>
+                Preparing offline lookups… {status.progress}%
+              </LoadingLabel>
+            ) : status.progress === 80 ? (
+              <LoadingLabel>Verifying dictionary…</LoadingLabel>
             ) : (
               <>
                 Installing dictionary…{" "}
@@ -89,24 +129,26 @@ export default function ReadingOfflineDictionary() {
           </button>
         </>
       )}
-      <small>
-        JMdict © James William Breen and EDRDG.{" "}
-        <a
-          href="https://www.edrdg.org/edrdg/licence.html"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Source and licence
-        </a>{" "}
-        ·{" "}
-        <a
-          href="https://creativecommons.org/licenses/by-sa/4.0/"
-          target="_blank"
-          rel="noreferrer"
-        >
-          CC BY-SA 4.0
-        </a>
-      </small>
+      {!compact && (
+        <small>
+          JMdict © James William Breen and EDRDG.{" "}
+          <a
+            href="https://www.edrdg.org/edrdg/licence.html"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source and licence
+          </a>{" "}
+          ·{" "}
+          <a
+            href="https://creativecommons.org/licenses/by-sa/4.0/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            CC BY-SA 4.0
+          </a>
+        </small>
+      )}
     </section>
   );
 }

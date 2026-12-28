@@ -19,12 +19,14 @@ import { startRecording, MicError } from "../../lib/chat/mic";
 import { createPushToTalk } from "../../lib/chat/pushToTalk";
 import { canSpeak, composeAct } from "./chatPresentation";
 import { MicIcon, RecordingIcon } from "./icons";
+import ReadingDialog from "../ReadingDialog";
 import Icon from "../Icon";
 import type { LearnerAct } from "../../lib/chat/types";
 import type { SaviError } from "../../lib/saviError";
 import FaultNotice from "../FaultNotice";
 
 interface Props {
+  voiceSheet?: boolean;
   lang: string;
   busy: boolean;
   sttAvailable: boolean;
@@ -36,6 +38,7 @@ interface Props {
 }
 
 export default function ChatComposer({
+  voiceSheet,
   lang,
   busy,
   sttAvailable,
@@ -49,6 +52,7 @@ export default function ChatComposer({
   const [text, setText] = useState("");
   /** The other kind, added below it. `null` = not offered yet. */
   const [extra, setExtra] = useState<string | null>(null);
+  const [voice, openVoice] = useState(false);
   const [recording, setRecording] = useState(false);
   /** Released, and waiting for the words to come back. Without its own
    *  state this looked exactly like nothing happening at all — the button
@@ -176,6 +180,7 @@ export default function ChatComposer({
       // Into the box, not straight out. An STT slip the learner cannot fix
       // before sending is worse than typing the sentence themselves.
       appendSpeech(target, res.text);
+      openVoice(false);
     } catch (e) {
       // 501 is not a transient failure: this deployment has no speech
       // provider, so hide the microphone rather than let it fail again.
@@ -231,6 +236,19 @@ export default function ChatComposer({
       // One recording at a time: a second press while the first is still
       // being transcribed would race it into the box.
       disabled={transcribing}
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          if (!e.repeat) startMic();
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          void stopMic();
+        }
+      }}
+      onBlur={cancelMic}
       onMouseDown={startMic}
       onMouseUp={() => void stopMic()}
       onMouseLeave={() => void stopMic()}
@@ -297,8 +315,59 @@ export default function ChatComposer({
       ? " border-accent placeholder:text-accent cursor-progress"
       : " border-border placeholder:text-muted";
 
+  const openMic =
+    voiceSheet && micButton ? (
+      <button
+        type="button"
+        aria-label="Speak your turn"
+        className="scene-mic"
+        onClick={() => openVoice(true)}
+      >
+        <MicIcon size={19} />
+      </button>
+    ) : (
+      micButton
+    );
+  const closeVoice = () => {
+    cancelMic();
+    openVoice(false);
+  };
   return (
-    <div className="flex flex-col gap-2 border-t border-border bg-bg pt-3">
+    <div className="scene-input flex flex-col gap-2 border-t pt-3">
+      {voice && (
+        <ReadingDialog
+          title="Speak your turn"
+          sheet
+          onClose={closeVoice}
+          footer={
+            <button
+              className="scene-instead"
+              onClick={closeVoice}
+              type="button"
+            >
+              Type instead
+            </button>
+          }
+        >
+          <div className="scene-voice">
+            <p>
+              Hold and release to transcribe your reply. You can edit the text
+              before sending.
+            </p>
+            {micButton}
+            <strong>
+              {recording
+                ? "Release to transcribe"
+                : transcribing
+                  ? "Transcribing…"
+                  : sttAvailable
+                    ? "Hold to speak"
+                    : "Speech unavailable"}
+            </strong>
+            {micError && <FaultNotice fault={micError} />}
+          </div>
+        </ReadingDialog>
+      )}
       <div className="flex items-center gap-1 text-sm">
         <ModeTab
           active
@@ -333,7 +402,7 @@ export default function ChatComposer({
         )}
       </div>
 
-      {micError !== null && <FaultNotice fault={micError} />}
+      {!voice && micError !== null && <FaultNotice fault={micError} />}
 
       <form
         className="flex flex-col gap-2"
@@ -364,7 +433,7 @@ export default function ChatComposer({
               fieldTone("text")
             }
           />
-          {mode === "speech" && micButton}
+          {mode === "speech" && openMic}
         </div>
 
         {/* The added half sits BELOW what was already typed, in the order the
@@ -392,7 +461,7 @@ export default function ChatComposer({
                 fieldTone("extra")
               }
             />
-            {other === "speech" && micButton}
+            {other === "speech" && openMic}
             <button
               type="button"
               onClick={() => setExtra(null)}
@@ -409,6 +478,7 @@ export default function ChatComposer({
 
         <button
           type="submit"
+          aria-label="Send"
           disabled={busy || transcribing || text.trim() === ""}
           className={
             "min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] " +
@@ -416,10 +486,10 @@ export default function ChatComposer({
             "disabled:opacity-50"
           }
         >
-          {busy ? "…" : "Send"}
+          {busy ? "…" : <span aria-hidden="true">↑</span>}
         </button>
       </form>
-      {speakByDefault && sttAvailable && mode === "speech" && (
+      {!voiceSheet && speakByDefault && sttAvailable && mode === "speech" && (
         <p className="text-xs text-muted">
           Hold the microphone to speak; it lands in the box first.
         </p>
@@ -444,6 +514,7 @@ function ModeTab({
       type="button"
       onClick={onClick}
       title={title}
+      aria-pressed={active}
       className={
         "min-h-9 rounded-[10px] px-3 text-sm transition-colors " +
         "pointer-coarse:min-h-11 " +

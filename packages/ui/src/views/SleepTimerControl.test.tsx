@@ -78,3 +78,18 @@ it(
     expect(trigger.getAttribute("aria-label")).toContain("5:00 remaining");
   },
 );
+
+it("keeps Escape usable when playback ends on Cancel", () => {
+  const audioRef = createRef<HTMLAudioElement>();
+  audioRef.current = document.createElement("audio");
+  render(<SleepTimerControl audioRef={audioRef} />);
+  const timer = screen.getByRole("button", { name: "Sleep timer" });
+  fireEvent.click(timer);
+  fireEvent.click(screen.getByRole("button", { name: "5 min" }));
+  fireEvent.click(timer);
+  screen.getByRole("button", { name: "Cancel timer" }).focus();
+  fireEvent.ended(audioRef.current);
+  expect(document.activeElement).toBe(timer);
+  fireEvent.keyDown(timer, { key: "Escape" });
+  expect(screen.queryByRole("group")).toBeNull();
+});

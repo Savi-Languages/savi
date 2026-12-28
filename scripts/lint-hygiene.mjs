@@ -2,12 +2,22 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitFiles } from "./lint-files.mjs";
 import { isMain } from "./is-main.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const guide = "docs/README.md";
 const MiB = 1024 ** 2;
+const tutorials = new Map([
+  ["apps/extension/docs/static/video/asbplayer-1.mp4", 1],
+  ["apps/extension/docs/static/video/asbplayer-2.mp4", 1],
+  ["apps/extension/docs/static/video/asbplayer-3.mp4", 2],
+  ["apps/extension/extension/public/assets/tutorial.mp4", 2],
+]);
 const budgets = new Map([
+  ...tutorials,
+  ["apps/extension/.yarn/releases/yarn-3.2.0.cjs", 3],
+  ["apps/extension/docs/package-lock.json", 2],
   ["crates/savi-cloud/data/supersense-es.tsv", 2],
   ["crates/savi-core/data/lemmatization-de.txt", 9],
   ["crates/savi-core/data/lemmatization-es.txt", 11],
@@ -31,7 +41,14 @@ const transient = [
   /(^|[-/])(bugfix|hotfix|changelog-entry)(-|$)/,
 ];
 
+const blog = /^apps\/extension\/docs\/blog\/[^/]+\.mdx?$/;
 const adjacent = [
+  /^\.github\/ISSUE_TEMPLATE\/[^/]+\.md$/,
+  /^apps\/extension\/CONTRIBUTING\.md$/,
+  blog,
+  // Docusaurus generates its sidebar directly from this directory.
+  /^apps\/extension\/docs\/docs\/.+\.mdx?$/,
+  /^apps\/extension\/(docs\/)?LICENSE\.md$/,
   /^(AGENTS|CLAUDE|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)\.md$/,
   /^\.github\/pull_request_template\.md$/,
   /^\.agents\/skills\/[^/]+\/SKILL\.md$/,
@@ -41,6 +58,7 @@ const adjacent = [
 
 function targets(file, line) {
   const paths = [];
+  line = line.replace(/`[^`]*`/g, "");
   for (const [, raw] of line.matchAll(/\]\(\s*<?([^\s#?)>]+)/g)) {
     if (/^([a-z]+:|\/|\$)/i.test(raw)) continue;
     let name;
@@ -87,7 +105,11 @@ function checkDocs(docs, files, errors) {
       }
       for (const path of targets(file, line)) {
         refs.add(path);
-        if (!known.has(path))
+        const route =
+          file.startsWith("apps/extension/docs/") &&
+          path.startsWith("apps/extension/docs/docs/") &&
+          (docs.has(path + ".md") || docs.has(path + ".mdx"));
+        if (!known.has(path) && !route)
           errors.push(file + ":" + (i + 1) + ": missing path " + path);
       }
       if (file !== guide || !line.startsWith("|")) continue;
@@ -116,6 +138,7 @@ function checkDocs(docs, files, errors) {
     if (
       transient.some((re) => re.test(stem)) ||
       (dated &&
+        !blog.test(file) &&
         !stem.endsWith("-design") &&
         !text.includes("> **Historical evidence."))
     )
@@ -138,7 +161,7 @@ export function inspect(entries, ignored = []) {
   const files = new Set();
   for (const { path, size, text } of entries) {
     files.add(path);
-    if (outputs.some((re) => re.test(path)))
+    if (!tutorials.has(path) && outputs.some((re) => re.test(path)))
       errors.push(path + ": keep generated output out of Git.");
     const cap = budgets.get(path) ?? 1;
     if (size > cap * MiB)
@@ -149,7 +172,7 @@ export function inspect(entries, ignored = []) {
   return errors;
 }
 
-export function scanHygiene(cwd = root) {
+export function scanHygiene(cwd = root, options = {}) {
   const list = (...args) =>
     execFileSync("git", ["ls-files", "-z", ...args], {
       cwd,
@@ -159,7 +182,7 @@ export function scanHygiene(cwd = root) {
       .split("\0")
       .filter(Boolean);
   const entries = [];
-  for (const path of list("--cached", "--others", "--exclude-standard")) {
+  for (const path of gitFiles(cwd, options)) {
     const full = join(cwd, path);
     const stat = lstatSync(full, { throwIfNoEntry: false });
     if (!stat?.isFile()) continue;
@@ -172,7 +195,7 @@ export function scanHygiene(cwd = root) {
 }
 
 if (isMain(import.meta.url)) {
-  const errors = scanHygiene();
+  const errors = scanHygiene(root, { includeUntracked: true });
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;

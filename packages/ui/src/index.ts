@@ -18,6 +18,7 @@ export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";
 export { bytesToBase64 } from "./lib/restoreFromDrive";
 export {
   getAudioSync,
+  getAudioSyncForSession,
   isAudioSyncLoaded,
   isAudioSyncLoadFailed,
   loadAudioSync,
@@ -61,3 +62,4 @@ export type { Session, SupabaseClient } from "./auth/client";
 export { default as NetflixImportSection } from "./views/NetflixImportSection";
 export { default as NetflixImportPreview } from "./views/NetflixImportPreview";
 export type { NetflixPreviewRow } from "./lib/netflixPreview";
+export { prepareEpisodeVocabulary } from "./lib/reviewPreparation";

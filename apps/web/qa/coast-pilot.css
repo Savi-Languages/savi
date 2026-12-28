@@ -1,0 +1,63 @@
+.reviewKanji {
+  border-top: 1px solid var(--coast-studio-line);
+  padding: 21px 0px 0px;
+}
+.reviewKanji h3 {
+  margin: 0px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.kanjiMeaning {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-top: 13px;
+  line-height: 1.4;
+}
+.kanjiTile {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 54px;
+  height: 56px;
+  border-radius: 13px;
+  color: var(--coast-studio-sea);
+  background: var(--coast-studio-wash);
+  font: 600 30px/1 var(--serif);
+}
+.onKun {
+  display: flex;
+  gap: 4px 17px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  color: var(--coast-studio-ink);
+  font-size: 14px;
+}
+.onKun small {
+  margin-right: 6px;
+  font-size: 13px;
+  color: var(--coast-studio-muted);
+  font-weight: 560;
+}
+.kanjiTip {
+  margin: 14px 0px 0px;
+  font-size: 15px;
+  line-height: 1.62;
+  color: var(--coast-studio-muted);
+}
+.kanjiMeaning .onKun {
+  display: grid;
+  gap: 4px;
+  margin: 0px;
+  font-size: 16px;
+}
+.kanjiMeaning .onKun small {
+  display: inline-block;
+  min-width: 68px;
+  font-size: 14px;
+}
+.reviewKanji .kanjiTip {
+  text-wrap: pretty;
+}

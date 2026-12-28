@@ -1,8 +1,17 @@
 # reading_documents
 
-Migration `0026_reading.sql`. Primary key `(user_id,id)`, matching existing cloud owner isolation.
+Cloud Postgres stores one imported Reading document per account and UUID. The composite primary key is `(user_id, id)`. Both columns are `TEXT NOT NULL`. The [Reading API](../cloud-api/get-reading.md) scopes queries to the authenticated account. Row-level security is enabled.
 
-`document` contains immutable bounded JSON text; `summary` contains a denormalized JSON list projection; `progress` contains mutable reading/audio resume, bookmarks, archive/finished state and optional owned Drive audio file ID. `version` is a positive bigint used for atomic optimistic progress updates. `updated_at_ms` orders the indexed per-account library.
+| Column | Type | Contents |
+|---|---|---|
+| `document` | `TEXT` | Immutable document encoded as JSON, including sentences and source data. |
+| `summary` | `TEXT` | JSON used by the library list, including progress and version. |
+| `progress` | `TEXT` | JSON for resume position, bookmarks, flags and linked audio. |
+| `version` | `BIGINT` | Positive revision, initially 1. A progress save must match the current revision. |
+| `updated_at_ms` | `BIGINT` | Last write time in Unix milliseconds. |
+
+All columns are required. The `reading_documents_recent` index on `(user_id, updated_at_ms DESC)` supports listing an account's recent documents. The [migration](../../crates/savi-cloud/migrations/0034_reading_documents.sql) also accepts installations where the table already exists.
+
 
 Create is idempotent; content under an existing UUID cannot be overwritten. A progress update rewrites summary and progress atomically only if the expected version matches. Neither operation changes append-only learner evidence. The in-memory store implements the same contract exclusively for synthetic tests.
 

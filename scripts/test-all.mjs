@@ -12,10 +12,30 @@ import { needsShell, quoteForCmd, resolveTool } from "./spawn-tool.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Windows starts pnpm.cmd through a shell. Keep arguments safe to quote.
+/**
+ * Windows needs a shell to start `pnpm`, because what is on PATH there is
+ * `pnpm.cmd` and `spawn` refuses a batch file without one — without this
+ * every step failed ENOENT.
+ *
+ * The first version passed `shell: true` and relied on a test that no
+ * argument contained `& | < > ^`. Node disagrees with that bargain and says
+ * so on every step: "[DEP0190] Passing args to a child process with shell
+ * option true can lead to security vulnerabilities, as the arguments are
+ * not escaped, only concatenated." It is right — the quoting has to happen
+ * on the way in. `spawn-tool.mjs` already does exactly that (it exists
+ * because Node 24 turned the same mistake into `spawn EINVAL` out of
+ * `dev:prod:*`), so this borrows its three pieces rather than keeping a
+ * second, worse answer to the same question.
+ */
 export const SHELL_METACHARACTERS = /[&|<>^]/;
 
-// Widespread formatting failures can indicate a CRLF checkout.
+/**
+ * How many prettier complaints mean "line endings" rather than "formatting".
+ *
+ * A real formatting lapse is one file, or a handful from one commit. The
+ * repo-wide number only happens when every file is wrong in the same way,
+ * and there is one way for that to be true.
+ */
 export const CRLF_SUSPECT_FILES = 20;
 
 /**
@@ -37,7 +57,12 @@ export const COUNTERS = {
       passed += Number(/(\d+) passed/.exec(line)?.[1] ?? 0);
       failed += Number(/(\d+) failed/.exec(line)?.[1] ?? 0);
     }
-    // No summary can mean a startup crash. Avoid reporting zero tests.
+    // No summary line at all means vitest never got to run — a missing
+    // native module, a config error. `{passed: 0}` renders as "0 passed",
+    // which reads like an empty suite rather than a crash; null makes the
+    // step report as one failed check instead. Seen for real on Windows,
+    // where a missing @rollup/rollup-win32-arm64-msvc printed
+    // "typescript  FAIL  0 passed".
     return seen ? { passed, failed } : null;
   },
 
@@ -93,6 +118,12 @@ const STEPS = [
       "--check",
       "**/*.{ts,tsx,mjs,js,css,yml,yaml}",
     ],
+    // Dozens of files flagged at once is not dozens of misformatted files.
+    // Prettier's `endOfLine` default is "lf", so a CRLF working tree fails
+    // every text file in the repo and says nothing about why — reported
+    // from Windows as 335 files when not one was actually misformatted.
+    // `.gitattributes` prevents it; this is for a checkout that predates
+    // the attributes, where the files on disk are still CRLF.
     hintWhen: (out) => {
       const m = /Code style issues found in (\d+) files/.exec(out);
       return m !== null && Number(m[1]) >= CRLF_SUSPECT_FILES;
@@ -137,8 +168,20 @@ const STEPS = [
     name: "mobile",
     cmd: ["pnpm", "test:mobile"],
     count: "playwright",
+    // Playwright needs its browser binaries, a separate ~400MB download
+    // that `pnpm install` does not fetch. Missing them FAILS the run: the
+    // alternative was a quiet "skip", and a check that excuses itself is
+    // the thing this script exists to stop. The detector is only here to
+    // say what to do about it, since playwright's own advice covers
+    // installing and not the other way out.
     hintWhen: (out) => /Executable doesn't exist|playwright install/.test(out),
-    // Only apps/web declares Playwright, so the install needs its filter.
+    // `pnpm exec playwright` does NOT resolve from the repo root —
+    // `@playwright/test` is a devDependency of apps/web alone, so a bare
+    // exec fails with ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL and reads as
+    // "Playwright isn't installed", which sent one person to
+    // `pnpm create playwright` and a second, competing config. The filter
+    // is what CI uses; the two browser names are all this suite drives,
+    // and naming them skips the Firefox download.
     hint: [
       "mobile could not start: Playwright's browsers are not installed.",
       "  install them:  pnpm --filter @savi/web exec playwright install \\",

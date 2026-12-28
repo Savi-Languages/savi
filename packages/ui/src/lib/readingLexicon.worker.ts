@@ -18,7 +18,7 @@ function replace(bytes: ArrayBuffer | null, pages?: ReadingLexiconPages) {
     if (pages) store.put(pages, pagesKey);
   });
 }
-async function parse(bytes: ArrayBuffer) {
+async function parse(bytes: ArrayBuffer, progress?: (n: number) => void) {
   if (bytes.byteLength !== manifest.bytes)
     throw Error("Dictionary download was incomplete. Try again.");
   const digest = [
@@ -28,21 +28,27 @@ async function parse(bytes: ArrayBuffer) {
     .join("");
   if (digest !== key)
     throw Error("Dictionary verification failed. Try downloading again.");
+  progress?.(85);
   const stream = new Blob([bytes])
     .stream()
     .pipeThrough(new DecompressionStream("gzip"));
   const raw = await new Response(stream).arrayBuffer();
   if (raw.byteLength !== manifest.uncompressedBytes)
     throw Error("Dictionary size did not match.");
-  return new ReadingLexicon(JSON.parse(new TextDecoder().decode(raw)));
+  progress?.(91);
+  const decoded = new TextDecoder().decode(raw);
+  progress?.(94);
+  return new ReadingLexicon(JSON.parse(decoded));
 }
 async function loadOriginal() {
   const bytes = await storage<ArrayBuffer>("readonly", (s) => s.get(key));
   lexicon = bytes ? await parse(bytes) : null;
-  if (!(lexicon instanceof ReadingLexicon)) return;
+  if (lexicon instanceof ReadingLexicon) preparePages(lexicon);
+}
+function preparePages(original: ReadingLexicon) {
   // Existing installations can study immediately after decoding. Prepare
   // future cold starts entirely on the device, without another download.
-  const original = lexicon;
+
   setTimeout(() => {
     if (lexicon !== original) return;
     void buildReadingLexiconPages(original)
@@ -97,26 +103,21 @@ async function handle(type: string, value: string, id: number) {
       }
       bytes.set(next.value, received);
       received += next.value.length;
-      const progress = Math.floor((received / bytes.length) * 90);
+      const progress = Math.floor((received / bytes.length) * 80);
       if (progress !== lastProgress) self.postMessage({ id, progress });
       lastProgress = progress;
     }
     if (received !== bytes.length)
       throw Error("Dictionary download was incomplete. Try again.");
-    const parsed = await parse(bytes.buffer);
-    const pages = await buildReadingLexiconPages(parsed, (fraction) => {
-      const progress = 91 + Math.floor(fraction * 8);
-      if (progress !== lastProgress) self.postMessage({ id, progress });
-      lastProgress = progress;
-    }).catch(() => undefined);
-    if (lastProgress < 99) self.postMessage({ id, progress: 99 });
-    try {
-      await replace(bytes.buffer, pages);
-    } catch (error) {
-      if (!pages) throw error;
-      await replace(bytes.buffer);
-    }
-    lexicon = pages ? new PagedReadingLexicon(pages) : parsed;
+    // Install the verified pack first. Building 256 compressed lookup pages
+    // can take minutes on phones and must not block the first lookup.
+    const parsed = await parse(bytes.buffer, (progress) =>
+      self.postMessage({ id, progress }),
+    );
+    self.postMessage({ id, progress: 99 });
+    await replace(bytes.buffer);
+    lexicon = parsed;
+    preparePages(parsed);
     checked = true;
     return true;
   }

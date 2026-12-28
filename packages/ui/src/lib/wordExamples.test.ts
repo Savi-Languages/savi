@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
-  loadWordExamples, needsPassageExplanation, parseWordExamples,
+  loadWordExamples,
+  needsPassageExplanation,
+  parseWordExamples,
 } from "./wordExamples";
 import type { WatchReviewItem } from "./watchReview";
 
@@ -27,7 +29,9 @@ const details = {
 it("respects the order of repeated cues", () => {
   const saved = { ...item, context: ["雨。"] };
   expect(needsPassageExplanation(saved, "雨。\n[SELECTED LINE]\n")).toBe(false);
-  expect(needsPassageExplanation(saved, "雨。\n[SELECTED LINE]\n雨。")).toBe(true);
+  expect(needsPassageExplanation(saved, "雨。\n[SELECTED LINE]\n雨。")).toBe(
+    true,
+  );
 });
 
 it("requires both languages and a contextual explanation", () => {

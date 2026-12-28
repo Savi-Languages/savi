@@ -1,4 +1,5 @@
-import { readingExpression } from "./readingExpression";
+import { importedReadingTokens, readingExpression } from "./readingExpression";
+import type { ReadingWord } from "./reading";
 import type { ReadingToken } from "./readingStudy";
 
 /**
@@ -10,6 +11,7 @@ export function readingSelectedText(
   start: number,
   end: number,
   tokens: ReadingToken[],
+  words?: ReadingWord[],
 ): ReadingToken | null {
   const chars = [...text];
   if (
@@ -30,10 +32,20 @@ export function readingSelectedText(
     cursor += token.text.length;
     return at === offset && token.text === selected;
   });
+  const result = original ?? readingExpression(selected, offset, tokens);
+  // Dictionary analysis can split an imported word while the selected text
+  // still matches its complete original range.
+  const source =
+    result.startMs === undefined && words?.length
+      ? readingExpression(selected, offset, importedReadingTokens(text, words))
+      : undefined;
   return {
-    ...(original ?? readingExpression(selected, offset, tokens)),
-    characterSelection: original ? "word" : "range",
+    ...result,
+    ...(source?.startMs !== undefined
+      ? { startMs: source.startMs, endMs: source.endMs }
+      : {}),
     textOffset: offset,
+    characterSelection: original ? "word" : "range",
     exactLookup: true,
   };
 }

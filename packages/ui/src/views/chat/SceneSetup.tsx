@@ -12,7 +12,18 @@ import LoadingLabel from "../LoadingLabel";
 // asking only for a location taught people the box was narrower than it is.
 
 import { useEffect, useState } from "react";
-import PageHeader from "../PageHeader";
+import { navigate } from "../../lib/navigation";
+import Icon from "../Icon";
+import ReadingDialog from "../ReadingDialog";
+import ScenePracticeSection from "../ScenePracticeSection";
+import "../../coast/practice.css";
+
+const scenes = [
+  ["market", "At the market", "At the market", "Buy two mandarins"],
+  ["sea", "By the sea", "Finding the sea", "Ask a local for directions"],
+  ["station", "At the station", "At the station", "Buy a ticket to the sea"],
+  ["cafe", "At the café", "By the window", "Order tea at the café"],
+] as const;
 import { api } from "../../lib/instances";
 import { toSaviError } from "../../lib/saviError";
 import type { SaviError } from "../../lib/saviError";
@@ -20,6 +31,8 @@ import FaultNotice from "../FaultNotice";
 import type { ChatSessionSummary } from "../../lib/types";
 
 interface Props {
+  onRetry?: () => void;
+  historyOnly?: boolean;
   lang: string;
   poolSize: number | null;
   busy: boolean;
@@ -36,6 +49,8 @@ interface Props {
 }
 
 export default function SceneSetup({
+  onRetry,
+  historyOnly,
   fault,
   poolFault,
   lang,
@@ -45,6 +60,9 @@ export default function SceneSetup({
   onResume,
   onBack,
 }: Props) {
+  const [choice, choose] = useState<number | null>(0);
+  const [prefs, showPrefs] = useState(false);
+  const scene = choice === null ? null : scenes[choice];
   const [request, setRequest] = useState("");
   const [recent, setRecent] = useState<ChatSessionSummary[] | null>(null);
   const [recentError, setRecentError] = useState<SaviError | null>(null);
@@ -74,117 +92,148 @@ export default function SceneSetup({
   }, [lang]);
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 p-4 md:p-6">
-      <PageHeader
-        title="Situation practice"
-        subtitle="A scene built from the words you owe review on"
-        onBack={onBack}
-      />
-
-      <section
-        className={
-          "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-        }
+    <div className="coast-practice scene-setup">
+      <button
+        type="button"
+        className="scene-back"
+        aria-label="Back"
+        onClick={onBack}
       >
-        <p className="text-sm text-muted">
-          You'll be dropped into a situation you might encounter in real life.
-          Imagine your self in the situation and take actions.
-        </p>
-        {poolSize !== null && (
-          <p className="text-sm text-muted">
-            {poolSize > 0
-              ? `Drawing from ${poolSize} words that are due.`
-              : "Nothing is due right now. The scene will use whatever it can."}
-          </p>
+        <Icon name="back" />
+      </button>
+      <header>
+        <h1>{historyOnly ? "Earlier conversations" : "Situation practice"}</h1>
+        {!historyOnly && (
+          <button
+            className="scene-options"
+            aria-label="Scene preferences"
+            onClick={() => showPrefs(true)}
+          >
+            <Icon name="sliders" />
+          </button>
         )}
-      </section>
+      </header>
+      {prefs && (
+        <ReadingDialog
+          page
+          title="Scene preferences"
+          onClose={() => showPrefs(false)}
+        >
+          <ScenePracticeSection />
+        </ReadingDialog>
+      )}
+      {historyOnly && fault && <FaultNotice fault={fault} />}
+      {!historyOnly && (
+        <>
+          <div className={"practice-art scene-" + (scene?.[0] ?? "sea")} />
+          <h2>{scene?.[2] ?? "Surprise me"}</h2>
+          <p>{scene?.[3] ?? "Use words in your review queue"}</p>
+          <div role="group" aria-label="Situation" className="scene-choices">
+            {scenes.map((option, index) => (
+              <button
+                aria-pressed={choice === index}
+                key={option[0]}
+                onClick={() => choose(choice === index ? null : index)}
+              >
+                {option[1]}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (busy || poolSize === null) return;
+              const prompt = [
+                scene ? scene[1] + ". " + scene[3] + "." : "",
+                request.trim(),
+              ]
+                .filter(Boolean)
+                .join(" ");
+              onStart(prompt || null);
+            }}
+          >
+            <label>
+              Any requests?
+              <textarea
+                rows={3}
+                value={request}
+                onChange={(e) => setRequest(e.target.value)}
+                placeholder={
+                  scene?.[0] === "market"
+                    ? "Ask me about the price…"
+                    : "Any special requests?"
+                }
+              />
+            </label>
+            {fault !== null && <FaultNotice fault={fault} />}
+            {poolFault !== null && <FaultNotice fault={poolFault} />}
 
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onStart(request.trim() === "" ? null : request.trim());
-        }}
-      >
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-muted">Any special requests? (optional)</span>
-          <input
-            value={request}
-            onChange={(e) => setRequest(e.target.value)}
-            placeholder={
-              "at a pharmacy / something to do with flying / a scene that " +
-              "goes well…"
-            }
-            className={
-              "min-h-11 rounded-md border border-border bg-surface px-3 " +
-              "text-[15px] text-text placeholder:text-muted"
-            }
-          />
-        </label>
-
-        {fault !== null && <FaultNotice fault={fault} />}
-        {poolFault !== null && <FaultNotice fault={poolFault} />}
-
-        {/* Not before the words are here. A scene begun while the review
+            {/* Not before the words are here. A scene begun while the review
             session was still loading was planned from an empty pool, and the
             planner invented English "lemmas" nothing could ever match. */}
-        <button
-          type="submit"
-          disabled={busy || poolSize === null}
-          className={
-            "min-h-11 self-start rounded-[10px] bg-accent px-4 text-[15px] " +
-            "font-medium text-accent-ink transition-opacity hover:opacity-90 " +
-            "disabled:opacity-50"
-          }
-        >
-          {busy ? (
-            <LoadingLabel>Setting the scene…</LoadingLabel>
-          ) : poolSize === null ? (
-            <LoadingLabel>Loading your words…</LoadingLabel>
-          ) : (
-            "Begin"
-          )}
-        </button>
-      </form>
+            {poolFault && onRetry ? (
+              <button
+                type="button"
+                className="practice-primary"
+                onClick={onRetry}
+              >
+                Retry loading words
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={busy || poolSize === null}
+                className="practice-primary"
+              >
+                {busy ? (
+                  <LoadingLabel>Setting the scene…</LoadingLabel>
+                ) : poolSize === null ? (
+                  <LoadingLabel>Loading your words…</LoadingLabel>
+                ) : (
+                  "Begin"
+                )}
+              </button>
+            )}
+          </form>
+          <p>
+            Tap the selected situation again for a surprise.
+            {poolSize !== null &&
+              poolSize > 0 &&
+              " Drawing from " + poolSize + " due words."}
+          </p>
+        </>
+      )}
+      {recent === null && !recentError && (
+        <LoadingLabel>Loading conversations…</LoadingLabel>
+      )}
 
       {recent !== null && recent.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-text">
-            Earlier scenes
-            <span className="ml-2 font-normal text-muted">
-              {recent.length} · unfinished ones pick up where you left off
-            </span>
-          </h2>
+          {!historyOnly && <h2>Earlier conversations</h2>}
           {/* Scrolls rather than truncating the list. A scene you cannot see
               is a scene you cannot resume, and "the last five" is an arbitrary
               place for a history to stop. */}
-          <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
+          <ul className="scene-log">
             {recent.map((session) => (
-              <li key={session.id} className="flex items-center gap-2">
+              <li key={session.id}>
                 <button
                   type="button"
                   onClick={() => onResume(session.id)}
                   disabled={busy}
-                  className={
-                    "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 " +
-                    "rounded-card border border-border bg-surface px-3 py-2 " +
-                    "text-left text-sm transition-colors hover:border-accent " +
-                    "disabled:opacity-50"
-                  }
+                  title={whenLabel(session.startedAtMs)}
                 >
-                  <span className="truncate text-text">{session.title}</span>
-                  <span className="shrink-0 text-xs text-muted">
-                    {whenLabel(session.startedAtMs)}
-                  </span>
                   <span
                     className={
-                      "ml-auto shrink-0 text-xs tabular-nums text-muted"
+                      "practice-art scene-" +
+                      sceneArt(session.title + " " + session.goal)
                     }
-                  >
-                    {session.coveredLemmas.length}{" "}
-                    {session.coveredLemmas.length === 1 ? "word" : "words"}
-                    {" · "}
-                    {session.outcome ?? "unfinished"}
+                  />
+                  <span>
+                    {session.title}
+                    <small>
+                      {session.goal} ·{" "}
+                      {session.outcome ? "Finished" : "Continue"}
+                    </small>
                   </span>
                 </button>
                 <DeleteSceneButton
@@ -201,6 +250,14 @@ export default function SceneSetup({
           </ul>
         </section>
       )}
+      {historyOnly && (
+        <button
+          className="practice-primary"
+          onClick={() => navigate({ page: "review", section: "chat" })}
+        >
+          ＋ New scene
+        </button>
+      )}
       {recentError !== null && <FaultNotice fault={recentError} tone="muted" />}
       {recentError === null && recent !== null && recent.length === 0 && (
         <p className="text-sm text-muted">
@@ -210,6 +267,13 @@ export default function SceneSetup({
       )}
     </div>
   );
+}
+
+export function sceneArt(title: string) {
+  if (/station|駅|電車/i.test(title)) return "station";
+  if (/market|mandarin|市場|みかん/i.test(title)) return "market";
+  if (/sea|海/i.test(title)) return "sea";
+  return "cafe";
 }
 
 /** When a scene was started, in the shortest form that is still unambiguous.
@@ -258,6 +322,7 @@ function DeleteSceneButton({
           .catch(() => setBusy(false));
       }}
       title="Delete this scene and its transcript"
+      aria-label={armed ? "Confirm deletion" : "Delete conversation"}
       className={
         "shrink-0 rounded-md border px-2 py-1 text-xs transition-colors " +
         (armed
@@ -265,7 +330,7 @@ function DeleteSceneButton({
           : "border-border text-muted hover:border-danger hover:text-danger")
       }
     >
-      {busy ? "…" : armed ? "really?" : "remove"}
+      {busy ? "…" : armed ? "Delete?" : <Icon name="trash" size={17} />}
     </button>
   );
 }

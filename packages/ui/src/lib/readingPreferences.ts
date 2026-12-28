@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./instances";
 import { readingAccountScope } from "./readingRepository";
+export const readingSizes = [16, 18, 20, 22, 24, 26, 28];
 export interface ReadingPreferences {
+  typeface?: "serif" | "sans";
+  spacing?: "compact" | "relaxed" | "wide";
   mode: "read" | "listen";
   furigana: boolean;
+  wordColor: boolean;
+  /** Independent of translations displayed throughout the transcript. */
+  sentenceTranslation: boolean;
   night: boolean;
   readSize: number;
   listenSize: number;
@@ -11,40 +17,58 @@ export interface ReadingPreferences {
   intensive: boolean;
   automaticExamples?: boolean;
   fullStudyContext?: boolean;
+  showAnkiExport?: boolean;
   ankiDeck: string;
   cardType: "word" | "sentence";
 }
 const defaults: ReadingPreferences = {
   mode: "listen",
   furigana: true,
+  wordColor: true,
+  sentenceTranslation: true,
   night: false,
-  readSize: 20,
+  readSize: 22,
   listenSize: 18,
   rate: 1,
   intensive: false,
   automaticExamples: false,
   fullStudyContext: false,
+  showAnkiExport: false,
   ankiDeck: "savi",
   cardType: "sentence",
 };
 function normalize(value: unknown): ReadingPreferences {
   const v = (value ?? {}) as Partial<ReadingPreferences>;
+  const ankiDeck =
+    typeof v.ankiDeck === "string" && v.ankiDeck.trim()
+      ? v.ankiDeck.slice(0, 200)
+      : defaults.ankiDeck;
+  const cardType = v.cardType === "word" ? "word" : "sentence";
+  const hasAnkiPreferences =
+    ankiDeck !== defaults.ankiDeck || cardType !== defaults.cardType;
   return {
     ...defaults,
+    typeface: v.typeface === "sans" ? "sans" : "serif",
+    spacing:
+      v.spacing === "wide" || v.spacing === "compact" ? v.spacing : "relaxed",
     mode: v.mode === "read" ? "read" : "listen",
     furigana: v.furigana !== false,
+    wordColor: v.wordColor !== false,
+    sentenceTranslation: v.sentenceTranslation !== false,
     night: v.night === true,
-    readSize: [16, 18, 20, 24].includes(v.readSize!) ? v.readSize! : 20,
-    listenSize: [16, 18, 20, 24].includes(v.listenSize!) ? v.listenSize! : 18,
+    readSize: readingSizes.includes(v.readSize!)
+      ? v.readSize!
+      : defaults.readSize,
+    listenSize: readingSizes.includes(v.listenSize!) ? v.listenSize! : 18,
     rate: [0.5, 0.75, 1, 1.25, 1.5, 2].includes(v.rate!) ? v.rate! : 1,
     intensive: v.intensive === true,
     automaticExamples: v.automaticExamples === true,
     fullStudyContext: v.fullStudyContext === true,
-    ankiDeck:
-      typeof v.ankiDeck === "string" && v.ankiDeck.trim()
-        ? v.ankiDeck.slice(0, 200)
-        : "savi",
-    cardType: v.cardType === "word" ? "word" : "sentence",
+    showAnkiExport:
+      v.showAnkiExport === true ||
+      (v.showAnkiExport === undefined && hasAnkiPreferences),
+    ankiDeck,
+    cardType,
   };
 }
 interface Saved {

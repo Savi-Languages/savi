@@ -1,0 +1,109 @@
+<svg
+xmlns="http://www.w3.org/2000/svg"
+width="400"
+height="260"
+viewBox="0 0 400 260"
+fill="none"
+preserveAspectRatio="xMidYMid slice">
+<path
+fill="#a5eee5"
+d="M0 0h400v260H0z">
+</path>
+<path
+fill="#fff"
+d="M0 0h400v38q-20 31-40 0-20 31-40 0-20 31-40 0-20 31-40 0-20 31-40
+0-20 31-40 0-20 31-40 0-20 31-40 0-20 31-40 0-20 31-40
+0Z">
+</path>
+<path
+fill="#008782"
+d="M0 0h40v38Q20 68 0 38ZM80 0h40v38q-20 30-40 0ZM160 0h40v38q-20 30-40
+0ZM240 0h40v38q-20 30-40 0ZM320 0h40v38q-20 30-40
+0Z">
+</path>
+<path
+fill="#00b397"
+d="M0 74Q59 50 111 114 72 51 46 51q66-17 97 55l171 8q-1-47 40-53l-18
+34q29-37 64-27v154H0Z">
+</path>
+<path
+fill="#07575b"
+d="M0 106Q33 75 90 159q-5-35-17-48 57 22 53 64l164-2q11-38 37-57l-4
+23q43-48 77-41v162H0Z">
+</path>
+<path
+fill="#ffc640"
+d="M45 187l223-20 132 21v64l-320 18z">
+</path>
+<ellipse
+fill="#0c6b61"
+cx="198"
+cy="187"
+rx="104"
+ry="20">
+</ellipse>
+<ellipse
+fill="#ff9f00"
+cx="218"
+cy="126"
+rx="58"
+ry="51">
+</ellipse>
+<path
+fill="#ff620d"
+d="M243 81a57 49 3 1 1-84 50q58 46 84-50Z">
+</path>
+<g
+data-scene="leaf">
+<path
+fill="#076255"
+d="M217 79q-6-48-55-52 14 52 55 52M217 79q24-38 68-26-15 28-68
+26">
+</path>
+</g>
+<ellipse
+fill="#ff8524"
+cx="151"
+cy="161"
+rx="57"
+ry="51">
+</ellipse>
+<path
+fill="#f54a0e"
+d="M165 112c62 11 60 96-14 100-22-1-42-14-47-24q72 14
+61-76Z">
+</path>
+<g
+data-scene="foliage">
+<path
+fill="#095f4e"
+d="M146 111q-20-39-66-30 18 36 66 30">
+</path>
+<path
+fill="#199a5d"
+d="M146 111q11-30 43-29-4 30-43 29">
+</path>
+</g>
+<path
+stroke="#ffe77a"
+stroke-linecap="round"
+stroke-width="5"
+d="M117 137q6-8 12-8M205 95l-4 3">
+</path>
+<path
+fill="#ffa509"
+d="M0 177l276 38 124-33v78H0Z">
+</path>
+<path
+fill="#ffe258"
+d="M0 172l276 36 124-31v13l-124 31L0 185Z">
+</path>
+<path
+fill="#ef5f0e"
+d="M276 221l124-31v70H276Z">
+</path>
+<path
+fill="#ffdf50"
+d="M87 207l89 13v9l-89-13Z">
+</path>
+</svg>

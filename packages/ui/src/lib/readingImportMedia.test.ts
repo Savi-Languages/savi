@@ -55,8 +55,9 @@ it("explains a failed model runtime download and preserves its cause", () => {
     "Transcription files couldn’t download. Check your connection and retry.",
   );
   expect(error.cause).toEqual(new Error(detail));
-  expect(transcriptionWorkerError("out of memory").message)
-    .toContain("smaller model");
+  expect(transcriptionWorkerError("out of memory").message).toContain(
+    "smaller model",
+  );
 });
 it(
   "delegates transcription to the native host without creating a browser " +

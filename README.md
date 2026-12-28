@@ -15,6 +15,9 @@ The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports
 - `apps/desktop` — Tauri 2 shell: the shared UI as a cloud client + the embedded daemon (re-listen + outbox push)
 - `apps/mobile` — Capacitor iOS/Android hosts: the shared UI plus native session, media, storage, transcription, capture, and sharing bridges
 - `apps/web` — browser client: the shared UI pointed at the cloud
+- [`apps/extension/`](docs/browser-extension.md) — browser extension, shared
+  controls and standalone player. Run `pnpm extension install --immutable`
+  and `pnpm extension dev:extension` from the root.
 - `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; all three app hosts render it)
 - `packages/shared` — TS mirrors of Rust event/stats types
 
@@ -86,7 +89,7 @@ pnpm dev:remote:web --db      # run web app
 
 - **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
-- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS (Apple Silicon), Windows x64, and Windows on Arm into one GitHub Release tagged `v<version>`. Unsigned — the release body says how to get past Gatekeeper and SmartScreen.
+- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS (Apple Silicon), Windows x64, and optionally Windows on Arm into one GitHub Release tagged `v<version>`. Not notarized (macOS is ad-hoc signed, see [docs/ci-cd.md](docs/ci-cd.md)) — keep platform security checks enabled.
 - **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Domains & URLs

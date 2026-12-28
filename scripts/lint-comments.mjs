@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { gitFiles } from "./lint-files.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,23 +43,8 @@ export function check(text) {
   return issues;
 }
 
-function sources() {
-  return execFileSync(
-    "git",
-    [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      "apps",
-      "packages",
-      "crates",
-      "scripts",
-    ],
-    { cwd: root, encoding: "utf8", windowsHide: true },
-  ).split("\0");
+function sources(options) {
+  return gitFiles(root, options, ["apps", "packages", "crates", "scripts"]);
 }
 
 const generated = [
@@ -91,7 +76,7 @@ export function scanComments(
 }
 
 if (isMain(import.meta.url)) {
-  const errors = scanComments();
+  const errors = scanComments(sources({ includeUntracked: true }));
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;

@@ -4,7 +4,7 @@ pub mod annotate;
 pub mod card;
 #[cfg(feature = "dict")]
 pub mod dict;
+pub mod enrichment;
 pub mod kanji;
 pub mod prompt;
-
 pub mod synthesis;
