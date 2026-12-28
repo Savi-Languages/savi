@@ -77,8 +77,8 @@ emit() {
 if [ "$event" = "workflow_dispatch" ]; then
   if [[ ${GATE_REF:-} == refs/heads/* && $GATE_REF != refs/heads/main ]]; then
     case ${GATE_MACOS_PROBE:-} in
-      macos-15)
-        hosts='["macos-15"]'
+      macos-15|macos-26)
+        hosts="$(printf '["%s"]' "$GATE_MACOS_PROBE")"
         emit true "manual macOS Rust probe on Apple silicon"; exit 0 ;;
       macos-15-intel)
         hosts='["macos-15-intel"]'

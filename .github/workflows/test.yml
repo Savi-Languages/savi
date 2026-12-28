@@ -41,6 +41,7 @@ on:
           - "off"
           - macos-15
           - macos-15-intel
+          - macos-26
       browser_probe:
         description: >-
           Diagnostic only: run Reading playback tests without Rust/build checks
@@ -54,8 +55,8 @@ concurrency:
   group: >-
     tests-${{ github.ref }}-${{
     inputs.browser_probe && 'probe' ||
-    inputs.macos_probe == 'macos-15' && 'macos-arm-probe' ||
-    inputs.macos_probe == 'macos-15-intel' && 'macos-intel-probe' || 'full' }}
+    startsWith(inputs.macos_probe, 'macos-') && inputs.macos_probe ||
+    'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -67,8 +68,7 @@ jobs:
       ${{ inputs.browser_probe ||
           github.ref == 'refs/heads/main' ||
           !startsWith(github.ref, 'refs/heads/') ||
-          (inputs.macos_probe != 'macos-15' &&
-           inputs.macos_probe != 'macos-15-intel') }}
+          !startsWith(inputs.macos_probe, 'macos-') }}
     name: >-
       ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
       (Chromium + WebKit, shard ${{ matrix.shard }}/12)
@@ -117,8 +117,7 @@ jobs:
       ${{ !inputs.browser_probe &&
           (github.ref == 'refs/heads/main' ||
            !startsWith(github.ref, 'refs/heads/') ||
-           (inputs.macos_probe != 'macos-15' &&
-            inputs.macos_probe != 'macos-15-intel')) }}
+           !startsWith(inputs.macos_probe, 'macos-')) }}
     # savi-core and savi-cloud, on the cheapest runner, every push.
     #
     # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
@@ -438,8 +437,7 @@ jobs:
       ${{ !inputs.browser_probe &&
           (github.ref == 'refs/heads/main' ||
            !startsWith(github.ref, 'refs/heads/') ||
-           (inputs.macos_probe != 'macos-15' &&
-            inputs.macos_probe != 'macos-15-intel')) }}
+           !startsWith(inputs.macos_probe, 'macos-')) }}
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
     # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above

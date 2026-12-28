@@ -128,6 +128,7 @@ expect_hosts workflow_dispatch refs/heads/main true "$both"
 expect_hosts workflow_dispatch refs/tags/v1 true "$both"
 expect_hosts push refs/heads/main true "$both"
 expect_hosts workflow_dispatch refs/heads/topic false '["macos-15"]' macos-15
+expect_hosts workflow_dispatch refs/heads/topic false '["macos-26"]' macos-26
 expect_hosts workflow_dispatch refs/heads/topic false '["macos-15-intel"]' \
   macos-15-intel
 expect_hosts workflow_dispatch refs/heads/main false "$both" macos-15-intel
