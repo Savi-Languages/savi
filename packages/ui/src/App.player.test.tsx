@@ -284,6 +284,42 @@ it("promotes a different capture without replacing its audio node", () => {
   expect(oldAudio.isConnected).toBe(false);
 });
 
+it("keeps the successor when the library arrives after the end", async () => {
+  state.realPlayer = true;
+  const episode: LibraryEpisode = {
+    ...state.ep,
+    source: "daemon",
+    title: "S01E01 First",
+    durationMs: 90000,
+    lineCount: 1,
+    takeCount: 1,
+  };
+  const next = { ...episode, id: "next", title: "S01E02 Next" };
+  setNowPlaying("a", episode);
+  state.library = { episodes: [], loading: true };
+  state.route = { page: "relisten", episode, view: "player" };
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const view = render(<App accountId="a" />);
+  const audio = view.container.querySelector("audio")!;
+  await waitFor(() => expect(audio.getAttribute("src")).toBeTruthy());
+  Object.defineProperties(audio, {
+    duration: { value: 90 },
+    readyState: { value: 4 },
+    ended: { value: true },
+  });
+  audio.currentTime = 90;
+  fireEvent.ended(audio);
+  expect(getNowPlaying("a")?.episode.id).toBe(episode.id);
+
+  state.library = { episodes: [episode, next], loading: false };
+  await act(async () => view.rerender(<App accountId="a" />));
+  expect(getNowPlaying("a")).toMatchObject({
+    episode: next,
+    autoPlay: true,
+  });
+});
+
 it("keeps the known successor while the library is still loading", () => {
   const next = { ...state.ep, id: "next", captureId: "next" };
   const queue = [state.ep, next];
