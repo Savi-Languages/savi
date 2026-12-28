@@ -52,7 +52,7 @@ async function open() {
   fireEvent.click(await screen.findByText("Why this word?"));
   return view;
 }
-it("shows evidence for the full pick and marks the attested quote", async () => {
+it("shows the evidence and marks the attested quote", async () => {
   await open();
   expect(screen.queryByText("status-降る")).toBeTruthy();
   expect(screen.queryByText("status-雨")).toBeTruthy();

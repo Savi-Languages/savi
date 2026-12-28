@@ -5,7 +5,7 @@ import test from "node:test";
 import { chromium, expect } from "@playwright/test";
 
 // Isolated native transcript fixture. No sign-in or access to a live site.
-test("one caption source at a time across native transcript changes", async (t) => {
+test("keeps one source across transcript changes", async (t) => {
   const root = new URL(
     "../../extension/extension/qa/spotify/",
     import.meta.url,

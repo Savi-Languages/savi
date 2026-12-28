@@ -55,7 +55,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
 });
-it("releases permission arriving after Skip without starting another attempt", async () => {
+it("releases permission arriving after Skip without recording", async () => {
   let grant!: (v: typeof stream) => void;
   request.mockImplementationOnce(
     () =>
@@ -85,7 +85,7 @@ it("provides replay, retry and discard without uploading", async () => {
   expect(release).toHaveBeenCalledTimes(2);
   expect(screen.queryByLabelText("Replay your reply")).toBeNull();
 });
-it("leaves skip available after denial and releases a live mic on unmount", async () => {
+it("allows skip after denial and closes the mic on unmount", async () => {
   request.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
   const view = render(<LocalReply pause={vi.fn()} />);
   click("Record reply");

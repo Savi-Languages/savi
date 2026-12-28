@@ -61,7 +61,7 @@ export function CaptionOptions({ control }: { control: Control }) {
             later: "Reveal each line just past halfway.",
             hints:
               "Hide known words. Keep the full line when evidence is missing.",
-            fade: "Start with the full line, then hide known words as you listen.",
+            fade: "Start with the full line, then hide known words.",
           }[control.mode]
         }{" "}
         You can reveal the full line at any time.

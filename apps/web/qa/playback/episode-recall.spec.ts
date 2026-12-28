@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("recall hides the cue until listening and resumes a skipped stage", async ({
+test("recall hides the cue and resumes a skipped stage", async ({
   page,
 }, info) => {
   await page.goto("/qa/reading.html?wordDialog=episode&ankiFilePreview");

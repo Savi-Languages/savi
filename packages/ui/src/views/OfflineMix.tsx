@@ -64,7 +64,7 @@ export default function OfflineMix({
   const [inputs] = useState(episodes);
   const [local, setLocal] = useState<Awaited<ReturnType<typeof copies>>>();
   const [length, minutes] = useState("5");
-  const [share, portion] = useState("0");
+  const [share, portion] = useState<"0" | "0.5" | "1">("0");
   const [error, fail] = useState("");
   const [playing, run] = useState(false);
   const [busy, wait] = useState(false);
@@ -136,7 +136,7 @@ export default function OfflineMix({
         fail(
           share === "0"
             ? "No matching downloaded dialogue fits."
-            : "No matching saved lines or sync unavailable. Your previous mix is unchanged.",
+            : "No matching saves or sync failed. Your mix is unchanged.",
         );
     } finally {
       if (!request.signal.aborted) wait(false);

@@ -58,7 +58,7 @@ test("Forecasts keeps search steady and returns to the filtered list", async ({
   await expect(page.getByText("No shows yet")).toBeVisible();
 });
 
-test("local picks explain missing measurements and retain hidden titles", async ({
+test("explains missing measurements and keeps hidden titles", async ({
   page,
 }, info) => {
   await page.goto(

@@ -58,7 +58,7 @@ it("bounds the sample and only uses supported, pre-view evidence", () => {
   expect(firstView(s, true, 12).samples[0].reading).toBeNull();
   expect(firstView(s, false, 12).samples[0].listening).toBeNull();
 });
-it("keeps the first view on restart and refuses skipped stages and changed accounts", () => {
+it("preserves first view and checks stage and account on restart", () => {
   const session = open();
   const first = session.read();
   observe(owner(), ["電車"], "reading", "good", 11);
@@ -92,7 +92,7 @@ it("keys by exact source and transcript timing, not title", async () => {
     await recallKey(ep, { ...s, lines: [{ ...line, startMs: 51 }] }),
   ).not.toBe(key);
 });
-it("reconciles a remote first view without reattaching stale grades", async () => {
+it("adopts the remote first view without stale grades", async () => {
   const session = open(20);
   session.append(1, true, 30);
   const first = firstView(s, false, 5);
@@ -117,7 +117,7 @@ it("sends pending answers in order and excludes skipped lines", async () => {
   expect(recallStats(marks, "listening").n).toBe(0);
   expect(vi.mocked(api.postJson)).toHaveBeenCalledTimes(3);
 });
-it("gates listening on playback and replays a missed cue after reading", async () => {
+it("requires playback and replays misses after reading", async () => {
   const play = vi
     .fn()
     .mockRejectedValueOnce(Error())

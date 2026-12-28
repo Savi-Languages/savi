@@ -31,7 +31,7 @@ afterEach(() => {
 const view = (lang = "ja") => (
   <PersonalStats lang={lang} from={0} to={day.toMs} />
 );
-it("includes exact day bounds, distinguishes unsupported words and retries", async () => {
+it("checks day limits, unsupported words and retries", async () => {
   client.getJson.mockRejectedValueOnce(Error()).mockResolvedValueOnce(day);
   render(view());
   fireEvent.click(screen.getByText(/Personal stats/));
@@ -44,7 +44,7 @@ it("includes exact day bounds, distinguishes unsupported words and retries", asy
   expect(screen.getByText("Measured today · 2 min")).toBeTruthy();
   expect(screen.getByText("Episode cards due · 1")).toBeTruthy();
 });
-it("never shows a previous account or language after a late reply", async () => {
+it("drops late replies for a previous account or language", async () => {
   let resolve!: (v: typeof day) => void;
   client.getJson
     .mockReturnValueOnce(

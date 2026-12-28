@@ -163,7 +163,7 @@ it(
   },
 );
 
-it("keeps the spoken surface separate from the dictionary headword", async () => {
+it("distinguishes the spoken form from the headword", async () => {
   const tokens = [{ text: "来た", lemma: "来る", reading: "キタ" }];
   fetchRaw.mockImplementation(async (url: string) =>
     response(url.endsWith("tokenize") ? { tokens } : entry("come")),

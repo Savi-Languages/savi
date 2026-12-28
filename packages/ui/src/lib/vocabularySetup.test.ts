@@ -115,7 +115,7 @@ it("retries only the interrupted batch with the original IDs", async () => {
   expect(seen).toEqual(words);
 });
 
-it("accounts for rejected lines, normalized duplicates and cancelled reads", async () => {
+it("counts rejects, normalized duplicates and cancelled reads", async () => {
   const file = new File(["学校\n仕事\n学校\n[sound:no.mp3]\n"], "study.txt");
   const controller = new AbortController();
   const result = await importVocabulary(file, controller.signal);

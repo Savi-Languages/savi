@@ -10,7 +10,7 @@ const active = (ms: number) => ({
 });
 const rows = (n: number) =>
   Array.from({ length: n }, (_, i) => active(today - day * i));
-it("counts a longer run without changing the 90 day calendar or double counting the boundary", async () => {
+it("counts longer runs across the 90-day boundary exactly once", async () => {
   const read = vi.fn(async () => rows(103));
   const r = await streakWindow(today, "UTC", read);
   expect(r.days.length).toBe(90);
@@ -18,7 +18,7 @@ it("counts a longer run without changing the 90 day calendar or double counting 
   expect(r.lowerBound).toBe(false);
   expect(read).toHaveBeenCalledTimes(2);
 });
-it("keeps an honest lower bound and distinguishes empty from unavailable", async () => {
+it("keeps lower bounds and distinguishes gaps from rest", async () => {
   const read = vi
     .fn()
     .mockResolvedValueOnce(rows(90))
