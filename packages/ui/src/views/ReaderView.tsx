@@ -219,7 +219,7 @@ export function ReaderSession({
   onBack: () => void;
   showOptions?: boolean;
   showBookmarks?: boolean;
-  encounter?: { index: number; text: string; listen: boolean };
+  encounter?: import("../lib/navigation").ReadingEncounter;
   backLabel?: string;
 }) {
   const dock = useDock();
@@ -506,6 +506,17 @@ export function ReaderSession({
     let revoke: (() => void) | undefined;
     setAudioStatus(null);
     const resolve = async () => {
+      const copy = encounter?.download;
+      if (copy) {
+        if (
+          copy.scope !== readingAccountScope() ||
+          copy.id !== doc.id ||
+          copy.scope !== repository.scope
+        )
+          throw Error("Saved source changed. Reopen it.");
+        const url = URL.createObjectURL(copy.audio);
+        return { url, revoke: () => URL.revokeObjectURL(url) };
+      }
       if (doc.source) return resolveEpisodeReadingAudio(repository, record);
       const durable = await repository.audioSource(doc.id);
       if (readingAccountScope() !== repository.scope)
@@ -538,7 +549,7 @@ export function ReaderSession({
       alive = false;
       revoke?.();
     };
-  }, [repository, doc.id, audioRevision]);
+  }, [repository, doc.id, audioRevision, encounter?.download]);
   useEffect(() => {
     const element = audio.current;
     if (!element || !audioUrl) return;
@@ -1128,30 +1139,34 @@ export function ReaderSession({
               ? "Captured transcript"
               : "Original subtitle transcript"}
             {" · "}
-            {doc.source.audioCoverage === "partial"
-              ? "Audio for some passages"
-              : doc.source.audioCoverage === "none"
-                ? "Text only"
-                : "Original episode audio"}
+            {encounter?.download
+              ? "On device"
+              : doc.source.audioCoverage === "partial"
+                ? "Audio for some passages"
+                : doc.source.audioCoverage === "none"
+                  ? "Text only"
+                  : "Original episode audio"}
           </p>
-          <button
-            disabled={!audioUrl || syncing}
-            onClick={() => {
-              setSyncing(true);
-              void cacheEpisodeReadingAudio(repository, record)
-                .then(() =>
-                  setNotice("Episode audio saved for offline listening."),
-                )
-                .catch((e) => setError(String(e)))
-                .finally(() => setSyncing(false));
-            }}
-          >
-            {syncing ? (
-              <LoadingLabel>Saving…</LoadingLabel>
-            ) : (
-              "Save episode audio offline"
-            )}
-          </button>
+          {!encounter?.download && (
+            <button
+              disabled={!audioUrl || syncing}
+              onClick={() => {
+                setSyncing(true);
+                void cacheEpisodeReadingAudio(repository, record)
+                  .then(() =>
+                    setNotice("Episode audio saved for offline listening."),
+                  )
+                  .catch((e) => setError(String(e)))
+                  .finally(() => setSyncing(false));
+              }}
+            >
+              {syncing ? (
+                <LoadingLabel>Saving…</LoadingLabel>
+              ) : (
+                "Save episode audio offline"
+              )}
+            </button>
+          )}
         </>
       )}
       {!doc.source && !audioSync.enabled && (

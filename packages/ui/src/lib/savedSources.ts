@@ -1,3 +1,7 @@
+import { episodeCache } from "./instances";
+import { buildEpisodeReading, episodeSidecarDigest } from "./episodeReading";
+import type { ReadingEncounter } from "./navigation";
+import type { Sidecar } from "./types";
 import { formatDuration } from "./format";
 import { prepareEpisodeReading } from "./episodeReadingLibrary";
 import type { ReadingDocument, ReadingSummary } from "./reading";
@@ -40,14 +44,61 @@ export function exactSavedLine(
   index: number,
   text: string,
   listen: boolean,
+  download?: ReadingEncounter["download"],
 ) {
   if (!text || doc.sentences[index]?.text !== text)
     throw Error("The original line is no longer available.");
   return {
     page: "reading" as const,
     bookId: doc.id,
-    encounter: { index, text, listen },
+    encounter: { index, text, listen, download },
   };
+}
+
+async function downloadedLine(
+  item: WatchReviewItem,
+  listen: boolean,
+  repo: ReadingRepository,
+  check: () => void,
+) {
+  const copies = (await episodeCache.listDownloadedSummaries()).filter(
+    (e) =>
+      (!e.lang || e.lang === item.lang) &&
+      (e.id === item.episodeId || e.captureId === item.episodeId),
+  );
+  if (copies.length !== 1) return;
+  const ep = copies[0];
+  const sidecar = async (): Promise<Sidecar> =>
+    (await episodeCache.saved(ep.id, "sidecar")).json();
+  const s = await sidecar();
+  const cues = s.lines.filter(
+    (line) =>
+      line.sourceStartMs === item.lineStartMs && line.text === item.lineText,
+  );
+  if (cues.length !== 1) return;
+  const index = s.lines.indexOf(cues[0]);
+  const doc = await buildEpisodeReading(
+    { ...ep, source: "daemon", playback: "saved" },
+    s,
+    null,
+    null,
+  );
+  if (doc.sentences[index]?.startMs !== cues[0].startMs) return;
+  check();
+  const audio = await (await episodeCache.saved(ep.id, "audio")).blob();
+  if (
+    !audio.size ||
+    (await episodeSidecarDigest(await sidecar())) !== doc.source?.sidecarHash
+  )
+    return;
+  check();
+  await repo.add(doc);
+  check();
+  return exactSavedLine(doc, index, item.lineText, listen, {
+    scope: repo.scope,
+    id: doc.id,
+    audio,
+  });
 }
 
 export async function savedDestination(item: WatchReviewItem, listen: boolean) {
@@ -64,6 +115,11 @@ export async function savedDestination(item: WatchReviewItem, listen: boolean) {
     if (doc.id !== book[1]) throw Error("Source changed.");
     return exactSavedLine(doc, Number(book[2]), item.lineText, listen);
   }
+  const local = await downloadedLine(item, listen, repo, check).catch(
+    () => undefined,
+  );
+  check();
+  if (local) return local;
   for await (const ep of recordingSources(item.episodeId, null, item.lang)) {
     check();
     try {

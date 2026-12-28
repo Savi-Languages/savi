@@ -35,6 +35,13 @@ export type PageId =
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
+export interface ReadingEncounter {
+  index: number;
+  text: string;
+  listen: boolean;
+  // In-memory reference only. A browser download has no daemon manifest.
+  download?: { scope: string; id: string; audio: Blob };
+}
 export type EpisodeView = "player" | "synthesis" | "takes";
 
 const REVIEW_SECTIONS = [
@@ -79,7 +86,7 @@ export type Route =
       bookId?: string;
       bookOptions?: boolean;
       // Open a saved passage in memory. Never put transcript text in the URL.
-      encounter?: { index: number; text: string; listen: boolean };
+      encounter?: ReadingEncounter;
       downloads?: boolean;
       shows?: boolean;
       showKey?: string;

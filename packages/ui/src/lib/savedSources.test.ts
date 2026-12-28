@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "./instances";
+import { api, episodeCache, daemonApi } from "./instances";
 import { readingReviewItem } from "./readingStudy";
 import { ReadingRepository } from "./readingRepository";
 import {
@@ -128,4 +128,51 @@ it("reuses an interrupted removal id without clearing knowledge", async () => {
   await store.write(row, "remove_bookmark");
   expect(put.mock.calls[0][2]).toEqual(put.mock.calls[1][2]);
   expect(store.status(row)).toMatchObject({ known: true, saved: false });
+});
+
+it("opens the exact repeated cue from a browser download", async () => {
+  api.setToken("dev:saved");
+  const sidecar = {
+    title: "Rain",
+    source: "local",
+    lang: "ja",
+    spans: [],
+    lines: [0, 4000].map((startMs, index) => ({
+      index,
+      startMs,
+      endMs: startMs + 1000,
+      sourceStartMs: startMs + 100,
+      text: "雨。",
+    })),
+  };
+  vi.spyOn(episodeCache, "listDownloadedSummaries").mockResolvedValue([
+    {
+      id: "ep",
+      captureId: "capture",
+      title: "Rain",
+      lang: "ja",
+      lineCount: 2,
+      durationMs: 5000,
+      takeCount: 1,
+    },
+  ]);
+  vi.spyOn(episodeCache, "saved").mockImplementation(async (_id, kind) =>
+    kind === "sidecar" ? Response.json(sidecar) : new Response("local audio"),
+  );
+  const read = vi
+    .spyOn(daemonApi, "getEpisodes")
+    .mockRejectedValue(Error("offline"));
+  vi.spyOn(ReadingRepository.prototype, "add").mockImplementation(
+    async (document) => ({
+      record: { ...record, document },
+      pending: true,
+    }),
+  );
+  const route = await savedDestination(
+    { ...item, episodeId: "capture", lineStartMs: 4100, lineText: "雨。" },
+    true,
+  );
+  expect(route.encounter.index).toBe(1);
+  expect(await route.encounter.download?.audio.text()).toBe("local audio");
+  expect(read).not.toHaveBeenCalled();
 });
