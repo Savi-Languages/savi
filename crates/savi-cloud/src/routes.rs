@@ -2949,9 +2949,11 @@ pub async fn episode_recall(
         {
             return Err(invalid());
         }
+        // Offline devices may disagree on wall time. Require the prior
+        // slot and the same baseline, preserving each actual response time.
         if !existing.iter().any(|s| {
             serde_json::from_str::<RecallMark>(s)
-                .is_ok_and(|m| m.slot == mark.slot - 1 && m.at <= mark.at)
+                .is_ok_and(|m| m.slot == mark.slot - 1)
         }) {
             return Err(invalid());
         }

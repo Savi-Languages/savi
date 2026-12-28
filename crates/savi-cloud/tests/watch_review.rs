@@ -3548,7 +3548,13 @@ async fn episode_recall_is_private_immutable_and_listening_first() {
         post("Bearer dev:a", answer(1, true)).await.1[1]["result"],
         false
     );
-    let (_, both) = post("Bearer dev:a", answer(2, true)).await;
+    // A second offline device heard it earlier and had already read it
+    // when the first device won the listening slot.
+    let mut earlier = answer(2, true);
+    earlier["at"] = json!(11);
+    let (_, both) = post("Bearer dev:a", earlier).await;
+    assert_eq!(both[1]["at"], 12);
+    assert_eq!(both[2]["at"], 11);
     assert_eq!(both[2]["result"], true);
     assert_eq!(
         post("Bearer dev:b", base).await.1.as_array().unwrap().len(),
@@ -3586,4 +3592,27 @@ async fn personal_stats_separate_bookmarks_from_due_and_omit_content() {
             .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn word_history_includes_verified_inflections() {
+    use savi_core::encounter::TokenEncounter;
+    use serde_json::json;
+    let a = app();
+    let user = "Bearer dev:learner";
+    let rows: Vec<_> = ["食べた", "飲んだ", "食器"]
+        .iter()
+        .map(|s| TokenEncounter::new("ja", *s, Some("reader:listen".into())))
+        .collect();
+    let batch = json!({"encounters":rows});
+    assert_eq!(
+        req(&a, user, "POST", "/v2/events", batch).await.0,
+        StatusCode::OK
+    );
+    let path = "/v2/words/ja/history";
+    let (_, body) = req(&a, user, "POST", path, json!({"term":"食べる"})).await;
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["id"], rows[0].id);
+    assert_eq!(events[0]["kind"], "listening");
 }

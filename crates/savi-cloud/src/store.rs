@@ -837,7 +837,7 @@ pub trait Store: Send + Sync {
         batch: EventBatch,
     ) -> anyhow::Result<PushResponse>;
 
-    /// Newest exact surface and lemma events for the vocabulary timeline.
+    /// Exact hits plus a bounded set of recent surfaces for analysis.
     async fn word_history(
         &self,
         user: &str,
@@ -3077,9 +3077,7 @@ impl Store for InMemoryStore {
         let mut encounters = inner
             .encounters
             .iter()
-            .filter(|(u, _, e)| {
-                u == user && e.lang == lang && e.surface == term
-            })
+            .filter(|(u, _, e)| u == user && e.lang == lang)
             .map(|(_, _, e)| e)
             .collect::<Vec<_>>();
         let mut ratings = inner
@@ -3095,7 +3093,22 @@ impl Store for InMemoryStore {
             (b.occurred_at_ms, &b.id).cmp(&(a.occurred_at_ms, &a.id))
         });
         Ok((
-            encounters.into_iter().take(100).cloned().collect(),
+            {
+                let (mut exact, mut related) = (0, 0);
+                encounters
+                    .into_iter()
+                    .filter(|e| {
+                        if e.surface == term {
+                            exact += 1;
+                            exact <= 100
+                        } else {
+                            related += 1;
+                            related <= 500
+                        }
+                    })
+                    .cloned()
+                    .collect()
+            },
             ratings.into_iter().take(100).cloned().collect(),
         ))
     }
@@ -7555,9 +7568,16 @@ mod pg {
             let encounters = sqlx::query(
                 "SELECT id,lang,surface,reading,pos,source,encounter_context,
                     gloss,hover_dwell_ms,occurred_at_ms,created_at_ms
-                 FROM token_encounters
-                 WHERE user_id=$1 AND lang=$2 AND surface=$3
-                 ORDER BY occurred_at_ms DESC, id DESC LIMIT 100",
+                 FROM (
+                   (SELECT * FROM token_encounters
+                    WHERE user_id=$1 AND lang=$2 AND surface=$3
+                    ORDER BY occurred_at_ms DESC, id DESC LIMIT 100)
+                   UNION ALL
+                   (SELECT * FROM token_encounters
+                    WHERE user_id=$1 AND lang=$2 AND surface<>$3
+                    ORDER BY occurred_at_ms DESC, id DESC LIMIT 500)
+                 ) AS candidates
+                 ORDER BY occurred_at_ms DESC, id DESC",
             )
             .bind(user)
             .bind(lang)

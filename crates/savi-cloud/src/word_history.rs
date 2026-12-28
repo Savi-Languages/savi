@@ -48,7 +48,30 @@ pub async fn history(
     let (encounters, reviews) =
         state.store.word_history(&user, &lang, term).await?;
     let mut events = vec![];
+    // Keep exact hits even for old or unsupported languages. Use the
+    // same analyzer as the vocabulary fold for recent single-word forms.
+    let mut analyzer = None;
+    let mut seen = std::collections::HashMap::new();
     for e in encounters {
+        if events.len() >= 100 {
+            break;
+        }
+        if e.surface != term {
+            if e.surface.len() > 512 {
+                continue;
+            }
+            let Some(a) =
+                analyzer.get_or_insert_with(|| state.analyzers.get(&lang))
+            else {
+                continue;
+            };
+            if !*seen.entry(e.surface.clone()).or_insert_with(|| {
+                let words = a.reportable_lemmas(&e.surface);
+                words.len() == 1 && words[0].lemma == term
+            }) {
+                continue;
+            }
+        }
         let context = e.encounter_context.as_str();
         if matches!(context, "review_production" | "review_comprehension") {
             // The paired rating carries the sense and the actual outcome.
