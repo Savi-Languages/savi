@@ -4,6 +4,7 @@ import {
   candidates,
   clampCursor,
   mixStorage,
+  restoreMix,
   type Copy,
 } from "./offlineMix";
 import type { WatchReviewItem } from "./watchReview";
@@ -68,6 +69,61 @@ it("matches original time and text, using condensed time to play", () => {
     sidecar: { ...copy.sidecar, lines: [line, line] },
   };
   expect(candidates([duplicate], [mark], "ja").missing).toBe(1);
+});
+it("does not duplicate one save across ambiguous downloads", () => {
+  const other = { ...copy, source: "b" };
+  for (const episodeId of ["x", "episode_1", "episode:1"]) {
+    const result = candidates([copy, other], [{ ...mark, episodeId }], "ja");
+    expect(result.missing).toBe(1);
+    expect(result.all.some((c) => c.saved)).toBe(false);
+  }
+});
+it("prefers an exact source and ignores explicitly removed bookmarks", () => {
+  const direct = {
+    ...copy,
+    source: "b",
+    ep: { ...copy.ep, id: mark.episodeId, captureId: "distinct" },
+  };
+  const result = candidates([copy, direct], [mark], "ja");
+  expect(result.all.filter((c) => c.saved)).toEqual([{ ...a, source: "b" }]);
+  const removed = candidates([copy], [{ ...mark, bookmarked: false }], "ja");
+  expect(removed).toEqual({ all: [{ ...a, saved: false }], missing: 0 });
+});
+it("normalizes aliases only for capture IDs", () => {
+  const other = {
+    ...copy,
+    source: "b",
+    ep: {
+      ...copy.ep,
+      id: "episode_1",
+      captureId: "other",
+    },
+  };
+  const result = candidates([copy, other], [mark], "ja");
+  expect(result.all.filter((c) => c.saved)).toEqual([a]);
+});
+it("rejects invalid manifests but clamps valid legacy progress", () => {
+  const mix = plan([a], 3000, 1);
+  const position = { index: 3, offset: 3000 };
+  expect(restoreMix(JSON.stringify({ mix, position }))?.position).toEqual({
+    index: 0,
+    offset: 1999,
+  });
+  for (const value of [
+    null,
+    {},
+    { ...mix, saved: 1 },
+    { ...mix, total: 3 },
+    { ...mix, missing: -1 },
+    { ...mix, clips: Array(501).fill(a) },
+    { ...mix, clips: [{ ...a, saved: "yes" }] },
+    { ...mix, clips: [{ ...a, end: a.start }] },
+    { ...mix, clips: [{ ...a, source: null }] },
+  ])
+    expect(
+      restoreMix(JSON.stringify({ mix: value, position })),
+    ).toBeUndefined();
+  expect(restoreMix("{")).toBeUndefined();
 });
 it("clamps progress inside the mix and scopes stored positions", () => {
   const mix = plan([a], 2000, 1);

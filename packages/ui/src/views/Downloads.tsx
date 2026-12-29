@@ -171,7 +171,9 @@ export default function Downloads({
       {mix && (
         <OfflineMix
           key={JSON.stringify([repository.scope, lang])}
-          episodes={entries.flatMap((e) => (e.copy && e.ep ? [e.ep] : []))}
+          episodes={(list?.entries ?? []).flatMap((e) =>
+            e.copy && e.ep ? [e.ep] : [],
+          )}
           owner={repository.scope}
           lang={lang}
           close={() => showMix(false)}

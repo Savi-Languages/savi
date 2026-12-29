@@ -1,0 +1,308 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import OfflineMix from "./OfflineMix";
+import { configurePlaybackElement } from "../lib/playbackElement";
+import {
+  checkMix,
+  copies,
+  mixStorage,
+  openMixSource,
+  plan,
+  type Copy,
+} from "../lib/offlineMix";
+import { watchReviewRequest } from "../lib/watchReview";
+
+vi.mock("../lib/offlineMix", async (original) => ({
+  ...(await original<typeof import("../lib/offlineMix")>()),
+  checkMix: vi.fn(),
+  copies: vi.fn(),
+  openMixSource: vi.fn(),
+}));
+vi.mock("../lib/watchReview", () => ({ watchReviewRequest: vi.fn() }));
+
+const key = mixStorage("fixture", "ja");
+const clip = { source: "a", start: 1000, end: 4000, saved: false };
+const next = { ...clip, start: 5000, end: 8000 };
+const file = { url: "blob:synthetic", revoke: vi.fn() };
+const copy = {
+  source: "a",
+  ep: { id: "ep", title: "Fixture" },
+  sidecar: {
+    lines: [clip, next].map(({ start, end }, index) => ({
+      index,
+      text: "猫。",
+      startMs: start,
+      endMs: end,
+      sourceStartMs: start,
+    })),
+  },
+} as Copy;
+
+function media(metadata = true) {
+  const player = document.createElement("audio");
+  player.src = file.url;
+  let paused = true;
+  let ready = metadata;
+  Object.defineProperties(player, {
+    readyState: { get: () => Number(ready) },
+    paused: { get: () => paused },
+  });
+  player.play = vi.fn(async () => {
+    paused = false;
+  });
+  player.pause = vi.fn(() => {
+    if (paused) return;
+    paused = true;
+    player.dispatchEvent(new Event("pause"));
+  });
+  function load() {
+    ready = true;
+    player.dispatchEvent(new Event("loadedmetadata"));
+  }
+  player.load = vi.fn(load);
+  return player;
+}
+function restore(clips = [clip], offset = 0) {
+  const mix = plan(clips, 60000, 0);
+  localStorage.setItem(
+    key,
+    JSON.stringify({ mix, position: { index: 0, offset } }),
+  );
+}
+function open(close = vi.fn()) {
+  return render(
+    <OfflineMix owner="fixture" lang="ja" episodes={[]} close={close} />,
+  );
+}
+const button = (name: string) => screen.getByRole("button", { name });
+const seek = () => screen.getByRole("slider", { name: "Clip position" });
+async function start() {
+  await waitFor(() =>
+    expect(button("Play mix").hasAttribute("disabled")).toBe(false),
+  );
+  fireEvent.click(button("Play mix"));
+}
+let browser: HTMLAudioElement;
+beforeEach(() => {
+  browser = media();
+  vi.stubGlobal("Audio", function () {
+    return browser;
+  });
+  vi.mocked(copies).mockResolvedValue({ ready: [copy], failed: 0 });
+  vi.mocked(openMixSource).mockResolvedValue(file);
+  restore();
+});
+afterEach(() => {
+  cleanup();
+  configurePlaybackElement(null);
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  vi.mocked(checkMix).mockReset();
+  localStorage.clear();
+});
+
+it("loads the native clip before requiring a play gesture", async () => {
+  restore([clip, next], 650);
+  const first = media(false);
+  const second = media(false);
+  const factory = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockReturnValueOnce(second);
+  configurePlaybackElement(factory);
+  open();
+  await waitFor(() => expect(factory).toHaveBeenCalledOnce());
+  expect(first.load).toHaveBeenCalledOnce();
+  expect(factory).toHaveBeenCalledWith(file.url, {
+    startMs: 1650,
+    endMs: 4000,
+  });
+  expect(first.play).not.toHaveBeenCalled();
+  await start();
+  act(() => {
+    first.currentTime = 4;
+    first.dispatchEvent(new Event("ended"));
+  });
+  await waitFor(() => expect(second.play).toHaveBeenCalledOnce());
+  expect(factory).toHaveBeenLastCalledWith(file.url, {
+    startMs: 5000,
+    endMs: 8000,
+  });
+  expect(second.currentTime).toBe(5);
+});
+
+it("replays one completed clip from its own start", async () => {
+  open();
+  await start();
+  act(() => {
+    browser.currentTime = 4;
+    browser.dispatchEvent(new Event("timeupdate"));
+  });
+  expect(screen.getByText("Mix complete")).toBeTruthy();
+  await start();
+  expect(browser.play).toHaveBeenCalledTimes(2);
+  expect(browser.currentTime).toBe(1);
+  expect(browser.paused).toBe(false);
+});
+
+it("stops a playing final clip on Skip and rewinds it", async () => {
+  open();
+  await start();
+  browser.currentTime = 2;
+  fireEvent.click(button("Skip"));
+  expect(browser.paused).toBe(true);
+  expect(browser.currentTime).toBe(1);
+  expect(screen.getByText("Mix complete")).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(key)!).position).toEqual({
+    index: 0,
+    offset: 0,
+  });
+});
+
+it("honors seeks made before media metadata arrives", async () => {
+  browser = media(false);
+  open();
+  await waitFor(() => expect(openMixSource).toHaveBeenCalledOnce());
+  fireEvent.change(seek(), { target: { value: "2100" } });
+  act(() => browser.load());
+  await start();
+  expect(browser.currentTime).toBe(3.1);
+});
+
+it("reopens a failed source and drops the old URL on retry", async () => {
+  open();
+  await start();
+  act(() => browser.dispatchEvent(new Event("error")));
+  expect(screen.getByRole("alert").textContent).toMatch(/Retry/);
+  fireEvent.click(button("Retry"));
+  await waitFor(() => expect(openMixSource).toHaveBeenCalledTimes(2));
+  expect(file.revoke).toHaveBeenCalledOnce();
+  await start();
+  expect(browser.play).toHaveBeenCalledTimes(2);
+});
+
+it("reopens the source after skipping a failed decoder", async () => {
+  restore([clip, next]);
+  browser = media(false);
+  open();
+  await waitFor(() => expect(openMixSource).toHaveBeenCalledOnce());
+  act(() => browser.dispatchEvent(new Event("error")));
+  expect(button("Retry")).toBeTruthy();
+  fireEvent.click(button("Skip"));
+  await waitFor(() => expect(openMixSource).toHaveBeenCalledTimes(2));
+  expect(file.revoke).toHaveBeenCalledOnce();
+  act(() => browser.load());
+  await start();
+  expect(browser.currentTime).toBe(5);
+});
+
+it("does not play a prepared clip after an account switch", async () => {
+  const close = vi.fn();
+  open(close);
+  await waitFor(() =>
+    expect(button("Play mix").hasAttribute("disabled")).toBe(false),
+  );
+  vi.mocked(checkMix).mockImplementation(() => {
+    throw Error("Account changed");
+  });
+  fireEvent.click(button("Play mix"));
+  expect(browser.play).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("saves short progress on pause and releases on close", async () => {
+  const view = open();
+  await start();
+  browser.currentTime = 1.12;
+  fireEvent.click(button("Pause mix"));
+  expect(JSON.parse(localStorage.getItem(key)!).position.offset).toBe(120);
+  view.unmount();
+  expect(file.revoke).toHaveBeenCalledOnce();
+});
+
+it("can pause while the following native clip loads", async () => {
+  restore([clip, next]);
+  const first = media();
+  const second = media(false);
+  vi.mocked(second.load).mockImplementationOnce(() => {});
+  const factory = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockReturnValueOnce(second);
+  configurePlaybackElement(factory);
+  open();
+  await start();
+  act(() => {
+    first.currentTime = 4;
+    first.dispatchEvent(new Event("ended"));
+  });
+  await waitFor(() => expect(second.load).toHaveBeenCalledOnce());
+  expect(button("Pause mix").hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button("Pause mix"));
+  act(() => second.load());
+  expect(second.play).not.toHaveBeenCalled();
+  await start();
+  expect(second.play).toHaveBeenCalledOnce();
+});
+
+it("honors Pause during a pending play request", async () => {
+  let cancel!: () => void;
+  vi.mocked(browser.play).mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        cancel = () => reject(new DOMException("Cancelled", "AbortError"));
+      }),
+  );
+  open();
+  await start();
+  fireEvent.click(button("Pause mix"));
+  await act(async () => cancel());
+  expect(screen.queryByRole("alert")).toBeNull();
+  await start();
+  expect(browser.paused).toBe(false);
+});
+
+it("keeps a paused mix when the saved list is unavailable", async () => {
+  vi.mocked(watchReviewRequest).mockRejectedValueOnce(new Error("Offline"));
+  restore([clip], 320);
+  const saved = localStorage.getItem(key);
+  open();
+  await screen.findByRole("slider");
+  fireEvent.click(button("Saved only"));
+  fireEvent.click(button("Replace mix"));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/unchanged/);
+  expect(localStorage.getItem(key)).toBe(saved);
+  await start();
+  expect(browser.currentTime).toBe(1.32);
+});
+
+it("skips a missing source without trying to stream it", async () => {
+  restore([{ ...clip, source: "0" }, next]);
+  open();
+  await screen.findByText(/Recording unavailable/);
+  expect(openMixSource).not.toHaveBeenCalled();
+  fireEvent.click(button("Skip"));
+  await start();
+  expect(browser.currentTime).toBe(5);
+  expect(openMixSource).toHaveBeenCalledOnce();
+});
+
+it("ignores a damaged saved mix and allows rebuilding offline", async () => {
+  restore([{ ...clip, start: -100 }]);
+  open();
+  await waitFor(() =>
+    expect(button("Build mix").hasAttribute("disabled")).toBe(false),
+  );
+  expect(openMixSource).not.toHaveBeenCalled();
+  fireEvent.click(button("Build mix"));
+  expect(await screen.findByText("0:06 total · 0:00 saved")).toBeTruthy();
+  expect(watchReviewRequest).not.toHaveBeenCalled();
+});

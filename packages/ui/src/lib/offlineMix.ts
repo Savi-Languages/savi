@@ -5,7 +5,7 @@ import { episodeSidecarDigest, readingDigest } from "./episodeReading";
 import { isSpokenCaption } from "./captionDialogue";
 import type { Sidecar } from "./types";
 import type { WatchReviewItem } from "./watchReview";
-import { matchesLanguage } from "./languageTag";
+import { matchesLanguage, transcriptLanguage } from "./languageTag";
 import { readingAccountScope } from "./readingRepository";
 
 export type Clip = {
@@ -21,6 +21,8 @@ export type Mix = {
   missing: number;
 };
 export type Cursor = { index: number; offset: number };
+export type SavedMix = { mix: Mix; position: Cursor };
+const maxClips = 500;
 export const lengthMs = (c: Clip) => c.end - c.start;
 export const mixStorage = (owner: string, lang: string) =>
   JSON.stringify(["soak.mix.1", owner, lang]);
@@ -53,7 +55,8 @@ export async function copies(
     }
     try {
       const sidecar = await resolveSidecar(ep);
-      if (!matchesLanguage(ep.lang || sidecar.lang, lang)) continue;
+      if (!matchesLanguage(transcriptLanguage(sidecar.lang, ep.lang), lang))
+        continue;
       const source = await version(ep, sidecar);
       ready.push({ ep, source, sidecar });
     } catch {
@@ -68,39 +71,44 @@ export function candidates(
   bookmarks: WatchReviewItem[],
   lang: string,
 ) {
-  const ids = new Set<string>();
   const all: Clip[] = [];
-  const eligible = bookmarks.filter((b) => matchesLanguage(b.lang, lang));
-  for (const { ep, sidecar, source } of downloads) {
-    const keys = new Set([ep.id, ep.captureId]);
-    const matching = eligible.filter((b) => {
-      const normalized = b.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      return (
-        b.textTiming !== "untimed" &&
-        (keys.has(b.episodeId) ||
-          (ep.captureId === normalized &&
-            downloads.filter(
-              (d) =>
-                d.ep.id === b.episodeId ||
-                d.ep.captureId === normalized ||
-                d.ep.captureId === b.episodeId,
-            ).length === 1))
-      );
-    });
-    const exact = new Map<string, number>();
-    const stamp = (ms: number, text: string) => JSON.stringify([ms, text]);
-    for (const line of sidecar.lines) {
-      const k = stamp(line.sourceStartMs, line.text);
-      exact.set(k, (exact.get(k) ?? 0) + 1);
+  const eligible = bookmarks.filter(
+    (b) => b.bookmarked !== false && matchesLanguage(b.lang, lang),
+  );
+  const matches = new Map<WatchReviewItem, Clip | null>();
+  const stamp = (ms: number, text: string) => JSON.stringify([ms, text]);
+  const direct = new Map<string, Set<Copy>>();
+  const captures = new Map<string, Copy | null>();
+  for (const copy of downloads) {
+    const { id, captureId } = copy.ep;
+    for (const key of [id, captureId]) {
+      if (!key) continue;
+      const group = direct.get(key) ?? new Set<Copy>();
+      group.add(copy);
+      direct.set(key, group);
     }
-    const saved = new Map<string, string[]>();
-    for (const b of matching) {
-      const k = stamp(b.lineStartMs, b.lineText);
-      if (exact.get(k) !== 1) continue;
-      const list = saved.get(k) ?? [];
-      list.push(b.id);
-      saved.set(k, list);
+    if (captureId)
+      captures.set(captureId, captures.has(captureId) ? null : copy);
+  }
+  const byRecording = new Map<Copy, Map<string, WatchReviewItem[]>>();
+  for (const b of eligible) {
+    if (b.textTiming === "untimed" || !Number.isSafeInteger(b.lineStartMs))
+      continue;
+    const exact = direct.get(b.episodeId);
+    const alias = captures.get(b.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_"));
+    const key = stamp(b.lineStartMs, b.lineText);
+    for (const copy of exact ?? (alias ? [alias] : [])) {
+      const lines =
+        byRecording.get(copy) ?? new Map<string, WatchReviewItem[]>();
+      const group = lines.get(key) ?? [];
+      group.push(b);
+      lines.set(key, group);
+      byRecording.set(copy, lines);
     }
+  }
+  for (const copy of downloads) {
+    const { sidecar, source } = copy;
+    const saved = byRecording.get(copy);
     for (const line of sidecar.lines) {
       const { startMs: start, endMs: end } = line;
       if (
@@ -111,12 +119,23 @@ export function candidates(
         !isSpokenCaption(line.text, lang)
       )
         continue;
-      const matched = saved.get(stamp(line.sourceStartMs, line.text));
-      matched?.forEach((id) => ids.add(id));
-      all.push({ source, start, end, saved: !!matched });
+      const clip = { source, start, end, saved: false };
+      all.push(clip);
+      if (!saved) continue;
+      const key = stamp(line.sourceStartMs, line.text);
+      for (const item of saved.get(key) ?? []) {
+        // A second match, even on another download, is ambiguous.
+        matches.set(item, matches.has(item) ? null : clip);
+      }
     }
   }
-  return { all, missing: eligible.filter((b) => !ids.has(b.id)).length };
+  let missing = 0;
+  for (const item of eligible) {
+    const clip = matches.get(item);
+    if (clip) clip.saved = true;
+    else missing++;
+  }
+  return { all, missing };
 }
 
 // Merge intersecting intervals within a single verified revision. Allocate
@@ -158,7 +177,11 @@ export function plan(
     let remaining = Math.round(target * (type ? share : 1 - share));
     if (!remaining) continue;
     for (const c of union) {
-      if (c.saved !== type || lengthMs(c) > remaining || clips.length >= 500)
+      if (
+        c.saved !== type ||
+        lengthMs(c) > remaining ||
+        clips.length >= maxClips
+      )
         continue;
       clips.push(c);
       remaining -= lengthMs(c);
@@ -179,6 +202,43 @@ export function clampCursor(mix: Mix, cursor: Cursor): Cursor {
       : 0;
   return { index, offset };
 }
+export function restoreMix(raw: string | null): SavedMix | undefined {
+  if (!raw) return;
+  try {
+    const { mix, position } = JSON.parse(raw) as SavedMix;
+    if (
+      !Array.isArray(mix.clips) ||
+      !mix.clips.length ||
+      mix.clips.length > maxClips ||
+      !Number.isSafeInteger(mix.missing) ||
+      mix.missing < 0
+    )
+      return;
+    let total = 0;
+    let saved = 0;
+    for (const clip of mix.clips) {
+      if (
+        !clip ||
+        typeof clip.source !== "string" ||
+        !clip.source ||
+        typeof clip.saved !== "boolean" ||
+        !Number.isSafeInteger(clip.start) ||
+        !Number.isSafeInteger(clip.end) ||
+        clip.start < 0 ||
+        clip.end <= clip.start
+      )
+        return;
+      total += lengthMs(clip);
+      if (clip.saved) saved += lengthMs(clip);
+    }
+    if (total !== mix.total || saved !== mix.saved || total > 15 * 60000)
+      return;
+    return { mix, position: clampCursor(mix, position) };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function openMixSource(
   copy: Copy,
   owner: string,

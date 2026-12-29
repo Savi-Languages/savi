@@ -10,14 +10,13 @@ import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 import {
   candidates,
   checkMix,
-  clampCursor,
+  restoreMix,
   copies,
   lengthMs,
   mixStorage,
   openMixSource,
   plan,
-  type Cursor,
-  type Mix,
+  type SavedMix,
 } from "../lib/offlineMix";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import ReadingDialog from "./ReadingDialog";
@@ -28,8 +27,7 @@ function time(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
-type Saved = { mix: Mix; position: Cursor };
-const empty: Saved = {
+const empty: SavedMix = {
   mix: { clips: [], total: 0, saved: 0, missing: 0 },
   position: zero,
 };
@@ -46,20 +44,12 @@ export default function OfflineMix({
   close: () => void;
 }) {
   const key = mixStorage(owner, lang);
-  const [saved, update] = useState<Saved>(() => {
+  const [saved, update] = useState<SavedMix>(() => {
     try {
-      const value = JSON.parse(
-        localStorage.getItem(key) ?? "null",
-      ) as Saved | null;
-      if (value?.mix.clips.length)
-        return {
-          mix: value.mix,
-          position: clampCursor(value.mix, value.position),
-        };
+      return restoreMix(localStorage.getItem(key)) ?? empty;
     } catch {
-      /* No resume point. */
+      return empty;
     }
-    return empty;
   });
   const { mix, position } = saved;
   const [inputs] = useState(episodes);
@@ -76,6 +66,7 @@ export default function OfflineMix({
   const [ready, setReady] = useState(false);
   const [attempt, retry] = useState(0);
   const start = useRef<() => void>(undefined);
+  const pause = useRef<() => void>(undefined);
   // WebKit grants playback permission to the element used in the click.
   // Reuse it for subsequent browser clips. Native clips own their boundaries.
   const browserAudio = useRef<HTMLAudioElement>(null);
@@ -107,7 +98,7 @@ export default function OfflineMix({
     };
   }, [inputs, owner, lang]);
   const latest = useRef(saved);
-  function store(value: Saved) {
+  function store(value: SavedMix) {
     checkMix(owner);
     latest.current = value;
     update(value);
@@ -162,6 +153,8 @@ export default function OfflineMix({
     if (to >= mix.clips.length) {
       run(false);
       finish(true);
+      // A one-clip mix keeps its index. Re-arm that clip for replay too.
+      retry((n) => n + 1);
       store({ mix, position: zero });
     } else store({ mix, position: { index: Math.max(0, to), offset: 0 } });
   }
@@ -174,9 +167,29 @@ export default function OfflineMix({
     const request = new AbortController();
     let ended = false;
     const active = () => !request.signal.aborted && !ended;
+    const permitted = () => {
+      if (!active()) return false;
+      try {
+        checkMix(owner);
+        return true;
+      } catch {
+        ended = true;
+        run(false);
+        current?.pause();
+        close();
+        return false;
+      }
+    };
     const handleError = () => {
       if (!active()) return;
+      ended = true;
+      setReady(false);
+      start.current = undefined;
       run(false);
+      current?.pause();
+      // A failed browser source cannot emit metadata for the next cue.
+      source.current?.file.revoke?.();
+      source.current = undefined;
       fail("Could not play this saved copy. Retry, skip or rebuild.");
     };
     async function play() {
@@ -197,54 +210,59 @@ export default function OfflineMix({
       const player = native
         ? createPlaybackAudio(url, { startMs: firstMs, endMs: clip.end })
         : (browserAudio.current ??= createPlaybackAudio(url));
+      const reload = !native && player.src === url && !!player.error;
       if (!native && player.src !== url) player.src = url;
       current = player;
       audio.current = player;
       const complete = () => {
-        if (!active()) return;
+        if (!permitted()) return;
         ended = true;
         player.pause();
         move(index + 1);
       };
-      const tick = () => {
-        if (!active() || !playIntent.current) return;
-        try {
-          checkMix(owner);
-        } catch {
-          player.pause();
-          close();
-          return;
-        }
+      const sample = (pausing: boolean) => {
+        if (!playIntent.current || !permitted()) return;
         const ms = Math.round(player.currentTime * 1000);
         if (ms >= clip.end) {
           complete();
           return;
         }
-        if (
-          ms >= clip.start &&
-          Math.abs(ms - clip.start - latest.current.position.offset) >= 200
-        )
+        const delta = Math.abs(
+          ms - clip.start - latest.current.position.offset,
+        );
+        if (ms >= clip.start && delta >= (pausing ? 1 : 200))
           store({ mix, position: { index, offset: ms - clip.start } });
       };
+      const tick = () => sample(false);
       const onEnded = () => {
         if (Math.round(player.currentTime * 1000) + 80 < clip.end)
           handleError();
         else complete();
       };
       const onPause = () => {
-        if (!active()) return;
-        tick();
+        if (!active() || !player.paused || player.ended) return;
+        sample(true);
         if (active()) run(false);
       };
+      let playRequest = 0;
       const prepare = () => {
-        if (!active()) return;
-        player.currentTime = firstMs / 1000;
+        if (!permitted()) return;
+        player.currentTime =
+          (clip.start + latest.current.position.offset) / 1000;
         const startPlaying = () => {
-          if (!active()) return;
+          if (!permitted()) return;
+          const id = ++playRequest;
           run(true);
-          void player.play().catch(handleError);
+          void player.play().catch(() => {
+            if (playIntent.current && id === playRequest) handleError();
+          });
         };
         start.current = startPlaying;
+        pause.current = () => {
+          sample(true);
+          run(false);
+          player.pause();
+        };
         setReady(true);
         if (playIntent.current) startPlaying();
       };
@@ -259,13 +277,18 @@ export default function OfflineMix({
         player.removeEventListener("error", handleError);
         player.removeEventListener("loadedmetadata", prepare);
       };
-      if (player.readyState >= 1) prepare();
-      else player.addEventListener("loadedmetadata", prepare, { once: true });
+      if (!reload && player.readyState >= 1) prepare();
+      else {
+        player.addEventListener("loadedmetadata", prepare, { once: true });
+        // The native adapter waits for an explicit load or play request.
+        if (native || reload) player.load();
+      }
     }
     void play().catch(handleError);
     return () => {
       request.abort();
       start.current = undefined;
+      pause.current = undefined;
       audio.current = null;
       detach?.();
       if (native) disposePlaybackAudio(current);
@@ -351,7 +374,7 @@ export default function OfflineMix({
                 onChange={(e) => {
                   const offset = e.currentTarget.valueAsNumber;
                   store({ mix, position: { index, offset } });
-                  if (audio.current)
+                  if (ready && audio.current)
                     audio.current.currentTime = (clip.start + offset) / 1000;
                 }}
               />
@@ -361,17 +384,15 @@ export default function OfflineMix({
                 Back
               </button>
               <button
-                disabled={busy || (!ready && (!copy || !error))}
+                disabled={busy || (!playing && !ready && (!copy || !error))}
                 onClick={() => {
                   finish(false);
                   fail("");
-                  if (playing) audio.current?.pause();
-                  else if (ready) start.current?.();
-                  else {
-                    source.current?.file.revoke?.();
-                    source.current = undefined;
-                    retry(attempt + 1);
-                  }
+                  if (playing) {
+                    if (pause.current) pause.current();
+                    else run(false);
+                  } else if (ready) start.current?.();
+                  else retry((n) => n + 1);
                 }}
               >
                 {playing ? "Pause mix" : !ready && error ? "Retry" : "Play mix"}

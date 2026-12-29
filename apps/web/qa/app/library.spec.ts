@@ -1,5 +1,5 @@
 import { readingWavBytes } from "../readingWav";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type TestInfo } from "@playwright/test";
 
 test("Home opens one reader and returns to Home", async ({ page }) => {
   await page.goto("/qa/reading.html?shows&library");
@@ -363,26 +363,29 @@ test("remove only a download without losing the episode", async ({ page }) => {
   await expect(remove).toContainText("夕暮れの灯台");
 });
 
-test("Downloads filters and opens the saved transcript offline", async ({
-  page,
-  browserName,
-}, info) => {
+async function downloadOfflineMix(
+  page: Page,
+  browserName: string,
+  info: TestInfo,
+  single = false,
+) {
+  const body = Buffer.from(readingWavBytes());
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const calls: string[] = [];
   await page.route("**/v2/episodes/**", (route) => {
     calls.push(route.request().url());
     return route.request().url().endsWith("/audio")
-      ? route.fulfill({
-          body: Buffer.from(readingWavBytes()),
-          contentType: "audio/wav",
-        })
+      ? route.fulfill({ body, contentType: "audio/wav" })
       : route.fulfill({
           json: {
             title: "夕暮れの灯台",
             lang: "ja",
-            lines: [
-              { index: 0, text: "灯台の光", startMs: 0, endMs: 1200 },
-              { index: 1, text: "海の声", startMs: 2000, endMs: 9000 },
-            ],
+            lines: single
+              ? [{ index: 0, text: "灯台の光", startMs: 1500, endMs: 5500 }]
+              : [
+                  { index: 0, text: "灯台の光", startMs: 0, endMs: 1200 },
+                  { index: 1, text: "海の声", startMs: 2000, endMs: 9000 },
+                ],
           },
         });
   });
@@ -440,7 +443,7 @@ test("Downloads filters and opens the saved transcript offline", async ({
       audio.load();
       URL.revokeObjectURL(url);
     }
-  }, Buffer.from(readingWavBytes()).toString("base64"));
+  }, body.toString("base64"));
   calls.length = 0;
   // WebKit's offline emulation can block local blob media. Deny every
   // HTTP request directly so local playback still has to use saved bytes.
@@ -451,6 +454,34 @@ test("Downloads filters and opens the saved transcript offline", async ({
   if (browserName !== "webkit") await page.context().setOffline(true);
   await button("Offline mix").click();
   await button("Build mix").click();
+  return { button, entry, calls, decoder };
+}
+
+async function captureMix(page: Page, info: TestInfo) {
+  const mix = page.locator(".coast-mix");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    expect(await mix.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: info.outputPath("offline-mix-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+}
+
+test("Downloads filters and opens the saved transcript offline", async ({
+  page,
+  browserName,
+}, info) => {
+  const { button, entry, calls, decoder } = await downloadOfflineMix(
+    page,
+    browserName,
+    info,
+  );
   await expect(page.getByText("0:08 total · 0:00 saved")).toBeVisible();
   if (decoder) {
     await button("Play mix").click();
@@ -466,24 +497,81 @@ test("Downloads filters and opens the saved transcript offline", async ({
     await page.keyboard.press("Escape");
     await button("Offline mix").click();
     await expect(seek).toHaveValue("6999");
-    await page.screenshot({
-      path: info.outputPath("offline-mix.png"),
-      animations: "disabled",
-    });
-    await button("Skip").click();
+    await captureMix(page, info);
+    await button("Skip").press("Enter");
     await expect(page.getByText("Mix complete")).toBeVisible();
   } else {
     info.annotations.push({
       type: "media capability",
-      description: "The browser cannot decode the independent WAV fixture.",
+      description: "The browser cannot decode the independent audio fixture.",
     });
     await expect(page.getByRole("alert")).toContainText("Could not play");
     await button("Skip").click();
+    await expect(button("Retry")).toBeEnabled();
+    await expect(page.getByText(/2 of 2 ·/)).toBeVisible();
+    await captureMix(page, info);
     await button("Skip").click();
     await expect(page.getByText("Mix complete")).toBeVisible();
   }
+  expect(calls.filter((url) => new URL(url).pathname.includes("/v2/"))).toEqual(
+    [],
+  );
   await page.keyboard.press("Escape");
   await entry.getByRole("button", { name: /夕暮れの灯台/ }).click();
   await expect(page.getByText("灯台の光").first()).toBeVisible();
   expect(calls.filter((url) => url.endsWith("/audio"))).toEqual([]);
+});
+
+test("a single offline clip replays and stops on Skip", async ({
+  page,
+  browserName,
+}, info) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      Object.assign(window, { mixPlayer: this });
+      return play.call(this);
+    };
+  });
+  const { button, calls, decoder } = await downloadOfflineMix(
+    page,
+    browserName,
+    info,
+    true,
+  );
+  await expect(page.getByText("0:04 total · 0:00 saved")).toBeVisible();
+  if (!decoder) {
+    await expect(button("Retry")).toBeEnabled();
+    await button("Skip").click();
+    await expect(page.getByText("Mix complete")).toBeVisible();
+    await expect(button("Retry")).toBeEnabled();
+    expect(
+      calls.filter((url) => new URL(url).pathname.includes("/v2/")),
+    ).toEqual([]);
+    info.annotations.push({
+      type: "media capability",
+      description: "The browser cannot decode the independent audio fixture.",
+    });
+    return;
+  }
+  const seek = page.getByRole("slider", { name: "Clip position" });
+  const playback = () =>
+    page.evaluate(() => {
+      const audio = (window as Window & { mixPlayer?: HTMLMediaElement })
+        .mixPlayer;
+      return { paused: audio?.paused, at: audio?.currentTime };
+    });
+  await button("Play mix").click();
+  await expect(page.getByText("Mix complete")).toBeVisible({ timeout: 18000 });
+  await expect(seek).toHaveValue("0");
+  await button("Play mix").click();
+  await expect(button("Pause mix")).toBeVisible();
+  await expect.poll(async () => (await playback()).at).toBeGreaterThan(1.5);
+  await button("Skip").click();
+  await expect(page.getByText("Mix complete")).toBeVisible();
+  await expect.poll(playback).toEqual({ paused: true, at: 1.5 });
+  await expect(seek).toHaveValue("0");
+  expect(calls.filter((url) => new URL(url).pathname.includes("/v2/"))).toEqual(
+    [],
+  );
 });
