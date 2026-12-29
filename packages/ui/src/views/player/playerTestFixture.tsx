@@ -209,6 +209,7 @@ vi.mock("../../lib/useEngagementClock", () => ({
 vi.mock("../TargetWordsPanel", () => ({ default: () => null }));
 
 import PlayerView from "../PlayerView";
+import type { PlaybackHandoff } from "../../lib/playbackHandoff";
 import { positions } from "../../lib/instances";
 import { setCondensedPlayback } from "../../lib/condensedPlayback";
 import { resetPosterCache } from "../../lib/usePoster";
