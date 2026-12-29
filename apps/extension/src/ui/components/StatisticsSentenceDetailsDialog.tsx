@@ -51,7 +51,7 @@ import ButtonGroup from '@mui/material/ButtonGroup';
 import SortIcon from '@mui/icons-material/Sort';
 import Toolbar from '@mui/material/Toolbar';
 import { DictionaryTrack, TokenAnnotationConfig, tokenAnnotationStyleValues } from '@/lib/settings';
-import AnnotatedSubtitleText from './AnnotatedSubtitleText';
+import AnnotatedSubtitleText, { hasSubtitleSelection } from './AnnotatedSubtitleText';
 
 interface Props {
     open: boolean;
@@ -120,15 +120,7 @@ const SentenceTableRow = ({
                 },
             }}
             onClick={(event) => {
-                const selection = document.getSelection();
-                const row = event.currentTarget;
-                const selectingText =
-                    selection !== null &&
-                    selection.type === 'Range' &&
-                    !selection.isCollapsed &&
-                    selection.anchorNode !== null &&
-                    row.contains(selection.anchorNode);
-                if (selectingText) return;
+                if (hasSubtitleSelection(event.currentTarget)) return;
                 context.onSeekToSentence(sentence);
             }}
             onKeyDown={(event) => {

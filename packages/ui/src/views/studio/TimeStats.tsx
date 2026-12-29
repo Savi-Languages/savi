@@ -209,18 +209,12 @@ export function TimeStats({
                     </div>
                   )}
                   <div className="timeSlice">
-                    <div>
-                      <span>Listening</span>
-                      <strong>{day.amount[1]} min</strong>
-                    </div>
-                    <div>
-                      <span>{secondary}</span>
-                      <strong>{day.amount[2]} min</strong>
-                    </div>
-                    <div>
-                      <span>Review</span>
-                      <strong>{day.amount[3]} min</strong>
-                    </div>
+                    {["Listening", secondary, "Review"].map((label, i) => (
+                      <div key={i}>
+                        <span>{label}</span>
+                        <strong>{day.amount[i + 1]} min</strong>
+                      </div>
+                    ))}
                   </div>
                 </section>
                 {activity ?? (

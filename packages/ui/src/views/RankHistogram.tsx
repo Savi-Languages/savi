@@ -1,3 +1,4 @@
+import ChartTooltipRow from "./ChartTooltipRow";
 import CountTable from "./CountTable";
 // The frequency-rank histogram, shared by the words tab's coverage bands and
 // the show simulation's predicted gains (SV-30 follow-up).
@@ -111,7 +112,8 @@ export default function RankHistogram(props: Props) {
             rows={props.bins.map((bin) => ({
               key: bin.startRank,
               label:
-                (bin.startRank + 1).toLocaleString() + "–" +
+                (bin.startRank + 1).toLocaleString() +
+                "–" +
                 bin.endRank.toLocaleString(),
               count: bin.values[metric.key] ?? 0,
             }))}
@@ -196,21 +198,12 @@ function HistogramChart({
                   {[...payload].reverse().map((p) => {
                     const s = series.find((x) => x.key === p.dataKey);
                     return (
-                      <div
+                      <ChartTooltipRow
                         key={String(p.dataKey)}
-                        className="flex items-center gap-2"
-                      >
-                        <span
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ background: p.color }}
-                        />
-                        <span className="text-muted">
-                          {s?.label ?? String(p.dataKey)}
-                        </span>
-                        <span className="ml-auto tabular-nums text-text">
-                          {p.value as number}
-                        </span>
-                      </div>
+                        color={p.color}
+                        label={s?.label ?? String(p.dataKey)}
+                        value={p.value as number}
+                      />
                     );
                   })}
                   {renderTooltipFooter?.(bin)}
