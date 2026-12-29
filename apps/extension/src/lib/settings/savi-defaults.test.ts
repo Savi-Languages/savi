@@ -7,6 +7,10 @@ import { defaultSettings } from './settings-provider';
 // doing that?". Pinning it means a flip has to be deliberate and shows up in
 // review as a changed expectation.
 describe('savi setting defaults', () => {
+    it('uses the Savi name for new tabs', () => {
+        expect(defaultSettings.tabName).toBe('Savi');
+    });
+
     it('offers the "Don’t use Savi on this site" button by default', () => {
         // Briefly off, after an accidental tap muted all of netflix.com and the
         // undo list came back empty. Both halves of that are fixed — the list

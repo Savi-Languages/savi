@@ -4,11 +4,11 @@ export default defineUnlistedScript(() => {
     document.addEventListener('asbplayer-get-synced-data', () => {
         const response: VideoData = {
             error: '',
-            basename: 'asbplayer Tutorial',
+            basename: 'Savi Tutorial',
             subtitles: [
                 {
                     id: '1',
-                    label: 'Asbplayer Tutorial',
+                    label: 'Savi Tutorial',
                     language: 'en',
                     url: '/assets/tutorial.srt',
                     extension: 'srt',

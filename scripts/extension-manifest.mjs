@@ -16,15 +16,17 @@ export function verifyManifest(manifest, release) {
 }
 
 export function verifyPublicFiles(root, output) {
-  for (const dir of ["asbplayer-locales", "assets"]) {
+  for (const dir of ["asbplayer-locales", "assets", "page-favicons"]) {
     const source = join(root, "public", dir);
+    // A Windows file lookup alone accepts the wrong case in a package.
+    const names = new Set(readdirSync(join(output, dir), { recursive: true }));
     for (const name of readdirSync(source, { recursive: true })) {
       const file = join(dir, name);
       const original = join(source, name);
       if (!statSync(original).isFile()) continue;
       const target = join(output, file);
       if (
-        !existsSync(target) ||
+        !names.has(name) ||
         !readFileSync(original).equals(readFileSync(target))
       ) {
         throw new Error("Missing or modified browser resource: " + file);

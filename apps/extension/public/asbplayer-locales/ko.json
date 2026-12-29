@@ -128,7 +128,7 @@
         "extensionSelectSubtitleTrack": "자막 트랙을 선택하여 불러오기",
         "extensionTakeScreenshot": "자막 추출시의 자동 스크린샷을 대체하여 직접 스크린샷 촬영",
         "extensionToggleRecording": "자막 파일이 있어도 오디오 녹음을 수동으로 시작하거나 중지합니다.",
-        "extensionUpdateLastCard": "asbplayer가 캡처한 미디어를 사용해 최근 생성된 Anki 카드를 갱신합니다. 자막 파일 없이 영상이 동기화된 경우, 오디오 녹음을 시작하거나 중지합니다.",
+        "extensionUpdateLastCard": "Savi가 캡처한 미디어를 사용해 최근 생성된 Anki 카드를 갱신합니다. 자막 파일 없이 영상이 동기화된 경우, 오디오 녹음을 시작하거나 중지합니다.",
         "increaseOffset": "자막 타이밍을 100ms 뒤로 이동",
         "increasePlaybackRate": "재생 속도 높이기",
         "resetOffset": "자막 타이밍 초기화",
@@ -141,12 +141,12 @@
         "seekToPreviousSubtitle": "이전 자막으로 이동",
         "seekToSubtitle": "이전/다음 자막으로 이동",
         "takeScreenshot": "자막 추출시 자동으로 찍힌 스크린샷을 덮어쓰며 수동으로 스크린샷 촬영",
-        "toggleAsbplayerSubtitleTrack1": "asbplayer에서 자막 트랙 1 켜기/끄기",
-        "toggleAsbplayerSubtitleTrack2": "asbplayer에서 자막 트랙 2 켜기/끄기",
-        "toggleAsbplayerSubtitleTrack3": "asbplayer에서 자막 트랙 3 켜기/끄기",
-        "toggleAsbplayerSubtitleTracks": "asbplayer에서 자막 트랙 켜기/끄기",
-        "toggleAsbplayerBlurTrack": "asbplayer에서 자막 트랙 {{trackNumber}}의 블러 효과 켜기",
-        "unblurAsbplayerTrack": "asbplayer에서 자막 트랙 {{trackNumber}}의 블러 효과 끄기",
+        "toggleAsbplayerSubtitleTrack1": "Savi에서 자막 트랙 1 켜기/끄기",
+        "toggleAsbplayerSubtitleTrack2": "Savi에서 자막 트랙 2 켜기/끄기",
+        "toggleAsbplayerSubtitleTrack3": "Savi에서 자막 트랙 3 켜기/끄기",
+        "toggleAsbplayerSubtitleTracks": "Savi에서 자막 트랙 켜기/끄기",
+        "toggleAsbplayerBlurTrack": "Savi에서 자막 트랙 {{trackNumber}}의 블러 효과 켜기",
+        "unblurAsbplayerTrack": "Savi에서 자막 트랙 {{trackNumber}}의 블러 효과 끄기",
         "toggleAutoPause": "자동 일시정지 켜기/끄기",
         "toggleCondensedPlayback": "압축 재생 전환",
         "toggleFastForwardPlayback": "빠른 재생 켜기/끄기",
@@ -156,7 +156,7 @@
         "toggleVideoSubtitleTrack2": "영상에서 자막 트랙 2 켜기/끄기",
         "toggleVideoSubtitleTrack3": "영상에서 자막 트랙 3 켜기/끄기",
         "toggleVideoSubtitleTracks": "영상에서 자막 트랙 켜기/끄기",
-        "updateLastCard": "asbplayer의 캡처 데이터를 사용하여 가장 최근의 Anki 카드를 업데이트합니다.",
+        "updateLastCard": "Savi의 캡처 데이터를 사용하여 가장 최근의 Anki 카드를 업데이트합니다.",
         "exportCard": "Anki로 바로 내보내기 (대화 상자 생략)",
         "toggleSidePanel": "측면 패널 켜기/끄기",
         "toggleRepeat": "반복 모드 켜기/끄기",
@@ -258,12 +258,12 @@
             "selectSubtitles": "자막 선택",
             "subtitleTrack": "자막 트랙",
             "videoName": "영상 이름",
-            "ftue": "자동으로 감지된 자막 트랙은 여기에서 선택할 수 있습니다.\nasbplayer가 모든 사이트에서 자막을 감지할 수 있는 것은 아닙니다.\n언제든지 직접 자막 파일을 불러올 수 있습니다."
+            "ftue": "자동으로 감지된 자막 트랙은 여기에서 선택할 수 있습니다.\nSavi가 모든 사이트에서 자막을 감지할 수 있는 것은 아닙니다.\n언제든지 직접 자막 파일을 불러올 수 있습니다."
         },
         "videoSelect": {
             "multipleVideoElements": "다수의 영상 요소가 감지되었습니다.",
-            "selectVideo": "asbplayer에 동기화할 영상 요소를 선택하세요.",
-            "syncBeforeMine": "자막 추출을 시작하려면 먼저 영상과 asbplayer를 동기화해야 합니다.\n동기화할 영상을 선택해 주세요.",
+            "selectVideo": "Savi에 동기화할 영상 요소를 선택하세요.",
+            "syncBeforeMine": "자막 추출을 시작하려면 먼저 영상과 Savi를 동기화해야 합니다.\n동기화할 영상을 선택해 주세요.",
             "videoElement": "영상 요소"
         }
     },
@@ -271,22 +271,22 @@
         "welcome": "Savi 사용 시작을 환영합니다.",
         "welcomeBody": "사용을 시작하려면 <0>README</0>를 확인하세요.",
         "welcomeBody2": "간단한 소개는 아래에서, 자세한 내용은 <0>사용자 가이드<0>를 참고하세요.",
-        "toolbar": "도구 모음에서 🧩 아이콘을 클릭 후, <0>Savi</0>를 선택하여 <1>Savi 팝업</1>을 열어보세요.\n<2/>쉽게 오픈할 수 있도록 {{pin}} 버튼을 눌러 asbplayer를 도구 모음에 고정하세요.",
+        "toolbar": "도구 모음에서 🧩 아이콘을 클릭 후, <0>Savi</0>를 선택하여 <1>Savi 팝업</1>을 열어보세요.\n<2/>쉽게 오픈할 수 있도록 {{pin}} 버튼을 눌러 Savi를 도구 모음에 고정하세요.",
         "sidePanel": "<0>사이드 패널</0>을 이용해 자막 간 <1>이동</1>, <2>채굴</2> 등 다양한 작업이 가능합니다.",
         "overlayScroll": "<0>스크롤</0>을 이용해 오른쪽 컨트롤에서 <1>자막 이동</1>, <2>타이밍 조정</2>, <3>속도 조절</3> 기능을 전환하세요.",
         "overlay": "<0>영상 오버레이</0>에서 자막을 <1>추출</1>하거나 <2>켜고 끄며</2>, <3>재생 모드를 바꾸는 등</3> 여러 기능을 사용할 수 있습니다.",
         "congrats": "이제 시작할 준비가 되셨습니다! 페이지를 자유롭게 탐색해 보세요.",
-        "loadSubtitles": "asbplayer를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다.\n<0>사이드 패널</0>을 사용하여 이 페이지의 영상에 자막을 불러오세요.\n<1/>힌트: <2>사이드 패널</2>은 <3>팝업</3>을 통해 열 수 있습니다.",
-        "loadSubtitlesFirefox": "asbplayer를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다. 영상 위에서 <0>오른쪽 클릭</0>을 하고, Savi <1>컨텍스트 메뉴</1>에서 자막을 불러오세요.",
-        "loadSubtitlesMobile": "asbplayer를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다. <1>확장 프로그램</1> 메뉴에서 <0>Savi</0>를 선택하면 자막 트랙 선택기를 열 수 있습니다.",
-        "ankiConnect": "<0>AnkiConnect</0>를 통해 asbplayer는 <1>Anki</1>와 연동됩니다.",
+        "loadSubtitles": "Savi를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다.\n<0>사이드 패널</0>을 사용하여 이 페이지의 영상에 자막을 불러오세요.\n<1/>힌트: <2>사이드 패널</2>은 <3>팝업</3>을 통해 열 수 있습니다.",
+        "loadSubtitlesFirefox": "Savi를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다. 영상 위에서 <0>오른쪽 클릭</0>을 하고, Savi <1>컨텍스트 메뉴</1>에서 자막을 불러오세요.",
+        "loadSubtitlesMobile": "Savi를 사용하기 위한 첫 번째 단계는 영상에 자막을 불러오는 것입니다. <1>확장 프로그램</1> 메뉴에서 <0>Savi</0>를 선택하면 자막 트랙 선택기를 열 수 있습니다.",
+        "ankiConnect": "<0>AnkiConnect</0>를 통해 Savi는 <1>Anki</1>와 연동됩니다.",
         "ankiConnectError": "Anki를 열고 AnkiConnect를 설치한 후, ⟳ 버튼을 클릭하면 오류가 사라집니다.",
         "deck": "카드를 저장할 <0>덱</0> 을 선택하세요.",
         "defaultDeck": "아직 덱이 없다면, <0>기본 덱을 생성</0>할 수 있습니다.",
         "anki": "<0>Anki</0>는 전 세계적으로 가장 널리 사용되는 플래시카드 학습 프로그램입니다.\n<1>SRS</1> (간격 반복 시스템) 이라는 알고리즘을 통해 학습 효율을 극대화합니다.",
-        "ankiDialog": "<0>Anki 내보내기</0> 를 사용하여 Anki 플래시카드를 만들 수 있습니다.\n대부분의 경우, asbplayer가 <1>문장e</1>, <2>이미지</2>, <3>오디오</3>를 자동으로 입력해줍니다.",
+        "ankiDialog": "<0>Anki 내보내기</0> 를 사용하여 Anki 플래시카드를 만들 수 있습니다.\n대부분의 경우, Savi가 <1>문장e</1>, <2>이미지</2>, <3>오디오</3>를 자동으로 입력해줍니다.",
         "whatsAnki": "Anki란?",
-        "configureAnki": "여기를 클릭하여 asbplayer와 Anki 연동을 설정하세요.",
+        "configureAnki": "여기를 클릭하여 Savi와 Anki 연동을 설정하세요.",
         "ankiDialogDefinition": "대부분의 경우,  <0>상세 정보</0>와  <1>단어</1>항목은 수동으로 입력해야 합니다.",
         "ankiDialogDefinitionHint": "참고: 단어 검색엔 <0>Yomitan</0>같은 사전 확장 기능이 매우 유용합니다.",
         "noteType": "카드에 적용할  <0>노트 유형</0> 을 선택하세요.\n<1>노트 유형</1>에 따라 카드 앞면과 뒷면의 구성 방식이 달라집니다.",
@@ -295,9 +295,9 @@
         "testCard": "설정이 완료되었으면 테스트 카드를 만들어 카드가 어떻게 표시되는지 확인해보세요."
     },
     "update": {
-        "heading": "asbplayer가 {{version}} 버전으로 업데이트 되었습니다.",
+        "heading": "Savi가 {{version}} 버전으로 업데이트 되었습니다.",
         "body": "업데이트 내역은  <0>여기</0>에서 확인하세요.",
-        "alert": "asbplayer가 {{version}} 버전으로 업데이트되었습니다. <0>업데이트lt;/0>를 확인해보세요."
+        "alert": "Savi가 {{version}} 버전으로 업데이트되었습니다. <0>업데이트lt;/0>를 확인해보세요."
     },
     "info": {
         "copiedSubtitle": "{{text}} 복사 완료",
@@ -334,7 +334,7 @@
         "extensionNotInstalled": "스트리밍 영상과 자막을 동기화하려면  <1>Chrome 확장 프로그램</1>을 설치하세요.",
         "extensionUpdateAvailable": "새로운  <1>확장 프로그램 업데이트</1>가 있습니다.",
         "noSubtitles": "자막 없음",
-        "videoElementsDetected": "asbplayer를 시작하려면 영상에 자막을 추가하세요.",
+        "videoElementsDetected": "Savi를 시작하려면 영상에 자막을 추가하세요.",
         "noVideoElementsDetected": "감지된 영상이 없음",
         "restoreLastSession": "마지막 세션 복원"
     },
@@ -345,7 +345,7 @@
         "grantedPrompt": "오디오 녹음이 활성화되었습니다. 자막 추출을 시작할 수 있습니다."
     },
     "audioCaptureFailed": {
-        "message": "DRM이 적용된 오디오는  Firefox용 asbplayer에서 지원되지 않습니다."
+        "message": "DRM이 적용된 오디오는  Firefox용 Savi에서 지원되지 않습니다."
     },
     "settings": {
         "appIntegration": "App integration",

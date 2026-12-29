@@ -1415,7 +1415,7 @@ const Player = React.memo(function Player({
                                 channelId +
                                 '&popout=false'
                             }
-                            title="asbplayer"
+                            title="Savi"
                         />
                     </Grid>
                 )}

@@ -33,6 +33,14 @@ pnpm extension build
 node scripts/extension-manifest.mjs
 ```
 
+For the browser smoke test, install Chromium with
+`pnpm --filter @savi/web exec playwright install chromium`. After building
+the Chrome extension, run `node scripts/extension-browser.mjs` from the
+repository root. It uses a temporary profile to check the streaming site
+icons, settings export and import, popup preferences, study panel and
+tutorial playback. A separate browser runs the Spotify fixture with
+synthetic audio and dictionary responses. Neither check needs a login.
+
 Run `pnpm extension zip` for the full [CI check](../../.github/workflows/extension.yml)
 and Chrome package. This checks locales, page scripts, Jest, TypeScript,
 ESLint and Prettier. Use `pnpm extension zip:firefox` or

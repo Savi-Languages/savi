@@ -14,7 +14,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import IconButton from '@mui/material/IconButton';
-import { Trans } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import Link from '@mui/material/Link';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { AsbPlayerToVideoCommandV2, RequestSubtitlesMessage, RequestSubtitlesResponse } from '@/lib';
@@ -77,19 +77,29 @@ enum Step {
 }
 
 const ToolbarBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ show, onConfirm }) => {
+    const { t } = useTranslation();
+    const compact = useMediaQuery(useTheme().breakpoints.down('sm'));
+    const instructions = (
+        <Trans
+            i18nKey="ftue.toolbar"
+            components={[<b key={0}>Savi</b>, <b key={1}>Popup</b>, <p key={2} />]}
+            values={{ pin: isFirefox ? '⚙' : '📌' }}
+        />
+    );
+
+    if (compact) {
+        return show ? (
+            <Box sx={{ p: 2 }}>
+                {instructions}
+                <Button variant="contained" fullWidth sx={{ mt: 2 }} onClick={onConfirm}>
+                    {t('action.gotIt')}
+                </Button>
+            </Box>
+        ) : null;
+    }
+
     return (
-        <TutorialBubble
-            show={show}
-            placement="bottom"
-            text={
-                <Trans
-                    i18nKey="ftue.toolbar"
-                    components={[<b key={0}>asbplayer</b>, <b key={1}>Popup</b>, <p key={2} />]}
-                    values={{ pin: isFirefox ? '⚙' : '📌' }}
-                />
-            }
-            onConfirm={onConfirm}
-        >
+        <TutorialBubble show={show} placement="bottom" text={instructions} onConfirm={onConfirm}>
             <div style={{ position: 'fixed', right: isFirefox ? 60 : 185, top: 5 }} />
         </TutorialBubble>
     );
@@ -117,7 +127,7 @@ const LoadSubtitlesDialog: React.FC<{ open: boolean; count?: number; onClose: ()
                 {count === undefined && isMobile && (
                     <Trans
                         i18nKey="ftue.loadSubtitlesMobile"
-                        components={[<b key={0}>asbplayer</b>, <b key={1}>extensions</b>]}
+                        components={[<b key={0}>Savi</b>, <b key={1}>extensions</b>]}
                     />
                 )}
             </DialogContent>
@@ -271,14 +281,12 @@ const Tutorial: React.FC<{ className: string; show: boolean }> = ({ className, s
     const [showLoadSubtitles, setShowLoadSubtitles] = useState<boolean>(true);
 
     return (
-        <Paper square sx={{ position: 'relative' }} className={className}>
+        <Paper square sx={{ position: 'relative', mt: 4 }} className={className}>
             {show && (
                 <Fade in={true}>
                     <Box
                         sx={{
-                            position: 'absolute',
                             width: '100%',
-                            height: '100%',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -296,7 +304,12 @@ const Tutorial: React.FC<{ className: string; show: boolean }> = ({ className, s
                                     }}
                                     onPlay={() => setPlaying(true)}
                                     onPause={() => setPlaying(false)}
-                                    style={{ width: '100%', maxHeight: '100dvh' }}
+                                    style={{
+                                        display: 'block',
+                                        width: '100%',
+                                        aspectRatio: '16 / 9',
+                                        maxHeight: '100dvh',
+                                    }}
                                     src={browser.runtime.getURL('/assets/tutorial.mp4')}
                                     onClick={handleVideoClick}
                                 />

@@ -1,10 +1,10 @@
-# asbplayer Plugin Configuration
+# Savi Anki Bridge
 
-Configure the WebSocket server for one-click mining with asbplayer.
+Configure the WebSocket server for one-click mining with Savi.
 
 ## Settings
 
-- **port**: WebSocket server port (default: `8766`). Must match asbplayer's "WebSocket Server URL" setting (in misc settings). The URL format is `ws://127.0.0.1:<port>/ws`.
+- **port**: WebSocket server port (default: `8766`). Must match Savi's "WebSocket Server URL" setting (in misc settings). The URL format is `ws://127.0.0.1:<port>/ws`.
 
 - **postMineAction**: Action to perform after mining a word:
     - `0` = None
