@@ -30,6 +30,37 @@ The desktop app builds on **macOS and Windows** — see
 [docs/development/windows.md](docs/development/windows.md) for the Windows toolchain, what the port
 does differently, and what it cannot do.
 
+### Build and check clients together
+
+Use Node 22 and the pnpm version pinned in the root package. Run
+`pnpm install --frozen-lockfile` once at the repository root. The WXT
+extension and its embedded player share the workspace lockfile.
+
+| Client | Host and configuration | Local build | Smoke check |
+| --- | --- | --- | --- |
+| [Web](apps/web/) | Windows, macOS or Linux, [shared settings](apps/.env.example) | `pnpm build:web` | `pnpm --filter @savi/web test:offline` |
+| [Desktop](apps/desktop/) | Windows or macOS, [desktop settings](apps/desktop/.env.example) | `pnpm build:desktop` | `pnpm test:desktop-shell` and launch the bundle |
+| [Android](apps/mobile/) | Windows, macOS or Linux, SDK 36 and JDK 21 | `pnpm build:android --qa` | [Device flows](docs/mobile/QA.md) |
+| [iOS](apps/mobile/) | macOS with Xcode and iOS Simulator | `pnpm build:ios --qa` | [Simulator flows](docs/mobile/QA.md) |
+| [Extension](docs/development/browser-extension.md) | Windows, macOS or Linux with Chromium | `pnpm extension build` | `pnpm check:clients extension` |
+
+To check several clients from the same revision, run
+`pnpm check:clients web desktop android` or supply any combination of
+`web`, `desktop`, `android`, `ios` and `extension`. Install Chromium
+with `pnpm --filter @savi/web exec playwright install chromium` for the
+web and extension checks.
+The command checks versions first, runs builds serially and prints the
+commit, dirty flag, host, build and smoke results. Mobile uses the isolated
+QA variant. Chromium checks the offline web shell and unpacked extension
+in temporary profiles. Extension checks also exercise video word study,
+tutorial playback and the synthetic Spotify transcript. Native launch,
+video capture and cross-client playback still need separate checks.
+
+For cross-client verification use a disposable test account. Capture the
+same phrase at two times, open the second occurrence on desktop and save
+its position. Resume and review on mobile. Repeat after upgrading a copy
+of the fixture library and check the timestamp, bookmarks and item count.
+
 Setup & testing:
 
 ```sh
