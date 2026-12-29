@@ -1,7 +1,11 @@
-import { memo, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useId, type ComponentProps } from "react";
+import { Passage } from "../coast/ReadListenPage";
+import { PassageTranslation, type TranslationState } from "./PassageText";
+import LineFlagButton from "./LineFlagButton";
 import { formatDuration } from "../lib/format";
 import {
   transcriptJoiner,
+  transcriptGroupText,
   type TranscriptGroup,
 } from "../lib/transcriptGrouping";
 import type { AnnotatedToken, Sidecar, SidecarLine } from "../lib/types";
@@ -19,12 +23,15 @@ interface RowProps extends WordDisplay {
   activeIndex: number;
   speaking: boolean;
   flagsOpen: boolean;
-  flagCount?: number;
+  episodeId: string;
+  register(group: TranscriptGroup, el: HTMLElement | null): void;
+  translation?: TranslationState;
+  retryTranslation(text: string, retry: boolean): void;
   localWords: ReadonlyMap<number, AnnotatedToken[]>;
   annotated: ReadonlyMap<number, AnnotatedToken[]>;
   playFromLine(line: SidecarLine): void;
   toggleFlags(group: number): void;
-  flagButton(line: SidecarLine, transcript: Sidecar, group?: number): ReactNode;
+  markFlag(line: SidecarLine, transcript: Sidecar): Promise<void>;
 }
 
 // Only the departing and arriving captions change during normal playback.
@@ -35,28 +42,44 @@ export default memo(function EpisodeTranscriptRow({
   activeIndex,
   speaking,
   flagsOpen,
-  flagCount,
+  episodeId,
+  register,
+  translation,
+  retryTranslation,
   localWords,
   annotated,
   playFromLine,
   toggleFlags,
-  flagButton,
+  markFlag,
   wordColor,
   furigana,
   targetLemmas,
   onWord,
 }: RowProps) {
+  const id = useId();
+  const rowRef = useCallback(
+    (el: HTMLElement | null) => register(group, el),
+    [group, register],
+  );
+  const flag = (line: SidecarLine) => (
+    <LineFlagButton
+      key={`${episodeId}:${line.index}`}
+      episodeId={episodeId}
+      lineId={line.index}
+      onFlag={() => markFlag(line, sidecar)}
+    />
+  );
   return (
-    <div className={activeIndex >= 0 ? "line active" : "line"}>
-      <button
-        className="line-time"
-        onClick={() => playFromLine(group.lines[0])}
-        aria-label={`Play from ${formatDuration(group.startMs)}`}
-      >
-        <Icon name="play" size={12} />
-        <span>{formatDuration(group.startMs)}</span>
-      </button>
-      <span className="line-text" lang={episodeLang ?? "und"}>
+    <Passage
+      rowRef={rowRef}
+      className="line"
+      active={activeIndex >= 0}
+      playing={speaking}
+      data-group-position={group.positions[0]}
+      playLabel={`Play from ${formatDuration(group.startMs)}`}
+      onPlayCue={() => playFromLine(group.lines[0])}
+    >
+      <p className="line-text" lang={episodeLang ?? "und"}>
         {group.lines.map((line, index) => {
           const local = localWords.get(line.index);
           const tokens = local ?? annotated.get(line.index);
@@ -88,44 +111,39 @@ export default memo(function EpisodeTranscriptRow({
             </span>
           );
         })}
-      </span>
+      </p>
       {group.lines.length === 1 ? (
-        <div className="line-flag-action">
-          {flagButton(group.lines[0], sidecar)}
-        </div>
+        flag(group.lines[0])
       ) : (
         <>
           <button
             type="button"
             className="line-flag-button"
             aria-label={"Flag a line at " + formatDuration(group.startMs)}
-            data-has-flags={!!flagCount || undefined}
-            aria-description={
-              flagCount
-                ? `${flagCount} of ` + `${group.lines.length} lines saved`
-                : undefined
-            }
-            aria-controls={`flag-lines-${group.positions[0]}`}
+            aria-controls={flagsOpen ? id : undefined}
             aria-expanded={flagsOpen}
             onClick={() => toggleFlags(group.positions[0])}
           >
             <Icon name="flag" size={16} />
           </button>
-          <div
-            className="line-flag-choices"
-            id={`flag-lines-${group.positions[0]}`}
-            hidden={!flagsOpen}
-          >
-            {flagCount !== undefined &&
-              group.lines.map((line) => (
-                <div key={line.index}>
+          {flagsOpen && (
+            <span className="line-flag-choices" id={id}>
+              {group.lines.map((line) => (
+                <span key={line.index}>
                   <span>{line.text}</span>
-                  {flagButton(line, sidecar, group.positions[0])}
-                </div>
+                  {flag(line)}
+                </span>
               ))}
-          </div>
+            </span>
+          )}
         </>
       )}
-    </div>
+      {translation && (
+        <PassageTranslation
+          state={translation}
+          retry={() => retryTranslation(transcriptGroupText(group.lines), true)}
+        />
+      )}
+    </Passage>
   );
 });

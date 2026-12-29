@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { CompactPlayer } from "./MiniPlayer";
 import { learnerKey, observe } from "../lib/localEvidence";
 import { passageWords } from "../lib/vocabularyEvidence";
 import LoadingLabel from "./LoadingLabel";
@@ -7,7 +8,8 @@ import {
   isSpokenCaption,
 } from "../lib/captionDialogue";
 import { matchesLanguage } from "../lib/languageTag";
-import EpisodeTranscriptText from "./EpisodeTranscriptText";
+import EpisodeTranscriptRow from "./EpisodeTranscriptRow";
+import type { TranslationState } from "./PassageText";
 import EpisodeWordStudy from "./EpisodeWordStudy";
 import {
   episodeWordStudy,
@@ -21,10 +23,15 @@ import {
   type ReadingToken,
 } from "../lib/readingStudy";
 import SettingsGroup from "./SettingsGroup";
-import BookCover from "./BookCover";
+import {
+  Listening,
+  PassageSteps,
+  ReadListenPage,
+  ReaderHeading,
+  ReaderPaper,
+  ReaderTransport,
+} from "../coast/ReadListenPage";
 import EpisodeFind from "./EpisodeFind";
-import { Glyph } from "../coast/studio/Glyph";
-import "../coast/book.css";
 import ReadingDialog from "./ReadingDialog";
 import { AnkiExportPreference } from "./ReaderStudySettings";
 import { suspendDistantTranscriptRows } from "../lib/studyTranscriptLayout";
@@ -46,7 +53,6 @@ import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import { prepareEpisodeVocabulary } from "../lib/reviewPreparation";
 import type { TargetWord } from "../lib/targets";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -111,7 +117,7 @@ import { SentencePreview } from "../lib/sentencePreview";
 import {
   groupTranscriptLines,
   transcriptGroupText,
-  transcriptJoiner,
+  type TranscriptGroup,
 } from "../lib/transcriptGrouping";
 import { ReadingRepository } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
@@ -142,11 +148,6 @@ const TRANSLATIONS_KEY = "savi.player.translations";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
-
-type TranslationState =
-  | { status: "loading" }
-  | { status: "ready"; text: string }
-  | { status: "error" };
 
 export function blocksPlayerShortcut(
   target: EventTarget | null,
@@ -548,7 +549,7 @@ export default function PlayerView({
   condensedRef.current = condensed.enabled;
   const lineElsRef = useRef(new Map<number, HTMLElement>());
   const groupElsRef = useRef(new Map<number, HTMLElement>());
-  const transcriptRef = useRef<HTMLElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const userScrollAtRef = useRef(0);
   // Resume-at-position bookkeeping. The resume point is keyed on the episode's
   // durable identity, so its Drive copy and the other device share it.
@@ -2515,21 +2516,20 @@ export default function PlayerView({
       ]),
     );
   }, [annotated, knownLemmas]);
-  const renderLineText = (line: SidecarLine) => {
-    const local = localWords.get(line.index);
-    const tokens = local ?? displayAnnotations.get(line.index);
-    if (!tokens) return line.text;
-    return (
-      <EpisodeTranscriptText
-        line={line}
-        tokens={tokens}
-        wordColor={wordColor && !local}
-        furigana={furigana}
-        targetLemmas={targetLemmas}
-        onWord={openDefinition}
-      />
-    );
-  };
+  const registerGroup = useCallback(
+    (group: TranscriptGroup, el: HTMLElement | null) => {
+      if (el) groupElsRef.current.set(group.positions[0], el);
+      else groupElsRef.current.delete(group.positions[0]);
+      for (const position of group.positions) {
+        if (el) lineElsRef.current.set(position, el);
+        else lineElsRef.current.delete(position);
+      }
+    },
+    [],
+  );
+  const toggleFlags = useCallback((position: number) => {
+    setFlagGroup((open) => (open === position ? undefined : position));
+  }, []);
 
   const showLabelForView = showOf(episode);
   const titleForView = sidecar?.title ?? episode.title;
@@ -2545,25 +2545,28 @@ export default function PlayerView({
       setStudyNotice("Could not play this line."),
     );
   };
-  const markFlag = async (line: SidecarLine, transcript: Sidecar) => {
-    const result = await flagEpisodeLine(
-      episode,
-      transcript,
-      line.index,
-      annotated.has(line.index) ? flagLemmas.get(line.index) : undefined,
-    );
-    setSessionFlags((prev) => ({
-      transcript,
-      ids: new Set(prev?.transcript === transcript ? prev.ids : []).add(
+  const markFlag = useCallback(
+    async (line: SidecarLine, transcript: Sidecar) => {
+      const result = await flagEpisodeLine(
+        episode,
+        transcript,
         line.index,
-      ),
-    }));
-    setStudyNotice(
-      result === "bookmark"
-        ? "Line saved to Review by episode."
-        : "Line flagged for vocabulary review.",
-    );
-  };
+        annotated.has(line.index) ? flagLemmas.get(line.index) : undefined,
+      );
+      setSessionFlags((prev) => ({
+        transcript,
+        ids: new Set(prev?.transcript === transcript ? prev.ids : []).add(
+          line.index,
+        ),
+      }));
+      setStudyNotice(
+        result === "bookmark"
+          ? "Line saved to Review by episode."
+          : "Line flagged for vocabulary review.",
+      );
+    },
+    [annotated, episode, flagLemmas],
+  );
   const modalOpen =
     definition !== null ||
     playerSettingsOpen ||
@@ -3094,81 +3097,29 @@ export default function PlayerView({
         className={
           withSidebar
             ? "relative z-20 w-full"
-            : // Above the report (20), below modal backdrops (30).
-              "fixed inset-x-2 z-[25] " +
+            : "fixed inset-x-2 z-[25] " +
               "bottom-[calc(8px+env(safe-area-inset-bottom))] " +
               "md:bottom-3 md:left-2 md:right-3"
         }
       >
-        <div
-          className={
-            "relative flex items-center overflow-hidden bg-surface/95 " +
-            "backdrop-blur " +
-            (withSidebar
-              ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
-              : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
+        <CompactPlayer
+          playing={showPause}
+          toggle={togglePlay}
+          blocked={competingAudio ? "Playback paused during Review" : undefined}
+          title={titleForView ?? ""}
+          subtitle={
+            formatDuration(currentMs) + " / " + formatDuration(durationMs)
           }
-        >
-          <button
-            type="button"
-            onClick={onExpand}
-            className="flex min-w-0 flex-1 flex-col text-left"
-            aria-label="Open the player"
-          >
-            <span className="truncate text-sm font-medium">
-              {sidecar?.title ?? episode.title}
-            </span>
-            <span className="text-xs tabular-nums text-muted">
-              {formatDuration(currentMs)} / {formatDuration(durationMs)}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={togglePlay}
-            disabled={competingAudio}
-            className={
-              "flex h-9 w-9 shrink-0 items-center justify-center " +
-              "rounded-full bg-accent text-accent-ink"
-            }
-            aria-label={
-              competingAudio
-                ? "Playback paused during Review"
-                : showPause
-                  ? "Pause"
-                  : "Play"
-            }
-          >
-            <Icon name={showPause ? "pause" : "play"} size={18} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              engagement.sample();
-              persistBeforeClose.current();
-              pausePlayback();
-              onDismiss?.();
-            }}
-            className={
-              "flex h-8 w-8 shrink-0 items-center justify-center " +
-              "rounded-full text-muted hover:bg-surface-2"
-            }
-            aria-label="Close the player"
-          >
-            <Icon name="x" size={18} />
-          </button>
-          <span
-            aria-hidden
-            className={
-              "absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
-            }
-            style={{
-              width:
-                durationMs > 0
-                  ? `${Math.min(100, (currentMs / durationMs) * 100)}%`
-                  : 0,
-            }}
-          />
-        </div>
+          expand={onExpand}
+          expandLabel="Open the player"
+          closeLabel="Close the player"
+          dismiss={() => {
+            engagement.sample();
+            persistBeforeClose.current();
+            pausePlayback();
+            onDismiss?.();
+          }}
+        />
       </div>
     );
     return (
@@ -3179,86 +3130,76 @@ export default function PlayerView({
     );
   }
 
-  // ── Render ─────────────────────────────────────────────────────────────
+  const action = {
+    playing: showPause,
+    onToggle: togglePlay,
+    buttonRef: playButton,
+    label: previewBusy ? "Cancel playback request" : undefined,
+  };
+  const title = {
+    title: titleForView ?? "",
+    subtitle: showLabelForView,
+  };
+  const navigation = episodeNavigation && (
+    <nav className="reader-episodes" aria-label="Episodes">
+      <button
+        type="button"
+        className="icon-btn episode-step"
+        aria-label={
+          episodeNavigation.previous
+            ? `Previous episode: ${episodeNavigation.previous.label}`
+            : "No previous episode"
+        }
+        title={
+          episodeNavigation.previous
+            ? `Previous: ${episodeNavigation.previous.label}`
+            : "First episode"
+        }
+        disabled={!episodeNavigation.previous}
+        onClick={episodeNavigation.previous?.open}
+      >
+        <Icon name="chevron-left" size={24} />
+      </button>
+      <span className="episode-position">
+        Episode {episodeNavigation.position} of {episodeNavigation.total}
+      </span>
+      <button
+        type="button"
+        className="icon-btn episode-step"
+        aria-label={
+          episodeNavigation.next
+            ? `Next episode: ${episodeNavigation.next.label}`
+            : "No next episode"
+        }
+        title={
+          episodeNavigation.next
+            ? `Next: ${episodeNavigation.next.label}`
+            : "Latest episode"
+        }
+        disabled={!episodeNavigation.next}
+        onClick={episodeNavigation.next?.open}
+      >
+        <Icon name="chevron-right" size={24} />
+      </button>
+    </nav>
+  );
   return (
     <>
       {playbackElement}
-      <div
+      <ReadListenPage
         className={
           footerInset
             ? "screen playback-screen with-mini-player"
             : "screen playback-screen"
         }
-        data-mode={listen ? "listen" : "read"}
+        listen={listen}
+        setListen={setListen}
+        backLabel="Back"
+        onBack={onBack}
+        settingsLabel="Player settings"
+        settingsOpen={playerSettingsOpen}
+        onSettings={() => setPlayerSettingsOpen(true)}
       >
-        <header className="topbar book-head">
-          <button className="icon-btn" aria-label="Back" onClick={onBack}>
-            <Glyph name="Down" />
-          </button>
-          {episodeNavigation && (
-            <button
-              type="button"
-              className="icon-btn episode-step"
-              aria-label={
-                episodeNavigation.previous
-                  ? `Previous episode: ${episodeNavigation.previous.label}`
-                  : "No previous episode"
-              }
-              title={
-                episodeNavigation.previous
-                  ? `Previous: ${episodeNavigation.previous.label}`
-                  : "First episode"
-              }
-              disabled={!episodeNavigation.previous}
-              onClick={episodeNavigation.previous?.open}
-            >
-              <Icon name="chevron-left" size={24} />
-            </button>
-          )}
-          <div role="group" aria-label="Reading and listening">
-            <button aria-pressed={!listen} onClick={() => setListen(false)}>
-              Read
-            </button>
-            <button aria-pressed={listen} onClick={() => setListen(true)}>
-              Listen
-            </button>
-          </div>
-          {episodeNavigation && (
-            <span className="episode-position">
-              Episode {episodeNavigation.position} of {episodeNavigation.total}
-            </span>
-          )}
-          {episodeNavigation && (
-            <button
-              type="button"
-              className="icon-btn episode-step"
-              aria-label={
-                episodeNavigation.next
-                  ? `Next episode: ${episodeNavigation.next.label}`
-                  : "No next episode"
-              }
-              title={
-                episodeNavigation.next
-                  ? `Next: ${episodeNavigation.next.label}`
-                  : "Latest episode"
-              }
-              disabled={!episodeNavigation.next}
-              onClick={episodeNavigation.next?.open}
-            >
-              <Icon name="chevron-right" size={24} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-btn synthesis-btn"
-            aria-label="Player settings"
-            aria-expanded={playerSettingsOpen}
-            onClick={() => setPlayerSettingsOpen(true)}
-          >
-            <Glyph name="Options" />
-          </button>
-        </header>
-
         {audioError !== null && (
           <div className="player-audio-fault">
             <FaultNotice fault={audioError} />
@@ -3300,32 +3241,23 @@ export default function PlayerView({
         )}
 
         {listen && sidecar && (
-          <section className="book-listen">
-            <div className="book-record" data-coast-studio="">
-              <div data-active={showPause}>
-                <BookCover url={artworkUrl} title={episode.title ?? ""} />
-              </div>
-              <button
-                ref={listen ? playButton : undefined}
-                className="record-play"
-                aria-label={showPause ? "Pause" : "Play"}
-                disabled={audioBlocked}
-                onClick={togglePlay}
-              >
-                <Icon name={showPause ? "pause" : "play"} size={32} />
-              </button>
-            </div>
-            <h1>{titleForView}</h1>
-            {showLabelForView && <p>{showLabelForView}</p>}
+          <Listening
+            {...title}
+            action={{ ...action, disabled: audioBlocked }}
+            cover={{ url: artworkUrl, title: episode.title ?? "" }}
+          >
+            {navigation}
             <button lang={sourceLang ?? "und"} onClick={() => setListen(false)}>
               {selectedCue?.text ?? sidecar.lines[0]?.text}
             </button>
-          </section>
+          </Listening>
         )}
         {sidecar !== null && (
-          <main
-            ref={transcriptRef}
-            inert={listen || undefined}
+          <ReaderPaper
+            scrollRef={transcriptRef}
+            listen={listen}
+            timed
+            label="Episode transcript"
             className={
               transcriptGroups.length > 100
                 ? "transcript transcript-long"
@@ -3334,12 +3266,8 @@ export default function PlayerView({
             onTouchMove={markUserScroll}
             onWheel={markUserScroll}
           >
-            <div className="book-title">
-              <div>
-                <h1>{titleForView}</h1>
-                {showLabelForView && <p>{showLabelForView}</p>}
-              </div>
-            </div>
+            <ReaderHeading {...title} />
+            {!listen && navigation}
             {!preview && (
               <LegacyPositionRecovery
                 key={episode.id}
@@ -3351,145 +3279,46 @@ export default function PlayerView({
                 onRecover={(ms) => seekToMs(resumePositionMs(ms, durationMs))}
               />
             )}
-            <p className="transcript-hint">
-              Tap a word for its meaning · tap a time to play from that line.
-            </p>
-            {transcriptGroups.map((group) => (
-              <div
-                key={group.positions[0]}
-                ref={(el) => {
-                  if (el) groupElsRef.current.set(group.positions[0], el);
-                  else groupElsRef.current.delete(group.positions[0]);
-                  for (const position of group.positions) {
-                    if (el) lineElsRef.current.set(position, el);
-                    else lineElsRef.current.delete(position);
+            {transcriptGroups.map((group) => {
+              const active = group.positions.includes(displayedIndex);
+              return (
+                <EpisodeTranscriptRow
+                  key={group.positions[0]}
+                  group={group}
+                  sidecar={sidecar}
+                  episodeId={episode.id}
+                  episodeLang={sourceLang}
+                  register={registerGroup}
+                  activeIndex={active ? displayedIndex : -1}
+                  speaking={
+                    !!(
+                      active &&
+                      showPause &&
+                      selectedCue &&
+                      currentMs >= selectedCue.startMs &&
+                      currentMs < selectedCue.endMs
+                    )
                   }
-                }}
-                className={[
-                  "line",
-                  group.positions.includes(displayedIndex) ? "active" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                data-group-position={group.positions[0]}
-              >
-                <button
-                  className="line-time"
-                  onClick={() => playFromLine(group.lines[0])}
-                  aria-label={`Play from ${formatDuration(group.startMs)}`}
-                >
-                  {formatDuration(group.startMs)}
-                </button>
-                <span className="line-content">
-                  <span className="line-text" lang={sourceLang}>
-                    {group.lines.map((line, index) => (
-                      <Fragment key={line.index}>
-                        {index > 0
-                          ? transcriptJoiner(
-                              group.lines[index - 1].text,
-                              line.text,
-                            )
-                          : null}
-                        <span
-                          data-cue-position={group.positions[index]}
-                          aria-current={
-                            group.positions[index] === displayedIndex ||
-                            undefined
-                          }
-                          className={
-                            showPause &&
-                            selectedCue === line &&
-                            currentMs >= line.startMs &&
-                            currentMs < line.endMs
-                              ? "speaking-cue"
-                              : undefined
-                          }
-                        >
-                          {renderLineText(line)}
-                        </span>
-                        {group.lines.length === 1 && (
-                          <LineFlagButton
-                            key={`${episode.id}:${line.index}`}
-                            episodeId={episode.id}
-                            lineId={line.index}
-                            onFlag={() => markFlag(line, sidecar)}
-                          />
-                        )}
-                      </Fragment>
-                    ))}
-                  </span>
-                  {group.lines.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        className="line-flag-button"
-                        aria-label={
-                          "Flag a line at " + formatDuration(group.startMs)
-                        }
-                        aria-expanded={flagGroup === group.positions[0]}
-                        onClick={() =>
-                          setFlagGroup((open) =>
-                            open === group.positions[0]
-                              ? undefined
-                              : group.positions[0],
-                          )
-                        }
-                      >
-                        <Icon name="flag" size={16} />
-                      </button>
-                      {flagGroup === group.positions[0] && (
-                        <span className="line-flag-choices">
-                          {group.lines.map((line) => (
-                            <span key={line.index}>
-                              {line.text}
-                              <LineFlagButton
-                                episodeId={episode.id}
-                                lineId={line.index}
-                                onFlag={() => markFlag(line, sidecar)}
-                              />
-                            </span>
-                          ))}
-                        </span>
-                      )}
-                    </>
-                  )}
-                  {showTranslations &&
-                    translationTarget &&
-                    (() => {
-                      const text = transcriptGroupText(group.lines);
-                      const translation = translations.get(text);
-                      if (!translation) return null;
-                      if (translation.status === "ready") {
-                        return (
-                          <span className="line-translation" lang="en">
-                            {translation.text}
-                          </span>
-                        );
-                      }
-                      if (translation.status === "loading") {
-                        return (
-                          <span
-                            className="line-translation loading"
-                            role="status"
-                          >
-                            Translating…
-                          </span>
-                        );
-                      }
-                      return (
-                        <button
-                          type="button"
-                          className="line-translation retry"
-                          onClick={() => ensureTranslation(text, true)}
-                        >
-                          Translation unavailable · Retry
-                        </button>
-                      );
-                    })()}
-                </span>
-              </div>
-            ))}
-          </main>
+                  localWords={localWords}
+                  annotated={displayAnnotations}
+                  wordColor={wordColor}
+                  furigana={furigana}
+                  targetLemmas={targetLemmas}
+                  onWord={openDefinition}
+                  playFromLine={playFromLine}
+                  flagsOpen={flagGroup === group.positions[0]}
+                  toggleFlags={toggleFlags}
+                  markFlag={markFlag}
+                  translation={
+                    showTranslations && translationTarget
+                      ? translations.get(transcriptGroupText(group.lines))
+                      : undefined
+                  }
+                  retryTranslation={ensureTranslation}
+                />
+              );
+            })}
+          </ReaderPaper>
         )}
 
         {finding && sidecar && (
@@ -3889,85 +3718,57 @@ export default function PlayerView({
             onSaved={setStudyNotice}
           />
         )}
-        <footer className="controls">
+        <footer className="reading-audio-bar controls">
           {playbackNotice && (
             <p className="playback-notice" role="status">
               {playbackNotice}
             </p>
           )}
-          <div className="seek-row">
-            <progress
-              aria-hidden="true"
-              max={Math.max(1, displayedDurationMs)}
-              value={seekBarPositionMs}
-            />
-            <span>{formatDuration(seekBarPositionMs)}</span>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, Math.round(displayedDurationMs))}
-              value={Math.min(
-                Math.round(seekBarPositionMs),
-                Math.round(displayedDurationMs),
-              )}
-              onPointerDown={startScrub}
-              onChange={(e) => {
+          <ReaderTransport
+            action={listen && sidecar ? undefined : action}
+            position={seekBarPositionMs}
+            duration={displayedDurationMs}
+            currentLabel={formatDuration(seekBarPositionMs)}
+            durationLabel={formatDuration(displayedDurationMs)}
+            range={{
+              "aria-label": "Seek",
+              "aria-valuetext": formatDuration(seekBarPositionMs),
+              onPointerDown: startScrub,
+              onChange(e) {
                 const ms = Number(e.currentTarget.value);
                 if (scrubPointer.current !== null) {
                   scrubMsRef.current = ms;
                   setScrubMs(ms);
-                } else seekToMs(ms); // keyboard: no pointer, seek at once
-              }}
-              aria-label="Seek"
-            />
-            <span>{formatDuration(displayedDurationMs)}</span>
-          </div>
-          <div className="buttons-row">
+                } else seekToMs(ms);
+              },
+            }}
+          >
             <button
-              className="speed-btn"
+              className="reader-playback-menu"
               onClick={cycleSpeed}
               aria-label={"Playback speed " + speed + "×"}
             >
-              {speed.toFixed(2).replace(/0$/, "")}×
+              <strong>{speed}×</strong>
             </button>
-            <button
-              className="ctl-btn"
-              onClick={goPrev}
-              aria-label="Previous line"
-              disabled={prevLineStart(transportLines, currentMs) === null}
-            >
-              <Icon name="skip-back" size={22} />
-            </button>
-            {(!listen || !sidecar) && (
-              <button
-                ref={playButton}
-                className="ctl-btn play-btn"
-                onClick={togglePlay}
-                aria-label={
-                  previewBusy
-                    ? "Cancel playback request"
-                    : showPause
-                      ? "Pause"
-                      : "Play"
-                }
-              >
-                <Icon name={showPause ? "pause" : "play"} size={28} />
-              </button>
-            )}
-            <button
-              className="ctl-btn"
-              onClick={goNext}
-              aria-label="Next line"
-              disabled={nextLineStart(transportLines, currentMs) === null}
-            >
-              <Icon name="skip-forward" size={22} />
-            </button>
+            <PassageSteps
+              unit="line"
+              previous={
+                prevLineStart(transportLines, currentMs) === null
+                  ? undefined
+                  : goPrev
+              }
+              next={
+                nextLineStart(transportLines, currentMs) === null
+                  ? undefined
+                  : goNext
+              }
+            />
             {!preview && (
               <TimerButton timer={sleepTimer} playButton={playButton} />
             )}
-          </div>
+          </ReaderTransport>
         </footer>
-      </div>
+      </ReadListenPage>
     </>
   );
 }

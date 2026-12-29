@@ -1,4 +1,6 @@
 import { memo } from "react";
+import { WordSurface } from "./PassageText";
+import ReadingWordButton from "./ReadingWordButton";
 import { wordClass } from "../lib/annotation";
 import type { ReadingToken } from "../lib/readingStudy";
 import type { AnnotatedToken, SidecarLine } from "../lib/types";
@@ -43,18 +45,14 @@ export default memo(function EpisodeTranscriptText({
           </span>
         ))
       : t.text;
-    const body =
-      furigana && t.reading ? (
-        <ruby>
-          {surface}
-          <rt>{t.reading}</rt>
-        </ruby>
-      ) : (
-        surface
-      );
+    const body = (
+      <WordSurface reading={furigana ? (t.reading ?? undefined) : undefined}>
+        {surface}
+      </WordSurface>
+    );
     if (t.lemma) {
       return (
-        <button
+        <ReadingWordButton
           key={i}
           type="button"
           className={[
@@ -64,13 +62,10 @@ export default memo(function EpisodeTranscriptText({
           ]
             .filter(Boolean)
             .join(" ")}
-          onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            onWord(line, tokens, { ...t, textOffset });
-          }}
+          onClick={() => onWord(line, tokens, { ...t, textOffset })}
         >
           {body}
-        </button>
+        </ReadingWordButton>
       );
     }
     return (

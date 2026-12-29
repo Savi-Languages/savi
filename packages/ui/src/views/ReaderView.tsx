@@ -1,9 +1,22 @@
 import { api } from "../lib/instances";
+import {
+  PassageTranslation,
+  WordSurface,
+  type TranslationState,
+} from "./PassageText";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import { useWarmStudyProgress } from "../lib/studyProgress";
 import { MiniPlayer, useDock } from "./MiniPlayer";
-import BookCover from "./BookCover";
+import {
+  Listening,
+  Passage,
+  PassageSteps,
+  ReadListenPage,
+  ReaderHeading,
+  ReaderPaper,
+  ReaderTransport,
+} from "../coast/ReadListenPage";
 import ReadingExport from "./ReadingExport";
 import ReadingExportQueue from "./ReadingExportQueue";
 import { readingFile } from "../lib/readingExport";
@@ -17,7 +30,6 @@ import { languageLabel } from "./languageLabel";
 import { ToolRow } from "./ToolRow";
 import { TextAppearance } from "./ReaderAppearance";
 import { Glyph } from "../coast/studio/Glyph";
-import "../coast/book.css";
 import { navigate, readerOrigin, useRoute } from "../lib/navigation";
 import LoadingLabel from "./LoadingLabel";
 import {
@@ -82,7 +94,6 @@ import SettingsGroup from "./SettingsGroup";
 import WordStudyDialog from "./WordStudyDialog";
 import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
-import "../reading.css";
 const PAGE_SIZE = 24;
 const readingStatusLabel: Record<
   NonNullable<ReadingToken["status"]>,
@@ -1220,55 +1231,45 @@ export function ReaderSession({
     if (anchor && before !== undefined)
       root.scrollTop += anchor.getBoundingClientRect().top - before;
   }, [fontSize]);
+  const playAction = {
+    playing: playback.playing,
+    label: playback.waiting ? continueLabel : undefined,
+    onToggle: () =>
+      playback.playing
+        ? controller.current?.pause()
+        : void run(() => controller.current!.play()),
+  };
   return (
-    <div
-      data-mode={listen ? "listen" : "read"}
+    <ReadListenPage
+      listen={listen}
+      setListen={setListen}
       data-coast={prefs.night ? "dark" : undefined}
       data-face={prefs.typeface}
       data-spacing={prefs.spacing}
       data-listening-focus={followingAudio || undefined}
-      className={`reading-reader${prefs.night ? " reading-night" : ""}`}
+      className={prefs.night ? "reading-night" : undefined}
+      backLabel={backLabel}
+      onBack={() =>
+        void run(async () => {
+          await flush();
+          if (
+            audioUrl &&
+            dock &&
+            (playback.playing || listen || playback.timeMs > 0)
+          )
+            dock.minimize();
+          else onBack();
+        })
+      }
+      settingsLabel="Book options"
+      onSettings={() => setOptions(true)}
     >
       <MiniPlayer
         title={doc.title}
         playing={playback.playing}
         error={playback.error}
-        toggle={() =>
-          playback.playing
-            ? controller.current?.pause()
-            : void run(() => controller.current!.play())
-        }
+        toggle={playAction.onToggle}
       />
-      <header className="reading-reader-head book-head">
-        <button
-          aria-label={backLabel}
-          onClick={() =>
-            void run(async () => {
-              await flush();
-              if (
-                audioUrl &&
-                dock &&
-                (playback.playing || listen || playback.timeMs > 0)
-              )
-                dock.minimize();
-              else onBack();
-            })
-          }
-        >
-          <Glyph name="Down" />
-        </button>
-        <div role="group" aria-label="Reading and listening">
-          <button aria-pressed={!listen} onClick={() => setListen(false)}>
-            Read
-          </button>
-          <button aria-pressed={listen} onClick={() => setListen(true)}>
-            Listen
-          </button>
-        </div>
-        <button aria-label="Book options" onClick={() => setOptions(true)}>
-          <Glyph name="Options" />
-        </button>
-      </header>
 
       {options && (
         <ReadingDialog
@@ -1597,37 +1598,13 @@ export function ReaderSession({
         </div>
       )}
       {listen && (
-        <div className="book-listen">
-          <div className="book-record" data-coast-studio="">
-            <div data-active={playback.playing}>
-              <BookCover source={doc.source} title={doc.title} />
-            </div>
-            {audioUrl && (
-              <button
-                className="record-play"
-                aria-label={
-                  playback.waiting
-                    ? continueLabel
-                    : playback.playing
-                      ? "Pause"
-                      : "Play"
-                }
-                onClick={() =>
-                  playback.playing
-                    ? controller.current?.pause()
-                    : void run(() => controller.current!.play())
-                }
-              >
-                {playback.playing ? (
-                  <Icon name="pause" size={32} />
-                ) : (
-                  <Glyph name="Play" />
-                )}
-              </button>
-            )}
-          </div>
-          <h1 lang={doc.lang}>{doc.title}</h1>
-          <p>{doc.author}</p>
+        <Listening
+          cover={{ source: doc.source, title: doc.title }}
+          title={doc.title}
+          lang={doc.lang}
+          subtitle={doc.author}
+          action={audioUrl ? playAction : undefined}
+        >
           {currentPassage >= 0 && (
             <ReadingPassage
               listenOnly
@@ -1646,15 +1623,13 @@ export function ReaderSession({
               onSeek={audioUrl ? seekWord : undefined}
             />
           )}
-        </div>
+        </Listening>
       )}
-      <div
-        inert={listen || undefined}
-        className="reading-scroll"
-        ref={scroll}
-        tabIndex={0}
-        role="region"
-        aria-label="Passages"
+      <ReaderPaper
+        listen={listen}
+        timed={hasTimedText && (!!audioUrl || audioStatus === null)}
+        label="Book text"
+        scrollRef={scroll}
         onKeyDown={(event) => {
           if (
             event.target !== event.currentTarget ||
@@ -1670,138 +1645,126 @@ export function ReaderSession({
           jump(index);
         }}
       >
-        <article
-          className="reading-paper"
-          data-timed={
-            (hasTimedText && (!!audioUrl || audioStatus === null)) || undefined
-          }
-          aria-label="Book text"
-        >
-          {range.start === 0 && (
-            <div className="book-title">
-              <div>
-                <h1 lang={doc.lang}>{doc.title}</h1>
-                <p>
-                  {[doc.author, languageLabel(doc.lang)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-              <button
-                aria-label={
-                  record.progress.bookmarks.includes(location)
-                    ? "Remove saved passage"
-                    : "Save current passage"
-                }
-                aria-pressed={record.progress.bookmarks.includes(location)}
-                onClick={() =>
-                  changeProgress(
-                    {
-                      bookmarks: record.progress.bookmarks.includes(location)
-                        ? record.progress.bookmarks.filter(
-                            (i) => i !== location,
-                          )
-                        : [...record.progress.bookmarks, location],
-                    },
-                    true,
-                  )
-                }
-              >
-                <Glyph name="Bookmark" />
-              </button>
-            </div>
-          )}
-          {range.start > 0 && (
+        {range.start === 0 && (
+          <ReaderHeading
+            title={doc.title}
+            lang={doc.lang}
+            subtitle={[doc.author, languageLabel(doc.lang)]
+              .filter(Boolean)
+              .join(" · ")}
+          >
             <button
-              className="reading-load-more"
-              onClick={() => {
-                const row = scroll.current?.querySelector(
-                  `[data-sentence="${range.start}"]`,
-                );
-                if (row)
-                  prependAnchor.current = {
-                    index: range.start,
-                    top: row.getBoundingClientRect().top,
-                  };
-                setRange((current) => ({
-                  ...current,
-                  start: Math.max(0, current.start - PAGE_SIZE),
-                }));
-              }}
-            >
-              Read earlier passages
-            </button>
-          )}
-          {rendered.map((sentence, localIndex) => {
-            const index = range.start + localIndex;
-            return (
-              <ReadingPassage
-                key={index}
-                index={index}
-                sentence={sentence}
-                lang={doc.lang}
-                chapter={chaptersByIndex.get(index)}
-                evidence={evidenceByIndex.get(index)}
-                active={currentPassage === index}
-                playing={currentPassage === index && speaking}
-                timeMs={
-                  currentPassage === index && (speaking || playback.waiting)
-                    ? playback.timeMs
-                    : -1
-                }
-                furigana={prefs.furigana}
-                wordColor={prefs.wordColor}
-                translationLoader={showEnglish ? translationLoader : undefined}
-                bookmarked={record.progress.bookmarks.includes(index)}
-                onOpen={openDictionary}
-                onSeek={audioUrl ? seekWord : undefined}
-              />
-            );
-          })}
-          {range.end < doc.sentences.length && (
-            <button
-              ref={loadMore}
-              className="reading-load-more"
-              onClick={() =>
-                setRange((current) => ({
-                  ...current,
-                  end: Math.min(doc.sentences.length, current.end + PAGE_SIZE),
-                }))
+              aria-label={
+                record.progress.bookmarks.includes(location)
+                  ? "Remove saved passage"
+                  : "Save current passage"
               }
-            >
-              Read more passages
-            </button>
-          )}
-          {range.end >= doc.sentences.length && (
-            <button
-              className="reading-finish"
+              aria-pressed={record.progress.bookmarks.includes(location)}
               onClick={() =>
                 changeProgress(
                   {
-                    finished: !record.progress.finished,
-                    sentence: doc.sentences.length - 1,
+                    bookmarks: record.progress.bookmarks.includes(location)
+                      ? record.progress.bookmarks.filter((i) => i !== location)
+                      : [...record.progress.bookmarks, location],
                   },
                   true,
                 )
               }
             >
-              {record.progress.finished
-                ? "Finished · Mark as reading"
-                : doc.source
-                  ? "Finish episode"
-                  : "Mark book as finished"}
+              <Glyph name="Bookmark" />
             </button>
-          )}
-          {doc.source && (record.progress.finished || episodeEnded) && (
-            <ReadingEpisodeNext
-              document={doc}
-              repository={repository}
-              beforeOpen={flush}
-              autoplay={episodeEnded && playNext}
+          </ReaderHeading>
+        )}
+        {range.start > 0 && (
+          <button
+            className="reading-load-more"
+            onClick={() => {
+              const row = scroll.current?.querySelector(
+                `[data-sentence="${range.start}"]`,
+              );
+              if (row)
+                prependAnchor.current = {
+                  index: range.start,
+                  top: row.getBoundingClientRect().top,
+                };
+              setRange((current) => ({
+                ...current,
+                start: Math.max(0, current.start - PAGE_SIZE),
+              }));
+            }}
+          >
+            Read earlier passages
+          </button>
+        )}
+        {rendered.map((sentence, localIndex) => {
+          const index = range.start + localIndex;
+          return (
+            <ReadingPassage
+              key={index}
+              index={index}
+              sentence={sentence}
+              lang={doc.lang}
+              chapter={chaptersByIndex.get(index)}
+              evidence={evidenceByIndex.get(index)}
+              active={currentPassage === index}
+              playing={currentPassage === index && speaking}
+              timeMs={
+                currentPassage === index && (speaking || playback.waiting)
+                  ? playback.timeMs
+                  : -1
+              }
+              furigana={prefs.furigana}
+              wordColor={prefs.wordColor}
+              translationLoader={showEnglish ? translationLoader : undefined}
+              bookmarked={record.progress.bookmarks.includes(index)}
+              onOpen={openDictionary}
+              onSeek={audioUrl ? seekWord : undefined}
             />
-          )}
-        </article>
-      </div>
+          );
+        })}
+        {range.end < doc.sentences.length && (
+          <button
+            ref={loadMore}
+            className="reading-load-more"
+            onClick={() =>
+              setRange((current) => ({
+                ...current,
+                end: Math.min(doc.sentences.length, current.end + PAGE_SIZE),
+              }))
+            }
+          >
+            Read more passages
+          </button>
+        )}
+        {range.end >= doc.sentences.length && (
+          <button
+            className="reading-finish"
+            onClick={() =>
+              changeProgress(
+                {
+                  finished: !record.progress.finished,
+                  sentence: doc.sentences.length - 1,
+                },
+                true,
+              )
+            }
+          >
+            {record.progress.finished
+              ? "Finished · Mark as reading"
+              : doc.source
+                ? "Finish episode"
+                : "Mark book as finished"}
+          </button>
+        )}
+        {doc.source && (record.progress.finished || episodeEnded) && (
+          <ReadingEpisodeNext
+            document={doc}
+            repository={repository}
+            beforeOpen={flush}
+            autoplay={episodeEnded && playNext}
+          />
+        )}
+      </ReaderPaper>
       <footer
         className="reading-audio-bar"
         data-waiting={playback.waiting || undefined}
@@ -1876,82 +1839,46 @@ export function ReaderSession({
           </div>
         ) : (
           <>
-            <div className="reader-transport">
-              {!listen && (
-                <button
-                  className="reading-play"
-                  aria-label={
-                    playback.waiting
-                      ? continueLabel
-                      : playback.playing
-                        ? "Pause"
-                        : "Play"
-                  }
-                  title={playback.waiting ? continueLabel : undefined}
-                  onClick={() =>
-                    playback.playing
-                      ? controller.current?.pause()
-                      : void run(() => controller.current!.play())
-                  }
-                >
-                  <Icon name={playback.playing ? "pause" : "play"} />
-                </button>
+            <ReaderTransport
+              action={listen ? undefined : playAction}
+              position={scrubMs ?? playback.timeMs}
+              duration={playback.durationMs}
+              currentLabel={time(
+                scrubMs ??
+                  (playback.durationMs > 0 || playback.playing
+                    ? playback.timeMs
+                    : record.progress.audioMs),
               )}
-              <div
-                className="reader-timeline"
-                style={{
-                  "--played":
-                    (100 * (scrubMs ?? playback.timeMs)) /
-                      Math.max(1, playback.durationMs) +
-                    "%",
-                }}
-              >
-                <input
-                  aria-label="Audio position"
-                  aria-valuetext={
-                    playback.durationMs > 0
-                      ? time(scrubMs ?? playback.timeMs)
-                      : "Waiting for audio duration"
-                  }
-                  type="range"
-                  min="0"
-                  max={playback.durationMs || 1}
-                  step="100"
-                  disabled={playback.durationMs <= 0}
-                  value={Math.min(
-                    scrubMs ?? playback.timeMs,
-                    playback.durationMs || 1,
-                  )}
-                  onPointerDown={(e) => {
-                    if (!e.isPrimary || e.button !== 0) return;
-                    scrub.current = { pointerId: e.pointerId };
-                  }}
-                  onChange={(e) => {
-                    const ms = Number(e.target.value);
-                    if (scrub.current) {
-                      scrub.current.ms = ms;
-                      setScrubMs(ms);
-                    } else seekTimeline(ms);
-                  }}
-                />
-                <span>
-                  {time(
-                    scrubMs ??
-                      (playback.durationMs > 0 || playback.playing
-                        ? playback.timeMs
-                        : record.progress.audioMs),
-                  )}
-                </span>
-                <span>
-                  {playback.durationMs > 0 ? (
-                    time(playback.durationMs)
-                  ) : playback.error || playback.playing ? (
-                    "–:––"
-                  ) : (
-                    <LoadingLabel>Loading audio…</LoadingLabel>
-                  )}
-                </span>
-              </div>
+              durationLabel={
+                playback.durationMs > 0 ? (
+                  time(playback.durationMs)
+                ) : playback.error || playback.playing ? (
+                  "–:––"
+                ) : (
+                  <LoadingLabel>Loading audio…</LoadingLabel>
+                )
+              }
+              range={{
+                "aria-label": "Audio position",
+                "aria-valuetext":
+                  playback.durationMs > 0
+                    ? time(scrubMs ?? playback.timeMs)
+                    : "Waiting for audio duration",
+                step: 100,
+                disabled: playback.durationMs <= 0,
+                onPointerDown(e) {
+                  if (!e.isPrimary || e.button !== 0) return;
+                  scrub.current = { pointerId: e.pointerId };
+                },
+                onChange(e) {
+                  const ms = Number(e.target.value);
+                  if (scrub.current) {
+                    scrub.current.ms = ms;
+                    setScrubMs(ms);
+                  } else seekTimeline(ms);
+                },
+              }}
+            >
               <ReadingPlaybackTools
                 panel={panel}
                 setPanel={setPanel}
@@ -1989,22 +1916,19 @@ export function ReaderSession({
               />
               {listen && (
                 <>
-                  <button
-                    aria-label="Previous passage"
-                    disabled={currentPassage <= 0}
-                    onClick={() => jump(currentPassage - 1, true)}
-                  >
-                    <Glyph name="SkipPrevious" />
-                  </button>
-                  <button
-                    aria-label="Next passage"
-                    disabled={
-                      doc.sentences[currentPassage + 1]?.startMs === undefined
+                  <PassageSteps
+                    unit="passage"
+                    previous={
+                      currentPassage > 0
+                        ? () => jump(currentPassage - 1, true)
+                        : undefined
                     }
-                    onClick={() => jump(currentPassage + 1, true)}
-                  >
-                    <Glyph name="SkipNext" />
-                  </button>
+                    next={
+                      doc.sentences[currentPassage + 1]?.startMs !== undefined
+                        ? () => jump(currentPassage + 1, true)
+                        : undefined
+                    }
+                  />
                   <button
                     aria-label="Replay passage"
                     onClick={() => void run(() => controller.current!.replay())}
@@ -2013,7 +1937,7 @@ export function ReaderSession({
                   </button>
                 </>
               )}
-            </div>
+            </ReaderTransport>
             {playback.error && (
               <p role="alert" className="reading-error">
                 {playback.error}
@@ -2249,7 +2173,7 @@ export function ReaderSession({
           }}
         />
       )}
-    </div>
+    </ReadListenPage>
   );
 }
 // The browser can wrap text inside a word button. Placing its punctuation
@@ -2339,15 +2263,11 @@ const ReadingPassage = memo(function ReadingPassage({
           sentence.furigana?.find((r) => r.word === token.text)?.reading;
         const reading =
           rawReading && isJapanese ? hiraganaReading(rawReading) : rawReading;
-        const text =
-          furigana && reading && reading !== token.text ? (
-            <ruby>
-              {token.text}
-              <rt>{reading}</rt>
-            </ruby>
-          ) : (
-            token.text
-          );
+        const text = (
+          <WordSurface reading={furigana ? reading : undefined}>
+            {token.text}
+          </WordSurface>
+        );
         return token.lemma ? (
           <ReadingWordButton
             key={i}
@@ -2403,23 +2323,16 @@ const ReadingPassage = memo(function ReadingPassage({
   return (
     <Fragment>
       {chapter && <h2 className="reading-chapter">{chapter}</h2>}
-      <section
+      <Passage
         data-sentence={index}
-        aria-current={active || undefined}
-        data-playing={playing || undefined}
+        active={active}
+        playing={playing}
         data-bookmarked={bookmarked || undefined}
-        className={`reading-passage ${active ? "is-active" : ""}`}
+        playLabel={`Play passage ${index + 1}`}
+        onPlayCue={
+          onSeek && start !== undefined ? () => onSeek(start) : undefined
+        }
       >
-        {onSeek && start !== undefined && (
-          <button
-            className="reading-cue"
-            aria-label={`Play passage ${index + 1}`}
-            title={`Play passage ${index + 1}`}
-            onClick={() => onSeek(start)}
-          >
-            <Icon name="play" size={17} />
-          </button>
-        )}
         {line}
         {translation}
         <button
@@ -2430,7 +2343,7 @@ const ReadingPassage = memo(function ReadingPassage({
         >
           <Icon name={bookmarked ? "check" : "book"} size={17} />
         </button>
-      </section>
+      </Passage>
     </Fragment>
   );
 });
@@ -2445,11 +2358,7 @@ function ReadingPassageTranslation({
   text: string;
 }) {
   const element = useRef<HTMLSpanElement>(null);
-  const [state, setState] = useState<
-    | { status: "idle" | "loading" }
-    | { status: "ready"; text: string }
-    | { status: "error" }
-  >({ status: "idle" });
+  const [state, setState] = useState<TranslationState>({ status: "idle" });
   const load = useCallback(() => {
     setState({ status: "loading" });
     void loader
@@ -2480,16 +2389,5 @@ function ReadingPassageTranslation({
     observer.observe(node);
     return () => observer.disconnect();
   }, [load, state.status]);
-  return (
-    <span ref={element} className="reading-passage-translation" lang="en">
-      {state.status === "ready" && state.text}
-      {(state.status === "idle" || state.status === "loading") &&
-        "Translating…"}
-      {state.status === "error" && (
-        <button type="button" onClick={load}>
-          Translation unavailable · Retry
-        </button>
-      )}
-    </span>
-  );
+  return <PassageTranslation state={state} retry={load} element={element} />;
 }

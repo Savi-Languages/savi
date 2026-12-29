@@ -2,7 +2,7 @@ import { ToolRow } from "./ToolRow";
 import { languageLabel } from "./languageLabel";
 import type { ReadingRecord } from "../lib/reading";
 import Icon from "./Icon";
-import "../coast/book-details.css";
+import { BookMeter } from "./BookSummary";
 export default function BookDetails({
   record,
   index,
@@ -42,16 +42,15 @@ export default function BookDetails({
       <button className="coast-sheet-done" onClick={close}>
         <Icon name="forward" /> Continue
       </button>
-      <div className="book-meter">
-        <strong>
-          Reading progress <span>{value}%</span>
-        </strong>
-        <progress aria-label="Reading progress" max={100} value={value} />
-        <p>
-          Passage {index + 1} of {total.toLocaleString()}
-          {duration ? " · " + duration + " of audio" : ""}
-        </p>
-      </div>
+      <BookMeter
+        label="Reading progress"
+        total={100}
+        value={value}
+        caption={value + "%"}
+      >
+        Passage {index + 1} of {total.toLocaleString()}
+        {duration ? " · " + duration + " of audio" : ""}
+      </BookMeter>
       <ToolRow
         title="Audiobook"
         icon="headphones"

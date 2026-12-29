@@ -2,20 +2,21 @@
   font-family: DM, system-ui, sans-serif;
   container-type: inline-size;
 }
-:is(.reading-reader, .playback-screen) .book-head {
+.reading-reader .book-head {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   justify-items: center;
   padding: 10px clamp(12px, 3.5cqw, 44px);
   border: 0;
 }
-.book-head [role="group"] {
-  display: flex;
+.book-head .coast-choice[role="group"] {
+  width: min(100%, 180px);
+  flex-wrap: nowrap;
   padding: 4px;
-  background: var(--coast-soft);
+  gap: 0;
   border-radius: 30px;
 }
-:is(.reading-reader, .playback-screen) .book-head [aria-pressed] {
+.reading-reader .book-head [aria-pressed] {
   width: 86px;
   padding: 6px 12px;
   min-height: 32px;
@@ -26,7 +27,7 @@
   border-radius: 20px;
   color: var(--coast-muted);
 }
-:is(.reading-reader, .playback-screen) .book-head [aria-pressed="true"] {
+.reading-reader .book-head [aria-pressed="true"] {
   background: var(--coast-surface);
   color: var(--coast-focus);
   box-shadow: var(--coast-selected-shadow);
@@ -252,76 +253,43 @@
   background: transparent;
 }
 
-.playback-screen[data-mode] {
-  font-family: DM, system-ui, sans-serif;
-  background: var(--coast-canvas);
-  color: var(--coast-ink);
-  container-type: inline-size;
+.reader-episodes {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-block: 4px;
 }
-.playback-screen[data-mode] .topbar {
-  height: auto;
-  background: var(--coast-canvas);
-  padding-block: 10px;
-}
-.playback-screen[data-mode="listen"] .transcript {
-  visibility: hidden;
-  position: absolute;
-  inset: 0;
-}
-.playback-screen[data-mode] .transcript {
-  margin-inline: auto;
-  max-width: 716px;
-  width: 100%;
-  padding: 24px clamp(24px, 6.8cqw, 46px) 78px;
-}
-.playback-screen[data-mode] .line {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  margin: 19px -20px;
-  width: calc(100% + 40px);
-  display: grid;
-  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) 48px;
-  align-items: start;
-}
-.playback-screen[data-mode] .line .line-text {
-  font-family: "Yu Mincho", serif;
-  font-size: 1.35rem;
-  line-height: 2.1;
-  letter-spacing: 0.02em;
-}
-.playback-screen[data-mode] .line.active {
-  color: var(--coast-study-blue);
-}
-
-.playback-screen[data-mode] .line .line-text {
-  padding-block: 0;
-}
-.playback-screen[data-mode] .line-time,
-.playback-screen[data-mode] .line-flag-action,
-.playback-screen[data-mode] .line > .line-flag-button {
+.reader-episodes .episode-position {
+  font-size: 13px;
   color: var(--coast-muted);
+  white-space: normal;
 }
-.playback-screen[data-mode] .line-flag-choices {
+.reading-passage > .line-flag-button {
+  grid-area: study;
+}
+.reading-passage > .line-flag-choices,
+.reading-passage > [role="alert"] {
   grid-column: 1/-1;
+  overflow-wrap: anywhere;
 }
-.playback-screen[data-mode] .controls {
-  width: 100%;
-  padding: 12px 6% 20px;
-  background: var(--coast-canvas);
-  border-top: 1px solid var(--coast-line);
+.reading-passage > .line-translation {
+  grid-column: 2 / -1;
+  text-align: start;
 }
-.playback-screen[data-mode] .controls > div {
-  max-width: 680px;
-  margin-inline: auto;
+.reading-reader .reader-transport .sleep-timer-trigger {
+  padding: 2px;
+  color: var(--coast-ink);
+  background: transparent;
+  min-width: 44px;
+  min-height: 44px;
 }
-.playback-screen[data-mode] .ctl-btn {
-  border-radius: 50%;
-  background: var(--coast-soft);
+.reading-reader .reader-transport .sleep-timer-panel {
+  right: min(0px, 16px - 5.5cqw);
+  max-width: calc(100cqw - 36px);
 }
-.playback-screen[data-mode] .play-btn {
-  background: var(--coast-accent);
-  color: var(--coast-on-accent);
+.reading-reader .reader-transport .sleep-timer-panel button {
+  min-height: 44px;
 }
 .book-record > div:after {
   content: "";
@@ -332,92 +300,6 @@
   pointer-events: none;
 }
 
-.playback-screen[data-mode] .topbar .synthesis-btn {
-  border: 0;
-  background: none;
-  color: var(--coast-ink);
-}
-.playback-screen[data-mode] .controls {
-  padding: 6px 7% max(30px, env(safe-area-inset-bottom));
-}
-.playback-screen[data-mode="listen"] .controls {
-  border-top: 0;
-  gap: 18px;
-}
-.playback-screen[data-mode] .controls .seek-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 34px 18px;
-  width: 100%;
-  margin: auto;
-  gap: 0;
-  font-size: 13px;
-  color: var(--coast-muted);
-}
-.playback-screen[data-mode] .seek-row > span {
-  grid-row: 2;
-}
-.playback-screen[data-mode] .seek-row > span:last-child {
-  text-align: right;
-}
-.playback-screen[data-mode] .seek-row :is(progress, input) {
-  grid-column: 1/-1;
-  grid-row: 1;
-  width: 100%;
-  max-width: none;
-  appearance: none;
-  min-width: 0;
-  border: 0;
-}
-.playback-screen[data-mode] .seek-row progress {
-  height: 4px;
-  border-radius: 9px;
-  overflow: hidden;
-  background: var(--coast-line);
-  color: var(--coast-link);
-  pointer-events: none;
-}
-.playback-screen[data-mode] .seek-row progress::-webkit-progress-bar {
-  background: var(--coast-line);
-}
-.playback-screen[data-mode] .seek-row progress::-webkit-progress-value {
-  background: var(--coast-focus);
-}
-.playback-screen[data-mode] .seek-row progress::-moz-progress-bar {
-  background: var(--coast-focus);
-}
-.playback-screen[data-mode] .seek-row input[type="range"] {
-  height: 44px;
-  background: transparent;
-  cursor: pointer;
-}
-.playback-screen[data-mode] .seek-row input::-webkit-slider-thumb {
-  appearance: none;
-  width: 11px;
-  height: 11px;
-  border-radius: 100%;
-  background: var(--coast-focus);
-}
-.playback-screen[data-mode] .controls .buttons-row {
-  width: 100%;
-  margin: auto;
-  justify-content: space-between;
-  gap: 4px;
-}
-.playback-screen[data-mode] .buttons-row > .speed-btn,
-.playback-screen[data-mode] .sleep-timer-trigger {
-  color: var(--coast-ink);
-  background: none;
-  border: none;
-  min-width: 44px;
-  padding: 4px;
-}
-.playback-screen[data-mode="read"] .buttons-row .ctl-btn {
-  min-height: 44px;
-  min-width: 44px;
-  width: 44px;
-  height: 44px;
-}
 .playback-screen[data-mode] .book-listen > button {
   font:
     570 26px/1.95 "Yu Mincho",
@@ -768,44 +650,47 @@ dialog.coast-dialog[open] .pref-find + p {
   align-items: center;
 }
 
-/* Previous and next must not push the mode switch outside the viewport. */
-.playback-screen .book-head:has(.episode-step) {
-  grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px;
-  gap: 0;
-  padding-inline: clamp(4px, 2cqw, 26px);
+/* Keep queue actions available without narrowing the reading column. */
+.playback-screen[data-mode="read"] .reader-transport {
+  gap: clamp(2px, 1cqw, 12px);
 }
-.playback-screen .book-head .episode-position {
-  grid-row: 2;
-  grid-column: 3;
+.playback-screen .reader-timeline span {
+  white-space: nowrap;
 }
-.playback-screen .book-head:has(.episode-step) [role="group"] {
-  width: min(100%, 180px);
+@container (max-width: 420px) {
+  .playback-screen[data-mode="read"] .reader-transport {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+    justify-items: center;
+    row-gap: 4px;
+  }
+  .playback-screen[data-mode="read"] .reader-timeline {
+    width: 100%;
+  }
 }
-.playback-screen .book-head:has(.episode-step) [aria-pressed] {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  padding-inline: 2px;
-  min-height: 44px;
+@media (forced-colors: active) {
+  .reading-passage.is-active {
+    outline: 2px solid Highlight;
+  }
 }
 @media (max-height: 450px) and (orientation: landscape) {
-  .playback-screen[data-mode] .book-head {
+  .reading-reader[data-mode] .book-head {
     padding-block: max(2px, env(safe-area-inset-top)) 2px;
   }
-  .playback-screen[data-mode] .transcript {
+  .reading-reader[data-mode] .reading-paper {
     padding-block: 0 24px;
   }
-  .playback-screen .book-title {
+  .reading-reader .book-title {
     margin-bottom: 4px;
   }
-  .playback-screen .book-title h1 {
+  .reading-reader .book-title h1 {
     font-size: 20px;
     line-height: 1.25;
   }
-  .playback-screen .book-title p {
+  .reading-reader .book-title p {
     margin-block: 0;
   }
-  .playback-screen[data-mode] .controls {
+  .reading-reader[data-mode] .reading-audio-bar {
     padding-block: 0 max(4px, env(safe-area-inset-bottom));
   }
 }

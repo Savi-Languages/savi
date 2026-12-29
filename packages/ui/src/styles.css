@@ -376,45 +376,6 @@ button {
   display: none;
 }
 
-.transcript {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-  padding: 4px 12px 16px;
-}
-
-/* Keep captions and controls within reach on wide screens. */
-.app:has(> .playback-screen) {
-  max-width: 760px;
-}
-.playback-screen .topbar {
-  border-bottom: 1px solid var(--border);
-}
-.playback-screen .transcript {
-  padding-top: 12px;
-}
-.playback-screen .buttons-row {
-  width: 100%;
-  margin-inline: auto;
-  max-width: 456px;
-}
-.playback-screen .seek-row {
-  font-size: 0.8125rem;
-}
-.playback-screen .seek-row input {
-  min-width: 0;
-}
-.playback-screen .line.active {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
-  border-color: transparent;
-  box-shadow: inset 3px 0 var(--accent);
-}
-@media (forced-colors: active) {
-  .playback-screen .line.active {
-    border-color: Highlight;
-  }
-}
-
 .player-audio-fault {
   display: flex;
   align-items: flex-start;
@@ -439,13 +400,6 @@ button {
   min-height: 48px;
   margin: 0;
   padding-inline: 12px;
-}
-
-.transcript-hint {
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-  margin: 4px 0 10px;
 }
 
 /* Furigana / color toggles above the transcript (Japanese episodes). */
@@ -509,21 +463,6 @@ button {
 
 .tok:active {
   background: var(--surface-2);
-}
-
-/* The timestamp plays a group. Flagging always names an individual cue. */
-.line-time {
-  cursor: pointer;
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 1px;
-  min-height: 48px;
-  line-height: 1.2;
-}
-
-.line-time:active {
-  color: var(--accent);
 }
 
 /* ── Definition popup (tap-to-define) ──────────────────────────────────── */
@@ -689,28 +628,10 @@ button {
   margin-right: 6px;
 }
 
-.line {
-  display: grid;
-  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) 48px;
-  align-items: start;
-  column-gap: 6px;
-  width: 100%;
-  text-align: left;
-  padding: 4px 0;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  min-height: 48px;
-}
-
 /* Isolate repaints while keeping real row heights. Estimated heights can
    move a word between pointerdown and click after a jump in WebKit. */
 .transcript-long .line {
   contain: content;
-}
-
-.line.active {
-  background: var(--surface-2);
-  border-color: var(--accent);
 }
 
 .line[data-study-offscreen] {
@@ -719,47 +640,8 @@ button {
   content-visibility: hidden;
 }
 
-.line-text [aria-current="true"] {
-  background: var(--coast-soft);
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-
 .line-text .speaking-cue {
   background: var(--coast-wash);
-}
-
-.line.flagged {
-  border-color: var(--flag);
-}
-
-.line:active {
-  background: var(--surface);
-}
-
-.line-time {
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  min-width: 48px;
-}
-
-.line-text {
-  padding-block: 10px;
-  font-size: 17px;
-  line-height: 1.65;
-  line-break: strict;
-  overflow-wrap: anywhere;
-}
-
-.line-content {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .line-translation {
@@ -780,12 +662,6 @@ button.line-translation.retry {
   text-align: left;
 }
 
-.line-flag {
-  margin-left: auto;
-  color: var(--flag);
-  flex-shrink: 0;
-}
-
 .line-flag-button {
   display: inline-flex;
   align-items: center;
@@ -802,42 +678,24 @@ button.line-translation.retry {
 .line-flag-button[aria-expanded="true"] {
   color: var(--accent);
 }
-.line-flag-action {
-  display: contents;
-}
 .line-flag-choices {
   grid-column: 2 / -1;
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 14px;
 }
-.line-flag-choices > div {
+.line-flag-choices > span {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 48px;
   align-items: center;
   gap: 4px;
 }
-.line-flag-action [role="alert"],
+.reading-passage > [role="alert"],
 .line-flag-choices [role="alert"] {
   grid-column: 1 / -1;
   font-size: 13px;
   overflow-wrap: anywhere;
   color: var(--flag);
-}
-
-/* ── Player controls ───────────────────────────────────────────────── */
-
-.controls {
-  flex-shrink: 0;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  /* Android WebView can report a zero CSS safe-area inset even while the
-     system gesture handle still overlays the bottom of the app. Keep the
-     transport row comfortably above that handle on every native surface. */
-  padding: 10px 16px max(34px, calc(env(safe-area-inset-bottom) + 10px));
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .playback-mode {
@@ -869,56 +727,6 @@ button.line-translation.retry {
   font-size: 11px;
   line-height: 16px;
   text-align: center;
-}
-
-.seek-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.seek-row input[type="range"] {
-  flex: 1;
-  height: 48px;
-  accent-color: var(--accent);
-  margin: 0;
-}
-
-.buttons-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ctl-btn {
-  min-width: 56px;
-  min-height: 56px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 22px;
-  background: var(--surface-2);
-}
-
-.ctl-btn:active:enabled {
-  background: var(--border);
-}
-
-.ctl-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.play-btn {
-  width: 68px;
-  height: 68px;
-  font-size: 24px;
-  background: var(--accent);
-  color: var(--accent-ink);
 }
 
 .play-btn:active {
@@ -1008,23 +816,6 @@ button.line-translation.retry {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-@media (max-width: 380px) {
-  .buttons-row {
-    gap: 4px;
-  }
-  .buttons-row > .ctl-btn {
-    min-width: 44px;
-    min-height: 48px;
-  }
-  .buttons-row > .play-btn {
-    width: 60px;
-    height: 60px;
-  }
-  .buttons-row > .speed-btn {
-    min-width: 48px;
-  }
 }
 
 /* ── Synthesis overlay ─────────────────────────────────────────────── */
