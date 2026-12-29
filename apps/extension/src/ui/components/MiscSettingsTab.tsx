@@ -50,6 +50,37 @@ interface Props {
     extensionSupportsAutoCopyableTrackSetting?: boolean;
 }
 
+function TrackChoices({
+    label,
+    checked,
+    onChange,
+}: {
+    label: string;
+    checked: (index: number) => boolean;
+    onChange: (index: number, enabled: boolean) => void;
+}) {
+    const { t } = useTranslation();
+    return (
+        <FormControl>
+            <FormLabel component="legend">{label}</FormLabel>
+            <FormGroup>
+                {[0, 1, 2].map((index) => (
+                    <FormControlLabel
+                        key={index}
+                        control={
+                            <Checkbox
+                                checked={checked(index)}
+                                onChange={(event) => onChange(index, event.target.checked)}
+                            />
+                        }
+                        label={t('settings.subtitleTrackChoice', { trackNumber: index + 1 })}
+                    />
+                ))}
+            </FormGroup>
+        </FormControl>
+    );
+}
+
 const MiscSettingTab: React.FC<Props> = ({
     settings,
     onSettingChanged,
@@ -202,64 +233,28 @@ const MiscSettingTab: React.FC<Props> = ({
                     labelPlacement="start"
                 />
                 {(!extensionInstalled || extensionSupportsAutoCopyableTrackSetting) && (
-                    <FormControl>
-                        <FormLabel component="legend">{t('settings.autoCopyableTracks')}</FormLabel>
-                        <FormGroup>
-                            {[0, 1, 2].map((trackIndex) => {
-                                return (
-                                    <FormControlLabel
-                                        key={trackIndex}
-                                        control={
-                                            <Checkbox
-                                                checked={isTrackAutoCopyable(autoCopyableTracks, trackIndex)}
-                                                onChange={(event) => {
-                                                    onSettingChanged(
-                                                        'autoCopyableTracks',
-                                                        updateAutoCopyableTracksValue(
-                                                            autoCopyableTracks,
-                                                            trackIndex,
-                                                            event.target.checked
-                                                        )
-                                                    );
-                                                }}
-                                            />
-                                        }
-                                        label={t('settings.subtitleTrackChoice', { trackNumber: trackIndex + 1 })}
-                                    />
-                                );
-                            })}
-                        </FormGroup>
-                    </FormControl>
+                    <TrackChoices
+                        label={t('settings.autoCopyableTracks')}
+                        checked={(index) => isTrackAutoCopyable(autoCopyableTracks, index)}
+                        onChange={(index, enabled) =>
+                            onSettingChanged(
+                                'autoCopyableTracks',
+                                updateAutoCopyableTracksValue(autoCopyableTracks, index, enabled)
+                            )
+                        }
+                    />
                 )}
                 {(!extensionInstalled || extensionSupportsSeekableTrackSetting) && (
-                    <FormControl>
-                        <FormLabel component="legend">{t('settings.seekableTracks')}</FormLabel>
-                        <FormGroup>
-                            {[0, 1, 2].map((trackIndex) => {
-                                return (
-                                    <FormControlLabel
-                                        key={trackIndex}
-                                        control={
-                                            <Checkbox
-                                                checked={isTrackSeekable(seekableTracks, trackIndex)}
-                                                onChange={(event) => {
-                                                    onSettingChanged(
-                                                        'seekableTracks',
-                                                        updateSeekableTracksValue(
-                                                            seekableTracks,
-                                                            trackIndex,
-                                                            event.target.checked
-                                                        )
-                                                    );
-                                                }}
-                                            />
-                                        }
-                                        label={t('settings.subtitleTrackChoice', { trackNumber: trackIndex + 1 })}
-                                    />
-                                );
-                            })}
-                        </FormGroup>
-                    </FormControl>
+                    <TrackChoices
+                        label={t('settings.seekableTracks')}
+                        checked={(index) => isTrackSeekable(seekableTracks, index)}
+                        onChange={(index, enabled) =>
+                            onSettingChanged(
+                                'seekableTracks',
+                                updateSeekableTracksValue(seekableTracks, index, enabled)
+                            )
+                        }
+                    />
                 )}
                 {insideApp && (
                     <>

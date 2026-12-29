@@ -181,17 +181,17 @@ export default function SettingsPage({
   const filter = query.trim().toLowerCase();
   const transcriptControl = (descriptionId: string) => (
     <section className="settings-item">
-      <label className="settings-toggle">
+      <PreferenceSwitch
+        role="checkbox"
+        className="settings-toggle"
+        inputClassName="h-5 w-5 accent-[var(--color-accent)]"
+        checked={transcriptSync.enabled}
+        describedBy={descriptionId}
+        disabled={savingPrivacy}
+        onChange={(checked) => void savePrivacy(checked)}
+      >
         <span>Sync captured transcripts</span>
-        <input
-          type="checkbox"
-          className="h-5 w-5 accent-[var(--color-accent)]"
-          aria-describedby={descriptionId}
-          checked={transcriptSync.enabled}
-          disabled={savingPrivacy}
-          onChange={(event) => void savePrivacy(event.target.checked)}
-        />
-      </label>
+      </PreferenceSwitch>
       <p id={descriptionId} className="text-sm text-muted">
         Bookmarks and positions sync automatically when signed in. Turn this on
         to also upload transcript text. Turning it off leaves existing cloud
@@ -433,32 +433,32 @@ export default function SettingsPage({
             </button>
           </div>
           <section className="settings-item">
-            <label className="settings-toggle">
+            <PreferenceSwitch
+              role="checkbox"
+              className="settings-toggle"
+              inputClassName="h-5 w-5 accent-[var(--color-accent)]"
+              checked={wordTools.enabled}
+              inputId="savi-word-tools"
+              onChange={(checked) => setWordToolsPreference(api, checked)}
+            >
               <span>Word help while listening</span>
-              <input
-                id="savi-word-tools"
-                type="checkbox"
-                checked={wordTools.enabled}
-                onChange={(e) => setWordToolsPreference(api, e.target.checked)}
-                className="h-5 w-5 accent-[var(--color-accent)]"
-              />
-            </label>
+            </PreferenceSwitch>
             <p className="text-sm text-muted">
               Show furigana, vocabulary colors, and word lookups in episode
               transcripts.
             </p>
           </section>
           <section className="settings-item">
-            <label className="settings-toggle">
+            <PreferenceSwitch
+              role="checkbox"
+              className="settings-toggle"
+              inputClassName="h-5 w-5 accent-[var(--color-accent)]"
+              checked={condensedPlayback.enabled}
+              inputId="savi-condensed-playback"
+              onChange={(checked) => setCondensedPlayback(api, checked)}
+            >
               <span>Default to dialogue only</span>
-              <input
-                id="savi-condensed-playback"
-                type="checkbox"
-                checked={condensedPlayback.enabled}
-                onChange={(e) => setCondensedPlayback(api, e.target.checked)}
-                className="h-5 w-5 accent-[var(--color-accent)]"
-              />
-            </label>
+            </PreferenceSwitch>
             <p className="text-sm text-muted">
               Skip gaps between lines. You can change this in the player.
             </p>
@@ -708,14 +708,15 @@ function RecoveryConfirmation({
         Recovered events will join the queue for this account. Other accounts’
         records stay separate.
       </p>
-      <label className="account-owner">
-        <input
-          type="checkbox"
-          checked={ownsLegacy}
-          onChange={(event) => setOwnsLegacy(event.target.checked)}
-        />
+      <PreferenceSwitch
+        className="account-owner"
+        role="checkbox"
+        inputFirst
+        checked={ownsLegacy}
+        onChange={setOwnsLegacy}
+      >
         This older activity belongs to me.
-      </label>
+      </PreferenceSwitch>
       <button
         type="button"
         disabled={!ownsLegacy || recovering}

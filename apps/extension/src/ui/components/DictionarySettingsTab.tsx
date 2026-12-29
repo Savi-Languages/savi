@@ -1,23 +1,19 @@
 import SettingsConnectionRefresh from './SettingsConnectionRefresh';
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
+import SettingsRadioGroup from './SettingsRadioGroup';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
-import FormControl from '@mui/material/FormControl';
-import FormLabel from '@mui/material/FormLabel';
 import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
@@ -563,6 +559,29 @@ const DictionarySettingsTab: React.FC<Props> = ({
     const [selectedDictionaryTrack, setSelectedDictionaryTrack] = useState<number>(0);
     const [tokenAnnotationTarget, setTokenAnnotationTarget] = useState<TokenAnnotationConfigTarget>('video');
     const selectedDictionary = dictionaryTracks[selectedDictionaryTrack];
+    const updateTrack = (patch: Partial<DictionaryTrack>) => {
+        const tracks = [...dictionaryTracks];
+        tracks[selectedDictionaryTrack] = { ...selectedDictionary, ...patch };
+        onSettingChanged('dictionaryTracks', tracks);
+    };
+    const matchStrategies = [
+        {
+            value: TokenMatchStrategy.ANY_FORM_COLLECTED,
+            label: t('settings.dictionaryTokenMatchStrategyAnyFormCollected'),
+        },
+        {
+            value: TokenMatchStrategy.LEMMA_OR_EXACT_FORM_COLLECTED,
+            label: t('settings.dictionaryTokenMatchStrategyLemmaOrExactFormCollected'),
+        },
+        {
+            value: TokenMatchStrategy.LEMMA_FORM_COLLECTED,
+            label: t('settings.dictionaryTokenMatchStrategyLemmaFormCollected'),
+        },
+        {
+            value: TokenMatchStrategy.EXACT_FORM_COLLECTED,
+            label: t('settings.dictionaryTokenMatchStrategyExactFormCollected'),
+        },
+    ];
 
     const getHelperTextForCacheSettingsDependencies = useCallback(
         (fieldName: string, key: keyof typeof selectedDictionary, error?: React.ReactNode) => {
@@ -1301,89 +1320,32 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     })}
                 {!supportsDictionaryTokenAnnotationConfig && (
                     <>
-                        <FormControl>
-                            <FormLabel component="legend">{t('settings.dictionaryTokenReadingAnnotation')}</FormLabel>
-                            <RadioGroup row={false}>
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenReadingAnnotation ===
-                                                TokenReadingAnnotation.ALWAYS
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenReadingAnnotation: TokenReadingAnnotation.ALWAYS,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenReadingAnnotationAlways')}
-                                />
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenReadingAnnotation ===
-                                                TokenReadingAnnotation.LEARNING_OR_BELOW
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenReadingAnnotation:
-                                                        TokenReadingAnnotation.LEARNING_OR_BELOW,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenReadingAnnotationLearningOrBelow')}
-                                />
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenReadingAnnotation ===
-                                                TokenReadingAnnotation.UNKNOWN_OR_BELOW
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenReadingAnnotation:
-                                                        TokenReadingAnnotation.UNKNOWN_OR_BELOW,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenReadingAnnotationUnknownOrBelow')}
-                                />
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenReadingAnnotation ===
-                                                TokenReadingAnnotation.NEVER
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenReadingAnnotation: TokenReadingAnnotation.NEVER,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenReadingAnnotationNever')}
-                                />
-                            </RadioGroup>
-                        </FormControl>
+                        <SettingsRadioGroup<DictionaryTrack['dictionaryTokenReadingAnnotation']>
+                            labelComponent="legend"
+                            label={t('settings.dictionaryTokenReadingAnnotation')}
+                            value={selectedDictionary.dictionaryTokenReadingAnnotation}
+                            options={[
+                                {
+                                    value: TokenReadingAnnotation.ALWAYS,
+                                    label: t('settings.dictionaryTokenReadingAnnotationAlways'),
+                                },
+                                {
+                                    value: TokenReadingAnnotation.LEARNING_OR_BELOW,
+                                    label: t('settings.dictionaryTokenReadingAnnotationLearningOrBelow'),
+                                },
+                                {
+                                    value: TokenReadingAnnotation.UNKNOWN_OR_BELOW,
+                                    label: t('settings.dictionaryTokenReadingAnnotationUnknownOrBelow'),
+                                },
+                                {
+                                    value: TokenReadingAnnotation.NEVER,
+                                    label: t('settings.dictionaryTokenReadingAnnotationNever'),
+                                },
+                            ]}
+                            onChange={(dictionaryTokenReadingAnnotation) =>
+                                updateTrack({ dictionaryTokenReadingAnnotation })
+                            }
+                        />
                         <SwitchLabelWithHoverEffect
                             control={
                                 <Switch
@@ -1401,69 +1363,28 @@ const DictionarySettingsTab: React.FC<Props> = ({
                             label={t('settings.dictionaryDisplayIgnoredTokenReadings')}
                             labelPlacement="start"
                         />
-                        <FormControl>
-                            <FormLabel component="legend">{t('settings.dictionaryTokenFrequencyAnnotation')}</FormLabel>
-                            <RadioGroup row={false}>
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenFrequencyAnnotation ===
-                                                TokenFrequencyAnnotation.ALWAYS
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenFrequencyAnnotation: TokenFrequencyAnnotation.ALWAYS,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenFrequencyAnnotationAlways')}
-                                />
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenFrequencyAnnotation ===
-                                                TokenFrequencyAnnotation.UNCOLLECTED_ONLY
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenFrequencyAnnotation:
-                                                        TokenFrequencyAnnotation.UNCOLLECTED_ONLY,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenFrequencyAnnotationUncollectedOnly')}
-                                />
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Radio
-                                            checked={
-                                                selectedDictionary.dictionaryTokenFrequencyAnnotation ===
-                                                TokenFrequencyAnnotation.NEVER
-                                            }
-                                            onChange={() => {
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryTokenFrequencyAnnotation: TokenFrequencyAnnotation.NEVER,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t('settings.dictionaryTokenFrequencyAnnotationNever')}
-                                />
-                            </RadioGroup>
-                        </FormControl>
+                        <SettingsRadioGroup<DictionaryTrack['dictionaryTokenFrequencyAnnotation']>
+                            labelComponent="legend"
+                            label={t('settings.dictionaryTokenFrequencyAnnotation')}
+                            value={selectedDictionary.dictionaryTokenFrequencyAnnotation}
+                            options={[
+                                {
+                                    value: TokenFrequencyAnnotation.ALWAYS,
+                                    label: t('settings.dictionaryTokenFrequencyAnnotationAlways'),
+                                },
+                                {
+                                    value: TokenFrequencyAnnotation.UNCOLLECTED_ONLY,
+                                    label: t('settings.dictionaryTokenFrequencyAnnotationUncollectedOnly'),
+                                },
+                                {
+                                    value: TokenFrequencyAnnotation.NEVER,
+                                    label: t('settings.dictionaryTokenFrequencyAnnotationNever'),
+                                },
+                            ]}
+                            onChange={(dictionaryTokenFrequencyAnnotation) =>
+                                updateTrack({ dictionaryTokenFrequencyAnnotation })
+                            }
+                        />
                     </>
                 )}
                 {!supportsDictionaryTokenAnnotationConfig && (
@@ -1496,259 +1417,51 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     </>
                 )}
                 <SettingsSection>{t('settings.coloringStrategy')}</SettingsSection>
-                <FormControl>
-                    <FormLabel component="legend">{t('settings.dictionaryTokenMatchStrategy')}</FormLabel>
-                    <RadioGroup row={false}>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryTokenMatchStrategy ===
-                                        TokenMatchStrategy.ANY_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenMatchStrategy: TokenMatchStrategy.ANY_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyAnyFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryTokenMatchStrategy ===
-                                        TokenMatchStrategy.LEMMA_OR_EXACT_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenMatchStrategy:
-                                                TokenMatchStrategy.LEMMA_OR_EXACT_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyLemmaOrExactFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryTokenMatchStrategy ===
-                                        TokenMatchStrategy.LEMMA_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenMatchStrategy: TokenMatchStrategy.LEMMA_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyLemmaFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryTokenMatchStrategy ===
-                                        TokenMatchStrategy.EXACT_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenMatchStrategy: TokenMatchStrategy.EXACT_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyExactFormCollected')}
-                        />
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup<DictionaryTrack['dictionaryTokenMatchStrategy']>
+                    labelComponent="legend"
+                    label={t('settings.dictionaryTokenMatchStrategy')}
+                    value={selectedDictionary.dictionaryTokenMatchStrategy}
+                    options={matchStrategies}
+                    onChange={(dictionaryTokenMatchStrategy) => updateTrack({ dictionaryTokenMatchStrategy })}
+                />
                 {showWordMatchAcrossScripts && renderDictionaryMatchAcrossScripts()}
                 {showTokenMatchStrategyPriority && (
-                    <FormControl>
-                        <FormLabel component="legend">{t('settings.dictionaryTokenMatchStrategyPriority')}</FormLabel>
-                        <RadioGroup row={false}>
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={
-                                            selectedDictionary.dictionaryTokenMatchStrategyPriority ===
-                                            TokenMatchStrategyPriority.EXACT
-                                        }
-                                        onChange={() => {
-                                            const newTracks = [...dictionaryTracks];
-                                            newTracks[selectedDictionaryTrack] = {
-                                                ...newTracks[selectedDictionaryTrack],
-                                                dictionaryTokenMatchStrategyPriority: TokenMatchStrategyPriority.EXACT,
-                                            };
-                                            onSettingChanged('dictionaryTracks', newTracks);
-                                        }}
-                                    />
-                                }
-                                label={t('settings.dictionaryTokenMatchStrategyPriorityExact')}
-                            />
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={
-                                            selectedDictionary.dictionaryTokenMatchStrategyPriority ===
-                                            TokenMatchStrategyPriority.LEMMA
-                                        }
-                                        onChange={() => {
-                                            const newTracks = [...dictionaryTracks];
-                                            newTracks[selectedDictionaryTrack] = {
-                                                ...newTracks[selectedDictionaryTrack],
-                                                dictionaryTokenMatchStrategyPriority: TokenMatchStrategyPriority.LEMMA,
-                                            };
-                                            onSettingChanged('dictionaryTracks', newTracks);
-                                        }}
-                                    />
-                                }
-                                label={t('settings.dictionaryTokenMatchStrategyPriorityLemma')}
-                            />
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={
-                                            selectedDictionary.dictionaryTokenMatchStrategyPriority ===
-                                            TokenMatchStrategyPriority.BEST_KNOWN
-                                        }
-                                        onChange={() => {
-                                            const newTracks = [...dictionaryTracks];
-                                            newTracks[selectedDictionaryTrack] = {
-                                                ...newTracks[selectedDictionaryTrack],
-                                                dictionaryTokenMatchStrategyPriority:
-                                                    TokenMatchStrategyPriority.BEST_KNOWN,
-                                            };
-                                            onSettingChanged('dictionaryTracks', newTracks);
-                                        }}
-                                    />
-                                }
-                                label={t('settings.dictionaryTokenMatchStrategyPriorityBestKnown')}
-                            />
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={
-                                            selectedDictionary.dictionaryTokenMatchStrategyPriority ===
-                                            TokenMatchStrategyPriority.LEAST_KNOWN
-                                        }
-                                        onChange={() => {
-                                            const newTracks = [...dictionaryTracks];
-                                            newTracks[selectedDictionaryTrack] = {
-                                                ...newTracks[selectedDictionaryTrack],
-                                                dictionaryTokenMatchStrategyPriority:
-                                                    TokenMatchStrategyPriority.LEAST_KNOWN,
-                                            };
-                                            onSettingChanged('dictionaryTracks', newTracks);
-                                        }}
-                                    />
-                                }
-                                label={t('settings.dictionaryTokenMatchStrategyPriorityLeastKnown')}
-                            />
-                        </RadioGroup>
-                    </FormControl>
+                    <SettingsRadioGroup<DictionaryTrack['dictionaryTokenMatchStrategyPriority']>
+                        labelComponent="legend"
+                        label={t('settings.dictionaryTokenMatchStrategyPriority')}
+                        value={selectedDictionary.dictionaryTokenMatchStrategyPriority}
+                        options={[
+                            {
+                                value: TokenMatchStrategyPriority.EXACT,
+                                label: t('settings.dictionaryTokenMatchStrategyPriorityExact'),
+                            },
+                            {
+                                value: TokenMatchStrategyPriority.LEMMA,
+                                label: t('settings.dictionaryTokenMatchStrategyPriorityLemma'),
+                            },
+                            {
+                                value: TokenMatchStrategyPriority.BEST_KNOWN,
+                                label: t('settings.dictionaryTokenMatchStrategyPriorityBestKnown'),
+                            },
+                            {
+                                value: TokenMatchStrategyPriority.LEAST_KNOWN,
+                                label: t('settings.dictionaryTokenMatchStrategyPriorityLeastKnown'),
+                            },
+                        ]}
+                        onChange={(dictionaryTokenMatchStrategyPriority) =>
+                            updateTrack({ dictionaryTokenMatchStrategyPriority })
+                        }
+                    />
                 )}
-                <FormControl>
-                    <FormLabel component="legend">{t('settings.dictionaryAnkiSentenceTokenMatchStrategy')}</FormLabel>
-                    <RadioGroup row={false}>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy ===
-                                        TokenMatchStrategy.ANY_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryAnkiSentenceTokenMatchStrategy:
-                                                TokenMatchStrategy.ANY_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyAnyFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy ===
-                                        TokenMatchStrategy.LEMMA_OR_EXACT_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryAnkiSentenceTokenMatchStrategy:
-                                                TokenMatchStrategy.LEMMA_OR_EXACT_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyLemmaOrExactFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy ===
-                                        TokenMatchStrategy.LEMMA_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryAnkiSentenceTokenMatchStrategy:
-                                                TokenMatchStrategy.LEMMA_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyLemmaFormCollected')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={
-                                        selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy ===
-                                        TokenMatchStrategy.EXACT_FORM_COLLECTED
-                                    }
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryAnkiSentenceTokenMatchStrategy:
-                                                TokenMatchStrategy.EXACT_FORM_COLLECTED,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenMatchStrategyExactFormCollected')}
-                        />
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup<DictionaryTrack['dictionaryAnkiSentenceTokenMatchStrategy']>
+                    labelComponent="legend"
+                    label={t('settings.dictionaryAnkiSentenceTokenMatchStrategy')}
+                    value={selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy}
+                    options={matchStrategies}
+                    onChange={(dictionaryAnkiSentenceTokenMatchStrategy) =>
+                        updateTrack({ dictionaryAnkiSentenceTokenMatchStrategy })
+                    }
+                />
                 {showSentenceMatchAcrossScripts && renderDictionaryMatchAcrossScripts()}
                 <SettingsSection ref={yomitanSectionRef}>{t('settings.dictionaryYomitanSection')}</SettingsSection>
                 {dictionaryYomitanUrlError && (
@@ -1966,53 +1679,18 @@ const DictionarySettingsTab: React.FC<Props> = ({
                         htmlInput: { min: 1, max: 36500, step: 1 },
                     }}
                 />
-                <FormControl>
-                    <FormLabel component="legend">{t('settings.dictionaryAnkiTreatSuspended')}</FormLabel>
-                    <RadioGroup row={false}>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryAnkiTreatSuspended === 'NORMAL'}
-                                    onChange={(event) => {
-                                        if (!event.target.checked) return;
-
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryAnkiTreatSuspended: 'NORMAL',
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryAnkiTreatSuspendedNormal')}
-                        />
-                        {[...Array(NUM_TOKEN_STATUSES).keys()].map((i) => {
-                            const tokenStatus: TokenStatus = NUM_TOKEN_STATUSES - 1 - i;
-                            if (tokenStatus === TokenStatus.UNCOLLECTED) return null;
-                            return (
-                                <LabelWithHoverEffect
-                                    key={i}
-                                    control={
-                                        <Radio
-                                            checked={selectedDictionary.dictionaryAnkiTreatSuspended === tokenStatus}
-                                            onChange={(event) => {
-                                                if (!event.target.checked) return;
-                                                const newTracks = [...dictionaryTracks];
-                                                newTracks[selectedDictionaryTrack] = {
-                                                    ...newTracks[selectedDictionaryTrack],
-                                                    dictionaryAnkiTreatSuspended: tokenStatus,
-                                                };
-                                                onSettingChanged('dictionaryTracks', newTracks);
-                                            }}
-                                        />
-                                    }
-                                    label={t(`settings.dictionaryTokenStatus${tokenStatus}`)}
-                                />
-                            );
-                        })}
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup<DictionaryTrack['dictionaryAnkiTreatSuspended']>
+                    labelComponent="legend"
+                    label={t('settings.dictionaryAnkiTreatSuspended')}
+                    value={selectedDictionary.dictionaryAnkiTreatSuspended}
+                    options={[
+                        { value: 'NORMAL', label: t('settings.dictionaryAnkiTreatSuspendedNormal') },
+                        ...Array.from({ length: NUM_TOKEN_STATUSES }, (_, i): TokenStatus => NUM_TOKEN_STATUSES - 1 - i)
+                            .filter((status) => status !== TokenStatus.UNCOLLECTED)
+                            .map((value) => ({ value, label: t(`settings.dictionaryTokenStatus${value}`) })),
+                    ]}
+                    onChange={(dictionaryAnkiTreatSuspended) => updateTrack({ dictionaryAnkiTreatSuspended })}
+                />
                 {supportsDictionaryWaniKani && (
                     <>
                         <SettingsSection>{t('settings.dictionaryWaniKaniSection')}</SettingsSection>
@@ -2087,96 +1765,25 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     </>
                 )}
                 <SettingsSection>{t('settings.styling')}</SettingsSection>
-                <FormControl>
-                    <FormLabel component="legend">{t('settings.dictionaryTokenStyling')}</FormLabel>
-                    <RadioGroup row={false}>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryTokenStyling === TokenStyling.TEXT}
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenStyling: TokenStyling.TEXT,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenStylingText')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryTokenStyling === TokenStyling.BACKGROUND}
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenStyling: TokenStyling.BACKGROUND,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenStylingBackground')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryTokenStyling === TokenStyling.UNDERLINE}
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenStyling: TokenStyling.UNDERLINE,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenStylingUnderline')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryTokenStyling === TokenStyling.OVERLINE}
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenStyling: TokenStyling.OVERLINE,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenStylingOverline')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={selectedDictionary.dictionaryTokenStyling === TokenStyling.OUTLINE}
-                                    onChange={() => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryTokenStyling: TokenStyling.OUTLINE,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryTokenStylingOutline')}
-                        />
-                    </RadioGroup>
+                <SettingsRadioGroup<TokenStyling>
+                    labelComponent="legend"
+                    label={t('settings.dictionaryTokenStyling')}
+                    value={selectedDictionary.dictionaryTokenStyling}
+                    onChange={(dictionaryTokenStyling) => updateTrack({ dictionaryTokenStyling })}
+                    options={[
+                        { value: TokenStyling.TEXT, label: t('settings.dictionaryTokenStylingText') },
+                        { value: TokenStyling.BACKGROUND, label: t('settings.dictionaryTokenStylingBackground') },
+                        { value: TokenStyling.UNDERLINE, label: t('settings.dictionaryTokenStylingUnderline') },
+                        { value: TokenStyling.OVERLINE, label: t('settings.dictionaryTokenStylingOverline') },
+                        { value: TokenStyling.OUTLINE, label: t('settings.dictionaryTokenStylingOutline') },
+                    ]}
+                >
                     {dictionaryTokenStylingHelperText && (
                         <Typography variant="caption" color="textSecondary">
                             {dictionaryTokenStylingHelperText}
                         </Typography>
                     )}
-                </FormControl>
+                </SettingsRadioGroup>
                 {selectedDictionaryShowThickness && (
                     <SettingsTextField
                         type="number"

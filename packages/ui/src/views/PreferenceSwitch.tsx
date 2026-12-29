@@ -12,11 +12,13 @@ export default function PreferenceSwitch({
   role = "switch",
   inputFirst,
   inputClassName,
+  inputId,
+  describedBy,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   children: ReactNode;
-  className: string;
+  className?: string;
   label?: string;
   hidden?: boolean;
   disabled?: boolean;
@@ -24,11 +26,15 @@ export default function PreferenceSwitch({
   role?: "checkbox" | "switch";
   inputFirst?: boolean;
   inputClassName?: string;
+  inputId?: string;
+  describedBy?: string;
 }) {
   const input = (
     <input
       type="checkbox"
       className={inputClassName}
+      id={inputId}
+      aria-describedby={describedBy}
       role={role}
       checked={checked}
       aria-label={label}
