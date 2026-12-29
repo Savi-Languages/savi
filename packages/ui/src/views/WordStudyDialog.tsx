@@ -1,5 +1,4 @@
 import { useStudyProgress } from "../lib/studyProgress";
-import { speak, speechAvailable } from "../lib/speech";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import "./studySheet.css";
 import LoadingLabel from "./LoadingLabel";
@@ -28,6 +27,8 @@ import ReaderQuestions from "./ReaderQuestions";
 import SelectionMeaning from "./SelectionMeaning";
 import { learnerKey, observe } from "../lib/localEvidence";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import DictionaryCopyButton from "./DictionaryCopyButton";
+import DictionaryHeadword from "./DictionaryHeadword";
 import DictionaryMeanings from "./DictionaryMeanings";
 import { verifiedReading } from "../lib/readerPronunciation";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
@@ -737,8 +738,9 @@ function WordDetails({
   const interacted = useRef(false);
   const [dictionarySaved, setDictionarySaved] = useState(false);
   const [dictionaryOffline, setDictionaryOffline] = useState(false);
-  const [dictionaryCopyBusy, setDictionaryCopyBusy] = useState(false);
-  const [dictionaryCopyError, setDictionaryCopyError] = useState("");
+  const [dictionaryCopyError, setDictionaryCopyError] = useState<
+    "save" | "change"
+  >();
   const [showExamples, setShowExamples] = useState(false);
   const [notes, setNotes] = useState("");
   const [fragment, setFragment] = useState("");
@@ -751,8 +753,6 @@ function WordDetails({
     selected: token?.text,
     offset: selectionStart,
   };
-  const voiceRequest = useRef(0);
-  const [voiceError, setVoiceError] = useState(false);
   const [dictionaryError, setDictionaryError] = useState("");
   const [lookupRevision, setLookupRevision] = useState(0);
   const word = token?.lemma ?? token?.text ?? "";
@@ -859,26 +859,6 @@ function WordDetails({
       alive = false;
     };
   }, [item.lang, token, lookupRevision, studyCache]);
-  async function updateDictionaryCopy() {
-    if (!studyCache || !dictionary || dictionaryCopyBusy) return;
-    setDictionaryCopyBusy(true);
-    setDictionaryCopyError("");
-    try {
-      if (dictionarySaved) {
-        await studyCache.removeDictionary(item.lang, word);
-        setDictionarySaved(false);
-      } else if (await studyCache.saveDictionary(item.lang, word, dictionary)) {
-        setDictionarySaved(true);
-      } else {
-        setDictionaryCopyError("Couldn’t save this definition offline.");
-      }
-    } catch {
-      setDictionaryCopyError("Couldn’t change the saved definition.");
-    } finally {
-      setDictionaryCopyBusy(false);
-    }
-  }
-
   const missing = dictionary?.entries.length === 0;
   async function lookupPieces(choice: ReadingToken) {
     const words = await rangeWords(
@@ -1039,36 +1019,13 @@ function WordDetails({
       }}
     >
       {token && (
-        <div className="study-entry">
-          <strong lang={item.lang}>{token.text}</strong>
-          <span lang={item.lang}>{studyReading}</span>
-          {wordAudio ||
-            (speechAvailable() && (
-              <button
-                type="button"
-                aria-label="Hear pronunciation"
-                onClick={() => {
-                  const request = ++voiceRequest.current;
-                  let heard = false;
-                  setVoiceError(false);
-                  speak(studyReading || token.text, item.lang, {
-                    onStart: () => {
-                      heard = true;
-                    },
-                    onDone: () => {
-                      if (!heard && request === voiceRequest.current)
-                        setVoiceError(true);
-                    },
-                  });
-                }}
-              >
-                <Icon name="volume" size={20} />
-              </button>
-            ))}
-          {voiceError && (
-            <small role="status">No voice available for this word.</small>
-          )}
-        </div>
+        <DictionaryHeadword
+          variant="study"
+          lang={item.lang}
+          term={token.text}
+          reading={studyReading}
+          audio={wordAudio}
+        />
       )}
       {token?.lemma &&
         token.lemma !== token.text &&
@@ -1138,14 +1095,23 @@ function WordDetails({
           <section aria-label="Dictionary details">
             {dictionaryError && <p>{dictionaryError}</p>}
             {shownDictionary && studyCache && (
-              <button
-                disabled={dictionaryCopyBusy}
-                onClick={() => void updateDictionaryCopy()}
-              >
-                {dictionarySaved ? "Remove saved copy" : "Save offline"}
-              </button>
+              <DictionaryCopyButton
+                cache={studyCache}
+                data={shownDictionary}
+                lang={item.lang}
+                term={word}
+                saved={dictionarySaved}
+                onSavedChange={setDictionarySaved}
+                onError={setDictionaryCopyError}
+              />
             )}
-            {dictionaryCopyError && <p role="alert">{dictionaryCopyError}</p>}
+            {dictionaryCopyError && (
+              <p role="alert">
+                {dictionaryCopyError === "save"
+                  ? "Couldn’t save this definition offline."
+                  : "Couldn’t change the saved definition."}
+              </p>
+            )}
           </section>
         </details>
       )}

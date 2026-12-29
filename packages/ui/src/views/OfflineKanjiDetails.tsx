@@ -1,3 +1,4 @@
+import KanjiBreakdown from "./KanjiBreakdown";
 import KanjiCard from "./KanjiCard";
 import { useEffect, useState } from "react";
 const readingsUrl = new URL(
@@ -145,10 +146,8 @@ export default function OfflineKanjiDetails({
       ? "Kanji and mnemonics"
       : "Kanji breakdown";
   return (
-    <section aria-label={title} className="coast-kanji-grid">
-      <h3>{title}</h3>
-      <div className="coast-kanji-list">{characters.map(card)}</div>
-      {!coast && credits}
-    </section>
+    <KanjiBreakdown title={title} credits={coast ? undefined : credits}>
+      {characters.map(card)}
+    </KanjiBreakdown>
   );
 }

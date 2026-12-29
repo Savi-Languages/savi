@@ -1,7 +1,8 @@
-import { speak, speechAvailable } from "../lib/speech";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DictResponse } from "../lib/types";
 import type { ReadingStudyCache } from "../lib/readingStudyCache";
+import DictionaryCopyButton from "./DictionaryCopyButton";
+import DictionaryHeadword from "./DictionaryHeadword";
 import DictionaryMeanings from "./DictionaryMeanings";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import ReadingDialog from "./ReadingDialog";
@@ -30,7 +31,6 @@ export default function DictionarySheet({
 }) {
   const [panel, open] = useState<"kanji" | "offline">();
   const [saved, setSaved] = useState<boolean>();
-  const [busy, wait] = useState(false);
   const [failed, fail] = useState(false);
   useEffect(() => {
     let live = true;
@@ -47,25 +47,6 @@ export default function DictionarySheet({
       live = false;
     };
   }, [cache, word, data.lang]);
-  async function update() {
-    if (!cache || busy) return;
-    wait(true);
-    fail(false);
-    try {
-      if (saved) {
-        await cache.removeDictionary(data.lang, word);
-        onRemoved?.();
-      } else if (!(await cache.saveDictionary(data.lang, word, data))) {
-        fail(true);
-        return;
-      }
-      setSaved(!saved);
-    } catch {
-      fail(true);
-    } finally {
-      wait(false);
-    }
-  }
   return (
     <ReadingDialog
       title="Dictionary"
@@ -73,26 +54,30 @@ export default function DictionarySheet({
       onClose={close}
       footer={
         cache && saved !== undefined ? (
-          <button className="dict-save" disabled={busy} onClick={update}>
-            {saved ? "Remove saved copy" : "Save offline"}
-          </button>
+          <DictionaryCopyButton
+            cache={cache}
+            data={data}
+            lang={data.lang}
+            term={word}
+            saved={saved}
+            className="dict-save"
+            onSavedChange={(next) => {
+              if (!next) onRemoved?.();
+              setSaved(next);
+            }}
+            onError={(error) => fail(!!error)}
+          />
         ) : undefined
       }
     >
       <div className="dict-view">
-        <div className="dict-term">
-          <strong lang={data.lang}>{word}</strong>
-          <span>{reading}</span>
-          {audio ||
-            (speechAvailable() && (
-              <button
-                aria-label="Play word"
-                onClick={() => speak(reading || word, data.lang)}
-              >
-                <Icon name="volume" />
-              </button>
-            ))}
-        </div>
+        <DictionaryHeadword
+          variant="sheet"
+          lang={data.lang}
+          term={word}
+          reading={reading}
+          audio={audio}
+        />
         <h3>English definitions</h3>
         <DictionaryMeanings data={data} reading={reading} offline={offline} />
         {data.lang === "ja" && (

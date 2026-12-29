@@ -1,8 +1,17 @@
 import { useState } from "react";
 import { partOfSpeechLabel } from "../lib/partOfSpeech";
 import type { DictEntry, DictResponse } from "../lib/types";
+import "../coast/dictionary-meanings.css";
 
-function Meanings({ entry, reading }: { entry: DictEntry; reading?: string }) {
+function Meanings({
+  entry,
+  lang,
+  reading,
+}: {
+  entry: DictEntry;
+  lang: string;
+  reading?: string;
+}) {
   const other = entry.readings.filter((r) => r !== reading);
   const [expanded, setExpanded] = useState(false);
   const groups: { label: string; start: number; meanings: string[] }[] = [];
@@ -19,7 +28,9 @@ function Meanings({ entry, reading }: { entry: DictEntry; reading?: string }) {
   return (
     <section className="reader-meanings" aria-label="Dictionary meanings">
       {other.length > 0 && (
-        <p className="reading-dict-reading">{other.join(" · ")}</p>
+        <p className="reading-dict-reading" lang={lang}>
+          {other.join(" · ")}
+        </p>
       )}
       {groups.map(({ label, start, meanings }) => (
         <div key={start}>
@@ -45,7 +56,7 @@ export default function DictionaryMeanings({
   offline = false,
   reading,
 }: {
-  data: DictResponse;
+  data: Pick<DictResponse, "lang" | "entries">;
   offline?: boolean;
   reading?: string;
 }) {
@@ -53,7 +64,7 @@ export default function DictionaryMeanings({
   return (
     <div className="reader-definitions">
       {data.entries.map((entry, i) => (
-        <Meanings reading={reading} entry={entry} key={i} />
+        <Meanings reading={reading} entry={entry} lang={data.lang} key={i} />
       ))}
       {data.lang === "ja" && offline && <small>Offline dictionary</small>}
     </div>
