@@ -1,9 +1,9 @@
 import type { ComponentProps, HTMLAttributes, ReactNode, Ref } from "react";
-import Icon from "../views/Icon";
-import BookCover from "../views/BookCover";
-import ChoiceGroup from "./ChoiceGroup";
-import { Glyph } from "./studio/Glyph";
-import "./book.css";
+import Icon from "./Icon";
+import BookCover from "./BookCover";
+import ChoiceGroup from "../coast/ChoiceGroup";
+import { Glyph } from "../coast/studio/Glyph";
+import "../coast/book.css";
 import "../reading.css";
 
 const modes = [

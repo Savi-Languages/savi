@@ -1,5 +1,5 @@
 import { memo, useCallback, useId, type ComponentProps } from "react";
-import { Passage } from "../coast/ReadListenPage";
+import { Passage } from "./ReadListenPage";
 import { PassageTranslation, type TranslationState } from "./PassageText";
 import LineFlagButton from "./LineFlagButton";
 import { formatDuration } from "../lib/format";
