@@ -671,22 +671,10 @@ export const textSubtitleSettingsKeys: (keyof TextSubtitleSettings)[] = Object.k
 ) as (keyof TextSubtitleSettings)[];
 
 const subtitleSettingsKeysObject: { [key in keyof SubtitleSettings]: boolean } = {
-    subtitleColor: true,
-    subtitleSize: true,
-    subtitleThickness: true,
-    subtitleOutlineThickness: true,
-    subtitleOutlineColor: true,
-    subtitleShadowThickness: true,
-    subtitleShadowColor: true,
-    subtitleBackgroundOpacity: true,
-    subtitleBackgroundColor: true,
-    subtitleFontFamily: true,
-    subtitleCustomStyles: true,
-    subtitleBlur: true,
+    ...textSubtitleSettingsKeysObject,
     imageBasedSubtitleScaleFactor: true,
     subtitlePositionOffset: true, // bottom offset; name kept for backwards compatibility
     topSubtitlePositionOffset: true,
-    subtitleAlignment: true,
     subtitleTracksV2: true,
     subtitlesWidth: true,
 };
@@ -697,6 +685,10 @@ export const subtitleSettingsKeys: (keyof SubtitleSettings)[] = Object.keys(
 
 export const extractAnkiSettings = <T extends AnkiSettings>(settings: T): AnkiSettings => {
     return Object.fromEntries(ankiSettingsKeys.map((k) => [k, settings[k]])) as unknown as AnkiSettings;
+};
+
+export const extractSubtitleSettings = (settings: SubtitleSettings): SubtitleSettings => {
+    return Object.fromEntries(subtitleSettingsKeys.map((key) => [key, settings[key]])) as unknown as SubtitleSettings;
 };
 
 export interface CustomStyle {

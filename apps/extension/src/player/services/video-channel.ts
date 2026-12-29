@@ -38,7 +38,15 @@ import {
     SaveTokenLocalToVideoMessage,
     IndexedSubtitleModel,
 } from '@/lib';
-import { AnkiSettings, ApplyStrategy, MiscSettings, SubtitleSettings, TokenState, TokenStatus } from '@/lib/settings';
+import {
+    AnkiSettings,
+    ApplyStrategy,
+    MiscSettings,
+    SubtitleSettings,
+    TokenState,
+    TokenStatus,
+    extractSubtitleSettings,
+} from '@/lib/settings';
 import { VideoProtocol } from './video-protocol';
 
 export default class VideoChannel {
@@ -483,48 +491,9 @@ export default class VideoChannel {
     }
 
     subtitleSettings(settings: SubtitleSettings) {
-        const {
-            subtitleColor,
-            subtitleSize,
-            subtitleThickness,
-            subtitleOutlineThickness,
-            subtitleOutlineColor,
-            subtitleShadowThickness,
-            subtitleShadowColor,
-            subtitleBackgroundOpacity,
-            subtitleBackgroundColor,
-            subtitleFontFamily,
-            subtitleCustomStyles,
-            subtitleBlur,
-            imageBasedSubtitleScaleFactor,
-            subtitleAlignment,
-            subtitleTracksV2,
-            subtitlePositionOffset: bottomSubtitlePositionOffset,
-            topSubtitlePositionOffset,
-            subtitlesWidth,
-        } = settings;
         const message: SubtitleSettingsToVideoMessage = {
             command: 'subtitleSettings',
-            value: {
-                subtitleColor,
-                subtitleSize,
-                subtitleThickness,
-                subtitleOutlineThickness,
-                subtitleOutlineColor,
-                subtitleShadowThickness,
-                subtitleShadowColor,
-                subtitleBackgroundOpacity,
-                subtitleBackgroundColor,
-                subtitleFontFamily,
-                subtitleCustomStyles,
-                subtitleBlur,
-                imageBasedSubtitleScaleFactor,
-                subtitleAlignment,
-                subtitleTracksV2,
-                subtitlePositionOffset: bottomSubtitlePositionOffset,
-                topSubtitlePositionOffset,
-                subtitlesWidth,
-            },
+            value: extractSubtitleSettings(settings),
         };
         this.protocol.postMessage(message);
     }

@@ -22,7 +22,6 @@ import {
     sortDictionaryStatisticsSentenceBucketEntries,
 } from '@/lib/dictionary-statistics';
 import {
-    getAnnotationsHtml,
     renderRichTextWindow,
     emptyRichTextWindow,
     RichTextWindow,
@@ -52,7 +51,7 @@ import ButtonGroup from '@mui/material/ButtonGroup';
 import SortIcon from '@mui/icons-material/Sort';
 import Toolbar from '@mui/material/Toolbar';
 import { DictionaryTrack, TokenAnnotationConfig, tokenAnnotationStyleValues } from '@/lib/settings';
-import '@/player/components/subtitles.css';
+import AnnotatedSubtitleText from './AnnotatedSubtitleText';
 
 interface Props {
     open: boolean;
@@ -201,11 +200,10 @@ const SentenceRowCells = React.memo(function SentenceRowCells({
                     whiteSpace: 'pre-wrap',
                 }}
             >
-                <span
+                <AnnotatedSubtitleText
                     style={tokenAnnotationStyleValues(tokenAnnotationConfig) as React.CSSProperties}
-                    dangerouslySetInnerHTML={{
-                        __html: getAnnotationsHtml(sentence.text, rendered?.richText, rendered?.richTextOnHover),
-                    }}
+                    text={sentence.text}
+                    {...rendered}
                 />
             </TableCell>
             <TableCell sx={{ verticalAlign: 'top', p: 0.5, textAlign: 'center' }}>
