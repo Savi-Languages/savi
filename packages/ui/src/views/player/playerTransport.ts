@@ -22,7 +22,7 @@ import type { usePlayerSeeking } from "./playerSeeking";
 import type { usePlayerViewport } from "./playerTranscript";
 import type { usePlayerControls } from "./playerViewState";
 import type { PlayerViewProps } from "./playerViewTypes";
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 export function playPlayerSentence(
   preview: SentencePreview,
@@ -178,6 +178,7 @@ export function usePlayerTransport({
     [beforeSleepPlay, handoff, recoverAudio, updateFallback],
   );
 
+  const preparedPreview = useRef<(() => boolean) | null>(null);
   const playPreview = useCallback(() => {
     if (!handoff || covered || competing.current) return;
     if (cancelPreview.current) {
@@ -187,10 +188,10 @@ export function usePlayerTransport({
     const audio = audioRef.current;
     setPlaybackNotice(null);
     if (!audioSrc && (!audio || episode.source !== "daemon")) {
-      // Drive token minting and downloads may outlast a browser gesture.
       const controller = new AbortController();
       const cancel = () => {
         controller.abort();
+        preparedPreview.current = null;
         cancelPreview.current = null;
         setPreviewBusy(false);
         setPlaybackNotice(null);
@@ -203,15 +204,13 @@ export function usePlayerTransport({
       setPlaybackNotice("Preparing audio…");
       void resolveAudioUrl(episode, controller.signal).then(
         (resolved) => {
-          if (!finish()) {
+          if (controller.signal.aborted) {
             resolved.revoke?.();
             return;
           }
-          cancelPreview.current = null;
-          setPreviewBusy(false);
+          preparedPreview.current = finish;
           revokePreview.current = resolved.revoke;
           setAudioSrc(resolved.url);
-          setPlaybackNotice("Audio is ready. Tap Play to listen.");
         },
         (reason: unknown) => {
           if (!finish()) return;
@@ -259,7 +258,8 @@ export function usePlayerTransport({
       restoredRef.current = true;
       restoreAnchorRef.current = ms;
     }
-    // Call play in the gesture, on the element that will own playback.
+    // Ready sources play in the gesture. If a browser blocks a delayed
+    // start, reportPlayFailure lets the learner retry on this same element.
     void audio.play().then(
       () => {
         if (!finish()) return;
@@ -288,6 +288,18 @@ export function usePlayerTransport({
     onPlayRequest,
     reportPlayFailure,
   ]);
+
+  // Wait for React to attach the URL before playing. Keep the request
+  // cancellable through that commit and consume the original tap only once.
+  useLayoutEffect(() => {
+    if (!audioSrc || !preparedPreview.current) return;
+    const finish = preparedPreview.current;
+    preparedPreview.current = null;
+    if (!finish()) return;
+    cancelPreview.current = null;
+    setPreviewBusy(false);
+    playPreview();
+  }, [audioSrc, playPreview]);
 
   // A failed element can still report paused=false. Use the visible action
   // so both the button and Space can restart playback after an error.
