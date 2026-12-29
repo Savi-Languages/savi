@@ -34,7 +34,7 @@ test.each([false, true])('loads the shared frame shell in Firefox: %s', async (f
         const ankiPage = documentInFrame(anki.frame!);
 
         expect(fetchLocalization).toHaveBeenCalledWith('es');
-        expect(ankiPage.title).toBe('asbplayer - Anki');
+        expect(ankiPage.title).toBe('Savi - Anki');
         expect(ankiPage.getElementById('root')?.getAttribute('style')).toBe('width:100%;height:100vh;');
         expect(JSON.parse(ankiPage.getElementById('loc')!.textContent!)).toEqual(localization);
         expect(ankiPage.querySelector('[type="module"]')?.getAttribute('src')).toBe(
@@ -44,7 +44,7 @@ test.each([false, true])('loads the shared frame shell in Firefox: %s', async (f
 
         await notification.bind();
         const notificationPage = documentInFrame(notification.frame!);
-        expect(notificationPage.title).toBe('asbplayer');
+        expect(notificationPage.title).toBe('Savi');
         expect(notificationPage.querySelector('[type="module"]')?.getAttribute('src')).toBe(
             'https://extension.test/notification-ui.js'
         );
