@@ -1,3 +1,4 @@
+import SettingsConnectionRefresh from './SettingsConnectionRefresh';
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import LabelWithHoverEffect from './LabelWithHoverEffect';
@@ -1015,6 +1016,26 @@ const DictionarySettingsTab: React.FC<Props> = ({
     const selectedTokenAnnotationTargetIndex = tokenAnnotationTargets.findIndex(
         ({ target }) => target === tokenAnnotationTarget
     );
+    const dictionaryHighlightSwitch = (
+        <SwitchLabelWithHoverEffect
+            control={
+                <Switch
+                    checked={selectedDictionary.dictionaryHighlightOnHover}
+                    onChange={(e) => {
+                        const newTracks = [...dictionaryTracks];
+                        newTracks[selectedDictionaryTrack] = {
+                            ...newTracks[selectedDictionaryTrack],
+                            dictionaryHighlightOnHover: e.target.checked,
+                        };
+                        onSettingChanged('dictionaryTracks', newTracks);
+                    }}
+                />
+            }
+            label={t('settings.dictionaryHighlightOnHover')}
+            labelPlacement="start"
+        />
+    );
+
     return (
         <>
             <DictionaryImport
@@ -1471,23 +1492,7 @@ const DictionarySettingsTab: React.FC<Props> = ({
                             label={t('settings.dictionaryColorizeOnHoverOnly')}
                             labelPlacement="start"
                         />
-                        <SwitchLabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={selectedDictionary.dictionaryHighlightOnHover}
-                                    onChange={(e) => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryHighlightOnHover: e.target.checked,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryHighlightOnHover')}
-                            labelPlacement="start"
-                        />
+                        {dictionaryHighlightSwitch}
                     </>
                 )}
                 <SettingsSection>{t('settings.coloringStrategy')}</SettingsSection>
@@ -1774,13 +1779,7 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     }}
                     slotProps={{
                         input: {
-                            endAdornment: (
-                                <InputAdornment position="end">
-                                    <IconButton onClick={dictionaryRequestYomitan}>
-                                        <RefreshIcon />
-                                    </IconButton>
-                                </InputAdornment>
-                            ),
+                            endAdornment: <SettingsConnectionRefresh onRefresh={dictionaryRequestYomitan} />,
                         },
                     }}
                 />
@@ -2206,23 +2205,7 @@ const DictionarySettingsTab: React.FC<Props> = ({
                 )}
                 {supportsDictionaryTokenAnnotationConfig && (
                     <>
-                        <SwitchLabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={selectedDictionary.dictionaryHighlightOnHover}
-                                    onChange={(e) => {
-                                        const newTracks = [...dictionaryTracks];
-                                        newTracks[selectedDictionaryTrack] = {
-                                            ...newTracks[selectedDictionaryTrack],
-                                            dictionaryHighlightOnHover: e.target.checked,
-                                        };
-                                        onSettingChanged('dictionaryTracks', newTracks);
-                                    }}
-                                />
-                            }
-                            label={t('settings.dictionaryHighlightOnHover')}
-                            labelPlacement="start"
-                        />
+                        {dictionaryHighlightSwitch}
                         <SettingsGroups
                             groupLabels={tokenAnnotationTargets.map(({ labelKey }) => t(labelKey))}
                             selectedGroupIndex={selectedTokenAnnotationTargetIndex}

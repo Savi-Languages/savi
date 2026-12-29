@@ -23,6 +23,7 @@ configureSpeechHost(nativeSpeech);
 import { createRoot } from "react-dom/client";
 import {
   AuthGate,
+  AuthMessage,
   App as SaviApp,
   api,
   daemonApi,
@@ -262,12 +263,10 @@ function MobileApp() {
   }, []);
   if (!auth)
     return (
-      <div className="auth">
-        <p>
-          This build is missing its public account configuration. Rebuild with
-          the existing Savi Supabase configuration.
-        </p>
-      </div>
+      <AuthMessage plain>
+        This build is missing its public account configuration. Rebuild with
+        the existing Savi Supabase configuration.
+      </AuthMessage>
     );
   return (
     <>

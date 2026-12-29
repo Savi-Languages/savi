@@ -1,18 +1,17 @@
+import SettingsConnectionRefresh from './SettingsConnectionRefresh';
+import AnkiFieldTutorialBubble from './AnkiFieldTutorialBubble';
 import FormHelperText from '@mui/material/FormHelperText';
 import AnkiConnectTutorialBubble from './AnkiConnectTutorialBubble';
-import DeckFieldTutorialBubble from './DeckFieldTutorialBubble';
 import SettingsTextField from './SettingsTextField';
 import { Trans, useTranslation } from 'react-i18next';
 import AnkiSelect from './AnkiSelect';
 import React, { useCallback, useEffect, useState } from 'react';
 import TutorialBubble from './TutorialBubble';
 import AddIcon from '@mui/icons-material/Add';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
-import NoteTypeTutorialBubble from './NoteTypeTutorialBubble';
 import ListField from './ListField';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
@@ -420,13 +419,7 @@ const AnkiSettingsTab: React.FC<Props> = ({
                     onChange={(event) => onSettingChanged('ankiConnectUrl', event.target.value)}
                     slotProps={{
                         input: {
-                            endAdornment: (
-                                <InputAdornment position="end">
-                                    <IconButton onClick={requestAnkiConnect}>
-                                        <RefreshIcon />
-                                    </IconButton>
-                                </InputAdornment>
-                            ),
+                            endAdornment: <SettingsConnectionRefresh onRefresh={requestAnkiConnect} />,
                         },
                     }}
                 />
@@ -477,11 +470,12 @@ const AnkiSettingsTab: React.FC<Props> = ({
                     />
                 </FormHelperText>
             )}
-            <DeckFieldTutorialBubble
+            <AnkiFieldTutorialBubble
+                field="deck"
                 show={tutorialStep === TutorialStep.deck && !ankiConnectUrlError && !deck}
                 disabled={!inTutorial}
-                noDecks={deckNames === undefined || deckNames.length === 0}
-                onCreateDefaultDeck={handleCreateDefaultDeck}
+                noOptions={deckNames === undefined || deckNames.length === 0}
+                onCreateDefault={handleCreateDefaultDeck}
             >
                 <AnkiSelect
                     label={t('settings.deck')}
@@ -494,12 +488,13 @@ const AnkiSettingsTab: React.FC<Props> = ({
                         }
                     }}
                 />
-            </DeckFieldTutorialBubble>
-            <NoteTypeTutorialBubble
+            </AnkiFieldTutorialBubble>
+            <AnkiFieldTutorialBubble
+                field="noteType"
                 show={tutorialStep === TutorialStep.noteType && Boolean(deck) && !noteType}
                 disabled={!inTutorial}
-                noNoteTypes={modelNames === undefined || modelNames.length === 0}
-                onCreateDefaultNoteType={handleCreateDefaultNoteType}
+                noOptions={modelNames === undefined || modelNames.length === 0}
+                onCreateDefault={handleCreateDefaultNoteType}
             >
                 <AnkiSelect
                     label={t('settings.noteType')}
@@ -512,7 +507,7 @@ const AnkiSettingsTab: React.FC<Props> = ({
                         }
                     }}
                 />
-            </NoteTypeTutorialBubble>
+            </AnkiFieldTutorialBubble>
             {ankiFieldModels.map((model, index) => {
                 const key = model.custom ? `custom_${model.key}` : `standard_${model.key}`;
                 const handleOrderChange =

@@ -1,9 +1,9 @@
+import SettingsRadioGroup from './SettingsRadioGroup';
+import SettingsConnectionRefresh from './SettingsConnectionRefresh';
 import Button from '@mui/material/Button';
 import FormControl from '@mui/material/FormControl';
 import FormLabel from '@mui/material/FormLabel';
 import MenuItem from '@mui/material/MenuItem';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Switch from '@mui/material/Switch';
 import Stack from '@mui/material/Stack';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -11,7 +11,6 @@ import FormGroup from '@mui/material/FormGroup';
 import Checkbox from '@mui/material/Checkbox';
 import SettingsTextField from './SettingsTextField';
 import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
 import {
     AsbplayerSettings,
     exportSettings,
@@ -26,9 +25,6 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SubtitleHtml } from '@/lib';
 import { WebSocketClient } from '@/lib/web-socket-client';
-import InputAdornment from '@mui/material/InputAdornment';
-import IconButton from '@mui/material/IconButton';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import SettingsSection from './SettingsSection';
 import CompanionPlayerSettings from './CompanionPlayerSettings';
 import { VideoSubtitleSplitBehavior } from '@/lib/settings';
@@ -144,31 +140,16 @@ const MiscSettingTab: React.FC<Props> = ({
         <>
             <Stack spacing={1}>
                 <SettingsSection>{t('settings.ui')}</SettingsSection>
-                <FormControl>
-                    <FormLabel>{t('settings.theme')}</FormLabel>
-                    <RadioGroup row>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={themeType === 'light'}
-                                    value="light"
-                                    onChange={(event) => event.target.checked && onSettingChanged('themeType', 'light')}
-                                />
-                            }
-                            label={t('settings.themeLight')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={themeType === 'dark'}
-                                    value="dark"
-                                    onChange={(event) => event.target.checked && onSettingChanged('themeType', 'dark')}
-                                />
-                            }
-                            label={t('settings.themeDark')}
-                        />
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup
+                    label={t('settings.theme')}
+                    row
+                    value={themeType}
+                    onChange={(choice) => onSettingChanged('themeType', choice)}
+                    options={[
+                        { value: 'light', label: t('settings.themeLight') },
+                        { value: 'dark', label: t('settings.themeDark') },
+                    ]}
+                />
                 <SettingsTextField
                     select
                     label={t('settings.language')}
@@ -323,35 +304,16 @@ const MiscSettingTab: React.FC<Props> = ({
                     color="primary"
                     onChange={(event) => onSettingChanged('subtitleRegexFilterTextReplacement', event.target.value)}
                 />
-                <FormControl>
-                    <FormLabel>{t('settings.subtitleHtml')}</FormLabel>
-                    <RadioGroup row>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={subtitleHtml === SubtitleHtml.remove}
-                                    value={SubtitleHtml.remove}
-                                    onChange={(event) =>
-                                        event.target.checked && onSettingChanged('subtitleHtml', SubtitleHtml.remove)
-                                    }
-                                />
-                            }
-                            label={t('settings.subtitleHtmlRemove')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={subtitleHtml === SubtitleHtml.render}
-                                    value={SubtitleHtml.render}
-                                    onChange={(event) =>
-                                        event.target.checked && onSettingChanged('subtitleHtml', SubtitleHtml.render)
-                                    }
-                                />
-                            }
-                            label={t('settings.subtitleHtmlRender')}
-                        />
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup
+                    label={t('settings.subtitleHtml')}
+                    row
+                    value={subtitleHtml}
+                    onChange={(choice) => onSettingChanged('subtitleHtml', choice)}
+                    options={[
+                        { value: SubtitleHtml.remove, label: t('settings.subtitleHtmlRemove') },
+                        { value: SubtitleHtml.render, label: t('settings.subtitleHtmlRender') },
+                    ]}
+                />
                 <SwitchLabelWithHoverEffect
                     control={
                         <Switch
@@ -363,50 +325,17 @@ const MiscSettingTab: React.FC<Props> = ({
                     labelPlacement="start"
                 />
                 {(!extensionInstalled || extensionSupportsPauseOnHover) && (
-                    <FormControl>
-                        <FormLabel component="legend">{t('settings.pauseOnHoverMode')}</FormLabel>
-                        <RadioGroup row={false}>
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={pauseOnHoverMode === PauseOnHoverMode.disabled}
-                                        value={PauseOnHoverMode.disabled}
-                                        onChange={(event) =>
-                                            event.target.checked &&
-                                            onSettingChanged('pauseOnHoverMode', PauseOnHoverMode.disabled)
-                                        }
-                                    />
-                                }
-                                label={t('pauseOnHoverMode.disabled')}
-                            />
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={pauseOnHoverMode === PauseOnHoverMode.inAndOut}
-                                        value={PauseOnHoverMode.inAndOut}
-                                        onChange={(event) =>
-                                            event.target.checked &&
-                                            onSettingChanged('pauseOnHoverMode', PauseOnHoverMode.inAndOut)
-                                        }
-                                    />
-                                }
-                                label={t('pauseOnHoverMode.inAndOut')}
-                            />
-                            <LabelWithHoverEffect
-                                control={
-                                    <Radio
-                                        checked={pauseOnHoverMode === PauseOnHoverMode.inNotOut}
-                                        value={PauseOnHoverMode.inNotOut}
-                                        onChange={(event) =>
-                                            event.target.checked &&
-                                            onSettingChanged('pauseOnHoverMode', PauseOnHoverMode.inNotOut)
-                                        }
-                                    />
-                                }
-                                label={t('pauseOnHoverMode.inNotOut')}
-                            />
-                        </RadioGroup>
-                    </FormControl>
+                    <SettingsRadioGroup
+                        label={t('settings.pauseOnHoverMode')}
+                        labelComponent="legend"
+                        value={pauseOnHoverMode}
+                        onChange={(choice) => onSettingChanged('pauseOnHoverMode', choice)}
+                        options={[
+                            { value: PauseOnHoverMode.disabled, label: t('pauseOnHoverMode.disabled') },
+                            { value: PauseOnHoverMode.inAndOut, label: t('pauseOnHoverMode.inAndOut') },
+                            { value: PauseOnHoverMode.inNotOut, label: t('pauseOnHoverMode.inNotOut') },
+                        ]}
+                    />
                 )}
                 <SettingsSection>{t('settings.webSocketInterface')}</SettingsSection>
                 <SwitchLabelWithHoverEffect
@@ -430,13 +359,7 @@ const MiscSettingTab: React.FC<Props> = ({
                     helperText={webSocketServerUrlHelperText}
                     slotProps={{
                         input: {
-                            endAdornment: (
-                                <InputAdornment position="end">
-                                    <IconButton onClick={pingWebSocketServer}>
-                                        <RefreshIcon />
-                                    </IconButton>
-                                </InputAdornment>
-                            ),
+                            endAdornment: <SettingsConnectionRefresh onRefresh={pingWebSocketServer} />,
                         },
                     }}
                 />

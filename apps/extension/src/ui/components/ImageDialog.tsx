@@ -1,3 +1,4 @@
+import { timestampSliderLabel, timestampSliderTooltip } from './TimestampSliderLabel';
 import React, { useState, useLayoutEffect } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
 import Card from '@mui/material/Card';
@@ -6,8 +7,6 @@ import { MediaFragment } from '@/lib';
 import { useImageData } from '@/lib/hooks/use-image-data';
 import Slider from '@mui/material/Slider';
 import Modal from '@mui/material/Modal';
-import { humanReadableTime } from '@/lib/util';
-import Tooltip from './Tooltip';
 
 interface ImageDimensions {
     width: number;
@@ -50,19 +49,7 @@ interface Props {
     onTimestampIntervalChange?: (timestampInterval: number[]) => void;
 }
 
-interface ValueLabelComponentProps {
-    children: React.ReactElement;
-    open: boolean;
-    value: number;
-}
-
-const ValueLabelComponent = ({ children, open, value }: ValueLabelComponentProps) => {
-    return (
-        <Tooltip open={open} enterTouchDelay={0} placement="bottom" title={value}>
-            {children}
-        </Tooltip>
-    );
-};
+const ValueLabelComponent = timestampSliderTooltip('bottom');
 
 export default function ImageDialog({
     open,
@@ -130,7 +117,7 @@ export default function ImageDialog({
                             onChange={(_: unknown, newValue: number | number[]) =>
                                 onTimestampChange(newValue as number)
                             }
-                            valueLabelFormat={(v) => humanReadableTime(v, true)}
+                            valueLabelFormat={timestampSliderLabel}
                             valueLabelDisplay="on"
                             track={false}
                         />
@@ -145,7 +132,7 @@ export default function ImageDialog({
                             onChange={(_: unknown, newValue: number | number[]) =>
                                 onTimestampIntervalChange(newValue as number[])
                             }
-                            valueLabelFormat={(v) => humanReadableTime(v, true)}
+                            valueLabelFormat={timestampSliderLabel}
                             valueLabelDisplay="on"
                         />
                     )}

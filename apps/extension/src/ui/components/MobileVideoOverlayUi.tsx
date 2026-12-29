@@ -1,3 +1,4 @@
+import ExtensionTheme from './ExtensionTheme';
 import {
     AsbPlayerToVideoCommandV2,
     ControlType,
@@ -12,8 +13,6 @@ import {
     PlayModeMessage,
     ToggleSubtitlesMessage,
 } from '@/lib';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMobileVideoOverlayModel } from '../hooks/use-mobile-video-overlay-model';
 import { useMobileVideoOverlayLocation } from '../hooks/use-mobile-video-overlay-location';
@@ -206,8 +205,7 @@ const MobileVideoOverlayUi = () => {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <MobileVideoOverlay
                     model={model}
                     anchor={anchor}
@@ -221,7 +219,7 @@ const MobileVideoOverlayUi = () => {
                     onPlayModeSelected={handlePlayModeSelected}
                     onToggleSubtitles={handleToggleSubtitles}
                 />
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 };

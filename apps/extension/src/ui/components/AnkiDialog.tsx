@@ -1,3 +1,4 @@
+import { timestampSliderLabel, timestampSliderTooltip } from './TimestampSliderLabel';
 import LogoIcon from '@/ui/components/LogoIcon';
 import React, { useCallback, useState, useEffect, useMemo, useRef, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +15,7 @@ import {
 import { AudioClip } from '@/lib/audio-clip';
 import Badge from '@mui/material/Badge';
 import Button from '@mui/material/Button';
-import TextField from '@mui/material/TextField';
+import AnkiCardField from './AnkiCardField';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -35,9 +36,7 @@ import ListField from './ListField';
 import { Anki, ExportParams } from '@/lib/anki';
 import { isFirefox } from '@/lib/browser-detection';
 import SentenceField from './SentenceField';
-import DefinitionField from './DefinitionField';
 import WordField from './WordField';
-import CustomField from './CustomField';
 import AudioField from './AudioField';
 import ImageField from './ImageField';
 import ImageDialog from './ImageDialog';
@@ -140,23 +139,7 @@ const sliderMarksFromCard = (surroundingSubtitles: SubtitleModel[], boundary: nu
         .filter((mark: Mark | null) => mark!.value >= boundary[0] && mark!.value <= boundary[1]) as Mark[];
 };
 
-const sliderValueLabelFormat = (ms: number) => {
-    return humanReadableTime(ms, true);
-};
-
-interface ValueLabelComponentProps {
-    children: React.ReactElement;
-    open: boolean;
-    value: number;
-}
-
-const ValueLabelComponent = ({ children, open, value }: ValueLabelComponentProps) => {
-    return (
-        <Tooltip open={open} enterTouchDelay={0} placement="top" title={value}>
-            {children}
-        </Tooltip>
-    );
-};
+const ValueLabelComponent = timestampSliderTooltip('top');
 
 enum TutorialStep {
     dialog = 1,
@@ -885,7 +868,14 @@ const AnkiDialog = ({
                                         />
                                     )}
                                     {!model.custom && model.key === 'definition' && model.field.display && (
-                                        <DefinitionField text={definition} onTextChange={setDefinition} />
+                                        <AnkiCardField
+                                            multiline
+                                            label={t('ankiDialog.definition')}
+                                            value={definition}
+                                            onChange={(event) =>
+                                                setDefinition(event.target.value)
+                                            }
+                                        />
                                     )}
                                     {!model.custom && model.key === 'word' && model.field.display && (
                                         <WordField
@@ -919,20 +909,14 @@ const AnkiDialog = ({
                                         />
                                     )}
                                     {!model.custom && model.key === 'source' && model.field.display && (
-                                        <TextField
-                                            variant="filled"
-                                            color="primary"
-                                            fullWidth
+                                        <AnkiCardField
                                             label={t('ankiDialog.source')}
                                             value={source}
                                             onChange={(e) => setSource(e.target.value)}
                                         />
                                     )}
                                     {!model.custom && model.key === 'url' && model.field.display && card.url && (
-                                        <TextField
-                                            variant="filled"
-                                            color="primary"
-                                            fullWidth
+                                        <AnkiCardField
                                             label={t('ankiDialog.url')}
                                             value={url}
                                             onChange={(e) => setUrl(e.target.value)}
@@ -966,10 +950,16 @@ const AnkiDialog = ({
                                         />
                                     )}
                                     {model.custom && model.field.display && (
-                                        <CustomField
-                                            name={model.key}
-                                            text={customFieldValues[model.key] || ''}
-                                            onTextChange={handleCustomFieldChange}
+                                        <AnkiCardField
+                                            multiline
+                                            label={model.key}
+                                            value={customFieldValues[model.key] || ''}
+                                            onChange={(event) =>
+                                                handleCustomFieldChange(
+                                                    model.key,
+                                                    event.target.value
+                                                )
+                                            }
                                         />
                                     )}
                                 </React.Fragment>
@@ -990,7 +980,7 @@ const AnkiDialog = ({
                                     <Slider
                                         slots={{ valueLabel: ValueLabelComponent }}
                                         value={timestampInterval}
-                                        valueLabelFormat={sliderValueLabelFormat}
+                                        valueLabelFormat={timestampSliderLabel}
                                         onChange={handleTimestampIntervalChange}
                                         min={timestampBoundaryInterval[0]}
                                         max={timestampBoundaryInterval[1]}

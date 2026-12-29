@@ -5,6 +5,7 @@ import {
     countPercentOccurrencesDisplay,
     dictionaryStatisticsComprehensionBandForPercent,
     DictionaryStatisticsAnkiTrackSnapshot,
+    DictionaryStatisticsFrequencyBucket,
     DictionaryStatisticsFrequencyBucketStatusCounts,
     dictionaryStatisticsComprehensionBands,
     DictionaryStatisticsWaniKaniTrackSnapshot,
@@ -171,6 +172,42 @@ function ComprehensionScale({ value }: { value: number }) {
             </Box>
         </Box>
     );
+}
+
+function FrequencyBucketRows({
+    buckets,
+    hideEmpty,
+    totalConsideredCount,
+    statusColors,
+    statusLabels,
+}: {
+    buckets: DictionaryStatisticsFrequencyBucket[];
+    hideEmpty?: boolean;
+    totalConsideredCount: number;
+    statusColors: DictionaryStatisticsTrackSnapshot['statusColors'];
+    statusLabels: Record<TokenStatus, string>;
+}) {
+    const displayedBuckets = hideEmpty ? buckets.filter((bucket) => bucket.count > 0) : buckets;
+    return displayedBuckets.map((bucket) => (
+        <Box key={bucket.label} sx={{ mb: 1 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+                <Typography variant="body2">
+                    {bucket.label === 'Unknown' ? statusLabels[TokenStatus.UNKNOWN] : bucket.label}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                    {countPercentOccurrencesDisplay(bucket.count, totalConsideredCount, bucket.numOccurrences)}
+                </Typography>
+            </Box>
+            <FrequencyDistributionBar
+                totalPercent={bucket.percent}
+                count={bucket.count}
+                statusCounts={bucket.statusCounts}
+                statusColors={statusColors}
+                statusLabels={statusLabels}
+                totalConsideredCount={totalConsideredCount}
+            />
+        </Box>
+    ));
 }
 
 function FrequencyDistributionBar({
@@ -1154,53 +1191,13 @@ function AnkiStatisticsSection({
                                                             <Typography variant="subtitle2" sx={{ mb: 1 }}>
                                                                 {frequencyLabel}
                                                             </Typography>
-                                                            {modelSnapshot.frequencyBuckets
-                                                                .filter((bucket) => bucket.count > 0)
-                                                                .map((bucket) => {
-                                                                    const bucketLabel =
-                                                                        bucket.label === 'Unknown'
-                                                                            ? statusLabels[TokenStatus.UNKNOWN]
-                                                                            : bucket.label;
-
-                                                                    return (
-                                                                        <Box
-                                                                            key={`${deckSnapshot.deckName}-${modelSnapshot.modelName}-${bucket.label}`}
-                                                                            sx={{ mb: 1 }}
-                                                                        >
-                                                                            <Box
-                                                                                sx={{
-                                                                                    display: 'flex',
-                                                                                    justifyContent: 'space-between',
-                                                                                    mb: 0.5,
-                                                                                }}
-                                                                            >
-                                                                                <Typography variant="body2">
-                                                                                    {bucketLabel}
-                                                                                </Typography>
-                                                                                <Typography
-                                                                                    variant="body2"
-                                                                                    color="text.secondary"
-                                                                                >
-                                                                                    {countPercentOccurrencesDisplay(
-                                                                                        bucket.count,
-                                                                                        modelSnapshot.uniqueWords,
-                                                                                        bucket.numOccurrences
-                                                                                    )}
-                                                                                </Typography>
-                                                                            </Box>
-                                                                            <FrequencyDistributionBar
-                                                                                totalPercent={bucket.percent}
-                                                                                count={bucket.count}
-                                                                                statusCounts={bucket.statusCounts}
-                                                                                statusColors={statusColors}
-                                                                                statusLabels={statusLabels}
-                                                                                totalConsideredCount={
-                                                                                    modelSnapshot.uniqueWords
-                                                                                }
-                                                                            />
-                                                                        </Box>
-                                                                    );
-                                                                })}
+                                                            <FrequencyBucketRows
+                                                                buckets={modelSnapshot.frequencyBuckets}
+                                                                hideEmpty
+                                                                totalConsideredCount={modelSnapshot.uniqueWords}
+                                                                statusColors={statusColors}
+                                                                statusLabels={statusLabels}
+                                                            />
                                                         </Box>
                                                     </Box>
                                                 ))}
@@ -1267,41 +1264,13 @@ function WaniKaniStatisticsSection({
                         <Typography variant="subtitle2" sx={{ mb: 1 }}>
                             {frequencyLabel}
                         </Typography>
-                        {snapshot.frequencyBuckets
-                            .filter((bucket) => bucket.count > 0)
-                            .map((bucket) => {
-                                const bucketLabel =
-                                    bucket.label === 'Unknown' ? statusLabels[TokenStatus.UNKNOWN] : bucket.label;
-
-                                return (
-                                    <Box key={bucket.label} sx={{ mb: 1 }}>
-                                        <Box
-                                            sx={{
-                                                display: 'flex',
-                                                justifyContent: 'space-between',
-                                                mb: 0.5,
-                                            }}
-                                        >
-                                            <Typography variant="body2">{bucketLabel}</Typography>
-                                            <Typography variant="body2" color="text.secondary">
-                                                {countPercentOccurrencesDisplay(
-                                                    bucket.count,
-                                                    snapshot.uniqueWords,
-                                                    bucket.numOccurrences
-                                                )}
-                                            </Typography>
-                                        </Box>
-                                        <FrequencyDistributionBar
-                                            totalPercent={bucket.percent}
-                                            count={bucket.count}
-                                            statusCounts={bucket.statusCounts}
-                                            statusColors={statusColors}
-                                            statusLabels={statusLabels}
-                                            totalConsideredCount={snapshot.uniqueWords}
-                                        />
-                                    </Box>
-                                );
-                            })}
+                        <FrequencyBucketRows
+                            buckets={snapshot.frequencyBuckets}
+                            hideEmpty
+                            totalConsideredCount={snapshot.uniqueWords}
+                            statusColors={statusColors}
+                            statusLabels={statusLabels}
+                        />
                     </Box>
                 </Box>
             )}
@@ -1620,39 +1589,12 @@ function TrackSnapshot({
                 </Box>
                 <Box>
                     <StatisticsSectionSubHeading>{t('statistics.frequency')}</StatisticsSectionSubHeading>
-                    {trackSnapshot.frequencyBuckets.map((bucket) => {
-                        const bucketLabel =
-                            bucket.label === 'Unknown' ? statusLabels[TokenStatus.UNKNOWN] : bucket.label;
-
-                        return (
-                            <Box key={bucket.label} sx={{ mb: 1 }}>
-                                <Box
-                                    sx={{
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        mb: 0.5,
-                                    }}
-                                >
-                                    <Typography variant="body2">{bucketLabel}</Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                        {countPercentOccurrencesDisplay(
-                                            bucket.count,
-                                            trackSnapshot.consideredTokens,
-                                            bucket.numOccurrences
-                                        )}
-                                    </Typography>
-                                </Box>
-                                <FrequencyDistributionBar
-                                    totalPercent={bucket.percent}
-                                    count={bucket.count}
-                                    statusCounts={bucket.statusCounts}
-                                    statusColors={trackSnapshot.statusColors}
-                                    statusLabels={statusLabels}
-                                    totalConsideredCount={trackSnapshot.consideredTokens}
-                                />
-                            </Box>
-                        );
-                    })}
+                    <FrequencyBucketRows
+                        buckets={trackSnapshot.frequencyBuckets}
+                        totalConsideredCount={trackSnapshot.consideredTokens}
+                        statusColors={trackSnapshot.statusColors}
+                        statusLabels={statusLabels}
+                    />
                 </Box>
             </Box>
 

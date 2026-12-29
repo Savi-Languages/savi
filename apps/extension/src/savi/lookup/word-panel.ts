@@ -8,6 +8,7 @@
 import { hostOverlay } from '@/services/top-layer';
 import { SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from '../capture/daemon-client';
 import { headwordReading } from './headword';
+import { createCompactKanjiRow } from './compact-kanji';
 import { SaviAiUnavailable } from '../messages';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -214,25 +215,7 @@ function collapsible(label: string, defaultOpen: boolean): { root: HTMLDivElemen
 }
 
 function renderCompactKanji(container: HTMLElement, list: SaviKanjiInfo[]) {
-    container.replaceChildren();
-    for (const k of list) {
-        const row = document.createElement('div');
-        Object.assign(row.style, { fontSize: '13.5px', lineHeight: '1.6' });
-        const ch = document.createElement('span');
-        Object.assign(ch.style, { color: '#ffd166', fontSize: '16px', marginRight: '8px' });
-        ch.textContent = k.kanji;
-        row.appendChild(ch);
-        const kw = document.createElement('span');
-        kw.textContent = k.keyword;
-        row.appendChild(kw);
-        if (k.components && k.components.length > 0) {
-            const comp = document.createElement('span');
-            Object.assign(comp.style, { color: '#8a93a0', marginLeft: '6px' });
-            comp.textContent = `(${k.components.join(', ')})`;
-            row.appendChild(comp);
-        }
-        container.appendChild(row);
-    }
+    container.replaceChildren(...list.map((entry) => createCompactKanjiRow(entry, 'panel')));
 }
 
 /** The full RTK/KANJIDIC view per kanji: big char + keyword, ON readings, example

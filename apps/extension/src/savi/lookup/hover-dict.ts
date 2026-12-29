@@ -12,6 +12,7 @@ import { subtitleTokens } from '../token-cache';
 
 import { SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from '../capture/daemon-client';
 import { headwordReading } from './headword';
+import { createCompactKanjiRow } from './compact-kanji';
 import {
     Box,
     boxBottom,
@@ -267,22 +268,8 @@ function renderEntry(
             fontSize: '13px',
             lineHeight: '1.55',
         });
-        for (const k of kanji) {
-            const row = document.createElement('div');
-            const ch = document.createElement('span');
-            Object.assign(ch.style, { color: '#ffd166', fontSize: '15px', marginRight: '7px' });
-            ch.textContent = k.kanji;
-            row.appendChild(ch);
-            const kw = document.createElement('span');
-            kw.textContent = k.keyword;
-            row.appendChild(kw);
-            if (k.components && k.components.length > 0) {
-                const comp = document.createElement('span');
-                Object.assign(comp.style, { color: '#8a93a0', marginLeft: '6px' });
-                comp.textContent = `(${k.components.join(', ')})`;
-                row.appendChild(comp);
-            }
-            box.appendChild(row);
+        for (const entry of kanji) {
+            box.appendChild(createCompactKanjiRow(entry, 'popup'));
         }
         root.appendChild(box);
     }

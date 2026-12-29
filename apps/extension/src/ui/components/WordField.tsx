@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import TextField from '@mui/material/TextField';
+import AnkiCardField from './AnkiCardField';
 import Link from '@mui/material/Link';
 import { useTranslation, Trans } from 'react-i18next';
 import { Anki } from '@/lib/anki';
@@ -100,10 +100,7 @@ export default function WordField({
             show={showTutorial}
             onConfirm={() => onConfirmTutorial?.()}
         >
-            <TextField
-                variant="filled"
-                color="primary"
-                fullWidth
+            <AnkiCardField
                 label={t('ankiDialog.word')}
                 value={text}
                 onChange={(e) => onText(e.target.value)}

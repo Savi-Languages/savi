@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import {
   AuthGate,
+  AuthMessage,
   App as SaviApp,
   createAuthClient,
   type Session,
@@ -29,13 +30,11 @@ const supabase =
 export default function App() {
   if (!supabase) {
     return (
-      <div className="auth">
-        <p className="auth-sub">
-          Missing Supabase config. Set VITE_SUPABASE_URL and
-          VITE_SUPABASE_ANON_KEY — locally in <code>apps/.env</code>, in CI as
-          repo variables.
-        </p>
-      </div>
+      <AuthMessage>
+        Missing Supabase config. Set VITE_SUPABASE_URL and
+        VITE_SUPABASE_ANON_KEY — locally in <code>apps/.env</code>, in CI as
+        repo variables.
+      </AuthMessage>
     );
   }
   return (

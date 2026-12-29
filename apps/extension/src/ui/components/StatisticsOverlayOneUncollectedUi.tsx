@@ -1,6 +1,6 @@
+import ExtensionTheme from './ExtensionTheme';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyledEngineProvider, ThemeProvider, type PaletteMode } from '@mui/material/styles';
-import CssBaseline from '@mui/material/CssBaseline';
+import { StyledEngineProvider, type PaletteMode } from '@mui/material/styles';
 import Bridge from '../bridge';
 import { createTheme } from '@/lib/theme';
 import { Message, UpdateStateMessage } from '@/lib';
@@ -77,8 +77,7 @@ const StatisticsOverlayOneUncollectedUi: React.FC<Props> = ({ bridge }) => {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <OneUncollectedSentenceDetailsDialog
                     open={open}
                     entries={entries}
@@ -89,7 +88,7 @@ const StatisticsOverlayOneUncollectedUi: React.FC<Props> = ({ bridge }) => {
                     dictionaryProvider={dictionaryProvider}
                     dictionaryTracks={dictionaryTracks}
                 />
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 };

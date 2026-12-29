@@ -1,5 +1,4 @@
-import CssBaseline from '@mui/material/CssBaseline';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
+import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import VideoDataSyncDialog from './VideoDataSyncDialog';
@@ -462,8 +461,7 @@ export default function VideoDataSyncUi({ bridge }: Props) {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <VideoDataSyncDialog
                     open={open}
                     disabled={disabled}
@@ -518,7 +516,7 @@ export default function VideoDataSyncUi({ bridge }: Props) {
                     multiple
                     hidden
                 />
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 }

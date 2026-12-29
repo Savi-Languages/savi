@@ -19,8 +19,7 @@ import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
 import { base64ToBlob, bufferToBase64 } from '@/lib/base64';
 import Binding from '@/services/binding';
 import { currentPageDelegate } from '@/services/pages';
-import UiFrame, { uiFrameForHtml } from '@/services/ui-frame';
-import { fetchLocalization } from '@/services/localization-fetcher';
+import UiFrame, { uiFrameForPage } from '@/services/ui-frame';
 import i18n from 'i18next';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
 import { isOnTutorialPage } from '@/services/tutorial';
@@ -59,25 +58,6 @@ import {
 
 declare global {
     function cloneInto(obj: any, targetScope: any, options?: any): any;
-}
-
-async function html(lang: string) {
-    return `<!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="utf-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1" />
-                <title>Savi - Video Data Sync</title>
-                <style>
-                    @import url(${browser.runtime.getURL('/fonts/fonts.css')});
-                </style>
-            </head>
-            <body>
-                <div id="root" style="width:100%;height:100vh;"></div>
-                <script type="application/json" id="loc">${JSON.stringify(await fetchLocalization(lang))}</script>
-                <script type="module" src="${browser.runtime.getURL('/video-data-sync-ui.js')}"></script>
-            </body>
-            </html>`;
 }
 
 interface ShowOptions {
@@ -174,7 +154,7 @@ export default class VideoDataSyncController {
             extension: 'srt',
         };
         this._domain = new URL(window.location.href).host;
-        this._frame = uiFrameForHtml(html);
+        this._frame = uiFrameForPage('videoDataSync');
         this._isTutorial = isOnTutorialPage();
     }
 
