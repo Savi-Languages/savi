@@ -1,53 +1,12 @@
 import { materializeAudio } from "./materializeAudio";
-import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { PluginListenerHandle } from "@capacitor/core";
 import type {
   AudioOptions,
   PlaybackMediaInfo,
 } from "../../../packages/ui/src/lib/playbackElement";
-type State = {
-  id: string;
-  episodeId?: string;
-  position: number;
-  duration: number;
-  playing: boolean;
-  ended: boolean;
-  ready: boolean;
-  resumePositionMs?: number;
-  error?: string;
-  heardTracking?: boolean;
-};
-interface Player {
-  load(options: {
-    id: string;
-    url: string;
-    startMs: number;
-    endMs?: number;
-    owner?: string;
-    episodeId?: string;
-  }): Promise<void>;
-  checkpoint(options: {
-    owner: string;
-    episodeId: string;
-  }): Promise<{ found: boolean; positionMs: number }>;
-  info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
-  queue(
-    options: PlaybackMediaInfo & { id: string; url: string },
-  ): Promise<State | void>;
-  play(options: { id: string }): Promise<void>;
-  pause(options: { id: string }): Promise<void>;
-  seek(options: { id: string; position: number }): Promise<void>;
-  rate(options: { id: string; value: number }): Promise<void>;
-  stop(options: { id: string; keepService?: boolean }): Promise<void>;
-  stopCurrent(): Promise<void>;
-  boundary(options: { id: string; endMs: number }): Promise<void>;
-  sleep(options: { id: string; deadline: number }): Promise<void>;
-  status(options: { id: string }): Promise<State>;
-  addListener(
-    event: "state",
-    cb: (state: State) => void,
-  ): Promise<PluginListenerHandle>;
-}
-const player = registerPlugin<Player>("SaviPlayback");
+import { player, type State } from "./playback/bridge";
+import { NativeMediaClock } from "./playback/NativeMediaClock";
+
 // The episode player can leave the transcript page while Android's foreground
 // service keeps speaking. Hold its bridge object here so a later visit to the
 // same (or another) player can adopt it instead of tearing the service down.
@@ -89,8 +48,7 @@ function releaseTransient(audio: NativeAudio): void {
 }
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
-class NativeAudio extends EventTarget {
-  id = crypto.randomUUID();
+class NativeAudio extends NativeMediaClock {
   src: string;
   private options: AudioOptions;
   private mediaInfo: PlaybackMediaInfo | null = null;
@@ -116,28 +74,12 @@ class NativeAudio extends EventTarget {
       return;
     void player.info({ id: this.id, ...info }).catch(() => {});
   }
-  private position = 0;
   private loadedCheckpointMs: number | null = null;
-  private speed = 1;
-  private boundary: number | undefined;
-  private sleepDeadline: number | null = null;
-  duration = 0;
-  paused = true;
-  ended = false;
-  private lastNativeEnded = false;
-  private stateRevision = 0;
-  readyState = 0;
-  error: { code: number; message: string } | null = null;
-  diagnostic = "";
-  private everPlayed = false;
   private listener: Promise<PluginListenerHandle>;
   private generation = 0;
   private disposed = false;
   private loading = Promise.resolve();
   private readiness = Promise.resolve();
-  private lastSeek = Promise.resolve();
-  private resolveReady: (() => void) | null = null;
-  private rejectReady: ((error: Error) => void) | null = null;
   private playIntent = 0;
   private queueIntent = 0;
   private queued: {
@@ -176,30 +118,6 @@ class NativeAudio extends EventTarget {
   resumeCheckpointMs() {
     return this.loadedCheckpointMs;
   }
-  get currentTime() {
-    return this.position;
-  }
-  set currentTime(value: number) {
-    this.stateRevision++;
-    this.position = value;
-    this.ended = false;
-    this.lastSeek = player.seek({ id: this.id, position: value });
-    void this.lastSeek.catch(() => {});
-  }
-  get playbackRate() {
-    return this.speed;
-  }
-  set playbackRate(value: number) {
-    this.speed = value;
-    void player.rate({ id: this.id, value }).catch(() => {});
-  }
-  get played() {
-    return {
-      length: this.everPlayed ? 1 : 0,
-      start: () => 0,
-      end: () => this.position,
-    } as TimeRanges;
-  }
   private update(s: State) {
     if (s.id !== this.id) return;
     const active = this.options.resumeEpisodeId ?? this.mediaInfo?.episodeId;
@@ -235,54 +153,7 @@ class NativeAudio extends EventTarget {
       void previous?.dispose();
       adoptedTrack = true;
     }
-    if (
-      !adoptedTrack &&
-      s.ended &&
-      this.lastNativeEnded &&
-      !this.ended &&
-      !s.error
-    )
-      return;
-    const previousPosition = this.position;
-    const wasReady = this.readyState > 0;
-    const wasPaused = this.paused;
-    const wasEnded = this.lastNativeEnded && !adoptedTrack;
-    this.lastNativeEnded = s.ended;
-    this.position = s.position;
-    this.duration = s.duration;
-    this.paused = !s.playing;
-    this.ended = s.ended;
-    this.readyState = s.ready ? 4 : 0;
-    // A trackchange listener represents the newly adopted source. Publish it
-    // only after its native clock/duration/play state have been copied so the
-    // React handoff cannot observe the completed episode's final timestamp.
-    if (adoptedTrack) this.dispatchEvent(new Event("trackchange"));
-    if (s.error) {
-      this.diagnostic = s.error;
-      this.rejectReady?.(new Error(s.error));
-      this.error = { code: 3, message: s.error };
-      this.dispatchEvent(new Event("error"));
-      return;
-    }
-    if (!wasReady && s.ready) {
-      this.resolveReady?.();
-      this.dispatchEvent(new Event("loadedmetadata"));
-    }
-    if (wasPaused && s.playing) {
-      this.everPlayed = true;
-      this.dispatchEvent(new Event("play"));
-      this.dispatchEvent(new Event("playing"));
-    }
-    if (!wasPaused && !s.playing) this.dispatchEvent(new Event("pause"));
-    // Native pause/status acknowledgements can repeat the same clock.
-    // Re-emitting timeupdate made clip-boundary consumers pause again,
-    // producing an unbounded pause -> state -> timeupdate feedback loop.
-    if (this.position !== previousPosition || adoptedTrack)
-      this.dispatchEvent(new Event("timeupdate"));
-    // A single status read can cover two endings. The retiring view owns
-    // trackchange, and the next view will see its own EOF on adoption.
-    if (!adoptedTrack && s.ended && !wasEnded)
-      this.dispatchEvent(new Event("ended"));
+    this.publishClock(s, adoptedTrack);
   }
   /** Pull the foreground service's state when a retained player gets a new
    * React view.  Events are lossy across a WebView remount, so this makes the
@@ -413,7 +284,7 @@ class NativeAudio extends EventTarget {
             ...this.queued.info,
           });
         if (!current()) return;
-        await player.rate({ id, value: this.speed });
+        await player.rate({ id, value: this.playbackRate });
         if (current() && this.sleepDeadline !== null) {
           if (this.sleepDeadline <= Date.now()) this.sleepDeadline = null;
           else await player.sleep({ id, deadline: this.sleepDeadline });
@@ -611,14 +482,6 @@ class NativeAudio extends EventTarget {
   restoreAfterTransient(positionMs: number) {
     if (!this.src) return;
     this.load(positionMs, true);
-  }
-  setPlaybackBoundary(endMs: number | null) {
-    this.boundary = endMs ?? undefined;
-    void player.boundary({ id: this.id, endMs: endMs ?? -1 }).catch(() => {});
-  }
-  setSleepDeadline(epochMs: number | null) {
-    this.sleepDeadline = epochMs;
-    void player.sleep({ id: this.id, deadline: epochMs ?? -1 }).catch(() => {});
   }
   retainedSleepDeadline(): number | null | undefined {
     return this.options.keepAlive ? this.sleepDeadline : undefined;

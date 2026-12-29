@@ -7,136 +7,26 @@
 // `fetchFn` is injectable: the web host uses the browser's fetch (Drive v3
 // supports CORS); the desktop host injects the Tauri HTTP-plugin fetch so the
 // call is made Rust-side against the googleapis.com allowlist.
-
 import { fitId } from "./driveProperties";
-import type { AudioSyncSettings, SyncFileKind } from "./types";
-
-const DRIVE_API = "https://www.googleapis.com/drive/v3";
-const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const FOLDER_MIME = "application/vnd.google-apps.folder";
-/**
- * Bump if the appProperties schema changes; the library query anchors on it.
- */
-export const SAVI_SCHEMA = "1";
-/** Refresh the token this far before its stated expiry, so it never lapses
- *  mid-upload. */
-const TOKEN_SLACK_MS = 60_000;
-
-export interface MintedToken {
-  accessToken: string;
-  expiresAtMs: number;
-}
-
-/** Identity + display metadata stamped on every uploaded file (Drive
- *  appProperties; ≤124 bytes per key+value). See the plan's Drive spec. */
-export interface SaviAppProperties {
-  saviV: string;
-  saviType: SyncFileKind | "reading-audio";
-  /** The DURABLE episode identity Drive files are keyed on (capture id, or
-   *  `ingest:<id>` for storeless legacy episodes). */
-  saviCaptureId: string;
-  saviEpisodeId: string;
-  saviLang: string;
-  saviTitle?: string;
-  /** subtitles only. */
-  saviFmt?: string;
-  /** audio only. */
-  saviDurationMs?: string;
-  saviLineCount?: string;
-  /** audio only: the show's verbatim display name + STABLE platform id, so
-   *  Drive-sourced rows group with their show even after a display-language
-   *  rename. Backfilled onto older uploads by the sync loop. */
-  saviShow?: string;
-  saviShowId?: string;
-}
-
-/** One Savi file as returned by the library listing. */
-export interface DriveFile {
-  id: string;
-  name: string;
-  /** Larger Drive metadata field used for lossless Savi identity. */
-  description?: string;
-  size?: number;
-  md5Checksum?: string;
-  appProperties?: Partial<SaviAppProperties>;
-  createdTime?: string;
-  modifiedTime?: string;
-  /** Direct Drive parent ids. Included so fitted legacy episode ids can be
-   * repaired from the folder/file layout that originally created them. */
-  parents?: string[];
-  /** Resolved direct-parent display name for legacy identity recovery. */
-  parentName?: string;
-}
-
-/** 403 reasons that genuinely mean "slow down and retry". Everything else a
- *  403 can carry (propertyLengthLimitExceeded, insufficient scopes, …) is a
- *  PERMANENT rejection — backing off on those loops the same failure forever
- *  in silence, which is how Drive sync spent Aug 8 → 27 uploading nothing. */
-const RATE_LIMIT_REASONS = new Set([
-  "userRateLimitExceeded",
-  "rateLimitExceeded",
-  "dailyLimitExceeded",
-  "sharingRateLimitExceeded",
-]);
-
-export class DriveError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-    /** Google's machine reason (`error.errors[0].reason`), when the response
-     *  body was readable; null when only the status is known. */
-    public readonly reason: string | null = null,
-  ) {
-    super(message);
-    this.name = "DriveError";
-  }
-  /** The Drive access token was rejected — the caller should re-mint. */
-  get unauthorized(): boolean {
-    return this.status === 401;
-  }
-  /** Google rate limit — back off. 429 always; a 403 only when Google's
-   *  reason SAYS throttling. A 403 with an unreadable body stays classified
-   *  as throttling (the conservative old behavior) — but a 403 with a known
-   *  non-throttling reason must fail fast and visibly instead. */
-  get rateLimited(): boolean {
-    if (this.status === 429) return true;
-    if (this.status !== 403) return false;
-    return this.reason === null || RATE_LIMIT_REASONS.has(this.reason);
-  }
-
-  /** Build an error that carries Google's `reason` string — a bare status is
-   *  ambiguous in the worst way (403 covers both "slow down" and "never"),
-   *  and the loop treats those very differently. Body read is best-effort. */
-  static async fromResponse(res: Response, label: string): Promise<DriveError> {
-    let reason: string | null = null;
-    try {
-      const body = (await res.json()) as {
-        error?: { message?: string; errors?: Array<{ reason?: string }> };
-      };
-      const code = body.error?.errors?.find((e) => e.reason)?.reason;
-      // Keep a bounded machine code, never Google's free-text message, which
-      // may contain private recording titles or filenames.
-      reason =
-        typeof code === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(code)
-          ? code
-          : null;
-    } catch {
-      // Non-JSON body (HTML error page) — the status alone will have to do.
-    }
-    return new DriveError(
-      res.status,
-      `${label} ${res.status}${reason ? ` (${reason})` : ""}`,
-      reason,
-    );
-  }
-}
-
-export interface DriveClientOptions {
-  /** Mint a fresh access token from the cloud broker (`api.getDriveToken`). */
-  mintToken: () => Promise<MintedToken>;
-  /** Injected transport (browser fetch on web, Tauri fetch on desktop). */
-  fetchFn?: typeof fetch;
-}
+import type { AudioSyncSettings } from "./types";
+import { DriveTransport } from "./drive/DriveTransport";
+import {
+  FOLDER_MIME,
+  DRIVE_API,
+  type DriveFile,
+  SAVI_SCHEMA,
+  type SaviAppProperties,
+  DRIVE_UPLOAD,
+  DriveError,
+} from "./drive/model";
+export {
+  SAVI_SCHEMA,
+  type MintedToken,
+  type SaviAppProperties,
+  type DriveFile,
+  DriveError,
+  type DriveClientOptions,
+} from "./drive/model";
 
 /** Escape a value for a Drive `q` string literal (single-quote delimited). */
 export function escapeQueryValue(value: string): string {
@@ -155,25 +45,7 @@ export function vaultSegments(path: string): string[] {
 /** A session start whose Location header the upload fetch could not read. */
 class SessionUnreadable extends Error {}
 
-export class DriveClient {
-  private readonly mintToken: () => Promise<MintedToken>;
-  private fetchFn: typeof fetch;
-  /** Used for the two upload requests when set; see `setUploadFetchFn`. */
-  private uploadFetchFn: typeof fetch | null = null;
-  /** In-memory only — never persisted. */
-  private cached: MintedToken | null = null;
-  private generation = 0;
-  private pendingToken: Promise<string> | null = null;
-
-  private checkGeneration(start: number): void {
-    if (start !== this.generation) throw new Error("Drive session changed.");
-  }
-
-  constructor(options: DriveClientOptions) {
-    this.mintToken = options.mintToken;
-    this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
-  }
-
+export class DriveClient extends DriveTransport {
   /** Keep a sync's credentials and requests tied to its session. */
   forSession(assertCurrent: () => void): DriveClient {
     const guard =
@@ -193,87 +65,6 @@ export class DriveClient {
     });
     if (this.uploadFetchFn) scoped.setUploadFetchFn(guard(this.uploadFetchFn));
     return scoped;
-  }
-
-  setFetchFn(fn: typeof fetch): void {
-    this.fetchFn = fn;
-  }
-
-  /** A fetch for uploads only: the session start and the PUT of the bytes.
-   *
-   *  Desktop routes Drive through the Tauri HTTP plugin, which sends a
-   *  request body to Rust as a JSON array of numbers, one per byte — a
-   *  50 MB episode became a ~200 MB string each way, and the webview froze
-   *  at 1.8 GB while it was built. Uploads are the one place bodies are
-   *  that large, so desktop sends them through the webview's own fetch.
-   *  Google answers CORS for the webview's origin. If this fetch cannot
-   *  start a session (a network/CORS error, or a session URL it cannot
-   *  read), the upload falls back to `fetchFn` whole. */
-  setUploadFetchFn(fn: typeof fetch | null): void {
-    this.uploadFetchFn = fn;
-  }
-
-  /** Drop the cached token (on sign-out / disconnect). */
-  clearToken(): void {
-    this.generation++;
-    this.cached = null;
-    this.pendingToken = null;
-  }
-
-  /** A valid access token, minting (or re-minting near expiry) as needed. */
-  async accessToken(now: number = Date.now()): Promise<string> {
-    if (this.cached && this.cached.expiresAtMs - TOKEN_SLACK_MS > now) {
-      return this.cached.accessToken;
-    }
-    const start = this.generation;
-    this.pendingToken ??= this.mintToken()
-      .then((token) => {
-        this.checkGeneration(start);
-        this.cached = token;
-        return token.accessToken;
-      })
-      .finally(() => {
-        if (start === this.generation) this.pendingToken = null;
-      });
-    return this.pendingToken;
-  }
-
-  /** A 401 invalidates the token, while the account stays signed in. */
-  renewAccessToken(rejectedToken?: string): Promise<string> {
-    if (!rejectedToken || this.cached?.accessToken === rejectedToken)
-      this.cached = null;
-    return this.accessToken();
-  }
-
-  /** One Drive request with a single auto-remint-on-401 retry. */
-  private async driveFetch(
-    url: string,
-    init: RequestInit,
-    retryOn401 = true,
-    fetchFn: typeof fetch = this.fetchFn,
-  ): Promise<Response> {
-    const start = this.generation;
-    const token = await this.accessToken();
-    const headers = {
-      ...(init.headers as Record<string, string>),
-      authorization: `Bearer ${token}`,
-    };
-    this.checkGeneration(start);
-    const res = await fetchFn(url, { ...init, headers });
-    this.checkGeneration(start);
-    if (res.status === 401 && retryOn401) {
-      await this.renewAccessToken(token);
-      this.checkGeneration(start);
-      return this.driveFetch(url, init, false, fetchFn);
-    }
-    return res;
-  }
-
-  private async json<T>(url: string, init: RequestInit): Promise<T> {
-    const res = await this.driveFetch(url, init);
-    if (!res.ok)
-      throw await DriveError.fromResponse(res, `Drive ${init.method ?? "GET"}`);
-    return (await res.json()) as T;
   }
 
   // ── Folder path ──────────────────────────────────────────────────────────
@@ -600,7 +391,7 @@ export class DriveClient {
    *  so redoing the whole upload on `fetchFn` is safe. Once a session is open
    *  the PUT stays on the same fetch — a failure there is a real failure, and
    *  retrying it elsewhere could create the file twice. */
-  private async upload(
+  protected async upload(
     url: string,
     method: string,
     metadata: unknown,
