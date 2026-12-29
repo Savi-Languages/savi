@@ -1860,6 +1860,47 @@ describe("PlayerView over the streaming player", () => {
 describe("PlayerView seek bar: scrub, then commit", () => {
   const seekBar = () => screen.getByLabelText("Seek") as HTMLInputElement;
 
+  it.each(["pause", "timeupdate"])(
+    "shows the settled position on a batched background %s",
+    async (event) => {
+      const { media, container } = await mount();
+      const audio = container.querySelector("audio")!;
+      act(() => media.metadata());
+      if (event === "pause") play();
+      act(() => {
+        setVisibility("hidden");
+        media.at(10);
+      });
+      expect(seekBar().value).toBe("10000");
+
+      // A suspended WebView can deliver several seconds of playback in
+      // one turn. A paused status refresh may have no preceding play event.
+      media.m.currentTime = 14.321;
+      media.m.paused = true;
+      if (event === "pause") fireEvent.pause(audio);
+      else fireEvent.timeUpdate(audio);
+      act(() => setVisibility("visible"));
+      await flush();
+
+      const bar = seekBar();
+      expect(bar.value).toBe("14321");
+      expect(bar.previousElementSibling?.textContent).toBe("0:14");
+      expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
+    },
+  );
+
+  it("still throttles the clock while playing", async () => {
+    const { media, container } = await mount();
+    act(() => media.metadata());
+    play();
+    act(() => media.at(10));
+    media.m.currentTime = 10.05;
+    fireEvent.timeUpdate(container.querySelector("audio")!);
+    expect(seekBar().value).toBe("10000");
+    act(() => media.at(10.2));
+    expect(seekBar().value).toBe("10200");
+  });
+
   it(
     "dragging only previews; the audio seeks ONCE, " +
       "on release, to where the finger let go",
