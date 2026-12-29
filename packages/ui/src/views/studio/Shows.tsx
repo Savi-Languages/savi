@@ -79,9 +79,7 @@ export function Shows({
                   : "Find a show or episode",
                 "data-key": "$showSearch",
                 value: onQuery ? query : undefined,
-                onChange: onQuery
-                  ? (e) => onQuery(e.target.value)
-                  : undefined,
+                onChange: onQuery ? (e) => onQuery(e.target.value) : undefined,
                 placeholder: books
                   ? "Search books and authors"
                   : "Find a show or episode",

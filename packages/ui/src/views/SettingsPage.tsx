@@ -38,9 +38,7 @@ import {
   TranscriptSyncControl,
   useTranscriptPrivacy,
 } from "./settings/TranscriptSyncControl";
-import {
-  useLegacyActivityRecovery,
-} from "./settings/useLegacyActivityRecovery";
+import * as legacyActivity from "./settings/useLegacyActivityRecovery";
 import { RecoveryConfirmation } from "./settings/RecoveryConfirmation";
 import { DeliberatePractice } from "./settings/DeliberatePractice";
 
@@ -89,7 +87,7 @@ export default function SettingsPage({
 }: Props) {
   const [sceneRevision, updateScenes] = useState(0);
   const { retained, recoverable, recovering, status, confirmRecovery } =
-    useLegacyActivityRecovery();
+    legacyActivity.useLegacyActivityRecovery();
   const transcriptPrivacy = useTranscriptPrivacy();
   const { transcriptSync } = transcriptPrivacy;
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);

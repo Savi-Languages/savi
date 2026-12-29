@@ -383,4 +383,33 @@ dialog.coast-dialog[open] .pref-find + p {
   .reading-reader[data-mode] .reading-audio-bar {
     padding-block: 0 max(4px, env(safe-area-inset-bottom));
   }
+  .playback-screen[data-mode="listen"] .reader-transport {
+    row-gap: 4px;
+    padding-bottom: 0;
+  }
+  .playback-screen[data-mode="listen"] .book-listen {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: safe center;
+    align-items: center;
+    gap: 4px clamp(16px, 4cqw, 32px);
+    padding-block: 8px;
+  }
+  .playback-screen[data-mode="listen"] .book-record {
+    grid-area: 1 / 1 / 4 / 2;
+    margin: 0;
+  }
+  .playback-screen[data-mode="listen"] .book-listen > :is(h1, p, button) {
+    grid-column: 2;
+    margin: 0 auto;
+    min-width: 0;
+  }
+  .playback-screen[data-mode="listen"] .book-listen > h1 {
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  .playback-screen[data-mode="listen"] .book-listen > button {
+    min-height: 44px;
+    line-height: 1.45;
+  }
 }

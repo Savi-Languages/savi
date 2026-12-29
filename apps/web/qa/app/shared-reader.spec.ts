@@ -40,9 +40,17 @@ for (const theme of ["light", "dark"] as const) {
       if (route === "episode") {
         const caption = root.locator(".book-listen > button");
         await expect(caption).toBeInViewport({ ratio: 0.99 });
+        await expect(root.locator(".record-play")).toBeInViewport({
+          ratio: 0.99,
+        });
       }
       await page.screenshot({ path: info.outputPath(route + "-listen.png") });
-      await tab("Read").click();
+      if (route === "episode") {
+        await root.locator(".book-listen > button").click();
+      } else {
+        await tab("Read").click();
+      }
+      await expect(tab("Read")).toHaveAttribute("aria-pressed", "true");
       await expect(play).toBeVisible();
       expect(await audio!.evaluate((node) => node.isConnected)).toBe(true);
       expect(

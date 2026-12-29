@@ -264,8 +264,8 @@ function MobileApp() {
   if (!auth)
     return (
       <AuthMessage plain>
-        This build is missing its public account configuration. Rebuild with
-        the existing Savi Supabase configuration.
+        This build is missing its public account configuration. Rebuild with the
+        existing Savi Supabase configuration.
       </AuthMessage>
     );
   return (

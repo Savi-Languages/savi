@@ -1,6 +1,4 @@
-import {
-  useSubtitleReviewPreferences,
-} from "../../lib/useSubtitleReviewPreferences";
+import * as subtitles from "../../lib/useSubtitleReviewPreferences";
 import { studyProgress } from "../../lib/studyProgress";
 import { readingAccountScope } from "../../lib/readingRepository";
 import { playAfterReveal } from "../CardPreferences";
@@ -74,7 +72,7 @@ export function useWatchingReviewSession(
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [show, setShow] = useState<string | undefined>(initialShow);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const subtitlePreferences = useSubtitleReviewPreferences({
+  const subtitlePreferences = subtitles.useSubtitleReviewPreferences({
     episode: true,
     enabled: preferencesOpen,
   });

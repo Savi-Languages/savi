@@ -184,9 +184,7 @@ export function TimeStats({
                     </tbody>
                   </table>
                 ) : (
-                  <div
-                    className={data.days.length > 7 ? "bars dense" : "bars"}
-                  >
+                  <div className={data.days.length > 7 ? "bars dense" : "bars"}>
                     {data.days.map((d, i) => (
                       <button
                         key={i}

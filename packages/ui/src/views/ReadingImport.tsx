@@ -121,30 +121,31 @@ export default function ReadingImport({
       </ReadingDialog>
     );
   }
-  const metadata = hasFile || title || author ? (
-    <>
-      <label className="import-metadata">
-        Title
-        <input
-          value={title}
-          disabled={busy || restoring}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Use the file title"
-          maxLength={160}
-        />
-      </label>
-      <label className="import-metadata">
-        Author
-        <input
-          value={author}
-          disabled={busy || restoring}
-          onChange={(e) => setAuthor(e.target.value)}
-          placeholder="Optional"
-          maxLength={160}
-        />
-      </label>
-    </>
-  ) : null;
+  const metadata =
+    hasFile || title || author ? (
+      <>
+        <label className="import-metadata">
+          Title
+          <input
+            value={title}
+            disabled={busy || restoring}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Use the file title"
+            maxLength={160}
+          />
+        </label>
+        <label className="import-metadata">
+          Author
+          <input
+            value={author}
+            disabled={busy || restoring}
+            onChange={(e) => setAuthor(e.target.value)}
+            placeholder="Optional"
+            maxLength={160}
+          />
+        </label>
+      </>
+    ) : null;
   return (
     <ReadingDialog
       page={!initialAudio || !!preview}

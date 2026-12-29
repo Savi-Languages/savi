@@ -22,12 +22,17 @@ async function activate(control: Locator, info: TestInfo) {
   else await control.click();
 }
 
-async function checkLayout(page: Page, info: TestInfo, name: string) {
+async function checkLayout(
+  page: Page,
+  info: TestInfo,
+  name: string,
+  content = page.locator("main"),
+) {
   await page.screenshot({
     path: info.outputPath(`${name}.png`),
     fullPage: true,
   });
-  const overflow = await page.locator("main").evaluate((main) =>
+  const overflow = await content.evaluate((main) =>
     Array.from(main.querySelectorAll<HTMLElement>("*"))
       .filter((el) => {
         if (!el.getClientRects().length || el.closest("textarea")) return false;
@@ -42,9 +47,9 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
   );
   expect(overflow, `${name}: content should fit the viewport`).toEqual([]);
   if (info.project.use.hasTouch) {
-    const small = await page
+    const small = await content
       .locator(
-        'main button:not([aria-label^="Look up "]), main summary, main ' +
+        'button:not([aria-label^="Look up "]), summary, ' +
           "label:has(input[type=checkbox])",
       )
       .evaluateAll((elements) =>
@@ -56,11 +61,8 @@ async function checkLayout(page: Page, info: TestInfo, name: string) {
           .map((el) => el.textContent?.slice(0, 60)),
       );
     expect(small, `${name}: touch controls need 44px hit areas`).toEqual([]);
-    for (const input of await page
-      .locator(
-        "main textarea:not([readonly]), main input:not([type=checkbox]), " +
-          "main select",
-      )
+    for (const input of await content
+      .locator("textarea:not([readonly]), input:not([type=checkbox]), select")
       .all()) {
       if (await input.isVisible())
         expect(

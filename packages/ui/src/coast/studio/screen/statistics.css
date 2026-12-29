@@ -313,9 +313,7 @@
       button.link,
       button[aria-current]
     ).current,
-  #device .choice button:is(
-    .sel, [aria-pressed="true"], [aria-current="true"]
-  ),
+  #device .choice button:is(.sel, [aria-pressed="true"], [aria-current="true"]),
   #device .ib[aria-pressed="true"],
   #device [aria-current="page"],
   #device .btn[aria-pressed="true"],
