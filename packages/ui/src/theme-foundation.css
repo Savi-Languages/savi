@@ -1,0 +1,173 @@
+/* Savi's design tokens, as a Tailwind v4 @theme (SV-22).
+ *
+ * ONE source of truth. `styles.css` still defines the same values on `:root`
+ * because the pre-SV-22 views reference `var(--bg)` directly; @theme also emits
+ * CSS custom properties, so both spellings resolve to the same colour and the
+ * old and new views cannot drift apart while they coexist.
+ *
+ * Consumed as source like the rest of packages/ui — each host imports this
+ * after `tailwindcss` in its own entry CSS.
+ *
+ * Tailwind v4: no config file, no PostCSS. Vite plugin + @import only. */
+
+/* Every Tailwind class used inside packages/ui lives OUTSIDE each app's Vite
+ * root, so v4's automatic content detection never sees it and would silently
+ * drop the lot. Declared here so neither host has to remember. Path is
+ * relative to this file. */
+@source "./";
+
+/* `static` emits EVERY variable, not just the ones a utility class happens to
+ * reference. Without it Tailwind tree-shakes unused theme vars, and the
+ * activity-kind palette below would read back as "" from JS — which is exactly
+ * how the charts need to consume it (Recharts takes colours as props, not
+ * classes). ~20 extra custom properties is a rounding error in the bundle. */
+@theme static {
+  /* Surfaces, back to front. */
+  --color-bg: var(--coast-canvas);
+  --color-surface: var(--coast-surface);
+  --color-surface-2: var(--coast-soft);
+  --color-border: var(--coast-line);
+
+  --color-text: var(--coast-ink);
+  --color-on-art: var(--coast-on-art);
+  --color-study: var(--coast-study-blue);
+  --color-muted: var(--coast-muted);
+
+  /* Interactive accent. `ink` is the readable foreground ON the accent; `dim`
+   * is the low-emphasis fill (selected rows, subtle chips). */
+  --color-accent: var(--coast-focus);
+  --color-accent-ink: var(--coast-inverse);
+  --color-accent-dim: var(--coast-wash);
+
+  /* Amber: flagged lines and graduation candidates. */
+  --color-flag: var(--coast-warning);
+  --color-flag-ink: var(--coast-inverse);
+
+  /* Status. styles.css referenced these with fallbacks but never defined
+   * them, so they silently resolved to the fallback everywhere; defining them
+   * here makes them real and tunable. */
+  --color-danger: var(--coast-danger);
+  --color-success: var(--coast-success);
+  --color-warning: var(--coast-warning);
+
+  /* The activity-kind palette (SV-21), ordered as the PROCESSING-DEPTH ladder
+   * — deepest first — so a stacked chart reads top-to-bottom as deep-to-shallow
+   * and the legend order carries meaning rather than being arbitrary. */
+  --color-kind-flashcard: var(--coast-focus);
+  --color-kind-chat: #f472b6;
+  --color-kind-watch: #4cc2ff;
+  --color-kind-relisten: #34d399;
+  --color-kind-listen: #fbbf24;
+  --color-kind-ambient: #6b7280;
+
+  /* The knowledge ladder, for stacked coverage charts. `--color-accent-dim` is
+   * a *background* tint (#173243) and reads as the same dark slab as
+   * `--color-surface-2` when the two are adjacent segments of one bar, so
+   * "seen once" gets its own mid-tone rather than reusing it. */
+  --color-word-known: #2e9e5b;
+  --color-word-learning: #4cc2ff;
+  --color-word-seen: #69a7ca;
+  --color-word-unmet: #2b323d;
+
+  --radius-card: 14px;
+}
+
+/* Native macOS popup styling ignores the minimum hit area. Keep keyboard
+ * semantics while drawing a consistently sized select with a visible arrow. */
+@utility savi-select {
+  appearance: none;
+  min-height: 2.75rem;
+  /* Keep the arrow gutter when composed with button/input px-* utilities. */
+  padding-inline-end: 2.25rem !important;
+  /* Split with escaped newlines, which CSS removes from a string (CSS 2.1
+   * §4.3.7): a `data:` URI has no break point a formatter could use, and the
+   * continuations therefore start at column 0 because only the NEWLINE is
+   * removed, not the indentation after it. */
+  background-image: url("data:image/svg+xml,%3Csvg \
+xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath \
+d='m4 6 4 4 4-4' fill='none' stroke='%2399a1ad' stroke-width='1.5'/%3E\
+%3C/svg%3E");
+  background-position: right 0.6rem center;
+  background-size: 1rem;
+  background-repeat: no-repeat;
+}
+
+.savi-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+}
+
+.coast-wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  height: 1.5em;
+  color: var(--coast-focus);
+}
+button .coast-wave {
+  color: currentColor;
+}
+.coast-wave i {
+  display: block;
+  background: currentColor;
+  width: 0.18em;
+  height: 0.52em;
+  border-radius: 1em;
+}
+.coast-wave i:nth-child(2),
+.coast-wave i:nth-child(4) {
+  height: 1em;
+  animation-delay: -0.35s;
+}
+.coast-wave i:nth-child(3) {
+  height: 1.4em;
+  animation-delay: -0.2s;
+}
+.coast-wave i:nth-child(4) {
+  animation-delay: -0.05s;
+}
+.coast-wave i:nth-child(5) {
+  animation-delay: 0.1s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coast-wave i {
+    animation: coast-sound 950ms ease-in-out infinite alternate;
+  }
+}
+@keyframes coast-sound {
+  from {
+    transform: scaleY(0.42);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+.reading-loading.coast-opening {
+  min-height: 80dvh;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1rem;
+  color: var(--coast-ink);
+  background: radial-gradient(
+    ellipse at center,
+    var(--coast-wash),
+    transparent 63%
+  );
+}
+.coast-opening .savi-loading {
+  flex-direction: column;
+  gap: 1rem;
+  font-weight: 600;
+}
+.coast-opening .coast-wave {
+  font-size: 2.35rem;
+}
+.coast-opening > button:first-child {
+  order: 2;
+  background: transparent;
+  border: none;
+  color: var(--coast-focus);
+}

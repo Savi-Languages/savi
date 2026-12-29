@@ -1,6 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import AddItemAdornment from './AddItemAdornment';
 import LockIcon from '@mui/icons-material/Lock';
 import ClearIcon from '@mui/icons-material/Clear';
 import EditIcon from '@mui/icons-material/Edit';
@@ -11,20 +11,17 @@ import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
 import SettingsRadioGroup from './SettingsRadioGroup';
 import MenuItem from '@mui/material/MenuItem';
-import DeleteIcon from '@mui/icons-material/Delete';
 import {
     AsbplayerSettings,
     TextSubtitleSettings,
     changeForTextSubtitleSetting,
     textSubtitleSettingsAreDirty,
     textSubtitleSettingsForTrack,
+    CustomStyle,
 } from '@/lib/settings';
-import { isNumeric } from '@/lib/util';
-import { CustomStyle } from '@/lib/settings';
 import Typography from '@mui/material/Typography';
 import Switch from '@mui/material/Switch';
 import Tooltip from './Tooltip';
-import Autocomplete from '@mui/material/Autocomplete';
 import Slider from '@mui/material/Slider';
 import Button from '@mui/material/Button';
 import SubtitleAppearanceTrackSelector from './SubtitleAppearanceTrackSelector';
@@ -33,85 +30,7 @@ import Stack from '@mui/material/Stack';
 import SettingsTextField from './SettingsTextField';
 import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
 import SettingsSection from './SettingsSection';
-
-// Filter out keys that look like '0', '1', ... as those are invalid
-const cssStyles = Object.keys(document.body.style).filter((s) => !isNumeric(s));
-
-interface AddCustomStyleProps {
-    styleKey: string;
-    onStyleKey: (styleKey: string) => void;
-    onAddCustomStyle: (styleKey: string) => void;
-}
-
-function AddCustomStyle({ styleKey, onStyleKey, onAddCustomStyle }: AddCustomStyleProps) {
-    const { t } = useTranslation();
-    return (
-        <Autocomplete
-            options={cssStyles}
-            value={styleKey}
-            fullWidth
-            disableClearable
-            clearOnEscape
-            clearOnBlur
-            forcePopupIcon={false}
-            onReset={() => onStyleKey('')}
-            onChange={(event, newValue) => {
-                onStyleKey(newValue ?? '');
-            }}
-            renderInput={(params) => (
-                <SettingsTextField
-                    placeholder={t('settings.styleKey')!}
-                    label={t('settings.addCustomCss')}
-                    color="primary"
-                    {...params}
-                    InputProps={{
-                        ...params.InputProps,
-                        endAdornment: (
-                            <AddItemAdornment
-                                disabled={cssStyles.find((s) => s === styleKey) === undefined}
-                                onClick={() => {
-                                    onAddCustomStyle(styleKey);
-                                    onStyleKey(cssStyles[0]);
-                                }}
-                            />
-                        ),
-                    }}
-                />
-            )}
-        />
-    );
-}
-
-interface CustomStyleSettingProps {
-    customStyle: CustomStyle;
-    onCustomStyle: (style: CustomStyle) => void;
-    onDelete: () => void;
-}
-
-function CustomStyleSetting({ customStyle, onCustomStyle, onDelete }: CustomStyleSettingProps) {
-    const { t } = useTranslation();
-
-    return (
-        <SettingsTextField
-            color="primary"
-            label={t('settings.customCssField', { styleKey: customStyle.key })}
-            placeholder={t('settings.styleValue')!}
-            value={customStyle.value}
-            onChange={(e) => onCustomStyle({ key: customStyle.key, value: e.target.value })}
-            slotProps={{
-                input: {
-                    endAdornment: (
-                        <InputAdornment position="end">
-                            <IconButton onClick={onDelete}>
-                                <DeleteIcon fontSize="small" />
-                            </IconButton>
-                        </InputAdornment>
-                    ),
-                },
-            }}
-        />
-    );
-}
+import { cssStyles, CustomStyleSetting, AddCustomStyle } from './subtitle-preferences/CustomStyle';
 
 interface Props {
     settings: AsbplayerSettings;
