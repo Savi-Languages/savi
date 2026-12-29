@@ -3,8 +3,6 @@ import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react'
 import { Trans, useTranslation } from 'react-i18next';
 import SettingsRadioGroup from './SettingsRadioGroup';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -51,6 +49,7 @@ import { WaniKani, WaniKaniUser } from '@/lib/wanikani';
 import { Yomitan } from '@/lib/yomitan/yomitan';
 import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
 import SettingsTextField from './SettingsTextField';
+import SettingsTokenField from './SettingsTokenField';
 import SettingsSection from './SettingsSection';
 import {
     DictionaryBuildAnkiCacheProgress,
@@ -88,7 +87,6 @@ import SettingsGroups from './SettingsGroups';
 const yomitanInstallerUrl = 'https://github.com/yomidevs/yomitan-api';
 const yomitanMecabInstallerUrl = 'https://github.com/yomidevs/yomitan-mecab-installer';
 const waniKaniApiTokenSetupUrl = 'https://docs.asbplayer.dev/docs/guides/annotation#setup';
-const maskApiToken = (apiToken: string) => '•'.repeat(Array.from(apiToken).length);
 
 // These values show all digits with an increasing number of digits
 const statusFrequencies = {
@@ -746,8 +744,6 @@ const DictionarySettingsTab: React.FC<Props> = ({
     const [showDictionaryWaniKaniApiToken, setShowDictionaryWaniKaniApiToken] = useState(
         () => !selectedDictionary.dictionaryWaniKaniApiToken
     );
-    const dictionaryWaniKaniApiTokenVisible =
-        showDictionaryWaniKaniApiToken || !selectedDictionary.dictionaryWaniKaniApiToken;
     const dictionaryWaniKaniApiTokenSetupHelperText = (
         <Trans
             i18nKey="settings.dictionaryWaniKaniApiTokenHelperText"
@@ -1639,67 +1635,34 @@ const DictionarySettingsTab: React.FC<Props> = ({
                                 }`}
                             </Typography>
                         )}
-                        <SettingsTextField
-                            type="text"
+                        <SettingsTokenField
                             label={t('settings.dictionaryWaniKaniApiToken')}
-                            value={
-                                dictionaryWaniKaniApiTokenVisible
-                                    ? selectedDictionary.dictionaryWaniKaniApiToken
-                                    : maskApiToken(selectedDictionary.dictionaryWaniKaniApiToken)
-                            }
+                            value={selectedDictionary.dictionaryWaniKaniApiToken}
+                            revealed={showDictionaryWaniKaniApiToken}
+                            toggle={() => setShowDictionaryWaniKaniApiToken((show) => !show)}
                             error={Boolean(dictionaryWaniKaniError)}
                             helperText={dictionaryWaniKaniApiTokenHelperText}
-                            color="primary"
-                            sx={{ '& input': { fontFamily: 'monospace' } }}
-                            onChange={(e) => {
-                                const apiToken = e.target.value;
-                                const newTracks = [...dictionaryTracks];
-                                newTracks[selectedDictionaryTrack] = {
-                                    ...newTracks[selectedDictionaryTrack],
-                                    dictionaryWaniKaniApiToken: apiToken,
-                                };
+                            onChange={(apiToken) => {
                                 clearWaniKaniUserInfo();
                                 setPendingDictionaryWaniKaniApiToken(apiToken);
-                                onSettingChanged('dictionaryTracks', newTracks);
+                                updateTrack({ dictionaryWaniKaniApiToken: apiToken });
                             }}
-                            slotProps={{
-                                input: {
-                                    disabled: !dictionaryWaniKaniApiTokenVisible,
-                                    endAdornment: (
-                                        <InputAdornment position="end">
-                                            <Tooltip title="">
-                                                <IconButton
-                                                    onClick={() =>
-                                                        setShowDictionaryWaniKaniApiToken((showToken) => !showToken)
-                                                    }
-                                                    onMouseDown={(event) => event.preventDefault()}
-                                                >
-                                                    {dictionaryWaniKaniApiTokenVisible ? (
-                                                        <VisibilityOffIcon />
-                                                    ) : (
-                                                        <VisibilityIcon />
-                                                    )}
-                                                </IconButton>
-                                            </Tooltip>
-                                            <Tooltip title="">
-                                                <span>
-                                                    <IconButton
-                                                        disabled={!selectedDictionary.dictionaryWaniKaniApiToken.trim()}
-                                                        onClick={() =>
-                                                            void requestDictionaryWaniKaniUserInfo(
-                                                                selectedDictionary.dictionaryWaniKaniApiToken
-                                                            )
-                                                        }
-                                                    >
-                                                        <RefreshIcon />
-                                                    </IconButton>
-                                                </span>
-                                            </Tooltip>
-                                        </InputAdornment>
-                                    ),
-                                },
-                            }}
-                        />
+                        >
+                            <Tooltip title="">
+                                <span>
+                                    <IconButton
+                                        disabled={!selectedDictionary.dictionaryWaniKaniApiToken.trim()}
+                                        onClick={() =>
+                                            void requestDictionaryWaniKaniUserInfo(
+                                                selectedDictionary.dictionaryWaniKaniApiToken
+                                            )
+                                        }
+                                    >
+                                        <RefreshIcon />
+                                    </IconButton>
+                                </span>
+                            </Tooltip>
+                        </SettingsTokenField>
                     </>
                 )}
                 <SettingsSection>{t('settings.styling')}</SettingsSection>
