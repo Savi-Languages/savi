@@ -3,8 +3,10 @@
 Codex, Claude and shell users share [one workspace manager](docs/workspaces.md).
 Read-only inspection needs no lease. Before writing, run
 `node scripts/workspace.mjs start TASK` from the permanent checkout. Use the
-returned folder, branch and ID across follow-ups. Each independent writer
-needs its own lease. Parallel worktrees are authorized through this manager.
+returned folder, branch and ID across follow-ups. Keep one active lease per
+chat. Read-only subagents need no lease. Use separate writers only when
+concurrent edits need isolation. For an extra checkout in the same chat,
+see the documented parallel exceptions and low-disk limits.
 Use committed bases for dependent tasks. Never bypass allocation, clone,
 switch the primary branch, link caches or disturb another writer's work.
 Codex attaches its linked checkout to the chat. If the app already provided

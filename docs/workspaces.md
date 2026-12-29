@@ -9,7 +9,7 @@ and works before installing dependencies. Each command also has a
 | Read or review files | Read directly, no lease |
 | Start a task | `node scripts/workspace.mjs start reader` |
 | Two independent writers | Run start once per writer, concurrently if needed |
-| Always isolate | `node scripts/workspace.mjs start review --parallel` |
+| Isolate the first task | `node scripts/workspace.mjs start ui --parallel` |
 | Use committed work from a colleague | `node scripts/workspace.mjs start ui --base <commit>` |
 | Inspect reservations | `node scripts/workspace.mjs status` |
 | Check common clone locations | `node scripts/workspace.mjs audit` |
@@ -21,6 +21,32 @@ and works before installing dependencies. Each command also has a
 
 ## Coordination
 
+Keep one active reservation per chat. Repeating `start` in a Codex or
+Claude session returns the same ID, folder, branch and ports, even if
+the follow-up has a new name. An explicit base must match the current
+checkout commit on reuse. A missing checkout or changed branch needs
+inspection. Anonymous shells do not share a chat identity.
+
+Read-only reviewers and subagents need no reservation. Compare commits
+with `git diff` or `git show` when possible. Resolve conflicts in the
+affected checkout. Give a writing subagent its own lease only when it
+needs to edit independently. An extra checkout in one chat requires a
+distinct task and one of these reasons.
+
+| Need | Example |
+| --- | --- |
+| Concurrent edits | `start ui --parallel --reason writer` |
+| Run two revisions | `start old --parallel --reason compare --base main` |
+| Merge resolution | `start fix --parallel --reason conflict --base main` |
+
+Prefix these examples with `node scripts/workspace.mjs`. Repeating the same
+task reuses its reservation. With multiple leases, use the original task or
+select the lease with `SAVI_LEASE_ID`. Below 15 GB free, extra same-chat
+checkouts are blocked. Reuse and another chat's first lease still work.
+Stop builds and finish exceptions as soon as their work is preserved.
+Use `--park` for completed independent work. Normal retirement checks
+protect unmerged changes, local files and active writers.
+
 The first writer can use the primary development branch in place. Other
 writers receive unique branches under work/ and separate directories under
 ~/.codex/worktrees. A short shared lock protects registry updates. Use the
@@ -30,7 +56,9 @@ automatically. Set SAVI_QA_PORT for additional suites in the same lease.
 A busy port fails instead of attaching to another writer's service.
 SAVI_WEB_PORT, SAVI_CLOUD_PORT, SAVI_DESKTOP_PORT, SAVI_MOBILE_PORT and
 SAVI_HMR_PORT override defaults.
-Use SAVI_LEASE_ID to assert a specific ID in a shell without agent identity. Keep service ports, databases and device
+Use `SAVI_LEASE_ID` to assert an existing lease for guarded commands.
+Clear it before requesting a new reservation and set it to the returned
+ID before building in that shell. Keep service ports, databases and device
 deployments separate. Do not run two deployments against one connected phone.
 
 A task starts from a commit. If another task needs a change in progress,

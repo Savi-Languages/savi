@@ -78,6 +78,7 @@ const cacheKeys = [
   "target",
   "apps/mobile/node_modules",
   "apps/desktop/node_modules",
+  "apps/extension/node_modules",
   "apps/web/node_modules",
   "packages/ui/node_modules",
   "packages/shared/node_modules",
