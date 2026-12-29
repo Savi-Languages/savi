@@ -1,4 +1,5 @@
-import ChoiceGroup from "../coast/ChoiceGroup";
+import ShowLanguageSelect from "./ShowLanguageSelect";
+import LibraryShelves from "./LibraryShelves";
 import type { ReactNode } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { navigate } from "../lib/navigation";
@@ -26,36 +27,19 @@ export default function LibraryHeader({
           ) : (
             <div className="library-locale">
               <Icon name="globe" size={17} />
-              <select
+              <ShowLanguageSelect
                 className="library-language"
-                aria-label="Show language"
                 value={shelf}
-                onChange={(event) =>
-                  navigate(
-                    event.target.value === "all"
-                      ? { page: "reading", shows: true }
-                      : { page: "relisten" },
-                    { replace: true },
-                  )
-                }
-              >
-                <option value="shows">{langName(lang)}</option>
-                <option value="all">All languages</option>
-              </select>
+                currentLabel={langName(lang)}
+              />
             </div>
           )
         }
       />
 
-      <ChoiceGroup
+      <LibraryShelves
         className="library-shelves"
-        kind="filter"
-        label="Library"
         value={books ? "books" : "shows"}
-        options={[
-          { value: "shows", label: "Shows" },
-          { value: "books", label: "Books" },
-        ]}
         onChange={(value) =>
           navigate(
             value === "books" ? { page: "reading" } : { page: "relisten" },

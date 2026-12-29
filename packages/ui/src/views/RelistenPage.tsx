@@ -1,3 +1,6 @@
+import SearchField from "./SearchField";
+import ShowCard from "./ShowCard";
+import { episodeCountLabel } from "../lib/format";
 import { languageLabel } from "./languageLabel";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
 import { latestEpisodeReadings } from "../lib/episodeReading";
@@ -7,7 +10,6 @@ import type { ReadingSummary } from "../lib/reading";
 import CoastPage from "./CoastPage";
 import { Shows } from "./studio/Shows";
 import { useAppLang } from "../lib/appLang";
-import { navigate } from "../lib/navigation";
 import LoadingLabel from "./LoadingLabel";
 import "./showShelf.css";
 import { useEffect, useRef } from "react";
@@ -102,8 +104,6 @@ export default function RelistenPage({ onOpenShow, search }: Props) {
         if (cmd.startsWith("selectSeries:"))
           onOpenShow(cmd.slice("selectSeries:".length));
         if (cmd === "clear:$showSearch") search[1]("");
-        if (cmd === "go:offline")
-          navigate({ page: "reading", downloads: true });
       }}
     >
       <Shows
@@ -118,17 +118,13 @@ export default function RelistenPage({ onOpenShow, search }: Props) {
             description:
               (more || error
                 ? ""
-                : show.episodeCount +
-                  (show.episodeCount === 1 ? " episode" : " episodes") +
-                  " · ") + languageLabel(lang),
+                : episodeCountLabel(show.episodeCount) + " · ") +
+              languageLabel(lang),
             progress: readingProgress(places.get(show.key)),
             image: i % 2 ? "Market" : "Harbor",
             cover: (
               <ShowArtwork
                 coast
-                fallback={
-                  i % 3 === 0 ? "Harbor" : i % 3 === 1 ? "Market" : "Fruit"
-                }
                 showKey={show.key}
                 title={show.label}
                 captureId={show.cover.captureId}
@@ -232,16 +228,16 @@ export function ShowShelf({
   return (
     <div className="show-shelf">
       {(partial || shows.length > 1 || query) && (
-        <div className="library-search">
-          <Icon name="search" size={19} />
-          <input
-            type="search"
-            aria-label="Find a show"
-            placeholder="Find a show"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
+        <SearchField
+          className="library-search"
+          icon={<Icon name="search" size={19} />}
+          input={{
+            "aria-label": "Find a show",
+            placeholder: "Find a show",
+            value: query,
+            onChange: (e) => setQuery(e.target.value),
+          }}
+        />
       )}
       <ul>
         {visible.map((show) => (
@@ -274,22 +270,17 @@ export function ShowTile({
   partial?: boolean;
 }) {
   return (
-    <button type="button" onClick={onOpen} className="show-tile">
-      <ShowArtwork
-        showKey={show.key}
-        title={show.label}
-        captureId={show.cover.captureId}
-      />
-      <span className="show-caption">
-        <strong>{show.label}</strong>{" "}
-        {!partial && (
-          <small>
-            {show.episodeCount}{" "}
-            {show.episodeCount === 1 ? "episode" : "episodes"}
-          </small>
-        )}
-      </span>
-      <Icon className="show-disclosure" name="forward" size={17} />
-    </button>
+    <ShowCard
+      title={show.label}
+      onOpen={onOpen}
+      description={partial ? undefined : episodeCountLabel(show.episodeCount)}
+      artwork={
+        <ShowArtwork
+          showKey={show.key}
+          title={show.label}
+          captureId={show.cover.captureId}
+        />
+      }
+    />
   );
 }

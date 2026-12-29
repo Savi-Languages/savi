@@ -1,3 +1,8 @@
+import {
+  StudioLanguageButton,
+  StudioPageHeading,
+} from "../../coast/studio/PageHeading";
+import ShortcutRow from "../../coast/studio/ShortcutRow";
 import BookCover from "../BookCover";
 import { Glyph } from "../../coast/studio/Glyph";
 import type { ScreenData } from "../../coast/studio/model";
@@ -42,19 +47,9 @@ export function Home({
       </div>
       <div className="scroll" data-scroll="page:home">
         <div className="page moveTarget homePage">
-          <header className="pagehead ">
-            <div className="titlepair">
-              <h1>Home</h1>
-              <button
-                type="button"
-                className="btn soft sm pill"
-                data-command="go:language"
-              >
-                <Glyph name="Language" />
-                <span>{data.language}</span>
-              </button>
-            </div>
-          </header>
+          <StudioPageHeading title="Home">
+            <StudioLanguageButton language={data.language} />
+          </StudioPageHeading>
           <section className="today-summary">
             <div className="subhead">
               <h2>Today</h2>
@@ -73,27 +68,18 @@ export function Home({
           </section>
           <section className="today-links">
             <h2>Quick access</h2>
-            <button className="more-link" data-command="root:shows">
-              <span>
-                <Glyph name="Library" />
-              </span>
-              <strong>Shows</strong>
-              <Glyph name="Step" />
-            </button>
-            <button className="more-link" data-command="shelf:books">
-              <span>
-                <Glyph name="Read" />
-              </span>
-              <strong>Books</strong>
-              <Glyph name="Step" />
-            </button>
-            <button className="more-link" data-command="statsView:vocabulary">
-              <span>
-                <Glyph name="Study" />
-              </span>
-              <strong>Vocabulary</strong>
-              <Glyph name="Step" />
-            </button>
+            <ShortcutRow command="root:shows" art={<Glyph name="Library" />}>
+              Shows
+            </ShortcutRow>
+            <ShortcutRow command="shelf:books" art={<Glyph name="Read" />}>
+              Books
+            </ShortcutRow>
+            <ShortcutRow
+              command="statsView:vocabulary"
+              art={<Glyph name="Study" />}
+            >
+              Vocabulary
+            </ShortcutRow>
           </section>
 
           <button

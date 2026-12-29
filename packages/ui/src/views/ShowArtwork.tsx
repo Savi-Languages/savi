@@ -134,7 +134,6 @@ export default function ShowArtwork({
 }: {
   coast?: boolean;
   landscape?: boolean;
-  fallback?: "Harbor" | "Market" | "Fruit";
   showKey: string;
   title: string;
   captureId?: string | null;

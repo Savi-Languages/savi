@@ -1,3 +1,4 @@
+import ShowLanguageSelect from "./ShowLanguageSelect";
 import LearningLanguage from "./LearningLanguage";
 import AddToSoak from "./AddToSoak";
 import Icon from "./Icon";
@@ -120,18 +121,11 @@ export default function CoastPage({
         >
           <label className="coast-sheet-row show-option">
             <span>Show language</span>
-            <select
-              aria-label="Show language"
-              defaultValue="shows"
-              onChange={(e) => {
-                if (e.target.value === "all")
-                  navigate({ page: "reading", shows: true }, { replace: true });
-                setPanel("");
-              }}
-            >
-              <option value="shows">{languageLabel(lang)}</option>
-              <option value="all">All languages</option>
-            </select>
+            <ShowLanguageSelect
+              value="shows"
+              currentLabel={languageLabel(lang)}
+              onChange={() => setPanel("")}
+            />
           </label>
           <button
             className="coast-sheet-row show-option"

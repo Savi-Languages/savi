@@ -1,3 +1,4 @@
+import { episodeCountLabel } from "../lib/format";
 import { useShowLibrary } from "../lib/showLibrary";
 import { showOf } from "../lib/episodeDisplay";
 import LoadMore from "./LoadMore";
@@ -188,10 +189,7 @@ export default function ReviewHome({
                 <strong>
                   {name}
                   {count && (
-                    <small>
-                      {count.episodes}{" "}
-                      {count.episodes === 1 ? "episode" : "episodes"}
-                    </small>
+                    <small>{episodeCountLabel(count.episodes)}</small>
                   )}
                 </strong>
                 {count && (

@@ -1,3 +1,4 @@
+import { episodeCountLabel } from "../lib/format";
 import { useShowLibrary } from "../lib/showLibrary";
 import { displayTitle, showOf } from "../lib/episodeDisplay";
 import { reviewEpisodeIdentity } from "../lib/reviewEpisodeShelf";
@@ -517,9 +518,7 @@ export default function ReviewEpisodeShelf({
                   <span>
                     <strong>{name}</strong>
                     {count > 0 && (
-                      <small>
-                        {count} {count === 1 ? "episode" : "episodes"}
-                      </small>
+                      <small>{episodeCountLabel(count)}</small>
                     )}
                   </span>
                   {total && (

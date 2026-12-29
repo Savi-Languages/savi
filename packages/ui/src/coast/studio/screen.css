@@ -435,7 +435,7 @@ output {
   line-height: 1.32;
   color: var(--coast-studio-muted);
 }
-.choice button.sel {
+.choice button:is(.sel, [aria-pressed="true"], [aria-current="true"]) {
   background: var(--coast-studio-surface);
   color: var(--coast-studio-ink);
   box-shadow: var(--coast-studio-box-shadow-3);
@@ -528,7 +528,9 @@ input[type="range"]::-webkit-slider-thumb {
   border: 3px solid var(--coast-studio-bright);
 }
 @media (hover: hover) {
-  .choice button:not(.sel):hover {
+  .choice button:not(
+    .sel, [aria-pressed="true"], [aria-current="true"]
+  ):hover {
     color: var(--coast-studio-ink);
     background: var(--coast-studio-line);
   }
@@ -1812,7 +1814,7 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 15px;
   flex: 1 1 0px;
 }
-.libraryPage .shelftabs .sel {
+.libraryPage .shelftabs button[aria-pressed="true"] {
   color: var(--coast-studio-sea);
 }
 .libraryPage .shelfFind {
@@ -2417,7 +2419,7 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 6px 3px;
   font-weight: 640;
 }
-.choice.statsTabs button.sel {
+.choice.statsTabs button[aria-current="true"] {
   color: var(--coast-studio-sea);
 }
 .quietPicker {
@@ -2718,7 +2720,9 @@ input[type="range"]::-webkit-slider-thumb {
       button.link,
       button[aria-current]
     ).current,
-  #device .choice button.sel,
+  #device .choice button:is(
+    .sel, [aria-pressed="true"], [aria-current="true"]
+  ),
   #device .ib[aria-pressed="true"],
   #device [aria-current="page"],
   #device .btn[aria-pressed="true"],
