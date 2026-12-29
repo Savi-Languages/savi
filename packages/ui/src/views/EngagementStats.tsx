@@ -1,3 +1,4 @@
+import ChartTooltipRow from "./ChartTooltipRow";
 import MetricCard from "./MetricCard";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
@@ -760,23 +761,16 @@ function ActivityChart({ hours, days, importedByDay }: ActivityChartProps) {
                     .reverse()
                     .filter((p) => (p.value as number) > 0)
                     .map((p) => (
-                      <div
+                      <ChartTooltipRow
                         key={p.dataKey as string}
-                        className="flex items-center gap-2"
-                      >
-                        <span
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ background: p.color }}
-                        />
-                        <span className="text-muted">
-                          {p.dataKey === "imported"
+                        color={p.color}
+                        label={
+                          p.dataKey === "imported"
                             ? "Imported (estimate)"
-                            : KIND_META[p.dataKey as ActivityKind].label}
-                        </span>
-                        <span className="ml-auto tabular-nums text-text">
-                          {formatDuration((p.value as number) * 60_000)}
-                        </span>
-                      </div>
+                            : KIND_META[p.dataKey as ActivityKind].label
+                        }
+                        value={formatDuration((p.value as number) * 60_000)}
+                      />
                     ))}
                   <div
                     className={

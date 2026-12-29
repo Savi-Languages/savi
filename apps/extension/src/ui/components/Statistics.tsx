@@ -1291,19 +1291,35 @@ function ReviewStatisticsSourceSelector({
     ankiLabel: string;
     waniKaniLabel: string;
 }) {
-    const options: { source: ReviewStatisticsSource; label: string }[] = [
-        { source: 'anki', label: ankiLabel },
-        { source: 'waniKani', label: waniKaniLabel },
-    ];
+    return (
+        <StatisticsSelector<ReviewStatisticsSource>
+            selected={selectedSource}
+            onSelect={onSelectedSource}
+            options={[
+                { value: 'anki', label: ankiLabel },
+                { value: 'waniKani', label: waniKaniLabel },
+            ]}
+        />
+    );
+}
 
+function StatisticsSelector<T extends string | number>({
+    selected,
+    onSelect,
+    options,
+}: {
+    selected: T;
+    onSelect: (value: T) => void;
+    options: { value: T; label: string }[];
+}) {
     return (
         <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-            {options.map(({ source, label }) => (
-                <div key={source}>
+            {options.map(({ value, label }) => (
+                <div key={value}>
                     <Button
-                        variant={selectedSource === source ? 'contained' : 'outlined'}
+                        variant={selected === value ? 'contained' : 'outlined'}
                         startIcon={<BarChartIcon />}
-                        onClick={() => onSelectedSource(source)}
+                        onClick={() => onSelect(value)}
                         size="small"
                     >
                         {label}
@@ -1325,22 +1341,14 @@ function TrackSnapshotSelector({
 }) {
     const { t } = useTranslation();
     return (
-        <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-            {new Array(count).fill(0).map((_, i) => {
-                return (
-                    <div key={i}>
-                        <Button
-                            variant={selectedIndex === i ? 'contained' : 'outlined'}
-                            startIcon={<BarChartIcon />}
-                            onClick={() => onSelectedIndex(i)}
-                            size="small"
-                        >
-                            {t('settings.subtitleTrackChoice', { trackNumber: i + 1 })}
-                        </Button>
-                    </div>
-                );
-            })}
-        </Box>
+        <StatisticsSelector
+            selected={selectedIndex}
+            onSelect={onSelectedIndex}
+            options={Array.from({ length: count }, (_, value) => ({
+                value,
+                label: t('settings.subtitleTrackChoice', { trackNumber: value + 1 }),
+            }))}
+        />
     );
 }
 

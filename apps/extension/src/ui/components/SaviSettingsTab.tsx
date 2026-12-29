@@ -116,9 +116,12 @@ const LanguageAutocomplete: React.FC<{
     );
 };
 
-interface Props {
+interface Props extends SaviAccountProps {
     settings: AsbplayerSettings;
     onSettingChanged: <K extends keyof AsbplayerSettings>(key: K, value: AsbplayerSettings[K]) => Promise<void>;
+}
+
+export interface SaviAccountProps {
     // Savi account (unified auth): supplied only by extension hosts, which own
     // the session storage. When present, the daemon-token field collapses into a
     // sign-in block and the account-roaming fields below become usable.

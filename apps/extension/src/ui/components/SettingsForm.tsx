@@ -20,7 +20,7 @@ import SubtitleAppearanceSettingsTab from './SubtitleAppearanceSettingsTab';
 import KeyboardShortcutsSettingsTab from './KeyboardShortcutsSettingsTab';
 import StreamingVideoSettingsTab from './StreamingVideoSettingsTab';
 import MiscSettingsTab from './MiscSettingsTab';
-import SaviSettingsTab from './SaviSettingsTab';
+import SaviSettingsTab, { type SaviAccountProps } from './SaviSettingsTab';
 import { DictionaryProvider } from '@/lib/dictionary-db';
 import TutorialBubble, { type TutorialBubbleProps } from './TutorialBubble';
 
@@ -132,7 +132,7 @@ interface SettingsFormPageConfig extends PageConfig {
 
 export type PageConfigMap = { [K in keyof PageSettings]: SettingsFormPageConfig };
 
-interface Props {
+interface Props extends SaviAccountProps {
     anki: Anki;
     extensionInstalled: boolean;
     extensionVersion?: string;
@@ -176,22 +176,6 @@ interface Props {
     onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
     onOpenChromeExtensionShortcuts: () => void;
     onUnlockLocalFonts: () => void;
-    // Savi account (unified auth) — supplied only by the extension hosts,
-    // which own the session storage; without these the daemon-token field
-    // renders instead.
-    saviAccountEmail?: string;
-    onSaviSignIn?: (email: string, password: string) => Promise<{ ok: boolean; errorMessage?: string }>;
-    onSaviSignOut?: () => Promise<void>;
-    // Account-roaming savi settings (extension hosts only — cloud-backed).
-    // The OpenSubtitles key moved to SAVI's Settings (SV-30) and is no longer
-    // plumbed here.
-    saviTargetLanguage?: string;
-    onSaviTargetLanguageChange?: (value: string) => void;
-    saviMutedSites?: string[];
-    onSaviUnmuteSite?: (siteKey: string) => void;
-    saviFileUrlAccess?: 'unknown' | 'allowed' | 'blocked';
-    saviNativeLanguage?: string;
-    onSaviNativeLanguageChange?: (value: string) => void;
 }
 
 export default function SettingsForm({

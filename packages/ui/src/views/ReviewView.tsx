@@ -1075,28 +1075,20 @@ export default function ReviewView({
         </div>
       )}
 
-      {phase.name === "empty" && (
+      {(phase.name === "empty" || phase.name === "error") && (
         <div className="center-state">
           <div>
-            <p>No words to review for “{lang}” yet.</p>
-            <p className="state-detail">
-              Watch or listen with Soak first — encountered words show up here.
+            <p>
+              {phase.name === "empty"
+                ? `No words to review for “${lang}” yet.`
+                : "Couldn't build the session."}
             </p>
-            <button
-              className="primary-btn"
-              onClick={() => setPhase({ name: "setup" })}
-            >
-              Back
-            </button>
-          </div>
-        </div>
-      )}
-
-      {phase.name === "error" && (
-        <div className="center-state">
-          <div>
-            <p>Couldn't build the session.</p>
-            <p className="state-detail">{phase.message}</p>
+            <p className="state-detail">
+              {phase.name === "empty"
+                ? "Watch or listen with Soak first — " +
+                  "encountered words show up here."
+                : phase.message}
+            </p>
             <button
               className="primary-btn"
               onClick={() => setPhase({ name: "setup" })}

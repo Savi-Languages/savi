@@ -562,15 +562,11 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               <LoadingLabel>Loading your recordings…</LoadingLabel>
             </p>
           ) : libraryFault ? (
-            <div className={panel}>
-              <FaultNotice fault={libraryFault} />
-              <button
-                className={btn}
-                onClick={() => retryLibrary((n) => n + 1)}
-              >
-                Retry recordings
-              </button>
-            </div>
+            <RetryNotice
+              fault={libraryFault}
+              label="Retry recordings"
+              retry={() => retryLibrary((n) => n + 1)}
+            />
           ) : episodes.length === 0 ? (
             <p>
               No recordings in this language yet. Record a subtitled scene, or
@@ -638,26 +634,18 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 />
               )}
               {audioFault && (
-                <div className={panel}>
-                  <FaultNotice fault={audioFault} />
-                  <button
-                    className={btn}
-                    onClick={() => retryAudio((n) => n + 1)}
-                  >
-                    Retry audio
-                  </button>
-                </div>
+                <RetryNotice
+                  fault={audioFault}
+                  label="Retry audio"
+                  retry={() => retryAudio((n) => n + 1)}
+                />
               )}
               {captionFault && (
-                <div className={panel}>
-                  <FaultNotice fault={captionFault} />
-                  <button
-                    className={btn}
-                    onClick={() => retryCaptions((n) => n + 1)}
-                  >
-                    Retry subtitles
-                  </button>
-                </div>
+                <RetryNotice
+                  fault={captionFault}
+                  label="Retry subtitles"
+                  retry={() => retryCaptions((n) => n + 1)}
+                />
               )}
               {!sidecar &&
                 !captionFault &&
@@ -983,10 +971,7 @@ function PracticeEpisodeRow({
   onChoose: (id: string) => void;
 }) {
   return (
-    <button
-      className="practice-selection"
-      onClick={() => onChoose(episode.id)}
-    >
+    <button className="practice-selection" onClick={() => onChoose(episode.id)}>
       <i className="practice-art" />
       <span>
         {episode.title}
@@ -994,5 +979,24 @@ function PracticeEpisodeRow({
       </span>
       <Icon name="forward" size={16} />
     </button>
+  );
+}
+
+function RetryNotice({
+  fault,
+  label,
+  retry,
+}: {
+  fault: SaviError;
+  label: string;
+  retry: () => void;
+}) {
+  return (
+    <div className={panel}>
+      <FaultNotice fault={fault} />
+      <button className={btn} onClick={retry}>
+        {label}
+      </button>
+    </div>
   );
 }

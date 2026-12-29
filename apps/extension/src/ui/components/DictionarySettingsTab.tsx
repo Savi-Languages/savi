@@ -1547,117 +1547,55 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     />
                 )}
                 <SettingsSection ref={ankiSectionRef}>{t('settings.anki')}</SettingsSection>
-                <Autocomplete
-                    multiple
-                    options={deckNames ?? []}
-                    value={selectedDictionary.dictionaryAnkiDecks}
-                    onChange={(_, newValue) => {
-                        const items = newValue as string[];
-                        const newTracks = [...dictionaryTracks];
-                        newTracks[selectedDictionaryTrack] = {
-                            ...newTracks[selectedDictionaryTrack],
-                            dictionaryAnkiDecks: items,
-                        };
-                        onSettingChanged('dictionaryTracks', newTracks);
-                    }}
-                    disableCloseOnSelect
-                    renderOption={({ key, ...restOfProps }, option, { selected }) => (
-                        <li key={key} {...restOfProps}>
-                            <ListItemIcon>
-                                <Checkbox edge="start" checked={selected} tabIndex={-1} disableRipple />
-                            </ListItemIcon>
-                            <ListItemText primary={option} />
-                        </li>
-                    )}
-                    renderInput={(params) => (
-                        <SettingsTextField
-                            {...params}
-                            label={t('settings.dictionaryAnkiDecks')}
-                            placeholder={t('settings.dictionaryAnkiSelectDecks')}
-                            error={Boolean(ankiError)}
-                            helperText={getHelperTextForCacheSettingsDependencies(
-                                t('settings.dictionaryAnkiDecks'),
-                                'dictionaryAnkiDecks',
-                                ankiError
-                            )}
-                            fullWidth
-                        />
-                    )}
-                />
-                <Autocomplete
-                    multiple
-                    options={allFieldNames ?? []}
-                    value={selectedDictionary.dictionaryAnkiWordFields}
-                    onChange={(_, newValue) => {
-                        const items = newValue as string[];
-                        const newTracks = [...dictionaryTracks];
-                        newTracks[selectedDictionaryTrack] = {
-                            ...newTracks[selectedDictionaryTrack],
-                            dictionaryAnkiWordFields: items,
-                        };
-                        onSettingChanged('dictionaryTracks', newTracks);
-                    }}
-                    disableCloseOnSelect
-                    renderOption={(props, option, { selected }) => (
-                        <li {...props}>
-                            <ListItemIcon>
-                                <Checkbox edge="start" checked={selected} tabIndex={-1} disableRipple />
-                            </ListItemIcon>
-                            <ListItemText primary={option} />
-                        </li>
-                    )}
-                    renderInput={(params) => (
-                        <SettingsTextField
-                            {...params}
-                            label={t('settings.dictionaryAnkiWordFields')}
-                            placeholder={t('settings.dictionaryAnkiSelectFields')}
-                            error={Boolean(ankiError)}
-                            helperText={getHelperTextForCacheSettingsDependencies(
-                                t('settings.dictionaryAnkiWordFields'),
-                                'dictionaryAnkiWordFields',
-                                ankiError
-                            )}
-                            fullWidth
-                        />
-                    )}
-                />
-                <Autocomplete
-                    multiple
-                    options={allFieldNames ?? []}
-                    value={selectedDictionary.dictionaryAnkiSentenceFields}
-                    onChange={(_, newValue) => {
-                        const items = newValue as string[];
-                        const newTracks = [...dictionaryTracks];
-                        newTracks[selectedDictionaryTrack] = {
-                            ...newTracks[selectedDictionaryTrack],
-                            dictionaryAnkiSentenceFields: items,
-                        };
-                        onSettingChanged('dictionaryTracks', newTracks);
-                    }}
-                    disableCloseOnSelect
-                    renderOption={(props, option, { selected }) => (
-                        <li {...props}>
-                            <ListItemIcon>
-                                <Checkbox edge="start" checked={selected} tabIndex={-1} disableRipple />
-                            </ListItemIcon>
-                            <ListItemText primary={option} />
-                        </li>
-                    )}
-                    renderInput={(params) => (
-                        <SettingsTextField
-                            {...params}
-                            label={t('settings.dictionaryAnkiSentenceFields')}
-                            placeholder={t('settings.dictionaryAnkiSelectFields')}
-                            error={Boolean(ankiError)}
-                            helperText={getHelperTextForCacheSettingsDependencies(
-                                t('settings.dictionaryAnkiSentenceFields'),
-                                'dictionaryAnkiSentenceFields',
-                                ankiError
-                            )}
-                            fullWidth
-                        />
-                    )}
-                />
+                {(
+                    [
+                        {
+                            field: 'dictionaryAnkiDecks',
+                            choices: deckNames,
+                            label: t('settings.dictionaryAnkiDecks'),
+                            placeholder: t('settings.dictionaryAnkiSelectDecks'),
+                        },
+                        {
+                            field: 'dictionaryAnkiWordFields',
+                            choices: allFieldNames,
+                            label: t('settings.dictionaryAnkiWordFields'),
+                            placeholder: t('settings.dictionaryAnkiSelectFields'),
+                        },
+                        {
+                            field: 'dictionaryAnkiSentenceFields',
+                            choices: allFieldNames,
+                            label: t('settings.dictionaryAnkiSentenceFields'),
+                            placeholder: t('settings.dictionaryAnkiSelectFields'),
+                        },
+                    ] as const
+                ).map(({ field, choices, label, placeholder }) => (
+                    <Autocomplete<string, true>
+                        key={field}
+                        multiple
+                        options={choices ?? []}
+                        value={selectedDictionary[field]}
+                        onChange={(_, items) => updateTrack({ [field]: items })}
+                        disableCloseOnSelect
+                        renderOption={({ key, ...props }, option, { selected }) => (
+                            <li key={key} {...props}>
+                                <ListItemIcon>
+                                    <Checkbox edge="start" checked={selected} tabIndex={-1} disableRipple />
+                                </ListItemIcon>
+                                <ListItemText primary={option} />
+                            </li>
+                        )}
+                        renderInput={(params) => (
+                            <SettingsTextField
+                                {...params}
+                                label={label}
+                                placeholder={placeholder}
+                                error={Boolean(ankiError)}
+                                helperText={getHelperTextForCacheSettingsDependencies(label, field, ankiError)}
+                                fullWidth
+                            />
+                        )}
+                    />
+                ))}
                 <SettingsTextField
                     type="number"
                     label={t('settings.dictionaryAnkiMatureCutoff')}

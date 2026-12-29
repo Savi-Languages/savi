@@ -18,3 +18,14 @@ export default function AnnotatedSubtitleText({
         <Element {...props} dangerouslySetInnerHTML={{ __html: getAnnotationsHtml(text, richText, richTextOnHover) }} />
     );
 }
+
+// Dragging to select a subtitle must not seek in either the player or statistics.
+export function hasSubtitleSelection(row: HTMLElement) {
+    const selection = row.ownerDocument.getSelection();
+    return (
+        selection?.type === 'Range' &&
+        !selection.isCollapsed &&
+        selection.anchorNode !== null &&
+        row.contains(selection.anchorNode)
+    );
+}

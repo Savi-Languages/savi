@@ -63,7 +63,7 @@ import ChromeExtension, { ExtensionMessage } from '../services/chrome-extension'
 import { MineSubtitleCommand, WebSocketClient } from '@/lib/web-socket-client';
 import { clampSubtitlePlayerWidth } from './video-subtitle-split';
 import './subtitles.css';
-import AnnotatedSubtitleText from '@/ui/components/AnnotatedSubtitleText';
+import AnnotatedSubtitleText, { hasSubtitleSelection } from '@/ui/components/AnnotatedSubtitleText';
 
 let lastKnownWidth: number | undefined;
 export const minSubtitlePlayerWidth = 200;
@@ -307,15 +307,7 @@ const SubtitleTableRow = ({
             className={rowClassName}
             selected={!!context.currentSubtitleIndexes[index]}
             onClick={(event) => {
-                const selection = document.getSelection();
-                const row = event.currentTarget;
-                const selectingText =
-                    selection !== null &&
-                    selection.type === 'Range' &&
-                    !selection.isCollapsed &&
-                    selection.anchorNode !== null &&
-                    row.contains(selection.anchorNode);
-                if (selectingText) return;
+                if (hasSubtitleSelection(event.currentTarget)) return;
                 context.onClickSubtitle(index);
             }}
         />
