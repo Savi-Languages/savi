@@ -11,7 +11,6 @@ it("groups repeated labels and preserves the order of every sense", () => {
     <DictionaryMeanings
       data={{
         lang: "ja",
-        term: "何と",
         entries: [
           {
             kanji: ["何と"],

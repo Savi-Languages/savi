@@ -5,7 +5,7 @@ import {
   useSubtitleReviewPreferences,
   type SubtitleReviewToggle,
 } from "../lib/useSubtitleReviewPreferences";
-import Icon from "./Icon";
+import { SheetAction } from "./SheetAction";
 import SubtitleDecisions from "./SubtitleDecisions";
 import "../coast/subtitles.css";
 
@@ -72,17 +72,15 @@ export default function SubtitlePreferences({
         "Use complete history",
         "Treat words missing from your vocabulary as new.",
       )}
-      <button className="coast-sheet-row" onClick={() => setPanel("activity")}>
-        <Icon name="clock" size={20} />
-        <span>AI activity and decisions</span>
-      </button>
+      <SheetAction icon="clock" onClick={() => setPanel("activity")}>
+        AI activity and decisions
+      </SheetAction>
       {downloadReviews && (
         <>
           <h3>Offline access</h3>
-          <button className="coast-sheet-row" onClick={downloadReviews}>
-            <Icon name="download" size={20} />
-            <span>Download saved reviews</span>
-          </button>
+          <SheetAction icon="download" onClick={downloadReviews}>
+            Download saved reviews
+          </SheetAction>
         </>
       )}
       {panel === "activity" && (

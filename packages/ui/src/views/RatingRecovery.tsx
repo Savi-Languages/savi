@@ -4,6 +4,7 @@ import { optionalAccountSubject } from "../lib/accountSubject";
 import type { ReviewRatePayload } from "../lib/types";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
+import { SheetAction } from "./SheetAction";
 
 interface Write {
   payload: ReviewRatePayload;
@@ -94,33 +95,30 @@ export default function RatingRecovery({ end }: { end(): void }) {
         <Icon name="warning" />
         {message || "Rating unsaved. You can retry while this page is open."}
       </p>
-      <button className="coast-sheet-row" disabled={busy} onClick={retry}>
-        <Icon name="refresh" />
-        <span>
-          Retry rating
-          <small>{item.payload.review.lemma}</small>
-        </span>
-      </button>
-      <button
-        className="coast-sheet-row"
+      <SheetAction
+        icon="refresh"
         disabled={busy}
-        onClick={() => {
-          publish(failed.filter((w) => w !== item));
-        }}
+        onClick={retry}
+        detail={item.payload.review.lemma}
       >
-        <Icon name="forward" />
-        <span>
-          Continue without saving
-          <small>Discard this rating only</small>
-        </span>
-      </button>
-      <button className="coast-sheet-row" disabled={busy} onClick={discard}>
-        <Icon name="x" />
-        <span>
-          End session
-          <small>Discard this rating and keep saved progress</small>
-        </span>
-      </button>
+        Retry rating
+      </SheetAction>
+      <SheetAction
+        icon="forward"
+        disabled={busy}
+        onClick={() => publish(failed.filter((w) => w !== item))}
+        detail="Discard this rating only"
+      >
+        Continue without saving
+      </SheetAction>
+      <SheetAction
+        icon="x"
+        disabled={busy}
+        onClick={discard}
+        detail="Discard this rating and keep saved progress"
+      >
+        End session
+      </SheetAction>
     </ReadingDialog>
   );
 }

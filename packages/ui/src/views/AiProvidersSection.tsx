@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ReadingDialog from "./ReadingDialog";
-import Icon from "./Icon";
+import { SheetAction } from "./SheetAction";
 import "../coast/models.css";
 import { providerName, reachableProviders } from "../lib/aiProviders";
 import { useModelChoices } from "../lib/aiSettings";
@@ -49,10 +49,9 @@ export default function AiProvidersSection({
       )}
     >
       {providers.length > 0 && (
-        <button className="coast-sheet-row" onClick={() => show(true)}>
-          <Icon name="sliders" />
-          <span>Model routing</span>
-        </button>
+        <SheetAction icon="sliders" onClick={() => show(true)}>
+          Model routing
+        </SheetAction>
       )}
       {open && (
         <Routing
