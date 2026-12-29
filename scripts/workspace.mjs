@@ -42,6 +42,7 @@ import {
   validateTree,
   audit,
 } from "./workspace-inspection.mjs";
+import { reservation, sessionId } from "./workspace-session.mjs";
 
 const directory = join(common, "savi-workspaces");
 const registry = join(directory, "leases.json");
@@ -84,8 +85,48 @@ function start(items, save, args) {
   validateName(task);
   const parallel = args[0] === "--parallel";
   if (parallel) args.shift();
+  let reason;
+  if (args[0] === "--reason") {
+    args.shift();
+    reason = args.shift();
+    requireThat(reason, "Missing --reason writer|compare|conflict");
+  }
   const base = args[0] === "--base" && args.length === 2 ? args[1] : "";
-  requireThat(!args.length || base, "start TASK [--parallel] [--base REF]");
+  requireThat(
+    !args.length || base,
+    "start TASK [--parallel [--reason writer|compare|conflict]] [--base REF]",
+  );
+  const previous = reservation(items, { task, parallel, reason }, disk());
+  const resolveCommit = (ref) => {
+    const sha = ref + "^{commit}";
+    return run(primary, "rev-parse", "--verify", "--end-of-options", sha);
+  };
+  if (previous) {
+    const path = workdir(previous);
+    requireThat(
+      existsSync(path) &&
+        realpathSync(path) === path &&
+        realpathSync(run(path, "rev-parse", "--show-toplevel")) === path &&
+        realpathSync(
+          run(path, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+        ) === common &&
+        branch(path) === previous.branch,
+      "Check existing lease " + previous.id + " at " + path,
+    );
+    requireThat(
+      !base || resolveCommit(base) === head(path),
+      "Different base requested. Finish " +
+        previous.id +
+        " or use --parallel --reason compare with a distinct task.",
+    );
+    return output({
+      ...previous,
+      path,
+      reused: true,
+      disk: disk(),
+      note: "Continue in this workspace. Keep the existing lease ID.",
+    });
+  }
   const id = randomUUID().replaceAll("-", "").slice(0, 12);
   const busy = items.some((item) => !item.temporary);
   const current = branch(primary);
@@ -98,14 +139,7 @@ function start(items, save, args) {
     pending(primary) ||
     edits(primary),
   );
-  const ref = base || "HEAD";
-  const parent = run(
-    primary,
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    ref + "^{commit}",
-  );
+  const parent = resolveCommit(base || "HEAD");
   // Reserve non-overlapping ports under the same lock as the lease.
   const taken = new Set(items.filter((i) => !i.finished).map((i) => i.port));
   const free = Array.from({ length: 4000 }, (_, i) => 20000 + 6 * i).filter(
@@ -115,7 +149,8 @@ function start(items, save, args) {
   const item = {
     id,
     port: free[randomInt(free.length)],
-    session: process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID,
+    session: sessionId(),
+    reason,
     task,
     parent,
     started: Date.now(),
@@ -149,8 +184,7 @@ function finish(items, save, args) {
   const index = items.findIndex((item) => item.id === id);
   const item = items[index];
   requireThat(item && !item.finished, "Unknown or released lease");
-  const session =
-    process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID;
+  const session = sessionId();
   requireThat(
     !session || !item.session || session === item.session,
     "This lease belongs to a different session.",

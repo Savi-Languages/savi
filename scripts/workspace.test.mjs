@@ -33,10 +33,29 @@ test(
     const cwd = join(home, "fixture");
     const src = "scripts/workspace.mjs";
     mkdirSync(join(cwd, "scripts"), { recursive: true });
-    for (const file of ["workspace.mjs", "workspace-inspection.mjs"]) {
+    for (const file of ["workspace.mjs", "workspace-session.mjs"]) {
       copyFileSync(new URL(file, import.meta.url), join(cwd, "scripts", file));
     }
+    // Override only the disk probe in this disposable CLI fixture.
+    copyFileSync(
+      new URL("workspace-inspection.mjs", import.meta.url),
+      join(cwd, "scripts", "inspection.mjs"),
+    );
+    writeFileSync(
+      join(cwd, "scripts", "workspace-inspection.mjs"),
+      [
+        'export * from "./inspection.mjs";',
+        'import { disk as realDisk } from "./inspection.mjs";',
+        "export function disk() {",
+        "  if (!process.env.TEST_SPACE) return realDisk();",
+        '  return { low: process.env.TEST_SPACE === "low" };',
+        "}",
+      ].join("\n"),
+    );
     const env = { ...process.env, USERPROFILE: home, HOME: home };
+    delete env.CODEX_THREAD_ID;
+    delete env.CLAUDE_CODE_SESSION_ID;
+    delete env.SAVI_LEASE_ID;
     for (const key of Object.keys(env)) {
       if (key.startsWith("GIT_")) delete env[key];
     }
@@ -64,6 +83,76 @@ test(
       assert.equal(code, 0, err);
       return JSON.parse(text);
     };
+    await t.test("concurrent starts reuse a chat's reservation", async () => {
+      env.CODEX_THREAD_ID = "chat-a";
+      const [one, two] = await Promise.all([parallel("one"), parallel("two")]);
+      assert.equal(one.id, two.id);
+      assert.equal(one.path, two.path);
+      assert.equal(one.port, two.port);
+      assert.equal(one.branch, two.branch);
+      assert.equal([one, two].filter((job) => job.reused).length, 1);
+      assert.equal(cli("status").reports.length, 1);
+      assert.throws(() => cli("start", "extra", "--parallel"), /reason/);
+      assert.throws(() => cli("start", "extra", "--reason", "bad"));
+      env.TEST_SPACE = "ok";
+      const compare = (task) =>
+        cli(
+          "start",
+          task,
+          "--parallel",
+          "--reason",
+          "compare",
+          "--base",
+          "HEAD",
+        );
+      const copy = compare("compare");
+      assert.equal(copy.parent, one.parent);
+      assert.notEqual(copy.port, one.port);
+      assert.equal(copy.reason, "compare");
+      assert.ok(copy.temporary);
+      assert.throws(() => cli("start", "another"), /SAVI_LEASE_ID/);
+      env.TEST_SPACE = "low";
+      assert.equal(compare("compare").id, copy.id);
+      assert.throws(() => compare("third"), /Low disk/);
+      assert.equal(cli("status").reports.length, 2);
+      assert.equal(git("worktree", "list").trim().split("\n").length, 2);
+      mkdirSync(join(copy.path, "apps/extension/node_modules"), {
+        recursive: true,
+      });
+      const dep = "apps/extension/node_modules/example";
+      writeFileSync(join(copy.path, dep), "preserve");
+      const { cleanup } = cli("finish", copy.id);
+      assert.equal(cleanup.state, "retired");
+      assert.equal(
+        readFileSync(join(cleanup.savedBuilds, dep), "utf8"),
+        "preserve",
+      );
+      delete env.CODEX_THREAD_ID;
+      env.CLAUDE_CODE_SESSION_ID = "chat-b";
+      const separate = cli("start", "one");
+      assert.ok(separate.temporary);
+      assert.equal(separate.disk.low, true);
+      delete env.TEST_SPACE;
+      assert.notEqual(separate.id, one.id);
+      assert.throws(() => cli("finish", one.id), /different session/);
+      const local = join(separate.path, "keep.txt");
+      writeFileSync(local, "in progress");
+      assert.equal(cli("start", "next").id, separate.id);
+      assert.equal(readFileSync(local, "utf8"), "in progress");
+      rmSync(local);
+      git("-C", separate.path, "commit", "--allow-empty", "-m", "Next");
+      assert.throws(() => cli("start", "test", "--base", "HEAD"), /base/i);
+      cli("finish", separate.id, "--park");
+      const next = cli("start", "next", "--base", separate.branch);
+      assert.notEqual(next.id, separate.id);
+      assert.equal(cli("finish", next.id).cleanup.state, "retired");
+      delete env.CLAUDE_CODE_SESSION_ID;
+      env.CODEX_THREAD_ID = "chat-a";
+      git("merge", "--ff-only", separate.branch);
+      cli("finish", one.id);
+      assert.equal(cli("cleanup", "--apply").reports[0].state, "retired");
+      delete env.CODEX_THREAD_ID;
+    });
     const jobs = await Promise.all([parallel("one"), parallel("two")]);
     const main = jobs.find((job) => !job.temporary);
     const other = jobs.find((job) => job.temporary);
