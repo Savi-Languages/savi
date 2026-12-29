@@ -230,9 +230,7 @@ export default function AuthGate({
     );
   }
   if (signInPaused) {
-    return (
-      <AuthMessage role="status">Stopping desktop sync…</AuthMessage>
-    );
+    return <AuthMessage role="status">Stopping desktop sync…</AuthMessage>;
   }
   if (!session) return <LoginForm client={client} />;
   // Unmount the signed-in host immediately. In particular, a slow or failed

@@ -188,9 +188,7 @@ export default function ReviewHome({
                 </span>
                 <strong>
                   {name}
-                  {count && (
-                    <small>{episodeCountLabel(count.episodes)}</small>
-                  )}
+                  {count && <small>{episodeCountLabel(count.episodes)}</small>}
                 </strong>
                 {count && (
                   <small className="series-total">{count.due} due</small>

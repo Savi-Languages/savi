@@ -4,10 +4,16 @@ import {
   checkLayout,
   savedPosition,
 } from "./review.testFixtures";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { servePlayerAudio } from "../playerAudio";
 
 test.beforeEach(blockExternalRequests);
+
+function transcript(page: Page) {
+  return page.getByRole("region", { name: "Passages" }).filter({
+    has: page.getByRole("article", { name: "Episode transcript" }),
+  });
+}
 
 test("grouped captions keep flags outside the sentence", async ({ page }) => {
   await page.goto("/qa/?surface=player&grouped=1");
@@ -113,40 +119,43 @@ test("the player moves left and right through neighboring episodes", async ({
   ).toBeVisible();
   await expect(page.getByText("Episode 2 of 3", { exact: true })).toBeVisible();
   const header = page.getByRole("banner");
-  const controls = header.getByRole("button");
-  await expect(controls).toHaveCount(6);
-  for (const control of await controls.all()) {
-    await expect(control).toBeInViewport({ ratio: 1 });
+  const queue = page.getByRole("navigation", { name: "Episodes" });
+  const step = (name: string) => queue.getByRole("button", { name });
+  for (const name of ["Back", "Read", "Listen", "Player settings"]) {
+    await expect(
+      header.getByRole("button", { name, exact: true }),
+    ).toBeInViewport({ ratio: 1 });
   }
-  expect(
-    await header.evaluate((el) => el.scrollWidth - el.clientWidth),
-  ).toBeLessThanOrEqual(1);
+  for (const name of [
+    "Previous episode: S01E01 Episode 1",
+    "Next episode: S01E03 Episode 3",
+  ]) {
+    const control = step(name);
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const box = (await control.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  }
+  for (const row of [header, queue]) {
+    expect(
+      await row.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
 
-  await page
-    .getByRole("button", { name: "Next episode: S01E03 Episode 3" })
-    .click();
+  await step("Next episode: S01E03 Episode 3").click();
   await expect(
     page.getByRole("heading", { name: "S01E03 Episode 3" }),
   ).toBeVisible();
   await expect(page.getByText("Episode 3 of 3", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "No next episode" }),
-  ).toBeDisabled();
+  await expect(step("No next episode")).toBeDisabled();
 
-  await page
-    .getByRole("button", { name: "Previous episode: S01E02 Episode 2" })
-    .click();
-  await page
-    .getByRole("button", { name: "Previous episode: S01E01 Episode 1" })
-    .click();
+  await step("Previous episode: S01E02 Episode 2").click();
+  await step("Previous episode: S01E01 Episode 1").click();
   await expect(
     page.getByRole("heading", { name: "S01E01 Episode 1" }),
   ).toBeVisible();
   await expect(page.getByText("Episode 1 of 3", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "No previous episode" }),
-  ).toBeDisabled();
-  await checkLayout(page, info, "player-episode-navigation");
+  await expect(step("No previous episode")).toBeDisabled();
+  await checkLayout(page, info, "player-episode-navigation", transcript(page));
 });
 
 test(
@@ -341,8 +350,9 @@ test(
       settings.getByRole("button", { name: "Close Player settings" }),
       info,
     );
+    const passages = transcript(page);
     await expect(
-      page.getByText(
+      passages.getByText(
         "You significantly undermined the trust and order of the legal " +
           "profession.",
         { exact: true },
@@ -353,9 +363,7 @@ test(
       fullPage: true,
     });
     expect(
-      await page
-        .locator("main")
-        .evaluate((main) => main.scrollWidth <= main.clientWidth + 1),
+      await passages.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
     ).toBe(true);
     await page.reload();
     const restored = await openTranscriptDisplay();

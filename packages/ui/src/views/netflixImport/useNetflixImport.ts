@@ -238,13 +238,13 @@ export function useNetflixImport() {
           throw new Error("Account or file changed. Preview the file again.");
       };
       ai.current = createNetflixAi({
-        getJson: async <T,>(path: string) => {
+        getJson: async <T>(path: string) => {
           ensureCurrent();
           const result = await cachedApi.getJson<T>(path);
           ensureCurrent();
           return result;
         },
-        postJson: async <T,>(path: string, body: unknown) => {
+        postJson: async <T>(path: string, body: unknown) => {
           ensureCurrent();
           const result = await api.postJson<T>(path, body);
           ensureCurrent();

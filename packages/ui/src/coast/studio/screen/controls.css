@@ -202,9 +202,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 3px solid var(--coast-studio-bright);
 }
 @media (hover: hover) {
-  .choice button:not(
-    .sel, [aria-pressed="true"], [aria-current="true"]
-  ):hover {
+  .choice button:not(.sel, [aria-pressed="true"], [aria-current="true"]):hover {
     color: var(--coast-studio-ink);
     background: var(--coast-studio-line);
   }
