@@ -51,6 +51,7 @@ pub mod watch_discovery;
 pub mod watch_review;
 pub mod watch_selection;
 mod watch_shelf;
+mod word_history;
 
 use std::sync::Arc;
 
@@ -263,11 +264,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::get_words_proficiency),
         )
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
+        .route("/v2/words/{lang}/history", post(word_history::history))
         // The per-line glossing decision (SV-40): lemmatize server-side, then
         // decide + translate in one round trip. Replaces the extension's
         // surface-keyed local filter, which could never match a conjugation
         // against a lemma-keyed known set.
         .route("/v2/gloss", post(gloss::post_gloss))
+        .route("/v2/episode-recall/{key}", post(routes::episode_recall))
+        .route("/v2/stats/personal", get(routes::personal_stats))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))

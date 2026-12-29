@@ -25,6 +25,8 @@ mod conditional_reads;
 mod consent;
 #[path = "watch_review/discovery.rs"]
 mod discovery;
+#[path = "watch_review/evidence.rs"]
+mod evidence;
 #[path = "watch_review/fixtures.rs"]
 mod fixtures;
 #[path = "watch_review/hover.rs"]

@@ -88,14 +88,20 @@ pub(super) async fn watch_review_list(
     store
         .review_snapshot_reads
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    store.watch_review_snapshot(user, None)
+    store.watch_review_snapshot(false, user, None)
+}
+pub(super) async fn saved_review_items(
+    store: &InMemoryStore,
+    user: &str,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    store.watch_review_snapshot(true, user, None)
 }
 pub(super) async fn watch_review_scoped(
     store: &InMemoryStore,
     user: &str,
     scope: crate::watch_review::ReviewScope<'_>,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    store.watch_review_snapshot(user, Some(scope))
+    store.watch_review_snapshot(false, user, Some(scope))
 }
 pub(super) async fn watch_review_is_bookmark(
     store: &InMemoryStore,
@@ -185,7 +191,7 @@ pub(super) async fn watch_review_action(
             &rows[index]
         )) || matches!(
             action.action.as_str(),
-            "dismiss" | "already_known" | "undo_known"
+            "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
         ),
         "The source transcript changed; sync reviews before continuing"
     );

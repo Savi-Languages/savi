@@ -38,6 +38,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     };
     let user = format!("watch-review-test-{}", uuid::Uuid::new_v4());
     let value = savi_cloud::watch_review::WatchItem {
+        bookmarked: None,
         text_timing: "timed".into(),
         learning_point: None,
         id: "test-line".into(),

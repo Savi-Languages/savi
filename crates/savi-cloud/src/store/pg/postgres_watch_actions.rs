@@ -18,7 +18,11 @@ pub(in crate::store) async fn watch_review_action(
     // history.
     let admission = matches!(
         action.action.as_str(),
-        "admit" | "episode_good" | "episode_again"
+        "admit"
+            | "episode_good"
+            | "episode_again"
+            | "episode_hard"
+            | "episode_easy"
     );
     let day = action.at_ms.div_euclid(86_400_000) * 86_400_000;
     let rows = sqlx::query(
@@ -35,7 +39,7 @@ pub(in crate::store) async fn watch_review_action(
             (payload::jsonb->>'atMs')::bigint >= $4 AND \
             (payload::jsonb->>'atMs')::bigint < $4+86400000 AND \
             payload::jsonb->>'action' IN ('admit','episode_good',\
-            'episode_again')))))",
+            'episode_again','episode_hard','episode_easy')))))",
     )
     .bind(user)
     .bind(&action.item_id)
@@ -88,7 +92,7 @@ pub(in crate::store) async fn watch_review_action(
         !source_retired(&mut tx, user, &items[index]).await?
             || matches!(
                 action.action.as_str(),
-                "dismiss" | "already_known" | "undo_known"
+                "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
             ),
         "The source transcript changed; sync reviews before continuing"
     );

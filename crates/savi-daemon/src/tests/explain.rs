@@ -1,7 +1,38 @@
 use super::fixtures::{
-    inert_hub, post_json_split, send, FakeAnalyzer, TestEnv, TOKEN,
+    inert_hub, post_json, post_json_split, send, test_env, FakeAnalyzer,
+    TestEnv, TOKEN,
 };
 use super::*;
+
+#[tokio::test]
+async fn explain_checks_the_utf16_occurrence_before_requesting_ai() {
+    let env = test_env();
+    for (offset, expected) in [
+        (1, StatusCode::BAD_REQUEST),
+        (2, StatusCode::OK),
+        (3, StatusCode::BAD_REQUEST),
+        (5, StatusCode::OK),
+        (7, StatusCode::BAD_REQUEST),
+    ] {
+        let (status, body) = send(
+            &env,
+            post_json(
+                "/v2/explain",
+                serde_json::json!({
+                    "text": "😀明日も明日",
+                    "term": "明日",
+                    "reading": "あす",
+                    "offsetUtf16": offset,
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(status, expected, "{offset}: {body}");
+        if status == StatusCode::OK {
+            assert_eq!(body["unavailable"], "noAccount");
+        }
+    }
+}
 
 /// SV-16 relay: a signed-in caller's request makes the daemon forward the SAME
 /// Supabase JWT to the cloud AI proxy (`POST /v2/ai/chat`) and return its

@@ -22,6 +22,7 @@ mod card_enrichment;
 mod explanation;
 mod gist;
 mod segmentation;
+mod selection;
 
 pub use card_enrichment::enrich;
 pub(crate) use card_enrichment::regenerate;
@@ -34,6 +35,7 @@ use segmentation::{
     segment_cache_key, write_segment_cache,
 };
 pub use segmentation::{segment_line, SegmentChunk};
+pub(crate) use selection::Selection;
 
 use std::path::Path;
 

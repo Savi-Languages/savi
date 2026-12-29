@@ -10,12 +10,24 @@ an untimed item, even if the same episode has a screenshot at 0:00.
 For a timed item it returns the saved image as a data URL, or the same
 null response when no image is available.
 
-All routes require the signed-in account. Sentence actions never mark words known or change Anki.
 All routes require the signed-in account. Explicit vocabulary confirmations update Savi knowledge; sentence ratings do not infer mastery. No action changes Anki.
 
 Returns `items`, `savePausedHovers`, and recent `aiDecisions`. Items include source identity, subtitle text/times, optional context, focus/meaning/reason, `state` (`bookmark`, `candidate`, `scheduled`), `learningKind` (`vocabulary`, `listening`), nullable FSRS `schedule` and `admittedAtMs`. Existing records without new fields default to scheduled vocabulary reviews. Only scheduled, non-dismissed items with `dueAtMs <= now` are due. The large future timestamp on new unscheduled items protects old clients; consumers must check state.
 
 The response also includes `knowledgeRevision`, recent `backgroundAnalysis`, and full stored-job `contentProgress` grouped by episode/status. Counts do not include transcripts that have not synced. See [preparation](review-preparation.md).
+
+## Saved items
+
+`GET /v2/watch-review?saved=true` returns only `{"items":[...]}` for the
+signed-in account across languages. It ignores `previous` and excludes
+retired sources. A saved item stays visible here even when its vocabulary
+is already known.
+
+An explicit `bookmarked` boolean determines whether an item is saved.
+Older items can omit it. In that case, an item counts as saved when
+it is not dismissed and either its `kind` is `bookmark` or its `state`
+is `bookmark` or `scheduled`. Use the [bookmark actions](./put-watch-review-id.md)
+to change the flag independently of the review schedule.
 
 ## Conditional polling
 

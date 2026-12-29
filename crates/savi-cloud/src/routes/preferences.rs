@@ -1,6 +1,6 @@
 use super::{
     now_ms, ApiError, ApiResult, AppState, Arc, AuthUser, Deserialize, Json,
-    Path, PlaybackPositionRow, SettingRow, State,
+    Path, PlaybackPositionRow, Serialize, SettingRow, State,
 };
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.
@@ -138,4 +138,87 @@ pub async fn put_playback_position(
         .put_playback_position(&user, &episode_key, row)
         .await?;
     Ok(Json(row))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecallSample {
+    cue: u32,
+    reading: Option<u16>,
+    listening: Option<u16>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallMark {
+    slot: i16,
+    at: i64,
+    anchor: i64,
+    #[serde(default)]
+    samples: Vec<RecallSample>,
+    result: Option<bool>,
+}
+
+/// The first baseline wins. Later answers belong to that baseline,
+/// even after a delayed offline write. A null answer is an explicit skip.
+pub async fn episode_recall(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(key): Path<String>,
+    Json(mark): Json<RecallMark>,
+) -> ApiResult<Json<Vec<RecallMark>>> {
+    let invalid = || ApiError::bad_request("invalid episode recall sample");
+    if !valid_episode_key(&key)
+        || !(0..=10).contains(&mark.slot)
+        || mark.anchor <= 0
+        || mark.at < mark.anchor
+        || mark.at > savi_core::event::now_ms() + 300_000
+    {
+        return Err(invalid());
+    }
+    if mark.slot == 0 {
+        if mark.result.is_some()
+            || mark.at != mark.anchor
+            || !(1..=5).contains(&mark.samples.len())
+            || mark.samples.windows(2).any(|s| s[0].cue >= s[1].cue)
+            || mark.samples.iter().any(|s| {
+                s.reading.is_some_and(|n| n > 10000)
+                    || s.listening.is_some_and(|n| n > 10000)
+            })
+        {
+            return Err(invalid());
+        }
+    } else {
+        let existing = state.store.recall(&user, &key, 0, None).await?;
+        let Some(first) = existing.first() else {
+            return Err(invalid());
+        };
+        let base: RecallMark =
+            serde_json::from_str(first).map_err(|_| invalid())?;
+        if !mark.samples.is_empty()
+            || mark.anchor != base.anchor
+            || mark.slot as usize > base.samples.len() * 2
+        {
+            return Err(invalid());
+        }
+        // Offline devices may disagree on wall time. Require the prior
+        // slot and the same baseline, preserving each actual response time.
+        if !existing.iter().any(|s| {
+            serde_json::from_str::<RecallMark>(s)
+                .is_ok_and(|m| m.slot == mark.slot - 1)
+        }) {
+            return Err(invalid());
+        }
+    }
+    let record = serde_json::to_string(&mark).map_err(|_| invalid())?;
+    let rows = state
+        .store
+        .recall(&user, &key, mark.slot, Some(&record))
+        .await?;
+    let data = rows
+        .iter()
+        .map(|s| serde_json::from_str(s))
+        .collect::<Result<Vec<RecallMark>, _>>()
+        .map_err(|_| invalid())?;
+    Ok(Json(data))
 }

@@ -22,6 +22,24 @@ Progress is presentation state. Saving/importing/opening a reading never emits l
 
 `GET /v2/reading/{id}/evidence?offset=0&count=24` reads a bounded page (max 50) of text-preserving analyzed tokens with lemma, reading, reportable flag and known/studied/encountered/new-to-baseline/no-evidence status. Uses the existing cloud projections and fresh Anki snapshot, with the same 30-day evidence freshness and 21-day mature-card criteria as watch selection. No AI request and no learning mutation.
 
+## Resolving two saved positions
+
+For an imported book, the client compares the account, document and current
+revision again before applying a selection. An interrupted save keeps the
+device checkpoint and the attempted selection. Reconnect can acknowledge the
+exact next version without sending the old checkpoint. A different revision
+requires another comparison.
+
+For captured transcripts, each device writes numeric progress to its own
+settings rows scoped to the account and transcript revision. The position
+row contains a JSON string encoding
+`[timeMs, sentence, audioMs, finished, baseTimeMs]`. The final value is the
+last position clock observed before the edit. It lets a reader detect when
+two devices edited the same starting position offline. Older four-value
+rows remain readable. Bookmark rows keep their existing per-passage clocks.
+Neither row includes text, titles or audio file references. The document
+upload preference remains independent of these rows.
+
 ## Episode readings (0.70.0)
 
 `source` is immutable provenance: `{kind:"episode", episodeKey, episodeId, captureId:null|string, showKey, showTitle, transcriptHash, sidecarHash, audioMd5:null|string, adapterVersion:1, transcriptScope:"raw-track"|"captured-only", audioCoverage:"complete"|"partial"|"none"}`. Hashes use lowercase SHA-256 (64 hex); audio uses the source MD5 (32 hex) only as a revision marker. This object contains no URLs or credentials. `sourceCue:{index,startMs,endMs}` stores original subtitle coordinates, separately from sentence times on the condensed audio. Missing sentence times mean unavailable audio alignment, never zero.

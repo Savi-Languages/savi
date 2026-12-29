@@ -111,7 +111,7 @@ pub(in crate::store) async fn watch_review_browse(
 ) -> anyhow::Result<crate::watch_shelf::Page> {
     shelf::browse(store, user, query, now).await
 }
-pub(in crate::store) async fn watch_review_list(
+async fn review_rows(
     store: &PgStore,
     user: &str,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
@@ -145,6 +145,27 @@ pub(in crate::store) async fn watch_review_list(
         .map(|r| serde_json::from_str(r))
         .collect::<Result<Vec<_>, _>>()?;
     crate::watch_review::fold_actions(&mut items, &actions);
+    Ok(items)
+}
+
+pub(in crate::store) async fn saved_review_items(
+    store: &PgStore,
+    user: &str,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let mut items = review_rows(store, user).await?;
+    let retired =
+        retired_ids(&mut *store.pool.acquire().await?, user, None).await?;
+    items.retain(|item| {
+        !retired.contains(&item.id) && crate::watch_review::is_saved(item)
+    });
+    Ok(items)
+}
+
+pub(in crate::store) async fn watch_review_list(
+    store: &PgStore,
+    user: &str,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let mut items = review_rows(store, user).await?;
     let forms = items
         .iter()
         .filter_map(|i| i.learning_point.as_ref())

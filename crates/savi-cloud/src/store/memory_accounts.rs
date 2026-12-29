@@ -96,6 +96,27 @@ pub(super) async fn put_setting(
     ))
 }
 
+pub(super) async fn recall(
+    store: &InMemoryStore,
+    user: &str,
+    key: &str,
+    slot: i16,
+    record: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    let mut inner = store.inner.lock().unwrap();
+    if let Some(value) = record {
+        inner
+            .recall
+            .entry((user.into(), key.into(), slot))
+            .or_insert_with(|| value.into());
+    }
+    Ok((0..=10)
+        .filter_map(|i| {
+            inner.recall.get(&(user.into(), key.into(), i)).cloned()
+        })
+        .collect())
+}
+
 pub(super) async fn playback_position(
     store: &InMemoryStore,
     user_id: &str,

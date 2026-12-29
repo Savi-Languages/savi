@@ -85,9 +85,8 @@ fn explain_against(
     explain_word(
         &cloud,
         cache,
-        "なんて",
-        None,
-        "なんて言えばいい",
+        &Selection::new("なんて".into(), None, "なんて言えばいい".into(), None)
+            .unwrap(),
         &[],
         &[],
         None,

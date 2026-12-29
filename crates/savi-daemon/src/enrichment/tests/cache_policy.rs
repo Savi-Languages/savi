@@ -1,8 +1,44 @@
 use super::*;
 
 #[test]
+fn explain_cache_is_specific_to_the_spoken_occurrence() {
+    let cache = tempfile::tempdir().unwrap();
+    let choice = |reading: &str, offset| {
+        Selection::new(
+            "明日".into(),
+            Some(reading.into()),
+            "😀明日も明日".into(),
+            Some(offset),
+        )
+        .unwrap()
+    };
+    for (index, word) in
+        [choice("あした", 2), choice("あした", 5), choice("あす", 5)]
+            .iter()
+            .enumerate()
+    {
+        let answer = format!("Explanation {index}");
+        let base = fake_cloud(serde_json::json!({
+            "text": answer, "provider": "fixture", "model": "local",
+            "truncated": false
+        }));
+        let cloud = Cloud {
+            base_url: &base,
+            jwt: "fixture",
+        };
+        // This loopback fixture accepts only one request.
+        for _ in 0..2 {
+            let result =
+                explain_word(&cloud, cache.path(), word, &[], &[], None);
+            assert_eq!(result.as_ref(), Some(&answer));
+        }
+    }
+    assert_eq!(cached_files(cache.path()).len(), 3);
+}
+
+#[test]
 fn a_truncated_episode_gist_is_returned_but_never_cached() {
-    // Worse than the explain case: the gist feeds build_explain_prompt,
+    // Worse than the explain case: the gist feeds Selection::prompt,
     // build_segment_prompt AND build_prompt, so a cached fragment degrades
     // every AI call for the episode — and gist_cache_key is derived from
     // the transcript, so the poisoned key is stable forever.

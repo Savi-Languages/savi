@@ -94,6 +94,7 @@ pub async fn add_targets(
             continue;
         }
         let mut child = parent.clone();
+        child.bookmarked = Some(false);
         child.id = if parent.text_timing == "untimed" {
             untimed_target_id(
                 &existing,

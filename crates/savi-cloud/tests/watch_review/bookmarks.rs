@@ -158,3 +158,84 @@ async fn explicit_bookmark_is_distinct_from_a_saved_hover_on_the_same_line() {
     .await;
     assert_eq!(list["items"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn bookmark_changes_leave_review_and_knowledge_independent() {
+    let a = app();
+    let path = "/v2/watch-review";
+    let saved = "/v2/watch-review?saved=true";
+    let user = "Bearer dev:bookmarks";
+    let mut body = item();
+    body["bookmarked"] = false.into();
+    let (_, first) = req(&a, user, "POST", path, body).await;
+    let id = first["id"].as_str().unwrap();
+    let edit = format!("{path}/{id}");
+    for (action, count) in [
+        ("save_bookmark", 1),
+        ("save_bookmark", 1),
+        ("remove_bookmark", 0),
+        ("remove_bookmark", 0),
+    ] {
+        let mutation = serde_json::json!({"rating":action});
+        let (status, current) = req(&a, user, "PUT", &edit, mutation).await;
+        assert_eq!(status, StatusCode::OK);
+        for field in ["schedule", "dueAtMs", "state", "feedback", "dismissed"] {
+            assert_eq!(current[field], first[field]);
+        }
+        let (_, list) =
+            req(&a, user, "GET", saved, serde_json::Value::Null).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), count);
+        let (_, other) = req(
+            &a,
+            "Bearer dev:other",
+            "GET",
+            saved,
+            serde_json::Value::Null,
+        )
+        .await;
+        assert!(other["items"].as_array().unwrap().is_empty());
+    }
+    let (_, review) = req(&a, user, "GET", path, serde_json::Value::Null).await;
+    assert_eq!(review["items"][0]["id"], first["id"]);
+    assert_eq!(review["items"][0]["bookmarked"], false);
+}
+
+#[tokio::test]
+async fn bookmark_study_reuses_an_existing_exact_target() {
+    let a = app();
+    let user = "Bearer dev:video";
+    let path = "/v2/watch-review";
+    let (_, target) = req(&a, user, "POST", path, item()).await;
+    let mut source = item();
+    source["kind"] = "bookmark".into();
+    source["bookmarked"] = false.into();
+    let (status, study) = req(&a, user, "POST", path, source.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(study["id"], target["id"]);
+    assert_eq!(study["state"], "scheduled");
+    source["bookmarked"] = true.into();
+    let (_, saved) = req(&a, user, "POST", path, source).await;
+    assert_ne!(saved["id"], target["id"]);
+    assert_eq!(saved["state"], "bookmark");
+}
+
+#[tokio::test]
+async fn episode_grade_hard_and_easy_are_idempotent() {
+    for rating in ["episode_hard", "episode_easy"] {
+        let a = app();
+        let user = "Bearer dev:four";
+        let mut input = item();
+        input["kind"] = "bookmark".into();
+        let (_, row) = req(&a, user, "POST", "/v2/watch-review", input).await;
+        let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
+        let action = serde_json::json!({"rating":rating,
+            "actionId":uuid::Uuid::new_v4()});
+        for _ in 0..2 {
+            let (status, graded) =
+                req(&a, user, "PUT", &path, action.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(graded["state"], "scheduled");
+            assert_eq!(graded["schedule"]["reviews"], 1);
+        }
+    }
+}

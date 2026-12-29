@@ -105,6 +105,37 @@ pub(in crate::store) async fn put_setting(
     ))
 }
 
+pub(in crate::store) async fn recall(
+    store: &PgStore,
+    user: &str,
+    key: &str,
+    slot: i16,
+    record: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    store.deallocate_all().await?;
+    if let Some(value) = record {
+        sqlx::query(
+            "INSERT INTO episode_recall
+            (user_id,version_key,slot,record) VALUES ($1,$2,$3,$4)
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(user)
+        .bind(key)
+        .bind(slot)
+        .bind(value)
+        .execute(&store.pool)
+        .await?;
+    }
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT record FROM episode_recall WHERE user_id = $1
+         AND version_key = $2 ORDER BY slot",
+    )
+    .bind(user)
+    .bind(key)
+    .fetch_all(&store.pool)
+    .await?)
+}
+
 pub(in crate::store) async fn playback_position(
     store: &PgStore,
     user_id: &str,

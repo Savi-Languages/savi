@@ -32,7 +32,7 @@ pub fn episode_gist(
     }
     // Same rule as `explain_word`: show it, never persist it. This one matters
     // more, not less — unlike an explanation (which fails one word at a time),
-    // the gist is fed into `build_explain_prompt`, `build_segment_prompt` and
+    // the gist is fed into `Selection::prompt`, `build_segment_prompt` and
     // `build_prompt`, so a cached fragment silently degrades the context of
     // every explain, segment and enrichment call for this episode, forever.
     // `gist_cache_key` is derived from the transcript, so the bad key is

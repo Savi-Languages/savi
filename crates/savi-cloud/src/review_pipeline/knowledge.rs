@@ -2,6 +2,7 @@ use super::{hash, Analysis, Job, Knowledge, Point, Target, WatchItem};
 
 pub fn item_for(job: &Job, t: &Target, at: i64) -> WatchItem {
     WatchItem {
+        bookmarked: None,
         text_timing: job.line.text_timing.clone(),
         id: format!("knowledge:{}", hash(&t.point.id)),
         lang: job.line.lang.clone(),

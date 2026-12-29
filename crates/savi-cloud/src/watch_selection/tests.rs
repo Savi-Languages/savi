@@ -15,6 +15,7 @@ fn saved_focus_matching_respects_script_and_word_boundaries() {
 
 fn item(lang: &str) -> WatchItem {
     WatchItem {
+        bookmarked: None,
         text_timing: "timed".into(),
         learning_point: None,
         id: "one".into(),

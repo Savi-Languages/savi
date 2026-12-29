@@ -20,7 +20,7 @@ pub use distribution::{
     DistributionResponse, DomainCoverage, WindowGain, WordsSummary,
 };
 pub use engagement::{
-    get_session_history, get_stats_engagement, EngagementQuery,
+    get_session_history, get_stats_engagement, personal_stats, EngagementQuery,
     EngagementReport, ImportedDay,
 };
 pub(crate) use ingest::{base_lang, ingest};
@@ -30,8 +30,8 @@ pub use ingest::{
 };
 pub use posters::{get_posters, PosterQuery, PosterResponse};
 pub use preferences::{
-    get_playback_position, get_settings, put_playback_position, put_setting,
-    PutPlaybackPositionBody, PutSettingBody,
+    episode_recall, get_playback_position, get_settings, put_playback_position,
+    put_setting, PutPlaybackPositionBody, PutSettingBody, RecallMark,
 };
 use projection_build::build_projections;
 pub use projections::PERSIST_DELTA_ROWS;

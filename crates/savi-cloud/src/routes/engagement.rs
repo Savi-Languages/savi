@@ -1,9 +1,9 @@
 use super::{
-    bucket_over, is_deliberate_bundle, speech_over, top_sources_over,
-    totals_over, ActivityKind, ApiError, ApiResult, AppState, Arc, AuthUser,
-    BTreeMap, Deserialize, EngagementBucket, EngagementByKind,
-    EngagementSession, Json, Query, Serialize, SourceTotal, SpeechByKind,
-    State, DEFAULT_BUCKET_MS,
+    base_lang, bucket_over, is_deliberate_bundle, now_ms, projections, review,
+    speech_over, top_sources_over, totals_over, ActivityKind, ApiError,
+    ApiResult, AppState, Arc, AuthUser, BTreeMap, Bucket, Deserialize,
+    EngagementBucket, EngagementByKind, EngagementSession, Json, Query,
+    Serialize, SourceTotal, SpeechByKind, State, DEFAULT_BUCKET_MS,
 };
 
 /// Longest quiet stretch between two audible runs of a deliberate-practice app
@@ -322,4 +322,77 @@ pub async fn get_session_history(
         ));
     }
     Ok(Json(serde_json::json!({ "sessions": sessions })))
+}
+
+/// One small read for the extension and companion. Time is measured today,
+/// vocabulary and saves are current totals, due is episode review only.
+pub async fn personal_stats(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<EngagementQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let lang = base_lang(q.lang.as_deref().unwrap_or_default());
+    let span = q.to_ms.checked_sub(q.from_ms).unwrap_or(0);
+    if !(2..=8).contains(&lang.len())
+        || !lang.bytes().all(|c| c.is_ascii_lowercase())
+        || !(1..=27 * 3_600_000).contains(&span)
+        || q.from_ms < 0
+    {
+        return Err(ApiError::bad_request("expected language and local day"));
+    }
+    let activity = state
+        .store
+        .sessions_rolled_up(
+            &user,
+            Some(&lang),
+            q.from_ms,
+            q.to_ms,
+            DEFAULT_BUCKET_MS,
+        )
+        .await?;
+    let measured = activity
+        .iter()
+        .filter(|s| {
+            !s.source
+                .as_deref()
+                .is_some_and(|s| s.starts_with(IMPORT_SOURCE_PREFIX))
+        })
+        .map(|s| s.engaged_ms)
+        .sum::<i64>();
+    let items = state
+        .store
+        .watch_review_scoped(
+            &user,
+            crate::watch_review::ReviewScope::Language(&lang),
+        )
+        .await?;
+    let now = now_ms();
+    let saved = items
+        .iter()
+        .filter(|i| crate::watch_review::is_saved(i))
+        .count();
+    let due = items
+        .iter()
+        .filter(|i| {
+            !i.dismissed
+                && i.state == "scheduled"
+                && i.feedback.as_deref() != Some("already_known")
+                && i.due_at_ms <= now
+        })
+        .count();
+    let known = if state.analyzers.get(&lang).is_some() {
+        let p = projections(&state, &user, &lang).await?;
+        Some(
+            review::bucket_standings(&p.deck, &p.aggs)
+                .values()
+                .filter(|s| matches!(s.bucket, Bucket::Known))
+                .count(),
+        )
+    } else {
+        None
+    };
+    Ok(Json(serde_json::json!({
+        "lang":lang,"fromMs":q.from_ms,"toMs":q.to_ms,"measuredMs":measured,
+        "known":known,"saved":saved,"due":due
+    })))
 }

@@ -33,6 +33,7 @@ See [background vocabulary preparation](./review-preparation.md) for the worker 
 | `POST` | `/v2/words/{lang}/warm` | Fold this user+language's projection now, so the first gloss of a video doesn't pay for it. | [post-words-lang-warm.md](./post-words-lang-warm.md) |
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
+| `POST` | `/v2/words/{lang}/history` | Look up recent encounters and ratings for a word. | [Word history](./post-words-lang-history.md) |
 | `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
 | `POST` | `/v2/ai/transcribe` | Speech to text for scene practice; audio is never stored. | [post-ai-transcribe.md](./post-ai-transcribe.md) |
 | `POST` | `/v2/chat/sessions` | Save (or replace) a situation-practice scene's head. | [post-chat-sessions.md](./post-chat-sessions.md) |
@@ -41,6 +42,7 @@ See [background vocabulary preparation](./review-preparation.md) for the worker 
 | `GET` | `/v2/chat/sessions/{id}` | One scene: its head and every turn, for reopening it. | [get-chat-sessions-id.md](./get-chat-sessions-id.md) |
 | `DELETE` | `/v2/chat/sessions/{id}` | Remove a scene and its transcript. | [delete-chat-sessions-id.md](./delete-chat-sessions-id.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
+| `GET` | `/v2/stats/personal` | Read measured time and current vocabulary and review counts. | [Personal stats](./get-stats-personal.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
@@ -69,6 +71,7 @@ See [background vocabulary preparation](./review-preparation.md) for the worker 
 | `POST` | `/v2/watch-review/retry` | Retry eligible work. | [post-watch-review-retry.md](./post-watch-review-retry.md) |
 | `POST` | `/v2/watch-review/reconcile` | Reconcile historical sources. | [post-watch-review-reconcile.md](./post-watch-review-reconcile.md) |
 | `GET` | `/v2/watch-review/episodes` | Page the account's episode summaries or practice items. | [get-watch-review-episodes.md](./get-watch-review-episodes.md) |
+| `POST` | `/v2/episode-recall/{key}` | Record the first view or an answer for an episode revision. | [Episode recall](./post-episode-recall-key.md) |
 | `GET` | `/v2/watch-review/activity` | Read recent review decisions. | [get-watch-review-activity.md](./get-watch-review-activity.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
 | `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |

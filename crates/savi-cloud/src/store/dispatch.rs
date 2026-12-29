@@ -168,6 +168,7 @@ impl_store_backends! {
                 keys: &[String],
             ) -> Result<HashSet<String>>;
             watch_context_recent(user: &str) -> Result<Vec<String>>;
+            saved_review_items(user: &str) -> Result<Vec<watch::WatchItem>>;
             watch_review_list(user: &str) -> Result<Vec<watch::WatchItem>>;
             watch_review_scoped(
                 user: &str,
@@ -209,6 +210,11 @@ impl_store_backends! {
             ingest(user_id: &str, batch: EventBatch) -> Result<PushResponse>;
         }
         memory_events, postgres_stream_queries {
+            word_history(
+                user: &str,
+                lang: &str,
+                term: &str,
+            ) -> Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)>;
             streams(user_id: &str, lang: &str) -> Result<Streams>;
             streams_since(
                 user_id: &str,
@@ -283,6 +289,12 @@ impl_store_backends! {
                 value: Json,
                 updated_at_ms: i64,
             ) -> Result<SettingRow>;
+            recall(
+                user: &str,
+                key: &str,
+                slot: i16,
+                record: Option<&str>,
+            ) -> Result<Vec<String>>;
             playback_position(
                 user_id: &str,
                 episode_key: &str,

@@ -23,6 +23,20 @@ schedules keep their original identities. When a legacy bookmark owns a
 focused learning ID, direct saves, refreshes and selected targets share a
 separate learning ID.
 
+## Saving and studying a line
+
+Set `bookmarked` on a new item to choose whether it appears in
+[Saved items](./get-watch-review.md#saved-items). Omitting it keeps the
+legacy behavior. Use `kind: "bookmark"` with `bookmarked: true` to save a
+line without scheduling practice. For an existing item, use
+[`save_bookmark` or `remove_bookmark`](./put-watch-review-id.md).
+
+For a timed study request with `kind: "bookmark"`, `bookmarked: false`
+and a nonempty focus, the server first looks for a vocabulary target with
+the same language, episode, cue times, line text and focus. It excludes
+bookmarks and discoveries, preferring a scheduled match and then the
+oldest match. If it finds one, it returns that item unchanged.
+
 ## Spotify and untimed text
 
 Spotify songs and podcasts use `spotify:track:<22-character-id>` and `spotify:episode:<22-character-id>`. Optional `textTiming` defaults to `timed` for existing callers. Timed lines retain the existing positive span of at most two minutes. `untimed` requires `lineStartMs=0` and `lineEndMs=0`; these values mean absent timing, never a playable span. Untimed interests deduplicate by account, language, item, trimmed text and focus; they do not create heard events. Their review cards offer the canonical Spotify source link and text review, without exact audio replay. Existing timed identities and schedules are unchanged. Payload storage is additive; no new database is needed.

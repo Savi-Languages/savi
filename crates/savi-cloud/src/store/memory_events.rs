@@ -186,6 +186,52 @@ pub(super) async fn lemma_state_save(
     Ok(SnapshotSave::Saved)
 }
 
+pub(super) async fn word_history(
+    store: &InMemoryStore,
+    user: &str,
+    lang: &str,
+    term: &str,
+) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)> {
+    let inner = store.inner.lock().unwrap();
+    let mut encounters = inner
+        .encounters
+        .iter()
+        .filter(|(u, _, e)| u == user && e.lang == lang)
+        .map(|(_, _, e)| e)
+        .collect::<Vec<_>>();
+    let mut ratings = inner
+        .reviews
+        .iter()
+        .filter(|(u, _, r)| u == user && r.lang == lang && r.lemma == term)
+        .map(|(_, _, r)| r)
+        .collect::<Vec<_>>();
+    encounters.sort_by(|a, b| {
+        (b.occurred_at_ms, &b.id).cmp(&(a.occurred_at_ms, &a.id))
+    });
+    ratings.sort_by(|a, b| {
+        (b.occurred_at_ms, &b.id).cmp(&(a.occurred_at_ms, &a.id))
+    });
+    Ok((
+        {
+            let (mut exact, mut related) = (0, 0);
+            encounters
+                .into_iter()
+                .filter(|e| {
+                    if e.surface == term {
+                        exact += 1;
+                        exact <= 100
+                    } else {
+                        related += 1;
+                        related <= 500
+                    }
+                })
+                .cloned()
+                .collect()
+        },
+        ratings.into_iter().take(100).cloned().collect(),
+    ))
+}
+
 pub(super) async fn streams(
     store: &InMemoryStore,
     user_id: &str,

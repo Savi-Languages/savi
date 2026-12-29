@@ -421,6 +421,7 @@ async fn run(
                 .join("; ")
         );
         let item = WatchItem {
+            bookmarked: None,
             text_timing: "timed".into(),
             learning_point: None,
             id: id.clone(),

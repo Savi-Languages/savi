@@ -177,6 +177,14 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<crate::watch_shelf::Page> {
         Ok(query.in_memory(self.watch_review_list(user).await?, now))
     }
+    async fn saved_review_items(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+        let mut items = self.watch_review_list(user).await?;
+        items.retain(crate::watch_review::is_saved);
+        Ok(items)
+    }
     async fn watch_review_list(
         &self,
         user: &str,
@@ -250,6 +258,14 @@ pub trait Store: Send + Sync {
         user_id: &str,
         batch: EventBatch,
     ) -> anyhow::Result<PushResponse>;
+
+    /// Exact hits plus a bounded set of recent surfaces for analysis.
+    async fn word_history(
+        &self,
+        user: &str,
+        lang: &str,
+        term: &str,
+    ) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)>;
 
     /// Raw encounter + action streams for one user + language.
     async fn streams(
@@ -489,6 +505,15 @@ pub trait Store: Send + Sync {
         value: serde_json::Value,
         updated_at_ms: i64,
     ) -> anyhow::Result<SettingRow>;
+
+    /// INSERT once per sample. Reads after conflicts return the same winner.
+    async fn recall(
+        &self,
+        user: &str,
+        key: &str,
+        slot: i16,
+        record: Option<&str>,
+    ) -> anyhow::Result<Vec<String>>;
 
     /// The stored resume point for one episode, if any.
     async fn playback_position(

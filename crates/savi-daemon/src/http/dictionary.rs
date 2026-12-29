@@ -209,6 +209,8 @@ pub(super) async fn post_segment(
 pub(super) struct ExplainBody {
     pub(super) term: String,
     #[serde(default)]
+    pub(super) offset_utf16: Option<usize>,
+    #[serde(default)]
     pub(super) reading: Option<String>,
     pub(super) text: String,
     #[serde(default)]
@@ -234,11 +236,15 @@ pub(super) async fn post_explain(
     let ExplainBody {
         term,
         reading,
+        offset_utf16,
         text,
         prev_lines,
         next_lines,
         episode_id,
     } = body;
+    let selected =
+        enrichment::Selection::new(term, reading, text, offset_utf16)
+            .ok_or_else(|| ApiError::bad_request("Invalid word position"))?;
 
     let explanation = tokio::task::spawn_blocking(move || {
         let cloud = enrichment::Cloud {
@@ -258,9 +264,7 @@ pub(super) async fn post_explain(
         enrichment::explain_word(
             &cloud,
             &explain_cache,
-            &term,
-            reading.as_deref(),
-            &text,
+            &selected,
             &prev_lines,
             &next_lines,
             gist.as_deref(),

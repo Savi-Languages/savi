@@ -33,6 +33,8 @@ use std::sync::Arc;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmarked: Option<bool>,
     #[serde(default)]
     pub learning_point: Option<crate::review_pipeline::Point>,
     pub id: String,
@@ -66,6 +68,14 @@ pub struct WatchItem {
     pub feedback: Option<String>,
 }
 
+pub(crate) fn is_saved(item: &WatchItem) -> bool {
+    item.bookmarked.unwrap_or_else(|| {
+        !item.dismissed
+            && (item.kind == "bookmark"
+                || matches!(item.state.as_str(), "bookmark" | "scheduled"))
+    })
+}
+
 fn timed() -> String {
     "timed".into()
 }
@@ -81,6 +91,8 @@ fn vocabulary() -> String {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bookmarked: Option<bool>,
     pub(crate) lang: String,
     pub(crate) episode_id: String,
     #[serde(default)]
@@ -184,6 +196,7 @@ impl ReviewScope<'_> {
 
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
+    pub saved: Option<bool>,
     pub previous: Option<String>,
 }
 
@@ -192,6 +205,10 @@ pub async fn list(
     AuthUser(user): AuthUser,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if query.saved == Some(true) {
+        let items = s.store.saved_review_items(&user).await?;
+        return Ok(Json(serde_json::json!({"items": items})));
+    }
     let settings = s.store.settings(&user).await?;
     let enabled = settings
         .get("saviSavePausedHovers")

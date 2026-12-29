@@ -168,6 +168,7 @@ struct Inner {
     /// scalar leaves (SV-16), same as the Postgres table; reads reassemble
     /// them.
     settings: HashMap<(String, String), Leaf>,
+    recall: HashMap<(String, String, i16), String>,
     /// (user_id, episode_key) → resume point.
     playback_positions: HashMap<(String, String), PlaybackPositionRow>,
     drive_tokens: HashMap<String, DriveTokenRow>,
@@ -296,6 +297,7 @@ impl InMemoryStore {
 impl InMemoryStore {
     fn watch_review_snapshot(
         &self,
+        saved_only: bool,
         user: &str,
         scope: Option<crate::watch_review::ReviewScope<'_>>,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
@@ -316,13 +318,17 @@ impl InMemoryStore {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let known = memory_knowledge(&inner, user, &[]);
         let retired = memory_retired(&inner, user);
         rows.retain(|item| {
             !retired.contains(
                 &crate::review_pipeline::content::item_source_key(item),
             )
         });
+        if saved_only {
+            rows.retain(crate::watch_review::is_saved);
+            return Ok(rows);
+        }
+        let known = memory_knowledge(&inner, user, &[]);
         crate::review_pipeline::filter_known(&mut rows, &known);
         rows.sort_by(|a, b| {
             a.due_at_ms.cmp(&b.due_at_ms).then_with(|| a.id.cmp(&b.id))

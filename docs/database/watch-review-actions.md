@@ -9,3 +9,9 @@ Append-only sentence-review actions: `seq BIGSERIAL`, account `user_id`, client 
 Existing watch_review rows and legacy due/dismissed columns are the immutable baseline. `Store::watch_review_list` overlays action history with `watch_review::fold_actions`; sentence grades do not enter word-review streams. Explicit known, learn and undo-known actions also append shared learning actions with the same ID and timestamp, atomically with the vocabulary projection. PostgreSQL admission/grading is serialized per user via advisory transaction lock; the in-memory implementation uses its single store mutex. Adding an action does not overwrite the captured subtitle or the legacy schedule baseline.
 
 `bookmark` and `candidate` have no review obligation. `admit` creates a due review; `dismiss`/`restore` only change visibility. Explicit grades use the shared FSRS calculation on the sentence's independent memory state. A listening candidate is a new original row derived from explicit learner feedback, with independent ID and no inherited schedule.
+
+The optional `bookmarked` field lives in the original item's JSON payload.
+Replaying `save_bookmark` or `remove_bookmark` changes that flag
+independently of the schedule. The four [episode grades](../cloud-api/put-watch-review-id.md#bookmarks-and-grades)
+reuse the existing action payload and deduplication key. A single action
+can both admit and grade the item.

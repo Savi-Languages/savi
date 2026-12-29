@@ -17,6 +17,7 @@ JSON body (`ExplainBody`):
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `term` | string | Yes | Headword to explain (dictionary form, or surface). |
+| `offsetUtf16` | integer | No | Start of `term` in `text`, in UTF-16 code units. |
 | `reading` | string \| null | No | Optional reading shown alongside the term in the prompt. |
 | `text` | string | Yes | The sentence the word appears in (the target line). |
 | `prevLines` | array of string | No (defaults `[]`) | Preceding scene lines. |
@@ -28,12 +29,13 @@ JSON body (`ExplainBody`):
 | Status | Meaning |
 | --- | --- |
 | `200 OK` | Body `{ explanation }`. |
+| `400 Bad Request` | The selected spelling does not match the offset. |
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Explain task join failure. |
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when the caller has no usable account identity or the cloud fails (the panel keeps the dictionary entry it already showed). |
+| `explanation` | string \| null | The contextual explanation, if available. |
 | `unavailable` | string | Only when `explanation` is `null` — why: `noAccount` \| `accountMismatch` \| `accountUnverified` (the request's account state, see [Auth & posture](./README.md#auth--posture)) or `provider` (a verified identity was relayed and the cloud returned nothing). |
 
 ```json
@@ -46,7 +48,22 @@ JSON body (`ExplainBody`):
 
 ## Behaviour
 
-Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile — this fires interactively on a word tap). The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)` — a cache hit can answer even for a caller with no account identity. Returns `null` **plus a typed `unavailable` reason** (not an error) when it has nothing. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's verified Supabase JWT — from the `X-Savi-Account` header (the extension) or the Authorization bearer (the desktop webview) — to the cloud, which holds the keys.
+Send the spelling from the subtitle and its own reading when specifying
+`offsetUtf16`. For example, in `😀明日も明日` the two occurrences of `明日`
+start at 2 and 5. The daemon checks the spelling before looking up episode
+context or contacting a provider. Clients that omit the offset can still
+send a dictionary form that differs from the subtitle.
+
+The daemon resolves the episode gist on a worker thread and asks the
+[cloud AI proxy](../cloud-api/post-ai-chat.md) for a short explanation
+using the `fast` profile. It relays the verified account identity. Provider
+keys stay in the cloud.
+
+The disk cache in `<library>/.explain` uses the full prompt, including
+the selected occurrence, reading, surrounding dialogue and episode gist.
+The new key format ignores earlier entries. A cache hit can still supply
+an answer offline. Truncated answers are never cached. When an answer is
+unavailable the panel keeps its dictionary entry. No events are written.
 
 ## Related
 

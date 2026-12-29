@@ -99,7 +99,7 @@ Endpoint registration lives in `crates/savi-daemon/src/http/router.rs::build_rou
 | GET | `/v2/kanji/{lang}/{term}` | Full per-kanji breakdown + example words. | [get-kanji-lang-term.md](get-kanji-lang-term.md) |
 | POST | `/v2/tokenize` | Rule-based tokenization of one line (surface + furigana + lemma). | [post-tokenize.md](post-tokenize.md) |
 | POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
-| POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
+| POST | `/v2/explain` | Explain a selected word occurrence in its sentence. | [post-explain.md](post-explain.md) |
 | POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
 | POST | `/v2/ingest/youtube` | YouTube ingest: fetch timeline-true audio + the real caption track, then condense. | [post-ingest-youtube.md](post-ingest-youtube.md) |
 | POST | `/v2/capture/start` | Start (or resume) an extension capture session (+ arm daemon audio, SV-18). | [post-capture-start.md](post-capture-start.md) |
