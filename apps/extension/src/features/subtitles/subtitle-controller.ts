@@ -1,3 +1,7 @@
+import { SubtitleMarkup } from './subtitle-markup';
+import { SubtitleOverlayPresentation } from './subtitle-overlay-presentation';
+import { DisplayCueSelector, subtitleWindow, currentSubtitleIndex, offsetSubtitleTimes } from './subtitle-cues';
+import { VideoFetcher } from './subtitle-video-fetcher';
 import {
     AutoPauseContext,
     CopyToClipboardMessage,
@@ -6,8 +10,6 @@ import {
     SubtitleModel,
     SubtitleHtml,
     VideoToExtensionCommand,
-    Fetcher,
-    HttpPostMessage,
     IndexedSubtitleModel,
 } from '@/lib';
 import {
@@ -15,91 +17,23 @@ import {
     DictionaryTrack,
     SeekableTracks,
     SettingsProvider,
-    SubtitleAlignment,
     SubtitleSettings,
-    TextSubtitleSettings,
-    allTextSubtitleSettings,
     calculateAutoCopyableTracksValue,
     calculateSeekableTracksValue,
     isTrackAutoCopyable,
     isTrackSeekable,
-    tokenAnnotationStyleValues,
 } from '@/lib/settings';
 import { SubtitleCollection, SubtitleCollectionOptions, SubtitleSlice } from '@/lib/subtitle-collection';
-import { DEFAULT_HOLD_MS, nextStartAfter, subtitlesToDisplay } from '@/savi/subtitles/hold-subtitle';
-import {
-    renderRichTextOntoSubtitles,
-    getAnnotationsHtml,
-    SubtitleAnnotations,
-    ANNOTATIONS_VIDEO_RENDER_BEHIND_MS,
-    ANNOTATIONS_VIDEO_RENDER_AHEAD_MS,
-} from '@/lib/subtitle-annotations';
-import { arrayEquals, computeStyleString, surroundingSubtitles } from '@/lib/util';
-import i18n from 'i18next';
-import {
-    CachingElementOverlay,
-    ElementOverlay,
-    ElementOverlayParams,
-    KeyedHtml,
-    OffsetAnchor,
-} from '../../services/element-overlay';
-import { v4 as uuidv4 } from 'uuid';
+import { DEFAULT_HOLD_MS } from '@/savi/subtitles/hold-subtitle';
+import { SubtitleAnnotations } from '@/lib/subtitle-annotations';
+import { arrayEquals, surroundingSubtitles } from '@/lib/util';
 import { DictionaryProvider } from '@/lib/dictionary-db';
 import Binding from '@/services/binding';
 import { GlossProvider } from '@/savi/lookup/gloss';
 
-const BOUNDING_BOX_PADDING = 25;
-
-// savi: a cue gets the "target language" treatment — bold + character spacing,
-// so it stands out from the lighter native-language line — when its text
-// contains Japanese. Appended to the cue's inline style; inline !important wins
-// over the settings-derived weight, and the native (English) line is left
-// normal. Content-based, so it doesn't depend on which track is which.
-const HAS_JAPANESE = /[぀-ヿ㐀-鿿ｦ-ﾟ]/;
-// The bigger/bold Japanese box is taller than the base line-height's leading,
-// so its own wrapped lines overlapped — give the Japanese cue a roomier
-// line-height too. line-height is set inline here (not in CSS) so the English
-// line keeps the tighter base spacing.
-const saviSubtitleStyle = (text: string): string =>
-    HAS_JAPANESE.test(text)
-        ? 'font-size:32px !important;font-weight:700 !important;letter-spacing:0.08em !important;line-height:1.6 !important;'
-        : '';
-
-const _intersects = (clientX: number, clientY: number, element: HTMLElement): boolean => {
-    const rect = element.getBoundingClientRect();
-    return (
-        clientX >= rect.x - BOUNDING_BOX_PADDING &&
-        clientX <= rect.x + rect.width + BOUNDING_BOX_PADDING &&
-        clientY >= rect.y - BOUNDING_BOX_PADDING &&
-        clientY <= rect.y + rect.height + BOUNDING_BOX_PADDING
-    );
-};
-
-class VideoFetcher implements Fetcher {
-    private readonly videoSrcCB: () => string;
-
-    constructor(videoSrcCB: () => string) {
-        this.videoSrcCB = videoSrcCB;
-    }
-
-    fetch(url: string, body: any) {
-        const httpPostCommand: VideoToExtensionCommand<HttpPostMessage> = {
-            sender: 'asbplayer-video',
-            message: {
-                command: 'http-post',
-                url,
-                body,
-                messageId: uuidv4(),
-            },
-            src: this.videoSrcCB(),
-        };
-        return browser.runtime.sendMessage(httpPostCommand);
-    }
-}
-
 export default class SubtitleController {
     private readonly context: Binding;
-    private readonly dictionary: DictionaryProvider;
+
     private readonly settings: SettingsProvider;
 
     private showingSubtitles?: IndexedSubtitleModel[];
@@ -108,21 +42,13 @@ export default class SubtitleController {
     private showingOffset?: number;
     private subtitlesInterval?: NodeJS.Timeout;
     private showingLoadedMessage: boolean;
-    private subtitleSettings?: SubtitleSettings;
+
     /** Display-only hold past a cue's end, in ms (see savi/hold-subtitle.ts).
      *  Pushed from settings by the binding; defaulted so the render loop is
      *  never reading undefined before the first settings refresh. */
     saviHoldSubtitleMs: number = DEFAULT_HOLD_MS;
-    /** Ascending cue starts, used to resolve the next cue for the display hold
-     *  (`slice.nextToShow` comes back empty during exactly the gaps the hold
-     *  covers). Rebuilt lazily whenever the subtitle ARRAY IDENTITY changes —
-     *  priming it from the `subtitles` setter was not enough, because subtitles
-     *  also arrive by paths that bypass it. */
-    private _sortedCueStarts: number[] = [];
-    private _sortedCueStartsSource?: IndexedSubtitleModel[];
-    private subtitleStyles?: string[];
-    private subtitleClasses?: string[];
-    private notificationElementOverlayHideTimeout?: NodeJS.Timeout;
+    private readonly cueSelector = new DisplayCueSelector();
+    private readonly presentation: SubtitleOverlayPresentation;
     subtitleAnnotations: SubtitleAnnotations;
     /**
      * Seekable subittle collection is a subtitle collection that contains gap intervals for only "seekable" tracks.
@@ -131,13 +57,7 @@ export default class SubtitleController {
      * collection excludes all subtitles that are not configured as "seekable.""
      */
     private seekableSubtitleCollection: SubtitleCollection<IndexedSubtitleModel>;
-    private bottomSubtitlesElementOverlay: ElementOverlay;
-    private topSubtitlesElementOverlay: ElementOverlay;
-    private notificationElementOverlay: ElementOverlay;
-    private shouldRenderBottomOverlay: boolean;
-    private shouldRenderTopOverlay: boolean;
-    private subtitleTrackAlignments: { [key: number]: SubtitleAlignment | undefined };
-    private unblurredSubtitleTracks: { [key: number]: boolean | undefined };
+
     disabledSubtitleTracks: { [key: number]: boolean | undefined };
     subtitleFileNames?: string[];
     _forceHideSubtitles: boolean;
@@ -181,15 +101,13 @@ export default class SubtitleController {
 
     constructor(context: Binding, dictionary: DictionaryProvider, settings: SettingsProvider) {
         this.context = context;
-        this.dictionary = dictionary;
+
         this.settings = settings;
         this._preCacheDom = false;
         this.showingSubtitles = [];
-        this.shouldRenderBottomOverlay = true;
-        this.shouldRenderTopOverlay = false;
-        this.unblurredSubtitleTracks = {};
+
         this.disabledSubtitleTracks = {};
-        this.subtitleTrackAlignments = { 0: 'bottom' };
+
         this._forceHideSubtitles = false;
         this._displaySubtitles = true;
         this.lastLoadedMessageTimestamp = 0;
@@ -203,17 +121,25 @@ export default class SubtitleController {
         this.subtitleHtml = SubtitleHtml.remove;
         this.refreshCurrentSubtitle = false;
         this._saviStartedShowingContext.onStartedShowing = (subtitle) => this.onSaviStartedShowing?.(subtitle);
-        const { subtitlesElementOverlay, topSubtitlesElementOverlay, notificationElementOverlay } = this._overlays();
-        this.bottomSubtitlesElementOverlay = subtitlesElementOverlay;
-        this.topSubtitlesElementOverlay = topSubtitlesElementOverlay;
-        this.notificationElementOverlay = notificationElementOverlay;
+        const video = () => this.context.video;
+        const markup = new SubtitleMarkup(
+            video,
+            () => this.dictionaryTrackSettings,
+            () => this.saviGloss
+        );
+        this.presentation = new SubtitleOverlayPresentation(
+            markup,
+            video,
+            (event) => this.onMouseOver?.(event),
+            (event) => this.onMouseOut?.(event)
+        );
         const subtitleCollectionOptions: SubtitleCollectionOptions = {
             showingCheckRadiusMs: 150,
             returnLastShown: true,
             returnNextToShow: true,
         };
         this.subtitleAnnotations = new SubtitleAnnotations(
-            this.dictionary,
+            dictionary,
             this.settings,
             subtitleCollectionOptions,
             this.context.registeredVideoSrc,
@@ -253,145 +179,30 @@ export default class SubtitleController {
     }
 
     cacheHtml() {
-        const htmls = this._buildSubtitlesHtml(this._windowSubtitles());
-
-        if (this.shouldRenderBottomOverlay && this.bottomSubtitlesElementOverlay instanceof CachingElementOverlay) {
-            this.bottomSubtitlesElementOverlay.uncacheHtml();
-            for (const html of htmls) {
-                this.bottomSubtitlesElementOverlay.cacheHtml(html.key, html.html());
-            }
-        }
-        if (this.shouldRenderTopOverlay && this.topSubtitlesElementOverlay instanceof CachingElementOverlay) {
-            this.topSubtitlesElementOverlay.uncacheHtml();
-            for (const html of htmls) {
-                this.topSubtitlesElementOverlay.cacheHtml(html.key, html.html());
-            }
-        }
+        this.presentation.cacheHtml(this._windowSubtitles());
     }
 
     private _windowSubtitles(): IndexedSubtitleModel[] {
-        const now = this.context.video.currentTime * 1000;
-        const windowSubtitles = this.subtitleAnnotations.subtitlesIn(
-            now - ANNOTATIONS_VIDEO_RENDER_BEHIND_MS,
-            now + ANNOTATIONS_VIDEO_RENDER_AHEAD_MS
-        );
-        if (!windowSubtitles.length) {
-            const { lastShown, nextToShow } = this.subtitleAnnotations.subtitlesAt(now);
-            for (const subtitle of lastShown ?? []) windowSubtitles.push(subtitle);
-            for (const subtitle of nextToShow ?? []) windowSubtitles.push(subtitle);
-        }
-        return windowSubtitles;
-    }
-
-    private _refreshCachedHtmlWindow() {
-        const bottomWindowSubtitles: IndexedSubtitleModel[] = [];
-        const topWindowSubtitles: IndexedSubtitleModel[] = [];
-        for (const subtitle of this._windowSubtitles()) {
-            if (this._getSubtitleTrackAlignment(subtitle.track) === 'bottom') bottomWindowSubtitles.push(subtitle);
-            else topWindowSubtitles.push(subtitle);
-        }
-
-        const updateOverlay = (subtitles: IndexedSubtitleModel[], overlay: ElementOverlay, shouldRender: boolean) => {
-            if (!(overlay instanceof CachingElementOverlay)) return;
-            const keep = new Set(subtitles.map((s) => String(s.index)));
-            for (const key of overlay.cachedHtmlKeys()) {
-                if (!keep.has(key)) overlay.removeCachedHtml(key);
-            }
-            if (!shouldRender) return;
-            const uncachedSubtitles = subtitles.filter((s) => !overlay.hasCachedHtml(String(s.index)));
-            const htmls = this._buildSubtitlesHtml(uncachedSubtitles);
-            for (const html of htmls) overlay.cacheHtml(html.key, html.html());
-        };
-
-        updateOverlay(bottomWindowSubtitles, this.bottomSubtitlesElementOverlay, this.shouldRenderBottomOverlay);
-        updateOverlay(topWindowSubtitles, this.topSubtitlesElementOverlay, this.shouldRenderTopOverlay);
+        return subtitleWindow(this.subtitleAnnotations, this.context.video.currentTime * 1000);
     }
 
     get bottomSubtitlePositionOffset(): number {
-        return this.bottomSubtitlesElementOverlay.contentPositionOffset;
+        return this.presentation.bottomSubtitlePositionOffset;
     }
-
     set bottomSubtitlePositionOffset(value: number) {
-        this.bottomSubtitlesElementOverlay.contentPositionOffset = value;
+        this.presentation.bottomSubtitlePositionOffset = value;
     }
-
     get topSubtitlePositionOffset(): number {
-        return this.topSubtitlesElementOverlay.contentPositionOffset;
+        return this.presentation.topSubtitlePositionOffset;
     }
-
     set topSubtitlePositionOffset(value: number) {
-        this.topSubtitlesElementOverlay.contentPositionOffset = value;
+        this.presentation.topSubtitlePositionOffset = value;
     }
-
     set subtitlesWidth(value: number) {
-        this.bottomSubtitlesElementOverlay.contentWidthPercentage = value;
-        this.topSubtitlesElementOverlay.contentWidthPercentage = value;
+        this.presentation.subtitlesWidth = value;
     }
-
-    setSubtitleSettings(newSubtitleSettings: SubtitleSettings) {
-        const styles = this._computeStyles(newSubtitleSettings);
-        const classes = this._computeClasses(newSubtitleSettings);
-        if (
-            this.subtitleStyles === undefined ||
-            !arrayEquals(styles, this.subtitleStyles, (a, b) => a === b) ||
-            this.subtitleClasses === undefined ||
-            !arrayEquals(classes, this.subtitleClasses, (a, b) => a === b)
-        ) {
-            this.subtitleStyles = styles;
-            this.subtitleClasses = classes;
-            this.cacheHtml();
-        }
-
-        const newAlignments = allTextSubtitleSettings(newSubtitleSettings).map((s) => s.subtitleAlignment);
-        if (!arrayEquals(newAlignments, Object.values(this.subtitleTrackAlignments), (a, b) => a === b)) {
-            this.subtitleTrackAlignments = newAlignments;
-            this.shouldRenderBottomOverlay = Object.values(this.subtitleTrackAlignments).includes(
-                'bottom' as SubtitleAlignment
-            );
-            this.shouldRenderTopOverlay = Object.values(this.subtitleTrackAlignments).includes(
-                'top' as SubtitleAlignment
-            );
-            const { subtitleOverlayParams, topSubtitleOverlayParams, notificationOverlayParams } =
-                this._elementOverlayParams();
-            this._applyElementOverlayParams(this.bottomSubtitlesElementOverlay, subtitleOverlayParams);
-            this._applyElementOverlayParams(this.topSubtitlesElementOverlay, topSubtitleOverlayParams);
-            this._applyElementOverlayParams(this.notificationElementOverlay, notificationOverlayParams);
-            this.bottomSubtitlesElementOverlay.hide();
-            this.topSubtitlesElementOverlay.hide();
-            this.notificationElementOverlay.hide();
-        }
-
-        this.unblurredSubtitleTracks = {};
-
-        this.subtitleSettings = newSubtitleSettings;
-    }
-
-    private _computeStyles(settings: SubtitleSettings) {
-        return allTextSubtitleSettings(settings).map((s, track) => {
-            const dt = this.dictionaryTrackSettings?.[track];
-            const annotationStyleValues = tokenAnnotationStyleValues(dt?.dictionaryTokenAnnotationConfig.video);
-            return computeStyleString(s, annotationStyleValues);
-        });
-    }
-
-    private _computeClasses(settings: SubtitleSettings) {
-        return allTextSubtitleSettings(settings).map((s) => this._computeClassesForTrack(s));
-    }
-
-    private _computeClassesForTrack(settings: TextSubtitleSettings) {
-        return settings.subtitleBlur ? 'asbplayer-subtitles-blurred' : '';
-    }
-
-    private _getSubtitleTrackAlignment(trackIndex: number) {
-        return this.subtitleTrackAlignments[trackIndex] || this.subtitleTrackAlignments[0];
-    }
-
-    private _applyElementOverlayParams(overlay: ElementOverlay, params: ElementOverlayParams) {
-        overlay.offsetAnchor = params.offsetAnchor;
-        overlay.fullscreenContainerClassName = params.fullscreenContainerClassName;
-        overlay.fullscreenContentClassName = params.fullscreenContentClassName;
-        overlay.nonFullscreenContainerClassName = params.nonFullscreenContainerClassName;
-        overlay.nonFullscreenContentClassName = params.nonFullscreenContentClassName;
+    setSubtitleSettings(settings: SubtitleSettings) {
+        this.presentation.setSubtitleSettings(settings, () => this.cacheHtml());
     }
 
     set displaySubtitles(displaySubtitles: boolean) {
@@ -404,95 +215,12 @@ export default class SubtitleController {
         this.showingSubtitles = undefined;
     }
 
-    private _overlays() {
-        const { subtitleOverlayParams, topSubtitleOverlayParams, notificationOverlayParams } =
-            this._elementOverlayParams();
-
-        return {
-            subtitlesElementOverlay: new CachingElementOverlay(subtitleOverlayParams),
-            topSubtitlesElementOverlay: new CachingElementOverlay(topSubtitleOverlayParams),
-            notificationElementOverlay: new CachingElementOverlay(notificationOverlayParams),
-        };
-    }
-
-    private _elementOverlayParams() {
-        const subtitleOverlayParams: ElementOverlayParams = {
-            targetElement: this.context.video,
-            nonFullscreenContainerClassName: 'asbplayer-subtitles-container-bottom',
-            nonFullscreenContentClassName: 'asbplayer-subtitles',
-            fullscreenContainerClassName: 'asbplayer-subtitles-container-bottom',
-            fullscreenContentClassName: 'asbplayer-fullscreen-subtitles',
-            offsetAnchor: OffsetAnchor.bottom,
-            contentWidthPercentage: -1,
-            onMouseOver: (event: MouseEvent) => this.onMouseOver?.(event),
-            onMouseOut: (event: MouseEvent) => this.onMouseOut?.(event),
-        };
-        const topSubtitleOverlayParams: ElementOverlayParams = {
-            targetElement: this.context.video,
-            nonFullscreenContainerClassName: 'asbplayer-subtitles-container-top',
-            nonFullscreenContentClassName: 'asbplayer-subtitles',
-            fullscreenContainerClassName: 'asbplayer-subtitles-container-top',
-            fullscreenContentClassName: 'asbplayer-fullscreen-subtitles',
-            offsetAnchor: OffsetAnchor.top,
-            contentWidthPercentage: -1,
-            onMouseOver: (event: MouseEvent) => this.onMouseOver?.(event),
-            onMouseOut: (event: MouseEvent) => this.onMouseOut?.(event),
-        };
-        const notificationOverlayParams: ElementOverlayParams =
-            this._getSubtitleTrackAlignment(0) === 'bottom'
-                ? {
-                      targetElement: this.context.video,
-                      nonFullscreenContainerClassName: 'asbplayer-notification-container-top',
-                      nonFullscreenContentClassName: 'asbplayer-notification',
-                      fullscreenContainerClassName: 'asbplayer-notification-container-top',
-                      fullscreenContentClassName: 'asbplayer-notification',
-                      offsetAnchor: OffsetAnchor.top,
-                      contentWidthPercentage: -1,
-                      onMouseOver: (event: MouseEvent) => this.onMouseOver?.(event),
-                      onMouseOut: (event: MouseEvent) => this.onMouseOut?.(event),
-                  }
-                : {
-                      targetElement: this.context.video,
-                      nonFullscreenContainerClassName: 'asbplayer-notification-container-bottom',
-                      nonFullscreenContentClassName: 'asbplayer-notification',
-                      fullscreenContainerClassName: 'asbplayer-notification-container-bottom',
-                      fullscreenContentClassName: 'asbplayer-notification',
-                      offsetAnchor: OffsetAnchor.bottom,
-                      contentWidthPercentage: -1,
-                      onMouseOver: (event: MouseEvent) => this.onMouseOver?.(event),
-                      onMouseOut: (event: MouseEvent) => this.onMouseOut?.(event),
-                  };
-
-        return { subtitleOverlayParams, topSubtitleOverlayParams, notificationOverlayParams };
-    }
-
     private _subtitleAnnotationsUpdated(updatedSubtitles: IndexedSubtitleModel[]): void {
         const updatedIndexes = new Set(updatedSubtitles.map((s) => s.index));
         const updatedWindowSubtitles = this._windowSubtitles().filter((s) => updatedIndexes.has(s.index));
-        if (updatedWindowSubtitles.length) {
-            const htmls = this._buildSubtitlesHtml(updatedWindowSubtitles);
-            for (const [index, updatedWindowSubtitle] of updatedWindowSubtitles.entries()) {
-                const html = htmls[index];
-                if (this._getSubtitleTrackAlignment(updatedWindowSubtitle.track) === 'bottom') {
-                    if (
-                        this.shouldRenderBottomOverlay &&
-                        this.bottomSubtitlesElementOverlay instanceof CachingElementOverlay
-                    ) {
-                        this.bottomSubtitlesElementOverlay.cacheHtml(html.key, html.html());
-                    }
-                } else {
-                    if (
-                        this.shouldRenderTopOverlay &&
-                        this.topSubtitlesElementOverlay instanceof CachingElementOverlay
-                    ) {
-                        this.topSubtitlesElementOverlay.cacheHtml(html.key, html.html());
-                    }
-                }
-                if (this.showingSubtitles?.some((s) => s.index === updatedWindowSubtitle.index)) {
-                    this.refreshCurrentSubtitle = true;
-                }
-            }
-        }
+        this.presentation.applyAnnotations(updatedWindowSubtitles, (index) => {
+            if (this.showingSubtitles?.some((s) => s.index === index)) this.refreshCurrentSubtitle = true;
+        });
         const command: VideoToExtensionCommand<SubtitlesUpdatedFromVideoMessage> = {
             sender: 'asbplayer-video',
             message: {
@@ -513,8 +241,7 @@ export default class SubtitleController {
             }
 
             if (this.showingLoadedMessage) {
-                this._setSubtitlesHtml(this.bottomSubtitlesElementOverlay, [{ html: () => '' }]);
-                this._setSubtitlesHtml(this.topSubtitlesElementOverlay, [{ html: () => '' }]);
+                this.presentation.clearSubtitles();
                 this.showingLoadedMessage = false;
             }
 
@@ -527,7 +254,13 @@ export default class SubtitleController {
             const slice = this.subtitleAnnotations.subtitlesAt(this.context.video.currentTime * 1000);
             const seekableSlice = this.seekableSubtitleCollection.subtitlesAt(this.context.video.currentTime * 1000);
 
-            const showingSubtitles = this._findShowingSubtitles(slice, this.context.video.currentTime * 1000);
+            const showingSubtitles = this.cueSelector.findShowing(
+                slice,
+                this.context.video.currentTime * 1000,
+                () => this.subtitles,
+                this.saviHoldSubtitleMs,
+                (s) => this._trackEnabled(s)
+            );
 
             this.onSeekableSlice?.(seekableSlice);
 
@@ -552,69 +285,26 @@ export default class SubtitleController {
             if (subtitlesAreNew) {
                 this.showingSubtitles = showingSubtitles;
                 this._autoCopyToClipboard(showingSubtitles);
-                this._refreshCachedHtmlWindow();
+                this.presentation.refreshCachedHtmlWindow(this._windowSubtitles());
             }
 
             const shouldRenderOffset =
                 (showOffset && offset !== this.showingOffset) || (!showOffset && this.showingOffset !== undefined);
 
             if ((!showOffset && !this._displaySubtitles) || this._forceHideSubtitles || this.immersionHideSubtitles) {
-                this.bottomSubtitlesElementOverlay.hide();
-                this.topSubtitlesElementOverlay.hide();
+                this.presentation.hideSubtitles();
             } else if (subtitlesAreNew || shouldRenderOffset || this.refreshCurrentSubtitle) {
                 if (this.refreshCurrentSubtitle) this.refreshCurrentSubtitle = false;
-                this._resetUnblurState();
-                if (this.shouldRenderBottomOverlay) {
-                    const showingSubtitlesBottom = showingSubtitles.filter(
-                        (s) => this._getSubtitleTrackAlignment(s.track) === 'bottom'
-                    );
-                    this._renderSubtitles(showingSubtitlesBottom, OffsetAnchor.bottom);
-                }
-                if (this.shouldRenderTopOverlay) {
-                    const showingSubtitlesTop = showingSubtitles.filter(
-                        (s) => this._getSubtitleTrackAlignment(s.track) === 'top'
-                    );
-                    this._renderSubtitles(showingSubtitlesTop, OffsetAnchor.top);
-                }
+                this.presentation.renderSubtitles(showingSubtitles);
 
                 if (showOffset) {
-                    // glossable=false: the "+500 ms" offset flash is not subtitle text.
-                    this._appendSubtitlesHtml(
-                        this._buildTextHtml(this._formatOffset(offset), undefined, undefined, undefined, false)
-                    );
+                    this.presentation.showOffset(offset);
                     this.showingOffset = offset;
                 } else {
                     this.showingOffset = undefined;
                 }
             }
         }, 100);
-    }
-
-    private _renderSubtitles(subtitles: IndexedSubtitleModel[], offset: OffsetAnchor) {
-        if (offset == OffsetAnchor.top) {
-            this._setSubtitlesHtml(this.topSubtitlesElementOverlay, this._buildSubtitlesHtml(subtitles));
-        } else {
-            this._setSubtitlesHtml(this.bottomSubtitlesElementOverlay, this._buildSubtitlesHtml(subtitles));
-        }
-    }
-
-    private _resetUnblurState() {
-        if (Object.keys(this.unblurredSubtitleTracks).length === 0) {
-            return;
-        }
-
-        for (const element of [
-            ...this.bottomSubtitlesElementOverlay.displayingElements(),
-            ...this.topSubtitlesElementOverlay.displayingElements(),
-        ]) {
-            const track = Number(element.dataset.track);
-
-            if (this.unblurredSubtitleTracks[track] === true) {
-                element.classList.add('asbplayer-subtitles-blurred');
-            }
-        }
-
-        this.unblurredSubtitleTracks = {};
     }
 
     private _autoCopyToClipboard(subtitles: SubtitleModel[]) {
@@ -640,99 +330,8 @@ export default class SubtitleController {
         }
     }
 
-    private _findShowingSubtitles(
-        slice: SubtitleSlice<IndexedSubtitleModel>,
-        timestampMs: number
-    ): IndexedSubtitleModel[] {
-        // Display-only hold over the silence a cue leaves behind — the cue's
-        // real start/end are untouched, so mining, condensing and ear-time all
-        // still use true timings. See savi/hold-subtitle.ts.
-        const heldEnd = slice.showing.length === 0 ? maxEnd(slice.lastShown) : undefined;
-        const nextStart = heldEnd === undefined ? undefined : nextStartAfter(this._cueStarts(), heldEnd);
-        const displayed = subtitlesToDisplay(slice, timestampMs, this.saviHoldSubtitleMs, nextStart);
-        return displayed.filter((s) => this._trackEnabled(s)).sort((s1, s2) => s1.track - s2.track);
-    }
-
-    /** Sorted cue starts for the current subtitle list, rebuilt only when that
-     *  list is replaced — the render loop calls this every tick during a gap. */
-    private _cueStarts(): number[] {
-        const current = this.subtitles;
-
-        if (this._sortedCueStartsSource !== current) {
-            this._sortedCueStartsSource = current;
-            this._sortedCueStarts = current.map((s) => s.start).sort((a, b) => a - b);
-        }
-
-        return this._sortedCueStarts;
-    }
-
     private _trackEnabled(subtitle: SubtitleModel) {
         return subtitle.track === undefined || !this.disabledSubtitleTracks[subtitle.track];
-    }
-
-    private _buildSubtitlesHtml(subtitles: IndexedSubtitleModel[]) {
-        const buffer = renderRichTextOntoSubtitles(subtitles, 'video', this.dictionaryTrackSettings);
-
-        return subtitles.map((subtitle) => {
-            const rendered = buffer.get(subtitle.index);
-            return {
-                html: () => {
-                    if (subtitle.textImage) {
-                        const className = this.subtitleClasses?.[subtitle.track] ?? '';
-                        const imageScale =
-                            ((this.subtitleSettings?.imageBasedSubtitleScaleFactor ?? 1) *
-                                this.context.video.getBoundingClientRect().width) /
-                            subtitle.textImage.screen.width;
-                        const width = imageScale * subtitle.textImage.image.width;
-
-                        return `
-                            <div data-track="${
-                                subtitle.track ?? 0
-                            }" style="max-width:${width}px;margin:auto;" class="${className}"}">
-                                <img
-                                    style="width:100%;"
-                                    alt="subtitle"
-                                    src="${subtitle.textImage.dataUrl}"
-                                />
-                            </div>
-                        `;
-                    } else {
-                        return this._buildTextHtml(
-                            subtitle.text,
-                            subtitle.track,
-                            rendered?.richText,
-                            rendered?.richTextOnHover
-                        );
-                    }
-                },
-                key: String(subtitle.index),
-            };
-        });
-    }
-
-    private _buildTextHtml(
-        text: string,
-        track?: number,
-        richText?: string,
-        richTextOnHover?: string,
-        glossable = true
-    ) {
-        // savi glossing (SV-12/13): the gloss-ruby HTML for this line takes the
-        // richText slot (Spanish tracks have no Yomitan richText anyway). Undefined
-        // until the async translations land — then a re-render picks it up. Kicks
-        // off the translate work as a side effect of the lookup. `glossable=false`
-        // for NON-subtitle text rendered with this builder (the notification
-        // banner) — file names must not be sent to the translator.
-        const glossHtml = glossable ? this.saviGloss?.glossHtmlFor(text, track) : undefined;
-        const effectiveRichText = glossHtml ?? richText;
-        // Keep savi's per-text subtitle style; adopt upstream's annotation HTML (which
-        // supersedes savi's manual hover-rich spans and adds richTextOnHover).
-        const styles = `${this._subtitleStyles(track)};${saviSubtitleStyle(text)}`;
-        return `<span data-track="${track ?? 0}" class="${this._subtitleClasses(track)}" style="${styles}">${getAnnotationsHtml(
-            text,
-            effectiveRichText,
-            richTextOnHover
-        )}</span>`;
     }
 
     /** savi glossing: a line's gloss labels resolved asynchronously — drop the
@@ -753,13 +352,7 @@ export default class SubtitleController {
                 }
             }
         }
-        for (const overlay of [this.bottomSubtitlesElementOverlay, this.topSubtitlesElementOverlay]) {
-            if (overlay instanceof CachingElementOverlay) {
-                for (const key of keys) {
-                    overlay.removeCachedHtml(key);
-                }
-            }
-        }
+        this.presentation.invalidateHtml(keys);
         this.refreshCurrentSubtitle = true;
     }
 
@@ -771,14 +364,7 @@ export default class SubtitleController {
             this.subtitlesInterval = undefined;
         }
 
-        if (this.notificationElementOverlayHideTimeout) {
-            clearTimeout(this.notificationElementOverlayHideTimeout);
-            this.notificationElementOverlayHideTimeout = undefined;
-        }
-
-        this.bottomSubtitlesElementOverlay.dispose();
-        this.topSubtitlesElementOverlay.dispose();
-        this.notificationElementOverlay.dispose();
+        this.presentation.dispose();
         this.onNextSeekableToShow = undefined;
         this.onSeekableSlice = undefined;
         this.onOffsetChange = undefined;
@@ -787,9 +373,7 @@ export default class SubtitleController {
     }
 
     refresh() {
-        if (this.shouldRenderBottomOverlay) this.bottomSubtitlesElementOverlay.refresh();
-        if (this.shouldRenderTopOverlay) this.topSubtitlesElementOverlay.refresh();
-        this.notificationElementOverlay.refresh();
+        this.presentation.refresh();
     }
 
     subtitleAtIndex(index: number): [IndexedSubtitleModel | null, SubtitleModel[] | null] {
@@ -807,40 +391,16 @@ export default class SubtitleController {
     }
 
     currentSubtitle(): [IndexedSubtitleModel | null, SubtitleModel[] | null] {
-        const now = 1000 * this.context.video.currentTime;
-        let subtitle = null;
-        let index = null;
-
-        for (let i = 0; i < this.subtitles.length; ++i) {
-            const s = this.subtitles[i];
-
-            if (
-                now >= s.start &&
-                now < s.end &&
-                (typeof s.track === 'undefined' || !this.disabledSubtitleTracks[s.track])
-            ) {
-                subtitle = s;
-                index = i;
-                break;
-            }
-        }
-
-        if (index === null) return [null, null];
-        return this.subtitleAtIndex(index);
+        const index = currentSubtitleIndex(
+            this.subtitles,
+            1000 * this.context.video.currentTime,
+            this.disabledSubtitleTracks
+        );
+        return index === null ? [null, null] : this.subtitleAtIndex(index);
     }
 
     unblur(track: number) {
-        for (const element of [
-            ...this.bottomSubtitlesElementOverlay.displayingElements(),
-            ...this.topSubtitlesElementOverlay.displayingElements(),
-        ]) {
-            const elementTrack = Number(element.dataset.track);
-
-            if (track === elementTrack && element.classList.contains('asbplayer-subtitles-blurred')) {
-                this.unblurredSubtitleTracks[track] = true;
-                element.classList.remove('asbplayer-subtitles-blurred');
-            }
-        }
+        this.presentation.unblur(track);
     }
 
     offset(offset: number, skipNotifyPlayer = false) {
@@ -848,16 +408,7 @@ export default class SubtitleController {
             return;
         }
 
-        this.subtitles = this.subtitles.map((s) => ({
-            text: s.text,
-            textImage: s.textImage,
-            start: s.originalStart + offset,
-            originalStart: s.originalStart,
-            end: s.originalEnd + offset,
-            originalEnd: s.originalEnd,
-            track: s.track,
-            index: s.index,
-        }));
+        this.subtitles = offsetSubtitleTimes(this.subtitles, offset);
 
         this.lastOffsetChangeTimestamp = Date.now();
 
@@ -892,126 +443,18 @@ export default class SubtitleController {
         return s.start - s.originalStart;
     }
 
-    private _formatOffset(offset: number): string {
-        const roundedOffset = Math.floor(offset);
-        return roundedOffset >= 0 ? '+' + roundedOffset + ' ms' : roundedOffset + ' ms';
-    }
-
     notification(locKey: string, replacements?: { [key: string]: string }) {
-        const text = i18n.t(locKey, replacements ?? {});
-        // glossable=false: notifications (e.g. the loaded-subtitle file name) are
-        // not subtitle text — never send them to the gloss translator.
-        this.notificationElementOverlay.setHtml([
-            { html: () => this._buildTextHtml(text, undefined, undefined, undefined, false) },
-        ]);
-
-        if (this.notificationElementOverlayHideTimeout) {
-            clearTimeout(this.notificationElementOverlayHideTimeout);
-        }
-
-        this.notificationElementOverlayHideTimeout = setTimeout(() => {
-            this.notificationElementOverlay.hide();
-            this.notificationElementOverlayHideTimeout = undefined;
-        }, 3000);
+        this.presentation.notification(locKey, replacements);
     }
 
     showLoadedMessage(nonEmptyTrackIndex: number[]) {
-        if (!this.subtitleFileNames) {
-            return;
-        }
-
-        let loadedMessage: string;
-
-        const nonEmptySubtitleFileNames: string[] = this._nonEmptySubtitleNames(nonEmptyTrackIndex);
-
-        if (nonEmptySubtitleFileNames.length === 0) {
-            loadedMessage = this.subtitleFileNames[0];
-        } else {
-            loadedMessage = nonEmptySubtitleFileNames.join('<br>');
-        }
-
-        if (this.subtitles.length > 0) {
-            const offset = this.subtitles[0].start - this.subtitles[0].originalStart;
-
-            if (offset !== 0) {
-                loadedMessage += `<br>${this._formatOffset(offset)}`;
-            }
-        }
-
-        const overlay =
-            this._getSubtitleTrackAlignment(0) === 'bottom'
-                ? this.bottomSubtitlesElementOverlay
-                : this.topSubtitlesElementOverlay;
-        this._setSubtitlesHtml(overlay, [
-            {
-                html: () => {
-                    // glossable=false: this is the loaded-FILE-NAME flash rendered
-                    // into the subtitle overlay — not subtitle text; never gloss it.
-                    return this._buildTextHtml(loadedMessage, undefined, undefined, undefined, false);
-                },
-            },
-        ]);
+        if (!this.subtitleFileNames) return;
+        this.presentation.showLoadedMessage(this.subtitleFileNames, nonEmptyTrackIndex, this.subtitles);
         this.showingLoadedMessage = true;
         this.lastLoadedMessageTimestamp = Date.now();
     }
 
-    private _nonEmptySubtitleNames(nonEmptyTrackIndex: number[]) {
-        if (nonEmptyTrackIndex.length === 0) return [];
-
-        const nonEmptySubtitleFileNames = [];
-        for (let i = 0; i < nonEmptyTrackIndex.length; i++) {
-            nonEmptySubtitleFileNames.push(this.subtitleFileNames![nonEmptyTrackIndex[i]]);
-        }
-
-        return nonEmptySubtitleFileNames;
-    }
-
-    private _setSubtitlesHtml(subtitlestOverlay: ElementOverlay, htmls: KeyedHtml[]) {
-        subtitlestOverlay.setHtml(htmls);
-    }
-
-    private _appendSubtitlesHtml(html: string) {
-        if (this.shouldRenderBottomOverlay) this.bottomSubtitlesElementOverlay.appendHtml(html);
-        if (this.shouldRenderTopOverlay) this.topSubtitlesElementOverlay.appendHtml(html);
-    }
-
-    private _subtitleClasses(track?: number) {
-        if (track === undefined || this.subtitleClasses === undefined) {
-            return '';
-        }
-
-        return this.subtitleClasses[track] ?? this.subtitleClasses;
-    }
-
-    private _subtitleStyles(track?: number) {
-        if (this.subtitleStyles === undefined) {
-            return '';
-        }
-
-        if (track === undefined) {
-            return this.subtitleStyles[0] ?? '';
-        }
-
-        return this.subtitleStyles[track] ?? this.subtitleStyles[0] ?? '';
-    }
-
     intersects(clientX: number, clientY: number): boolean {
-        const bottomContainer = this.bottomSubtitlesElementOverlay.containerElement;
-
-        if (bottomContainer !== undefined && _intersects(clientX, clientY, bottomContainer)) {
-            return true;
-        }
-
-        const topContainer = this.topSubtitlesElementOverlay.containerElement;
-
-        if (topContainer !== undefined && _intersects(clientX, clientY, topContainer)) {
-            return true;
-        }
-
-        return false;
+        return this.presentation.intersects(clientX, clientY);
     }
-}
-
-function maxEnd(subtitles: { end: number }[] | undefined): number | undefined {
-    return subtitles === undefined || subtitles.length === 0 ? undefined : Math.max(...subtitles.map((s) => s.end));
 }

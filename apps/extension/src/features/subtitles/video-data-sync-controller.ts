@@ -1,41 +1,23 @@
+import { SaviSubtitleAutoLoad, type OpenSubtitlesLoadOptions } from './savi-subtitle-auto-load';
+import { pickerClient, VideoDataPickerPlayback } from './video-data-picker';
+import { syncSubtitleTracks, subtitlesForUrl } from './subtitle-track-download';
+import { buildVideoDataModel, matchAvailableTracks, defaultVideoName } from './video-data-model';
 import {
-    ActiveProfileMessage,
     ConfirmedVideoDataSubtitleTrack,
-    OpenAsbplayerSettingsMessage,
     SerializedSubtitleFile,
-    SettingsUpdatedMessage,
     VideoData,
     VideoDataSubtitleTrack,
-    VideoDataUiBridgeConfirmMessage,
-    VideoDataUiBridgeDownloadOnlineSubtitleMessage,
-    VideoDataUiBridgeSearchOnlineSubtitlesMessage,
-    VideoDataUiBridgeOpenFileMessage,
-    VideoDataUiBridgeSetOnlineSubtitleSourceConfigMessage,
     VideoDataUiModel,
     VideoDataUiOpenReason,
-    VideoToExtensionCommand,
 } from '@/lib';
 import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
-import { base64ToBlob, bufferToBase64 } from '@/lib/base64';
+import { base64ToBlob } from '@/lib/base64';
 import Binding from '@/services/binding';
 import { currentPageDelegate } from '@/services/pages';
 import UiFrame, { uiFrameForPage } from '@/services/ui-frame';
 import i18n from 'i18next';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
 import { isOnTutorialPage } from '@/services/tutorial';
-import { extractExtension } from '@/pages/util';
-import {
-    parseShowQuery,
-    primarySubtag,
-    selectNativeTrack,
-    selectTrackForLanguage,
-    subtitleLanguageForVideo,
-} from '@/savi/subtitles/track-select';
-import { decideLanguageGate } from '@/savi/subtitles/language-gate';
-import { titlesOverlap } from '@/savi/subtitles/subtitle-relevance';
-import { mutedEpisodes } from '@/savi/watch-review/muted-episodes';
-import { mutedSites, siteKeyForUrl } from '@/savi/muted-sites';
-import { deriveEpisodeId } from '@/savi/watch-review/episode';
 import { subtitleSourceMatchesUrl } from '@/savi/subtitles/subtitle-source';
 import {
     displayNameFor,
@@ -43,18 +25,6 @@ import {
     videoFilenameFromUrl,
     type ParsedVideoName,
 } from '@/savi/watch-review/local-video';
-import { getCachedRoamingSettings, SaviRoamingSettings } from '@/savi/cloud-settings';
-import {
-    SaviCommand,
-    SaviOpenSubtitlesFetchMessage,
-    SaviOpenSubtitlesFetchResponse,
-    SaviOpenSubtitlesSearchMessage,
-    SaviOpenSubtitlesSearchResponse,
-    SaviOpenSubtitlesDownloadMessage,
-    SaviOpenSubtitlesDownloadResponse,
-    SaviRoamingSettingsMessage,
-    SaviRoamingSettingsResponse,
-} from '@/savi/messages';
 
 declare global {
     function cloneInto(obj: any, targetScope: any, options?: any): any;
@@ -70,44 +40,9 @@ interface ShowOptions {
 let syncRequestSequence = 0;
 const nextSyncRequestId = () => String(++syncRequestSequence);
 
-const fetchDataForLanguageOnDemand = (language: string, episodeId?: string): Promise<VideoData> => {
-    const requestId = nextSyncRequestId();
-    return new Promise((resolve, reject) => {
-        const cleanup = () => {
-            document.removeEventListener('asbplayer-synced-language-data', listener, false);
-            window.clearTimeout(timeout);
-        };
-        const listener = (event: Event) => {
-            const data = (event as CustomEvent).detail as VideoData;
-            if (data.requestId !== requestId) {
-                return;
-            }
-            cleanup();
-            resolve(data);
-        };
-        const timeout = window.setTimeout(() => {
-            cleanup();
-            reject(new Error('Timed out fetching Netflix subtitle track'));
-        }, 20000);
-        document.addEventListener('asbplayer-synced-language-data', listener, false);
-        let payload = { requestId, language, episodeId };
-        if (typeof cloneInto === 'function') {
-            payload = cloneInto(payload, document.defaultView);
-        }
-        document.dispatchEvent(new CustomEvent('asbplayer-get-synced-language-data', { detail: payload }));
-    });
-};
-
-class StaleSubtitleResponse extends Error {}
-
 const globalStateProvider = new ExtensionGlobalStateProvider();
 
-/** Compare identities from the same namespace only. Legacy integrations may
- * omit identity; Netflix's player id is never compared with its watch URL. */
-export const videoDataMatchesEpisode = (
-    dataEpisodeId: string | undefined,
-    currentEpisodeId: string | undefined
-): boolean => dataEpisodeId === undefined || dataEpisodeId === currentEpisodeId;
+export { videoDataMatchesEpisode } from './subtitle-track-download';
 
 export default class VideoDataSyncController {
     private readonly _context: Binding;
@@ -128,11 +63,8 @@ export default class VideoDataSyncController {
      *  opposed to a title scraped off an ordinary page. Gates the failure
      *  prompt — see `_syncGenericVideoPage`. */
     private _localVideoIsAFile = false;
-    private _wasPaused?: boolean;
-    private _playBlocker?: () => void;
-    private _openedLocation?: string;
-    private _fullscreenElement?: Element;
-    private _activeElement?: Element;
+    private readonly _pickerPlayback: VideoDataPickerPlayback;
+    private readonly _saviAutoLoad: SaviSubtitleAutoLoad;
     private _autoSyncAttempted: boolean = false;
     private _saviAutoLoadAttempted: boolean = false;
     private _dataReceivedListener?: (event: Event) => void;
@@ -156,6 +88,17 @@ export default class VideoDataSyncController {
         this._domain = new URL(window.location.href).host;
         this._frame = uiFrameForPage('videoDataSync');
         this._isTutorial = isOnTutorialPage();
+        this._pickerPlayback = new VideoDataPickerPlayback(context, () => this._frame?.hide());
+        this._saviAutoLoad = new SaviSubtitleAutoLoad({
+            context,
+            settings,
+            syncedData: () => this._syncedData,
+            localVideo: () => this._localVideo,
+            syncData: (tracks, language) => this._syncData(tracks, language),
+            loadOpenSubtitles: (options) => this.fetchAndLoadOpenSubtitles(options),
+            rememberLanguages: (languages) => this._rememberLanguages(languages),
+            downloadGuard: () => this._subtitleDownloadGuard(),
+        });
     }
 
     private get lastLanguagesSynced(): string[] {
@@ -175,8 +118,7 @@ export default class VideoDataSyncController {
         this._syncedDataRequestId = undefined;
         this._resetEpisodeSyncRetry();
         this._syncedData = undefined;
-        this._cleanupPlayBlocker();
-        this._openedLocation = undefined;
+        this._pickerPlayback.reset();
     }
 
     updateSettings({ streamingAutoSync, streamingLastLanguagesSynced }: AsbplayerSettings) {
@@ -205,7 +147,7 @@ export default class VideoDataSyncController {
     }
 
     get openedLocation(): string | undefined {
-        return this._openedLocation;
+        return this._pickerPlayback.openedLocation;
     }
 
     async requestSubtitles() {
@@ -378,110 +320,21 @@ export default class VideoDataSyncController {
         client.updateState(model);
     }
 
-    private async _buildModel(additionalFields: Partial<VideoDataUiModel>) {
-        const subtitleTrackChoices = this._syncedData?.subtitles ?? [];
-        const subs = this._matchLastSyncedWithAvailableTracks();
-        const autoSelectedTracks: VideoDataSubtitleTrack[] = subs.autoSelectedTracks;
-        const autoSelectedTrackIds = this._isTutorial
-            ? // '1' is the ID of the non-empty track in the tutorial
-              // See asbplayer-tutorial-page.ts
-              ['1', '-', '-']
-            : autoSelectedTracks.map((subtitle) => subtitle.id || '-');
-        const defaultCheckboxState = !this._isTutorial && subs.completeMatch;
-        const themeType = await this._context.settings.getSingle('themeType');
-        const profilesPromise = this._context.settings.profiles();
-        const activeProfilePromise = this._context.settings.activeProfile();
-        const globalState = await globalStateProvider.get([
-            'ftueHasSeenSubtitleTrackSelector',
-            'onlineSubtitleSourceConfig',
-        ]);
-        const hasSeenFtue = globalState.ftueHasSeenSubtitleTrackSelector;
-        const onlineSubtitleSourceConfig = globalState.onlineSubtitleSourceConfig;
-        const hideRememberTrackPreferenceToggle = this._isTutorial || (await this._pageHidesTrackPrefToggle());
-        return this._syncedData
-            ? {
-                  isLoading: this._syncedData.subtitles === undefined,
-                  suggestedName: this._syncedData.basename,
-                  selectedSubtitle: autoSelectedTrackIds,
-                  subtitles: subtitleTrackChoices,
-                  error: this._syncedData.error,
-                  defaultCheckboxState: defaultCheckboxState,
-                  openedFromAsbplayerId: '',
-                  settings: {
-                      themeType: themeType,
-                      profiles: await profilesPromise,
-                      activeProfile: (await activeProfilePromise)?.name,
-                  },
-                  hasSeenFtue,
-                  hideRememberTrackPreferenceToggle,
-                  onlineSubtitleSourceConfig,
-                  ...additionalFields,
-              }
-            : {
-                  isLoading: this._context.hasPageScript,
-                  suggestedName: document.title,
-                  selectedSubtitle: autoSelectedTrackIds,
-                  error: '',
-                  showSubSelect: true,
-                  subtitles: subtitleTrackChoices,
-                  defaultCheckboxState: defaultCheckboxState,
-                  openedFromAsbplayerId: '',
-                  settings: {
-                      themeType: themeType,
-                      profiles: await profilesPromise,
-                      activeProfile: (await activeProfilePromise)?.name,
-                  },
-                  hasSeenFtue,
-                  hideRememberTrackPreferenceToggle,
-                  onlineSubtitleSourceConfig,
-                  ...additionalFields,
-              };
+    private _buildModel(additionalFields: Partial<VideoDataUiModel>) {
+        return buildVideoDataModel(
+            {
+                syncedData: () => this._syncedData,
+                matchTracks: () => this._matchLastSyncedWithAvailableTracks(),
+                hideTrackPreference: () => this._pageHidesTrackPrefToggle(),
+                tutorial: this._isTutorial,
+                context: this._context,
+                globalStateProvider,
+            },
+            additionalFields
+        );
     }
-
     private _matchLastSyncedWithAvailableTracks() {
-        const subtitleTrackChoices = this._syncedData?.subtitles ?? [];
-        let tracks = {
-            autoSelectedTracks: [this._emptySubtitle, this._emptySubtitle, this._emptySubtitle],
-            completeMatch: false,
-        };
-
-        const emptyChoice = this.lastLanguagesSynced.some((lang) => lang !== '-') === undefined;
-
-        if (!subtitleTrackChoices.length && emptyChoice) {
-            tracks.completeMatch = true;
-        } else {
-            let matches: number = 0;
-            for (let i = 0; i < this.lastLanguagesSynced.length; i++) {
-                const language = this.lastLanguagesSynced[i];
-                for (let j = 0; j < subtitleTrackChoices.length; j++) {
-                    if (language === '-') {
-                        matches++;
-                        break;
-                    } else if (language === subtitleTrackChoices[j].language) {
-                        tracks.autoSelectedTracks[i] = subtitleTrackChoices[j];
-                        matches++;
-                        break;
-                    }
-                }
-            }
-            if (matches === this.lastLanguagesSynced.length) {
-                tracks.completeMatch = true;
-            }
-        }
-
-        return tracks;
-    }
-
-    private _defaultVideoName(basename: string | undefined, subtitleTrack: VideoDataSubtitleTrack) {
-        if (subtitleTrack.url === '-') {
-            return basename ?? '';
-        }
-
-        if (basename) {
-            return `${basename} - ${subtitleTrack.label}`;
-        }
-
-        return subtitleTrack.label;
+        return matchAvailableTracks(this._syncedData?.subtitles ?? [], this._emptySubtitle, this.lastLanguagesSynced);
     }
 
     private async _setSyncedData(data: VideoData) {
@@ -557,318 +410,17 @@ export default class VideoDataSyncController {
     // cloud (via the background) on each video so a language set on another device
     // — e.g. the desktop app — applies here without reopening the extension. The
     // local cache is the fallback when the cloud is unreachable / signed out.
-    private async _saviRoamingSettings(): Promise<SaviRoamingSettings> {
-        try {
-            const command: SaviCommand<SaviRoamingSettingsMessage> = {
-                sender: 'savi-video',
-                message: { command: 'savi-roaming-settings' },
-            };
-            const response = (await browser.runtime.sendMessage(command)) as SaviRoamingSettingsResponse | undefined;
-
-            if (response && typeof response.targetLanguage === 'string') {
-                return {
-                    targetLanguage: response.targetLanguage,
-                    nativeLanguage: response.nativeLanguage ?? '',
-                    openSubtitlesApiKey: response.openSubtitlesApiKey ?? '',
-                    mutedSites: response.mutedSites ?? [],
-                };
-            }
-        } catch (e) {
-            // No background / offline — fall back to the cache.
-        }
-
-        return await getCachedRoamingSettings();
+    private _trySaviAutoLoad() {
+        return this._saviAutoLoad.tryCurrent();
     }
 
-    /**
-     * Decide whether savi should run on this video at all (SV-41), and apply it.
-     *
-     * Runs BEFORE the auto-load attempt: when the answer is no, there is nothing
-     * to load either — savi should leave the page alone entirely.
-     *
-     * The judgement uses the SPOKEN language (`spokenLanguage`, from YouTube's
-     * asr caption track), never the list of available subtitle tracks. YouTube
-     * offers auto-translated tracks in many languages, so "a Spanish track
-     * exists" is true for most English videos and is exactly the false signal
-     * that made savi switch itself on over English speech.
-     */
-    private async _applySaviLanguageGate(targetLanguage: string, inferredAudioLanguage?: string): Promise<boolean> {
-        try {
-            const episodeId = deriveEpisodeId(window.location.href, document.title);
-            const verdict = decideLanguageGate({
-                spokenLanguage: inferredAudioLanguage ?? this._syncedData?.spokenLanguage,
-                targetLanguage,
-                episodeId,
-                mutedEpisodes: await mutedEpisodes(),
-                siteKey: siteKeyForUrl(window.location.href),
-                mutedSites: await mutedSites(),
-            });
-            this._context.applySaviLanguageGate?.(verdict);
-            return verdict.active;
-        } catch (e) {
-            // Fail open, loudly. A broken gate must never be the reason savi
-            // went quiet — that failure is invisible to the user and costs real
-            // exposure, which is the whole reason this gate fails open by design.
-            console.warn('[savi language-gate] gate failed, leaving savi on', e);
-            return true;
-        }
+    private _rememberLanguages(languages: string[]) {
+        this.lastLanguagesSynced = languages;
+        return this._context.settings.set({ streamingLastLanguagesSynced: this._lastLanguagesSynced });
     }
 
-    private async _trySaviAutoLoad(): Promise<boolean> {
-        try {
-            if (!(await this._settings.getSingle('saviAutoLoadSubtitles'))) {
-                console.info('[savi auto-load] disabled in Settings → Savi');
-                return false;
-            }
-
-            const roaming = await this._saviRoamingSettings();
-            const { openSubtitlesApiKey } = roaming;
-            const targetLanguage =
-                subtitleLanguageForVideo(roaming.targetLanguage, this._syncedData?.audioLanguage) ||
-                subtitleLanguageForVideo(roaming.targetLanguage, this._syncedData?.spokenLanguage);
-            if (!roaming.targetLanguage.trim() && targetLanguage) {
-                console.info('[savi auto-load] using audio language %s for this video (no target set)', targetLanguage);
-            }
-
-            // The SV-41 gate runs FIRST and decides from the SPOKEN language
-            // alone. It must stay independent of the native line below: a
-            // native-language subtitle track existing on an English video is
-            // exactly the "a track exists" false signal the gate was built to
-            // ignore, so the second line never gets a vote on whether savi runs.
-            if (
-                !(await this._applySaviLanguageGate(
-                    targetLanguage,
-                    roaming.targetLanguage.trim() ? undefined : targetLanguage || undefined
-                ))
-            ) {
-                return false;
-            }
-            // Tolerate a settings object without the key: a cache written by a
-            // build older than the native line has no `nativeLanguage`, and
-            // letting that throw here would be swallowed by the catch below and
-            // reported as "auto-load failed" — silently costing the user their
-            // subtitles entirely over an optional second line.
-            const nativeLanguage = roaming.nativeLanguage ?? '';
-            const detected = this._syncedData?.subtitles ?? [];
-            const detectedLangs = detected.map((s) => s.language ?? '?');
-
-            if (targetLanguage.trim().length === 0) {
-                console.info(
-                    '[savi auto-load] no target language set and audio language unknown — choose a target in Settings → Savi (detected tracks: %s)',
-                    detectedLangs.join(', ') || 'none yet'
-                );
-                return false;
-            }
-
-            // Path A: the streaming player's own track in the target language.
-            const track = selectTrackForLanguage(this._syncedData?.subtitles, targetLanguage);
-
-            if (track !== undefined) {
-                // The native line rides along when one is configured and the site
-                // has it. Target stays FIRST: asbplayer renders in array order and
-                // treats track 0 as the mining source, so flipping these would mine
-                // the translation instead of the language being learned.
-                const nativeTrack = selectNativeTrack(
-                    this._syncedData?.subtitles,
-                    nativeLanguage,
-                    targetLanguage,
-                    track
-                );
-
-                if (nativeTrack !== undefined) {
-                    console.info(
-                        '[savi auto-load] loading "%s" (%s) for target %s + "%s" (%s) as the native line',
-                        track.label,
-                        track.language,
-                        targetLanguage,
-                        nativeTrack.label,
-                        nativeTrack.language
-                    );
-                } else {
-                    console.info(
-                        '[savi auto-load] loading "%s" (%s) for target %s%s',
-                        track.label,
-                        track.language,
-                        targetLanguage,
-                        nativeLanguage.trim().length === 0
-                            ? ''
-                            : ` — no ${nativeLanguage} track among [${detectedLangs.join(', ') || 'none'}] for the native line`
-                    );
-                }
-
-                const loaded = await this._syncData(
-                    nativeTrack === undefined ? [track] : [track, nativeTrack],
-                    targetLanguage
-                );
-
-                if (!loaded) {
-                    return false;
-                }
-
-                if (roaming.targetLanguage.trim()) {
-                    await this._rememberSaviLanguageForCapture(targetLanguage);
-                }
-                return true;
-            }
-
-            // Path B: OpenSubtitles fallback — only when the user configured a key.
-            if (openSubtitlesApiKey.trim().length > 0) {
-                console.info(
-                    '[savi auto-load] no %s track among [%s] — trying OpenSubtitles',
-                    targetLanguage,
-                    detectedLangs.join(', ') || 'none'
-                );
-                const loaded = await this._trySaviOpenSubtitlesFallback(targetLanguage);
-
-                if (loaded && roaming.targetLanguage.trim()) {
-                    await this._rememberSaviLanguageForCapture(targetLanguage);
-                }
-
-                return loaded;
-            }
-
-            console.info(
-                '[savi auto-load] no %s track among [%s], and no OpenSubtitles key set — add one in Savi Settings',
-                targetLanguage,
-                detectedLangs.join(', ') || 'none'
-            );
-            return false;
-        } catch (e) {
-            console.error('[savi auto-load] failed', e);
-            return false;
-        }
-    }
-
-    // savi capture reads the episode language from streamingLastLanguagesSynced
-    // (see src/savi/capture/capture-controller.ts) — the same place the picker's
-    // "remember track choices" writes it. An auto-load never opens the picker, so
-    // record the target language here too, or a captured episode would reach the
-    // daemon with no language and skip tokenization. Best-effort: the subtitle is
-    // already loaded, so a failed write must not fail the auto-load.
-    private async _rememberSaviLanguageForCapture(language: string) {
-        try {
-            const trimmed = language.trim();
-
-            if (trimmed.length === 0) {
-                return;
-            }
-
-            this.lastLanguagesSynced = [trimmed];
-            await this._context.settings.set({ streamingLastLanguagesSynced: this._lastLanguagesSynced });
-        } catch (e) {
-            // Auto-load already succeeded; remembering the language is best-effort.
-        }
-    }
-
-    private async _trySaviOpenSubtitlesFallback(targetLanguage: string): Promise<boolean> {
-        // OpenSubtitles is a FILM/TV database. YouTube titles are not in it, so
-        // every search is a fuzzy miss that still returns its nearest match —
-        // which is how a comedy song loaded an unrelated film's subtitles. Skip
-        // the whole path there rather than pay an API call to be wrong.
-        const pageDelegate = await currentPageDelegate();
-        if (pageDelegate?.config.key === 'youtube') {
-            console.info('[savi auto-load] skipping OpenSubtitles on YouTube (not a film/TV catalogue)');
-            return false;
-        }
-
-        const { query, seasonNumber, episodeNumber } = this._openSubtitlesQuery();
-
-        if (query.trim().length === 0) {
-            return false;
-        }
-
-        return await this.fetchAndLoadOpenSubtitles({
-            query,
-            seasonNumber,
-            episodeNumber,
-            language: targetLanguage,
-            // Automatic search: the query is our guess, so the result has to be
-            // checked against it.
-            verifyAgainstQuery: true,
-        });
-    }
-
-    /**
-     * What to ask OpenSubtitles for. Prefers the filename parse on a local
-     * video (SV-44) — it already separated title from season/episode and knows
-     * the release year — and otherwise re-reads the site's basename, which is
-     * all a streaming page gives us.
-     */
-    private _openSubtitlesQuery(): { query: string; seasonNumber?: number; episodeNumber?: number } {
-        const local = this._localVideo;
-
-        if (local !== undefined && local.title.trim().length > 0) {
-            return {
-                query: local.title,
-                seasonNumber: local.seasonNumber,
-                episodeNumber: local.episodeNumber,
-            };
-        }
-
-        return parseShowQuery(this._syncedData?.basename ?? document.title);
-    }
-
-    /**
-     * Search OpenSubtitles and load the best result. Shared by the automatic
-     * auto-load and the picker's manual search (SV-44).
-     *
-     * `verifyAgainstQuery` is the difference between the two. The search is
-     * fuzzy and never returns "nothing" — given a title it does not have, it
-     * returns its nearest match — so an AUTOMATIC search must check the result
-     * against what it asked for, or a wrong-but-plausible subtitle gets loaded
-     * and every line of it feeds glossing and counts as exposure. A MANUAL
-     * search is the user telling us what this is, so the same check would be
-     * us overriding them with a worse guess; there it stays off.
-     */
-    async fetchAndLoadOpenSubtitles({
-        query,
-        seasonNumber,
-        episodeNumber,
-        language,
-        verifyAgainstQuery,
-    }: {
-        query: string;
-        seasonNumber?: number;
-        episodeNumber?: number;
-        language: string;
-        verifyAgainstQuery: boolean;
-    }): Promise<boolean> {
-        const isCurrent = this._subtitleDownloadGuard();
-        const command: SaviCommand<SaviOpenSubtitlesFetchMessage> = {
-            sender: 'savi-video',
-            message: {
-                command: 'savi-opensubtitles-fetch',
-                query,
-                languages: primarySubtag(language),
-                seasonNumber,
-                episodeNumber,
-            },
-        };
-
-        const response = (await browser.runtime.sendMessage(command)) as SaviOpenSubtitlesFetchResponse | undefined;
-
-        if (!isCurrent() || !response?.ok || !response.content) {
-            return false;
-        }
-
-        if (verifyAgainstQuery && !titlesOverlap(query, response.name)) {
-            console.info(
-                '[savi auto-load] discarding unrelated OpenSubtitles result "%s" for "%s"',
-                response.name ?? '(unnamed)',
-                query
-            );
-            return false;
-        }
-
-        const name = /\.(srt|ass|ssa|vtt)$/i.test(response.name ?? '') ? response.name! : `${query}.srt`;
-        const loaded = await this._context.loadSubtitles(
-            [new File([response.content], name)],
-            false,
-            undefined,
-            language,
-            isCurrent
-        );
-        return loaded && isCurrent();
+    fetchAndLoadOpenSubtitles(options: OpenSubtitlesLoadOptions): Promise<boolean> {
+        return this._saviAutoLoad.fetchAndLoadOpenSubtitles(options);
     }
 
     private async _canAutoSync(): Promise<boolean> {
@@ -885,249 +437,35 @@ export default class VideoDataSyncController {
         return (await currentPageDelegate())?.config?.hideRememberTrackPreferenceToggle ?? false;
     }
 
-    private async _client() {
-        this._frame.language = await this._settings.getSingle('language');
-        const isNewClient = await this._frame.bind();
-        const client = await this._frame.client();
-
-        if (isNewClient) {
-            client.onMessage(async (message) => {
-                if ('openSettings' === message.command) {
-                    const openSettingsCommand: VideoToExtensionCommand<OpenAsbplayerSettingsMessage> = {
-                        sender: 'asbplayer-video',
-                        message: {
-                            command: 'open-asbplayer-settings',
-                        },
-                        src: this._context.registeredVideoSrc,
-                    };
-                    browser.runtime.sendMessage(openSettingsCommand);
-                    return;
-                }
-
-                if ('activeProfile' === message.command) {
-                    const activeProfileMessage = message as ActiveProfileMessage;
-                    await this._context.settings.setActiveProfile(activeProfileMessage.profile);
-                    const settingsUpdatedCommand: VideoToExtensionCommand<SettingsUpdatedMessage> = {
-                        sender: 'asbplayer-video',
-                        message: {
-                            command: 'settings-updated',
-                        },
-                        src: this._context.registeredVideoSrc,
-                    };
-                    browser.runtime.sendMessage(settingsUpdatedCommand);
-                    return;
-                }
-
-                if ('dismissFtue' === message.command) {
-                    globalStateProvider.set({ ftueHasSeenSubtitleTrackSelector: true }).catch(console.error);
-                    return;
-                }
-
-                if ('setOnlineSubtitleSourceConfig' === message.command) {
-                    const setOnlineSubtitleSourceConfigMessage =
-                        message as VideoDataUiBridgeSetOnlineSubtitleSourceConfigMessage;
-                    const currentOnlineSubtitleSourceConfig = (
-                        await globalStateProvider.get(['onlineSubtitleSourceConfig'])
-                    ).onlineSubtitleSourceConfig;
-
-                    await globalStateProvider.set({
-                        onlineSubtitleSourceConfig: {
-                            ...currentOnlineSubtitleSourceConfig,
-                            ...setOnlineSubtitleSourceConfigMessage.state,
-                        },
-                    });
-                    return;
-                }
-
-                // SV-44: OpenSubtitles on behalf of the picker.
-                //
-                // The picker is a `srcdoc` iframe, so it inherits the PAGE's
-                // origin and has no extension APIs — `browser.runtime` is
-                // undefined there. It asks over the bridge and this content
-                // script, which does have them, makes the call and replies on
-                // the message id.
-                if ('searchOnlineSubtitles' === message.command) {
-                    const searchMessage = message as VideoDataUiBridgeSearchOnlineSubtitlesMessage;
-                    // The target language is resolved HERE, not in the picker:
-                    // it lives in the roaming settings, which that frame also
-                    // cannot read. Empty means "every language" — better than
-                    // silently filtering to nothing.
-                    let languages = '';
-                    try {
-                        const { targetLanguage } = await this._saviRoamingSettings();
-                        languages = primarySubtag(targetLanguage ?? '');
-                    } catch {
-                        // Search unfiltered rather than not at all.
-                    }
-
-                    const command: SaviCommand<SaviOpenSubtitlesSearchMessage> = {
-                        sender: 'savi-video',
-                        message: {
-                            command: 'savi-opensubtitles-search',
-                            query: searchMessage.query,
-                            languages,
-                            seasonNumber: searchMessage.seasonNumber,
-                            episodeNumber: searchMessage.episodeNumber,
-                        },
-                    };
-
-                    let response: SaviOpenSubtitlesSearchResponse;
-                    try {
-                        response = ((await browser.runtime.sendMessage(command)) as
-                            | SaviOpenSubtitlesSearchResponse
-                            | undefined) ?? { ok: false };
-                    } catch (e) {
-                        response = { ok: false, errorMessage: e instanceof Error ? e.message : String(e) };
-                    }
-
-                    // Always reply, even on failure: the picker awaits this id
-                    // and would otherwise sit on a spinner until the bridge
-                    // timeout, which reads as a hung button.
-                    client.sendMessage({ messageId: searchMessage.messageId, ...response });
-                    return;
-                }
-
-                if ('downloadOnlineSubtitle' === message.command) {
-                    const downloadMessage = message as VideoDataUiBridgeDownloadOnlineSubtitleMessage;
-                    const command: SaviCommand<SaviOpenSubtitlesDownloadMessage> = {
-                        sender: 'savi-video',
-                        message: {
-                            command: 'savi-opensubtitles-download',
-                            fileId: downloadMessage.fileId,
-                            fileName: downloadMessage.fileName,
-                        },
-                    };
-
-                    let response: SaviOpenSubtitlesDownloadResponse;
-                    try {
-                        response = ((await browser.runtime.sendMessage(command)) as
-                            | SaviOpenSubtitlesDownloadResponse
-                            | undefined) ?? { ok: false };
-                    } catch (e) {
-                        response = { ok: false, errorMessage: e instanceof Error ? e.message : String(e) };
-                    }
-
-                    client.sendMessage({ messageId: downloadMessage.messageId, ...response });
-                    return;
-                }
-
-                if ('cancel' === message.command) {
-                    this._hideAndResume();
-                    return;
-                }
-
-                let dataWasSynced = true;
-
-                if ('confirm' === message.command) {
-                    const confirmMessage = message as VideoDataUiBridgeConfirmMessage;
-
-                    const data = confirmMessage.data as ConfirmedVideoDataSubtitleTrack[];
-                    const isCurrent = this._subtitleDownloadGuard();
-                    dataWasSynced =
-                        (await this._syncDataArray(data, confirmMessage.syncWithAsbplayerId)) && isCurrent();
-
-                    if (dataWasSynced && confirmMessage.shouldRememberTrackChoices) {
-                        this.lastLanguagesSynced = confirmMessage.data
-                            .map((track) => track.language)
-                            .filter((language) => language !== undefined) as string[];
-                        await this._context.settings
-                            .set({ streamingLastLanguagesSynced: this._lastLanguagesSynced })
-                            .catch(() => {});
-                        dataWasSynced = isCurrent();
-                    }
-                } else if ('openFile' === message.command) {
-                    const openFileMessage = message as VideoDataUiBridgeOpenFileMessage;
-                    const subtitles = openFileMessage.subtitles as SerializedSubtitleFile[];
-
-                    try {
-                        dataWasSynced = await this._syncSubtitles(subtitles, false);
-                    } catch (e) {
-                        if (e instanceof Error) {
-                            await this._reportError(e.message);
-                        }
-                    }
-                }
-
-                if (dataWasSynced) {
-                    this._hideAndResume();
-                }
-            });
-        }
-
-        this._frame.show();
-        return client;
+    private _client() {
+        return pickerClient({
+            frame: () => this._frame,
+            context: this._context,
+            settings: this._settings,
+            globalStateProvider,
+            hideAndResume: () => this._hideAndResume(),
+            downloadGuard: () => this._subtitleDownloadGuard(),
+            syncData: (tracks, syncWith) => this._syncDataArray(tracks, syncWith),
+            syncSubtitles: (files, flatten) => this._syncSubtitles(files, flatten),
+            rememberLanguages: (languages) => this._rememberLanguages(languages),
+            reportError: async (error) => {
+                await this._reportError(error);
+            },
+        });
     }
 
     private _prepareShow() {
-        this._openedLocation = window.location.href;
-        this._wasPaused = this._wasPaused ?? this._context.video.paused;
-        this._context.pause();
-
-        // Some players (e.g. Hulu) call video.play() on an internal timer that
-        // ignores the picker being open. Re-pause on any play event until the
-        // picker is dismissed.
-        if (!this._playBlocker) {
-            this._playBlocker = () => {
-                this._context.pause();
-            };
-            this._context.video.addEventListener('play', this._playBlocker);
-        }
-
-        if (document.fullscreenElement) {
-            this._fullscreenElement = document.fullscreenElement;
-            document.exitFullscreen();
-        }
-
-        if (document.activeElement) {
-            this._activeElement = document.activeElement;
-        }
-
-        this._context.keyBindings.unbind();
-        this._context.subtitleController.forceHideSubtitles = true;
-        this._context.mobileVideoOverlayController.forceHide = true;
-    }
-
-    private _cleanupPlayBlocker() {
-        if (this._playBlocker) {
-            this._context.video.removeEventListener('play', this._playBlocker);
-            this._playBlocker = undefined;
-        }
+        this._pickerPlayback.prepareShow();
     }
 
     private _hideAndResume() {
-        this._cleanupPlayBlocker();
-        this._openedLocation = undefined;
-        this._context.keyBindings.bind(this._context);
-        this._context.subtitleController.forceHideSubtitles = false;
-        this._context.mobileVideoOverlayController.forceHide = false;
-        this._frame?.hide();
-
-        if (this._fullscreenElement) {
-            this._fullscreenElement.requestFullscreen();
-            this._fullscreenElement = undefined;
-        }
-
-        if (this._activeElement) {
-            if (typeof (this._activeElement as HTMLElement).focus === 'function') {
-                (this._activeElement as HTMLElement).focus();
-            }
-
-            this._activeElement = undefined;
-        } else {
-            window.focus();
-        }
-
-        if (!this._wasPaused) {
-            this._context.play(true);
-        }
-
-        this._wasPaused = undefined;
+        this._pickerPlayback.hideAndResume();
     }
 
     private _syncData(data: VideoDataSubtitleTrack[], language?: string) {
         const basename = this._syncedData?.basename;
         return this._syncTracks(
-            data.map((track) => ({ ...track, name: this._defaultVideoName(basename, track) })),
+            data.map((track) => ({ ...track, name: defaultVideoName(basename, track) })),
             undefined,
             language
         );
@@ -1145,60 +483,21 @@ export default class VideoDataSyncController {
             (requestId === undefined || requestId === this._syncedDataRequestId);
     }
 
-    private async _syncTracks(
-        data: ConfirmedVideoDataSubtitleTrack[],
-        syncWithAsbplayerId?: string,
-        language?: string
-    ) {
-        const { episodeId, sourceUrl } = this._syncedData ?? {};
-        const isCurrent = this._subtitleDownloadGuard();
-
-        try {
-            const subtitles: SerializedSubtitleFile[] = [];
-            let realTrackLoaded = false;
-
-            for (const track of data) {
-                const { name, language, extension, url, localFile } = track;
-                const subtitleFiles = await this._subtitlesForUrl(
-                    name,
-                    language,
-                    extension,
-                    url,
-                    localFile,
-                    episodeId,
-                    sourceUrl
-                ).catch((error) => {
-                    if (!isCurrent() || !realTrackLoaded || error instanceof StaleSubtitleResponse) throw error;
-                    console.warn('[savi subtitle sync] optional subtitle track failed', (error as Error).message);
-                    return undefined;
-                });
-
-                if (!isCurrent()) return false;
-                if (subtitleFiles === undefined) {
-                    if (!realTrackLoaded) return false;
-                    continue;
-                }
-                subtitles.push(...subtitleFiles);
-                if (url !== '-' && subtitleFiles.length > 0) realTrackLoaded = true;
-            }
-
-            if (!isCurrent()) return false;
-
-            const loaded = await this._syncSubtitles(
-                subtitles,
-                data.some((track) => typeof track.url === 'object'),
-                syncWithAsbplayerId,
-                language ?? data.find((track) => track.language && track.language !== '-')?.language,
-                isCurrent
-            );
-            return loaded && isCurrent();
-        } catch (error) {
-            if (!isCurrent() || error instanceof StaleSubtitleResponse) return false;
-            if (error instanceof Error) {
-                await this._reportError(`Data Sync failed: ${error.message}`);
-            }
-            return false;
-        }
+    private _syncTracks(data: ConfirmedVideoDataSubtitleTrack[], syncWithAsbplayerId?: string, language?: string) {
+        return syncSubtitleTracks(
+            {
+                syncedData: () => this._syncedData,
+                downloadGuard: () => this._subtitleDownloadGuard(),
+                subtitlesForUrl: (...args) => this._subtitlesForUrl(...args),
+                syncSubtitles: (...args) => this._syncSubtitles(...args),
+                reportError: async (error) => {
+                    await this._reportError(error);
+                },
+            },
+            data,
+            syncWithAsbplayerId,
+            language
+        );
     }
 
     private _syncSubtitles(
@@ -1221,97 +520,16 @@ export default class VideoDataSyncController {
         sourceEpisodeId?: string,
         sourceUrl?: string
     ): Promise<SerializedSubtitleFile[] | undefined> {
-        if (url === '-') {
-            return [
-                {
-                    name: `${name}.${extension}`,
-                    base64: '',
-                },
-            ];
-        }
-
-        if (url === 'lazy') {
-            if (language === undefined) {
-                throw new Error('Unable to determine language');
-            }
-
-            const data = await fetchDataForLanguageOnDemand(language, sourceEpisodeId);
-
-            if (
-                data.stale ||
-                !videoDataMatchesEpisode(data.episodeId, sourceEpisodeId) ||
-                !subtitleSourceMatchesUrl(data.sourceUrl, window.location.href) ||
-                !subtitleSourceMatchesUrl(sourceUrl, window.location.href)
-            ) {
-                console.info('[savi subtitle sync] discarding stale lazy subtitle response');
-                throw new StaleSubtitleResponse();
-            }
-
-            if (data.error) {
-                throw new Error(data.error);
-            }
-
-            const lazilyFetchedUrl = data.subtitles?.find((t) => t.language === language)?.url;
-
-            if (lazilyFetchedUrl === undefined) {
-                throw new Error('Failed to fetch subtitles for specified language');
-            }
-
-            url = lazilyFetchedUrl;
-        }
-
-        if (typeof url === 'string') {
-            const response = await fetch(url).finally(() => {
-                if (localFile) {
-                    URL.revokeObjectURL(url);
-                }
-            });
-
-            if (!response) {
-                return undefined;
-            }
-
-            if (!response.ok) {
-                throw new Error(`Subtitle Retrieval failed with Status ${response.status}/${response.statusText}...`);
-            }
-
-            return [
-                {
-                    name: `${name}.${extension}`,
-                    base64: response ? bufferToBase64(await response.arrayBuffer()) : '',
-                },
-            ];
-        }
-
-        // `url` is an array
-
-        const firstUri = url[0];
-        const partExtension = extractExtension(firstUri, extension);
-        const fileName = `${name}.${partExtension}`;
-        const promises = url.map((u) => fetch(u));
-        const tracks = [];
-        let totalPromises = promises.length;
-        let finishedPromises = 0;
-
-        for (const p of promises) {
-            const response = await p;
-
-            if (!response.ok) {
-                throw new Error(`Subtitle Retrieval failed with Status ${response.status}/${response.statusText}...`);
-            }
-
-            ++finishedPromises;
-            this._context.subtitleController.notification(
-                `${fileName} (${Math.floor((finishedPromises / totalPromises) * 100)}%)`
-            );
-
-            tracks.push({
-                name: fileName,
-                base64: bufferToBase64(await response.arrayBuffer()),
-            });
-        }
-
-        return tracks;
+        return subtitlesForUrl(
+            { nextSyncRequestId, notify: (message) => this._context.subtitleController.notification(message) },
+            name,
+            language,
+            extension,
+            url,
+            localFile,
+            sourceEpisodeId,
+            sourceUrl
+        );
     }
 
     private async _reportError(error: string) {
