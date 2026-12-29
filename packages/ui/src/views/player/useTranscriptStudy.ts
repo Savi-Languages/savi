@@ -1,4 +1,4 @@
-import { matchesLanguage } from "../../lib/languageTag";
+import { matchesLanguage, transcriptLanguage } from "../../lib/languageTag";
 import { segmentReadingText } from "../../lib/readingStudy";
 import { useMemo, useState } from "react";
 import { type LibraryEpisode } from "../../lib/driveLibrary";
@@ -10,7 +10,7 @@ export function useTranscriptStudy(
   sidecar: Sidecar | null,
   minimized: boolean,
 ) {
-  const episodeLang = episode.lang ?? sidecar?.lang;
+  const episodeLang = transcriptLanguage(sidecar?.lang, episode.lang);
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const wordTools = useWordToolsPreference();
   const [studyRevision, setStudyRevision] = useState(0);

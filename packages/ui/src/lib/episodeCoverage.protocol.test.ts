@@ -22,6 +22,28 @@ const initial = () =>
     ],
   }) as any;
 beforeEach(() => post.mockReset());
+it.each([
+  ["es", "ja", "ja"],
+  ["und", "ja", "ja"],
+  ["ja", "und", "ja"],
+  ["ja", "", "ja"],
+])(
+  "matches analysis and coverage for episode %s and track %s",
+  async (lang, track, expected) => {
+    const selected = { ...episode, lang };
+    const transcript = { ...sidecar, lang: track };
+    post.mockResolvedValueOnce({ annotated: initial() }).mockResolvedValueOnce({
+      revision: "r",
+      labels: [{ bucket: "known", status: "known" }],
+    });
+    const { annotated } = await studyEpisode(selected, transcript);
+    await refreshEpisodeCoverage(annotated, selected, transcript);
+    expect(post.mock.calls.map(([route, body]) => [route, body.lang])).toEqual([
+      ["/v2/study/episode", expected],
+      ["/v2/study/coverage", expected],
+    ]);
+  },
+);
 it(
   "sends terms once and only a " + "compact key on unchanged refreshes",
   async () => {

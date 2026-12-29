@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useMemo } from "react";
+import { useLayoutEffect, useState, useMemo, useRef } from "react";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import type { AnnotatedToken, SidecarLine } from "../lib/types";
 import "../coast/listening-captions.css";
@@ -39,7 +39,7 @@ export function useCaptionMode(scope: string) {
       return { key, data: { ...value, [action]: value[action] + 1 } };
     });
   }
-  return { mode, choose, record, data };
+  return { scope, mode, choose, record, data };
 }
 type Control = ReturnType<typeof useCaptionMode>;
 
@@ -68,9 +68,11 @@ export function CaptionOptions({ control }: { control: Control }) {
       </small>
       {control.mode !== "full" && (
         <small>
-          This session · {control.data.reveals} manual reveals ·{" "}
-          {control.data.exits} switches to Read. These actions do not grade
-          recall.
+          This session · {control.data.reveals} manual{" "}
+          {control.data.reveals === 1 ? "reveal" : "reveals"} ·{" "}
+          {control.data.exits}{" "}
+          {control.data.exits === 1 ? "switch" : "switches"} to Read. These
+          actions do not grade recall.
         </small>
       )}
     </div>
@@ -85,19 +87,26 @@ export function caption(
 ) {
   const full = line.text;
   const span = line.endMs - line.startMs;
-  if (mode === "full" || !(span > 0) || now >= line.endMs) return full;
+  if (
+    mode === "full" ||
+    !Number.isFinite(now) ||
+    !Number.isFinite(span) ||
+    span <= 0 ||
+    now >= line.endMs
+  )
+    return full;
   const progress = Math.max(0, now - line.startMs) / span;
   if (mode === "later") return progress < 0.6 ? "" : full;
   if (!tokens?.length || tokens.map((t) => t.text).join("") !== full)
     return full;
-  const words = tokens.filter((t) => t.lemma);
+  const words = tokens.filter((t) => t.lemma && t.reportable !== false);
   if (
     !words.length ||
     words.some((t) => !t.bucket && (!t.status || t.status === "no_evidence"))
   )
     return full;
-  const known = tokens.filter(
-    (t) => t.lemma && (t.bucket === "known" || t.status === "known"),
+  const known = words.filter(
+    (t) => t.bucket === "known" || t.status === "known",
   );
   if (!known.length) return full;
   const hide =
@@ -126,9 +135,13 @@ export function ListeningCaptions({
   read: () => void;
 }) {
   const [revealed, show] = useState(false);
+  const revealedLine = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     show(false);
-  }, [line, control.mode]);
+  }, [line, control.mode, control.scope]);
+  useLayoutEffect(() => {
+    if (revealed) revealedLine.current?.focus();
+  }, [revealed]);
   const prompt = caption(control.mode, line, now, tokens);
   const full = prompt === line.text || revealed;
   if (control.mode === "full")
@@ -141,7 +154,9 @@ export function ListeningCaptions({
     <div className="coast-hints">
       {full ? (
         <>
-          <p lang={lang}>{line.text}</p>
+          <p lang={lang} ref={revealedLine} tabIndex={-1}>
+            {line.text}
+          </p>
           {translation && (
             <small lang="en">Machine translation · {translation}</small>
           )}
@@ -159,14 +174,7 @@ export function ListeningCaptions({
           Reveal line
         </button>
       )}
-      <button
-        onClick={() => {
-          control.record("exits");
-          read();
-        }}
-      >
-        Open transcript
-      </button>
+      <button onClick={read}>Open transcript</button>
     </div>
   );
 }

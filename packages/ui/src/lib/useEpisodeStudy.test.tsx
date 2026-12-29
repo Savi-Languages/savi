@@ -69,6 +69,21 @@ it(
     expect(coverage).toHaveBeenCalledTimes(1);
   },
 );
+it("rejects wrong-language labels even for matching cues", async () => {
+  const lines = [{ index: 1, tokens: [{ text: "食べない", lemma: "食べる" }] }];
+  study.mockResolvedValueOnce({ annotated: { lang: "es", lines } });
+  const { result, rerender } = renderHook(
+    (retry) => useEpisodeStudy(episode, sidecar, true, retry),
+    { initialProps: 0 },
+  );
+  await act(async () => {});
+  expect(result.current.annotated.size).toBe(0);
+  expect(result.current.studyError).toBeTruthy();
+  study.mockResolvedValueOnce({ annotated: { lang: "ja-JP", lines } });
+  rerender(1);
+  await waitFor(() => expect(result.current.annotated.size).toBe(1));
+  expect(result.current.studyError).toBeNull();
+});
 it("an older request cannot overwrite a knowledge correction", async () => {
   let finish!: (x: unknown) => void;
   study.mockImplementationOnce(

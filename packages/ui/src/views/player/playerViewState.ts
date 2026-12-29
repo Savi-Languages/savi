@@ -3,15 +3,13 @@ import { learnerKey } from "../../lib/localEvidence";
 import { useSearchReturn } from "../../lib/useSearchReturn";
 import type { SaviError } from "../../lib/saviError";
 import type { Sidecar } from "../../lib/types";
+import type { useCaptionMode } from "../ListeningCaptions";
 import { useState } from "react";
 
-export function usePlayerControls({
-  sidecar,
-  sidecarKey,
-}: {
-  sidecar: Sidecar | null;
-  sidecarKey: string;
-}) {
+export function usePlayerControls(
+  { sidecar, sidecarKey }: { sidecar: Sidecar | null; sidecarKey: string },
+  captions: ReturnType<typeof useCaptionMode>,
+) {
   const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
   // <audio> element can clear ITS failure without hiding a sidecar failure.
@@ -49,7 +47,10 @@ export function usePlayerControls({
     activeIndex,
     setActiveIndex,
     listen,
-    setListen,
+    setListen(next: boolean) {
+      if (listen && !next && captions.mode !== "full") captions.record("exits");
+      setListen(next);
+    },
     findScope,
     dismissFind,
     offerRecall,

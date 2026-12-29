@@ -80,7 +80,6 @@ export default function PlayerView({
   episodeNavigation,
 }: PlayerViewProps) {
   const transcript = usePlayerTranscript({ accountId, episode });
-  const viewState = usePlayerControls(transcript);
   const time = usePlayerTimeState({ preview, episode, transcript });
   const artwork = useEpisodeArtwork({ episode, showKey });
   const studyState = usePlayerStudyState({
@@ -92,9 +91,9 @@ export default function PlayerView({
   const element = usePlayerElement({
     competingAudio,
     hideCompactControls,
-    episode,
     transcript,
   });
+  const viewState = usePlayerControls(transcript, element.captionControl);
   const activity = usePlayerEngagement({
     episode,
     preview,

@@ -20,26 +20,19 @@ import {
 interface PlayerElementOptions {
   competingAudio: boolean;
   hideCompactControls: boolean;
-  episode: PlayerViewProps["episode"];
-  transcript: Pick<ReturnType<typeof usePlayerTranscript>, "sidecar">;
+  transcript: Pick<ReturnType<typeof usePlayerTranscript>, "episodeLang">;
 }
 
 export function usePlayerElement({
   competingAudio,
   hideCompactControls,
-  episode,
   transcript,
 }: PlayerElementOptions) {
-  const { sidecar } = transcript;
-
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioBlocked = competingAudio || hideCompactControls;
   const competing = useRef(audioBlocked);
   const appLang = useAppLang();
-  const reportedLang =
-    sidecar?.lang && sidecar.lang !== "und" ? sidecar.lang : episode.lang;
-  const sourceLang =
-    reportedLang && reportedLang !== "und" ? reportedLang : appLang;
+  const sourceLang = transcript.episodeLang ?? appLang;
   const captionControl = useCaptionMode(
     JSON.stringify([learnerKey(), sourceLang]),
   );

@@ -47,6 +47,41 @@ it("durably flags synced cue lemmas without a daemon", async () => {
     actions: [expect.objectContaining({ lemma: "猫" })],
   });
 });
+it("flags transcript words in the selected track language", async () => {
+  await flagEpisodeLine(
+    { id: "ep", lang: "es", source: "drive" } as LibraryEpisode,
+    sidecar,
+    302,
+    { owner: "alice", lemmas: ["猫"] },
+  );
+  expect(queue.enqueue).toHaveBeenCalledWith("flaggedWords", {
+    account: "alice",
+    actions: [expect.objectContaining({ lang: "ja", lemma: "猫" })],
+  });
+});
+it("uses a bookmark for analysis from a different track", async () => {
+  const line = {
+    index: 302,
+    text: "猫",
+    sourceStartMs: 3000,
+    startMs: 0,
+    endMs: 1000,
+  };
+  vi.mocked(studyEpisode).mockResolvedValueOnce({
+    annotated: { lang: "es", lines: [{ index: 302, flagLemmas: ["gato"] }] },
+  } as never);
+  const result = await flagEpisodeLine(
+    { id: "ep", title: "Cat", lang: "es", source: "drive" } as LibraryEpisode,
+    { lang: "ja", lines: [line] } as Sidecar,
+    302,
+  );
+  expect(result).toBe("bookmark");
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  expect(saveReadingTarget).toHaveBeenCalledWith(
+    expect.objectContaining({ lang: "ja", lineText: "猫" }),
+    false,
+  );
+});
 it("does not flag analyzed words under a switched account", async () => {
   vi.mocked(studyEpisode).mockImplementation(async () => {
     auth.token = "dev:bob";
@@ -115,13 +150,14 @@ it.each([404, 405, 503])(
     const episode = {
       id: "Violet/E07",
       title: "Episode 7",
-      lang: "ja",
+      lang: status === 404 ? "es" : "ja",
       source: "drive",
     } as LibraryEpisode;
     await flagEpisodeLine(episode, transcript, 302);
     expect(saveReadingTarget).toHaveBeenCalledWith(
       expect.objectContaining({
         episodeId: episode.id,
+        lang: "ja",
         lineText: line.text,
         focus: "",
         textTiming: "timed",

@@ -15,6 +15,7 @@ import {
   type StudyTranscript,
 } from "./episodeStudy";
 import { knowledgeRevision, subscribeKnowledge } from "./knowledgeChanges";
+import { matchesTrackLanguage, transcriptLanguage } from "./languageTag";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { AnnotatedResponse, AnnotatedToken, Sidecar } from "./types";
 
@@ -178,6 +179,9 @@ export function useEpisodeStudy(
     task
       .then((annotated) => {
         if (current.cancelled) return;
+        const lang = transcriptLanguage(input.sidecar.lang, input.episode.lang);
+        if (!matchesTrackLanguage(annotated.lang, lang))
+          throw Error("Word labels do not match the transcript language.");
         failed.current = null;
         cache.current = { key: cacheKey, annotated, revision, retry };
         setState({

@@ -5,13 +5,25 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.book-listen .coast-hints {
+  padding-block-start: 4px;
+  gap: 8px;
+}
 .book-listen .coast-hints > p[lang] {
+  justify-self: center;
+  max-inline-size: min(36rem, 100%);
   font-size: 1.35rem;
   line-height: 1.7;
   color: var(--coast-ink);
   white-space: pre-line;
 }
+.book-listen .coast-hints > p:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
 .coast-hints > button {
+  scroll-margin-block: 8px;
   color: var(--coast-focus);
   font-weight: 650;
   min-height: 44px;

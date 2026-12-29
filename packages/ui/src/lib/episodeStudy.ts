@@ -4,6 +4,7 @@ import {
 } from "./knownVocabulary";
 import { accountScope } from "./accountSubject";
 import { knowledgeRevision } from "./knowledgeChanges";
+import { transcriptLanguage } from "./languageTag";
 import { api, daemonApi } from "./instances";
 import { ApiError } from "./api";
 import { toSaviError } from "./saviError";
@@ -97,7 +98,7 @@ export async function studyEpisode(
   const revision = knowledgeRevision();
   const body = {
     episodeId: episode.id,
-    lang: episode.lang ?? transcript.lang,
+    lang: transcriptLanguage(transcript.lang, episode.lang) ?? "und",
     lines: transcript.lines.map(({ index, text }) => ({ index, text })),
   };
   const key = JSON.stringify([base, account, revision, body]);
@@ -208,7 +209,7 @@ export async function refreshEpisodeCoverage(
         status?: AnnotatedToken["status"] | null;
       }[];
     };
-    const lang = episode.lang ?? sidecar.lang;
+    const lang = transcriptLanguage(sidecar.lang, episode.lang) ?? "und";
     const saved = coverageRevisions.get(annotated);
     const identity =
       saved?.scope === scope && saved.lang === lang ? saved : undefined;

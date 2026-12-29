@@ -55,7 +55,7 @@ interface StudyDialogsOptions {
   seeking: Pick<ReturnType<typeof usePlayerSeeking>, "seekToMs">;
   element: Pick<
     ReturnType<typeof usePlayerElement>,
-    "sourceLang" | "appLang" | "captionControl"
+    "sourceLang" | "captionControl"
   >;
   studyActions: Pick<
     ReturnType<typeof usePlayerStudyActions>,
@@ -137,7 +137,7 @@ export function createStudyDialogs({
   const { sidecarKey } = transcript;
   const { sidecar, display, episodeLang, setTargetWords } = transcript;
   const { seekToMs } = seeking;
-  const { sourceLang, appLang, captionControl } = element;
+  const { sourceLang, captionControl } = element;
   const {
     searchTranslations,
     selectedCue,
@@ -244,7 +244,7 @@ export function createStudyDialogs({
           initiallyCollapsed
           source={`capture:${episode.captureId ?? episode.id}`}
           title={episode.show ? `${episode.show}/${episode.title}` : episode.id}
-          lang={episode.lang ?? appLang}
+          lang={sourceLang}
           playing={playing}
           onTargets={setTargetWords}
         />

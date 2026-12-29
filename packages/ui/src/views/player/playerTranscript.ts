@@ -11,7 +11,7 @@ import {
 } from "../../lib/condensedPlayback";
 import { showKeyOf, showOf } from "../../lib/episodeDisplay";
 import { drainSoon, positions, queue } from "../../lib/instances";
-import { matchesLanguage } from "../../lib/languageTag";
+import { matchesLanguage, transcriptLanguage } from "../../lib/languageTag";
 import { learnerKey, observe } from "../../lib/localEvidence";
 import { ownsNativeHeard } from "../../lib/playbackElement";
 import { PlaybackTracker } from "../../lib/playbackTracker";
@@ -60,7 +60,7 @@ export function usePlayerTranscript({
   } | null>(null);
   const sidecar =
     loadedSidecar?.key === sidecarKey ? loadedSidecar.value : null;
-  const episodeLang = episode.lang ?? sidecar?.lang;
+  const episodeLang = transcriptLanguage(sidecar?.lang, episode.lang);
   const dialogue = useMemo(
     () => sidecar && captionDialoguePositions(sidecar.lines, episodeLang),
     [sidecar, episodeLang],
@@ -226,11 +226,12 @@ export function useLoadPlayerTranscript({
           /* Durable retry occurs on next open; playback must not wait. */
         });
         const profile = learnerKey();
+        const lang = transcriptLanguage(s.lang, episode.lang) ?? "und";
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
-          if (!isSpokenCaption(line.text, episode.lang ?? s.lang)) return;
+          if (!isSpokenCaption(line.text, lang)) return;
           speechRef.current.addLine(line);
-          if (profile && matchesLanguage(episode.lang ?? s.lang, "ja")) {
+          if (profile && matchesLanguage(lang, "ja")) {
             observe(
               profile,
               passageWords(line.text),
@@ -253,7 +254,7 @@ export function useLoadPlayerTranscript({
                   mediaTimeMs: Math.round(atMs),
                 })
               : queue.enqueue("heardText", {
-                  lang: episode.lang ?? s.lang ?? "und",
+                  lang,
                   text: line.text,
                   source: `episode:${episode.id}:line:${line.index}`,
                   // WALL CLOCK, not `atMs`. `atMs` is the playback position —

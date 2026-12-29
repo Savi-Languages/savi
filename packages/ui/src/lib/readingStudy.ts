@@ -4,6 +4,7 @@ import {
   refreshKnownVocabulary,
 } from "./knownVocabulary";
 import { displayTitle, showOf } from "./episodeDisplay";
+import { transcriptLanguage } from "./languageTag";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { SidecarLine } from "./types";
 import { api } from "./instances";
@@ -334,7 +335,7 @@ export function listeningReviewItem(
         token?.lemma ?? token?.text ?? "",
       ]),
       episodeId: episode.id,
-      lang: episode.lang ?? language,
+      lang: transcriptLanguage(language, episode.lang) ?? "und",
       show: showOf(episode) ?? "",
       episodeTitle: displayTitle(episode),
       reason: "Saved while listening",

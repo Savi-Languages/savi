@@ -45,6 +45,65 @@ it("requires matching annotation and defaults to complete captions", () => {
     ]),
   ).toBe(line.text);
 });
+it.each(["hints", "fade"] as const)(
+  "%s leaves non-vocabulary tokens visible without requiring their evidence",
+  (mode) => {
+    const cue = { ...line, text: "来ました" };
+    const words: AnnotatedToken[] = [
+      { text: "来", lemma: "来る", status: "known" },
+      { text: "まし", lemma: "ます", reportable: false, status: "no_evidence" },
+      { text: "た", lemma: "た", reportable: false, bucket: "known" },
+    ];
+    expect(caption(mode, cue, 1900, words)).toBe("…ました");
+    expect(
+      caption(mode, cue, 1900, [
+        words[0],
+        { ...words[1], reportable: true },
+        words[2],
+      ]),
+    ).toBe(cue.text);
+  },
+);
+it("preserves the current line when timing cannot be evaluated", () => {
+  expect(caption("hints", line, NaN, tokens)).toBe(line.text);
+  expect(caption("later", { ...line, endMs: Infinity }, 1100)).toBe(line.text);
+  expect(caption("fade", { ...line, endMs: 0 }, 1100, tokens)).toBe(line.text);
+});
+it("hides known words in order and restores them after a seek", () => {
+  const all = tokens.map((token) => ({ ...token, bucket: "known" as const }));
+  expect(caption("fade", line, 1399, all)).toBe(line.text);
+  expect(caption("fade", line, 1400, all)).toBe("…、雪");
+  expect(caption("fade", line, 1800, all)).toBe("…、…");
+  expect(caption("fade", line, 2000, all)).toBe(line.text);
+  expect(caption("fade", line, 1150, all)).toBe(line.text);
+});
+it("keeps a manual reveal with its learner even in the same mode", () => {
+  function View({ user }: { user: string }) {
+    const control = useCaptionMode(user);
+    return (
+      <>
+        <CaptionOptions control={control} />
+        <ListeningCaptions
+          control={control}
+          lang="ja"
+          line={line}
+          now={1100}
+          translation="rain"
+          read={vi.fn()}
+        />
+      </>
+    );
+  }
+  localStorage.setItem("soak.captions.v1.b", "later");
+  const { rerender } = render(<View user="a" />);
+  fireEvent.click(screen.getByText("Delayed"));
+  fireEvent.click(screen.getByText("Reveal line"));
+  expect(screen.getByText(/rain/)).toBeTruthy();
+  rerender(<View user="b" />);
+  expect(screen.queryByText(/rain/)).toBeNull();
+  expect(screen.getByText(/0 manual reveals/)).toBeTruthy();
+  expect(screen.getByText("Reveal line")).toBeTruthy();
+});
 it("reveals only one cue and keeps its translation hidden until then", () => {
   const read = vi.fn();
   function View({ id = 1, user = "a" }: { id?: number; user?: string }) {
@@ -67,9 +126,11 @@ it("reveals only one cue and keeps its translation hidden until then", () => {
   const { rerender } = render(<View />);
   fireEvent.click(screen.getByText("Delayed"));
   expect(screen.queryByText(/rain/)).toBeNull();
+  screen.getByText("Reveal line").focus();
   fireEvent.click(screen.getByText("Reveal line"));
   expect(screen.getByText(/rain/)).toBeTruthy();
-  expect(screen.getByText(/1 manual reveals/)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByText(line.text));
+  expect(screen.getByText(/1 manual reveal\b/)).toBeTruthy();
   rerender(<View id={2} />);
   expect(screen.queryByText(/rain/)).toBeNull();
   fireEvent.click(screen.getByText("Open transcript"));

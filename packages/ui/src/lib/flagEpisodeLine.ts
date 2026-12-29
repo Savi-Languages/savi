@@ -1,5 +1,6 @@
 import { listeningReviewItem, saveReadingTarget } from "./readingStudy";
 import { accountSubject } from "./accountSubject";
+import { matchesTrackLanguage, transcriptLanguage } from "./languageTag";
 import { api, queue } from "./instances";
 import {
   episodeStudyFault,
@@ -37,9 +38,13 @@ export async function flagEpisodeLine(
         });
   if (accountSubject(api.token) !== owner)
     throw Error("Account changed. Reopen the episode.");
+  const lang = transcriptLanguage(sidecar.lang, episode.lang);
+  const labels = result?.annotated;
   const lemmas =
     analyzed?.lemmas ??
-    result?.annotated.lines.find((line) => line.index === lineId)?.flagLemmas;
+    (labels && matchesTrackLanguage(labels.lang, lang)
+      ? labels.lines.find((line) => line.index === lineId)?.flagLemmas
+      : undefined);
   if (!lemmas?.length) {
     const index = sidecar.lines.findIndex((line) => line.index === lineId);
     const line = sidecar.lines[index];
@@ -53,7 +58,7 @@ export async function flagEpisodeLine(
   await queue.enqueue("flaggedWords", {
     account: owner,
     actions: flaggedActions(
-      episode.lang ?? sidecar.lang,
+      lang ?? "und",
       episode.id,
       lineId,
       lemmas,
