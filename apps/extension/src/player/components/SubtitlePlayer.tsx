@@ -58,7 +58,6 @@ import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import Clock from '../services/clock';
 import { useAppBarHeight } from '@/lib/hooks/use-app-bar-height';
-import { MineSubtitleParams } from '../hooks/use-app-web-socket-client';
 import { useSubtitleFind } from '../hooks/use-subtitle-find';
 import { isMobile } from 'react-device-detect';
 import ChromeExtension, { ExtensionMessage } from '../services/chrome-extension';
@@ -555,6 +554,10 @@ const ResizeHandle = React.forwardRef(function ResizeHandle(
         />
     );
 });
+
+interface MineSubtitleParams extends CardTextFieldValues {
+    postMineAction: PostMineAction;
+}
 
 interface SubtitlePlayerProps {
     clock: Clock;
