@@ -42,8 +42,7 @@ const useThisTabId = () => {
 };
 
 const StatisticsOverlayUi = () => {
-    const { dictionaryProvider, settings } =
-        useExtensionSurfaceSettings('statisticsPopup');
+    const { dictionaryProvider, settings } = useExtensionSurfaceSettings('statisticsPopup');
     const [mediaId, setMediaId] = useState<string>();
     const mediaIdRef = useRef<string | undefined>(undefined);
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);

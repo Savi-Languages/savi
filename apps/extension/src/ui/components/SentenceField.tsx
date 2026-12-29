@@ -49,12 +49,7 @@ export default function SentenceField({ width, text, label, onChangeText, select
                 selectedSubtitles={selectedSubtitles.filter((s) => s.textImage !== undefined)}
                 width={width}
             />
-            <AnkiCardField
-                multiline
-                label={label}
-                value={text}
-                onChange={(e) => onChangeText(e.target.value)}
-            />
+            <AnkiCardField multiline label={label} value={text} onChange={(e) => onChangeText(e.target.value)} />
         </>
     );
 }

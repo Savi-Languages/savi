@@ -10,8 +10,7 @@ import { Command, OpenStatisticsOverlayMessage } from '@/lib';
 import { useCurrentTabId } from '../hooks/use-current-tab-id';
 
 const StatisticsUi = () => {
-    const { dictionaryProvider, settings } =
-        useExtensionSurfaceSettings('statisticsPopup');
+    const { dictionaryProvider, settings } = useExtensionSurfaceSettings('statisticsPopup');
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);
 
     const handleViewAnnotationSettings = useCallback(async () => {

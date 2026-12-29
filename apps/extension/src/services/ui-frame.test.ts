@@ -37,7 +37,9 @@ test.each([false, true])('loads the shared frame shell in Firefox: %s', async (f
         expect(ankiPage.title).toBe('asbplayer - Anki');
         expect(ankiPage.getElementById('root')?.getAttribute('style')).toBe('width:100%;height:100vh;');
         expect(JSON.parse(ankiPage.getElementById('loc')!.textContent!)).toEqual(localization);
-        expect(ankiPage.querySelector('[type="module"]')?.getAttribute('src')).toBe('https://extension.test/anki-ui.js');
+        expect(ankiPage.querySelector('[type="module"]')?.getAttribute('src')).toBe(
+            'https://extension.test/anki-ui.js'
+        );
         expect(ankiPage.querySelector('style')?.textContent).toContain('/fonts/fonts.css');
 
         await notification.bind();

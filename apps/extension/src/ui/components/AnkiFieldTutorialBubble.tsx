@@ -37,7 +37,9 @@ export default function AnkiFieldTutorialBubble({
                 <>
                     <Trans
                         i18nKey={introduction}
-                        components={fieldLabels.map((label, index) => <b key={index}>{label}</b>)}
+                        components={fieldLabels.map((label, index) => (
+                            <b key={index}>{label}</b>
+                        ))}
                     />
                     {noOptions && (
                         <>
