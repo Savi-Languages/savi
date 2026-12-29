@@ -404,6 +404,13 @@ export const textSubtitleSettingsForTrack = (
     return subtitleSettings.subtitleTracksV2[track - 1] as TextSubtitleSettings;
 };
 
+export const textSubtitleSettingsForPreview = (settings: SubtitleSettings, track?: number): TextSubtitleSettings[] => {
+    const selected = textSubtitleSettingsForTrack(settings, track);
+    // Alignment affects cue placement, so it does not split a preview.
+    const differs = textSubtitleSettingsKeys.some((key) => key !== 'subtitleAlignment' && selected[key] === undefined);
+    return differs ? allTextSubtitleSettings(settings) : [selected as TextSubtitleSettings];
+};
+
 export const changeForTextSubtitleSetting = (
     updates: Partial<TextSubtitleSettings>,
     subtitleSettings: SubtitleSettings,

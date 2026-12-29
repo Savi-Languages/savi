@@ -33,7 +33,6 @@ import {
 } from '@/lib/util';
 import { SubtitleCollection } from '@/lib/subtitle-collection';
 import {
-    getAnnotationsHtml,
     renderRichTextWindow,
     emptyRichTextWindow,
     RichTextWindow,
@@ -64,6 +63,7 @@ import ChromeExtension, { ExtensionMessage } from '../services/chrome-extension'
 import { MineSubtitleCommand, WebSocketClient } from '@/lib/web-socket-client';
 import { clampSubtitlePlayerWidth } from './video-subtitle-split';
 import './subtitles.css';
+import AnnotatedSubtitleText from '@/ui/components/AnnotatedSubtitleText';
 
 let lastKnownWidth: number | undefined;
 export const minSubtitlePlayerWidth = 200;
@@ -358,11 +358,10 @@ const SubtitleRowCells = React.memo(function SubtitleRowCells({
     const content = subtitle.textImage ? (
         <SubtitleTextImage availableWidth={window.screen.availWidth / 2} subtitle={subtitle} scale={1} />
     ) : (
-        <span
+        <AnnotatedSubtitleText
             className={disabledClassName}
-            dangerouslySetInnerHTML={{
-                __html: getAnnotationsHtml(subtitle.text, rendered?.richText, rendered?.richTextOnHover),
-            }}
+            text={subtitle.text}
+            {...rendered}
             data-track={subtitle.track}
             style={tokenAnnotationStyleValues(tokenAnnotationConfig) as React.CSSProperties}
             onMouseOver={onMouseOver}

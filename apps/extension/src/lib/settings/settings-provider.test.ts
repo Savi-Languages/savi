@@ -8,7 +8,9 @@ import {
     VideoSubtitleSplitBehavior,
     changeForTextSubtitleSetting,
     defaultSettings,
+    extractSubtitleSettings,
     prefixedSettings,
+    textSubtitleSettingsForPreview,
     textSubtitleSettingsForTrack,
     unprefixedSettings,
 } from '@/lib/settings';
@@ -193,6 +195,29 @@ const subtitleSettings = {
         },
     ],
 };
+
+it('keeps unrelated preferences out of video subtitle settings', () => {
+    expect(extractSubtitleSettings({ ...defaultSettings, ...subtitleSettings })).toEqual(subtitleSettings);
+});
+
+it('previews every track with a different appearance unless a track is selected', () => {
+    expect(textSubtitleSettingsForPreview(subtitleSettings).map((track) => track.subtitleBlur)).toEqual([false, true]);
+    expect(textSubtitleSettingsForPreview(subtitleSettings, 1)).toEqual(subtitleSettings.subtitleTracksV2);
+});
+
+it('uses one preview when only the subtitle placement differs', () => {
+    const settings = {
+        ...subtitleSettings,
+        subtitleTracksV2: [
+            {
+                ...subtitleSettings.subtitleTracksV2[0],
+                subtitleBlur: false,
+                subtitleAlignment: 'top' as const,
+            },
+        ],
+    };
+    expect(textSubtitleSettingsForPreview(settings)).toHaveLength(1);
+});
 
 it('calculates diff for text subtitle settings', () => {
     expect(

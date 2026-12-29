@@ -81,14 +81,10 @@ import {
     percentToHex2,
 } from '@/lib/util';
 import DictionaryImport from './DictionaryImport';
-import {
-    computeRichText,
-    getAnnotationsForRender,
-    getAnnotationsHtml,
-    InternalToken,
-} from '@/lib/subtitle-annotations';
+import { computeRichText, getAnnotationsForRender, InternalToken } from '@/lib/subtitle-annotations';
 import WordBrowserDialog from './WordBrowserDialog';
-import '@/player/components/subtitles.css';
+import AnnotatedSubtitleText from './AnnotatedSubtitleText';
+import { subtitlePreviewBackground } from './subtitle-preview-background';
 import ButtonGroup from '@mui/material/ButtonGroup';
 import SettingsGroups from './SettingsGroups';
 
@@ -2420,17 +2416,16 @@ const DictionarySettingsTab: React.FC<Props> = ({
                                                 alignItems: 'center',
                                                 justifyContent: 'space-between',
                                                 flexShrink: 0,
-                                                backgroundImage: `linear-gradient(45deg, ${theme.palette.action.disabledBackground} 25%, transparent 25%), linear-gradient(-45deg, ${theme.palette.action.disabledBackground} 25%, transparent 25%), linear-gradient(45deg, transparent 75%, ${theme.palette.action.disabledBackground} 75%), linear-gradient(-45deg, transparent 75%,${theme.palette.action.disabledBackground} 75%)`,
-                                                backgroundSize: '20px 20px',
-                                                backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
+                                                ...subtitlePreviewBackground(theme.palette.action.disabledBackground),
                                             }}
                                         >
-                                            <div
+                                            <AnnotatedSubtitleText
+                                                as="div"
                                                 style={{ padding: theme.spacing(1) }}
                                                 className="asb-subtitles"
-                                                dangerouslySetInnerHTML={{
-                                                    __html: getAnnotationsHtml(text, richText, richTextOnHover),
-                                                }}
+                                                text={text}
+                                                richText={richText}
+                                                richTextOnHover={richTextOnHover}
                                             />
                                             <Switch
                                                 sx={{ position: 'relative', left: 0 }}

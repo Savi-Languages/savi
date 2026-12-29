@@ -6,7 +6,6 @@ import Box from '@mui/material/Box';
 import { type Theme } from '@mui/material';
 import { CardModel } from '@/lib';
 import { AsbplayerSettings, PageConfig, PageSettings, Profile } from '@/lib/settings';
-import { isNumeric } from '@/lib/util';
 import { isMobile } from 'react-device-detect';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -74,46 +73,6 @@ const useStyles = makeStyles<Theme, StylesProps>((theme) => ({
         }
 
         return styles;
-    },
-    formGroup: {
-        '& .MuiTextField-root': {
-            marginTop: theme.spacing(1),
-            marginBottom: theme.spacing(1),
-        },
-    },
-    subtitleSetting: {
-        '& .MuiTextField-root': {
-            marginTop: theme.spacing(1),
-            marginBottom: theme.spacing(1),
-        },
-    },
-    subtitlePreview: {
-        backgroundImage: `linear-gradient(45deg, ${theme.palette.action.disabledBackground} 25%, transparent 25%), linear-gradient(-45deg, ${theme.palette.action.disabledBackground} 25%, transparent 25%), linear-gradient(45deg, transparent 75%, ${theme.palette.action.disabledBackground} 75%), linear-gradient(-45deg, transparent 75%,${theme.palette.action.disabledBackground} 75%)`,
-        backgroundSize: '20px 20px',
-        backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
-        marginTop: theme.spacing(1),
-        marginBottom: theme.spacing(1),
-        maxWidth: '100%',
-        padding: 10,
-    },
-    subtitlePreviewInput: {
-        border: 'none',
-        width: '100%',
-        textAlign: 'center',
-        backgroundColor: 'rgba(0,0,0,0)',
-        '&:focus': {
-            outline: 'none',
-        },
-    },
-    switchLabel: {
-        justifyContent: 'space-between',
-        marginLeft: 0,
-        marginRight: -8,
-    },
-    verticallyCentered: {
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
     },
 }));
 
@@ -234,9 +193,6 @@ interface Props {
     saviNativeLanguage?: string;
     onSaviNativeLanguageChange?: (value: string) => void;
 }
-
-// Filter out keys that look like '0', '1', ... as those are invalid
-const cssStyles = Object.keys(document.body.style).filter((s) => !isNumeric(s));
 
 export default function SettingsForm({
     anki,
