@@ -33,7 +33,9 @@ test(
     const cwd = join(home, "fixture");
     const src = "scripts/workspace.mjs";
     mkdirSync(join(cwd, "scripts"), { recursive: true });
-    copyFileSync(new URL("workspace.mjs", import.meta.url), join(cwd, src));
+    for (const file of ["workspace.mjs", "workspace-inspection.mjs"]) {
+      copyFileSync(new URL(file, import.meta.url), join(cwd, "scripts", file));
+    }
     const env = { ...process.env, USERPROFILE: home, HOME: home };
     for (const key of Object.keys(env)) {
       if (key.startsWith("GIT_")) delete env[key];

@@ -1,7 +1,6 @@
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
-import { Capacitor, registerPlugin } from "@capacitor/core";
-import { Preferences } from "@capacitor/preferences";
+import { Capacitor } from "@capacitor/core";
 import {
   driveLibraryEpisode,
   type DriveEpisode,
@@ -11,35 +10,19 @@ import { api, drive } from "@savi/ui";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
 import type { DownloadCursor } from "@ui/lib/episodeDownloads";
 import type { Sidecar } from "../../../packages/ui/src/lib/types";
+import { mediaPath, inspectFile, episodeFiles, pathFor } from "./media/storage";
+import {
+  readSaved,
+  fileSizes,
+  verifyFiles,
+  writeSaved,
+  savedCandidates,
+  available,
+  recordingOrder,
+  indexed,
+} from "./media/saved";
+export { libraryCache } from "./media/storage";
 
-const media = registerPlugin<{
-  inspectFile(input: { url: string }): Promise<{ bytes: number; md5: string }>;
-}>("SaviMedia");
-async function inspectFile(uri: string, revision?: string) {
-  const result = await media.inspectFile({ url: uri });
-  if (result.bytes <= 0) throw Error("The downloaded file is empty");
-  if (
-    revision &&
-    /^[a-f0-9]{32}$/i.test(revision) &&
-    result.md5.toLowerCase() !== revision.toLowerCase()
-  )
-    throw Error(
-      "The downloaded file does not match Drive. It may have changed; " +
-        "refresh the library and try again.",
-    );
-  return result.bytes;
-}
-
-async function pathFor(fileId: string, owner = accountSubject(api.token)) {
-  const bytes = new TextEncoder().encode(JSON.stringify([owner, fileId]));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return (
-    "media/" +
-    Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, "0"),
-    ).join("")
-  );
-}
 function accountGuard() {
   const owner = accountSubject(api.token);
   return () => {
@@ -171,33 +154,6 @@ export async function mobileSidecar(episode: LibraryEpisode): Promise<Sidecar> {
     throw Error("The saved transcript is invalid");
   return parsed;
 }
-
-export const libraryCache = {
-  scope: () => accountSubject(api.token),
-  async read(owner: string): Promise<DriveEpisode[]> {
-    const key = await pathFor("library", owner);
-    const { value } = await Preferences.get({ key });
-    return value ? JSON.parse(value) : [];
-  },
-  async write(episodes: DriveEpisode[], owner: string): Promise<void> {
-    const key = await pathFor("library", owner);
-    await Preferences.set({ key, value: JSON.stringify(episodes) });
-  },
-};
-
-async function mediaPath(
-  fileId: string,
-  extension: string,
-  revision?: string,
-  owner = accountSubject(api.token),
-) {
-  const folder = await pathFor(fileId, owner);
-  const version = await pathFor(
-    JSON.stringify([fileId, revision ?? "legacy"]),
-    owner,
-  );
-  return folder + "/" + version.slice(version.lastIndexOf("/") + 1) + extension;
-}
 export async function savedOrCached(
   fileId: string,
   extension: ".m4a" | ".json",
@@ -217,24 +173,6 @@ export async function savedOrCached(
   const uri = saved ?? (await localFile(fileId, extension, revision));
   check();
   return uri;
-}
-function episodeFiles(
-  ep: LibraryEpisode,
-): [string, ".m4a" | ".json", string | undefined][] {
-  if (!ep.drive) throw Error("Sync this recording before downloading it");
-  return [
-    [ep.drive.audioFileId, ".m4a", ep.drive.audioRevision],
-    [ep.drive.sidecarFileId, ".json", ep.drive.sidecarRevision],
-    ...(ep.drive.recapFileId
-      ? [
-          [ep.drive.recapFileId, ".m4a", ep.drive.recapRevision] as [
-            string,
-            ".m4a",
-            string | undefined,
-          ],
-        ]
-      : []),
-  ];
 }
 function ignoreMissing(error: unknown) {
   if ((error as { code?: string })?.code !== "OS-PLUG-FILE-0008") throw error;
@@ -261,125 +199,6 @@ function serial<T>(
     })
     .catch(() => {});
   return job;
-}
-type SavedEpisode = { episode: DriveEpisode; sizes: number[] };
-async function fileSizes(
-  ep: LibraryEpisode,
-  owner: string,
-  coreOnly = false,
-): Promise<number[]> {
-  const sizes: number[] = [];
-  for (const [id, ext, rev] of coreOnly
-    ? episodeFiles(ep).slice(0, 2)
-    : episodeFiles(ep)) {
-    const stat = await Filesystem.stat({
-      path: await mediaPath(id, ext, rev, owner),
-      directory: Directory.Data,
-    });
-    if (stat.size <= 0) throw Error("The saved recording is incomplete");
-    sizes.push(stat.size);
-  }
-  return sizes;
-}
-async function savedManifest(owner: string): Promise<SavedEpisode[] | null> {
-  const { value } = await Preferences.get({
-    key: await pathFor("saved-library-v1", owner),
-  });
-  if (value !== null) {
-    const entries: unknown = JSON.parse(value);
-    if (!Array.isArray(entries))
-      throw Error("The downloaded library index could not be read");
-    return entries;
-  }
-  return null;
-}
-async function readSaved(owner: string): Promise<SavedEpisode[]> {
-  const current = await savedManifest(owner);
-  if (current) return current;
-  // Upgrade pre-index installations using only this owner's old manifest and
-  // persistent files. A later empty online cache cannot erase these entries.
-  const entries: SavedEpisode[] = [];
-  for (const episode of await libraryCache.read(owner)) {
-    try {
-      entries.push({
-        episode,
-        sizes: await fileSizes(driveLibraryEpisode(episode), owner, true),
-      });
-    } catch {
-      /* not downloaded */
-    }
-  }
-  await writeSaved(entries, owner);
-  return entries;
-}
-async function writeSaved(entries: SavedEpisode[], owner: string) {
-  await Preferences.set({
-    key: await pathFor("saved-library-v1", owner),
-    value: JSON.stringify(entries),
-  });
-}
-async function indexed(ep: LibraryEpisode, owner: string) {
-  const files = episodeFiles(ep);
-  const saved = (await readSaved(owner)).find(
-    ({ episode }) => episode.captureId === ep.drive!.captureId,
-  );
-  if (!saved) return false;
-  const stored = episodeFiles(driveLibraryEpisode(saved.episode));
-  if (JSON.stringify(files) !== JSON.stringify(stored)) return false;
-  const sizes = await fileSizes(ep, owner);
-  return sizes.every((size, i) => size === saved.sizes[i]);
-}
-async function verifyFiles(
-  ep: LibraryEpisode,
-  owner: string,
-  check: () => void,
-) {
-  for (const [id, ext, rev] of episodeFiles(ep)) {
-    if (!rev || !/^[a-f0-9]{32}$/i.test(rev))
-      throw Error(
-        "Drive did not provide a checksum for this recording. Staying " +
-          "connected; refresh the library and try again.",
-      );
-    const { uri } = await Filesystem.getUri({
-      path: await mediaPath(id, ext, rev, owner),
-      directory: Directory.Data,
-    });
-    await inspectFile(uri, rev);
-    check();
-  }
-}
-
-// Old installations have a cached remote manifest but no download index.
-// A targeted lookup checks only its own candidates, without migrating or
-// enumerating the other recordings on disk.
-type Candidate = { episode: DriveEpisode; sizes?: number[] };
-async function savedCandidates(owner: string): Promise<Candidate[]> {
-  return (
-    (await savedManifest(owner)) ??
-    (await libraryCache.read(owner)).map((episode) => ({ episode }))
-  );
-}
-async function available(entry: Candidate, owner: string): Promise<boolean> {
-  try {
-    const actual = await fileSizes(
-      driveLibraryEpisode(entry.episode),
-      owner,
-      true,
-    );
-    const expected = entry.sizes;
-    return !expected || actual.every((n, i) => n === expected[i]);
-  } catch {
-    return false;
-  }
-}
-function recordingOrder(
-  a: DriveEpisode,
-  b: Pick<DriveEpisode, "createdAtMs" | "captureId">,
-) {
-  return (
-    (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0) ||
-    (a.captureId < b.captureId ? -1 : a.captureId > b.captureId ? 1 : 0)
-  );
 }
 export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
   function saveBatch(

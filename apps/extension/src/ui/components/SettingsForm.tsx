@@ -1,9 +1,6 @@
-import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type CreateCSSProperties, makeStyles } from '@mui/styles';
 import { createTheme, ThemeProvider, useTheme } from '@mui/material/styles';
-import Box from '@mui/material/Box';
-import { type Theme } from '@mui/material';
 import { CardModel } from '@/lib';
 import { AsbplayerSettings, PageConfig, PageSettings, Profile } from '@/lib/settings';
 import { isMobile } from 'react-device-detect';
@@ -20,111 +17,11 @@ import SubtitleAppearanceSettingsTab from './SubtitleAppearanceSettingsTab';
 import KeyboardShortcutsSettingsTab from './KeyboardShortcutsSettingsTab';
 import StreamingVideoSettingsTab from './StreamingVideoSettingsTab';
 import MiscSettingsTab from './MiscSettingsTab';
-import SaviSettingsTab, { type SaviAccountProps } from './SaviSettingsTab';
+import SaviSettingsTab from './SaviSettingsTab';
+import type { SaviAccountProps } from './SaviSettingsTab';
 import { DictionaryProvider } from '@/lib/dictionary-db';
-import TutorialBubble, { type TutorialBubbleProps } from './TutorialBubble';
-
-interface AnnotationTutorialPosition {
-    left: number;
-    top: number;
-    placement: TutorialBubbleProps['placement'];
-}
-
-interface StylesProps {
-    smallScreen: boolean;
-    heightConstrained?: boolean;
-}
-
-const useStyles = makeStyles<Theme, StylesProps>((theme) => ({
-    root: ({ smallScreen }) => {
-        let styles: any = {
-            position: 'relative',
-            maxHeight: '100%',
-            height: 'calc(100% - 48px)',
-        };
-
-        if (!smallScreen) {
-            styles = { ...styles, flexGrow: 1, display: 'flex', height: '100%' };
-        }
-
-        return styles;
-    },
-    tabs: ({ smallScreen, heightConstrained }) => {
-        let buttonStyles: React.CSSProperties = {
-            paddingLeft: 0,
-            paddingRight: theme.spacing(1),
-        };
-        if (heightConstrained) {
-            buttonStyles = { ...buttonStyles, minHeight: 38, fontSize: 12 };
-        }
-        let styles: CreateCSSProperties<StylesProps> = {
-            '& .MuiButtonBase-root': buttonStyles,
-            '& .MuiTab-root': {
-                minWidth: 176,
-                justifyContent: 'flex-start',
-                alignItems: 'flex-start',
-                textAlign: 'left',
-                padding: '12px 14px',
-            },
-        };
-
-        if (!smallScreen) {
-            styles = { ...styles, minWidth: 176, width: 176 };
-        }
-
-        return styles;
-    },
-}));
-
-type TabsOrientation = 'horizontal' | 'vertical';
-
-interface PanelStyleProps {
-    tabsOrientation: TabsOrientation;
-}
-
-const usePanelStyles = makeStyles<Theme, PanelStyleProps>((theme: Theme) => ({
-    panel: ({ tabsOrientation }) => ({
-        paddingLeft: tabsOrientation === 'horizontal' ? theme.spacing(1) : theme.spacing(2),
-        paddingRight: theme.spacing(1),
-        paddingTop: tabsOrientation === 'horizontal' ? theme.spacing(1) : 0,
-        overflowY: 'auto',
-        minWidth: 0,
-        maxHeight: '100%',
-        height: '100%',
-        width: '100%',
-    }),
-}));
-
-interface TabPanelProps {
-    children?: React.ReactNode;
-    index: any;
-    value: any;
-    tabsOrientation: TabsOrientation;
-    id?: string;
-    'aria-labelledby'?: string;
-}
-
-const TabPanel = React.forwardRef<HTMLDivElement, TabPanelProps>(function TabPanel(
-    { children, value, index, tabsOrientation, ...other }: TabPanelProps,
-    ref
-) {
-    const classes = usePanelStyles({ tabsOrientation });
-    return (
-        <Box ref={ref} role="tabpanel" className={classes.panel} hidden={value !== index} {...other}>
-            {value === index && children}
-        </Box>
-    );
-});
-
-type TabName =
-    | 'anki-settings'
-    | 'mining-settings'
-    | 'annotation'
-    | 'subtitle-appearance'
-    | 'keyboard-shortcuts'
-    | 'streaming-video'
-    | 'misc-settings'
-    | 'savi-settings';
+import TutorialBubble from './TutorialBubble';
+import { useStyles, type TabName, type AnnotationTutorialPosition, TabPanel } from './settings-form/TabPanel';
 
 interface SettingsFormPageConfig extends PageConfig {
     faviconUrl: string;

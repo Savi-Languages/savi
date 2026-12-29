@@ -1,3 +1,4 @@
+import { OpenSubtitleResults } from './subtitle-source/OpenSubtitleResults';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -16,7 +17,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { JimakuClient, JimakuEntry } from '@/features/subtitles/subtitle-sources';
 import { parseShowQuery } from '@/savi/subtitles/track-select';
@@ -27,94 +28,16 @@ import InputAdornment from '@mui/material/InputAdornment';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import DialogToolbar from './DialogToolbar';
 import JimakuEntryList from './JimakuEntryList';
+import {
+    type Props,
+    type OnlineSubtitleImportCandidate,
+    type OnlineSubtitleSource,
+    MAX_RECENT_WORKS,
+    normalizeDetectedTitleHint,
+    isSupportedSubtitleFile,
+    FilterTextField,
+} from './subtitle-source/filters';
 
-interface OnlineSubtitleImportCandidate {
-    name: string;
-    /** Jimaku: a public URL this frame fetches itself. */
-    url?: string;
-    /** OpenSubtitles: already-downloaded text (the download needs the API key,
-     *  which stays in the background — see SV-44). */
-    content?: string;
-}
-
-/** Which catalogue the dialog is searching. Jimaku is Japanese-only and
- *  two-step (work → files); OpenSubtitles covers every language savi supports
- *  and is one step (query → files). */
-type OnlineSubtitleSource = 'jimaku' | 'opensubtitles';
-
-interface Props {
-    open: boolean;
-    onClose: () => void;
-    onImport: (file: OnlineSubtitleImportCandidate) => Promise<void>;
-    detectedTitleHint?: string;
-    jimakuApiKey: string;
-    onJimakuApiKeyChange: (jimakuApiKey: string) => void;
-    jimakuSearchCategory: 'anime' | 'drama';
-    onJimakuSearchCategoryChange: (category: 'anime' | 'drama') => void;
-    jimakuRecentWorks: JimakuCachedWork[];
-    onJimakuRecentWorksChange: (recentWorks: JimakuCachedWork[]) => void;
-    /** SV-44 — OpenSubtitles, performed by the CONTENT SCRIPT on our behalf.
-     *
-     *  This dialog runs in a `srcdoc` iframe, which inherits the PAGE's origin
-     *  and therefore has no extension APIs: `browser.runtime` is undefined here
-     *  and calling it throws ("Cannot read properties of undefined"). Everything
-     *  needing the extension — the search, the download, and the roaming target
-     *  language the search filters by — goes over the picker bridge instead, so
-     *  it arrives as callbacks. */
-    onSearchOpenSubtitles: (
-        query: string,
-        seasonNumber?: number,
-        episodeNumber?: number
-    ) => Promise<{ ok: boolean; results?: SaviOpenSubtitlesSearchResult[]; errorMessage?: string }>;
-    onDownloadOpenSubtitle: (
-        fileId: number,
-        fileName: string
-    ) => Promise<{ ok: boolean; name?: string; content?: string; errorMessage?: string }>;
-}
-
-const SUPPORTED_JIMAKU_EXTENSIONS = ['.srt', '.ass'];
-const MAX_RECENT_WORKS = 10;
-
-const isSupportedSubtitleFile = (name: string) =>
-    SUPPORTED_JIMAKU_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext));
-
-const normalizeDetectedTitleHint = (hint?: string) => {
-    const trimmedHint = hint?.trim() ?? '';
-
-    if (trimmedHint.length === 0) {
-        return '';
-    }
-
-    const suffixSplit = trimmedHint.split(' - ');
-    if (suffixSplit.length > 1) {
-        return suffixSplit[0].trim();
-    }
-
-    return trimmedHint;
-};
-
-const FilterTextField: React.FC<{ filterString: string; onChange: (s: string) => void }> = ({
-    filterString,
-    onChange,
-}) => {
-    return (
-        <TextField
-            size="small"
-            fullWidth
-            value={filterString}
-            onChange={(e) => onChange(e.target.value)}
-            slotProps={{
-                input: {
-                    endAdornment: (
-                        <InputAdornment position="end">
-                            <SearchIcon fontSize="small" />
-                        </InputAdornment>
-                    ),
-                },
-            }}
-        />
-    );
-};
 export default function OnlineSubtitleSourceDialog({
     open,
     onClose,
@@ -506,53 +429,11 @@ export default function OnlineSubtitleSourceDialog({
                     )}
 
                     {source === 'opensubtitles' && openSubtitlesResults !== undefined && (
-                        <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-                                {t('onlineSubtitleSources.availableFiles')} ({openSubtitlesResults.length})
-                            </Typography>
-                            {openSubtitlesResults.length === 0 ? (
-                                <Typography variant="body2" color="textSecondary">
-                                    {t('onlineSubtitleSources.noFiles')}
-                                </Typography>
-                            ) : (
-                                <List
-                                    dense
-                                    sx={{
-                                        maxHeight: 320,
-                                        overflow: 'auto',
-                                        border: '1px solid',
-                                        borderColor: 'divider',
-                                    }}
-                                >
-                                    {openSubtitlesResults.map((result) => (
-                                        <ListItemButton
-                                            key={result.fileId}
-                                            onClick={() => handleImportOpenSubtitle(result)}
-                                            disabled={loadingFiles}
-                                        >
-                                            <ListItemText
-                                                primary={result.fileName}
-                                                secondary={[
-                                                    result.language?.toUpperCase(),
-                                                    // The release name is often
-                                                    // the only clue that an
-                                                    // entry is not the language
-                                                    // its tag claims (SV-44).
-                                                    result.release,
-                                                    result.downloadCount !== undefined
-                                                        ? t('onlineSubtitleSources.downloadCount', {
-                                                              count: result.downloadCount,
-                                                          })
-                                                        : undefined,
-                                                ]
-                                                    .filter(Boolean)
-                                                    .join(' · ')}
-                                            />
-                                        </ListItemButton>
-                                    ))}
-                                </List>
-                            )}
-                        </Stack>
+                        <OpenSubtitleResults
+                            results={openSubtitlesResults}
+                            onImport={handleImportOpenSubtitle}
+                            busy={loadingFiles}
+                        />
                     )}
 
                     {source === 'jimaku' && lastQuery !== undefined && jimakuSelectedEntry === undefined && (

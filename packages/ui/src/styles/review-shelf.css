@@ -1,0 +1,155 @@
+.transcript-report dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.75rem;
+}
+.transcript-report dl > div,
+.transcript-report li {
+  padding: 0.75rem 1rem;
+  background: var(--color-surface);
+  border-radius: 0.75rem;
+}
+.transcript-report dt,
+.transcript-report li p {
+  color: var(--color-muted);
+}
+.transcript-report dd {
+  margin: 0.25rem 0 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.transcript-report li {
+  margin-block: 0.4rem;
+}
+.transcript-report li p {
+  margin: 0.25rem 0 0;
+}
+
+.review-episode-shelf:not([hidden]) {
+  display: grid;
+  gap: 1rem;
+}
+.review-shelf-tools,
+.review-shelf-pages {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.review-shelf-tools .episode-review-filter {
+  flex: 1;
+}
+.review-episode-shelf > input {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.75rem;
+  min-height: 48px;
+  width: 100%;
+}
+.review-shelf-pending {
+  min-height: 3.5rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .review-shelf-pending {
+    animation: review-shelf-appear 160ms 180ms backwards;
+  }
+  @keyframes review-shelf-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+.review-legacy-download {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+.review-legacy-download p {
+  color: var(--color-muted);
+}
+.review-episode-shelf h2 {
+  margin: 0 0 0.45rem 0.25rem;
+  font-weight: 600;
+}
+.review-episode-shelf ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.85rem;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.review-episode-shelf li + li {
+  border-top: 1px solid var(--color-border);
+}
+.review-episode-shelf li button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 56px;
+  padding: 0.65rem 1rem;
+  text-align: start;
+}
+.review-episode-shelf li strong,
+.review-episode-shelf li small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.review-episode-shelf li small {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+.review-episode-shelf li button > span[aria-hidden] {
+  color: var(--color-accent);
+  font-size: 1.35rem;
+}
+.review-shelf-pages {
+  justify-content: space-between;
+}
+.review-shelf-pages button {
+  color: var(--color-accent);
+  min-height: 44px;
+  padding-inline: 0.75rem;
+}
+.review-shelf-pages button:disabled {
+  opacity: 0.45;
+}
+
+.review-recordings-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  padding-inline: 0.25rem;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.coast-cover-placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, var(--coast-wash), var(--coast-soft));
+  color: var(--coast-focus);
+  font-size: 1.15em;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .show-art > .coast-cover-placeholder:has(+ img[style*="opacity: 0"]) {
+    animation: coast-reveal 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes coast-reveal {
+  to {
+    opacity: 0.55;
+  }
+}
