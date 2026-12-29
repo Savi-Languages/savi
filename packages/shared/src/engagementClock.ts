@@ -1,22 +1,12 @@
 // The engagement clock (SV-21): turns a stream of "what is happening right
 // now" samples into blocks of actively-engaged learning time.
 //
-// ⚠️ TWIN FILE. An identical copy lives in the asbplayer fork at
-// `extension/src/savi/engagement-clock.ts`, along with an identical test
-// table. The two repos share no package, and a package for ~150 lines of pure
-// logic would cost more than it saves — so they are deliberately duplicated,
-// and the copied tests are what make a divergence visible as a test diff.
-// Change one, change both.
-//
 // The clock is deliberately ignorant of ids, languages, sources, and HTTP: an
 // adapter stamps those at flush time. That keeps it testable as a pure fold
 // and — because the adapter mints a fresh UUID per flush — guarantees no id is
 // ever reused.
 
-/** What the user is doing, and so how deeply they are processing the language.
- *  Mirrors savi-core's `ActivityKind` (snake_case canon). */
-export type ActivityKind =
-  "flashcard" | "chat" | "watch" | "relisten" | "listen" | "ambient";
+import type { ActivityKind } from "./index";
 
 /** A sample of the world at one instant. */
 export interface ClockInputs {
@@ -60,8 +50,8 @@ export interface ClockInputs {
 }
 
 /** A closed block, ready for an adapter to stamp and send. */
-export interface SessionFlush {
-  kind: ActivityKind;
+export interface SessionFlush<Kind extends ActivityKind = ActivityKind> {
+  kind: Kind;
   /** Accrued engaged milliseconds — always ≤ `endedAtMs - startedAtMs`. */
   engagedMs: number;
   /** Wall clock (epoch ms, UTC) of the first accrual. */
@@ -70,14 +60,16 @@ export interface SessionFlush {
   endedAtMs: number;
 }
 
-export interface EngagementClockOptions {
+export interface EngagementClockOptions<
+  Kind extends ActivityKind = ActivityKind,
+> {
   /** Kind while playing AND attended, and while paused but recently touched. */
-  foregroundKind: ActivityKind;
+  foregroundKind: Kind;
   /** Kind while playing but NOT attended — the user can only hear it.
    *  `"listen"` for video in a hidden tab; `"relisten"` for the audio player
    *  (backgrounding audio is still relistening); `null` for a card reviewer,
    *  where a hidden tab means nobody is reviewing. */
-  backgroundKind: ActivityKind | null;
+  backgroundKind: Kind | null;
   /** How long after an interaction a PAUSED surface still counts. */
   idleMs?: number;
   /** Deltas larger than this are discarded rather than credited — the guard
@@ -90,7 +82,7 @@ export interface EngagementClockOptions {
   maxSessionMs?: number;
   /** Blocks shorter than this are dropped instead of emitted as noise. */
   minSessionMs?: number;
-  onFlush(session: SessionFlush): void;
+  onFlush(session: SessionFlush<Kind>): void;
 }
 
 export const DEFAULT_IDLE_MS = 60_000;
@@ -100,27 +92,20 @@ export const DEFAULT_MAX_TICK_DELTA_MS = 5_000;
 export const DEFAULT_MAX_SESSION_MS = 5 * 60_000;
 export const DEFAULT_MIN_SESSION_MS = 5_000;
 
-interface OpenSession {
-  kind: ActivityKind;
-  engagedMs: number;
-  startedAtMs: number;
-  endedAtMs: number;
-}
-
 /**
  * Decide what the user is doing, or `null` for "not engaged".
  *
  * Exported for the test table — the truth table IS the specification.
  */
-export function activeKind(
+export function activeKind<Kind extends ActivityKind>(
   inputs: ClockInputs,
   now: number,
   opts: {
-    foregroundKind: ActivityKind;
-    backgroundKind: ActivityKind | null;
+    foregroundKind: Kind;
+    backgroundKind: Kind | null;
     idleMs: number;
   },
-): ActivityKind | null {
+): Kind | null {
   const attended = inputs.visible && inputs.focused;
 
   // Playing: attended means they're watching it; unattended means the audio is
@@ -159,9 +144,8 @@ export function activeKind(
  * time, so an NTP correction or a user editing the system clock cannot mint or
  * destroy credit.
  */
-export class EngagementClock {
-  private readonly opts: Required<Omit<EngagementClockOptions, "onFlush">> &
-    Pick<EngagementClockOptions, "onFlush">;
+export class EngagementClock<Kind extends ActivityKind = ActivityKind> {
+  private readonly opts: Required<EngagementClockOptions<Kind>>;
   private lastTickAt: number | null = null;
   /** Media position + rate at the last tick, held only while the media was
    *  active (playing, or meant to be and stalled) — the anchor a long gap is
@@ -169,9 +153,9 @@ export class EngagementClock {
   private lastMedia: { atMs: number; rate: number } | null = null;
   /** The last tick was a stall: meant to play (`mediaActive`), not playing. */
   private lastStalled = false;
-  private open: OpenSession | null = null;
+  private open: SessionFlush<Kind> | null = null;
 
-  constructor(options: EngagementClockOptions) {
+  constructor(options: EngagementClockOptions<Kind>) {
     this.opts = {
       idleMs: DEFAULT_IDLE_MS,
       maxTickDeltaMs: DEFAULT_MAX_TICK_DELTA_MS,

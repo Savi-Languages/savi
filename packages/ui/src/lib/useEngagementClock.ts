@@ -9,8 +9,9 @@
 // interaction-recency rule does the rest, since "recently answered a card" IS
 // the definition of reviewing.
 
+import type { ActivityKind } from "@savi/shared";
 import { useEffect, useRef } from "react";
-import { EngagementClock, type ActivityKind } from "./engagementClock";
+import { EngagementClock } from "@savi/shared/engagement-clock";
 import { drainSoon, queue } from "./instances";
 import type { EngagementSessionPayload } from "./types";
 

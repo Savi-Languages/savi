@@ -12,7 +12,7 @@
 // +05:45 Nepal, +12:45 Chatham, −03:00 Argentina), so a local midnight always
 // falls exactly on a bucket boundary.
 
-import type { ActivityKind } from "./engagementClock";
+import type { ActivityKind } from "@savi/shared";
 
 /** One `(bucket, kind)` total as the cloud returns it. */
 export interface EngagementBucket {

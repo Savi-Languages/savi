@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "apps/extension/**"
+      - "packages/shared/**"
       - "scripts/extension*.mjs"
       - "scripts/set-version.mjs"
       - "package.json"
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "apps/extension/**"
+      - "packages/shared/**"
       - "scripts/extension*.mjs"
       - "scripts/set-version.mjs"
       - "package.json"

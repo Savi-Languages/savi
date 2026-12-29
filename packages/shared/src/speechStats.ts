@@ -1,10 +1,6 @@
-// Speech-exposure accrual for measured WPM (SV-30).
-//
-// The playback tracker already decides which lines the user actually HEARD
-// (≥ half played); this accumulates their durations and token counts between
-// engagement-clock flushes, so each ≤5-minute session chunk carries the
-// speech that played during it. Line spans in a condensed episode are
-// sequential, so summing durations IS the overlap-merged speech time.
+// Speech exposure between engagement-clock flushes (SV-30). Callers decide
+// which lines count. The player supplies heard lines and the extension supplies
+// primary-track cues. Both streams use sequential spans in milliseconds.
 
 /** Raw whitespace tokens — the show-simulation WPM convention (function words
  *  count, no analyzer involved). */
