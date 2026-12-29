@@ -132,6 +132,16 @@ interface MenuProps {
     onDelete: (item: CopyHistoryItem) => void;
 }
 
+function HistoryAction({ label, onClick }: { label: string; onClick: () => void }) {
+    return (
+        <ListItem disablePadding onClick={onClick}>
+            <ListItemButton>
+                <ListItemText primaryTypographyProps={{ variant: 'body2' }} primary={label} />
+            </ListItemButton>
+        </ListItem>
+    );
+}
+
 function Menu({
     open,
     anchorEl,
@@ -192,43 +202,15 @@ function Menu({
             }}
         >
             <List>
-                <ListItem disablePadding onClick={handleCopy}>
-                    <ListItemButton>
-                        <ListItemText primaryTypographyProps={{ variant: 'body2' }} primary={t('action.copy')} />
-                    </ListItemButton>
-                </ListItem>
-                {onSelect && (
-                    <ListItem disablePadding onClick={handleJumpTo}>
-                        <ListItemButton>
-                            <ListItemText primaryTypographyProps={{ variant: 'body2' }} primary={t('action.jumpTo')} />
-                        </ListItemButton>
-                    </ListItem>
-                )}
+                <HistoryAction onClick={handleCopy} label={t('action.copy')} />
+                {onSelect && <HistoryAction onClick={handleJumpTo} label={t('action.jumpTo')} />}
                 {(isAudioAvailable || forceShowDownloadOptions) && (
-                    <ListItem disablePadding onClick={handleClipAudio}>
-                        <ListItemButton>
-                            <ListItemText
-                                primaryTypographyProps={{ variant: 'body2' }}
-                                primary={t('action.downloadAudio')}
-                            />
-                        </ListItemButton>
-                    </ListItem>
+                    <HistoryAction onClick={handleClipAudio} label={t('action.downloadAudio')} />
                 )}
                 {(isImageAvailable || forceShowDownloadOptions) && (
-                    <ListItem disablePadding onClick={handleDownloadImage}>
-                        <ListItemButton>
-                            <ListItemText
-                                primaryTypographyProps={{ variant: 'body2' }}
-                                primary={t('action.downloadImage')}
-                            />
-                        </ListItemButton>
-                    </ListItem>
+                    <HistoryAction onClick={handleDownloadImage} label={t('action.downloadImage')} />
                 )}
-                <ListItem disablePadding onClick={handleDelete}>
-                    <ListItemButton>
-                        <ListItemText primaryTypographyProps={{ variant: 'body2' }} primary={t('action.delete')} />
-                    </ListItemButton>
-                </ListItem>
+                <HistoryAction onClick={handleDelete} label={t('action.delete')} />
             </List>
         </Popover>
     );

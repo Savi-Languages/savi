@@ -1,5 +1,5 @@
 import { cloneElement } from "react";
-const drawings = {
+const art = {
   Wifi: (
     <svg
       className="ic ic-wifi"
@@ -446,22 +446,6 @@ const drawings = {
       <path d="m12 5 7 7-7 7"></path>
     </svg>
   ),
-  Chevron: (
-    <svg
-      className="ic ic-chevron-right"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="m9 18 6-6-6-6"></path>
-    </svg>
-  ),
   Train: (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -569,40 +553,6 @@ const drawings = {
       <path d="M4 4v16"></path>
     </svg>
   ),
-  Review: (
-    <svg
-      className="ic ic-layers"
-      aria-hidden="true"
-      width="21"
-      height="21"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path
-        d={
-          "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1." +
-          "83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1" +
-          ".83z"
-        }
-      ></path>
-      <path
-        d={
-          "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.5" +
-          "8-3.9A1 1 0 0 0 22 12"
-        }
-      ></path>
-      <path
-        d={
-          "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.5" +
-          "8-3.9A1 1 0 0 0 22 17"
-        }
-      ></path>
-    </svg>
-  ),
   Stats: (
     <svg
       className="ic ic-chart-column"
@@ -680,40 +630,6 @@ const drawings = {
       <path d="m7 10 5 5 5-5"></path>
     </svg>
   ),
-  Import: (
-    <svg
-      className="ic ic-plus"
-      aria-hidden="true"
-      width="21"
-      height="21"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M5 12h14"></path>
-      <path d="M12 5v14"></path>
-    </svg>
-  ),
-  Search: (
-    <svg
-      className="ic ic-search"
-      aria-hidden="true"
-      width="19"
-      height="19"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="m21 21-4.34-4.34"></path>
-      <circle cx="11" cy="11" r="8"></circle>
-    </svg>
-  ),
   Clear: (
     <svg
       className="ic ic-x"
@@ -753,22 +669,6 @@ const drawings = {
       <path d="M21 5h-7"></path>
       <path d="M8 10v4"></path>
       <path d="M8 12H3"></path>
-    </svg>
-  ),
-  Step: (
-    <svg
-      className="ic ic-chevron-right"
-      aria-hidden="true"
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="m9 18 6-6-6-6"></path>
     </svg>
   ),
   Fruit: (
@@ -889,30 +789,6 @@ const drawings = {
       strokeLinejoin="round"
     >
       <path d="m6 9 6 6 6-6"></path>
-    </svg>
-  ),
-  Options: (
-    <svg
-      className="ic ic-sliders-horizontal"
-      aria-hidden="true"
-      width="21"
-      height="21"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M10 5H3"></path>
-      <path d="M12 19H3"></path>
-      <path d="M14 3v4"></path>
-      <path d="M16 17v4"></path>
-      <path d="M21 12h-9"></path>
-      <path d="M21 19h-5"></path>
-      <path d="M21 5h-7"></path>
-      <path d="M8 10v4"></path>
-      <path d="M8 12H3"></path>
     </svg>
   ),
   Bookmark: (
@@ -1054,44 +930,6 @@ const drawings = {
       <path d="M11 10h1v4" />
     </svg>
   ),
-  Play: (
-    <svg
-      className="ic ic-play"
-      aria-hidden="true"
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path
-        d={
-          "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .0" +
-          "03 3.458l-12 7A2 2 0 0 1 5 19z"
-        }
-      ></path>
-    </svg>
-  ),
-  Close: (
-    <svg
-      className="ic ic-x"
-      aria-hidden="true"
-      width="21"
-      height="21"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M18 6 6 18"></path>
-      <path d="m6 6 12 12"></path>
-    </svg>
-  ),
   Undo: (
     <svg
       className="ic ic-undo-2"
@@ -1132,29 +970,6 @@ const drawings = {
       ></path>
       <path d="M16 9a5 5 0 0 1 0 6"></path>
       <path d="M19.364 18.364a9 9 0 0 0 0-12.728"></path>
-    </svg>
-  ),
-  Details: (
-    <svg
-      className="ic ic-book-open"
-      aria-hidden="true"
-      width="19"
-      height="19"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M12 5v16"></path>
-      <path
-        d={
-          "M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3." +
-          "002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a" +
-          "2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"
-        }
-      ></path>
     </svg>
   ),
   StreakArt: (
@@ -1424,38 +1239,6 @@ const drawings = {
       ></path>
     </svg>
   ),
-  Check: (
-    <svg
-      className="ic ic-check"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M20 6 9 17l-5-5"></path>
-    </svg>
-  ),
-  Expand: (
-    <svg
-      className="ic ic-chevron-down"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="m6 9 6 6 6-6"></path>
-    </svg>
-  ),
   Table: (
     <svg
       className="ic ic-table"
@@ -1475,6 +1258,21 @@ const drawings = {
       <path d="M3 15h18"></path>
     </svg>
   ),
+};
+// Each size keeps its original name and dimensions but uses the same paths.
+const drawings = {
+  ...art,
+  Chevron: cloneElement(art.ArrowRight, { width: "16", height: "16" }),
+  Review: cloneElement(art.Deck, { width: "21", height: "21" }),
+  Import: cloneElement(art.Add, { width: "21", height: "21" }),
+  Search: cloneElement(art.Find, { width: "19", height: "19" }),
+  Step: cloneElement(art.ArrowRight, { width: "18", height: "18" }),
+  Options: cloneElement(art.Settings, { width: "21", height: "21" }),
+  Play: cloneElement(art.LinePlay, { width: "20", height: "20" }),
+  Close: cloneElement(art.Clear, { width: "21", height: "21" }),
+  Details: cloneElement(art.Read, { width: "19", height: "19" }),
+  Check: cloneElement(art.Finish, { width: "16", height: "16" }),
+  Expand: cloneElement(art.Down, { width: "16", height: "16" }),
 };
 const recordCover = cloneElement(drawings.Harbor, {
   preserveAspectRatio: "xMaxYMid slice",

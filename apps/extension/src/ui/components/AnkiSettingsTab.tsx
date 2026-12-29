@@ -3,19 +3,17 @@ import AnkiFieldTutorialBubble from './AnkiFieldTutorialBubble';
 import FormHelperText from '@mui/material/FormHelperText';
 import AnkiConnectTutorialBubble from './AnkiConnectTutorialBubble';
 import SettingsTextField from './SettingsTextField';
+import SettingsTokenField from './SettingsTokenField';
 import { Trans, useTranslation } from 'react-i18next';
 import AnkiSelect from './AnkiSelect';
 import React, { useCallback, useEffect, useState } from 'react';
 import TutorialBubble from './TutorialBubble';
 import AddIcon from '@mui/icons-material/Add';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
 import ListField from './ListField';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
-import Tooltip from '@mui/material/Tooltip';
 import {
     AnkiFieldSettings,
     AnkiFieldUiModel,
@@ -29,7 +27,6 @@ import { Anki, exportCard } from '@/lib/anki';
 import Stack from '@mui/material/Stack';
 
 const defaultDeckName = 'Sentences';
-const maskApiToken = (apiToken: string) => '•'.repeat(Array.from(apiToken).length);
 
 const defaultNoteType = {
     modelName: 'Sentence Card',
@@ -398,7 +395,6 @@ const AnkiSettingsTab: React.FC<Props> = ({
     }, [tutorialStep, settings, isMobile, testCard, onTutorialStepChanged]);
 
     const ankiFieldModels = sortedAnkiFieldModels(settings);
-    const ankiConnectApiKeyVisible = showAnkiConnectApiKey || !ankiConnectApiKey;
 
     return (
         <Stack spacing={1}>
@@ -425,30 +421,12 @@ const AnkiSettingsTab: React.FC<Props> = ({
                 />
             </AnkiConnectTutorialBubble>
             {(ankiConnectApiKey || ankiConnectApiKeyRequired) && (
-                <SettingsTextField
+                <SettingsTokenField
                     label={t('settings.ankiConnectApiKey')}
-                    value={ankiConnectApiKeyVisible ? ankiConnectApiKey : maskApiToken(ankiConnectApiKey)}
-                    type="text"
-                    color="primary"
-                    onChange={(event) => onSettingChanged('ankiConnectApiKey', event.target.value)}
-                    sx={{ '& input': { fontFamily: 'monospace' } }}
-                    slotProps={{
-                        input: {
-                            disabled: !ankiConnectApiKeyVisible,
-                            endAdornment: (
-                                <InputAdornment position="end">
-                                    <Tooltip title="">
-                                        <IconButton
-                                            onClick={() => setShowAnkiConnectApiKey((showKey) => !showKey)}
-                                            onMouseDown={(event) => event.preventDefault()}
-                                        >
-                                            {ankiConnectApiKeyVisible ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                                        </IconButton>
-                                    </Tooltip>
-                                </InputAdornment>
-                            ),
-                        },
-                    }}
+                    value={ankiConnectApiKey}
+                    revealed={showAnkiConnectApiKey}
+                    toggle={() => setShowAnkiConnectApiKey((show) => !show)}
+                    onChange={(key) => onSettingChanged('ankiConnectApiKey', key)}
                 />
             )}
             {insideApp && (
