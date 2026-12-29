@@ -62,7 +62,7 @@ pub use standings::{
 pub use weights::{DepthWeights, DEPTH_WEIGHT_COUNT};
 
 #[cfg(test)]
-use crate::encounter::{EncounterContext, TokenEncounter};
+use crate::encounter::EncounterContext;
 
 #[cfg(test)]
 use fold::is_deliberate_reveal;

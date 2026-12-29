@@ -39,12 +39,10 @@ pub fn retrievability(state: &PairState, now_ms: i64) -> f64 {
     (1.0 + FACTOR * elapsed_days / state.stability.max(0.1)).powf(DECAY)
 }
 
-#[cfg(test)]
 pub(super) fn initial_stability(rating: u8) -> f64 {
     FSRS_WEIGHTS[(rating.clamp(1, 4) - 1) as usize].max(0.1)
 }
 
-#[cfg(test)]
 pub(super) fn initial_difficulty(rating: u8) -> f64 {
     let g = rating.clamp(1, 4) as f64;
     (FSRS_WEIGHTS[4] - (g - 3.0) * FSRS_WEIGHTS[5]).clamp(1.0, 10.0)
@@ -62,7 +60,6 @@ fn next_difficulty(d: f64, rating: u8) -> f64 {
 /// FSRS-4.5 stability-increase factor for a successful review at
 /// retrievability `r`. > 1; → 1 as r → 1 (the built-in spacing effect: a
 /// just-seen card gains ~nothing).
-#[cfg(test)]
 pub(super) fn stability_increase(s: f64, d: f64, r: f64, rating: u8) -> f64 {
     let hard_penalty = if rating == 2 { FSRS_WEIGHTS[15] } else { 1.0 };
     let easy_bonus = if rating == 4 { FSRS_WEIGHTS[16] } else { 1.0 };
@@ -75,7 +72,6 @@ pub(super) fn stability_increase(s: f64, d: f64, r: f64, rating: u8) -> f64 {
 }
 
 /// Post-lapse stability (rating = Again). Always ≤ the current stability.
-#[cfg(test)]
 pub(super) fn lapse_stability(s: f64, d: f64, r: f64) -> f64 {
     let sf = FSRS_WEIGHTS[11]
         * d.powf(-FSRS_WEIGHTS[12])

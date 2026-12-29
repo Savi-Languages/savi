@@ -362,7 +362,7 @@ struct ActiveWeightsFile {
 }
 
 impl Default for DepthWeights {
-    pub(super) fn default() -> Self {
+    fn default() -> Self {
         *ACTIVE_WEIGHTS
     }
 }

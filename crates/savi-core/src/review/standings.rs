@@ -1,7 +1,6 @@
 use super::{
-    assemble_session, due_at_ms, retrievability, urgency, Deck, Direction,
-    LemmaCards, SessionScoring, DESIRED_RETENTION, MATURE_STABILITY_DAYS,
-    SENSE_CAP,
+    assemble_session, due_at_ms, retrievability, Deck, Direction, LemmaCards,
+    SessionScoring, DESIRED_RETENTION, MATURE_STABILITY_DAYS, SENSE_CAP,
 };
 use std::collections::HashMap;
 
@@ -164,7 +163,6 @@ pub fn bucket_standings(
 }
 
 /// The combination rule, split out so it is testable on its inputs alone.
-#[cfg(test)]
 pub(super) fn standing(
     vocab_bucket: crate::vocab::Bucket,
     vocab_since_ms: Option<i64>,

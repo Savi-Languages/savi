@@ -94,115 +94,113 @@ const DefaultPageSettingsForm = ({
         onPageChanged(pageKey, { ...page, overrides: newOverridesAreEmpty ? undefined : newOverrides });
     };
     return (
-        <>
-            <Dialog fullWidth open={open} onClose={onClose}>
-                <DialogToolbar title={pageMetadata[pageKey].title} onClose={onClose} />
-                <DialogContent>
-                    <Stack spacing={1}>
-                        {hasModifications && (
-                            <Alert
-                                severity="warning"
-                                action={
-                                    <Button
-                                        onClick={() =>
-                                            onPageChanged(pageKey, {
-                                                ...page,
-                                                overrides: undefined,
-                                                additionalHosts: undefined,
-                                                targetLanguages: undefined,
-                                            })
-                                        }
-                                        size="small"
-                                    >
-                                        {t('action.revert')}
-                                    </Button>
-                                }
-                            >
-                                {t('extension.settings.pages.overridesWarning')}
-                            </Alert>
-                        )}
-                        <TextField
-                            disabled
-                            label={t('extension.settings.pages.host')}
-                            value={defaultPageConfig.hostRegex}
-                        />
-                        <ListField
-                            label={t('extension.settings.pages.additionalHosts')}
-                            items={page.additionalHosts ?? []}
-                            onItemsChange={(additionalHosts) => {
-                                if (totalLength(additionalHosts) > maxAdditionalHostsLength) {
-                                    return;
-                                }
+        <Dialog fullWidth open={open} onClose={onClose}>
+            <DialogToolbar title={pageMetadata[pageKey].title} onClose={onClose} />
+            <DialogContent>
+                <Stack spacing={1}>
+                    {hasModifications && (
+                        <Alert
+                            severity="warning"
+                            action={
+                                <Button
+                                    onClick={() =>
+                                        onPageChanged(pageKey, {
+                                            ...page,
+                                            overrides: undefined,
+                                            additionalHosts: undefined,
+                                            targetLanguages: undefined,
+                                        })
+                                    }
+                                    size="small"
+                                >
+                                    {t('action.revert')}
+                                </Button>
+                            }
+                        >
+                            {t('extension.settings.pages.overridesWarning')}
+                        </Alert>
+                    )}
+                    <TextField
+                        disabled
+                        label={t('extension.settings.pages.host')}
+                        value={defaultPageConfig.hostRegex}
+                    />
+                    <ListField
+                        label={t('extension.settings.pages.additionalHosts')}
+                        items={page.additionalHosts ?? []}
+                        onItemsChange={(additionalHosts) => {
+                            if (totalLength(additionalHosts) > maxAdditionalHostsLength) {
+                                return;
+                            }
 
-                                onPageChanged(pageKey, {
-                                    ...page,
-                                    additionalHosts: additionalHosts.length === 0 ? undefined : additionalHosts,
-                                });
-                            }}
-                        />
-                        <TextField
-                            label={t('extension.settings.pages.syncAllowedAtPath')}
-                            value={overrides?.syncAllowedAtPath ?? defaultPageConfig.syncAllowedAtPath ?? ''}
-                            onChange={(e) => handleOverrideFieldChanged('syncAllowedAtPath', e.target.value)}
-                        />
-                        <TextField
-                            label={t('extension.settings.pages.syncAllowedAtHash')}
-                            value={overrides?.syncAllowedAtHash ?? defaultPageConfig.syncAllowedAtHash ?? ''}
-                            onChange={(e) => handleOverrideFieldChanged('syncAllowedAtHash', e.target.value)}
-                        />
-                        {additionalControls}
-                        <LabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={
-                                        overrides?.searchShadowRootsForVideoElements ??
-                                        defaultPageConfig.searchShadowRootsForVideoElements ??
-                                        false
-                                    }
-                                    onChange={(e) =>
-                                        handleOverrideFieldChanged(
-                                            'searchShadowRootsForVideoElements',
-                                            e.target.checked
-                                        )
-                                    }
-                                />
-                            }
-                            label={t('extension.settings.pages.searchShadowRootsForVideoElements')}
-                            labelPlacement="start"
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={
-                                        overrides?.allowVideoElementsWithBlankSrc ??
-                                        defaultPageConfig.allowVideoElementsWithBlankSrc ??
-                                        false
-                                    }
-                                    onChange={(e) =>
-                                        handleOverrideFieldChanged('allowVideoElementsWithBlankSrc', e.target.checked)
-                                    }
-                                />
-                            }
-                            label={t('extension.settings.pages.allowVideoElementsWithBlankSrc')}
-                            labelPlacement="start"
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={overrides?.autoSyncEnabled ?? defaultPageConfig.autoSyncEnabled ?? false}
-                                    onChange={(e) => handleOverrideFieldChanged('autoSyncEnabled', e.target.checked)}
-                                />
-                            }
-                            label={t('extension.settings.pages.autoSyncEnabled')}
-                            labelPlacement="start"
-                        />
-                    </Stack>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={onClose}>{t('action.ok')}</Button>
-                </DialogActions>
-            </Dialog>
-        </>
+                            onPageChanged(pageKey, {
+                                ...page,
+                                additionalHosts: additionalHosts.length === 0 ? undefined : additionalHosts,
+                            });
+                        }}
+                    />
+                    <TextField
+                        label={t('extension.settings.pages.syncAllowedAtPath')}
+                        value={overrides?.syncAllowedAtPath ?? defaultPageConfig.syncAllowedAtPath ?? ''}
+                        onChange={(e) => handleOverrideFieldChanged('syncAllowedAtPath', e.target.value)}
+                    />
+                    <TextField
+                        label={t('extension.settings.pages.syncAllowedAtHash')}
+                        value={overrides?.syncAllowedAtHash ?? defaultPageConfig.syncAllowedAtHash ?? ''}
+                        onChange={(e) => handleOverrideFieldChanged('syncAllowedAtHash', e.target.value)}
+                    />
+                    {additionalControls}
+                    <LabelWithHoverEffect
+                        control={
+                            <Switch
+                                checked={
+                                    overrides?.searchShadowRootsForVideoElements ??
+                                    defaultPageConfig.searchShadowRootsForVideoElements ??
+                                    false
+                                }
+                                onChange={(e) =>
+                                    handleOverrideFieldChanged(
+                                        'searchShadowRootsForVideoElements',
+                                        e.target.checked
+                                    )
+                                }
+                            />
+                        }
+                        label={t('extension.settings.pages.searchShadowRootsForVideoElements')}
+                        labelPlacement="start"
+                    />
+                    <LabelWithHoverEffect
+                        control={
+                            <Switch
+                                checked={
+                                    overrides?.allowVideoElementsWithBlankSrc ??
+                                    defaultPageConfig.allowVideoElementsWithBlankSrc ??
+                                    false
+                                }
+                                onChange={(e) =>
+                                    handleOverrideFieldChanged('allowVideoElementsWithBlankSrc', e.target.checked)
+                                }
+                            />
+                        }
+                        label={t('extension.settings.pages.allowVideoElementsWithBlankSrc')}
+                        labelPlacement="start"
+                    />
+                    <LabelWithHoverEffect
+                        control={
+                            <Switch
+                                checked={overrides?.autoSyncEnabled ?? defaultPageConfig.autoSyncEnabled ?? false}
+                                onChange={(e) => handleOverrideFieldChanged('autoSyncEnabled', e.target.checked)}
+                            />
+                        }
+                        label={t('extension.settings.pages.autoSyncEnabled')}
+                        labelPlacement="start"
+                    />
+                </Stack>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>{t('action.ok')}</Button>
+            </DialogActions>
+        </Dialog>
     );
 };
 

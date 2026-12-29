@@ -125,48 +125,44 @@ export function WaniKaniSettings({
         return () => clearTimeout(timeout);
     }, [pendingDictionaryWaniKaniApiToken, requestDictionaryWaniKaniUserInfo]);
 
-    return (
+    return supportsDictionaryWaniKani ? (
         <>
-            {supportsDictionaryWaniKani && (
-                <>
-                    <SettingsSection>{t('settings.dictionaryWaniKaniSection')}</SettingsSection>
-                    {waniKaniUserInfo && (
-                        <Typography variant="body2" color="textSecondary">
-                            {`${waniKaniUserInfo.data.username}: ${waniKaniUserInfo.data.level}/${
-                                waniKaniUserInfo.data.subscription.max_level_granted ?? '?'
-                            }`}
-                        </Typography>
-                    )}
-                    <SettingsTokenField
-                        label={t('settings.dictionaryWaniKaniApiToken')}
-                        value={selectedDictionary.dictionaryWaniKaniApiToken}
-                        revealed={showDictionaryWaniKaniApiToken}
-                        toggle={toggleApiTokenVisibility}
-                        error={Boolean(dictionaryWaniKaniError)}
-                        helperText={dictionaryWaniKaniApiTokenHelperText}
-                        onChange={(apiToken) => {
-                            clearWaniKaniUserInfo();
-                            setPendingDictionaryWaniKaniApiToken(apiToken);
-                            updateTrack({ dictionaryWaniKaniApiToken: apiToken });
-                        }}
-                    >
-                        <Tooltip title="">
-                            <span>
-                                <IconButton
-                                    disabled={!selectedDictionary.dictionaryWaniKaniApiToken.trim()}
-                                    onClick={() =>
-                                        void requestDictionaryWaniKaniUserInfo(
-                                            selectedDictionary.dictionaryWaniKaniApiToken
-                                        )
-                                    }
-                                >
-                                    <RefreshIcon />
-                                </IconButton>
-                            </span>
-                        </Tooltip>
-                    </SettingsTokenField>
-                </>
+            <SettingsSection>{t('settings.dictionaryWaniKaniSection')}</SettingsSection>
+            {waniKaniUserInfo && (
+                <Typography variant="body2" color="textSecondary">
+                    {`${waniKaniUserInfo.data.username}: ${waniKaniUserInfo.data.level}/${
+                        waniKaniUserInfo.data.subscription.max_level_granted ?? '?'
+                    }`}
+                </Typography>
             )}
+            <SettingsTokenField
+                label={t('settings.dictionaryWaniKaniApiToken')}
+                value={selectedDictionary.dictionaryWaniKaniApiToken}
+                revealed={showDictionaryWaniKaniApiToken}
+                toggle={toggleApiTokenVisibility}
+                error={Boolean(dictionaryWaniKaniError)}
+                helperText={dictionaryWaniKaniApiTokenHelperText}
+                onChange={(apiToken) => {
+                    clearWaniKaniUserInfo();
+                    setPendingDictionaryWaniKaniApiToken(apiToken);
+                    updateTrack({ dictionaryWaniKaniApiToken: apiToken });
+                }}
+            >
+                <Tooltip title="">
+                    <span>
+                        <IconButton
+                            disabled={!selectedDictionary.dictionaryWaniKaniApiToken.trim()}
+                            onClick={() =>
+                                void requestDictionaryWaniKaniUserInfo(
+                                    selectedDictionary.dictionaryWaniKaniApiToken
+                                )
+                            }
+                        >
+                            <RefreshIcon />
+                        </IconButton>
+                    </span>
+                </Tooltip>
+            </SettingsTokenField>
         </>
-    );
+    ) : null;
 }
