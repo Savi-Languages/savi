@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ExtensionMessage } from '@/player';
-import {
-    useChromeExtension,
-    type AsbplayerComponent,
-} from '@/player/hooks/use-chrome-extension';
+import { useChromeExtension, type AsbplayerComponent } from '@/player/hooks/use-chrome-extension';
 import { DictionaryProvider } from '@/lib/dictionary-db';
 import { SettingsProvider, type AsbplayerSettings } from '@/lib/settings';
 import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-storage';

@@ -7,8 +7,7 @@ import Paper from '@mui/material/Paper';
 import { StyledEngineProvider } from '@mui/material/styles';
 
 const SidePanelUi = () => {
-    const { dictionaryProvider, settingsProvider, settings, extension } =
-        useExtensionSurfaceSettings('sidePanel');
+    const { dictionaryProvider, settingsProvider, settings, extension } = useExtensionSurfaceSettings('sidePanel');
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);
 
     if (!settings || theme === undefined) {

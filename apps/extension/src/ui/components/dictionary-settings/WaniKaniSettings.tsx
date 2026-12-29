@@ -153,9 +153,7 @@ export function WaniKaniSettings({
                         <IconButton
                             disabled={!selectedDictionary.dictionaryWaniKaniApiToken.trim()}
                             onClick={() =>
-                                void requestDictionaryWaniKaniUserInfo(
-                                    selectedDictionary.dictionaryWaniKaniApiToken
-                                )
+                                void requestDictionaryWaniKaniUserInfo(selectedDictionary.dictionaryWaniKaniApiToken)
                             }
                         >
                             <RefreshIcon />

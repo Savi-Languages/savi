@@ -159,10 +159,7 @@ const DefaultPageSettingsForm = ({
                                     false
                                 }
                                 onChange={(e) =>
-                                    handleOverrideFieldChanged(
-                                        'searchShadowRootsForVideoElements',
-                                        e.target.checked
-                                    )
+                                    handleOverrideFieldChanged('searchShadowRootsForVideoElements', e.target.checked)
                                 }
                             />
                         }

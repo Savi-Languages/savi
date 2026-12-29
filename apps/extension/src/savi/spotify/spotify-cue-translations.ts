@@ -165,7 +165,8 @@ export class SpotifyCueTranslations {
         try {
             if (typeof browser !== 'undefined') {
                 const stored = (await browser.storage.local.get(persistentKey))[persistentKey] as
-                    { text?: unknown } | undefined;
+                    | { text?: unknown }
+                    | undefined;
                 if (typeof stored?.text === 'string' && stored.text.trim() && stored.text.length <= 12000) {
                     return stored.text;
                 }
