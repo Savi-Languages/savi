@@ -16,12 +16,17 @@ final class CaptureStore {
     final String id, state, error, sessionId;
     final int partNumber;
     final long createdAt, durationMs;
-    Entry(String id, Properties p, String active) {
+    Entry(String id, Properties p, String active, File audio) {
       this.id=id; String saved=p.getProperty("state","interrupted");
       state=saved.equals("recording")&&!id.equals(active)?"interrupted":saved;
       error=p.getProperty("error","");
       createdAt=Long.parseLong(p.getProperty("createdAt","0"));
-      durationMs=Long.parseLong(p.getProperty("durationMs","0"));
+      // An interrupted writer never published the final duration. The review
+      // reader validates the PCM header before offering these samples.
+      long bytes = state.equals("interrupted") ? audio.length() - 44 : 0;
+      durationMs = bytes > 0 && bytes <= MAX_BYTES && bytes % 2 == 0
+          ? bytes * 1000L / (CaptureWavWriter.RATE * 2)
+          : Long.parseLong(p.getProperty("durationMs","0"));
       sessionId=p.getProperty("sessionId","");
       partNumber=Integer.parseInt(p.getProperty("partNumber","0"));
     }
@@ -67,7 +72,12 @@ final class CaptureStore {
   }
   synchronized List<Entry> list(String active) throws IOException {
     List<Entry> entries=new ArrayList<>();File[] files=directory.listFiles((d,n)->n.endsWith(".properties"));
-    if(files!=null)for(File f:files){String id=f.getName().replace(".properties","");try{entries.add(new Entry(id,read(id),active));}catch(IllegalArgumentException ignored){}}
+    if (files != null) for (File f : files) {
+      String id = f.getName().replace(".properties", "");
+      try {
+        entries.add(new Entry(id, read(id), active, audio(id)));
+      } catch (IllegalArgumentException ignored) {}
+    }
     entries.sort((a,b)->Long.compare(b.createdAt,a.createdAt));return entries;
   }
   synchronized void remove(String id,String active) throws IOException {

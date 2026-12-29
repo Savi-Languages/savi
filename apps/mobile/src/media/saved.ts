@@ -13,7 +13,7 @@ import {
   inspectFile,
 } from "./storage";
 
-type SavedEpisode = { episode: DriveEpisode; sizes: number[] };
+export type SavedEpisode = { episode: DriveEpisode; sizes: number[] };
 export async function fileSizes(
   ep: LibraryEpisode,
   owner: string,
@@ -69,15 +69,28 @@ export async function writeSaved(entries: SavedEpisode[], owner: string) {
     value: JSON.stringify(entries),
   });
 }
-export async function indexed(ep: LibraryEpisode, owner: string) {
+export function sameFiles(
+  ep: LibraryEpisode,
+  stored: DriveEpisode,
+  coreOnly = false,
+) {
   const files = episodeFiles(ep);
+  const saved = episodeFiles(driveLibraryEpisode(stored));
+  return (
+    JSON.stringify(coreOnly ? files.slice(0, 2) : files) ===
+    JSON.stringify(coreOnly ? saved.slice(0, 2) : saved)
+  );
+}
+export async function indexed(
+  ep: LibraryEpisode,
+  owner: string,
+  coreOnly = false,
+) {
   const saved = (await readSaved(owner)).find(
     ({ episode }) => episode.captureId === ep.drive!.captureId,
   );
-  if (!saved) return false;
-  const stored = episodeFiles(driveLibraryEpisode(saved.episode));
-  if (JSON.stringify(files) !== JSON.stringify(stored)) return false;
-  const sizes = await fileSizes(ep, owner);
+  if (!saved || !sameFiles(ep, saved.episode, coreOnly)) return false;
+  const sizes = await fileSizes(ep, owner, coreOnly);
   return sizes.every((size, i) => size === saved.sizes[i]);
 }
 export async function verifyFiles(

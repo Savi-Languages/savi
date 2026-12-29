@@ -127,6 +127,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         });
         try {
           onProgress(`Downloading ${selected.label}…`);
+          check();
           await FileTransfer.downloadFile({
             url: modelUrlRemote,
             path: partialUrl,
@@ -150,13 +151,16 @@ export const nativeTranscription: ReadingTranscriptionHost = {
             path: modelPath,
             directory: Directory.Data,
           }).catch(() => {});
+          check();
           await Filesystem.rename({
             from: partial,
             to: modelPath,
             directory: Directory.Data,
           });
         } finally {
-          await listener.remove();
+          await listener.remove().catch(() => {
+            // The partial download still needs cleanup if the bridge closed.
+          });
           await Filesystem.deleteFile({
             path: partial,
             directory: Directory.Data,

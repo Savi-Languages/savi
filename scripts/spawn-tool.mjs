@@ -79,7 +79,7 @@ export function resolveTool(
 }
 
 /** Run `command` with `args`, forwarding stdio and the child's exit code. */
-export function spawnTool(command, args, { env, onExit } = {}) {
+export function spawnTool(command, args, { env, onExit, onError } = {}) {
   const program = resolveTool(command, { env: env ?? process.env });
   const useShell = needsShell(program);
   const child = spawn(program, useShell ? args.map(quoteForCmd) : args, {
@@ -91,7 +91,8 @@ export function spawnTool(command, args, { env, onExit } = {}) {
   });
   child.on("error", (err) => {
     console.error(`could not run ${program}: ${err.message}`);
-    process.exit(1);
+    if (onError) onError(err);
+    else process.exit(1);
   });
   // Forward the child's fate, signals included: Ctrl-C should end the dev
   // server, not orphan it.

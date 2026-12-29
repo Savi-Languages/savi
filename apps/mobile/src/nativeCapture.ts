@@ -33,7 +33,9 @@ export async function captureFile(
   id: string,
   signal: AbortSignal,
   partNumber?: number,
+  state?: CaptureEntry["state"],
 ): Promise<File> {
+  signal.throwIfAborted();
   const { url } = await capture.audio({ owner, id });
   signal.throwIfAborted();
   // Capacitor iOS serves media as URLResponse (no HTTP status) unless Range is
@@ -48,13 +50,15 @@ export async function captureFile(
   if (bytes.byteLength <= 44 || bytes.byteLength > 19_200_044)
     throw Error("This recording has no usable audio");
   const header = new DataView(bytes);
+  const payload = bytes.byteLength - 44;
+  const declared = header.getUint32(40, true);
   const text = (offset: number, count: number) =>
     String.fromCharCode(...new Uint8Array(bytes, offset, count));
   if (
     text(0, 4) !== "RIFF" ||
     text(8, 8) !== "WAVEfmt " ||
     text(36, 4) !== "data" ||
-    header.getUint32(4, true) !== bytes.byteLength - 8 ||
+    header.getUint32(4, true) !== declared + 36 ||
     header.getUint32(16, true) !== 16 ||
     header.getUint16(20, true) !== 1 ||
     header.getUint16(22, true) !== 1 ||
@@ -62,10 +66,19 @@ export async function captureFile(
     header.getUint32(28, true) !== 32000 ||
     header.getUint16(32, true) !== 2 ||
     header.getUint16(34, true) !== 16 ||
-    header.getUint32(40, true) !== bytes.byteLength - 44 ||
-    bytes.byteLength % 2 !== 0
+    declared > payload ||
+    declared % 2 !== 0 ||
+    payload % 2 !== 0
   )
     throw Error("This recording has no usable audio");
+  if (declared !== payload) {
+    // Android checkpoints lengths once per second. A process exit can leave
+    // complete PCM frames after that checkpoint. Fix only the review copy.
+    if (capturePlatform !== "android" || state !== "interrupted")
+      throw Error("This recording has no usable audio");
+    header.setUint32(4, payload + 36, true);
+    header.setUint32(40, payload, true);
+  }
   return new File(
     [bytes],
     partNumber

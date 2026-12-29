@@ -7,6 +7,24 @@ import static org.junit.Assert.*;
 
 public class CaptureStoreTest {
   @Rule public TemporaryFolder temp = new TemporaryFolder();
+  @Test public void interruptedPartReportsAllWrittenSamples() throws Exception {
+    CaptureStore store = new CaptureStore(temp.getRoot(), "owner");
+    String id = store.create();
+    CaptureWavWriter writer = new CaptureWavWriter(store.audio(id), 64000);
+    try {
+      writer.write(new short[16000], 16000);
+      writer.write(new short[8000], 8000);
+      assertEquals("recording", store.list(id).get(0).state);
+      assertEquals(0, store.list(id).get(0).durationMs);
+      // Simulate restart before the next header checkpoint or finish.
+      CaptureStore.Entry part = store.list(null).get(0);
+      assertEquals("interrupted", part.state);
+      assertEquals(1500, part.durationMs);
+      assertEquals(48044, store.audio(id).length());
+    } finally {
+      writer.finish();
+    }
+  }
   @Test public void isolatesOwnersAndRejectsTraversal() throws Exception {
     CaptureStore a = new CaptureStore(temp.getRoot(), "owner-a"), b = new CaptureStore(temp.getRoot(), "owner-b");
     String id=a.create();

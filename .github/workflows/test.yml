@@ -33,6 +33,15 @@ on:
         description: Skip macOS on feature branches. Keep Ubuntu and Windows.
         type: boolean
         default: false
+      macos_probe:
+        description: Run only the macOS Rust check on a feature branch
+        type: choice
+        default: "off"
+        options:
+          - "off"
+          - macos-15
+          - macos-15-intel
+          - macos-26
       browser_probe:
         description: >-
           Diagnostic only: run Reading playback tests without Rust/build checks
@@ -45,7 +54,9 @@ on:
 concurrency:
   group: >-
     tests-${{ github.ref }}-${{
-    inputs.browser_probe && 'probe' || 'full' }}
+    inputs.browser_probe && 'probe' ||
+    startsWith(inputs.macos_probe, 'macos-') && inputs.macos_probe ||
+    'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -53,6 +64,11 @@ permissions:
 
 jobs:
   mobile-review:
+    if: >-
+      ${{ inputs.browser_probe ||
+          github.ref == 'refs/heads/main' ||
+          !startsWith(github.ref, 'refs/heads/') ||
+          !startsWith(inputs.macos_probe, 'macos-') }}
     name: >-
       ${{ inputs.browser_probe && 'browser diagnostic' || 'mobile review' }}
       (Chromium + WebKit, shard ${{ matrix.shard }}/12)
@@ -97,7 +113,11 @@ jobs:
           retention-days: 7
 
   rust:
-    if: ${{ !inputs.browser_probe }}
+    if: >-
+      ${{ !inputs.browser_probe &&
+          (github.ref == 'refs/heads/main' ||
+           !startsWith(github.ref, 'refs/heads/') ||
+           !startsWith(inputs.macos_probe, 'macos-')) }}
     # savi-core and savi-cloud, on the cheapest runner, every push.
     #
     # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
@@ -334,6 +354,7 @@ jobs:
           GATE_EVENT: ${{ github.event_name }}
           GATE_REF: ${{ github.ref }}
           GATE_WINDOWS_ONLY: ${{ inputs.windows_only }}
+          GATE_MACOS_PROBE: ${{ inputs.macos_probe }}
           # The commit before the push and the pushed one. (A manual run has
           # no `before`, but the script short-circuits to `true` for it.)
           BASE: ${{ github.event.before }}
@@ -412,7 +433,11 @@ jobs:
         run: pnpm test:desktop-shell
 
   typescript:
-    if: ${{ !inputs.browser_probe }}
+    if: >-
+      ${{ !inputs.browser_probe &&
+          (github.ref == 'refs/heads/main' ||
+           !startsWith(github.ref, 'refs/heads/') ||
+           !startsWith(inputs.macos_probe, 'macos-')) }}
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
     # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
     # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above

@@ -13,6 +13,10 @@ if (!["ios", "ios-device", "android", "all"].includes(target))
     "Usage: node apps/mobile/scripts/build.mjs [ios|ios-device|android|all] " +
       "[--qa]",
   );
+if (target !== "android" && process.platform !== "darwin")
+  throw Error(
+    "iOS requires macOS with Xcode. Use pnpm build:android on this host.",
+  );
 if (target === "ios-device" && !process.env.SAVI_DEVELOPMENT_TEAM)
   throw Error(
     "Set SAVI_DEVELOPMENT_TEAM to an existing Apple development team.",

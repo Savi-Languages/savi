@@ -32,6 +32,9 @@ vi.mock("@capacitor/core", () => ({
 }));
 vi.mock("@capacitor/preferences", () => ({
   Preferences: {
+    remove: async ({ key }: { key: string }) => {
+      m.preferences.delete(key);
+    },
     get: async ({ key }: { key: string }) => ({
       value: m.preferences.get(key) ?? null,
     }),
@@ -57,7 +60,8 @@ vi.mock("@capacitor/filesystem", () => ({
     stat: async ({ path, directory }: { path: string; directory: string }) => {
       m.stat(path);
       const key = directory + "/" + path;
-      if (!m.files.has(key)) throw Error("missing");
+      if (!m.files.has(key))
+        throw Object.assign(Error("missing"), { code: "OS-PLUG-FILE-0008" });
       return { size: m.files.get(key)!.length };
     },
     rmdir: async ({ path, directory }: { path: string; directory: string }) => {
@@ -309,6 +313,15 @@ it(
   },
 );
 
+it("never downloads a missing transcript during local search", async () => {
+  await expect(mobileDownloads.savedSidecar(ep)).rejects.toThrow(/unavailable/);
+  expect(m.download).not.toHaveBeenCalled();
+  await mobileDownloads.download(ep);
+  m.download.mockClear();
+  expect((await mobileDownloads.savedSidecar(ep)).lines).toBeDefined();
+  expect(m.download).not.toHaveBeenCalled();
+});
+
 it(
   "does not publish a recording whose " + "verified sidecar cannot be read",
   async () => {
@@ -434,3 +447,167 @@ it(
     expect(tail.next).toBeUndefined();
   },
 );
+
+it("pins a complete pair across an interrupted refresh and retry", async () => {
+  const { mobileSidecar } = await import("./mediaCache");
+  const saved = { ...ep, playback: "saved" as const };
+  const next = {
+    ...saved,
+    drive: { ...ep.drive!, audioRevision: "v2", sidecarRevision: "s2" },
+  };
+  await mobileDownloads.download(ep);
+  const first = await mobileAudio(saved);
+  const normal = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(normal).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(next)).rejects.toThrow();
+  m.download.mockClear();
+  await expect(mobileAudio(next)).rejects.toThrow(/unavailable/);
+  await expect(mobileSidecar(next)).rejects.toThrow(/unavailable/);
+  expect((await mobileAudio(saved)).url).toBe(first.url);
+  expect((await mobileSidecar(saved)).lines).toEqual([]);
+  expect(m.download).not.toHaveBeenCalled();
+  await mobileDownloads.download(next);
+  expect((await mobileAudio(next)).url).not.toBe(first.url);
+  await expect(mobileAudio(saved)).rejects.toThrow(/unavailable/);
+  const live = { ...next, playback: "drive" as const };
+  expect((await mobileAudio(live)).url).toContain("/CACHE/");
+  expect((await mobileSidecar(live)).lines).toEqual([]);
+});
+
+it("plays the committed copy during a slow replacement", async () => {
+  const saved = { ...ep, playback: "saved" as const };
+  await mobileDownloads.download(ep);
+  const old = await mobileAudio(saved);
+  const normal = m.download.getMockImplementation()!;
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const begin = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  m.download.mockImplementationOnce(async (...args) => {
+    started();
+    await gate;
+    return normal(...args);
+  });
+  const refresh = mobileDownloads.download({
+    ...ep,
+    drive: { ...ep.drive!, audioRevision: "v2" },
+  });
+  await begin;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ready = await Promise.race([
+      Promise.all([mobileAudio(saved), mobileDownloads.savedSidecar(saved)]),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 2000);
+      }),
+    ]);
+    expect(ready?.[0]).toEqual(old);
+    expect(ready?.[1].lines).toEqual([]);
+  } finally {
+    clearTimeout(timer);
+    release();
+    await refresh;
+  }
+  await expect(mobileAudio(saved)).rejects.toThrow(/unavailable/);
+});
+
+it("accounts for interrupted bytes and retires superseded files", async () => {
+  const bytes = () =>
+    [...m.files.values()].reduce((total, data) => total + data.length, 0);
+  const update = (revision: string) => ({
+    ...ep,
+    drive: {
+      ...ep.drive!,
+      audioRevision: revision,
+      sidecarRevision: revision,
+    },
+  });
+  await mobileDownloads.download(ep);
+  const normal = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(normal).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(update("v2"))).rejects.toThrow();
+  expect(m.files.size).toBe(3);
+  expect(await mobileDownloads.storageBytes()).toBe(bytes());
+  await mobileDownloads.download(update("v3"));
+  expect(m.files.size).toBe(2);
+  expect(await mobileDownloads.storageBytes()).toBe(bytes());
+});
+
+it("retries a malformed transcript with fresh bytes", async () => {
+  const normal = m.download.getMockImplementation()!;
+  m.download
+    .mockImplementationOnce(normal)
+    .mockImplementationOnce(async ({ path }: { path: string }) =>
+      m.files.set(path.replace("file:///", ""), "{"),
+    );
+  await expect(mobileDownloads.download(ep)).rejects.toThrow();
+  expect(await mobileDownloads.list()).toEqual([]);
+  await mobileDownloads.download(ep);
+  expect((await mobileDownloads.savedSidecar(ep)).lines).toEqual([]);
+  expect(m.download).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the saved pair playable if an optional recap is lost", async () => {
+  const saved = {
+    ...ep,
+    playback: "saved" as const,
+    drive: {
+      ...ep.drive!,
+      audioRevision: "a".repeat(32),
+      sidecarRevision: "a".repeat(32),
+      recapFileId: "recap",
+      recapRevision: "a".repeat(32),
+    },
+  };
+  await mobileDownloads.download(saved);
+  const source = await mobileAudio(saved);
+  const key = [...m.files.keys()].find(
+    (k) => k.endsWith(".m4a") && !source.url.endsWith(k),
+  )!;
+  expect(m.files.delete(key)).toBe(true);
+  m.download.mockClear();
+  expect(await mobileDownloads.list()).toEqual([saved.drive]);
+  expect(await mobileDownloads.has(saved)).toBe(true);
+  expect((await mobileAudio(saved)).url).toBe(source.url);
+  expect((await mobileDownloads.savedSidecar(saved)).lines).toEqual([]);
+  await expect(mobileDownloads.verify(saved)).rejects.toThrow();
+  expect(m.download).not.toHaveBeenCalled();
+});
+
+it("keeps shared assets when removing only one recording", async () => {
+  const other = {
+    ...ep,
+    drive: { ...ep.drive!, captureId: "other", sidecarFileId: "sidecar-2" },
+  };
+  await mobileDownloads.download(ep);
+  await mobileDownloads.download(other);
+  const bytes = () =>
+    [...m.files.values()].reduce((sum, v) => sum + v.length, 0);
+  const usage = await mobileDownloads.storageBytes();
+  await mobileDownloads.remove(ep);
+  expect(await mobileDownloads.has(other)).toBe(true);
+  expect(await mobileDownloads.list()).toEqual([other.drive]);
+  expect(await mobileDownloads.storageBytes()).toBe(bytes());
+  expect(usage).toBeGreaterThan(bytes());
+  expect(usage).toBe(bytes() + JSON.stringify({ lines: [] }).length);
+  await mobileDownloads.remove(other);
+  expect(m.files.size).toBe(0);
+});
+
+it("does not remove a refreshed copy from an older selection", async () => {
+  const newer = {
+    ...ep,
+    drive: { ...ep.drive!, audioFileId: "audio-2", audioRevision: "v2" },
+  };
+  await mobileDownloads.download(ep);
+  await mobileDownloads.download(newer);
+  await expect(mobileDownloads.remove(ep)).rejects.toThrow(/changed/);
+  expect(await mobileDownloads.has(newer)).toBe(true);
+  expect(await mobileDownloads.list()).toEqual([newer.drive]);
+  await mobileDownloads.remove(newer);
+  expect(m.files.size).toBe(0);
+});

@@ -5,6 +5,9 @@ const m = vi.hoisted(() => ({
   transcribe: vi.fn(),
   verify: vi.fn(),
   remove: vi.fn(),
+  rename: vi.fn(),
+  write: vi.fn(),
+  listen: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
   capacity: vi.fn(),
@@ -32,16 +35,16 @@ vi.mock("@capacitor/filesystem", () => ({
   Filesystem: {
     mkdir: async () => {},
     getUri: async ({ path }: { path: string }) => ({ uri: "file:///" + path }),
-    writeFile: async () => {},
+    writeFile: (...a: unknown[]) => m.write(...a),
     appendFile: async () => {},
-    rename: async () => {},
+    rename: (...a: unknown[]) => m.rename(...a),
     deleteFile: (...a: unknown[]) => m.remove(...a),
   },
 }));
 vi.mock("@capacitor/file-transfer", () => ({
   FileTransfer: {
     downloadFile: (...a: unknown[]) => m.download(...a),
-    addListener: async () => ({ remove: async () => {} }),
+    addListener: () => m.listen(),
   },
 }));
 import { nativeTranscription } from "./nativeTranscription";
@@ -50,6 +53,9 @@ beforeEach(() => {
   m.owner = "alice";
   m.valid = true;
   m.remove.mockResolvedValue(undefined);
+  m.listen.mockResolvedValue({ remove: async () => {} });
+  m.write.mockResolvedValue(undefined);
+  m.rename.mockResolvedValue(undefined);
   m.cancel.mockResolvedValue(undefined);
   m.capacity.mockResolvedValue(undefined);
   m.verify.mockImplementation(async () => ({ valid: m.valid }));
@@ -259,5 +265,46 @@ it.each([
         modelUrl: `file:///models/${file}`,
       }),
     );
+  },
+);
+
+it.each(["cancel", "account", "before install", "before transfer"])(
+  "drops pending downloads safely on %s and allows a retry",
+  async (stage) => {
+    const controller = new AbortController();
+    m.verify.mockResolvedValueOnce({ valid: false });
+    if (stage === "before transfer")
+      m.listen.mockImplementationOnce(async () => {
+        controller.abort();
+        return { remove: async () => {} };
+      });
+    else if (stage === "before install")
+      m.remove.mockImplementationOnce(async () => controller.abort());
+    else
+      m.download.mockImplementationOnce(async () => {
+        if (stage === "cancel") controller.abort();
+        else m.owner = "bob";
+      });
+    const run = (signal: AbortSignal) =>
+      nativeTranscription.transcribe(
+        audio(),
+        "en",
+        "native-tiny",
+        () => {},
+        signal,
+      );
+    await expect(run(controller.signal)).rejects.toThrow();
+    expect(m.rename).not.toHaveBeenCalled();
+    expect(m.write).not.toHaveBeenCalled();
+    expect(m.transcribe).not.toHaveBeenCalled();
+    expect(m.remove).toHaveBeenCalledWith(
+      expect.objectContaining({ path: expect.stringMatching(/\.partial$/) }),
+    );
+    const transfers = stage === "before transfer" ? 0 : 1;
+    expect(m.download).toHaveBeenCalledTimes(transfers);
+    m.owner = "alice";
+    const doc = await run(new AbortController().signal);
+    expect(doc.sentences[0].text).toBe("Hello.");
+    expect(m.download).toHaveBeenCalledTimes(transfers);
   },
 );

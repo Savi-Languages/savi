@@ -5,6 +5,7 @@ import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import { configureAnkiKnowledgeReader } from "@ui/lib/ankiKnowledge";
 import { nativeAnkiEvidence } from "./nativeAnkiEvidence";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
+import { clearShareOwner, listenForShares } from "./nativeInbox";
 import NativeCapturePanel from "./NativeCapturePanel";
 import { capture, captureAvailable } from "./nativeCapture";
 import { configureReadingTranscription } from "@ui/lib/readingImportMedia";
@@ -113,8 +114,10 @@ const authCallback = auth
 
 // Auth removal (including expiry) invalidates resumable controls even if the
 // player service is not alive. Do not tie this to an Activity cleanup effect.
-auth?.auth.onAuthStateChange((event) => {
+auth?.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_OUT") void selectPlaybackAccount("");
+  if (event === "SIGNED_OUT" || (event === "INITIAL_SESSION" && !session))
+    void clearShareOwner();
 });
 
 function AccountApp({
@@ -133,8 +136,10 @@ function AccountApp({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    const stopSharing = listenForShares(owner);
     if (captureAvailable) void capture.selectOwner({ owner }).catch(() => {});
     return () => {
+      stopSharing();
       stopAccountPlayback();
       if (captureAvailable)
         void capture.selectOwner({ owner: "" }).catch(() => {});
@@ -223,11 +228,7 @@ function AccountApp({
               )
             : undefined
         }
-        onSignOut={() => {
-          void selectPlaybackAccount("")
-            .then(signOut)
-            .catch(() => setError(true));
-        }}
+        onSignOut={signOut}
         openExternal={(url) => void Browser.open({ url })}
       />
     </>
@@ -280,6 +281,10 @@ function MobileApp() {
       </div>
       <AuthGate
         client={auth}
+        beforeSignOut={async () => {
+          await Promise.all([selectPlaybackAccount(""), clearShareOwner()]);
+          return true;
+        }}
         signOutSession={authCallback?.signOut}
         signedIn={(session, signOut) => (
           <AccountApp

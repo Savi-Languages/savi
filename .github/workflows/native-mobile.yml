@@ -19,6 +19,13 @@ on:
         description: Run only the Android QA build for this manual check
         type: boolean
         default: false
+      ios_runner:
+        description: Choose a hosted Mac for manual iOS QA
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15-intel
 permissions:
   contents: read
 concurrency:
@@ -58,12 +65,14 @@ jobs:
           test "$("$analyzer" manifest application-id "$apk")" = \
             com.savilanguages.mobile.qa
           unzip -p "$apk" assets/public/index.html > /dev/null
-          for abi in arm64-v8a x86_64; do
+          for abi in armeabi-v7a arm64-v8a x86_64; do
             unzip -p "$apk" "lib/$abi/libsavi_transcription.so" > /dev/null
           done
   ios:
     if: github.event_name == 'push' || !inputs.android_only
-    runs-on: macos-latest
+    runs-on: >-
+      ${{ inputs.ios_runner == 'macos-15-intel' && 'macos-15-intel'
+          || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
