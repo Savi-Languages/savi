@@ -92,76 +92,74 @@ export function AnkiStatisticsSection({
             {snapshot.available === false ? (
                 <Typography color="text.secondary">{unavailableMessage}</Typography>
             ) : (
-                <>
-                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                        {snapshot.deckSnapshots.length === 0 ? (
-                            <Typography color="text.secondary">{emptyDeckBreakdownMessage}</Typography>
-                        ) : (
-                            snapshot.deckSnapshots.map((deckSnapshot) => (
-                                <Box
-                                    key={deckSnapshot.deckName}
-                                    sx={{
-                                        p: 1.5,
-                                        borderRadius: 1,
-                                        border: '1px solid',
-                                        borderColor: 'divider',
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        gap: 1.5,
-                                    }}
-                                >
-                                    <StatisticsSectionSubHeading>{deckSnapshot.deckName}</StatisticsSectionSubHeading>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    {snapshot.deckSnapshots.length === 0 ? (
+                        <Typography color="text.secondary">{emptyDeckBreakdownMessage}</Typography>
+                    ) : (
+                        snapshot.deckSnapshots.map((deckSnapshot) => (
+                            <Box
+                                key={deckSnapshot.deckName}
+                                sx={{
+                                    p: 1.5,
+                                    borderRadius: 1,
+                                    border: '1px solid',
+                                    borderColor: 'divider',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 1.5,
+                                }}
+                            >
+                                <StatisticsSectionSubHeading>{deckSnapshot.deckName}</StatisticsSectionSubHeading>
 
-                                    <StatBoxes
-                                        keyPrefix={deckSnapshot.deckName}
-                                        stats={[
-                                            { label: dueByTodayLabel, value: deckSnapshot.dueCounts.today },
-                                            { label: dueByTomorrowLabel, value: deckSnapshot.dueCounts.tomorrow },
-                                            { label: dueByWeekLabel, value: deckSnapshot.dueCounts.week },
-                                            { label: suspendedCardsLabel, value: deckSnapshot.suspendedCards },
-                                        ]}
-                                    />
+                                <StatBoxes
+                                    keyPrefix={deckSnapshot.deckName}
+                                    stats={[
+                                        { label: dueByTodayLabel, value: deckSnapshot.dueCounts.today },
+                                        { label: dueByTomorrowLabel, value: deckSnapshot.dueCounts.tomorrow },
+                                        { label: dueByWeekLabel, value: deckSnapshot.dueCounts.week },
+                                        { label: suspendedCardsLabel, value: deckSnapshot.suspendedCards },
+                                    ]}
+                                />
 
-                                    {deckSnapshot.modelSnapshots.length > 0 && (
-                                        <Box>
-                                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-                                                {deckSnapshot.modelSnapshots.map((modelSnapshot) => (
-                                                    <Box
-                                                        key={`${deckSnapshot.deckName}-${modelSnapshot.modelName}`}
-                                                        sx={{
-                                                            p: 1.5,
-                                                            borderRadius: 1,
-                                                            border: '1px solid',
-                                                            borderColor: 'divider',
-                                                            display: 'flex',
-                                                            flexDirection: 'column',
-                                                            gap: 1,
-                                                        }}
-                                                    >
-                                                        <StatisticsSectionSubHeading>
-                                                            {modelSnapshot.modelName}
-                                                        </StatisticsSectionSubHeading>
-                                                        <StatRow
-                                                            label={t('statistics.uniqueWords')}
-                                                            value={modelSnapshot.uniqueWords}
-                                                        />
-                                                        <ReviewFrequencyBuckets
-                                                            label={frequencyLabel}
-                                                            buckets={modelSnapshot.frequencyBuckets}
-                                                            totalConsideredCount={modelSnapshot.uniqueWords}
-                                                            statusColors={statusColors}
-                                                            statusLabels={statusLabels}
-                                                        />
-                                                    </Box>
-                                                ))}
-                                            </Box>
+                                {deckSnapshot.modelSnapshots.length > 0 && (
+                                    <Box>
+                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                                            {deckSnapshot.modelSnapshots.map((modelSnapshot) => (
+                                                <Box
+                                                    key={`${deckSnapshot.deckName}-${modelSnapshot.modelName}`}
+                                                    sx={{
+                                                        p: 1.5,
+                                                        borderRadius: 1,
+                                                        border: '1px solid',
+                                                        borderColor: 'divider',
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        gap: 1,
+                                                    }}
+                                                >
+                                                    <StatisticsSectionSubHeading>
+                                                        {modelSnapshot.modelName}
+                                                    </StatisticsSectionSubHeading>
+                                                    <StatRow
+                                                        label={t('statistics.uniqueWords')}
+                                                        value={modelSnapshot.uniqueWords}
+                                                    />
+                                                    <ReviewFrequencyBuckets
+                                                        label={frequencyLabel}
+                                                        buckets={modelSnapshot.frequencyBuckets}
+                                                        totalConsideredCount={modelSnapshot.uniqueWords}
+                                                        statusColors={statusColors}
+                                                        statusLabels={statusLabels}
+                                                    />
+                                                </Box>
+                                            ))}
                                         </Box>
-                                    )}
-                                </Box>
-                            ))
-                        )}
-                    </Box>
-                </>
+                                    </Box>
+                                )}
+                            </Box>
+                        ))
+                    )}
+                </Box>
             )}
         </Box>
     );

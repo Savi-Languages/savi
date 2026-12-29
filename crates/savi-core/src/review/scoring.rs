@@ -16,7 +16,6 @@ pub const REVIEW_HORIZON_DAYS: f64 = 90.0;
 /// Passive occurrences enumerated when taking the expectation over `K`.
 /// Beyond a couple of dozen in a window a card is saturated, so the remaining
 /// probability mass is assigned the last value rather than truncated away.
-#[cfg(test)]
 pub(super) const PASSIVE_K_MAX: usize = 24;
 
 /// Everything the comprehension objective needs beyond the card itself.
@@ -107,7 +106,7 @@ pub struct GainScorer {
     model: EncounterModel,
     /// Depth weights with the bare (unaided) terms scaled by
     /// `passive_efficacy`, used ONLY inside the counterfactual branches.
-    passive_weights: DepthWeights,
+    pub(super) passive_weights: DepthWeights,
 }
 
 impl GainScorer {

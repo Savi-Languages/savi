@@ -9,10 +9,9 @@ mod run_marker;
 #[path = "desktop/settings.rs"]
 mod settings;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-use capture_events::install_capture_fault_alerts;
 use capture_events::{
-    install_capture_event_relay, install_capture_warning_relay,
+    install_capture_event_relay, install_capture_fault_alerts,
+    install_capture_warning_relay,
 };
 use connection::{
     daemon_url, exempt_loopback_from_proxy, merged_no_proxy, pick_port,
@@ -234,6 +233,7 @@ fn log_drive_cycle(line: String) {
     eprintln!("[savi] drive sync: {line}");
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     exempt_loopback_from_proxy();
     tauri::Builder::default()

@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Make a capture that has stopped recording impossible to miss.
 ///
 /// A disk-full (or an unwritable library) kills recording while everything

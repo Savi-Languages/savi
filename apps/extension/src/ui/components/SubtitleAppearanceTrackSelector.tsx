@@ -15,29 +15,27 @@ export default function SubtitleAppearanceTrackSelector({ track, onTrackSelected
     const { t } = useTranslation();
 
     return (
-        <>
-            <SettingsTextField
-                select
-                fullWidth
-                color="primary"
-                variant="outlined"
-                size="small"
-                label={t('settings.subtitleTrack')!}
-                helperText={track === 'all' ? t('settings.subtitleTrackSelectorHelper') : undefined}
-                value={track}
-                onChange={(e) =>
-                    e.target.value === 'all' ? onTrackSelected('all') : onTrackSelected(Number(e.target.value) as Track)
-                }
-            >
-                <MenuItem value={'all'}>{t('settings.allSubtitleTracks')}</MenuItem>
-                {[...Array(maxTracks).keys()].map((i) => {
-                    return (
-                        <MenuItem key={i} value={i}>
-                            {t('settings.subtitleTrackChoice', { trackNumber: i + 1 })}
-                        </MenuItem>
-                    );
-                })}
-            </SettingsTextField>
-        </>
+        <SettingsTextField
+            select
+            fullWidth
+            color="primary"
+            variant="outlined"
+            size="small"
+            label={t('settings.subtitleTrack')!}
+            helperText={track === 'all' ? t('settings.subtitleTrackSelectorHelper') : undefined}
+            value={track}
+            onChange={(e) =>
+                e.target.value === 'all' ? onTrackSelected('all') : onTrackSelected(Number(e.target.value) as Track)
+            }
+        >
+            <MenuItem value={'all'}>{t('settings.allSubtitleTracks')}</MenuItem>
+            {[...Array(maxTracks).keys()].map((i) => {
+                return (
+                    <MenuItem key={i} value={i}>
+                        {t('settings.subtitleTrackChoice', { trackNumber: i + 1 })}
+                    </MenuItem>
+                );
+            })}
+        </SettingsTextField>
     );
 }

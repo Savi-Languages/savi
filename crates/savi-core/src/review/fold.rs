@@ -75,7 +75,6 @@ impl ReviewObservation {
 /// Routed on the source string for the same reason [`DepthWeights::
 /// bare_for_source`] is: it reclassifies an immutable log for free, with no
 /// new Level-1 context for an older reader to reject.
-#[cfg(test)]
 pub(super) fn is_deliberate_reveal(source: Option<&str>) -> bool {
     source.is_some_and(|s| s.starts_with("chat:"))
 }
