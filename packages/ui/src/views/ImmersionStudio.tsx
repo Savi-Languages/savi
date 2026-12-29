@@ -688,19 +688,12 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                     </span>
                     <Icon name="refresh" size={18} />
                   </button>
-                  {related.map((e) => (
-                    <button
-                      className="practice-selection"
-                      key={e.id}
-                      onClick={() => choose(e.id)}
-                    >
-                      <i className="practice-art" />
-                      <span>
-                        {e.title}
-                        <small>{e.show}</small>
-                      </span>
-                      <Icon name="forward" size={16} />
-                    </button>
+                  {related.map((item) => (
+                    <PracticeEpisodeRow
+                      key={item.id}
+                      episode={item}
+                      onChoose={choose}
+                    />
                   ))}
                   {!related.length && (
                     <p>No other recordings from this show were found.</p>
@@ -709,19 +702,12 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   <h2>Try another show</h2>
                   {episodes
                     .filter((e) => e.id !== episode.id && !related.includes(e))
-                    .map((e) => (
-                      <button
-                        className="practice-selection"
-                        key={e.id}
-                        onClick={() => choose(e.id)}
-                      >
-                        <i className="practice-art" />
-                        <span>
-                          {e.title}
-                          <small>{e.show}</small>
-                        </span>
-                        <Icon name="forward" size={16} />
-                      </button>
+                    .map((item) => (
+                      <PracticeEpisodeRow
+                        key={item.id}
+                        episode={item}
+                        onChoose={choose}
+                      />
                     ))}
                 </>
               )}
@@ -986,5 +972,27 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         </>
       )}
     </div>
+  );
+}
+
+function PracticeEpisodeRow({
+  episode,
+  onChoose,
+}: {
+  episode: { id: string; title: string; show?: string | null };
+  onChoose: (id: string) => void;
+}) {
+  return (
+    <button
+      className="practice-selection"
+      onClick={() => onChoose(episode.id)}
+    >
+      <i className="practice-art" />
+      <span>
+        {episode.title}
+        <small>{episode.show}</small>
+      </span>
+      <Icon name="forward" size={16} />
+    </button>
   );
 }

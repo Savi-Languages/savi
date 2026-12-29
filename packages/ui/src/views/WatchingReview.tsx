@@ -1,3 +1,7 @@
+import SubtitlePreferenceToggle from "./SubtitlePreferenceToggle";
+import {
+  useSubtitleReviewPreferences,
+} from "../lib/useSubtitleReviewPreferences";
 import ReviewPreparationOptions from "./ReviewPreparationOptions";
 import EpisodeDiscoveryPanel from "./EpisodeDiscoveryPanel";
 import { studyProgress } from "../lib/studyProgress";
@@ -121,13 +125,14 @@ export default function WatchingReview({
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [show, setShow] = useState<string | undefined>(initialShow);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [autoAdmit, setAutoAdmit] = useState(false);
-  const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
-  const [hoverEnabled, setHoverEnabled] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const subtitlePreferences = useSubtitleReviewPreferences({
+    episode: true,
+    enabled: preferencesOpen,
+  });
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [actionBusy, setBusy] = useState(false);
+  const busy = actionBusy || subtitlePreferences.saving;
   const [lastKnown, setLastKnown] = useState<WatchReviewItem>();
   const [knownPending, setKnownPending] = useState<string>();
   const busyRef = useRef(false);
@@ -236,22 +241,6 @@ export default function WatchingReview({
       });
     return legacyLoad.current;
   }
-  async function loadPreferences() {
-    setLoading(true);
-    try {
-      const { settings } = await api.getSettings();
-      if (!alive.current) return;
-      setAutoAdmit(settings.saviAutoAdmit?.value === true);
-      setRecordedHistoryComplete(
-        settings.saviRecordedHistoryComplete?.value === true,
-      );
-      setHoverEnabled(settings.saviSavePausedHovers?.value === true);
-    } catch {
-      if (alive.current) setError("Couldn’t refresh review preferences.");
-    } finally {
-      if (alive.current) setLoading(false);
-    }
-  }
   useEffect(() => {
     alive.current = true;
     pageLifetime.current = new AbortController();
@@ -264,9 +253,6 @@ export default function WatchingReview({
       audioRevoke.current?.();
     };
   }, []);
-  useEffect(() => {
-    if (preferencesOpen) void loadPreferences();
-  }, [preferencesOpen]);
   // Keep explicit knowledge across episode sessions, including repeated
   // targets.
   const knownFocuses = new Set(
@@ -699,22 +685,6 @@ export default function WatchingReview({
     } catch {
       if (alive.current && generation === requestGeneration.current)
         setTranslation({ status: "error" });
-    }
-  }
-  async function toggleHover() {
-    setBusy(true);
-    try {
-      const r = await api.putSetting(
-        "saviSavePausedHovers",
-        !hoverEnabled,
-        Date.now(),
-      );
-      setHoverEnabled(r.value === true);
-      setError("");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
     }
   }
   const secondaryButton =
@@ -1255,88 +1225,45 @@ export default function WatchingReview({
               saveCardDisplay(value);
             }}
           />
-          <label className="flex items-start gap-3">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={autoAdmit}
-              disabled={busy}
-              onChange={async () => {
-                setBusy(true);
-                try {
-                  const result = await api.putSetting(
-                    "saviAutoAdmit",
-                    !autoAdmit,
-                    Date.now(),
-                  );
-                  setAutoAdmit(result.value === true);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span>
-              <strong className="block text-sm">
-                Automatically add strong AI picks
-              </strong>
-              <span className="text-xs text-muted">
-                Adds candidates within your daily limit; everything else stays
-                saved for you to choose.
-              </span>
-            </span>
-          </label>
-          <label className="flex items-start gap-3">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={hoverEnabled}
-              disabled={busy || loading}
-              onChange={() => void toggleHover()}
-            />
-            <span>
-              <strong className="block text-sm">
-                Learn from paused subtitle hovers
-              </strong>
-              <span className="text-xs text-muted">
-                After 1.5 seconds, AI can save useful lines from the browser
-                extension.
-              </span>
-            </span>
-          </label>
-          <label className="flex items-start gap-3">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={recordedHistoryComplete}
-              disabled={busy || loading}
-              onChange={async () => {
-                setBusy(true);
-                try {
-                  const result = await api.putSetting(
-                    "saviRecordedHistoryComplete",
-                    !recordedHistoryComplete,
-                    Date.now(),
-                  );
-                  setRecordedHistoryComplete(result.value === true);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span>
-              <strong className="block text-sm">
-                Use Anki and Soak as my complete knowledge baseline
-              </strong>
-              <span className="text-xs text-muted">
-                Words absent from both histories count as new when AI evaluates
-                a line.
-              </span>
-            </span>
-          </label>
+          {subtitlePreferences.error && (
+            <p role="alert">
+              {subtitlePreferences.error}{" "}
+              <button onClick={subtitlePreferences.reload}>Reload</button>
+            </p>
+          )}
+          <SubtitlePreferenceToggle
+            episode
+            preferences={subtitlePreferences}
+            setting="saviAutoAdmit"
+            title="Automatically add strong AI picks"
+            description={
+              "Adds candidates within your daily limit; " +
+              "everything else stays saved for you to choose."
+            }
+            disabled={busy}
+          />
+          <SubtitlePreferenceToggle
+            episode
+            preferences={subtitlePreferences}
+            setting="saviSavePausedHovers"
+            title="Learn from paused subtitle hovers"
+            description={
+              "After 1.5 seconds, AI can save useful lines from the browser " +
+              "extension."
+            }
+            disabled={busy}
+          />
+          <SubtitlePreferenceToggle
+            episode
+            preferences={subtitlePreferences}
+            setting="saviRecordedHistoryComplete"
+            title="Use Anki and Soak as my complete knowledge baseline"
+            description={
+              "Words absent from both histories count as new " +
+              "when AI evaluates a line."
+            }
+            disabled={busy}
+          />
           <div className="rounded-xl bg-surface-2 p-4">
             <p className="text-sm font-medium">
               Anki evidence ·{" "}

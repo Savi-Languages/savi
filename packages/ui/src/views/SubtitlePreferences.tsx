@@ -1,19 +1,13 @@
-import PreferenceSwitch from "./PreferenceSwitch";
-import { useEffect, useState } from "react";
-import { api } from "../lib/instances";
-import { optionalAccountSubject } from "../lib/accountSubject";
+import SubtitlePreferenceToggle from "./SubtitlePreferenceToggle";
+import { useState } from "react";
+import {
+  admissionLimits,
+  useSubtitleReviewPreferences,
+  type SubtitleReviewToggle,
+} from "../lib/useSubtitleReviewPreferences";
 import Icon from "./Icon";
 import SubtitleDecisions from "./SubtitleDecisions";
 import "../coast/subtitles.css";
-
-const defaults = {
-  saviDailyAdmissions: 3,
-  saviSavePausedHovers: false,
-  saviAutoAdmit: false,
-  saviRecordedHistoryComplete: false,
-  saviEpisodeDiscoveries: false,
-};
-type Key = keyof typeof defaults;
 
 export default function SubtitlePreferences({
   lang,
@@ -22,77 +16,26 @@ export default function SubtitlePreferences({
   lang: string;
   downloadReviews?: () => void;
 }) {
-  const [values, setValues] = useState(defaults);
-  const [ready, setReady] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, message] = useState("");
-  const [retry, refresh] = useState(0);
+  const preferences = useSubtitleReviewPreferences();
+  const { values, disabled, error, reload, save } = preferences;
   const [panel, setPanel] = useState<"activity" | "">("");
-  const [owner] = useState(() => optionalAccountSubject(api.token));
-  useEffect(() => {
-    let active = true;
-    setReady(false);
-    message("");
-    api
-      .getSettings("subtitleReview", { fresh: true })
-      .then(({ settings }) => {
-        if (!active || owner !== optionalAccountSubject(api.token)) return;
-        const count = Number(settings.saviDailyAdmissions?.value ?? 3);
-        setValues({
-          saviDailyAdmissions: [0, 1, 3, 5, 10, 20].includes(count) ? count : 3,
-          saviSavePausedHovers: settings.saviSavePausedHovers?.value === true,
-          saviAutoAdmit: settings.saviAutoAdmit?.value === true,
-          saviRecordedHistoryComplete:
-            settings.saviRecordedHistoryComplete?.value === true,
-          saviEpisodeDiscoveries:
-            settings.saviEpisodeDiscoveries?.value === true,
-        });
-        setReady(true);
-      })
-      .catch(() => {
-        if (active) message("Couldn’t load subtitle settings.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [retry, owner]);
-  async function save(key: Key, value: boolean | number) {
-    if (!ready || saving || owner !== optionalAccountSubject(api.token)) return;
-    setSaving(true);
-    message("");
-    try {
-      const row = await api.putSetting(key, value, Date.now());
-      if (typeof row.value !== typeof value) throw Error();
-      setValues((old) => ({ ...old, [key]: row.value }));
-    } catch {
-      message("Change not saved. Check your connection and try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
   const toggle = (
-    key: Exclude<Key, "saviDailyAdmissions">,
+    setting: SubtitleReviewToggle,
     title: string,
     description: string,
   ) => (
-    <PreferenceSwitch
-      className="subtitle-pref"
-      label={title}
-      checked={values[key]}
-      disabled={!ready || saving}
-      onChange={(checked) => void save(key, checked)}
-    >
-      <span>
-        <strong>{title}</strong>
-        <small>{description}</small>
-      </span>
-    </PreferenceSwitch>
+    <SubtitlePreferenceToggle
+      preferences={preferences}
+      setting={setting}
+      title={title}
+      description={description}
+    />
   );
   return (
     <div className="subtitle-prefs subtitle-track-settings">
       {error && (
         <p role="alert">
-          {error} <button onClick={() => refresh(retry + 1)}>Reload</button>
+          {error} <button onClick={reload}>Reload</button>
         </p>
       )}
       {toggle(
@@ -103,13 +46,13 @@ export default function SubtitlePreferences({
       <label className="subtitle-pref">
         <strong>New hover items per day</strong>
         <select
-          disabled={!ready || saving}
+          disabled={disabled}
           value={values.saviDailyAdmissions}
           onChange={(e) =>
             void save("saviDailyAdmissions", Number(e.target.value))
           }
         >
-          {[0, 1, 3, 5, 10, 20].map((n) => (
+          {admissionLimits.map((n) => (
             <option key={n}>{n}</option>
           ))}
         </select>
