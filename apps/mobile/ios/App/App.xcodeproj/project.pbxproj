@@ -21,6 +21,11 @@ AC1111111111111111111111 /* SaviTranscription in Frameworks */ = {isa = PBXBuild
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 AB1111111111111111111111 /* SaviBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2222222222222222222222; };
+6D3D1FFC47D2A52243AEC7D8 /* SaviLocalTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACA10ECC8C513EBD21F1AB5; };
+E8842AA82E3A07BF441B17AD /* SaviCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2614B9D9F0E6911A8EA54DE; };
+F7CC00D06519102DF9ED61BF /* SaviPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 720A0F17044A445FB5ECCA24; };
+EF420431CBC657DBCEC81FB8 /* SaviMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2BDABF54E36B451281659A; };
+ECFBB3BB16E8B3819EFDB807 /* SaviSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CFAF589C36A1651C380E35D; };
 AB3333333333333333333333 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AB4444444444444444444444; };
 AE0000000000000000000001 = {isa = PBXBuildFile; fileRef = AE0000000000000000000002;};
 AE0000000000000000000003 = {isa = PBXBuildFile; fileRef = AE0000000000000000000004;};
@@ -43,6 +48,11 @@ AE0000000000000000000029 = {isa = PBXBuildFile; fileRef = AB44444444444444444444
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 AB2222222222222222222222 /* SaviBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviBridge.swift; sourceTree = "<group>"; };
+9ACA10ECC8C513EBD21F1AB5 /* SaviLocalTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviLocalTranscription.swift; sourceTree = "<group>"; };
+B2614B9D9F0E6911A8EA54DE /* SaviCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviCredentials.swift; sourceTree = "<group>"; };
+720A0F17044A445FB5ECCA24 /* SaviPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviPlayback.swift; sourceTree = "<group>"; };
+AA2BDABF54E36B451281659A /* SaviMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviMedia.swift; sourceTree = "<group>"; };
+1CFAF589C36A1651C380E35D /* SaviSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviSpeech.swift; sourceTree = "<group>"; };
 AB4444444444444444444444 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 AE0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviCapture.swift; sourceTree = "<group>";};
 AE0000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>";};
@@ -92,6 +102,11 @@ AE0000000000000000000010,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 AB2222222222222222222222 /* SaviBridge.swift */,
+9ACA10ECC8C513EBD21F1AB5 /* SaviLocalTranscription.swift */,
+B2614B9D9F0E6911A8EA54DE /* SaviCredentials.swift */,
+720A0F17044A445FB5ECCA24 /* SaviPlayback.swift */,
+AA2BDABF54E36B451281659A /* SaviMedia.swift */,
+1CFAF589C36A1651C380E35D /* SaviSpeech.swift */,
 AE0000000000000000000002,
 AB4444444444444444444444 /* PrivacyInfo.xcprivacy */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -215,6 +230,11 @@ AE0000000000000000000030 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 AB1111111111111111111111 /* SaviBridge.swift in Sources */,
+6D3D1FFC47D2A52243AEC7D8 /* SaviLocalTranscription.swift in Sources */,
+E8842AA82E3A07BF441B17AD /* SaviCredentials.swift in Sources */,
+F7CC00D06519102DF9ED61BF /* SaviPlayback.swift in Sources */,
+EF420431CBC657DBCEC81FB8 /* SaviMedia.swift in Sources */,
+ECFBB3BB16E8B3819EFDB807 /* SaviSpeech.swift in Sources */,
 AE0000000000000000000001,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
