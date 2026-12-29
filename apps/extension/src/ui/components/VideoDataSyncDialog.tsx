@@ -1,3 +1,4 @@
+import { captionLabel, alignTranslations } from '@/savi/subtitles/caption-source';
 import LogoIcon from '@/ui/components/LogoIcon';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -110,15 +111,11 @@ export default function VideoDataSyncDialog({
 
     useEffect(() => {
         if (open) {
-            setUserSelectedSubtitleTrackIds(
-                selectedSubtitleTrackIds.map((id) => {
-                    return id !== undefined ? id : '-';
-                })
-            );
+            setUserSelectedSubtitleTrackIds(alignTranslations(subtitleTracks, selectedSubtitleTrackIds));
         } else if (!open) {
             setName('');
         }
-    }, [open, selectedSubtitleTrackIds]);
+    }, [open, selectedSubtitleTrackIds, subtitleTracks]);
 
     useEffect(() => {
         if (open) {
@@ -168,7 +165,10 @@ export default function VideoDataSyncDialog({
     }
 
     function allSelectedSubtitleTracks() {
-        const selectedSubtitleTracks: ConfirmedVideoDataSubtitleTrack[] = userSelectedSubtitleTrackIds
+        const selectedSubtitleTracks: ConfirmedVideoDataSubtitleTrack[] = alignTranslations(
+            subtitleTracks,
+            userSelectedSubtitleTrackIds
+        )
             .map((selected): ConfirmedVideoDataSubtitleTrack | undefined => {
                 const subtitle = subtitleTracks.find((subtitle) => subtitle.id === selected);
                 if (subtitle) {
@@ -176,7 +176,7 @@ export default function VideoDataSyncDialog({
                     const trackName = localFile
                         ? // Remove extension. The content script will add it back when rendering the file name on top of the video.
                           label.substring(0, label.lastIndexOf('.'))
-                        : calculateVideoName(trimmedName, label, localFile);
+                        : calculateVideoName(trimmedName, captionLabel(subtitle), localFile);
 
                     return {
                         name: trackName,
@@ -212,15 +212,21 @@ export default function VideoDataSyncDialog({
                                 setUserSelectedSubtitleTrackIds((prevSelectedSubtitles) => {
                                     const newSelectedSubtitles = [...prevSelectedSubtitles];
                                     newSelectedSubtitles[i] = e.target.value;
-                                    return newSelectedSubtitles;
+                                    return alignTranslations(subtitleTracks, newSelectedSubtitles);
                                 })
                             }
                         >
-                            {subtitleTracks.map((subtitle) => (
-                                <MenuItem value={subtitle.id} key={subtitle.id}>
-                                    {subtitle.label}
-                                </MenuItem>
-                            ))}
+                            {subtitleTracks
+                                .filter(
+                                    (s) =>
+                                        !s.translationOf ||
+                                        (i > 0 && s.translationOf === userSelectedSubtitleTrackIds[0])
+                                )
+                                .map((subtitle) => (
+                                    <MenuItem value={subtitle.id} key={subtitle.id}>
+                                        {captionLabel(subtitle)}
+                                    </MenuItem>
+                                ))}
                             <MenuItem onClick={() => onOpenFile(i)}>{t('action.openFiles')}</MenuItem>
                             <MenuItem onClick={() => onOpenOnline(i)}>
                                 {t('onlineSubtitleSources.searchOnlineSubtitles')}

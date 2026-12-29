@@ -1,5 +1,5 @@
 import { SaviDictEntry, SaviKanjiInfo, SaviToken } from '../../capture/daemon-client';
-import { headwordReading } from '../headword';
+import { headwordReading, surfaceLabel } from '../headword';
 import { createCompactKanjiRow } from '../compact-kanji';
 import { Box, boxBottom, HitPad } from '../hit-test';
 
@@ -101,6 +101,12 @@ export function renderEntry(
         head.appendChild(reading);
     }
     root.appendChild(head);
+    const spoken = surfaceLabel(term, token);
+    if (spoken) {
+        const form = document.createElement('div');
+        form.textContent = spoken;
+        root.appendChild(form);
+    }
 
     for (const entry of entries.slice(0, 2)) {
         const ol = document.createElement('ol');

@@ -197,6 +197,8 @@ export interface SaviExplainWordMessage {
     readonly lang: string;
     readonly term: string;
     readonly reading?: string;
+    /** Start of the selected spelling in the original subtitle text. */
+    readonly offsetUtf16?: number;
     readonly text: string;
     readonly prevLines?: string[];
     readonly nextLines?: string[];

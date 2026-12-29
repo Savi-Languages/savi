@@ -1,3 +1,5 @@
+import type { VideoStudy } from '../watch-review/video-study';
+import { noteProblem } from '../player-problems';
 import { SaviToken } from '../capture/daemon-client';
 import { TokenSpan, boxesEqual, tokenSpanAtOffset, tokenSpanAtPoint } from './hit-test';
 import { SaviWordPanel, WordContext } from './word-panel';
@@ -31,6 +33,9 @@ export class SaviHoverDictionary extends HoverLookup {
 
     stop() {
         this._lifecycle++;
+        this._tap++;
+        this._lookingUp = false;
+        this.cancelPlaybackResume();
         this._endReveal();
         if (!this._bound) return;
         this._bound = false;
@@ -44,10 +49,12 @@ export class SaviHoverDictionary extends HoverLookup {
         document.removeEventListener('fullscreenchange', this._onFullscreenChange);
         this._clear();
         this._panelOpen = false;
-        this._pausedForPanel = false;
-        this._panelPlayback = null;
         this._wordPanel?.destroy();
         this._wordPanel = null;
+    }
+
+    get studyOpen(): boolean {
+        return this._lookingUp || this._panelOpen;
     }
 
     get panelOpen(): boolean {
@@ -82,6 +89,7 @@ export class SaviHoverDictionary extends HoverLookup {
     private _mouseRaf: number | undefined;
     private _pendingMouse: MouseEvent | undefined;
     private _onMouseMove = (event: MouseEvent) => {
+        if (this._panelOpen) return;
         // Binding pause ownership reads this during the same event. Keep the
         // cheap top-layer target check synchronous; defer token/layout work.
         this._pointerOnSurface = !!this._popup && event.target instanceof Node && this._popup.contains(event.target);
@@ -91,7 +99,8 @@ export class SaviHoverDictionary extends HoverLookup {
             this._mouseRaf = undefined;
             const latest = this._pendingMouse;
             this._pendingMouse = undefined;
-            if (latest && this._bound) this._handleMouseMove(latest);
+            // A tap may have opened the full panel since the mousemove.
+            if (latest && this._bound && !this._panelOpen) this._handleMouseMove(latest);
         });
     };
 
@@ -186,14 +195,21 @@ export class SaviHoverDictionary extends HoverLookup {
         // Look up the dictionary form — fall back to the surface so words without
         // a lemma (しかし, そこ, 東京) get defined instead of skipped.
         const term = lookupTermFor(span.token);
-        if (term === this._currentTerm) {
-            // The same word can occur elsewhere in the cue — or this one moved.
-            // Its definition is already on screen; re-aim the popup and bridge
-            // at where it is now.
+        const previous =
+            this._currentSpan?.term === term && this._currentSpan.cue === text ? this._currentSpan : undefined;
+        if (
+            previous &&
+            previous.start === span.start &&
+            previous.end === span.end &&
+            previous.token.text === span.token.text &&
+            previous.token.reading === span.token.reading
+        ) {
+            // A wrapped occurrence can move without changing the selection.
             this._aimPopup(line, span.boxes, hitIndex);
             return;
         }
-        const available = this._lookupDict(term);
+        // Reuse the definition, but bind the buttons and reading to the new occurrence.
+        const available = previous?.result ?? this._lookupDict(term);
         const result = available instanceof Promise ? await available : available;
         if (generation !== this._generation) {
             return;
@@ -213,7 +229,7 @@ export class SaviHoverDictionary extends HoverLookup {
             this._hidePopup();
             return;
         }
-        this._currentTerm = term;
+        this._currentSpan = { token: span.token, start: span.start, end: span.end, term, cue: text, result };
         const popup = this._ensurePopup();
         this._popupContent!.replaceChildren(
             renderEntry(
@@ -252,17 +268,25 @@ export class SaviHoverDictionary extends HoverLookup {
      *  as the hover, so a tap opens the word the box is on. Nothing opens on
      *  punctuation or in the line's padding. */
     private async _openWordDetailAt(line: HTMLElement, text: string, x: number, y: number) {
+        const tap = ++this._tap;
+        this._lookingUp = true;
         const lifecycle = this._lifecycle;
         const episode = this._episodeId();
         try {
+            const study = this._studySelection?.(text);
+            // Capture the active cue before tokenization or dictionary I/O can fall behind playback.
+            const neighbors = this._neighborsOf(text);
             const tokens = await this._tokenize(text);
-            if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+            if (tap !== this._tap || lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+            if (!line.isConnected || line.textContent?.trimEnd() !== text) return;
             const span = tokenSpanAtPoint(line, tokens, x, y, hitPadFor(line));
-            if (span) await this._openWordDetail(text, span);
+            if (span) await this._openWordDetail(text, span, study ?? null, tap, neighbors);
         } catch {
-            if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+            if (tap !== this._tap || lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
             this._clear();
             this._toast('Dictionary unavailable. Please try again.', 'warn');
+        } finally {
+            if (tap === this._tap) this._lookingUp = false;
         }
     }
 
@@ -270,16 +294,29 @@ export class SaviHoverDictionary extends HoverLookup {
      *  immediately, then the AI in-context reading + whole-line breakdown fetched
      *  on demand. This is the ONLY place the segmentation LLM runs, so a slow or
      *  failed call only ever affects this panel — never the hover popup. */
-    private async _openWordDetail(text: string, span: TokenSpan) {
+    private async _openWordDetail(
+        text: string,
+        span: TokenSpan,
+        study: VideoStudy | null | undefined = this._studySelection?.(text),
+        tap = ++this._tap,
+        neighbors = this._neighborsOf(text)
+    ) {
         const lifecycle = this._lifecycle;
         const episode = this._episodeId();
+        const current = () => tap === this._tap && lifecycle === this._lifecycle && episode === this._episodeId();
+        this._lookingUp = false;
         if (!JAPANESE.test(span.token.text)) {
             return;
         }
         const term = lookupTermFor(span.token);
-        const dict = await this._lookupDict(term);
-        if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
-        this._hidePopup(); // the small hover popup gives way to the full panel
+        this._lookingUp = true;
+        const dict = await Promise.resolve(this._lookupDict(term)).catch(() => {
+            noteProblem('dictionary');
+            return { entries: [], kanji: [] };
+        });
+        if (tap === this._tap) this._lookingUp = false;
+        if (!current()) return;
+        this._clear(); // the hover popup and highlight give way to the full panel
         // Opening the study panel is MINING intent, not a failure to recall —
         // the panel is where the "+ Add to Anki" button lives. Retract before
         // the reveals below so neither the dictionary headline nor the AI
@@ -288,6 +325,7 @@ export class SaviHoverDictionary extends HoverLookup {
         this._onRetract?.(text, span.token.text);
         const panel = this._ensureWordPanel();
         panel.show({
+            study: study?.cue.lang.split('-')[0] === 'ja' ? study : undefined,
             term,
             token: span.token,
             entries: dict.entries,
@@ -304,10 +342,15 @@ export class SaviHoverDictionary extends HoverLookup {
         this._panelOpen = true;
         const video = this._playback();
         if (video && !video.paused && !this._playbackControl?.pauseAlreadyOwned?.()) {
+            this.cancelPlaybackResume();
             this._pauseVideo(video);
             this._pausedForPanel = true;
             this._panelPlayback = video;
             this._panelEpisode = episode;
+            if (video instanceof HTMLMediaElement) {
+                video.addEventListener('play', this._manualPlayback);
+                video.addEventListener('seeking', this._manualPlayback);
+            }
         }
         // Make sure the daemon has the whole-episode transcript (once per episode) so
         // the AI explanation + segmentation can ground in the episode gist — not just
@@ -320,12 +363,13 @@ export class SaviHoverDictionary extends HoverLookup {
         if (transcriptEpisodeId !== undefined) {
             await this._maybeSendTranscript(transcriptEpisodeId).catch(() => {});
         }
-        if (lifecycle !== this._lifecycle || episode !== this._episodeId()) return;
+        if (!current()) return;
         // AI in-context — fired ONLY here, on a deliberate tap. Far fewer calls than
         // per-hover (so the providers stop rate-limiting), and a slow/failed call
         // degrades to a graceful "unavailable" inside the panel.
-        this._segment(text)
+        this._segment(text, neighbors)
             .then(({ tokens: aiTokens, unavailable }) => {
+                if (!current()) return;
                 let featured: WordContext | null = null;
                 if (aiTokens) {
                     const aiSpan = tokenSpanAtOffset(aiTokens, span.start);
@@ -341,16 +385,24 @@ export class SaviHoverDictionary extends HoverLookup {
                     this._noteReveal(text, span.token.text, featured.gloss);
                 }
             })
-            .catch(() => panel.setContext(null, null));
+            .catch(() => {
+                if (current()) panel.setContext(null, null);
+            });
         // In parallel, fetch the detailed "explain like a sensei" note for the
         // tapped word and fill the panel's teaching section when it lands.
-        this._explainWord(text, term, span.token.reading)
-            .then(({ explanation, unavailable }) => panel.setExplanation(explanation, unavailable))
-            .catch(() => panel.setExplanation(null));
+        this._explainWord(text, span.token.text, span.token.reading, span.start, neighbors)
+            .then(({ explanation, unavailable }) => {
+                if (current()) panel.setExplanation(explanation, unavailable);
+            })
+            .catch(() => {
+                if (current()) panel.setExplanation(null);
+            });
         // Full RTK/KANJIDIC kanji breakdown (readings, components, mnemonic stories,
         // example compounds) — upgrades the panel's compact kanji section.
         this._lookupKanji(term)
-            .then((kanji) => panel.setKanji(kanji))
+            .then((kanji) => {
+                if (current()) panel.setKanji(kanji);
+            })
             .catch(() => {});
     }
 
@@ -365,15 +417,17 @@ export class SaviHoverDictionary extends HoverLookup {
      *  hover-pause feature paused it, clearing _panelOpen lets the binding resume on
      *  the next mouse move (or stay paused, per the user's hover-pause mode). */
     private _onPanelClosed() {
+        this._tap++;
+        this._lookingUp = false;
         this._endReveal();
         this._panelOpen = false;
         if (this._pausedForPanel) {
-            this._pausedForPanel = false;
             const video = this._playback();
-            if (video && video === this._panelPlayback && this._episodeId() === this._panelEpisode && video.paused) {
+            const owned = video === this._panelPlayback && this._episodeId() === this._panelEpisode;
+            this.cancelPlaybackResume();
+            if (video && owned && video.paused) {
                 this._playVideo(video);
             }
-            this._panelPlayback = null;
         }
     }
 

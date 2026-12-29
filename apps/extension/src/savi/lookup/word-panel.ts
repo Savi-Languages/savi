@@ -6,7 +6,7 @@
 // hover popup. Inline-styled + appended to document.body, like the toast/popup.
 import { hostOverlay } from '@/services/top-layer';
 import { SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from '../capture/daemon-client';
-import { headwordReading } from './headword';
+import { headwordReading, surfaceLabel } from './headword';
 import { SaviAiUnavailable } from '../messages';
 import {
     sectionLabel,
@@ -19,7 +19,9 @@ import {
 } from './panel/sections';
 import { renderCompactKanji, renderFullKanji } from './panel/kanji';
 
+import { studyControls, type VideoStudy } from '../watch-review/video-study';
 export interface WordPanelInput {
+    study?: VideoStudy;
     term: string;
     token: SaviToken;
     entries: SaviDictEntry[];
@@ -68,6 +70,12 @@ export class SaviWordPanel {
             head.appendChild(r);
         }
         scroll.appendChild(head);
+        const spoken = surfaceLabel(input.term, input.token);
+        if (spoken) {
+            const form = document.createElement('div');
+            form.textContent = spoken;
+            scroll.appendChild(form);
+        }
 
         // Full dictionary entry (more generous than the hover popup).
         for (const entry of input.entries.slice(0, 3)) {
@@ -121,6 +129,14 @@ export class SaviWordPanel {
         scroll.appendChild(breakdown.root);
         this._breakdownBody = bd;
 
+        if (input.study)
+            scroll.prepend(
+                studyControls(input.study, {
+                    text: input.token.text,
+                    lemma: input.term,
+                    meaning: input.entries[0]?.senses?.[0]?.glosses?.[0] ?? '',
+                })
+            );
         const mine = document.createElement('button');
         mine.textContent = '+ Add to Anki';
         Object.assign(mine.style, {
@@ -296,6 +312,7 @@ export class SaviWordPanel {
             transform: 'translateX(-50%)',
             zIndex: '2147483647',
             width: 'min(94vw, 560px)',
+            boxSizing: 'border-box',
             display: 'flex',
             flexDirection: 'column',
             padding: '14px 16px',

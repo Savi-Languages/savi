@@ -1,3 +1,8 @@
+import PersonalStats from '@/savi/watch-review/PersonalStats';
+import SavedClips from '@/savi/capture/SavedClips';
+import PlayerHelp from '@/player/components/PlayerHelp';
+import type { Problem } from '@/player/services/player-recovery';
+import { dismissProblems, recentProblems } from '@/savi/player-problems';
 import { useCallback, useState } from 'react';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
@@ -41,6 +46,7 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
     const { initialized } = useI18n({ language: settings.language });
     const { t } = useTranslation();
     const account = useSaviAccount(settings.saviCloudUrl ?? '');
+    const [problems, setProblems] = useState<Problem[]>();
     const [error, setError] = useState<string>();
     const openSettings = useCallback((section = 'savi-settings') => {
         browser.tabs.create({ active: true, url: `${browser.runtime.getURL('/options.html')}#${section}` });
@@ -87,6 +93,32 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
             )}
             <Box sx={{ my: 2 }}>
                 <SaviCapturePanel settings={settings} />
+                <SavedClips />
+                <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} />
+                <Button
+                    fullWidth
+                    onClick={() => {
+                        void recentProblems()
+                            .then(setProblems)
+                            .catch(() => setProblems(['connection']));
+                    }}
+                >
+                    Player help and recent alerts
+                </Button>
+                {problems && (
+                    <PlayerHelp
+                        open
+                        problems={problems}
+                        version={browser.runtime.getManifest().version}
+                        onSettings={() => openSettings()}
+                        onClose={() => setProblems(undefined)}
+                        dismiss={(codes) => {
+                            void dismissProblems(codes)
+                                .then(() => setProblems((prev) => prev?.filter((c) => !codes.includes(c))))
+                                .catch(() => setError('Could not dismiss alerts. Reopen the extension and retry.'));
+                        }}
+                    />
+                )}
             </Box>
             <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>

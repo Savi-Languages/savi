@@ -17,8 +17,25 @@ import { SaviDictEntry, SaviToken } from '../capture/daemon-client';
  *  A kana headword (しかし) needs no reading at all — hence the `!== term` guard,
  *  which also covers entries whose kanji list is empty. */
 export function headwordReading(term: string, token: SaviToken, entries: SaviDictEntry[]): string | undefined {
-    const reading = token.text === term ? token.reading : lemmaReading(term, entries);
+    const reading = token.text === term ? token.reading || uniqueReading(term, entries) : lemmaReading(term, entries);
     return reading && reading !== term ? reading : undefined;
+}
+
+function uniqueReading(term: string, entries: SaviDictEntry[]): string | undefined {
+    const readings = new Set(
+        entries
+            .filter((entry) => entry.kanji.includes(term))
+            .flatMap((e) => e.readings)
+            .filter(Boolean)
+    );
+    if (readings.size === 1) return [...readings][0];
+}
+
+/** Keep a conjugated reading beside the spelling it belongs to. */
+export function surfaceLabel(term: string, token: SaviToken): string | undefined {
+    if (token.text === term) return;
+    const reading = token.reading && token.reading !== token.text ? `（${token.reading}）` : '';
+    return `In this line · ${token.text}${reading}`;
 }
 
 /** The dictionary reading of headword `term`: the first reading of the entry

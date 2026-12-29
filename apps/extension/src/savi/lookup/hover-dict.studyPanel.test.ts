@@ -53,6 +53,46 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         delete (globalThis as any).browser;
     });
 
+    it('separates different readings and occurrences of the same word', async () => {
+        const send = jest.fn(async (cmd: any) => ({ explanation: cmd.message.reading }));
+        (globalThis as any).browser.runtime.sendMessage = send;
+        const dict = new (SaviHoverDictionary as any)(
+            () => undefined,
+            () => []
+        );
+        await dict._explainWord('明日も明日も明日', '明日', 'あした', 0);
+        const next = await dict._explainWord('明日も明日も明日', '明日', 'あす', 3);
+        expect(next.explanation).toBe('あす');
+        await dict._explainWord('明日も明日も明日', '明日', 'あす', 6);
+        await dict._explainWord('明日も明日も明日', '明日', 'あす', 6);
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(send.mock.calls.map(([c]) => c.message.offsetUtf16)).toEqual([0, 3, 6]);
+        await dict._explainWord('明日も明日も明日', '明日', 'あした', 6);
+        expect(send).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps repeated cues tied to the dialogue around playback', async () => {
+        const subtitles = ['朝', '明日', '昼', '夜', '明日', '終わり'].map((text, i) => ({
+            text,
+            track: 0,
+            start: i * 1000,
+            end: (i + 1) * 1000,
+        }));
+        const video = document.createElement('video');
+        const dict = new SaviHoverDictionary(
+            () => video,
+            () => subtitles as any
+        ) as any;
+        const send = jest.fn(async (c: any) => ({ explanation: c.message.nextLines[0] }));
+        (globalThis as any).browser.runtime.sendMessage = send;
+        video.currentTime = 1.5;
+        expect((await dict._explainWord('明日', '明日', 'あす', 0)).explanation).toBe('昼');
+        video.currentTime = 4.5;
+        expect((await dict._explainWord('明日', '明日', 'あす', 0)).explanation).toBe('終わり');
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls[1][0].message.prevLines).toEqual(['昼', '夜']);
+    });
+
     // A stand-in that actually flips `paused`: the panel resumes only a video
     // it paused, which is still paused, and it checks the element to know.
     const fakeVideo = (paused = false) => {
@@ -74,6 +114,85 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         await settle();
     };
 
+    it('looks up the lemma but explains the spoken form after an emoji', async () => {
+        const dict = new SaviHoverDictionary() as any;
+        const lookup = jest.spyOn(dict, '_lookupDict');
+        const explain = jest.spyOn(dict, '_explainWord');
+        const panel = dict._ensureWordPanel();
+        try {
+            const token = { text: '来た', lemma: '来る', reading: 'キタ' };
+            await dict._openWordDetail('😀来た', { token, start: 2, end: 4 });
+            await settle();
+            expect(lookup).toHaveBeenCalledWith('来る');
+            expect(explain).toHaveBeenCalledWith('😀来た', '来た', 'キタ', 2, { prevLines: [], nextLines: [] });
+            expect(document.querySelector('.savi-word-panel')?.textContent).toContain('来た（キタ）');
+        } finally {
+            panel.destroy();
+            dict.stop();
+        }
+    });
+
+    it('keeps the tapped dialogue while a dictionary request is pending', async () => {
+        const video = document.createElement('video');
+        const cues = ['朝', '明日', '昼', '夜', '明日', '終わり'].map((text, i) => ({
+            text,
+            track: 0,
+            start: i * 1000,
+            end: (i + 1) * 1000,
+        }));
+        const dict = new SaviHoverDictionary(
+            () => video,
+            () => cues as any
+        ) as any;
+        const send = jest.spyOn((globalThis as any).browser.runtime, 'sendMessage');
+        let finish!: (result: unknown) => void;
+        jest.spyOn(dict, '_lookupDict').mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        const panel = dict._ensureWordPanel();
+        try {
+            video.currentTime = 1.2;
+            const request = dict._openWordDetail('明日', { token: tok('明日'), start: 0, end: 2 });
+            video.currentTime = 4.5;
+            finish({ entries, kanji: [] });
+            await request;
+            await settle();
+            const messages = send.mock.calls
+                .map(([c]: any[]) => c.message)
+                .filter((m) => ['savi-segment-line', 'savi-explain-word'].includes(m.command));
+            expect(messages).toHaveLength(2);
+            for (const m of messages) expect(m.prevLines).toEqual(['朝']);
+        } finally {
+            panel.destroy();
+            dict.stop();
+        }
+    });
+
+    it('ignores an earlier dictionary response after a second tap in the same video', async () => {
+        const video = fakeVideo(true);
+        const dict = new SaviHoverDictionary(() => video) as any;
+        let finish!: (result: unknown) => void;
+        const pending = new Promise((resolve) => {
+            finish = resolve;
+        });
+        jest.spyOn(dict, '_lookupDict').mockReturnValueOnce(pending);
+        const panel = dict._ensureWordPanel();
+        const show = jest.spyOn(panel, 'show');
+        try {
+            const first = dict._openWordDetail('改善を', span);
+            await dict._openWordDetail('雨', { token: tok('雨', '雨'), start: 0, end: 1 });
+            finish({ entries, kanji: [] });
+            await first;
+            await settle();
+            expect(show.mock.calls.map(([input]: any[]) => input.term)).toEqual(['雨']);
+            expect(video.play).not.toHaveBeenCalled();
+        } finally {
+            panel.destroy();
+            dict.stop();
+        }
+    });
     it('pauses and resumes through the binding when given its pair', async () => {
         const video = fakeVideo();
         // The binding's pair reaches the element by another road (the Netflix
@@ -145,6 +264,59 @@ describe('SaviHoverDictionary tap panel — pauses through the binding, not the 
         dict.stop();
     });
 
+    it.each(['play', 'seeking'])('does not override a later manual pause after %s', async (event) => {
+        const video = document.createElement('video');
+        let paused = false;
+        Object.defineProperty(video, 'paused', { get: () => paused });
+        video.currentTime = 1.75;
+        const playback = {
+            pause: jest.fn(() => {
+                paused = true;
+            }),
+            play: jest.fn(),
+        };
+        const dict = new SaviHoverDictionary(
+            () => video,
+            () => [],
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            playback
+        );
+        await openPanel(dict);
+        if (event === 'play') paused = false;
+        video.dispatchEvent(new Event(event));
+        paused = true;
+        video.dispatchEvent(new Event('pause'));
+        (dict as any)._onPanelClosed();
+        expect(playback.play).not.toHaveBeenCalled();
+        expect(video.currentTime).toBe(1.75);
+        dict.stop();
+    });
+    it('discards a late explanation after the open word changes', async () => {
+        const video = fakeVideo(true);
+        const dict = new SaviHoverDictionary(() => video) as any;
+        let finish!: (value: unknown) => void;
+        const pending = new Promise((resolve) => {
+            finish = resolve;
+        });
+        jest.spyOn(dict, '_explainWord')
+            .mockReturnValueOnce(pending)
+            .mockResolvedValueOnce({ explanation: 'New word' });
+        const panel = dict._ensureWordPanel();
+        const update = jest.spyOn(panel, 'setExplanation');
+        try {
+            await dict._openWordDetail('改善を', span);
+            await dict._openWordDetail('雨', { token: tok('雨', '雨'), start: 0, end: 1 });
+            finish({ explanation: 'Old word' });
+            await settle();
+            expect(update.mock.calls.map(([text]: any[]) => text)).toEqual(['New word']);
+        } finally {
+            panel.destroy();
+            dict.stop();
+        }
+    });
     it('falls back to the raw element without the pair', async () => {
         const video = fakeVideo();
         const dict = new SaviHoverDictionary(() => video);

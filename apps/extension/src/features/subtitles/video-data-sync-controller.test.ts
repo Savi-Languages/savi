@@ -165,6 +165,58 @@ describe('VideoDataSyncController savi auto-load (SV-8)', () => {
         });
     });
 
+    it('keeps a remembered origin when reloading the same target language', async () => {
+        const creator = { ...track('editor', 'es', 'Spanish'), captionSource: 'creator' };
+        const automatic = { ...track('automatic', 'es', 'Spanish'), captionSource: 'automatic' };
+        fixture.controller._syncedData = { basename: 'Show', subtitles: [creator, automatic] };
+        fixture.controller.lastLanguagesSynced = ['es@automatic', 'en_from_es'];
+        expect(await fixture.controller._trySaviAutoLoad()).toBe(true);
+        expect(fixture.loadSubtitles.mock.calls[0][0][0].name).toContain('Auto-generated');
+        expect(fixture.controller.lastLanguagesSynced).toEqual(['es@automatic', 'en_from_es']);
+    });
+
+    it('does not let the previous origin override a new target language', async () => {
+        fixture.controller.lastLanguagesSynced = ['ja@automatic'];
+        fixture.controller._syncedData = {
+            basename: 'Show',
+            subtitles: [
+                { ...track('j', 'ja', 'Japanese'), captionSource: 'automatic' },
+                { ...track('s', 'es', 'Spanish'), captionSource: 'creator' },
+            ],
+        };
+        expect(await fixture.controller._trySaviAutoLoad()).toBe(true);
+        expect(fixture.loadSubtitles.mock.calls[0][0][0].name).toContain('Spanish');
+    });
+
+    it.each([true, false])(
+        'checks the source again after downloading the translation (replaced: %s)',
+        async (changed) => {
+            const source = { ...track('a', 'es', 'Spanish'), captionSource: 'automatic' };
+            const translation = {
+                ...track('b', 'en_from_es', 'English'),
+                captionSource: 'automatic',
+                translationOf: source.id,
+                translatedLanguage: 'en',
+                translationSourceLanguage: 'es',
+            };
+            const subtitles = [source, translation];
+            fixture.controller._syncedData = { basename: 'Show', subtitles };
+            let count = 0;
+            (globalThis.fetch as jest.Mock).mockImplementation(async () => {
+                if (++count === 2) {
+                    fixture.controller._syncedData = {
+                        basename: 'Show',
+                        subtitles: changed ? [source] : subtitles.map((entry) => ({ ...entry })),
+                    };
+                }
+                return { ok: true, arrayBuffer: async () => new Uint8Array([87, 69, 66, 86, 84, 84]).buffer };
+            });
+            expect(await fixture.controller._syncData(subtitles)).toBe(!changed);
+            expect(count).toBe(2);
+            expect(fixture.loadSubtitles).toHaveBeenCalledTimes(changed ? 0 : 1);
+        }
+    );
+
     it('loads the native track as a second line alongside the target', async () => {
         fixture.roamingResponse = { targetLanguage: 'es', nativeLanguage: 'en', openSubtitlesApiKey: '' };
         fixture.controller._syncedData = {

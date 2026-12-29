@@ -1,3 +1,4 @@
+import { editorSelection } from '../anki-editor-state';
 import React from 'react';
 import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +13,7 @@ export function useCardDraft({
     settings,
     anki,
     source: initialSource,
+    editorFields,
     timestampInterval: initialSelectedTimestampInterval,
     timestampBoundaryInterval: forceTimestampBoundaryInterval,
     initialTimestampInterval: forceInitialTimestampInterval,
@@ -26,7 +28,8 @@ export function useCardDraft({
     const [text, setText] = useState<string>('');
     const [word, setWord] = useState<string>('');
     const [source, setSource] = useState<string>('');
-    const [tags, setTags] = useState<string[]>(settings.tags);
+    const initialTags = editorFields?.tags ?? settings.tags;
+    const [tags, setTags] = useState<string[]>(initialTags);
     const [url, setUrl] = useState<string>(card.url ?? '');
     const [track1, setTrack1] = useState<string>('');
     const [track2, setTrack2] = useState<string>('');
@@ -77,6 +80,8 @@ export function useCardDraft({
 
     if (stateRef) {
         stateRef.current = {
+            tags,
+            selectedSubtitles,
             text,
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
@@ -120,9 +125,6 @@ export function useCardDraft({
         setWord(initialWord ?? '');
         setSource(initialSource ?? `${card.subtitleFileName} (${humanReadableTime(card.subtitle.start)})`);
         setUrl(card.url ?? '');
-        setTrack1(extractText(card.subtitle, card.surroundingSubtitles, 0));
-        setTrack2(extractText(card.subtitle, card.surroundingSubtitles, 1));
-        setTrack3(extractText(card.subtitle, card.surroundingSubtitles, 2));
         setCustomFieldValues(initialCustomFieldValues ?? {});
     }, [
         card.subtitle,
@@ -147,24 +149,22 @@ export function useCardDraft({
     }, [anki]);
 
     useEffect(() => {
-        setTags(settings.tags);
-    }, [settings.tags]);
+        setTags(initialTags);
+    }, [initialTags]);
 
     useEffect(() => {
-        const timestampInterval =
-            initialSelectedTimestampInterval || [card.subtitle.start, card.subtitle.end] || undefined;
+        const { timestampInterval, selectedSubtitles, track1, track2, track3 } = editorSelection(
+            { subtitle: card.subtitle, surroundingSubtitles: card.surroundingSubtitles },
+            initialSelectedTimestampInterval,
+            editorFields
+        );
         const timestampBoundaryInterval =
             boundaryIntervalFromCard(card.subtitle, card.surroundingSubtitles) || undefined;
         const timestampMarks = sliderMarksFromCard(card.surroundingSubtitles, timestampBoundaryInterval!) || undefined;
-        const selectedSubtitles =
-            timestampInterval === undefined
-                ? []
-                : card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, timestampInterval));
         setText(initialText ?? joinSubtitles(selectedSubtitles));
-        const trackText = (track: number) => joinSubtitles(selectedSubtitles.filter((s) => s.track === track));
-        setTrack1(trackText(0));
-        setTrack2(trackText(1));
-        setTrack3(trackText(2));
+        setTrack1(track1);
+        setTrack2(track2);
+        setTrack3(track3);
         setTimestampInterval(timestampInterval);
         setSelectedSubtitles(selectedSubtitles);
         setInitialTimestampInterval(forceInitialTimestampInterval || timestampInterval);
@@ -177,6 +177,7 @@ export function useCardDraft({
         card.subtitle,
         card.surroundingSubtitles,
         initialText,
+        editorFields,
         forceInitialTimestampInterval,
         initialSelectedTimestampInterval,
         forceTimestampBoundaryInterval,

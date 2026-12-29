@@ -9,6 +9,7 @@ export interface Sources {
     subtitles(): readonly Cue[];
     metadata(): { episodeId?: string; title: string; show?: string };
     send(message: unknown): Promise<any>;
+    studyOpen?(): boolean;
     replay?(startMs: number): Promise<void>;
     seek?(seconds: number): void;
     play?(): void;

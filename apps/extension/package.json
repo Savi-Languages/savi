@@ -16,6 +16,7 @@
         "zip:firefox-android": "pnpm check && wxt zip -b firefox-android --mv2 --sources",
         "check": "node scripts/check-resources.mjs && pnpm test && pnpm typecheck && pnpm lint",
         "test": "wxt prepare && jest --runInBand",
+        "qa:video-study": "node scripts/video-study-qa.cjs",
         "typecheck": "wxt prepare && tsc --noEmit",
         "lint": "eslint src && prettier --check \"src/**/*.{js,ts,tsx,css}\""
     },

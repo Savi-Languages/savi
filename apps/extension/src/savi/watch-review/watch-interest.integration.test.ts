@@ -62,6 +62,95 @@ describe('paused subtitle interest', () => {
         expect(send.mock.calls.filter(([m]) => m.command === 'savi-save-watch-interest')).toHaveLength(1);
         controller.stop();
     });
+    test.each([false, true])('looking up a word never queues a hover (initially paused %s)', async (paused) => {
+        const video = document.createElement('video');
+        Object.defineProperty(video, 'paused', { configurable: true, value: paused });
+        video.currentTime = 2;
+        const send = jest.fn(async (m: any) =>
+            m.command === 'savi-watch-interest-config' ? { account: 'u', enabled: true, mode: 'explore' } : { ok: true }
+        );
+        let open = false;
+        const sources = {
+            video,
+            subtitles: () => cues,
+            metadata: () => ({ episodeId: 'ep', title: 'One' }),
+            send,
+            studyOpen: () => open,
+        };
+        const service = new SaviWatchInterest(sources);
+        const line = document.createElement('span');
+        line.className = 'asbplayer-subtitle-text';
+        line.textContent = cues[0].text;
+        document.body.append(line);
+        try {
+            service.start('ja');
+            await flush();
+            const hover = () => line.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            hover();
+            expect(service.studySelection(cues[0].text)).toBeDefined();
+            open = true;
+            Object.defineProperty(video, 'paused', { value: true });
+            video.dispatchEvent(new Event('pause'));
+            hover();
+            jest.advanceTimersByTime(2000);
+            await flush();
+            expect(send.mock.calls.map(([m]) => m.command)).toEqual(['savi-watch-interest-config']);
+            open = false;
+            document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            hover();
+            jest.advanceTimersByTime(1500);
+            await flush();
+            expect(send.mock.calls.map(([m]) => m.command)).toEqual([
+                'savi-watch-interest-config',
+                'savi-save-watch-interest',
+            ]);
+        } finally {
+            service.stop();
+        }
+    });
+    test('collapsing the study controls restores opt-in hover saves', async () => {
+        const video = document.createElement('video');
+        video.currentTime = 2;
+        const send = jest.fn(async (m: any) =>
+            m.command === 'savi-watch-interest-config' ? { account: 'u', enabled: true, mode: 'explore' } : { ok: true }
+        );
+        const service = new SaviWatchInterest({
+            video,
+            subtitles: () => cues,
+            metadata: () => ({ episodeId: 'ep', title: 'One' }),
+            send,
+        });
+        const line = document.createElement('span');
+        line.className = 'asbplayer-subtitle-text';
+        line.textContent = cues[0].text;
+        document.body.append(line);
+        const saves = () => send.mock.calls.filter(([m]) => m.command === 'savi-save-watch-interest');
+        const hover = async () => {
+            line.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            jest.advanceTimersByTime(1600);
+            await flush();
+        };
+        try {
+            service.setToolbarEnabled(true);
+            service.start('ja');
+            await flush();
+            const root = document.querySelector('[data-savi-immersion]')!.shadowRoot!;
+            const click = (label: string) =>
+                Array.from(root.querySelectorAll('button'))
+                    .find((b) => b.textContent === label)!
+                    .click();
+            click('Savi modes');
+            click('Study selection');
+            await hover();
+            expect(saves()).toHaveLength(0);
+            click('−');
+            document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            await hover();
+            expect(saves()).toHaveLength(1);
+        } finally {
+            service.stop();
+        }
+    });
     test('disabled preference prevents saving', async () => {
         const video = document.createElement('video');
         video.currentTime = 2;
@@ -230,4 +319,94 @@ test('toolbar is opt-in and disabling it restores Listen subtitles across config
     controller.stop();
     controller.setToolbarEnabled(true);
     expect(document.querySelector('[data-savi-immersion]')).toBeNull();
+});
+
+test('study and capture use the same trimmed source text and rounded time', async () => {
+    const video = document.createElement('video');
+    video.currentTime = 2;
+    const raw = { ...cues[0], start: 1000.2, end: 4000.8, text: '  ' + cues[0].text + '  ' };
+    const service = new SaviWatchInterest({
+        video,
+        subtitles: () => [raw],
+        metadata: () => ({ episodeId: 'ep', title: 'One' }),
+        send: async () => ({ account: 'u' }),
+    });
+    try {
+        service.start('ja');
+        await flush();
+        expect(service.studySelection(cues[0].text)?.cue).toMatchObject({
+            lineText: cues[0].text,
+            lineStartMs: 1000,
+            lineEndMs: 4001,
+        });
+    } finally {
+        service.stop();
+    }
+});
+
+test('invalidates an outstanding admission on a language change', async () => {
+    const video = document.createElement('video');
+    video.currentTime = 2;
+    let finish!: (status: string) => void;
+    const pending = new Promise((resolve) => {
+        finish = resolve;
+    });
+    const service = new SaviWatchInterest({
+        video,
+        subtitles: () => cues,
+        metadata: () => ({ episodeId: 'ep', title: 'One' }),
+        send: async (m: any) => (m.command === 'savi-watch-interest-config' ? { account: 'u' } : pending),
+    });
+    try {
+        service.start('ja');
+        await flush();
+        const study = service.studySelection(cues[0].text)!;
+        const action = study.apply('準備', '', false, 'admit', 'attempt');
+        expect(service.confirmStudy('attempt')).toBe(true);
+        expect(service.confirmStudy('another')).toBeUndefined();
+        service.start('es');
+        expect(service.confirmStudy('attempt')).not.toBe(true);
+        finish('learning');
+        expect(await action).toBe('changed');
+        expect(service.confirmStudy('attempt')).toBeUndefined();
+    } finally {
+        service.stop();
+    }
+});
+
+test('a tapped cue retains its time, language and pause ownership', async () => {
+    const video = document.createElement('video');
+    video.currentTime = 6;
+    const rows = [...cues, { ...cues[0], start: 5000, end: 8000 }];
+    const play = jest.fn();
+    const seek = jest.fn();
+    const send = jest.fn(async (message: any) =>
+        message.command === 'savi-watch-interest-config' ? { account: 'u' } : 'saved'
+    );
+    const service = new SaviWatchInterest({
+        video,
+        play,
+        seek,
+        subtitles: () => rows,
+        metadata: () => ({ episodeId: 'ep', title: 'Two' }),
+        send,
+    });
+    try {
+        service.start('ja');
+        await flush();
+        const study = service.studySelection(cues[0].text)!;
+        expect(study.cue.lineStartMs).toBe(5000);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(await study.apply('準備', '', false, 'save_bookmark', 'attempt')).toBe('saved');
+        expect(video.currentTime).toBe(6);
+        expect(video.paused).toBe(true);
+        expect(play).not.toHaveBeenCalled();
+        expect(seek).not.toHaveBeenCalled();
+        service.start('es');
+        await flush();
+        expect(await study.apply('準備', '', false, 'admit', 'other')).toBe('changed');
+        expect(send.mock.calls.filter(([m]) => m.command === 'savi-study-subtitle')).toHaveLength(1);
+    } finally {
+        service.stop();
+    }
 });

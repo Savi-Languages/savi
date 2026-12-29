@@ -331,6 +331,7 @@ export default function SidePanel(props: Props) {
                     />
                     {subtitles === undefined ? (
                         <SidePanelHome
+                            cloudUrl={settings.saviCloudUrl ?? ''}
                             extension={extension}
                             videoElementCount={videoElementCount}
                             miningHistoryCount={copyHistoryItems.length}

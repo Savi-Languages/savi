@@ -1,3 +1,4 @@
+import { noteProblem } from '../../player-problems';
 import { SegmentMeta, Segmenter, SegmenterOutput } from '../../lookup/segmenter';
 import { SerializableSubtitle } from '../../subtitles/subtitle-serializer';
 import { allowsAutomaticCapture } from '../capture-context';
@@ -92,11 +93,13 @@ export abstract class CaptureTransport extends CapturePage {
                 // finish summary can confirm that the recording was saved.
                 this._host.notify('Savi: recording already stopped.');
             } else {
-                this._host.notify(`Savi: capture failed — ${response?.errorMessage ?? 'unknown error'}`);
+                noteProblem('capture');
+                this._host.notify('Soak capture failed. Check recording status before retrying.');
             }
         } catch (e) {
             console.error('savi: failed to stop capture', e);
-            this._host.notify(`Savi: capture failed — ${e instanceof Error ? e.message : String(e)}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         }
     }
 
@@ -143,7 +146,8 @@ export abstract class CaptureTransport extends CapturePage {
                 console.warn(`savi: ${result.failedSegments} segment(s) failed to upload and were dropped`);
             }
         } else {
-            this._host.notify(`Savi: capture failed — ${result.errorMessage ?? 'unknown error'}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         }
     }
 

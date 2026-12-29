@@ -1,3 +1,4 @@
+import { noteProblem } from '@/savi/player-problems';
 import { SaviSubtitleAutoLoad, type OpenSubtitlesLoadOptions } from './savi-subtitle-auto-load';
 import { pickerClient, VideoDataPickerPlayback } from './video-data-picker';
 import { syncSubtitleTracks, subtitlesForUrl } from './subtitle-track-download';
@@ -55,6 +56,7 @@ export default class VideoDataSyncController {
     private _emptySubtitle: VideoDataSubtitleTrack;
     private _syncedData?: VideoData;
     private _syncedDataRequestId?: string;
+    private _selectionVersion = 0;
     /** Filename-derived identity for a delegate-less page (SV-44). Set only on
      *  that path; a streaming page leaves it undefined and keeps using the
      *  site's own basename. */
@@ -93,6 +95,7 @@ export default class VideoDataSyncController {
             context,
             settings,
             syncedData: () => this._syncedData,
+            lastLanguage: () => this.lastLanguagesSynced[0],
             localVideo: () => this._localVideo,
             syncData: (tracks, language) => this._syncData(tracks, language),
             loadOpenSubtitles: (options) => this.fetchAndLoadOpenSubtitles(options),
@@ -116,6 +119,7 @@ export default class VideoDataSyncController {
 
         this._dataReceivedListener = undefined;
         this._syncedDataRequestId = undefined;
+        this._selectionVersion++;
         this._resetEpisodeSyncRetry();
         this._syncedData = undefined;
         this._pickerPlayback.reset();
@@ -201,7 +205,8 @@ export default class VideoDataSyncController {
         if (pageDelegate.config.key === 'youtube') {
             const targetTranslationLanguageCodes =
                 (await this._settings.getSingle('streamingPages')).youtube.targetLanguages ?? [];
-            let payload = { targetTranslationLanguageCodes };
+            this._syncedDataRequestId = nextSyncRequestId();
+            let payload = { targetTranslationLanguageCodes, requestId: this._syncedDataRequestId };
             if (typeof cloneInto === 'function') {
                 payload = cloneInto(payload, document.defaultView);
             }
@@ -483,11 +488,30 @@ export default class VideoDataSyncController {
             (requestId === undefined || requestId === this._syncedDataRequestId);
     }
 
-    private _syncTracks(data: ConfirmedVideoDataSubtitleTrack[], syncWithAsbplayerId?: string, language?: string) {
+    private async _syncTracks(
+        data: ConfirmedVideoDataSubtitleTrack[],
+        syncWithAsbplayerId?: string,
+        language?: string
+    ) {
+        const currentChoices = () =>
+            data.every((track, index) => {
+                if (track.translationOf && (index === 0 || track.translationOf !== data[0]?.id)) return false;
+                if (!track.captionSource && !track.translationOf) return true;
+                return this._syncedData?.subtitles?.some(
+                    (t) =>
+                        t.id === track.id &&
+                        t.captionSource === track.captionSource &&
+                        t.translationOf === track.translationOf
+                );
+            });
+        if (!currentChoices()) return false;
+        const pageIsCurrent = this._subtitleDownloadGuard();
+        const selection = ++this._selectionVersion;
+        const isCurrent = () => pageIsCurrent() && selection === this._selectionVersion && currentChoices();
         return syncSubtitleTracks(
             {
                 syncedData: () => this._syncedData,
-                downloadGuard: () => this._subtitleDownloadGuard(),
+                downloadGuard: () => isCurrent,
                 subtitlesForUrl: (...args) => this._subtitlesForUrl(...args),
                 syncSubtitles: (...args) => this._syncSubtitles(...args),
                 reportError: async (error) => {
@@ -532,7 +556,9 @@ export default class VideoDataSyncController {
         );
     }
 
-    private async _reportError(error: string) {
+    private async _reportError(_error: string) {
+        noteProblem('subtitles');
+        const error = 'Could not load captions. Check the track, try again or open a local file.';
         const client = await this._client();
         const themeType = await this._context.settings.getSingle('themeType');
 

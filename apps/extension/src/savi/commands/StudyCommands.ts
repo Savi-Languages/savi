@@ -387,6 +387,7 @@ export abstract class StudyCommands {
         try {
             const result = await explainWord(config, message.lang, message.term, message.text, {
                 reading: message.reading,
+                offsetUtf16: message.offsetUtf16,
                 prevLines: message.prevLines,
                 nextLines: message.nextLines,
                 episodeId: message.episodeId,

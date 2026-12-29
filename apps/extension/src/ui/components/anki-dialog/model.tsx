@@ -1,3 +1,4 @@
+import type { AnkiEditorFields } from '@/lib';
 import { timestampSliderTooltip } from '../TimestampSliderLabel';
 import { RefObject } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
@@ -107,7 +108,8 @@ export enum TutorialStep {
     export = 4,
 }
 
-export interface AnkiDialogState {
+export interface AnkiDialogState extends AnkiEditorFields {
+    selectedSubtitles?: SubtitleModel[];
     text: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
@@ -115,9 +117,6 @@ export interface AnkiDialogState {
     word: string;
     source: string;
     url: string;
-    track1: string;
-    track2: string;
-    track3: string;
     customFieldValues: { [key: string]: string };
     lastAppliedTimestampIntervalToText?: number[];
     lastAppliedTimestampIntervalToAudio?: number[];
@@ -133,11 +132,13 @@ export interface AnkiDialogProps {
     onProceed: (params: ExportParams) => Promise<void>;
     onRerecord?: () => void;
     onCancel: () => void;
+    onSoakNotes?: () => void;
     onOpenSettings?: () => void;
     onCopyToClipboard: (blob: Blob) => void;
     settings: AnkiSettings;
     anki: Anki;
     source?: string;
+    editorFields?: AnkiEditorFields;
     initialTimestampInterval?: number[];
     timestampBoundaryInterval?: number[];
     timestampInterval?: number[];

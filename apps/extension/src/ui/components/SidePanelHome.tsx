@@ -1,3 +1,4 @@
+import PersonalStats from '@/savi/watch-review/PersonalStats';
 import React from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,6 +15,7 @@ import SubtitlesOutlined from '@mui/icons-material/SubtitlesOutlined';
 
 interface Props {
     extension: ChromeExtension;
+    cloudUrl: string;
     videoElementCount: number;
     miningHistoryCount: number;
     onLoadSubtitles: () => void;
@@ -22,6 +24,7 @@ interface Props {
 }
 export default function SidePanelHome({
     videoElementCount,
+    cloudUrl,
     miningHistoryCount,
     onLoadSubtitles,
     onShowMiningHistory,
@@ -91,8 +94,9 @@ export default function SidePanelHome({
                 endIcon={<ArrowForward />}
                 onClick={onShowMiningHistory}
             >
-                {t('saviUi.savedCards')} · {miningHistoryCount}
+                Clip history · {miningHistoryCount}
             </Button>
+            <PersonalStats key={cloudUrl} cloudUrl={cloudUrl} />
             <Button fullWidth sx={{ mt: 1 }} onClick={onOpenUserGuide}>
                 {t('saviUi.watchGuide')}
             </Button>

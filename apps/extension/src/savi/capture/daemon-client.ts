@@ -497,7 +497,13 @@ export const explainWord = async (
     lang: string,
     term: string,
     text: string,
-    opts?: { reading?: string; prevLines?: string[]; nextLines?: string[]; episodeId?: string }
+    opts?: {
+        reading?: string;
+        offsetUtf16?: number;
+        prevLines?: string[];
+        nextLines?: string[];
+        episodeId?: string;
+    }
 ): Promise<SaviExplainResult> => {
     const body = await request(
         config,
@@ -506,6 +512,7 @@ export const explainWord = async (
             lang,
             term,
             reading: opts?.reading,
+            offsetUtf16: opts?.offsetUtf16,
             text,
             prevLines: opts?.prevLines ?? [],
             nextLines: opts?.nextLines ?? [],

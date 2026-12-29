@@ -175,10 +175,17 @@ async function preferences(page) {
 async function panel(page) {
   const title = page.getByRole("heading", { name: "Start with a story." });
   await title.waitFor();
-  await page.getByRole("button", { name: /Saved cards/ }).click();
+  const stats = page.getByRole("button", { name: "Personal stats" });
+  await stats.click();
+  await expect(page.getByText("Sign in to see personal stats.")).toBeVisible();
+  await stats.click();
+  await page.getByRole("button", { name: /^Clip history · 0$/ }).click();
+  const empty = page.getByText("Mining history is empty.");
+  await expect(empty).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(empty).toBeHidden();
   await title.waitFor();
-  console.log("Opened and closed saved cards in the study panel");
+  console.log("Checked signed-out stats and opened and closed clip history");
 }
 
 const context = await chromium.launchPersistentContext("", {

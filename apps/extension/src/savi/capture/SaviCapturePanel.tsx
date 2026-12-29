@@ -1,3 +1,4 @@
+import { noteProblem } from '../player-problems';
 import { useTranslation } from 'react-i18next';
 // Popup panel for savi capture: shows whether an episode capture is
 // running and offers explicit start/stop. Auto-capture (the
@@ -26,16 +27,15 @@ const queryCaptureState = async (): Promise<SaviCaptureState> => {
         message: { command: 'savi-capture-state' },
     };
 
-    try {
-        return ((await browser.runtime.sendMessage(command)) as SaviCaptureState) ?? { active: false };
-    } catch (e) {
-        return { active: false };
-    }
+    const result = await browser.runtime.sendMessage(command);
+    if (typeof result?.active !== 'boolean') throw Error('Recording status unavailable.');
+    return result;
 };
 
 const SaviCapturePanel = ({ settings }: Props) => {
     const { t } = useTranslation();
     const [captureState, setCaptureState] = useState<SaviCaptureState>({ active: false });
+    const [unavailable, setUnavailable] = useState(true);
     const [lastResult, setLastResult] = useState<string>();
     const [signedIn, setSignedIn] = useState<boolean>(false);
 
@@ -44,7 +44,13 @@ const SaviCapturePanel = ({ settings }: Props) => {
     }, []);
 
     const refreshState = useCallback(() => {
-        queryCaptureState().then(setCaptureState);
+        queryCaptureState().then(
+            (state) => {
+                setCaptureState(state);
+                setUnavailable(false);
+            },
+            () => setUnavailable(true)
+        );
     }, []);
 
     useEffect(() => {
@@ -68,7 +74,8 @@ const SaviCapturePanel = ({ settings }: Props) => {
         const response = await browser.runtime.sendMessage(command);
 
         if (response?.requested !== true) {
-            setLastResult('Savi: no subtitle track loaded to capture');
+            noteProblem('subtitles');
+            setLastResult('Check the active video and load a subtitle track, then retry.');
         }
 
         refreshState();
@@ -86,18 +93,41 @@ const SaviCapturePanel = ({ settings }: Props) => {
             // once the daemon finishes stitching.
             setLastResult('Savi: finishing episode…');
         } else {
-            setLastResult(`Savi: capture failed — ${response?.errorMessage ?? 'unknown error'}`);
+            noteProblem('capture');
+            setLastResult('Could not confirm completion. Check the recording before retrying.');
         }
 
         refreshState();
     }, [refreshState]);
 
+    const run = (action: () => Promise<void>) => {
+        void action().catch(() => {
+            noteProblem('connection');
+            setLastResult('Connection interrupted. Check recording status before retrying.');
+            refreshState();
+        });
+    };
+
     // Configured = a daemon URL plus SOME credential: the signed-in account
     // (preferred) or the legacy LAN token (transition fallback).
     if (!settings.saviDaemonUrl.trim() || (!signedIn && !settings.saviDaemonToken.trim())) {
-        return null;
+        return <Typography>Connect your desktop in Settings to record.</Typography>;
     }
 
+    if (unavailable)
+        return (
+            <Typography role="status">
+                Recording status unavailable.
+                <Button
+                    onClick={() => {
+                        noteProblem('connection');
+                        refreshState();
+                    }}
+                >
+                    Check again
+                </Button>
+            </Typography>
+        );
     return (
         <Paper variant="outlined" sx={{ padding: 1.5, borderColor: captureState.active ? 'error.main' : 'divider' }}>
             <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10, letterSpacing: '0.12em' }}>
@@ -111,11 +141,16 @@ const SaviCapturePanel = ({ settings }: Props) => {
                         : (lastResult ?? t('saviUi.captureIdle'))}
                 </Typography>
                 {captureState.active ? (
-                    <Button size="small" variant="contained" startIcon={<StopIcon />} onClick={handleStop}>
+                    <Button size="small" variant="contained" startIcon={<StopIcon />} onClick={() => run(handleStop)}>
                         {t('saviUi.stop')}
                     </Button>
                 ) : (
-                    <Button size="small" variant="outlined" startIcon={<FiberManualRecordIcon />} onClick={handleStart}>
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<FiberManualRecordIcon />}
+                        onClick={() => run(handleStart)}
+                    >
                         {t('saviUi.record')}
                     </Button>
                 )}

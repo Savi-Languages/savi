@@ -75,7 +75,7 @@ const SidePanelTopControls = forwardRef<HTMLDivElement, Props>(function SidePane
                     {t('saviUi.subtitles')}
                 </Button>
                 <Button startIcon={<HistoryIcon />} onClick={onShowMiningHistory}>
-                    {t('saviUi.saved')} · {miningHistoryCount}
+                    History · {miningHistoryCount}
                 </Button>
                 <Button startIcon={<BarChartIcon />} onClick={onShowStatistics}>
                     {t('saviUi.progress')}

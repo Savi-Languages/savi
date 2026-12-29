@@ -1,3 +1,5 @@
+import { tok } from './hover-dict.testFixtures';
+import type { SaviToken } from '../capture/daemon-client';
 import { SaviHoverDictionary } from './hover-dict';
 
 describe('hover highlight row changes', () => {
@@ -133,6 +135,57 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
         document.body.innerHTML = '';
     });
 
+    it('opens details from the current cue when the lemma repeats', async () => {
+        const open = jest.spyOn(dict, '_openWordDetail').mockImplementation(() => {});
+        await show();
+        line.textContent = '裏工作です。';
+        await dict._applyTokens(
+            line,
+            line.textContent,
+            210,
+            410,
+            [tok('裏工作', '裏工作'), tok('です。')],
+            dict._generation
+        );
+        const details = Array.from(surface('popup').querySelectorAll('button')).find((button) =>
+            button.textContent?.includes('Details')
+        );
+        details!.click();
+        expect(open).toHaveBeenCalledWith('裏工作です。', expect.anything());
+    });
+
+    it.each(['same', 'replaced', 'removed'])(
+        'retains the original tap across slow tokenization (%s line)',
+        async (change) => {
+            const open = jest.spyOn(dict, '_openWordDetail').mockResolvedValue(undefined);
+            const neighbors = { prevLines: ['前'], nextLines: ['次'] };
+            jest.spyOn(dict, '_neighborsOf').mockReturnValueOnce(neighbors);
+            let resolve!: (tokens: SaviToken[]) => void;
+            jest.spyOn(dict, '_tokenize').mockReturnValueOnce(
+                new Promise((r) => {
+                    resolve = r;
+                })
+            );
+            const text = line.textContent!;
+            const pending = dict._openWordDetailAt(line, text, 275, 410);
+            if (change === 'replaced') line.textContent = '違う言葉です';
+            if (change === 'removed') line.remove();
+            resolve([tok('裏工作'), tok('裏工作')]);
+            await pending;
+            if (change === 'same') {
+                expect(open).toHaveBeenCalledWith(
+                    text,
+                    expect.objectContaining({ start: 3 }),
+                    null,
+                    expect.any(Number),
+                    neighbors
+                );
+            } else {
+                expect(open).not.toHaveBeenCalled();
+            }
+        }
+    );
+
     it('renders the latest prepared word once per animation frame', () => {
         line.className = 'asbplayer-subtitle-text';
         jest.spyOn(dict, '_tokenize').mockReturnValue([{ text: '裏工作裏工作', lemma: '裏工作' }]);
@@ -145,6 +198,25 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
         expect(dict._lookupDict).toHaveBeenCalledTimes(1);
         expect(surface('popup')?.style.display).toBe('block');
         expect(surface('popup')?.textContent).toContain('裏工作');
+    });
+
+    it('does not restore a hover popup over an open study panel on the next frame', () => {
+        line.className = 'asbplayer-subtitle-text';
+        const tokenize = jest.spyOn(dict, '_tokenize').mockReturnValue([tok('裏工作'), tok('裏工作')]);
+        dict._lookupDict.mockReturnValue(result);
+        const move = () =>
+            line.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 210, clientY: 410 }));
+        move();
+        dict._panelOpen = true;
+        frame();
+        move();
+        frame();
+        expect(tokenize).not.toHaveBeenCalled();
+        expect(surface('popup')?.style.display).not.toBe('block');
+        dict._onPanelClosed();
+        move();
+        frame();
+        expect(surface('popup')?.style.display).toBe('block');
     });
 
     it('cancels pending mouse work when the dictionary stops', () => {
@@ -188,6 +260,7 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
     });
 
     it('reanchors the same dictionary term at a different position', async () => {
+        const open = jest.spyOn(dict, '_openWordDetail').mockImplementation(() => {});
         await show(); // the first 裏工作
         rect = makeRect(350, 400, 120, 40);
         await show(350 + 70); // the second 裏工作, now laid out at 410..470
@@ -195,6 +268,11 @@ describe('hover overlays follow subtitle layout without mouse movement', () => {
         // Centered on that occurrence (its center, less half the popup width).
         expect(parseFloat(surface('popup').style.left)).toBe(350 + 60 + 30 - 150);
         expect(dict._lookupDict).toHaveBeenCalledTimes(1);
+        const details = Array.from(surface('popup').querySelectorAll('button')).find((button) =>
+            button.textContent?.includes('Details')
+        );
+        details!.click();
+        expect(open).toHaveBeenCalledWith('裏工作裏工作', expect.objectContaining({ start: 3, end: 6 }));
     });
 
     it.each(['removed', 'replaced', 'hidden'])('clears overlays when the cue is %s', async (change) => {

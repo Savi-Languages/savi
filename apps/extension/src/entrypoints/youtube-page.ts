@@ -1,3 +1,4 @@
+import { withTranslations, youtubeOrigin } from '@/savi/subtitles/caption-source';
 import { VideoData, VideoDataSubtitleTrack } from '@/lib';
 import { poll, trackFromDef, trackId } from '@/pages/util';
 import { decodePoToken, fetchPlayerContextForPage } from '@/services/youtube';
@@ -36,19 +37,28 @@ const prepareTimedTextUrl = (url: URL) => {
     url.searchParams.set('c', window.ytcfg?.get?.('INNERTUBE_CLIENT_NAME') || 'WEB');
 };
 
-const trackToSubtitleTrack = (track: any): VideoDataSubtitleTrack | undefined => {
-    const timedTextUrl = track.url || track.baseUrl;
-    const language = track.languageCode;
-
-    if (!timedTextUrl || !language) {
-        return undefined;
+const captionUrl = (track: any): URL | undefined => {
+    const raw = track?.url || track?.baseUrl;
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    try {
+        const url = new URL(raw, window.location.href);
+        if (url.protocol === 'https:' || url.protocol === 'http:') return url;
+    } catch {
+        // A partial entry must not discard other tracks from the player.
     }
+};
 
-    const url = new URL(timedTextUrl, window.location.href);
+const trackToSubtitleTrack = (track: any): VideoDataSubtitleTrack | undefined => {
+    const url = captionUrl(track);
+    const language = typeof track?.languageCode === 'string' ? track.languageCode.trim() : '';
+    if (!url || !language) return;
+
     prepareTimedTextUrl(url);
 
     const def = {
         label: trackLabel(track),
+        captionSource: youtubeOrigin(track, url),
+        canTranslate: track.isTranslatable !== false,
         language,
         url: url.toString(),
         extension: 'ytsrv3',
@@ -72,8 +82,7 @@ const tracksFromPlayerAudioTrack = async (videoId: string) => {
         const tracks = player?.getAudioTrack?.()?.captionTracks;
 
         if ((playerVideoId === undefined || playerVideoId === videoId) && Array.isArray(tracks) && tracks.length > 0) {
-            const trackWithPotParam = tracks.find((t) => new URL(t?.url)?.searchParams?.get('pot') !== null);
-            if (trackWithPotParam === undefined) {
+            if (!tracks.some((t) => captionUrl(t)?.searchParams.has('pot'))) {
                 return false;
             }
 
@@ -126,9 +135,10 @@ const androidInnerTubeTracks = async (videoId: string) => {
     }
 
     const payload = await response.json();
+    if (payload.videoDetails?.videoId && payload.videoDetails.videoId !== videoId) return;
     const basename = payload.videoDetails?.title;
 
-    if (typeof payload?.captions?.playerCaptionsTracklistRenderer?.captionTracks !== 'object') {
+    if (!Array.isArray(payload?.captions?.playerCaptionsTracklistRenderer?.captionTracks)) {
         return { basename };
     }
 
@@ -145,51 +155,24 @@ const timedTextTracksUsingPot = async (videoId: string) => {
     }
 
     const playerContext = await fetchPlayerContextForPage();
+    if (playerContext?.videoDetails?.videoId && playerContext.videoDetails.videoId !== videoId) return;
     const tracks = playerContext?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-    const tracksWithPot = tracks.map((track: any) => {
-        const baseUrl = track.baseUrl as string;
-        const baseUrlWithHost = baseUrl.startsWith('/') ? `https://${window.location.host}${baseUrl}` : baseUrl;
-        const url = new URL(baseUrlWithHost);
+    if (!Array.isArray(tracks)) return;
+    const tracksWithPot = tracks.flatMap((track: any) => {
+        const url = captionUrl(track);
+        if (!url) return [];
         url.searchParams.set('pot', pot.poToken);
-        return { ...track, url: url.toString() };
+        return [{ ...track, url: url.toString() }];
     });
     const subtitles = tracksToSubtitleTracks(tracksWithPot);
     const basename = playerContext.videoDetails?.title;
     return { basename, subtitles, spokenLanguage: spokenLanguageFromTracks(tracks) };
 };
 
-const includeTranslationsForLanguageCodes = async (tracks: VideoDataSubtitleTrack[], languageCodes: string[]) => {
-    const tracksIncludingTranslations: VideoDataSubtitleTrack[] = [];
-
-    for (const track of tracks) {
-        tracksIncludingTranslations.push(track);
-
-        for (const languageCode of languageCodes) {
-            if (track.language !== languageCode) {
-                const translationUrl = `${track.url}&tlang=${encodeURIComponent(languageCode)}`;
-                const newTrack = {
-                    ...track,
-                    language: `${languageCode}_from_${track.language}`,
-                    label: `${track.label} >> ${languageCode}`,
-                    url: translationUrl,
-                };
-                tracksIncludingTranslations.push({
-                    ...newTrack,
-                    id: trackId(newTrack),
-                });
-            }
-        }
-    }
-
-    return tracksIncludingTranslations;
-};
-
-const publishCurrentTracks = async ({
-    targetTranslationLanguageCodes,
-}: {
-    targetTranslationLanguageCodes: string[];
-}) => {
-    const response: VideoData = { error: '', basename: '', subtitles: [] };
+let generation = 0;
+const publishCurrentTracks = async (targetTranslationLanguageCodes: string[], requestId?: string) => {
+    const current = ++generation;
+    const response: VideoData = { error: '', basename: '', subtitles: [], sourceUrl: window.location.href, requestId };
     let videoId: string | undefined;
 
     try {
@@ -210,6 +193,7 @@ const publishCurrentTracks = async ({
         if (playerAudioTrackInfo) {
             basename = playerAudioTrackInfo.basename;
             subtitles = playerAudioTrackInfo.subtitles;
+            response.spokenLanguage = playerAudioTrackInfo.spokenLanguage;
         }
 
         const androidInnerTubeInfo = subtitles === undefined ? await androidInnerTubeTracks(videoId) : undefined;
@@ -217,6 +201,7 @@ const publishCurrentTracks = async ({
         if (androidInnerTubeInfo) {
             basename = androidInnerTubeInfo.basename;
             subtitles = androidInnerTubeInfo.subtitles;
+            response.spokenLanguage = androidInnerTubeInfo.spokenLanguage;
         }
 
         if (subtitles === undefined || !basename) {
@@ -224,12 +209,15 @@ const publishCurrentTracks = async ({
 
             if (timedTextUsingPotInfo) {
                 basename = basename || timedTextUsingPotInfo?.basename;
-                subtitles = subtitles ?? timedTextUsingPotInfo?.subtitles;
+                if (subtitles === undefined) {
+                    subtitles = timedTextUsingPotInfo.subtitles;
+                    response.spokenLanguage = timedTextUsingPotInfo.spokenLanguage;
+                }
             }
         }
 
         if (subtitles !== undefined) {
-            subtitles = await includeTranslationsForLanguageCodes(subtitles, targetTranslationLanguageCodes);
+            subtitles = withTranslations(subtitles, targetTranslationLanguageCodes, trackId);
         }
 
         response.basename = basename || document.title;
@@ -244,7 +232,7 @@ const publishCurrentTracks = async ({
         }
     } finally {
         // Do not publish subs if the video ID changed during track extraction - e.g. likely to happen on Shorts
-        if (videoId === inferVideoId()) {
+        if (current === generation && videoId === inferVideoId()) {
             document.dispatchEvent(
                 new CustomEvent('asbplayer-synced-data', {
                     detail: response,
@@ -256,13 +244,17 @@ const publishCurrentTracks = async ({
 
 export default defineUnlistedScript(() => {
     let lastVideoIdDispatched: string | undefined;
+    let targets: string[] = [];
+    let requestId: string | undefined;
 
     document.addEventListener(
         'asbplayer-get-synced-data',
         async (e) => {
-            const targetTranslationLanguageCodes: string[] =
-                ((e as CustomEvent).detail?.targetTranslationLanguageCodes as string[] | undefined) ?? [];
-            lastVideoIdDispatched = await publishCurrentTracks({ targetTranslationLanguageCodes });
+            const detail = (e as CustomEvent).detail;
+            targets = detail?.targetTranslationLanguageCodes ?? [];
+            requestId = detail?.requestId;
+            const id = await publishCurrentTracks(targets, requestId);
+            if (id && id === inferVideoId() && requestId === detail?.requestId) lastVideoIdDispatched = id;
         },
         false
     );
@@ -279,7 +271,8 @@ export default defineUnlistedScript(() => {
             publishing = true;
             const videoId = inferVideoId();
             if (lastVideoIdDispatched && videoId && lastVideoIdDispatched !== videoId) {
-                lastVideoIdDispatched = await publishCurrentTracks({ targetTranslationLanguageCodes: [] });
+                const id = await publishCurrentTracks(targets, requestId);
+                if (id && id === inferVideoId()) lastVideoIdDispatched = id;
             }
         } finally {
             publishing = false;

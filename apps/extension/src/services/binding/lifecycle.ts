@@ -268,6 +268,8 @@ export function unbind(binding: VideoBinding) {
     binding.mobileVideoOverlayController.unbind();
     binding.mobileGestureController.unbind();
     binding.notificationController.unbind();
+    binding.ankiUiController.unbind();
+    binding.ankiUiSavedState = undefined;
     binding.bulkExportController.unbind();
     binding.subscribed = false;
 

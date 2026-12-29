@@ -1,0 +1,44 @@
+import type { Change, ClipNote, Command } from './clip-notes';
+
+export type Entry = {
+    note: ClipNote;
+    offer?: Change;
+    saved?: boolean;
+    failed?: boolean;
+    asNew?: boolean;
+};
+type Send = (command: Command) => Promise<Change | true>;
+
+export async function advanceClips(
+    rows: Entry[],
+    action: 'preview' | 'save' | 'refresh',
+    send: Send,
+    paused: () => boolean,
+    update: (before: Entry, after: Entry) => void
+) {
+    for (const row of rows) {
+        if (paused()) break;
+        if (row.saved) continue;
+        if (action === 'save') {
+            if (!row.offer) continue;
+            let saved = false;
+            try {
+                saved = (await send({ op: 'write', ticket: row.offer.ticket, asNew: !!row.asNew })) === true;
+            } catch {
+                // Keep the original ticket in case the response was lost after the write.
+            }
+            update(row, { ...row, saved, failed: !saved });
+            continue;
+        }
+        if (action === 'preview' && row.offer) continue;
+        // Copies are stored under the ticket ID. A fresh ticket could create a second copy.
+        if (action === 'refresh' && (!row.failed || !row.offer || row.asNew)) continue;
+        try {
+            const offer = await send({ op: 'preview', note: row.note, replace: row.offer?.ticket });
+            if (!offer || offer === true) throw Error('Preview unavailable.');
+            update(row, { note: row.note, offer });
+        } catch {
+            update(row, { ...row, failed: true });
+        }
+    }
+}

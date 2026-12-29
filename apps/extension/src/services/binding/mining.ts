@@ -21,13 +21,28 @@ export async function takeScreenshot(binding: VideoBinding) {
         return;
     }
 
+    const saved = binding.ankiUiSavedState;
+    const media = binding._registeredVideoSrc;
     await binding._prepareScreenshot();
+    const allowed = !saved || (await binding.ankiUiController.canRetake(binding, saved));
+    if (!allowed || binding.ankiUiSavedState !== saved || media !== binding._registeredVideoSrc) {
+        if (binding.ankiUiSavedState === saved) binding.ankiUiSavedState = undefined;
+        if (binding.cleanScreenshot) {
+            binding.subtitleController.forceHideSubtitles = false;
+            binding.mobileVideoOverlayController.forceHide = false;
+            binding.controlsController.show();
+        }
+        binding.subtitleController.notification('info.error', {
+            message: 'Account or video changed. Open the clip again.',
+        });
+        return;
+    }
 
     const command: VideoToExtensionCommand<TakeScreenshotFromExtensionMessage> = {
         sender: 'asbplayer-video',
         message: {
             command: 'take-screenshot',
-            ankiUiState: binding.ankiUiSavedState,
+            ankiUiState: saved,
             ...binding._imageCaptureParams,
             subtitleFileName: binding.subtitleFileName(),
             mediaTimestamp: binding.video.currentTime * 1000,
@@ -36,7 +51,7 @@ export async function takeScreenshot(binding: VideoBinding) {
     };
 
     browser.runtime.sendMessage(command);
-    binding.ankiUiSavedState = undefined;
+    if (binding.ankiUiSavedState === saved) binding.ankiUiSavedState = undefined;
 }
 
 export async function copySubtitle(

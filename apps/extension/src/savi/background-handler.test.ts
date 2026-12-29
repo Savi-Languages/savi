@@ -1,9 +1,14 @@
-jest.mock('./account', () => ({ daemonCredentials: jest.fn(), storedAccount: jest.fn() }));
+jest.mock('./account', () => ({
+    currentAccessToken: jest.fn(),
+    daemonCredentials: jest.fn(),
+    storedAccount: jest.fn(),
+}));
 jest.mock('./capture/daemon-client', () => ({
     ...jest.requireActual('./capture/daemon-client'),
     postWatchedLine: jest.fn(),
 }));
-import { daemonCredentials, storedAccount } from './account';
+import { currentAccessToken, daemonCredentials, storedAccount } from './account';
+import { SaviWatchInterest } from './watch-review/watch-interest';
 import { postWatchedLine, SaviDaemonHttpError } from './capture/daemon-client';
 // Direct coverage of SaviCommandHandler._warmProjections (SV-40 bind-time warm
 // follow-up). The finding this closes: cloud-client.ts's warmProjections never
@@ -32,6 +37,121 @@ jest.mock('./cloud-client', () => ({
 
 import SaviCommandHandler from './background-handler';
 import { warmProjections as mockWarmProjections, translate as mockTranslate } from './cloud-client';
+
+describe('subtitle study across the video and background', () => {
+    const fetchOriginal = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = fetchOriginal;
+        delete (globalThis as any).browser;
+    });
+    it('passes the exact occurrence to the local explanation route', async () => {
+        const handler = new SaviCommandHandler({ get: async () => ({ saviAiSegmentation: true }) } as any) as any;
+        jest.spyOn(handler, '_daemonConfig').mockResolvedValue({ baseUrl: 'http://127.0.0.1:25868', token: 'test' });
+        jest.spyOn(handler, '_aiCredentialGap').mockResolvedValue(undefined);
+        const fetchMock = jest.fn(async (_url: string, _init: RequestInit) => ({
+            ok: true,
+            json: async () => ({ explanation: 'The second word.' }),
+        }));
+        globalThis.fetch = fetchMock as any;
+        const selection = { lang: 'ja', text: '😀明日も明日', term: '明日', reading: 'あす', offsetUtf16: 5 };
+        const result = await handler._explain({ command: 'savi-explain-word', ...selection });
+        expect(result.explanation).toBe('The second word.');
+        expect(fetchMock.mock.calls[0][0]).toContain('/v2/explain');
+        expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toMatchObject(selection);
+    });
+
+    it.each(['confirmed', 'frame', 'language', 'account', 'closed', 'retimed', 'duplicate'] as const)(
+        'guards admission with %s',
+        async (scenario) => {
+            let user = 'learner';
+            const video = document.createElement('video');
+            video.currentTime = 4;
+            const play = jest.fn();
+            const seek = jest.fn();
+            const cue = { text: '今日も雨。', start: 3000, end: 5000, track: 0 };
+            const handler = new SaviCommandHandler({ get: async () => ({ saviCloudUrl: 'http://127.0.0.1' }) } as any);
+            const origin = scenario === 'frame' ? { frameId: 3 } : { documentId: 'fixture-tab' };
+            const sender = { tab: { id: 9 }, ...origin };
+            const send = jest.fn(async (message: any) => {
+                if (message.command === 'savi-watch-interest-config') return { account: user };
+                return new Promise((resolve) => {
+                    handler.handle({ sender: 'savi-video', message }, sender as any, resolve);
+                });
+            });
+            const player = new SaviWatchInterest({
+                video,
+                play,
+                seek,
+                send,
+                subtitles: () => [cue],
+                metadata: () => ({ episodeId: 'episode', title: 'Weather' }),
+            });
+            const confirm = jest.fn(async (_tab, cmd) => player.confirmStudy(cmd.message.actionId));
+            (globalThis as any).browser = { tabs: { sendMessage: confirm } };
+            (currentAccessToken as jest.Mock).mockResolvedValue('fixture');
+            (storedAccount as jest.Mock).mockImplementation(async () => ({ userId: user, accessToken: 'fixture' }));
+            const row = {
+                lang: 'ja',
+                episodeId: 'episode',
+                episodeTitle: 'Weather',
+                show: '',
+                lineStartMs: 3000,
+                lineEndMs: 5000,
+                lineText: cue.text,
+                focus: '雨',
+                id: 'target',
+                state: 'bookmark',
+                bookmarked: false,
+            };
+            const request = jest.fn(async (_url: unknown, init?: RequestInit) => {
+                if (init?.method === 'POST') {
+                    if (scenario === 'language') player.start('es');
+                    if (scenario === 'account') user = 'another';
+                    if (scenario === 'closed') player.stop();
+                    if (scenario === 'retimed') cue.start += 500;
+                }
+                return {
+                    ok: true,
+                    json: async () => (init?.method === 'PUT' ? { ...row, state: 'scheduled' } : row),
+                } as Response;
+            });
+            globalThis.fetch = request;
+            try {
+                player.start('ja');
+                await Promise.resolve();
+                await Promise.resolve();
+                const study = player.studySelection(cue.text)!;
+                expect(request).not.toHaveBeenCalled();
+                const first = study.apply('雨', '', false, 'admit', 'one');
+                const again = scenario === 'duplicate' ? study.apply('雨', '', false, 'admit', 'two') : first;
+                const result = await Promise.all([first, again]);
+                const admitted = scenario === 'confirmed' || scenario === 'duplicate' || scenario === 'frame';
+                expect(result).toEqual(admitted ? ['learning', 'learning'] : ['changed', 'changed']);
+                expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(
+                    admitted ? ['POST', 'PUT'] : ['POST']
+                );
+                expect(confirm).toHaveBeenCalledWith(
+                    9,
+                    {
+                        sender: 'savi-extension-to-video',
+                        message: { command: 'savi-confirm-study', actionId: 'one' },
+                    },
+                    origin
+                );
+                expect(
+                    send.mock.calls.every(([m]) =>
+                        ['savi-watch-interest-config', 'savi-study-subtitle'].includes(m.command)
+                    )
+                ).toBe(true);
+                expect(video.currentTime).toBe(4);
+                expect(play).not.toHaveBeenCalled();
+                expect(seek).not.toHaveBeenCalled();
+            } finally {
+                player.stop();
+            }
+        }
+    );
+});
 
 describe('native-language subtitle translation', () => {
     beforeEach(() => (mockTranslate as jest.Mock).mockReset());

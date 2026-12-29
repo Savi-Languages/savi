@@ -1,3 +1,4 @@
+import { noteProblem } from '../../player-problems';
 import { subtitleTokens } from '../../token-cache';
 import { SaviKanjiFull, SaviToken } from '../../capture/daemon-client';
 import {
@@ -62,13 +63,15 @@ export abstract class HoverLookup extends HoverSurface {
      *  to sign in → the user does → the retap of the same line would be served the
      *  cached null and keep telling them to sign in, right under an explanation
      *  section that just succeeded. */
-    protected async _segment(text: string): Promise<{ tokens: SaviToken[] | null; unavailable?: SaviAiUnavailable }> {
-        const cacheKey = this._adapter ? `${this._episodeId() ?? ''}\u0000${text}` : text;
+    protected async _segment(
+        text: string,
+        { prevLines, nextLines } = this._neighborsOf(text)
+    ): Promise<{ tokens: SaviToken[] | null; unavailable?: SaviAiUnavailable }> {
+        const cacheKey = JSON.stringify([this._episodeId(), text, prevLines, nextLines]);
         const cached = this._segmentCache.get(cacheKey);
         if (cached !== undefined) {
             return { tokens: cached };
         }
-        const { prevLines, nextLines } = this._neighborsOf(text);
         const res = await sendToBackground<SaviSegmentLineResponse>({
             command: 'savi-segment-line',
             lang: LANG,
@@ -98,19 +101,24 @@ export abstract class HoverLookup extends HoverSurface {
     protected async _explainWord(
         text: string,
         term: string,
-        reading?: string
+        reading?: string,
+        offset?: number,
+        { prevLines, nextLines } = this._neighborsOf(text)
     ): Promise<{ explanation: string | null; unavailable?: SaviAiUnavailable }> {
-        const cacheKey = `${this._adapter ? (this._episodeId() ?? '') : ''}\u0000${term}\u0000${text}`;
+        if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || !text.startsWith(term, offset))) {
+            return { explanation: null };
+        }
+        const cacheKey = JSON.stringify([this._episodeId(), term, text, reading, offset, prevLines, nextLines]);
         const cached = this._explainCache.get(cacheKey);
         if (cached !== undefined) {
             return { explanation: cached };
         }
-        const { prevLines, nextLines } = this._neighborsOf(text);
         const res = await sendToBackground<SaviExplainWordResponse>({
             command: 'savi-explain-word',
             lang: LANG,
             term,
             reading,
+            offsetUtf16: offset,
             text,
             prevLines,
             nextLines,
@@ -146,12 +154,16 @@ export abstract class HoverLookup extends HoverSurface {
     }
 
     /** The ±2 subtitle lines around `text` (best-effort), for segmentation context. */
-    private _neighborsOf(text: string): { prevLines: string[]; nextLines: string[] } {
-        const subs = this._subtitleProvider();
-        const idx = subs.findIndex((s) => (s.text ?? '').replace(/\s+$/, '') === text);
-        if (idx < 0) {
+    protected _neighborsOf(text: string): { prevLines: string[]; nextLines: string[] } {
+        const subs = this._subtitleProvider().filter((s) => (s.track ?? 0) === 0);
+        const matches = subs.flatMap((s, i) => ((s.text ?? '').trimEnd() === text ? [i] : []));
+        const now = (this._videoProvider()?.currentTime ?? NaN) * 1000;
+        const candidates =
+            matches.length > 1 ? matches.filter((i) => subs[i].start <= now && now < subs[i].end) : matches;
+        if (candidates.length !== 1) {
             return { prevLines: [], nextLines: [] };
         }
+        const idx = candidates[0];
         return {
             prevLines: subs.slice(Math.max(0, idx - 2), idx).map((s) => s.text),
             nextLines: subs.slice(idx + 1, idx + 3).map((s) => s.text),
@@ -218,12 +230,14 @@ export abstract class HoverLookup extends HoverSurface {
                 this._toast(`✓ Added to Anki${suffix}`, degraded ? 'warn' : 'success');
             } else {
                 button.disabled = false;
+                noteProblem('save');
                 const msg = friendlySaviError(res.errorMessage);
                 button.textContent = msg;
                 this._toast(`✗ ${msg}`, 'error');
             }
         } catch (e) {
             button.disabled = false;
+            noteProblem('save');
             button.textContent = 'Failed — click to retry';
             this._toast('✗ Couldn’t reach savi — try again', 'error');
         }

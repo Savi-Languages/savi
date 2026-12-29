@@ -58,6 +58,22 @@ describe('VideoDataSyncController savi auto-load (SV-8)', () => {
             }
         );
 
+        it('does not commit a slower selection on the same video', async () => {
+            let finish!: (result: unknown[]) => void;
+            const first = new Promise<unknown[]>((resolve) => {
+                finish = resolve;
+            });
+            fixture.controller._subtitlesForUrl = jest
+                .fn()
+                .mockReturnValueOnce(first)
+                .mockResolvedValueOnce([{ name: 'New.vtt', base64: '' }]);
+            const older = fixture.controller._syncData([track('asr', 'ja', 'Japanese')]);
+            expect(await fixture.controller._syncData([track('creator', 'ja', 'Japanese')])).toBe(true);
+            finish([{ name: 'Old.vtt', base64: '' }]);
+            expect(await older).toBe(false);
+            expect(fixture.loadSubtitles).toHaveBeenCalledTimes(1);
+        });
+
         it('does not replace a failed primary track with the native track', async () => {
             fixture.controller._subtitlesForUrl = jest
                 .fn()
@@ -286,7 +302,7 @@ describe('VideoDataSyncController savi auto-load (SV-8)', () => {
             }
         });
 
-        it('correlates overlapping lazy responses and accepts a player id unlike the URL', async () => {
+        it('correlates both lazy responses but only applies the latest player selection', async () => {
             fixture.controller._syncedData = {
                 sourceUrl: window.location.href,
                 episodeId: 'netflix:playable',
@@ -314,7 +330,9 @@ describe('VideoDataSyncController savi auto-load (SV-8)', () => {
                         })
                     );
                 }
-                expect(await Promise.all([first, second])).toEqual([true, true]);
+                expect(await Promise.all([first, second])).toEqual([false, true]);
+                expect(fixture.loadSubtitles).toHaveBeenCalledTimes(1);
+                expect(fixture.loadSubtitles.mock.calls[0][3]).toBe('en');
                 expect(globalThis.fetch).toHaveBeenCalledWith('https://sub/es.vtt');
                 expect(globalThis.fetch).toHaveBeenCalledWith('https://sub/en.vtt');
             } finally {

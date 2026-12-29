@@ -1,3 +1,4 @@
+import type { VideoStudy } from '../video-study';
 import { captureWatchScreenshot } from '../../capture/watch-screenshot';
 import { lineElement } from '../../lookup/hover-dict';
 import { VideoAnchor } from '../../playback/anchor';
@@ -32,6 +33,8 @@ export abstract class WatchMoments {
     protected controlsCollapsed = true;
     protected anchor?: VideoAnchor;
     protected saved = new Set<string>();
+    private readonly studyRequests = new Map<string, () => boolean>();
+    protected selection?: HTMLElement;
     constructor(protected readonly deps: Sources) {}
     protected setControlsCollapsed(collapsed: boolean) {
         this.controlsCollapsed = collapsed;
@@ -104,6 +107,73 @@ export abstract class WatchMoments {
             item: { ...item, ...(screenshotDataUrl ? { screenshotDataUrl } : {}) },
         });
     }
+    confirmStudy(actionId: string) {
+        return this.studyRequests.get(actionId)?.();
+    }
+    studySelection(text?: string): VideoStudy | undefined {
+        const at = this.deps.video.currentTime * 1000;
+        const rows = this.deps.subtitles();
+        const selected =
+            text === undefined
+                ? rows.find((c) => (c.track ?? 0) === 0 && c.start <= at && at < c.end)
+                : interestCue(rows, text, at);
+        const meta = this.deps.metadata();
+        if (!this.bound || !selected || !meta.episodeId || !this.lang) return;
+        // A dictionary tap can itself pause playback. Cancel any armed
+        // hover before that pause can be mistaken for a study decision.
+        this.clear();
+        const generation = this.generation;
+        const account = this.account;
+        // Subtitle offset edits can mutate the existing row in place.
+        const { start, end } = selected;
+        const cue = {
+            episodeId: meta.episodeId,
+            episodeTitle: meta.title,
+            show: meta.show ?? '',
+            lang: this.lang,
+            lineStartMs: Math.round(start),
+            lineEndMs: Math.round(end),
+            lineText: selected.text.trim(),
+        };
+        const current = () =>
+            this.bound &&
+            generation === this.generation &&
+            account === this.account &&
+            cue.lang === this.lang &&
+            this.deps.metadata().episodeId === cue.episodeId &&
+            this.deps
+                .subtitles()
+                .some(
+                    (row) =>
+                        (row.track ?? 0) === 0 &&
+                        row.start === start &&
+                        row.end === end &&
+                        row.text.trim() === cue.lineText
+                );
+        return {
+            cue,
+            apply: async (focus, meaning, phrase, action, actionId) => {
+                if (!account) return 'signed-out';
+                if (!current()) return 'changed';
+                this.studyRequests.set(actionId, current);
+                try {
+                    const result = await this.deps.send({
+                        command: 'savi-study-subtitle',
+                        account,
+                        item: cue,
+                        focus,
+                        meaning,
+                        phrase,
+                        action,
+                        actionId,
+                    });
+                    return current() ? (result ?? 'offline') : 'changed';
+                } finally {
+                    this.studyRequests.delete(actionId);
+                }
+            },
+        };
+    }
     protected async bookmark() {
         const cue = this.deps
             .subtitles()
@@ -158,11 +228,15 @@ export abstract class WatchMoments {
         this.element = element;
         this.arm();
     };
+    private studying() {
+        return this.deps.studyOpen?.() || (!this.controlsCollapsed && !!this.selection?.childElementCount);
+    }
     protected arm = () => {
         clearTimeout(this.timer);
         const element = this.element;
         if (
             !this.bound ||
+            this.studying() ||
             this.mode !== 'explore' ||
             !this.enabled ||
             !this.account ||
@@ -181,6 +255,7 @@ export abstract class WatchMoments {
         this.timer = setTimeout(() => {
             if (
                 !this.bound ||
+                this.studying() ||
                 !this.enabled ||
                 this.account !== account ||
                 this.element !== element ||

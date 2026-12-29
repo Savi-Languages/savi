@@ -1,3 +1,5 @@
+import type { VideoStudy } from '../../watch-review/video-study';
+import type { TokenSpan } from '../hit-test';
 import { SaviKanjiFull, SaviToken } from '../../capture/daemon-client';
 import {
     Box,
@@ -40,6 +42,8 @@ export abstract class HoverSurface {
     protected _panelPlayback: Pick<HTMLMediaElement, 'paused' | 'pause' | 'play'> | null = null;
     protected _panelEpisode: string | undefined;
     protected _lifecycle = 0;
+    protected _tap = 0;
+    protected _lookingUp = false;
     protected _popup: HTMLDivElement | null = null;
     protected _popupContent: HTMLDivElement | null = null;
     private _arrow: HTMLDivElement | null = null;
@@ -71,7 +75,7 @@ export abstract class HoverSurface {
     protected _toastEl: HTMLDivElement | null = null; // standalone mine-result toast (outlives the popup)
     protected _toastTimer: number | null = null;
     private _cursorLine: HTMLElement | null = null; // line we set cursor:pointer on
-    protected _currentTerm: string | null = null;
+    protected _currentSpan?: TokenSpan & { term: string; cue: string; result: SaviDictResponse };
     protected _hideTimer: ReturnType<typeof setTimeout> | undefined; // delayed hide, cancellable
     protected _generation = 0; // bumps to cancel stale async work
     protected _bound = false;
@@ -103,7 +107,8 @@ export abstract class HoverSurface {
         private readonly _onRevealEnd?: (lineText: string, word: string) => void,
         protected readonly _onRetract?: (lineText: string, word: string) => void,
         protected readonly _adapter?: SaviHoverAdapter,
-        protected readonly _playbackControl?: SaviPlaybackControl
+        protected readonly _playbackControl?: SaviPlaybackControl,
+        protected readonly _studySelection?: (text: string) => VideoStudy | undefined
     ) {}
 
     protected _episodeId() {
@@ -118,9 +123,14 @@ export abstract class HoverSurface {
 
     /** A platform control superseded Savi's pause ownership. */
     cancelPlaybackResume() {
+        if (this._panelPlayback instanceof HTMLMediaElement) {
+            this._panelPlayback.removeEventListener('play', this._manualPlayback);
+            this._panelPlayback.removeEventListener('seeking', this._manualPlayback);
+        }
         this._pausedForPanel = false;
         this._panelPlayback = null;
     }
+    protected readonly _manualPlayback = () => this.cancelPlaybackResume();
 
     /** The reveal currently on screen, so its dwell can be closed when the
      *  popup or panel goes away. */
@@ -316,7 +326,7 @@ export abstract class HoverSurface {
 
     protected _hidePopup() {
         this._endReveal();
-        this._currentTerm = null;
+        this._currentSpan = undefined;
         this._pointerOnSurface = false;
         this._generation++;
         if (this._popup) this._popup.style.display = 'none';

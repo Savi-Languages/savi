@@ -15,6 +15,15 @@ describe('headwordReading', () => {
         expect(headwordReading('容疑者', tok('容疑者', 'ようぎしゃ'), [])).toBe('ようぎしゃ');
     });
 
+    it('uses only an unambiguous matching dictionary fallback for the written word', () => {
+        const same = tok('切符');
+        const entries = [entry(['別'], ['べつ']), entry(['切符'], ['きっぷ'])];
+        expect(headwordReading('切符', same, entries)).toBe('きっぷ');
+        expect(
+            headwordReading('明日', tok('明日'), [entry(['明日'], ['あす']), entry(['明日'], ['あした'])])
+        ).toBeUndefined();
+    });
+
     it('prefers the entry that actually spells the headword', () => {
         const entries = [entry(['追う'], ['おう']), entry(['負う'], ['おう', 'おふ'])];
         expect(headwordReading('負う', tok('負っ', 'おっ', '負う'), entries)).toBe('おう');

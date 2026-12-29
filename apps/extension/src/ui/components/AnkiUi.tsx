@@ -1,3 +1,4 @@
+import ClipNotes from '@/savi/capture/ClipNotes';
 import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -28,6 +29,7 @@ import { createTheme } from '@/lib/theme';
 import type { Profile } from '@/lib/settings';
 import Alert, { AlertColor } from '@mui/material/Alert';
 import AnkiDialog from '@/ui/components/AnkiDialog';
+import { recordedInterval, snapshotEditorFields } from '@/ui/components/anki-editor-state';
 import Snackbar from '@mui/material/Snackbar';
 import Bridge from '../bridge';
 import type { PaletteMode } from '@mui/material/styles';
@@ -88,6 +90,9 @@ export default function AnkiUi({ bridge }: Props) {
         () => (settings ? new Anki(settings, new BridgeFetcher(bridge)) : undefined),
         [settings, bridge]
     );
+    const [draft, setDraft] = useState<AnkiDialogState>();
+    const [editorFields, setEditorFields] = useState<AnkiUiResumeState['editorFields']>();
+    const [noteSession, setNoteSession] = useState<string>();
     const dialogStateRef = useRef<AnkiDialogState>(undefined);
     const openCardSelectDialogActionRef = useRef<() => void>(undefined);
     const [initialCardSelectDialogOpen, setInitialCardSelectDialogOpen] = useState<boolean>(false);
@@ -95,6 +100,7 @@ export default function AnkiUi({ bridge }: Props) {
     const savedState = useCallback(() => {
         const dialogState = dialogStateRef.current!;
         const savedState: AnkiUiSavedState = {
+            editorFields: snapshotEditorFields(dialogState),
             subtitle: subtitle!,
             text: dialogState.text,
             surroundingSubtitles: dialogState.surroundingSubtitles,
@@ -122,10 +128,13 @@ export default function AnkiUi({ bridge }: Props) {
                 return;
             }
 
-            const s = (message as UpdateStateMessage).state as AnkiUiState;
+            const s = (message as UpdateStateMessage).state as AnkiUiState & { noteSession?: string };
+            setNoteSession(s.noteSession);
+            setDraft(undefined);
 
             if (s.type === 'initial') {
-                setTimestampInterval((s.audio?.start && s.audio?.end && [s.audio.start, s.audio.end]) || undefined);
+                setEditorFields(undefined);
+                setTimestampInterval(recordedInterval(s.audio));
                 setTimestampBoundaryInterval(undefined);
                 setInitialTimestampInterval(undefined);
                 setLastAppliedTimestampIntervalToText(undefined);
@@ -136,6 +145,7 @@ export default function AnkiUi({ bridge }: Props) {
                 }
             } else if (s.type === 'resume') {
                 const state = s as AnkiUiResumeState;
+                setEditorFields(state.editorFields);
                 setInitialTimestampInterval(state.initialTimestampInterval);
                 setTimestampInterval(state.timestampInterval);
                 setTimestampBoundaryInterval(state.timestampBoundaryInterval);
@@ -381,6 +391,7 @@ export default function AnkiUi({ bridge }: Props) {
                         onOpenSettings={handleOpenSettings}
                         onCopyToClipboard={handleCopyToClipboard}
                         source={source}
+                        editorFields={editorFields}
                         initialTimestampInterval={initialTimestampInterval}
                         timestampBoundaryInterval={timestampBoundaryInterval}
                         timestampInterval={timestampInterval}
@@ -389,11 +400,24 @@ export default function AnkiUi({ bridge }: Props) {
                         showQuickSelectFtue={showAnkiDialogQuickSelectFtue}
                         onDismissShowQuickSelectFtue={handleDismissShowQuickSelectFtue}
                         stateRef={dialogStateRef}
+                        onSoakNotes={noteSession ? () => setDraft(dialogStateRef.current) : undefined}
                         openCardSelectDialogActionRef={openCardSelectDialogActionRef}
                         initialCardSelectDialogOpen={initialCardSelectDialogOpen}
                         mp3Encoder={mp3Encoder}
                         lastSelectedExportMode={settings.lastSelectedAnkiExportMode}
                         inTutorial={inTutorial}
+                    />
+                )}
+                {open && noteSession && draft && (
+                    <ClipNotes
+                        draft={draft}
+                        close={() => setDraft(undefined)}
+                        send={async (operation) => {
+                            const msg = { command: 'soak-clip', messageId: uuidv4(), noteSession, operation };
+                            const result = await bridge.sendMessageFromServerAndExpectResponse(msg);
+                            if (!result.answer) throw Error('Sign in and reopen the video clip to retry.');
+                            return result.answer;
+                        }}
                     />
                 )}
             </ExtensionTheme>

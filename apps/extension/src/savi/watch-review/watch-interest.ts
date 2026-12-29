@@ -1,3 +1,4 @@
+import { studyControls } from './video-study';
 import { VideoAnchor } from '../playback/anchor';
 import { WatchMoments } from './interest/WatchMoments';
 import type { Cue } from './interest/cue';
@@ -61,6 +62,7 @@ export class SaviWatchInterest extends WatchMoments {
         this.updateMode();
     }
     private unmountControls() {
+        this.selection = undefined;
         clearTimeout(this.controlTimer);
         this.controlTimer = undefined;
         document.removeEventListener('pointerdown', this.outsidePointer, true);
@@ -318,6 +320,29 @@ export class SaviWatchInterest extends WatchMoments {
                 }
             });
         });
+        const selection = document.createElement('div');
+        this.selection = selection;
+        selection.style.width = '100%';
+        const study = button('Study selection', () => {
+            if (selection.childElementCount) {
+                selection.replaceChildren();
+                study.setAttribute('aria-expanded', 'false');
+                return;
+            }
+            const source = this.studySelection();
+            if (!source) {
+                if (this.status)
+                    this.status.textContent = !this.account
+                        ? 'Sign in to study a subtitle.'
+                        : 'Open a subtitle before selecting text.';
+                return;
+            }
+            selection.replaceChildren(studyControls(source));
+            study.setAttribute('aria-expanded', 'true');
+            this.anchor?.schedule();
+        });
+        study.setAttribute('aria-expanded', 'false');
+        box.append(selection);
         const availability = document.createElement('span');
         availability.id = 'availability';
         Object.assign(availability.style, { width: '100%', fontSize: '12px', lineHeight: '1.5', color: '#a6b3c1' });

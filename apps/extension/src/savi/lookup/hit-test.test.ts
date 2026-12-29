@@ -301,7 +301,7 @@ describe('SaviHoverDictionary hover — boxes and popup on a wrapped word', () =
         // which would have parked the popup on the first row. The gap is the
         // 48px floor (a 12px row × 1.8 is less), plus the arrow.
         expect(popupTop()).toBe(`${504 - 48 - 7}px`);
-        expect((dict as any)._currentTerm).toBe('男性');
+        expect(document.querySelector('.savi-dict-popup')?.textContent).toContain('男性');
         dict.stop();
     });
 
@@ -312,7 +312,7 @@ describe('SaviHoverDictionary hover — boxes and popup on a wrapped word', () =
         const bridge = document.querySelector('.savi-dict-bridge') as HTMLElement;
         const before = [bridge.style.left, bridge.style.width];
         await hover(dict, el, 45, glyphMidY(0)); // 男 — same term, different fragment
-        expect((dict as any)._currentTerm).toBe('男性');
+        expect(document.querySelector('.savi-dict-popup')?.textContent).toContain('男性');
         expect(shownBoxes()).toEqual([
             ['39px', '501px', '12px', '18px'],
             ['-1px', '521px', '12px', '18px'],
@@ -323,12 +323,38 @@ describe('SaviHoverDictionary hover — boxes and popup on a wrapped word', () =
         dict.stop();
     });
 
+    it('keeps the reading and Details action on the hovered occurrence', async () => {
+        const el = line('明日も明日');
+        const dict = new SaviHoverDictionary() as any;
+        const open = jest.spyOn(dict, '_openWordDetail').mockResolvedValue(undefined);
+        jest.spyOn(dict, '_tokenize').mockReturnValue([
+            { ...tok('明日', '明日'), reading: 'あした' },
+            tok('も'),
+            { ...tok('明日', '明日'), reading: 'あす' },
+        ]);
+        try {
+            await hover(dict, el, 5, glyphMidY(0));
+            const popup = document.querySelector('.savi-dict-popup')!;
+            expect(popup.textContent).toContain('あした');
+            await hover(dict, el, 35, glyphMidY(0));
+            expect(popup.textContent).toContain('あす');
+            expect(popup.textContent).not.toContain('あした');
+            const details = Array.from(popup.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('Details')
+            );
+            details!.click();
+            expect(open).toHaveBeenCalledWith('明日も明日', expect.objectContaining({ start: 3, end: 5 }));
+        } finally {
+            dict.stop();
+        }
+    });
+
     it('boxes the word whose last glyph is under the cursor’s right half', async () => {
         cols = 100;
         const el = line('同棲中の男性が');
         const dict = new SaviHoverDictionary();
         await hover(dict, el, 17, glyphMidY(0)); // right half of 棲
-        expect((dict as any)._currentTerm).toBe('同棲');
+        expect(document.querySelector('.savi-dict-popup')?.textContent).toContain('同棲');
         expect(shownBoxes()).toEqual([['-1px', '501px', '22px', '18px']]);
         dict.stop();
     });

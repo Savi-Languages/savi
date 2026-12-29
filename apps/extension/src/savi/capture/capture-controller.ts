@@ -1,3 +1,4 @@
+import { noteProblem } from '../player-problems';
 // Content-script side of savi capture.
 //
 // Owns the segment-cutting state machine and feeds it the video
@@ -17,6 +18,7 @@ import { Segmenter } from '../lookup/segmenter';
 import { serializeToSrt } from '../subtitles/subtitle-serializer';
 import { captureTitle } from '../watch-review/episode';
 import { allowsAutomaticCapture } from './capture-context';
+import { captionLanguage } from '../subtitles/caption-source';
 import { NativeSubtitleHider, nativeSubtitleSelectorForHost } from '../subtitles/native-subtitle-hider';
 import { SaviReplayButton } from '../playback/replay-button';
 import { SaviSpeedControl } from '../playback/speed-control';
@@ -269,6 +271,7 @@ export class SaviCaptureController extends CaptureTransport {
             // The LAN token opens the daemon; the account JWT covers a setup
             // that never configured one (the JWT doubles as the bearer then).
             if (!saviDaemonUrl.trim() || !(await daemonCredentials(saviDaemonToken)).bearer) {
+                noteProblem('connection');
                 this._host.notify('Savi: sign in (or set a daemon token) in the extension settings');
                 return;
             }
@@ -277,6 +280,7 @@ export class SaviCaptureController extends CaptureTransport {
 
             if (subtitles.length === 0) {
                 if (manuallyRequested) {
+                    noteProblem('subtitles');
                     this._host.notify('Savi: no subtitle track loaded to capture');
                 }
                 return;
@@ -295,7 +299,7 @@ export class SaviCaptureController extends CaptureTransport {
             }
             const lang =
                 this._host.subtitleLanguage?.() ??
-                (streamingLastLanguagesSynced[window.location.host] ?? []).find((l) => l && l !== '-');
+                captionLanguage((streamingLastLanguagesSynced[window.location.host] ?? []).find((l) => l && l !== '-'));
 
             const command: SaviCommand<SaviStartCaptureMessage> = {
                 sender: 'savi-video',
@@ -348,7 +352,8 @@ export class SaviCaptureController extends CaptureTransport {
                 }
             } else {
                 if (manuallyRequested) {
-                    this._host.notify(`Savi: capture failed — ${response?.errorMessage ?? 'unknown error'}`);
+                    noteProblem('capture');
+                    this._host.notify('Soak capture failed. Check recording status before retrying.');
                 } else if (saviRecordingGuard && !this._guardShownEpisodes.has(episodeId)) {
                     // A silently-failing auto-start (daemon down, signed out):
                     // nudge once per episode instead of toasting every reload.
@@ -358,7 +363,8 @@ export class SaviCaptureController extends CaptureTransport {
             }
         } catch (e) {
             console.error('savi: failed to start capture', e);
-            this._host.notify(`Savi: capture failed — ${e instanceof Error ? e.message : String(e)}`);
+            noteProblem('capture');
+            this._host.notify('Soak capture failed. Check recording status before retrying.');
         } finally {
             this._starting = false;
         }

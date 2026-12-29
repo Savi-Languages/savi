@@ -1,3 +1,4 @@
+import { captionLanguage } from '@/savi/subtitles/caption-source';
 import { VideoData, VideoDataSubtitleTrack } from '@/lib';
 import { SettingsProvider } from '@/lib/settings';
 
@@ -38,6 +39,7 @@ interface AutoLoadPorts {
     context: Binding;
     settings: SettingsProvider;
     syncedData(): VideoData | undefined;
+    lastLanguage(): string | undefined;
     localVideo(): ParsedVideoName | undefined;
     syncData(tracks: VideoDataSubtitleTrack[], language?: string): Promise<boolean>;
     loadOpenSubtitles(options: OpenSubtitlesLoadOptions): Promise<boolean>;
@@ -153,7 +155,11 @@ export class SaviSubtitleAutoLoad {
             }
 
             // Path A: the streaming player's own track in the target language.
-            const track = selectTrackForLanguage(this.ports.syncedData()?.subtitles, targetLanguage);
+            const track = selectTrackForLanguage(
+                this.ports.syncedData()?.subtitles,
+                targetLanguage,
+                this.ports.lastLanguage()
+            );
 
             if (track !== undefined) {
                 // The native line rides along when one is configured and the site
@@ -246,6 +252,11 @@ export class SaviSubtitleAutoLoad {
                 return;
             }
 
+            const saved = this.ports.lastLanguage();
+            const lang = captionLanguage(saved);
+            // A successful auto-load must not erase the learner's source and
+            // translation choices, even when this video only has a fallback.
+            if (lang && saved !== lang && primarySubtag(lang) === primarySubtag(trimmed)) return;
             await this.ports.rememberLanguages([trimmed]);
         } catch (e) {
             // Auto-load already succeeded; remembering the language is best-effort.

@@ -1,3 +1,4 @@
+import { alignTranslations, captionLabel, rememberedCaption } from '@/savi/subtitles/caption-source';
 import { VideoData, VideoDataSubtitleTrack, VideoDataUiModel } from '@/lib';
 import Binding from '@/services/binding';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
@@ -99,7 +100,10 @@ export function matchAvailableTracks(
                 if (language === '-') {
                     matches++;
                     break;
-                } else if (language === subtitleTrackChoices[j].language) {
+                } else if (
+                    language === rememberedCaption(subtitleTrackChoices[j]) ||
+                    language === subtitleTrackChoices[j].language
+                ) {
                     tracks.autoSelectedTracks[i] = subtitleTrackChoices[j];
                     matches++;
                     break;
@@ -111,6 +115,15 @@ export function matchAvailableTracks(
         }
     }
 
+    const choices = alignTranslations(
+        subtitleTrackChoices,
+        tracks.autoSelectedTracks.map((t) => t.id)
+    );
+    tracks.autoSelectedTracks = choices.map((id, i) => {
+        const choice = subtitleTrackChoices.find((t) => t.id === id);
+        if (!choice && tracks.autoSelectedTracks[i].translationOf) tracks.completeMatch = false;
+        return choice ?? emptySubtitle;
+    });
     return tracks;
 }
 
@@ -120,8 +133,8 @@ export function defaultVideoName(basename: string | undefined, subtitleTrack: Vi
     }
 
     if (basename) {
-        return `${basename} - ${subtitleTrack.label}`;
+        return `${basename} - ${captionLabel(subtitleTrack)}`;
     }
 
-    return subtitleTrack.label;
+    return captionLabel(subtitleTrack);
 }

@@ -1,3 +1,5 @@
+import { clipWriter, type Stored } from './capture/clip-notes';
+import { studySubtitle } from './watch-review/video-study-service';
 import { watchInterestConfig, queueWatchInterest, setImmersionMode } from './watch-review/watch-interest-service';
 import { prepareTargets, queueTargetFeedback, queueTargetMines, drainTargetMines } from './watch-review/target-service';
 import { defaultSettings } from '@/lib/settings';
@@ -52,6 +54,11 @@ import {
 import { CaptureCommands } from './commands/CaptureCommands';
 export { finishCaptureForClosedTab } from './commands/finish';
 
+const writeClip = clipWriter(async () => (await storedAccount())?.userId, {
+    get: async (key) => (await browser.storage.local.get(key))[key] as Stored | undefined,
+    put: async (key, value) => browser.storage.local.set({ [key]: value }),
+});
+
 export default class SaviCommandHandler extends CaptureCommands implements CommandHandler {
     get sender() {
         return ['savi-video', 'savi-popup'];
@@ -63,6 +70,12 @@ export default class SaviCommandHandler extends CaptureCommands implements Comma
 
     handle(command: any, sender: Browser.runtime.MessageSender, sendResponse: (response?: any) => void) {
         switch (command.message.command) {
+            case 'savi-write-clip':
+                if (command.sender !== 'savi-video' || !sender.tab || !command.message.change) return false;
+                writeClip(command.message.change)
+                    .then(() => sendResponse({ ok: true }))
+                    .catch(() => sendResponse({ ok: false }));
+                return true;
             case 'savi-set-immersion-mode':
                 this._settings
                     .get(['saviCloudUrl'])
@@ -70,6 +83,25 @@ export default class SaviCommandHandler extends CaptureCommands implements Comma
                     .then(sendResponse)
                     .catch(() => sendResponse({ ok: false }));
                 return true;
+            case 'savi-study-subtitle': {
+                const tabId = sender.tab?.id;
+                if (command.sender !== 'savi-video' || tabId === undefined) return false;
+                const current = async () => {
+                    const message = {
+                        sender: 'savi-extension-to-video',
+                        message: { command: 'savi-confirm-study', actionId: command.message.actionId },
+                    };
+                    const frame = sender.documentId ? { documentId: sender.documentId } : { frameId: sender.frameId };
+                    const confirmed = await browser.tabs.sendMessage(tabId, message, frame).catch(() => false);
+                    return confirmed === true;
+                };
+                this._settings
+                    .get(['saviCloudUrl'])
+                    .then(({ saviCloudUrl }) => studySubtitle(saviCloudUrl, command.message, current))
+                    .then(sendResponse)
+                    .catch(() => sendResponse('offline'));
+                return true;
+            }
             case 'savi-watch-interest-config':
                 this._settings
                     .get(['saviCloudUrl'])

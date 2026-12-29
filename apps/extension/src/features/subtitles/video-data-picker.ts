@@ -1,3 +1,4 @@
+import { rememberedCaption } from '@/savi/subtitles/caption-source';
 import {
     ActiveProfileMessage,
     ConfirmedVideoDataSubtitleTrack,
@@ -183,7 +184,7 @@ export async function pickerClient(ports: PickerPorts) {
 
                 if (dataWasSynced && confirmMessage.shouldRememberTrackChoices) {
                     const languages = confirmMessage.data
-                        .map((track) => track.language)
+                        .map(rememberedCaption)
                         .filter((language) => language !== undefined) as string[];
                     await ports.rememberLanguages(languages).catch(() => {});
                     dataWasSynced = isCurrent();

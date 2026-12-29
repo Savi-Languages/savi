@@ -151,7 +151,13 @@ it('inline Replay uses the guarded host replay path', async () => {
     expect(video.currentTime).toBe(1.5);
 });
 
-it('sends the loaded track language to capture ahead of remembered site choices', async () => {
+it.each([
+    ['ja', 'es', 'ja'],
+    [undefined, 'es', 'es'],
+    [undefined, 'ja@creator', 'ja'],
+    [undefined, 'pt-BR@automatic', 'pt-BR'],
+    [undefined, 'de@unknown', 'de'],
+])('captures the loaded or remembered language without its origin (%s, %s)', async (loaded, remembered, expected) => {
     const sendMessage = jest.fn().mockResolvedValue({ started: false });
     const oldBrowser = (globalThis as any).browser;
     (globalThis as any).browser = { runtime: { sendMessage } };
@@ -162,12 +168,12 @@ it('sends the loaded track language to capture ahead of remembered site choices'
                 get: async () => ({
                     saviDaemonUrl: 'http://127.0.0.1:14074',
                     saviDaemonToken: 'test',
-                    streamingLastLanguagesSynced: { localhost: ['es'] },
+                    streamingLastLanguagesSynced: { [window.location.host]: [remembered] },
                 }),
             },
             video: document.createElement('video'),
             videoSrc: () => 'test-video',
-            subtitleLanguage: () => 'ja',
+            subtitleLanguage: () => loaded,
             notify: jest.fn(),
         };
         controller._subtitlesForCapture = () => [{ text: '猫', start: 0, end: 1000, track: 0 }];
@@ -175,7 +181,9 @@ it('sends the loaded track language to capture ahead of remembered site choices'
         controller._youtubeShowId = () => undefined;
         await controller.start(true);
         expect(sendMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ message: expect.objectContaining({ command: 'savi-start-capture', lang: 'ja' }) })
+            expect.objectContaining({
+                message: expect.objectContaining({ command: 'savi-start-capture', lang: expected }),
+            })
         );
     } finally {
         (globalThis as any).browser = oldBrowser;

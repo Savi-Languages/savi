@@ -4,12 +4,11 @@
 // (Netflix/YouTube/etc.), so it is site-agnostic.
 //
 // Matching is by BCP-47 PRIMARY SUBTAG (es matches es, es-419, es-ES). Among
-// the matches we prefer, in order: an exact full-tag match to the target (so a
-// learner who set es-419 gets Latin-American Spanish), then a non-closed-caption
-// track (CC tracks carry [sound] cues that pollute glossing), then the site's
-// own ordering (usually the primary track first).
+// the matches we prefer the exact requested tag, a remembered caption source,
+// creator captions and then non-CC tracks. Ties keep the site's own ordering.
 
 import type { VideoDataSubtitleTrack } from '@/lib';
+import { rememberedCaption } from './caption-source';
 
 /** A configured learning target always wins. Otherwise use trustworthy audio
  * metadata for this video only, without writing an account preference. */
@@ -48,7 +47,8 @@ const isLoadable = (track: VideoDataSubtitleTrack): boolean => {
  */
 export const selectTrackForLanguage = (
     subtitles: VideoDataSubtitleTrack[] | undefined,
-    targetLanguage: string | undefined
+    targetLanguage: string | undefined,
+    savedChoice?: string
 ): VideoDataSubtitleTrack | undefined => {
     const target = (targetLanguage ?? '').trim().toLowerCase();
 
@@ -58,18 +58,24 @@ export const selectTrackForLanguage = (
 
     const targetPrimary = primarySubtag(target);
     const candidates = subtitles.filter(
-        (track) => isLoadable(track) && primarySubtag(track.language ?? '') === targetPrimary
+        (track) =>
+            isLoadable(track) &&
+            !track.translationOf &&
+            !track.language?.includes('_from_') &&
+            primarySubtag(track.language ?? '') === targetPrimary
     );
 
     if (candidates.length === 0) {
         return undefined;
     }
 
-    // Stable rank: exact full-tag match first, then non-CC, then input order.
+    // A previous choice in another region must not override the requested tag.
     const score = (track: VideoDataSubtitleTrack): number => {
-        const exact = (track.language ?? '').toLowerCase() === target ? 2 : 0;
+        const exact = (track.language ?? '').trim().toLowerCase() === target ? 8 : 0;
         const notCc = isClosedCaptions(track) ? 0 : 1;
-        return exact + notCc;
+        const creator = track.captionSource === 'creator' ? 2 : 0;
+        const preferred = track.captionSource && savedChoice === rememberedCaption(track) ? 4 : 0;
+        return preferred + creator + exact + notCc;
     };
 
     return candidates.reduce((best, track) => (score(track) > score(best) ? track : best), candidates[0]);
@@ -108,7 +114,18 @@ export const selectNativeTrack = (
 
     const track = selectTrackForLanguage(subtitles, native);
 
-    return track === targetTrack ? undefined : track;
+    if (track === targetTrack && track) return;
+    if (track || !targetTrack) return track;
+    const translations = subtitles?.filter(
+        (candidate) =>
+            isLoadable(candidate) &&
+            candidate.translationOf === targetTrack.id &&
+            primarySubtag(candidate.translatedLanguage ?? '') === primarySubtag(native)
+    );
+    return (
+        translations?.find((t) => t.translatedLanguage?.trim().toLowerCase() === native.toLowerCase()) ??
+        translations?.[0]
+    );
 };
 
 /**

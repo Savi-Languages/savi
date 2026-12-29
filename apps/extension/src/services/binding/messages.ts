@@ -39,6 +39,11 @@ export function subscribeCommands(binding: VideoBinding) {
         sender: Browser.runtime.MessageSender,
         sendResponse: (response?: any) => void
     ) => {
+        if (request.sender === 'savi-extension-to-video' && request.message?.command === 'savi-confirm-study') {
+            const current = binding.saviWatchInterest.confirmStudy(request.message.actionId);
+            if (current !== undefined) sendResponse(current);
+            return;
+        }
         if (request.sender === 'asbplayer-extension-to-video' && request.src === binding._registeredVideoSrc) {
             switch (request.message.command) {
                 case 'init':

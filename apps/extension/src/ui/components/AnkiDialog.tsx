@@ -46,6 +46,7 @@ const AnkiDialog = (props: AnkiDialogProps) => {
         disabled,
         card,
         onCancel,
+        onSoakNotes,
         onOpenSettings,
         onRerecord,
         settings,
@@ -385,6 +386,11 @@ const AnkiDialog = (props: AnkiDialogProps) => {
                                     </Tooltip>
                                 </Grid>
                             </Grid>
+                        )}
+                        {onSoakNotes && !inTutorial && (
+                            <Button type="button" disabled={disabled} onClick={onSoakNotes}>
+                                Save Soak notes
+                            </Button>
                         )}
                     </form>
                     {showQuickSelectFtue && lastSelectedExportMode !== undefined && (

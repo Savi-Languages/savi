@@ -48,3 +48,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @savi/extension zip
       - run: node scripts/extension-manifest.mjs
+      - name: Install Chromium for browser checks
+        run: >-
+          pnpm --filter @savi/web exec playwright install --with-deps chromium
+      - name: Check the unpacked Chrome package and Spotify fixture
+        run: node scripts/extension-browser.mjs
+      - name: Check offline settings and transcript switching
+        run: >-
+          pnpm --filter @savi/web exec node --test --test-concurrency=1
+          qa/extension-shell.test.mjs qa/extension-reading.test.mjs
