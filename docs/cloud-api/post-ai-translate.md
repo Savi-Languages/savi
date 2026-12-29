@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/ai.rs::translate`
+- **Handler:** `crates/savi-cloud/src/ai/translation.rs::translate`
 
 ## Request
 

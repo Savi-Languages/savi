@@ -4,7 +4,7 @@ Authenticated web research using the server's configured OpenRouter key. Used by
 Netflix import review to investigate named aliases, alternate season numbering, versions, and split specials.
 Ordinary `/v2/ai/chat` and its fallback chain are unchanged.
 
-- Handler: `crates/savi-cloud/src/ai.rs::research`
+- Handler: `crates/savi-cloud/src/ai/research.rs::research`
 - Auth: Supabase JWT, `Authorization: Bearer <jwt>`.
 - Body: `{ "messages": [{ "role": "user", "content": "Research this numbering difference..." }] }`.
 - Limits: 1–4 user/system messages, at most 60,000 UTF-8 bytes of content; one web

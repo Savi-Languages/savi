@@ -87,7 +87,7 @@ export function applySaviLanguageGate(binding: VideoBinding, verdict: LanguageGa
     binding.saviWatchInterest.start(lang);
     binding.saviCaptureController.bind();
     binding.saviHoverDictionary.start();
-    syncImmersionGloss(binding);
+    binding.syncImmersionGloss();
     void binding.saviEncounterReporter.start();
     void binding.saviEngagementReporter.start();
     binding.saviControlsClearance.start();

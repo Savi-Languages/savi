@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon LAN token (`Authorization: Bearer <token>` or `?token=`) — this is the call that *bootstraps* JWT auth, so it can't require a JWT itself. (Once provisioned, the pinned owner's JWT also authenticates it, like any route.)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_auth_trust` (verification logic in `crates/savi-daemon/src/auth_jwt.rs`)
+- **Handler:** `crates/savi-daemon/src/http/account_auth.rs::post_auth_trust` (verification logic in `crates/savi-daemon/src/auth_jwt.rs`)
 
 ## Request
 

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT. Desktop Drive sync supplies its account JWT in `X-Savi-Account` alongside the LAN token.
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_sync_manifest`
+- **Handler:** `crates/savi-daemon/src/http/sync_manifest.rs::get_sync_manifest`
 
 ## Request
 

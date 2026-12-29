@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/ai.rs::chat`
+- **Handler:** `crates/savi-cloud/src/ai/handlers.rs::chat`
 
 ## Request
 

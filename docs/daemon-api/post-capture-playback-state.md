@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_playback_state`
+- **Handler:** `crates/savi-daemon/src/http/capture_playback.rs::post_capture_playback_state`
 
 ## Request
 

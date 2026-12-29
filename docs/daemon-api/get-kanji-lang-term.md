@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_kanji`
+- **Handler:** `crates/savi-daemon/src/http/dictionary.rs::get_kanji`
 
 ## Request
 

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** LAN token or owner JWT, like every daemon route
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_episode_lang`
+- **Handler:** `crates/savi-daemon/src/http/library_assets.rs::post_episode_lang`
 
 ## Request
 

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_finish`
+- **Handler:** `crates/savi-daemon/src/http/capture_finish.rs::post_capture_finish`
 
 ## Request
 
@@ -108,7 +108,7 @@ new format. The previous file remains on disk.
 
 **Write failures are announced, not just returned (0.44.10).** A `500` here means the recording is over and the episode did not reach the library — and the only client is a browser tab the user may already have closed. Both this path and the recorder's own failed writes (disk full, library unwritable) raise a `CaptureFault`, which the desktop shell shows as a native error dialog and a bouncing dock icon. Rate-limited to one per minute in the daemon: a full disk fails every write, and the tap delivers audio continuously. A headless daemon only logs.
 
-**Orphan auto-finish.** The extension finishes captures on explicit stop, tab close, next-episode navigation, and video teardown — but a browser **quit/crash/sleep** sends nothing. The daemon therefore runs the exact same finish for any session with no activity (ops, chunks, subtitle batches, or watched-line events — the steady heartbeat during real watching) for **90 minutes**, checked every 5 minutes (`lib.rs::sweep_orphan_captures`). A session that can't finish (empty) is still released so it can never block audio sync; its working dir stays on disk for a future resume. A stale extension's next ops get [`sessionGone`](./post-capture-playback-state.md) and restart the capture — the takes merge, so the auto-finish costs nothing.
+**Orphan auto-finish.** The extension finishes captures on explicit stop, tab close, next-episode navigation, and video teardown — but a browser **quit/crash/sleep** sends nothing. The daemon therefore runs the exact same finish for any session with no activity (ops, chunks, subtitle batches, or watched-line events — the steady heartbeat during real watching) for **90 minutes**, checked every 5 minutes (`crates/savi-daemon/src/http/capture_finish.rs::sweep_orphan_captures`). A session that can't finish (empty) is still released so it can never block audio sync; its working dir stays on disk for a future resume. A stale extension's next ops get [`sessionGone`](./post-capture-playback-state.md) and restart the capture — the takes merge, so the auto-finish costs nothing.
 
 Rebuilding subtracts measured silence from each enabled take **before** resolving
 priority overlaps. An earlier silent take therefore leaves room for audible

@@ -1,6 +1,6 @@
 # The Savi review algorithm (SV-20): modified FSRS
 
-> Implementation: `crates/savi-core/src/review.rs` and `crates/savi-core/src/wordvalue.rs`. Serving: `crates/savi-cloud/src/routes.rs` (`/v2/review/*`, `/v2/words/{lang}/proficiency`). Confirmed with the founder 2026-07-25/26; selection replaced 2026-08-24 (SV-45).
+> Implementation: `crates/savi-core/src/review.rs` and `crates/savi-core/src/wordvalue.rs`. Serving: `crates/savi-cloud/src/routes/review_session.rs` (`/v2/review/{lang}/session`) and `crates/savi-cloud/src/routes/words.rs` (`/v2/words/{lang}/proficiency`). Confirmed with the founder 2026-07-25/26; selection replaced 2026-08-24 (SV-45).
 
 Savi's reviewer schedules flashcards with **FSRS-4.5** (Jarrett Ye 2022, Anki's current default scheduler), modified to fit savi's defining property: the event log is dominated by **irregular passive encounters** (watching with/without glosses), not scheduled reviews. Everything below is a **pure recomputable fold** over the append-only event streams — no schedule state is ever stored (hard constraint #3; `docs/database/README.md`).
 

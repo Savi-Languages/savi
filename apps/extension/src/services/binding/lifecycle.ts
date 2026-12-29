@@ -4,7 +4,7 @@ import { extractAnkiSettings } from '@/lib/settings';
 import { OffsetAnchor } from '../element-overlay';
 import { i18nInit } from '../i18n';
 import type { VideoBinding } from './VideoBinding';
-import { syncImmersionGloss, notifyVideoDisappeared } from './language';
+import { notifyVideoDisappeared } from './language';
 
 export function bindVideo(binding: VideoBinding) {
     let bound = false;
@@ -47,7 +47,7 @@ export function bindControllers(binding: VideoBinding) {
     binding.bulkExportController.bind();
     binding.saviCaptureController.bind();
     binding.saviHoverDictionary.start();
-    syncImmersionGloss(binding);
+    binding.syncImmersionGloss();
     void binding.saviEncounterReporter.start();
     binding.saviInteractionClock.bind();
     void binding.saviEngagementReporter.start();
@@ -150,7 +150,7 @@ export async function refreshSettings(binding: VideoBinding) {
     // others.
     void binding.saviEncounterReporter.start();
     void binding.saviEngagementReporter.start();
-    syncImmersionGloss(binding);
+    binding.syncImmersionGloss();
 
     if (convertNetflixRubyChanged || subtitleHtmlChanged) {
         binding.subtitleController.cacheHtml();

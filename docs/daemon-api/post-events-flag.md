@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_flag`
+- **Handler:** `crates/savi-daemon/src/http/learning_events.rs::post_flag`
 
 ## Request
 

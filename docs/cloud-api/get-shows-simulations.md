@@ -2,11 +2,11 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `GET /v2/media/simulations` — same handler (`crates/savi-cloud/src/shows.rs::get_simulations`), rows now also carry `mediaType`/`seasonNumber` for both. New callers should use [`GET /v2/media/simulations`](./get-media-simulations.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `GET /v2/media/simulations` — same handler (`crates/savi-cloud/src/shows/simulations.rs::get_simulations`), rows now also carry `mediaType`/`seasonNumber` for both. New callers should use [`GET /v2/media/simulations`](./get-media-simulations.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/shows.rs::get_simulations`
+- **Handler:** `crates/savi-cloud/src/shows/simulations.rs::get_simulations`
 
 ## Request / Response
 

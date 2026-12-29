@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::get_settings`
+- **Handler:** `crates/savi-cloud/src/routes/preferences.rs::get_settings`
 
 ## Request
 
@@ -20,7 +20,7 @@ Path params: None. Query params: None. No body.
 | `401 Unauthorized` | Missing/invalid `Authorization: Bearer <jwt>`. Body: `{ "error": "<message>" }`. |
 | `500 Internal Server Error` | Store failure. Body: `{ "error": "<message>" }`. |
 
-`SettingRow` (`crates/savi-cloud/src/store.rs`):
+`SettingRow` (`crates/savi-cloud/src/store/rows.rs`):
 
 | Field | Type | Notes |
 | --- | --- | --- |

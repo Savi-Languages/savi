@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/chat.rs::delete_session`
+- **Handler:** `crates/savi-cloud/src/chat/write.rs::delete_session`
 
 ## Response
 

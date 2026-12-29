@@ -62,11 +62,10 @@
 //! costs nothing. The write path invalidates locally so the common
 //! single-instance case is immediate.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
 use savi_core::review::Deck;
 use savi_core::vocab::LemmaAgg;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// How long a projection may be served after it was folded. Only defends
 /// against a sibling Cloud Run instance's writes — local writes invalidate.
@@ -414,153 +413,6 @@ impl DeckCache {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn deck() -> Deck {
-        Deck::default()
-    }
-
-    #[test]
-    fn a_fresh_entry_is_served_and_a_stale_one_is_not() {
-        let cache = DeckCache::default();
-        cache.put("u", "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000);
-
-        assert!(cache.get("u", "es", 1_000_000 + TTL_MS - 1).is_some());
-        assert!(
-            cache.get("u", "es", 1_000_000 + TTL_MS).is_none(),
-            "past the TTL the fold must be redone, so a sibling instance's \
-                 writes land"
-        );
-    }
-
-    #[test]
-    fn invalidating_a_user_leaves_other_users_alone() {
-        let cache = DeckCache::default();
-        cache.put("u-a", "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000);
-        cache.put("u-b", "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000);
-
-        cache.invalidate_user("u-a");
-
-        assert!(cache.get("u-a", "es", 1_000_000).is_none());
-        assert!(
-            cache.get("u-b", "es", 1_000_000).is_some(),
-            "invalidation must not be global"
-        );
-    }
-
-    #[test]
-    fn a_users_languages_are_separate_entries() {
-        let cache = DeckCache::default();
-        cache.put("u", "es", deck(), HashMap::new(), 0, 0, 0, 1_000_000);
-        cache.put("u", "ja", deck(), HashMap::new(), 0, 0, 0, 1_000_000);
-
-        assert!(cache.get("u", "es", 1_000_000).is_some());
-        assert!(cache.get("u", "ja", 1_000_000).is_some());
-    }
-
-    /// Single-flight: concurrent builders of the SAME key must contend on one
-    /// lock, and different keys must not block each other.
-    ///
-    /// Deliberately a unit test of the mechanism, not an end-to-end race. An
-    /// endpoint-level version was written first and PASSED with single-flight
-    /// disabled — the in-memory store's futures never yield, so `tokio::join!`
-    /// just runs them one after another. A test that cannot fail is worse than
-    /// none, so the guarantee is pinned where it is actually observable.
-    #[test]
-    fn one_build_lock_per_key() {
-        let cache = DeckCache::default();
-
-        let a = cache.builder_lock("u", "es");
-        let b = cache.builder_lock("u", "es");
-        assert!(
-            Arc::ptr_eq(&a, &b),
-            "same key must share one lock, or folds duplicate"
-        );
-
-        let other_lang = cache.builder_lock("u", "ja");
-        let other_user = cache.builder_lock("v", "es");
-        assert!(
-            !Arc::ptr_eq(&a, &other_lang),
-            "a language must not block another"
-        );
-        assert!(
-            !Arc::ptr_eq(&a, &other_user),
-            "a user must not block another"
-        );
-    }
-
-    /// Holding one key's lock must not stop another key being built.
-    #[tokio::test]
-    async fn a_held_lock_blocks_only_its_own_key() {
-        let cache = DeckCache::default();
-        let held = cache.builder_lock("u", "es");
-        let _guard = held.lock().await;
-
-        assert!(
-            cache.builder_lock("u", "es").try_lock().is_err(),
-            "same key is blocked"
-        );
-        assert!(
-            cache.builder_lock("u", "ja").try_lock().is_ok(),
-            "another key is free"
-        );
-    }
-
-    /// The eviction bound must never grow past the cap, however many users.
-    #[test]
-    fn the_entry_count_stays_bounded() {
-        let cache = DeckCache::default();
-        for i in 0..(MAX_ENTRIES * 2) {
-            cache.put(
-                &format!("u{i}"),
-                "es",
-                deck(),
-                HashMap::new(),
-                0,
-                0,
-                0,
-                1_000_000 + i as i64,
-            );
-        }
-        assert!(cache.entries.lock().unwrap().len() <= MAX_ENTRIES);
-    }
-}
-
+mod knowledge_revision_tests;
 #[cfg(test)]
-mod knowledge_revision_tests {
-    use super::*;
-    #[test]
-    fn observing_cutover_invalidates_once_and_fences_in_flight_reads() {
-        let cache = DeckCache::default();
-        let generation = cache.revision_generation();
-        cache.cache_revision("u", 4, generation);
-        cache.cache_revision("other", 7, generation);
-        cache.observe_imported("u");
-        cache.cache_revision("u", 4, generation);
-        assert_eq!(cache.knowledge_revision("u"), None);
-        assert_eq!(cache.knowledge_revision("other"), Some(7));
-        cache.cache_revision("u", 5, cache.revision_generation());
-        cache.observe_imported("u");
-        assert_eq!(cache.knowledge_revision("u"), Some(5));
-        for index in 0..100 {
-            cache.observe_imported(&format!("account-{index}"));
-        }
-        assert!(cache.imported.lock().unwrap().len() <= MAX_ENTRIES);
-    }
-    #[test]
-    fn invalidation_cannot_be_undone_by_an_older_in_flight_read() {
-        let cache = DeckCache::default();
-        let generation = cache.revision_generation();
-        cache.cache_revision("u", 1, generation);
-        cache.cache_revision("other", 7, generation);
-        cache.invalidate_knowledge("u");
-        cache.cache_revision("u", 1, generation);
-        assert_eq!(cache.knowledge_revision("u"), None);
-        assert_eq!(cache.knowledge_revision("other"), Some(7));
-        cache.cache_revision("u", 2, cache.revision_generation());
-        assert_eq!(cache.knowledge_revision("u"), Some(2));
-        cache.expire_knowledge_revision("u");
-        assert_eq!(cache.knowledge_revision("u"), None);
-    }
-}
+mod tests;

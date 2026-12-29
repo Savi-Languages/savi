@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_take_import`
+- **Handler:** `crates/savi-daemon/src/http/sync_restore.rs::post_take_import`
 
 ## Request
 

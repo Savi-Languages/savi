@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::get_words_distribution`
+- **Handler:** `crates/savi-cloud/src/routes/distribution.rs::get_words_distribution`
 
 Deliberately **not** folded into [`/v2/words/{lang}/report`](./get-words-lang-report.md): that route is a hot path hit on every gloss decision, and merging this would force the frequency table into each of those calls for data no glosser needs.
 

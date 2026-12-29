@@ -208,7 +208,7 @@ test on Windows records nothing until something is actually audible. The
 ### Process identity
 
 macOS names processes with bundle ids (`com.google.Chrome.helper`), Windows
-with executable filenames (`chrome.exe`). One allowlist in `tap.rs` carries
+with executable filenames (`chrome.exe`). One allowlist in `tap/attribution.rs` carries
 both spellings and one matcher serves both platforms — the namespaces cannot
 collide, since a bundle id never ends in `.exe`.
 

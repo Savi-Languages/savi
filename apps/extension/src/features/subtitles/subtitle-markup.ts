@@ -32,7 +32,7 @@ export class SubtitleMarkup {
     private subtitleClasses?: string[];
 
     constructor(
-        private readonly video: () => HTMLVideoElement,
+        private readonly video: () => HTMLMediaElement,
         private readonly dictionarySettings: () => DictionaryTrack[] | undefined,
         private readonly gloss: () => GlossProvider | undefined
     ) {}

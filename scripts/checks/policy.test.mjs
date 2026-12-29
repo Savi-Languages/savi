@@ -68,6 +68,10 @@ test("track HTTP methods, handlers and tables", () => {
   assert.equal(check(route, "").length, 2);
   assert.equal(check(route, route.replace("fetch", "latest")).length, 1);
   assert.equal(check("", alter).length, 1);
+  const explanation = "// ALTER TABLE ADD COLUMN fails on a duplicate.\n";
+  assert.deepEqual(check("", explanation + alter), check("", alter));
+  assert.deepEqual(check(explanation + alter, ""), check(alter, ""));
+  assert.equal(check("", 'ALTER TABLE "add" ADD COLUMN v TEXT;').length, 1);
   assert.deepEqual(check(route, route.replace(",get", ",\nget")), []);
   changed.set("docs/cloud-api/get-reading-id.md", "M");
   changed.set("docs/cloud-api/put-reading-id.md", "M");

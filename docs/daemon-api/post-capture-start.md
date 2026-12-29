@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_start`
+- **Handler:** `crates/savi-daemon/src/http/capture_start.rs::post_capture_start`
 
 ## Request
 
@@ -58,7 +58,7 @@ This line and the finish outcome are always on — one apiece per capture. The
 per-SEGMENT line is behind `SAVI_VERBOSE` (see
 [`capture/playback-state`](./post-capture-playback-state.md)).
 
-Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `playback-state`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
+Delegates to `CaptureManager::start_scoped` (`crates/savi-daemon/src/capture/manager_lifecycle.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `playback-state`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
 
 Since 0.44.6 every start that RESUMES (rather than creates) also increments the session's `segmentGeneration`, which namespaces incoming segment ids — the client renumbers from `s0` on every start, so without it a re-entered episode's segments collide with the previous run's. See [`playback-state`](./post-capture-playback-state.md#segment-ids-are-namespaced-per-resume-0446).
 
@@ -76,7 +76,7 @@ The daemon stores `showId` verbatim and never parses it — the namespace exists
 
 YouTube groups by **channel** — it has no series/episode structure, so the channel is the show. Don't confuse this with `episodeId`, which is also `youtube:`-namespaced but carries an 11-character video id (`youtube:rgl7VbmYjiU`); the two can't collide, since a show id either starts with `UC` followed by 20+ characters or starts with `@`.
 
-`showId` is metadata only and never becomes a path component — the library path is built from `sanitize(show)`, the display name (`episode_store.rs::assign_library_id`), so a `:` or `@` in the id is safe.
+`showId` is metadata only and never becomes a path component — the library path is built from `sanitize(show)`, the display name (`crates/savi-daemon/src/episode_store/library.rs::assign_library_id`), so a `:` or `@` in the id is safe.
 
 Captures made before an id existed for their platform keep `showId: null` and are NOT backfilled; they stay grouped under their sanitized `show` folder (`Unknown Show` where none was scraped). Regrouping them is a deliberate migration, not a side effect of a later capture.
 

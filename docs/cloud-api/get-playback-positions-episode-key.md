@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::get_playback_position`
+- **Handler:** `crates/savi-cloud/src/routes/preferences.rs::get_playback_position`
 
 ## Request
 

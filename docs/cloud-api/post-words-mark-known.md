@@ -6,13 +6,13 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::post_mark_known`
+- **Handler:** `crates/savi-cloud/src/routes/ingest.rs::post_mark_known`
 
 ## Request
 
 Path params: None. Query params: None.
 
-JSON body (`MarkKnownBody` in `crates/savi-cloud/src/routes.rs`):
+JSON body (`MarkKnownBody` in `crates/savi-cloud/src/routes/ingest.rs`):
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |

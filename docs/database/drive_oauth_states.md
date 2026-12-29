@@ -16,7 +16,7 @@
 | `state` | TEXT | no | PRIMARY KEY. 128-bit random nonce (base64url), carried through Google's redirect. |
 | `user_id` | TEXT | no | Who started the dance (`POST /v2/drive/oauth/start`'s authenticated user). |
 | `pkce_verifier` | TEXT | no | RFC 7636 verifier; only its S256 challenge ever goes to Google, so an intercepted authorization code is useless without this row. |
-| `created_at_ms` | BIGINT | no | TTL anchor — 10 minutes (`OAUTH_STATE_TTL_MS`, `crates/savi-cloud/src/store.rs`). |
+| `created_at_ms` | BIGINT | no | TTL anchor — 10 minutes (`OAUTH_STATE_TTL_MS`, `crates/savi-cloud/src/store/rows.rs`). |
 
 ## Semantics
 

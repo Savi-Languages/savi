@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/shows.rs::delete_simulation`
+- **Handler:** `crates/savi-cloud/src/shows/simulations.rs::delete_simulation`
 
 ## Response
 

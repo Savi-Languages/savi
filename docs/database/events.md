@@ -5,7 +5,7 @@
 > **DEPRECATED.** The original capture log, from before the surface/lemma split. Each row stored a chunk of transcribed **text** for one heard segment. It has been replaced by [`token_encounters`](./token_encounters.md) — individual **surface** tokens that carry no readable transcript — and the daemon no longer writes here. See the [primer](../README.md) for the current model.
 
 - **Lives in:** local SQLite (daemon) only
-- **Defined in:** `crates/savi-core/src/store.rs` (SQLite, user_version 1)
+- **Defined in:** `crates/savi-daemon/src/store/migrations.rs` (SQLite, user_version 1)
 - **Status:** **DEPRECATED** — superseded by [`token_encounters`](./token_encounters.md) (the Level-1 / Level-2 restructure, 2026-06). The table is still created by migration v1 for backward compatibility, but the current capture path no longer inserts into it.
 - **Append-only / mutable:** append-only, immutable. Client-generated UUID `id`.
 

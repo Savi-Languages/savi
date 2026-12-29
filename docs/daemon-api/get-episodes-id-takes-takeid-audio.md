@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_take_audio`
+- **Handler:** `crates/savi-daemon/src/http/takes.rs::get_take_audio`
 
 ## Request
 

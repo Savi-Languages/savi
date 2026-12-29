@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/shows.rs::get_media_movie`
+- **Handler:** `crates/savi-cloud/src/shows/catalog.rs::get_media_movie`
 
 ## Request
 

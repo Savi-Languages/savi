@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>`) or the pinned owner's Supabase JWT
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_events_session`
+- **Handler:** `crates/savi-daemon/src/http/learning_events.rs::post_events_session`
 
 ## Request
 

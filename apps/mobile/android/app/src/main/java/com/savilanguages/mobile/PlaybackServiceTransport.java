@@ -18,7 +18,6 @@ import androidx.media3.exoplayer.Renderer;
 abstract class PlaybackServiceTransport extends PlaybackServiceSystem {
   private PlayerMessage boundaryMessage;
   boolean advancingQueued=false;
-  boolean awaitingSuccessor;
   // Only an explicit Play after retirement can arm this. Never persist it.
   boolean waitingForFile;
   private static final long IDLE_TIMEOUT_MS = 10 * 60 * 1000;

@@ -1,5 +1,12 @@
 //! Account-owned immutable reading documents and versioned mutable resume
 //! state. Reading progress is not knowledge, an exposure, or a review rating.
+
+mod evidence;
+mod progress;
+
+pub use evidence::{evidence, PageQuery};
+pub use progress::{update, Update};
+
 use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
@@ -24,6 +31,7 @@ pub struct Word {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_ms: Option<i64>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCue {
@@ -31,6 +39,7 @@ pub struct SourceCue {
     pub start_ms: i64,
     pub end_ms: i64,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeSource {
@@ -47,6 +56,7 @@ pub struct EpisodeSource {
     pub transcript_scope: String,
     pub audio_coverage: String,
 }
+
 impl EpisodeSource {
     fn valid(&self) -> bool {
         let hex = |s: &str, n| {
@@ -74,11 +84,13 @@ impl EpisodeSource {
             && self.audio_md5.as_ref().is_none_or(|v| hex(v, 32))
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Ruby {
     pub word: String,
     pub reading: String,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sentence {
@@ -94,11 +106,13 @@ pub struct Sentence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub furigana: Vec<Ruby>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Chapter {
     pub title: String,
     pub sentence: usize,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -115,6 +129,7 @@ pub struct Document {
     pub lang: String,
     pub sentences: Vec<Sentence>,
 }
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Progress {
@@ -129,6 +144,7 @@ pub struct Progress {
     pub bookmarks: Vec<usize>,
     pub audio_file_id: Option<String>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
@@ -137,6 +153,7 @@ pub struct Record {
     pub version: i64,
     pub updated_at_ms: i64,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -156,6 +173,7 @@ pub struct Summary {
     pub version: i64,
     pub updated_at_ms: i64,
 }
+
 impl Record {
     pub fn summary(&self) -> Summary {
         Summary {
@@ -184,6 +202,7 @@ impl Record {
         }
     }
 }
+
 fn valid_time(start: Option<i64>, end: Option<i64>) -> bool {
     matches!((start, end), (None, None))
         || matches!(
@@ -191,6 +210,7 @@ fn valid_time(start: Option<i64>, end: Option<i64>) -> bool {
             (Some(s),Some(e)) if s>=0 && e>s && e<=604800000
         )
 }
+
 impl Document {
     pub fn validate(&self) -> Result<(), &'static str> {
         if uuid::Uuid::parse_str(&self.id).is_err()
@@ -292,6 +312,7 @@ impl Document {
         Ok(())
     }
 }
+
 pub async fn list(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -302,6 +323,7 @@ pub async fn list(
         "compact-progress-v1"]
     })))
 }
+
 #[derive(Default, Deserialize)]
 pub struct ReadOptions {
     #[serde(default)]
@@ -351,6 +373,7 @@ pub async fn get(
         ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
     })
 }
+
 pub async fn create(
     State(s): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -378,190 +401,4 @@ pub async fn create(
         },
         Json(saved),
     ))
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Update {
-    pub expected_version: i64,
-    progress: ProgressChanges,
-}
-
-// Omitted fields keep their saved values. Explicit false, zero, [], and a
-// null audioFileId are edits, e.g. unlinking a book from its Drive audio.
-#[derive(Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
-struct ProgressChanges {
-    started_at_ms: Option<i64>,
-    last_read_at_ms: Option<i64>,
-    #[serde(deserialize_with = "present")]
-    sentence: Option<usize>,
-    #[serde(deserialize_with = "present")]
-    audio_ms: Option<i64>,
-    #[serde(deserialize_with = "present")]
-    finished: Option<bool>,
-    #[serde(deserialize_with = "present")]
-    archived: Option<bool>,
-    #[serde(deserialize_with = "present")]
-    bookmarks: Option<Vec<usize>>,
-    #[serde(deserialize_with = "present")]
-    audio_file_id: Option<Option<String>>,
-}
-
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    input: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(input).map(Some)
-}
-
-impl ProgressChanges {
-    fn apply(self, previous: Progress) -> ApiResult<Progress> {
-        if self == Self::default() {
-            return Err(ApiError::bad_request("No reading progress supplied"));
-        }
-        Ok(Progress {
-            started_at_ms: self.started_at_ms.or(previous.started_at_ms),
-            last_read_at_ms: self.last_read_at_ms.or(previous.last_read_at_ms),
-            sentence: self.sentence.unwrap_or(previous.sentence),
-            audio_ms: self.audio_ms.unwrap_or(previous.audio_ms),
-            finished: self.finished.unwrap_or(previous.finished),
-            archived: self.archived.unwrap_or(previous.archived),
-            bookmarks: self.bookmarks.unwrap_or(previous.bookmarks),
-            audio_file_id: self.audio_file_id.unwrap_or(previous.audio_file_id),
-        })
-    }
-}
-pub async fn update(
-    State(s): State<Arc<AppState>>,
-    AuthUser(user): AuthUser,
-    Path(id): Path<String>,
-    Query(options): Query<ReadOptions>,
-    Json(body): Json<Update>,
-) -> ApiResult<Json<ReadingResponse>> {
-    let Some(old) = s.store.reading_summary(&user, &id).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "Reading not found"));
-    };
-    let p = body.progress.apply(old.progress.clone())?;
-    if body.expected_version < 1
-        || p.sentence >= old.sentence_count
-        || p.audio_ms < 0
-        || p.audio_ms > 604800000
-        || [p.started_at_ms, p.last_read_at_ms]
-            .into_iter()
-            .flatten()
-            .any(|t| !(0..=9_007_199_254_740_991).contains(&t))
-        || p.bookmarks.len() > 5000
-        || p.bookmarks.iter().any(|i| *i >= old.sentence_count)
-        || p.audio_file_id.as_ref().is_some_and(|id| {
-            id.is_empty()
-                || id.len() > 200
-                || !id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        })
-    {
-        return Err(ApiError::bad_request("Invalid reading progress"));
-    }
-    // Merge only onto the version the caller saw. The conditional write also
-    // checks this version in case another device saves after the read above.
-    if old.version != body.expected_version {
-        return Err(progress_conflict());
-    }
-    let result = if options.compact {
-        s.store
-            .reading_checkpoint(&user, old, p)
-            .await?
-            .map(ReadingResponse::checkpoint)
-    } else {
-        s.store
-            .reading_update(&user, &id, body.expected_version, p)
-            .await?
-            .map(|r| ReadingResponse::Full(Box::new(r)))
-    };
-    result.map(Json).ok_or_else(progress_conflict)
-}
-
-fn progress_conflict() -> ApiError {
-    ApiError::new(
-        StatusCode::CONFLICT,
-        "Progress changed on another device. Reload before saving.",
-    )
-}
-
-#[derive(Deserialize)]
-pub struct PageQuery {
-    #[serde(default)]
-    pub offset: usize,
-    #[serde(default = "page_size")]
-    pub count: usize,
-}
-fn page_size() -> usize {
-    24
-}
-/// Bounded, read-only vocabulary evidence from the SAME Anki + Savi baseline.
-pub async fn evidence(
-    State(s): State<Arc<AppState>>,
-    AuthUser(user): AuthUser,
-    Path(id): Path<String>,
-    axum::extract::Query(q): axum::extract::Query<PageQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    if q.count == 0 || q.count > 50 {
-        return Err(ApiError::bad_request("Choose 1–50 sentences"));
-    }
-    let record = s.store.reading_get(&user, &id).await?.ok_or_else(|| {
-        ApiError::new(StatusCode::NOT_FOUND, "Reading not found")
-    })?;
-    let lang = &record.document.lang;
-    let analyzer = s.analyzers.get(lang).ok_or_else(|| {
-        ApiError::not_implemented("No analyzer for this language")
-    })?;
-    let knowledge =
-        crate::reading_knowledge::ReadingKnowledge::load(&s, &user, lang)
-            .await?;
-    let result = tokio::task::spawn_blocking(move || {
-        let mut rows = vec![];
-        for (i, sentence) in record
-            .document
-            .sentences
-            .iter()
-            .enumerate()
-            .skip(q.offset)
-            .take(q.count)
-        {
-            let mut tokens = vec![];
-            let mut cursor = 0;
-            for t in analyzer.analyze(&sentence.text) {
-                let Some(offset) = sentence.text[cursor..].find(&t.surface)
-                else {
-                    continue;
-                };
-                if offset > 0 {
-                    let text = &sentence.text[cursor..cursor + offset];
-                    tokens.push(serde_json::json!({ "text": text }));
-                }
-                cursor += offset + t.surface.len();
-                let status =
-                    knowledge.status(&t.lemma, &t.surface, t.is_reportable());
-                tokens.push(serde_json::json!({
-                    "text":t.surface,
-                    "lemma":t.lemma,
-                    "reading":t.reading,
-                    "status":status,
-                    "reportable":t.is_reportable()
-                }));
-            }
-            if cursor < sentence.text.len() {
-                let text = &sentence.text[cursor..];
-                tokens.push(serde_json::json!({ "text": text }));
-            }
-            rows.push(serde_json::json!({"index":i,"tokens":tokens}));
-        }
-        serde_json::json!({
-            "sentences":rows,
-            "baseline":knowledge.baseline,
-            "ankiObservedAtMs":knowledge.observed_at_ms
-        })
-    })
-    .await
-    .map_err(|_| ApiError::internal("Reading analysis failed"))?;
-    Ok(Json(result))
 }

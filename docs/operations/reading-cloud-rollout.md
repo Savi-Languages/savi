@@ -13,7 +13,7 @@ The backend supports account-owned books and versioned progress. The show-readin
 - Authenticated collection, document/progress, and evidence routes, plus the shared tokenization/dictionary/card services already included in the Reading PR.
 - Optional immutable episode source and source cue fields, preview snippets in summaries, and optional started/last-read timestamps. Existing ordinary books and older clients remain supported.
 - Progress writes use account-scoped optimistic version checks. Older clients that omit reading timestamps preserve the saved timestamps.
-- Migration `0026_reading.sql` adds `reading_documents` and its recent-items index. It does not rewrite or drop existing data. Show metadata lives in the existing document/summary JSON; no additional migration is needed.
+- Migration `0034_reading_documents.sql` adds `reading_documents` and its recent-items index. It does not rewrite or drop existing data. Show metadata lives in the existing document/summary JSON; no additional migration is needed.
 - Reading saves do not create learning, listening, watch-history, or Anki events. This API does not upload audio; audio availability remains subject to the existing device/Drive flow.
 
 ## Before merge

@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the two backends).
 
-Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crates/savi-core/src/store.rs`, migrated by `PRAGMA user_version`) and the cloud's **Postgres** (`crates/savi-cloud/migrations/`, applied in filename order by `PgStore::migrate`).
+Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crates/savi-daemon/src/store/migrations.rs`, migrated by `PRAGMA user_version`) and the cloud's **Postgres** ([SQL migrations](../../crates/savi-cloud/migrations/), applied in order by [`PgStore::migrate`](../../crates/savi-cloud/src/store/pg/connection.rs)).
 
 ## Data model
 
@@ -14,6 +14,7 @@ Settings and profile updates use last-write-wins. Reading progress uses a versio
 
 | Table | DB | Status | Purpose |
 |---|---|---|---|
+| [`schema_migrations`](./schema_migrations.md) | cloud Postgres only | active | Ledger of successfully applied cloud migrations. |
 | [`episode_profiles`](./episode_profiles.md) | cloud Postgres only | active | Rebuildable episode vocabulary cache. |
 | [`episode_targets`](./episode_targets.md) | cloud Postgres only | active | Learner attention lists. |
 | [`watch_review_actions`](./watch-review-actions.md) | cloud Postgres only | active | Append-only sentence review actions. |

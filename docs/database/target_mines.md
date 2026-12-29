@@ -1,6 +1,6 @@
 # target_mines
 
-Daemon SQLite only; migration `PRAGMA user_version = 10`, in `crates/savi-daemon/src/store.rs`. Durable local mining/export state, separate from the append-only learning stream.
+Daemon SQLite only; migration `PRAGMA user_version = 10`, in `crates/savi-daemon/src/store/migrations.rs`. Durable local mining/export state, separate from the append-only learning stream.
 
 | Column | Type | Purpose |
 | --- | --- | --- |

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_self_audio`
+- **Handler:** `crates/savi-daemon/src/http/ambient_config.rs::post_self_audio`
 - **Added:** SV-40 (v0.41.0)
 
 ## Request

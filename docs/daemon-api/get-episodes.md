@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::list_episodes`
+- **Handler:** `crates/savi-daemon/src/http/library.rs::list_episodes`
 
 ## Request
 

@@ -5,7 +5,7 @@
 > **DEPRECATED.** A second-generation log that put two different things in one stream: passive exposures *and* deliberate actions, both already reduced to a dictionary **lemma**. The restructure split it in two — passive exposures became [`token_encounters`](./token_encounters.md) (raw **surface** forms, Level 1) and deliberate evidence became [`learning_actions`](./learning_actions.md) — and made lemmatization a re-derivable Level-2 step. See the [primer](../README.md).
 
 - **Lives in:** local SQLite (daemon) only
-- **Defined in:** `crates/savi-core/src/store.rs` (SQLite, user_version 2)
+- **Defined in:** `crates/savi-daemon/src/store/migrations.rs` (SQLite, user_version 2)
 - **Status:** **DEPRECATED** — superseded by [`token_encounters`](./token_encounters.md) (exposures, Level 1, surface-only) plus [`learning_actions`](./learning_actions.md) (deliberate/imported evidence, lemma-resolved). The table is still created by migration v2; the daemon no longer writes it on the new path.
 - **Append-only / mutable:** append-only, immutable. Client-generated UUID `id`.
 

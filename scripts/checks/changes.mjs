@@ -95,8 +95,11 @@ export function references(file, text) {
       add(doc, path + handler);
     }
   }
+  // A description of ALTER TABLE ADD COLUMN omits the table name. Matching
+  // that phrase as a statement would consume the next migration up to its ;.
   const sql = new RegExp(
-    "\\b((?:create|alter|drop)\\s+table\\s+" +
+    "\\b((?:create|alter(?!\\s+table\\s+add\\s+column\\b)|drop)" +
+      "\\s+table\\s+" +
       "(?:if\\s+(?:not\\s+)?exists\\s+)?" +
       '(?:\\w+\\.)?["\\x60]?(\\w+)[^;]*;)',
     "gi",
