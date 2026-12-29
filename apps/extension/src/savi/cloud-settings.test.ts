@@ -4,6 +4,7 @@ import {
     loadRoamingSettings,
     putRoamingSetting,
     ROAMING_CACHE_KEY,
+    TARGET_LANGUAGE_SYNC_KEY,
 } from './cloud-settings';
 import { currentAccessToken } from './account';
 import { muteSite, mutedSites, resetMutedSitesMemo } from './muted-sites';
@@ -97,6 +98,7 @@ describe('savi roaming cloud settings', () => {
         fetchMock.mockResolvedValue(okJson({ value: '', version: 1, updatedAtMs: 1 }));
 
         await putRoamingSetting('https://cloud.example', 'mutedSites', ['a.com', 'b.com']);
+        expect(store[TARGET_LANGUAGE_SYNC_KEY]).toBeUndefined();
 
         const [url, init] = fetchMock.mock.calls[0];
         expect(url).toBe('https://cloud.example/v2/settings/mutedSites');
@@ -273,6 +275,7 @@ describe('savi roaming cloud settings', () => {
         const next = await putRoamingSetting('https://cloud.example', 'targetLanguage', 'es-419');
 
         expect(next.targetLanguage).toBe('es-419');
+        expect(store[TARGET_LANGUAGE_SYNC_KEY]).toEqual(expect.any(String));
         expect(store[ROAMING_CACHE_KEY]).toEqual({
             targetLanguage: 'es-419',
             nativeLanguage: '',
@@ -291,6 +294,7 @@ describe('savi roaming cloud settings', () => {
         tokenMock.mockResolvedValue(undefined);
 
         await expect(putRoamingSetting('https://cloud.example', 'targetLanguage', 'ja')).rejects.toThrow(/sign in/i);
+        expect(store[TARGET_LANGUAGE_SYNC_KEY]).toBeUndefined();
         expect(store[ROAMING_CACHE_KEY]).toEqual({
             targetLanguage: 'ja',
             nativeLanguage: '',
@@ -303,6 +307,7 @@ describe('savi roaming cloud settings', () => {
         fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => ({}) });
 
         await expect(putRoamingSetting('https://cloud.example', 'targetLanguage', 'es')).rejects.toThrow(/savi cloud/i);
+        expect(store[TARGET_LANGUAGE_SYNC_KEY]).toBeUndefined();
         expect(store[ROAMING_CACHE_KEY]).toEqual({
             targetLanguage: 'es',
             nativeLanguage: '',

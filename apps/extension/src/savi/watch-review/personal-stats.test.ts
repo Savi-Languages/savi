@@ -6,6 +6,18 @@ afterEach(() => {
 const stats = { ...localStatsDay(), lang: 'ja', known: null, saved: 7, due: 1, measuredMs: 90000 };
 const response = () => ({ ok: true, json: async () => stats }) as Response;
 const ticket = async () => 'synthetic';
+it.each([
+    [2026, 8, 6], // Skipped midnight in Santiago
+    [2021, 9, 29], // Repeated midnight in Amman
+    [2026, 2, 8],
+    [2026, 10, 1],
+])('derives each boundary independently for new Date(%i, %i, %i)', (year, month, day) => {
+    const bounds = localStatsDay(new Date(year, month, day, 12));
+    expect(bounds.fromMs).toBe(new Date(year, month, day).getTime());
+    expect(bounds.toMs).toBe(new Date(year, month, day + 1).getTime());
+    expect(localStatsDay(new Date(bounds.toMs)).fromMs).toBe(bounds.toMs);
+});
+
 it('queries one local calendar day and keeps saved, known and due independent', async () => {
     const request = jest.fn(async () => response());
     globalThis.fetch = request;

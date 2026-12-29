@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Glyph } from "../coast/studio/Glyph";
 import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 import { api } from "../lib/instances";
 
@@ -63,7 +64,7 @@ export default function PersonalStats({
   if (!user) return null;
   const data = report?.key === key ? report.data : undefined;
   return (
-    <section className="timeGraph">
+    <section className="personalStats">
       <button
         className="link"
         type="button"
@@ -74,6 +75,7 @@ export default function PersonalStats({
         }}
       >
         Personal stats · {code.toUpperCase()}
+        <Glyph name="Expand" />
       </button>
       {open && (
         <>

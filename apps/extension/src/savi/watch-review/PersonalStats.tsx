@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Stack, Typography } from '@mui/material';
 import { currentAccessToken, storedAccount } from '../account';
-import { ROAMING_CACHE_KEY } from '../cloud-settings';
+import { ROAMING_CACHE_KEY, TARGET_LANGUAGE_SYNC_KEY } from '../cloud-settings';
 import { resolveCloudBase } from '../cloud-client';
 import { localStatsDay, personalStats } from './personal-stats';
 
@@ -44,7 +44,7 @@ export default function PersonalStats({ cloudUrl }: { cloudUrl: string }) {
                 });
         };
         const changed = (changes: Record<string, unknown>) => {
-            if ('saviAccount' in changes || ROAMING_CACHE_KEY in changes) load();
+            if ('saviAccount' in changes || ROAMING_CACHE_KEY in changes || TARGET_LANGUAGE_SYNC_KEY in changes) load();
         };
         browser.storage.onChanged.addListener(changed);
         window.addEventListener('focus', load);

@@ -81,6 +81,30 @@ for (const mode of ["dark", "light"] as const) {
       await contrast(button("Details"), "text");
     });
 
+    test("Personal stats and keyboard focus", async ({ page }, info) => {
+      await page.goto("/qa/reading.html?shows&library&coastListen");
+      await openSection(page, "Stats");
+      const toggle = page.getByRole("button", { name: /Personal stats/ });
+      await toggle.press("Enter");
+      const saved = page.getByText("Saved · 7", { exact: true });
+      await expect(saved).toBeVisible();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("html")).toHaveAttribute("data-coast", mode);
+      await contrast(toggle, "text");
+      await contrast(toggle, "focus");
+      await contrast(saved, "text");
+      await contrast(page.getByText(/Excludes imported time/), "secondary");
+      const refresh = page.getByRole("button", { name: "Refresh stats" });
+      await toggle.press("Tab");
+      await expect(refresh).toBeFocused();
+      await contrast(refresh, "focus");
+      await page.screenshot({
+        path: info.outputPath("stats-" + mode + ".png"),
+      });
+      await toggle.press("Space");
+      await expect(saved).toHaveCount(0);
+    });
+
     test("Practice actions, metadata and icons", async ({ page }) => {
       await page.goto("/qa/reading.html?shows&library&coastHome&practice");
       await openSection(page, "Practice");

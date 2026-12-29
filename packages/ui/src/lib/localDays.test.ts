@@ -51,6 +51,21 @@ describe("localDayOf", () => {
 });
 
 describe("startOfLocalDay", () => {
+  it.each([
+    ["America/Santiago", "2026-09-06", "2026-09-06T04:00Z", 23],
+    ["Asia/Amman", "2021-10-29", "2021-10-28T21:00Z", 25],
+    ["Australia/Lord_Howe", "2026-10-04", "2026-10-03T13:30Z", 23.5],
+  ] as const)("finds the start of the date in %s", (zone, day, at, h) => {
+    const start = startOfLocalDay(Date.parse(day + "T12:00Z"), zone);
+    expect(start).toBe(Date.parse(at));
+    expect(localDayOf(start - 1, zone)).not.toBe(day);
+    expect(localDayOf(start, zone)).toBe(day);
+    const end = startOfLocalDay(start, zone, 1);
+    expect(end - start).toBe(h * 3_600_000);
+    expect(startOfLocalDay(end, zone, -1)).toBe(start);
+    expect(localDaysBetween(start, end, zone)).toEqual([day]);
+  });
+
   it("lands on a 15-minute boundary for every real offset", () => {
     // This is why the server's bucket grain is 15 minutes: a local midnight
     // must coincide exactly with a bucket edge, or days would split buckets.

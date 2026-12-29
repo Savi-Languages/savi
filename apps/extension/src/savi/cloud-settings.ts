@@ -62,6 +62,7 @@ export const DEFAULT_ROAMING_SETTINGS: SaviRoamingSettings = {
 
 // browser.storage.local key holding the cached copy.
 export const ROAMING_CACHE_KEY = 'saviRoamingSettings';
+export const TARGET_LANGUAGE_SYNC_KEY = 'saviTargetLanguageSynced';
 
 // Cloud KV keys — each must satisfy the cloud's valid_setting_key (alphanumeric
 // + . _ -). Only values the extension WRITES live here; the OpenSubtitles key
@@ -235,6 +236,16 @@ export const putRoamingSetting = async <K extends WritableRoamingKey>(
 
     if (!response.ok) {
         throw new Error(`savi cloud: failed to save setting (${response.status})`);
+    }
+
+    // The optimistic cache event can reach another window before the PUT.
+    // Invalidate its report without copying a language across accounts.
+    if (key === 'targetLanguage') {
+        try {
+            await browser.storage.local.set({ [TARGET_LANGUAGE_SYNC_KEY]: crypto.randomUUID() });
+        } catch {
+            console.warn('savi: language saved but open reports could not be notified');
+        }
     }
 
     return next;

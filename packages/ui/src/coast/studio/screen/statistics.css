@@ -156,6 +156,32 @@
 .streakCard + .timeGraph {
   margin-top: 18px;
 }
+.personalStats {
+  display: grid;
+  min-width: 0;
+  margin-top: 18px;
+  padding: 6px 16px;
+  gap: 6px;
+  border-radius: 18px;
+  background: var(--coast-studio-panel);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.personalStats .link {
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.personalStats [aria-expanded] {
+  justify-content: space-between;
+  font-size: 16px;
+}
+.personalStats [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.personalStats small {
+  color: var(--coast-studio-muted);
+}
 .timeFigure {
   display: flex;
   align-items: baseline;

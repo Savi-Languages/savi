@@ -283,6 +283,16 @@
     grid-column: 1;
     margin-top: 0;
   }
+  .statsPage:has(.personalStats) {
+    grid-template-rows: auto auto max-content 1fr;
+  }
+  .statsPage:has(.personalStats) > .timeGraph {
+    grid-row: 3 / span 2;
+  }
+  .statsPage > .personalStats {
+    grid-area: 4 / 2;
+    margin-top: 18px;
+  }
 }
 
 @container viewport (min-width:880px) {

@@ -1,8 +1,9 @@
 export function localStatsDay(now = new Date()) {
     const from = new Date(now);
     from.setHours(0, 0, 0, 0);
-    const to = new Date(from);
-    to.setDate(to.getDate() + 1);
+    // A skipped midnight can normalize to 01:00. Start tomorrow afresh.
+    const to = new Date(now);
+    to.setHours(24, 0, 0, 0);
     return { fromMs: from.getTime(), toMs: to.getTime() };
 }
 type Report = {

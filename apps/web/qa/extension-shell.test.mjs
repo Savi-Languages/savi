@@ -1,8 +1,35 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { chromium } from "@playwright/test";
+
+test("extension stats end at midnight after a skipped hour", async (t) => {
+  const extension = new URL("../../extension/", import.meta.url);
+  const require = createRequire(new URL("package.json", extension));
+  const file = new URL("src/savi/watch-review/personal-stats.ts", extension);
+  const code = await require("esbuild").build({
+    entryPoints: [fileURLToPath(file)],
+    bundle: true,
+    globalName: "stats",
+    write: false,
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    timezoneId: "America/Santiago",
+    offline: true,
+  });
+  await page.addScriptTag({ content: code.outputFiles[0].text });
+  const bounds = await page.evaluate(() =>
+    window.stats.localStatsDay(new Date("2026-09-06T16:00Z")),
+  );
+  assert.deepEqual(bounds, {
+    fromMs: Date.parse("2026-09-06T04:00Z"),
+    toMs: Date.parse("2026-09-07T03:00Z"),
+  });
+});
 
 test("unpacked extension shows settings offline", async (t) => {
   const folder = new URL(

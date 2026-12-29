@@ -139,6 +139,24 @@ test("personal stats separate saved totals and due cards", async ({
   page,
 }, info) => {
   const button = page.getByRole("button", { name: /Personal stats/ });
+  const checkPlacement = async () => {
+    const overlaps = await button.evaluate((toggle) => {
+      const panel = toggle.closest("section")!.getBoundingClientRect();
+      const stats = toggle.closest(".statsPage")!;
+      const occupied = [".streakCard", ".streakCard + .timeGraph"];
+      return occupied.filter((selector) => {
+        const box = stats.querySelector(selector)!.getBoundingClientRect();
+        return (
+          panel.left < box.right &&
+          panel.right > box.left &&
+          panel.top < box.bottom &&
+          panel.bottom > box.top
+        );
+      });
+    });
+    expect(overlaps).toEqual([]);
+  };
+  await checkPlacement();
   await button.click();
   await expect(page.getByText("Measured today · 14 min")).toBeVisible();
   await expect(page.getByText("Known words · 38")).toBeVisible();
@@ -146,6 +164,7 @@ test("personal stats separate saved totals and due cards", async ({
   const due = page.getByText("Episode cards due · 3");
   await due.scrollIntoViewIfNeeded();
   await expect(due).toBeVisible();
+  await checkPlacement();
   await page.screenshot({
     path: info.outputPath("personal.png"),
     animations: "disabled",
