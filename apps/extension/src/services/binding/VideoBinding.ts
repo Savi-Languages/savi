@@ -39,7 +39,7 @@ import { SaviControlsClearance } from '../../savi/playback/controls-clearance';
 import { SaviEncounterReporter } from '../../savi/lookup/encounter-reporter';
 import { SaviRecordingGuardBanner } from '../../savi/capture/recording-guard-banner';
 import { SaviEngagementReporter } from '../../savi/playback/engagement-reporter';
-import { SpeechAccumulator } from '../../savi/capture/speech-stats';
+import { SubtitleSpeechAccumulator } from '../../savi/capture/speech-stats';
 import { SaviInteractionClock } from '../../savi/playback/interaction-clock';
 import type { LanguageGateVerdict } from '../../savi/subtitles/language-gate';
 import { SaviLanguageHush } from '../../savi/subtitles/language-hush';
@@ -127,7 +127,7 @@ export class VideoBinding {
      *  reporting runs whether or not audio capture is on, so the two signals
      *  are independent and must not clear each other. */
     readonly saviDaemonBanner = new SaviRecordingGuardBanner();
-    readonly saviSpeechStats = new SpeechAccumulator();
+    readonly saviSpeechStats = new SubtitleSpeechAccumulator();
     readonly saviEngagementReporter: SaviEngagementReporter;
     readonly saviInteractionClock: SaviInteractionClock;
     readonly saviGlossHover: SaviGlossHover;

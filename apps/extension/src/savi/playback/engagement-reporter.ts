@@ -12,7 +12,7 @@
 // queue: the daemon IS the outbox, and the only gap is the content→background
 // hop, which a queue would cover at real MV3 complexity for a small residual.
 
-import { EngagementClock, type ActivityKind, type ClockInputs, type SessionFlush } from './engagement-clock';
+import { EngagementClock, type ClockInputs, type SessionFlush } from '@savi/shared/engagement-clock';
 import { SaviEngagementSessionMessage } from '../messages';
 
 export interface EngagementReporterDeps {
@@ -55,9 +55,11 @@ export interface PlaybackSample {
     ended?: boolean;
 }
 
+type PlaybackKind = 'watch' | 'listen';
+
 export class SaviEngagementReporter {
     private readonly _deps: EngagementReporterDeps;
-    private readonly _clock: EngagementClock;
+    private readonly _clock: EngagementClock<PlaybackKind>;
     private _armed = false;
     private _lang = '';
     /** Captured per block, so an SPA episode change mid-block can't
@@ -66,7 +68,7 @@ export class SaviEngagementReporter {
 
     constructor(deps: EngagementReporterDeps) {
         this._deps = deps;
-        this._clock = new EngagementClock({
+        this._clock = new EngagementClock<PlaybackKind>({
             foregroundKind: 'watch',
             // A playing video in a hidden or unfocused tab still reaches the
             // user as audio — shallower processing, but real exposure.
@@ -125,7 +127,7 @@ export class SaviEngagementReporter {
         this._armed = false;
     }
 
-    private _emit(session: SessionFlush): void {
+    private _emit(session: SessionFlush<PlaybackKind>): void {
         const episodeId = this._episodeId || this._deps.episodeId() || '';
         this._episodeId = '';
         // Drained unconditionally so cues shown during a discarded block can't
@@ -134,7 +136,7 @@ export class SaviEngagementReporter {
         const message: SaviEngagementSessionMessage = {
             command: 'savi-engagement-session',
             id: (this._deps.newId ?? (() => crypto.randomUUID()))(),
-            kind: session.kind as ActivityKind,
+            kind: session.kind,
             lang: this._lang,
             source: episodeId ? `watch:${episodeId}` : undefined,
             engagedMs: session.engagedMs,

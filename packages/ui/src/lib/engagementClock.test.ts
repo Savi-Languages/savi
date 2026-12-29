@@ -1,17 +1,12 @@
-// ⚠️ TWIN FILE — keep identical to the asbplayer fork's
-// `extension/src/savi/engagement-clock.test.ts` (modulo the import line and
-// vitest-vs-jest globals). Copying the table is the whole mechanism that makes
-// the two clock implementations visibly diverge if one is edited alone.
-
+import type { ActivityKind } from "@savi/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   activeKind,
   DEFAULT_MAX_SESSION_MS,
   EngagementClock,
-  type ActivityKind,
   type ClockInputs,
   type SessionFlush,
-} from "./engagementClock";
+} from "@savi/shared/engagement-clock";
 
 const WALL0 = 1_753_189_200_000;
 

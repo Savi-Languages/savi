@@ -20,6 +20,7 @@
         "lint": "eslint src && prettier --check \"src/**/*.{js,ts,tsx,css}\""
     },
     "dependencies": {
+        "@savi/shared": "workspace:*",
         "@emotion/react": "11.14.0",
         "@emotion/styled": "11.14.1",
         "@flatten-js/interval-tree": "1.0.19",

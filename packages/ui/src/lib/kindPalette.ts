@@ -8,7 +8,7 @@
 // (theme.css uses `@theme static` precisely so these variables are emitted
 // even though no utility class references them.)
 
-import type { ActivityKind } from "./engagementClock";
+import type { ActivityKind } from "@savi/shared";
 import { KIND_ORDER } from "./localDays";
 import type { EngagementByKind } from "./localDays";
 

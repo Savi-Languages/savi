@@ -13,7 +13,7 @@ import {
   KIND_META,
   kindColors,
 } from "../../lib/kindPalette";
-import type { ActivityKind } from "../../lib/engagementClock";
+import type { ActivityKind } from "@savi/shared";
 import { KIND_ORDER, type LocalDay, type LocalHour } from "../../lib/localDays";
 
 export function ActivityTable({

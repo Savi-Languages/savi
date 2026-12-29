@@ -143,6 +143,22 @@ describe('SaviEngagementReporter', () => {
         expect(new Set(h.sent.map((m) => m.source))).toEqual(new Set(['watch:netflix:80209013']));
     });
 
+    it('excludes a ten-minute hidden pause between watching and listening', async () => {
+        const h = harness();
+        await h.reporter.start();
+        h.play(10);
+        h.setSample({ playing: false, visible: false, everPlayed: true });
+        h.play(600);
+        h.setSample({ playing: true });
+        h.play(15);
+        h.reporter.flush();
+
+        expect(h.sent.map(({ kind, engagedMs }) => [kind, engagedMs])).toEqual([
+            ['watch', 10_000],
+            ['listen', 15_000],
+        ]);
+    });
+
     it('mints a fresh id per block — a reused id would be silently deduped away', async () => {
         const h = harness();
         await h.reporter.start();

@@ -46,7 +46,7 @@ jobs:
         working-directory: .
         run: |
           git archive --format=zip --output=apps/extension/.output/source.zip \
-            HEAD apps/extension package.json pnpm-lock.yaml \
+            HEAD apps/extension packages/shared package.json pnpm-lock.yaml \
             pnpm-workspace.yaml scripts/install-hooks.mjs scripts/is-main.mjs
       - name: Submit the selected package
         env:

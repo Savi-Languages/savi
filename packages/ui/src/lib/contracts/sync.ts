@@ -87,11 +87,10 @@ export interface SyncManifest {
 // ── Engaged learning time (SV-21) ────────────────────────────────────────
 
 /** One session as pushed to the cloud in an `EventBatch`. Mirrors savi-core's
- *  `EngagementSession`; `ActivityKind` lives in `engagementClock.ts` so the
- *  clock file stays a standalone twin of the extension's copy. */
+ *  `EngagementSession`. */
 export interface EngagementSessionPayload {
   id: string;
-  kind: import("../engagementClock").ActivityKind;
+  kind: import("@savi/shared").ActivityKind;
   lang: string;
   source?: string;
   engagedMs: number;

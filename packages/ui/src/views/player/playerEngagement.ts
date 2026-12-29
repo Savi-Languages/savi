@@ -2,7 +2,7 @@ import { markEpisodeOpen } from "../../lib/openEpisodes";
 import { hasNativeListeningTime } from "../../lib/playbackElement";
 import { PlaybackTracker } from "../../lib/playbackTracker";
 import { holdSelfAudio } from "../../lib/selfAudio";
-import { SpeechAccumulator } from "../../lib/speechStats";
+import { SpeechAccumulator } from "@savi/shared/speech-stats";
 import { useEngagementClock } from "../../lib/useEngagementClock";
 import type { usePlayerElement } from "./playerElementState";
 import type { usePlayerTranscript } from "./playerTranscript";

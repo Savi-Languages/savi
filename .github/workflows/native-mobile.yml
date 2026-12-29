@@ -8,6 +8,7 @@ on:
       - "apps/web/qa/readingWav.ts"
       - "apps/web/src/index.css"
       - "packages/ui/**"
+      - "packages/shared/**"
       - "pnpm-lock.yaml"
       - "package.json"
       - "pnpm-workspace.yaml"

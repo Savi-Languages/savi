@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { countSpokenTokens, SpeechAccumulator } from "./speechStats";
+import {
+  countSpokenTokens,
+  SpeechAccumulator,
+} from "@savi/shared/speech-stats";
 
 describe("countSpokenTokens", () => {
   it("counts raw whitespace tokens, the show-simulation WPM convention", () => {

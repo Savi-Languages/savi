@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./engagement-clock": "./src/engagementClock.ts",
+    "./speech-stats": "./src/speechStats.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
