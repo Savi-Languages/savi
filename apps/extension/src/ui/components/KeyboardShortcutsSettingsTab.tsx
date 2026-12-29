@@ -10,15 +10,13 @@ import Typography from '@mui/material/Typography';
 import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Switch from '@mui/material/Switch';
 import EditIcon from '@mui/icons-material/Edit';
 import SettingsTextField from './SettingsTextField';
 import { isFirefox } from '@/lib/browser-detection';
 import React, { useMemo, useEffect, useCallback, useState, useRef } from 'react';
 import KeyBindRelatedSetting from './KeyBindRelatedSetting';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
+import SettingsRadioGroup from './SettingsRadioGroup';
 import { AutoPausePreference } from '@/lib';
 
 type AllKeyNames = KeyBindName | 'selectSubtitleTrack';
@@ -281,34 +279,21 @@ const KeyboardShortcutsSettingsTab: React.FC<Props> = ({
                         label={t('settings.autoPausePreference')}
                         control={
                             <Grid2>
-                                <RadioGroup row>
-                                    <LabelWithHoverEffect
-                                        control={
-                                            <Radio
-                                                checked={autoPausePreference === AutoPausePreference.atStart}
-                                                value={AutoPausePreference.atStart}
-                                                onChange={(event) =>
-                                                    event.target.checked &&
-                                                    onSettingChanged('autoPausePreference', AutoPausePreference.atStart)
-                                                }
-                                            />
-                                        }
-                                        label={t('settings.autoPauseAtSubtitleStart')}
-                                    />
-                                    <LabelWithHoverEffect
-                                        control={
-                                            <Radio
-                                                checked={autoPausePreference === AutoPausePreference.atEnd}
-                                                value={AutoPausePreference.atEnd}
-                                                onChange={(event) =>
-                                                    event.target.checked &&
-                                                    onSettingChanged('autoPausePreference', AutoPausePreference.atEnd)
-                                                }
-                                            />
-                                        }
-                                        label={t('settings.autoPauseAtSubtitleEnd')}
-                                    />
-                                </RadioGroup>
+                                <SettingsRadioGroup<AutoPausePreference>
+                                    row
+                                    value={autoPausePreference}
+                                    options={[
+                                        {
+                                            value: AutoPausePreference.atStart,
+                                            label: t('settings.autoPauseAtSubtitleStart'),
+                                        },
+                                        {
+                                            value: AutoPausePreference.atEnd,
+                                            label: t('settings.autoPauseAtSubtitleEnd'),
+                                        },
+                                    ]}
+                                    onChange={(value) => onSettingChanged('autoPausePreference', value)}
+                                />
                             </Grid2>
                         }
                     />

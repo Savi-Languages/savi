@@ -9,10 +9,9 @@ import FormControl from '@mui/material/FormControl';
 import FormLabel from '@mui/material/FormLabel';
 import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
+import SettingsRadioGroup from './SettingsRadioGroup';
 import MenuItem from '@mui/material/MenuItem';
 import DeleteIcon from '@mui/icons-material/Delete';
-import Radio from '@mui/material/Radio';
 import {
     AsbplayerSettings,
     TextSubtitleSettings,
@@ -24,7 +23,6 @@ import { isNumeric } from '@/lib/util';
 import { CustomStyle } from '@/lib/settings';
 import Typography from '@mui/material/Typography';
 import Switch from '@mui/material/Switch';
-import RadioGroup from '@mui/material/RadioGroup';
 import Tooltip from './Tooltip';
 import Autocomplete from '@mui/material/Autocomplete';
 import Slider from '@mui/material/Slider';
@@ -461,37 +459,17 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
 
             <SettingsSection>{t('settings.layout')}</SettingsSection>
             {subtitleAlignment !== undefined && (
-                <FormControl>
-                    <FormLabel component="legend">{t('settings.subtitleAlignment')}</FormLabel>
-                    <RadioGroup row>
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={subtitleAlignment === 'bottom'}
-                                    value={'bottom'}
-                                    onChange={(event) =>
-                                        event.target.checked &&
-                                        handleSubtitleTextSettingChanged('subtitleAlignment', 'bottom')
-                                    }
-                                />
-                            }
-                            label={t('settings.subtitleAlignmentBottom')}
-                        />
-                        <LabelWithHoverEffect
-                            control={
-                                <Radio
-                                    checked={subtitleAlignment === 'top'}
-                                    value={'top'}
-                                    onChange={(event) =>
-                                        event.target.checked &&
-                                        handleSubtitleTextSettingChanged('subtitleAlignment', 'top')
-                                    }
-                                />
-                            }
-                            label={t('settings.subtitleAlignmentTop')}
-                        />
-                    </RadioGroup>
-                </FormControl>
+                <SettingsRadioGroup<'bottom' | 'top'>
+                    row
+                    labelComponent="legend"
+                    label={t('settings.subtitleAlignment')}
+                    value={subtitleAlignment}
+                    options={[
+                        { value: 'bottom', label: t('settings.subtitleAlignmentBottom') },
+                        { value: 'top', label: t('settings.subtitleAlignmentTop') },
+                    ]}
+                    onChange={(value) => handleSubtitleTextSettingChanged('subtitleAlignment', value)}
+                />
             )}
 
             {selectedSubtitleAppearanceTrack === undefined && (

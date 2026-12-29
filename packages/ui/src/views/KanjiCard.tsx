@@ -48,18 +48,8 @@ export default function KanjiCard({
             )}
           </div>
         )}
-        {!!on?.length && (
-          <div className="coast-kanji-reading">
-            <span>On’yomi</span>
-            <span lang="ja">{on.join(" · ")}</span>
-          </div>
-        )}
-        {!!kun?.length && (
-          <div className="coast-kanji-reading">
-            <span>Kun’yomi</span>
-            <span lang="ja">{kun.join(" · ")}</span>
-          </div>
-        )}
+        <KanjiReading label="On’yomi" values={on} />
+        <KanjiReading label="Kun’yomi" values={kun} />
       </div>
       {!!components?.length && (
         <div className="coast-kanji-extra">
@@ -78,5 +68,15 @@ export default function KanjiCard({
         </details>
       )}
     </article>
+  );
+}
+
+function KanjiReading({ label, values }: { label: string; values?: string[] }) {
+  if (!values?.length) return null;
+  return (
+    <div className="coast-kanji-reading">
+      <span>{label}</span>
+      <span lang="ja">{values.join(" · ")}</span>
+    </div>
   );
 }

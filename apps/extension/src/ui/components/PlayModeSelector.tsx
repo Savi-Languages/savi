@@ -78,71 +78,27 @@ export default function PlayModeSelector({
             {...restOfPopoverProps}
         >
             <List disablePadding dense sx={listStyle}>
-                <ListItem onClick={() => onPlayMode(PlayMode.normal)}>
-                    <ListItemButton>
-                        <ListItemIcon>
-                            <Checkbox
-                                edge="start"
-                                checked={selectedPlayModes.has(PlayMode.normal)}
-                                disableRipple
-                                tabIndex={-1}
-                            />
-                        </ListItemIcon>
-                        <ListItemText>{t('controls.normalMode')}</ListItemText>
-                    </ListItemButton>
-                </ListItem>
-                <ListItem onClick={() => onPlayMode(PlayMode.condensed)}>
-                    <ListItemButton>
-                        <ListItemIcon>
-                            <Checkbox
-                                edge="start"
-                                checked={selectedPlayModes.has(PlayMode.condensed)}
-                                disableRipple
-                                tabIndex={-1}
-                            />
-                        </ListItemIcon>
-                        <ListItemText>{t('controls.condensedMode')}</ListItemText>
-                    </ListItemButton>
-                </ListItem>
-                <ListItem onClick={() => onPlayMode(PlayMode.fastForward)}>
-                    <ListItemButton>
-                        <ListItemIcon>
-                            <Checkbox
-                                edge="start"
-                                checked={selectedPlayModes.has(PlayMode.fastForward)}
-                                disableRipple
-                                tabIndex={-1}
-                            />
-                        </ListItemIcon>
-                        <ListItemText>{t('controls.fastForwardMode')}</ListItemText>
-                    </ListItemButton>
-                </ListItem>
-                <ListItem onClick={() => onPlayMode(PlayMode.autoPause)}>
-                    <ListItemButton>
-                        <ListItemIcon>
-                            <Checkbox
-                                edge="start"
-                                checked={selectedPlayModes.has(PlayMode.autoPause)}
-                                disableRipple
-                                tabIndex={-1}
-                            />
-                        </ListItemIcon>
-                        <ListItemText>{t('controls.autoPauseMode')}</ListItemText>
-                    </ListItemButton>
-                </ListItem>
-                <ListItem onClick={() => onPlayMode(PlayMode.repeat)}>
-                    <ListItemButton>
-                        <ListItemIcon>
-                            <Checkbox
-                                edge="start"
-                                checked={selectedPlayModes.has(PlayMode.repeat)}
-                                disableRipple
-                                tabIndex={-1}
-                            />
-                        </ListItemIcon>
-                        <ListItemText>{t('controls.repeatMode')}</ListItemText>
-                    </ListItemButton>
-                </ListItem>
+                {[
+                    { mode: PlayMode.normal, label: t('controls.normalMode') },
+                    { mode: PlayMode.condensed, label: t('controls.condensedMode') },
+                    { mode: PlayMode.fastForward, label: t('controls.fastForwardMode') },
+                    { mode: PlayMode.autoPause, label: t('controls.autoPauseMode') },
+                    { mode: PlayMode.repeat, label: t('controls.repeatMode') },
+                ].map(({ mode, label }) => (
+                    <ListItem key={mode} onClick={() => onPlayMode(mode)}>
+                        <ListItemButton>
+                            <ListItemIcon>
+                                <Checkbox
+                                    edge="start"
+                                    checked={selectedPlayModes.has(mode)}
+                                    disableRipple
+                                    tabIndex={-1}
+                                />
+                            </ListItemIcon>
+                            <ListItemText>{label}</ListItemText>
+                        </ListItemButton>
+                    </ListItem>
+                ))}
             </List>
         </Popover>
     );

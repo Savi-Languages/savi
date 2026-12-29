@@ -114,13 +114,6 @@
   padding: 20px 28px;
   text-align: center;
 }
-.book-listen > button {
-  display: block;
-  margin: 24px auto;
-  max-width: 30em;
-  font-size: 1.25rem;
-  line-height: 1.8;
-}
 
 .book-record {
   margin: 0 auto 26px;
@@ -177,15 +170,6 @@
 .book-record .record-play svg {
   width: 41%;
   height: auto;
-}
-.book-listen > button {
-  font-size: 26px;
-  line-height: 1.95;
-  letter-spacing: 0.01em;
-  font-weight: 570;
-  text-wrap: balance;
-  margin-top: 36px;
-  font-family: "Yu Mincho", serif;
 }
 @media (prefers-reduced-motion: no-preference) {
   .book-record > div {
@@ -290,7 +274,7 @@
   max-width: calc(100cqw - 24px);
   max-height: calc(100dvh - 150px);
 }
-.reader-queue-tools .sleep-timer-panel button {
+.reader-queue-tools .sleep-timer-presets button {
   width: 100%;
 }
 .reader-episodes .episode-position {
@@ -334,9 +318,8 @@
 }
 
 .playback-screen[data-mode] .book-listen > button {
-  font:
-    570 26px/1.95 "Yu Mincho",
-    serif;
+  display: block;
+  margin: 36px auto 24px;
   max-width: 24em;
   overflow-wrap: anywhere;
 }
@@ -431,6 +414,7 @@ dialog.coast-dialog[open] .pref-find + p {
   margin: 44px auto 0;
   max-width: 620px;
 }
+.playback-screen[data-mode] .book-listen > button,
 .coast-listen-copy p {
   text-align: center;
   text-wrap: balance;
@@ -460,14 +444,16 @@ dialog.coast-dialog[open] .pref-find + p {
   font-size: 0.44em;
   letter-spacing: 0.035em;
 }
-@media (max-height: 720px) {
+@media (max-height: 720px), (max-height: 800px) and (max-width: 420px) {
   .book-listen .book-record {
     width: min(68cqw, 31dvh);
     margin-block: 0 12px;
   }
+  .playback-screen[data-mode] .book-listen > button,
   .coast-listen-copy {
     margin-top: 10px;
   }
+  .playback-screen[data-mode] .book-listen > button,
   .coast-listen-copy p {
     font-size: 20px;
   }
@@ -622,6 +608,9 @@ dialog.coast-dialog[open] .pref-find + p {
   overflow: hidden;
   border-radius: inherit;
   aspect-ratio: auto;
+}
+.book-record > div > .coast-cover-placeholder {
+  padding-top: 16%;
 }
 .book-record > div > .show-art img,
 .library-spine > .show-art img {

@@ -37,6 +37,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(root.locator(".record-play")).toBeVisible();
       await expect(root.locator(".reader-timeline")).toBeInViewport();
       await expect(root.locator(".reading-scroll")).toBeHidden();
+      if (route === "episode") {
+        const caption = root.locator(".book-listen > button");
+        await expect(caption).toBeInViewport({ ratio: 0.99 });
+      }
       await page.screenshot({ path: info.outputPath(route + "-listen.png") });
       await tab("Read").click();
       await expect(play).toBeVisible();
