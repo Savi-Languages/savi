@@ -1,20 +1,22 @@
 import ReadingDialog from "./ReadingDialog";
 import { Glyph } from "../coast/studio/Glyph";
 import LoadingLabel from "./LoadingLabel";
-import { useEffect, useMemo, useState } from "react";
-import { trackAnalyticsEvent } from "../lib/analytics";
+import { useEffect, useState, type ReactNode } from "react";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
-import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 import type { SeasonTargets } from "../lib/targets";
-import RankHistogram from "./RankHistogram";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
+import { DeleteSimulationButton } from "./DeleteSimulationButton";
+import { SimulationDetails } from "./SimulationDetails";
+import { knownPctClass, wpmClass } from "./simulationMetricClasses";
 import "./simulationRow.css";
+
+export { knownPctClass } from "./simulationMetricClasses";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -24,22 +26,12 @@ interface Props {
   onRerun(sim: ShowSimulationSummary): void;
 }
 
-const KNOWN_RED_BELOW = 0.7;
-
-export function knownPctClass(knownRatio: number): string {
-  return knownRatio < KNOWN_RED_BELOW ? "text-danger" : "text-text";
-}
-
 /** The season/film chip text (SV-48): `"S<n>"` for a TV season, `"Film"`
  *  when there is no season — a movie simulation has `seasonNumber: null`,
  *  and rendering that unconditionally as `S${sim.seasonNumber}` produced a
  *  bare "Snull" chip. */
 export function seasonLabel(seasonNumber: number | null): string {
   return seasonNumber !== null ? `S${seasonNumber}` : "Film";
-}
-
-function wpmClass(wordsPerMinute: number, wpm: WpmThreshold): string {
-  return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
 }
 
 export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
@@ -191,24 +183,21 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         </span>
 
         <span className="simulation-metrics">
-          <span>
-            <strong className="text-accent">
-              {sim.gainPerHour.toFixed(1)}
-            </strong>
-            <span>Words gained/h</span>
-          </span>
-          <span>
-            <strong className={knownPctClass(sim.knownRatio)}>
-              {knownPct}%
-            </strong>
-            <span>Words known</span>
-          </span>
-          <span>
-            <strong className={wpmClass(sim.wordsPerMinute, wpm)}>
-              {Math.round(sim.wordsPerMinute)}
-            </strong>
-            <span>{tooFast ? "Words/min · fast" : "Words/min"}</span>
-          </span>
+          <SimulationMetric label="Words gained/h" valueClassName="text-accent">
+            {sim.gainPerHour.toFixed(1)}
+          </SimulationMetric>
+          <SimulationMetric
+            label="Words known"
+            valueClassName={knownPctClass(sim.knownRatio)}
+          >
+            {knownPct}%
+          </SimulationMetric>
+          <SimulationMetric
+            label={tooFast ? "Words/min · fast" : "Words/min"}
+            valueClassName={wpmClass(sim.wordsPerMinute, wpm)}
+          >
+            {Math.round(sim.wordsPerMinute)}
+          </SimulationMetric>
         </span>
         <span className="simulation-chevron text-xl text-muted" aria-hidden>
           {open ? "▾" : "›"}
@@ -311,7 +300,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
                   <LoadingLabel>Loading details…</LoadingLabel>
                 </p>
               )}
-              {detail !== null && <Expanded detail={detail} wpm={wpm} />}
+              {detail !== null && (
+                <SimulationDetails detail={detail} wpm={wpm} />
+              )}
               {!!targets?.episodes.length && (
                 <section
                   aria-label="Season target words"
@@ -398,236 +389,19 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   );
 }
 
-function Expanded({
-  detail,
-  wpm,
+function SimulationMetric({
+  label,
+  valueClassName,
+  children,
 }: {
-  detail: ShowSimulationDetail;
-  wpm: WpmThreshold;
+  label: string;
+  valueClassName: string;
+  children: ReactNode;
 }) {
-  const ran = new Date(detail.createdAtMs);
-  const gloss = detail.watchGlossed ? "glossed" : "unglossed";
   return (
-    <>
-      {detail.distributionAvailable ? (
-        <GainDistribution detail={detail} />
-      ) : (
-        <p className="text-sm text-muted">
-          Word-frequency distribution isn't available for this language yet.
-        </p>
-      )}
-      <details className="forecast-method">
-        <summary>How this forecast was calculated</summary>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-          <div>
-            <dt className="text-muted">Expected gain</dt>
-            <dd className="text-text">
-              {detail.gainedCount} words learned (
-              {detail.gainPerHour.toFixed(1)}
-              /h runtime)
-              <span className="block text-xs text-muted">
-                matured within ~2 months of watching, beyond what reviews alone
-                would teach
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">New words met</dt>
-            <dd className="text-text">
-              {detail.seededCount} enter your review queue
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Natural comprehension</dt>
-            <dd className={knownPctClass(detail.knownRatio)}>
-              {Math.round(detail.knownRatio * 100)}% of word tokens
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Speaking speed</dt>
-            <dd className={wpmClass2(detail.wordsPerMinute, wpm)}>
-              {Math.round(detail.wordsPerMinute)} wpm
-              <span className="block text-xs text-muted">
-                red above {Math.round(wpm.thresholdWpm)} wpm —{" "}
-                {wpm.basis === "measured"
-                  ? "120% of your measured listening speed"
-                  : wpm.basis === "simulated"
-                    ? "120% of your watched average"
-                    : "default threshold"}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Simulated plan</dt>
-            <dd className="text-text">
-              {Math.round(detail.viewMinutesPerDay)} min/day,{" "}
-              {Math.round(detail.reviewsPerDay)} reviews/day, {gloss} —{" "}
-              {detail.simDays} days
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Simulated on</dt>
-            <dd className="text-text">{ran.toLocaleDateString()}</dd>
-          </div>
-        </dl>
-      </details>
-    </>
-  );
-}
-
-function wpmClass2(wordsPerMinute: number, wpm: WpmThreshold): string {
-  return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
-}
-
-/** Where on the frequency curve the predicted gains fall — the same rank
- *  histogram the words tab uses for coverage, so the two read alike.
- *
- *  Two shape differences from the payload are handled here rather than in the
- *  chart: the cloud omits bands with no gains (a histogram's bins must tile
- *  the axis, so `densifyBands` restores the zeros), and off-list words have no
- *  rank at all, so they cannot sit on a rank axis — they get the same
- *  below-the-chart line the coverage view gives them. */
-function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
-  const bins = useMemo(
-    () =>
-      densifyBands(detail.gainBands).map((b) => ({
-        startRank: b.startRank,
-        endRank: b.endRank,
-        label: b.label,
-        values: { gained: b.count },
-      })),
-    [detail.gainBands],
-  );
-
-  if (bins.length === 0 && detail.gainOffList === 0) {
-    return (
-      <p className="text-sm text-muted">
-        No predicted word gains to break down.
-      </p>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-2">
-      {bins.length > 0 && (
-        <div className="forecast-plot">
-          <RankHistogram
-            bins={bins}
-            series={GAIN_SERIES}
-            yLabel="Words gained"
-            heading="Gains by frequency"
-            heightClass="h-44"
-          />
-        </div>
-      )}
-      {detail.gainOffList > 0 && (
-        <p className="text-xs text-muted">
-          Plus {detail.gainOffList} gained word
-          {detail.gainOffList === 1 ? "" : "s"} outside this ranked list.
-        </p>
-      )}
-      {detail.gainSupersenses.length > 0 && (
-        <p className="flex flex-wrap gap-1.5 text-xs text-muted">
-          {detail.gainSupersenses.slice(0, 8).map((s) => (
-            <span
-              key={s.domain}
-              className="rounded-full border border-border px-2 py-0.5"
-            >
-              {s.label} × {s.count}
-            </span>
-          ))}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Single series — these are all the same kind of word (predicted to reach
- *  Known), so the colour is the words tab's "known" green rather than the
- *  generic accent. */
-const GAIN_SERIES = [
-  { key: "gained", color: "var(--color-word-known)", label: "Words gained" },
-];
-
-function DeleteSimulationButton({
-  subtitle,
-  poster,
-  id,
-  title,
-  onDeleted,
-}: {
-  id: string;
-  title: string;
-  subtitle: string;
-  poster?: string | null;
-  onDeleted(id: string): void;
-}) {
-  const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<SaviError | null>(null);
-  const dismiss = () => {
-    if (!busy) {
-      setArmed(false);
-      setError(null);
-    }
-  };
-  async function remove() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteSimulation(id);
-      trackAnalyticsEvent({ event: "show_simulation_deleted" });
-      onDeleted(id);
-    } catch (e) {
-      setBusy(false);
-      setError(
-        toSaviError(e, {
-          component: "ui.simulationRow",
-          code: "delete_failed",
-        }),
-      );
-    }
-  }
-  return (
-    <>
-      <button className="forecast-remove" onClick={() => setArmed(true)}>
-        <Icon name="trash" size={18} /> Remove forecast
-      </button>
-      {armed && (
-        <ReadingDialog
-          title="Remove forecast?"
-          onClose={dismiss}
-          footer={
-            <div className="forecast-actions">
-              <button disabled={busy} onClick={dismiss}>
-                Keep
-              </button>
-              <button
-                disabled={busy}
-                className="remove-confirm"
-                onClick={() => void remove()}
-              >
-                <Icon name="trash" size={18} />
-                {busy ? "Removing…" : "Remove"}
-              </button>
-            </div>
-          }
-        >
-          <div className="source-heading" data-coast-art="">
-            {poster ? <img alt="" src={poster} /> : <Glyph name="Harbor" />}
-            <span>
-              <strong>{title}</strong>
-              <small>{subtitle}</small>
-            </span>
-          </div>
-          <p className="forecast-warning">
-            This removes the estimate from Forecasts. Your recordings, progress
-            and vocabulary stay in Soak.
-          </p>
-          {error && <FaultNotice fault={error} />}
-        </ReadingDialog>
-      )}
-    </>
+    <span>
+      <strong className={valueClassName}>{children}</strong>
+      <span>{label}</span>
+    </span>
   );
 }

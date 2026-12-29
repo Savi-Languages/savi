@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import { EpisodeCover } from "./ShowArtwork";
 import type { episodeLabel } from "../lib/episodeDisplay";
 import ReadingDialog from "./ReadingDialog";
@@ -92,14 +93,17 @@ export default function LegacyPositionRecovery({
           <span data-coast-art="" className="coast-recovery-thumb">
             <EpisodeCover episode={episode} />
           </span>
-          <div>
-            <strong>{title}</strong>
-            <small>
-              Earlier session ·{" "}
-              {passage >= 0 ? "Passage " + (passage + 1) + " · " : ""}
-              {formatDuration(legacy)}
-            </small>
-          </div>
+          <TitleAndDescription
+            as="div"
+            title={title}
+            description={
+              <>
+                Earlier session ·{" "}
+                {passage >= 0 ? "Passage " + (passage + 1) + " · " : ""}
+                {formatDuration(legacy)}
+              </>
+            }
+          />
         </div>
         <p className="position-note">
           Another session stopped here on this device. Restore this position

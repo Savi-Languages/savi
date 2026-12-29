@@ -1,3 +1,4 @@
+import { DefinitionList } from "./DefinitionRow";
 import type { PlaybackHandoff } from "../lib/playbackHandoff";
 import RecapReel, { ReportGloss } from "./RecapReel";
 import "../coast/report.css";
@@ -292,16 +293,12 @@ export default function SynthesisView({
             aria-label="Transcript study report"
           >
             <h2 className="syn-h">Transcript</h2>
-            <dl>
-              <div>
-                <dt>Time with subtitles</dt>
-                <dd>{formatDuration(transcript.captionedMs)}</dd>
-              </div>
-              <div>
-                <dt>Lines with text</dt>
-                <dd>{transcript.lines}</dd>
-              </div>
-            </dl>
+            <DefinitionList
+              items={{
+                "Time with subtitles": formatDuration(transcript.captionedMs),
+                "Lines with text": transcript.lines,
+              }}
+            />
             {(error || retrying) && (
               <button
                 className="linklike"

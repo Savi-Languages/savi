@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import VocabularyNote from "./VocabularyNote";
 import Picker from "./Picker";
 import LoadMore from "./LoadMore";
@@ -268,13 +269,15 @@ function WordRow({ word }: { word: WordListRow }) {
   return (
     <li>
       <button className="word-line" onClick={() => setOpen(true)}>
-        <span>
-          <strong>{word.lemma}</strong>
-          <small>
-            {label} · {word.exposures}{" "}
-            {word.exposures === 1 ? "encounter" : "encounters"}
-          </small>
-        </span>
+        <TitleAndDescription
+          title={word.lemma}
+          description={
+            <>
+              {label} · {word.exposures}{" "}
+              {word.exposures === 1 ? "encounter" : "encounters"}
+            </>
+          }
+        />
         <span aria-label={"Estimated recall " + percent + "%"}>
           {percent}%
           <i>

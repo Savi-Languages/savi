@@ -9,6 +9,7 @@
 // a <details> because most people should never need it and the two who do will
 // go looking.
 
+import { SettingsCard } from "./SettingsCard";
 import { useEffect, useState } from "react";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
@@ -48,18 +49,10 @@ export default function ScenePracticeSection() {
   };
 
   return (
-    <section
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-      }
+    <SettingsCard
+      title="Scene practice"
+      description="Choose the defaults for your next scene."
     >
-      <div>
-        <h2 className="text-[15px] font-medium text-text">Scene practice</h2>
-        <p className="text-sm text-muted">
-          Choose the defaults for your next scene.
-        </p>
-      </div>
-
       {error !== null && <FaultNotice fault={error} />}
 
       {/* The scene's own model, apart from the everyday one. Scenes are the
@@ -153,7 +146,7 @@ export default function ScenePracticeSection() {
           />
         </div>
       </details>
-    </section>
+    </SettingsCard>
   );
 }
 

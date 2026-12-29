@@ -10,7 +10,6 @@ import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
-import CloseIcon from '@mui/icons-material/Close';
 import CircularProgress from '@mui/material/CircularProgress';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
@@ -25,8 +24,9 @@ import type { SaviOpenSubtitlesSearchResult } from '@/savi/messages';
 import type { JimakuCachedWork } from '@/lib/global-state';
 import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
-import Toolbar from '@mui/material/Toolbar';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import DialogToolbar from './DialogToolbar';
+import JimakuEntryList from './JimakuEntryList';
 
 interface OnlineSubtitleImportCandidate {
     name: string;
@@ -408,14 +408,7 @@ export default function OnlineSubtitleSourceDialog({
 
     return (
         <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-            <Toolbar>
-                <Typography variant="h6" sx={{ flexGrow: 1 }} noWrap>
-                    {t('onlineSubtitleSources.searchOnlineSubtitles')}
-                </Typography>
-                <IconButton onClick={onClose} edge="end">
-                    <CloseIcon />
-                </IconButton>
-            </Toolbar>
+            <DialogToolbar title={t('onlineSubtitleSources.searchOnlineSubtitles')} onClose={onClose} noWrap />
             <DialogContent>
                 <Stack spacing={2}>
                     {error && <Alert severity="error">{error}</Alert>}
@@ -568,30 +561,12 @@ export default function OnlineSubtitleSourceDialog({
                                 {t('onlineSubtitleSources.entries')} ({jimakuEntries.length})
                             </Typography>
                             <FilterTextField filterString={filterString} onChange={setFilterString} />
-                            <List
-                                dense
-                                sx={{
-                                    maxHeight: 220,
-                                    overflow: 'auto',
-                                    border: '1px solid',
-                                    borderColor: 'divider',
-                                }}
-                            >
-                                {filteredJimakuEntries.map((entry) => (
-                                    <ListItemButton
-                                        key={entry.id}
-                                        onClick={() => handleLoadJimakuFiles(entry)}
-                                        disabled={loadingFiles || loadingJimakuFiles || isApiKeyMissing}
-                                    >
-                                        <ListItemText primary={entry.name} />
-                                    </ListItemButton>
-                                ))}
-                                {filteredJimakuEntries.length === 0 && (
-                                    <ListItem>
-                                        <ListItemText primary={t('onlineSubtitleSources.noEntries')} />
-                                    </ListItem>
-                                )}
-                            </List>
+                            <JimakuEntryList
+                                entries={filteredJimakuEntries}
+                                onSelect={handleLoadJimakuFiles}
+                                disabled={loadingFiles || loadingJimakuFiles || isApiKeyMissing}
+                                emptyMessage={t('onlineSubtitleSources.noEntries')}
+                            />
                         </Stack>
                     )}
 
@@ -657,25 +632,11 @@ export default function OnlineSubtitleSourceDialog({
                             <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
                                 {t('onlineSubtitleSources.recentEntries')}
                             </Typography>
-                            <List
-                                dense
-                                sx={{
-                                    maxHeight: 220,
-                                    overflow: 'auto',
-                                    border: '1px solid',
-                                    borderColor: 'divider',
-                                }}
-                            >
-                                {jimakuRecentWorks.map((entry) => (
-                                    <ListItemButton
-                                        key={entry.id}
-                                        onClick={() => handleLoadJimakuFiles(entry)}
-                                        disabled={loadingFiles || loadingJimakuFiles || isApiKeyMissing}
-                                    >
-                                        <ListItemText primary={entry.name} />
-                                    </ListItemButton>
-                                ))}
-                            </List>
+                            <JimakuEntryList
+                                entries={jimakuRecentWorks}
+                                onSelect={handleLoadJimakuFiles}
+                                disabled={loadingFiles || loadingJimakuFiles || isApiKeyMissing}
+                            />
                         </Stack>
                     )}
                 </Stack>

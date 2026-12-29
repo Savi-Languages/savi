@@ -1,0 +1,302 @@
+/* ── Synthesis overlay ─────────────────────────────────────────────── */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.overlay.above-player {
+  bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+.playback-notice {
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.overlay-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 24px);
+  display: flex;
+  flex-direction: column;
+}
+
+.coverage {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 4px 0 8px;
+}
+
+.study-episode-summary {
+  padding: 16px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.study-episode-summary h2 {
+  font-size: 20px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.study-episode-summary p,
+.study-report-state {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.study-report-state {
+  padding: 16px 4px 0;
+}
+
+.study-report-state button {
+  min-height: 48px;
+}
+
+.word-row summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 28px;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 8px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.word-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.word-row summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.word-row-details {
+  padding: 0 16px 14px;
+}
+
+.coverage strong {
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.syn-h {
+  margin: 18px 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.syn-hint {
+  color: var(--muted);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.syn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.syn-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  min-height: 64px;
+}
+
+.syn-word {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.syn-lemma {
+  font-size: 19px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.syn-reading {
+  color: var(--coast-study-slate);
+  font-size: 12px;
+}
+
+.syn-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.syn-pos {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.know-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.know-btn:active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ── Words view ────────────────────────────────────────────────────── */
+
+.words-btn {
+  color: var(--accent);
+  font-size: 18px;
+  border: 1px solid var(--border);
+}
+
+.words-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 8px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lang-select {
+  min-height: 44px;
+  min-width: 88px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 15px;
+  text-transform: uppercase;
+}
+
+.lang-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.words-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 24px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Graduation candidates get visual priority: amber row + badge + filled
+   one-tap confirm. */
+.syn-row.grad {
+  border-color: var(--flag);
+}
+
+.grad-badge {
+  align-self: flex-start;
+  color: var(--flag);
+  border: 1px solid var(--flag);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.grad-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--flag);
+  color: var(--flag-ink);
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.grad-btn:active {
+  filter: brightness(1.15);
+}
+
+/* ── Recap reel ────────────────────────────────────────────────────── */
+
+.recap-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recap-audio {
+  width: 100%;
+  min-height: 44px;
+}
+
+.recap-words {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.recap-notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.recap-build {
+  margin-top: 0;
+}
+
+.recap-build:disabled,
+.recap-rebuild:disabled {
+  opacity: 0.55;
+}
+
+.recap-rebuild {
+  align-self: flex-start;
+  padding: 0;
+}

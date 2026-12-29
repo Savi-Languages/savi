@@ -3,6 +3,7 @@ import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import { useState } from 'react';
 import { Trans } from 'react-i18next';
+import { boldTranslationComponents } from './boldTranslationComponents';
 
 const AnkiDialogTutorialBubble: React.FC<{
     disabled: boolean;
@@ -31,12 +32,7 @@ const AnkiDialogTutorialBubble: React.FC<{
                     <>
                         <Trans
                             i18nKey="ftue.ankiDialog"
-                            components={[
-                                <b key={0}>Anki Export Dialog</b>,
-                                <b key={1}>sentence</b>,
-                                <b key={2}>image</b>,
-                                <b key={3}>audio</b>,
-                            ]}
+                            components={boldTranslationComponents(['Anki Export Dialog', 'sentence', 'image', 'audio'])}
                         />
                         <p />
                         <Button onClick={() => setShowAnkiExplanation(true)} variant="contained" fullWidth>

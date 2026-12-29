@@ -1,3 +1,4 @@
+import { DefinitionList } from "./DefinitionRow";
 import { useState, useEffect } from "react";
 import type { WatchReviewItem } from "../lib/watchReview";
 import type { WordListRow } from "../lib/types";
@@ -67,32 +68,23 @@ export default function EncounterHistory({
             <Icon name="volume" />
           </button>
         </header>
-        <dl>
-          <div>
-            <dt>In your library</dt>
-            <dd>
-              {lines.length} {lines.length === 1 ? "line" : "lines"}
-            </dd>
-          </div>
-          {word && (
-            <div>
-              <dt>Encounters</dt>
-              <dd>{word.exposures}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Study status</dt>
-            <dd>
-              {word
-                ? { known: "Known", word_box: "Learning", new: "Seen once" }[
-                    word.bucket
-                  ]
-                : selected.state === "scheduled"
-                  ? "Learning"
-                  : "Saved"}
-            </dd>
-          </div>
-        </dl>
+        <DefinitionList
+          items={{
+            "In your library": (
+              <>
+                {lines.length} {lines.length === 1 ? "line" : "lines"}
+              </>
+            ),
+            ...(word && { Encounters: word.exposures }),
+            "Study status": word
+              ? { known: "Known", word_box: "Learning", new: "Seen once" }[
+                  word.bucket
+                ]
+              : selected.state === "scheduled"
+                ? "Learning"
+                : "Saved",
+          }}
+        />
         <h3>In your library</h3>
         {lines.map((item) => {
           const source = /^reading:([0-9a-f-]{36}):(\d+)$/i.exec(

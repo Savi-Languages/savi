@@ -14,9 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Anki, NoteInfo } from '@/lib/anki';
 import { AnkiSettings } from '@/lib/settings';
 import Dialog from '@mui/material/Dialog';
-import Toolbar from '@mui/material/Toolbar';
 import IconButton from '@mui/material/IconButton';
-import CloseIcon from '@mui/icons-material/Close';
 import NoteAddIcon from '@mui/icons-material/NoteAdd';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -24,6 +22,7 @@ import Stack from '@mui/material/Stack';
 import ListItem from '@mui/material/ListItem';
 import Tooltip from '@mui/material/Tooltip';
 import { type ButtonBaseActions } from '@mui/material';
+import DialogToolbar from './DialogToolbar';
 
 interface Props {
     open: boolean;
@@ -184,14 +183,7 @@ export default function CardSelectView({
 
     return (
         <Dialog open={open} maxWidth="sm" fullWidth onClose={onClose}>
-            <Toolbar>
-                <Typography variant="h6" sx={{ flexGrow: 1 }}>
-                    {t('cardSelectUi.title')}
-                </Typography>
-                <IconButton edge="end" disabled={disabled} onClick={onClose}>
-                    <CloseIcon />
-                </IconButton>
-            </Toolbar>
+            <DialogToolbar title={t('cardSelectUi.title')} onClose={onClose} closeDisabled={disabled} />
 
             <DialogContent>
                 <Stack spacing={1}>

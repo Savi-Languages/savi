@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import SearchField from "./SearchField";
 import { episodeCountLabel } from "../lib/format";
 import { useShowLibrary } from "../lib/showLibrary";
@@ -514,12 +515,12 @@ export default function ReviewEpisodeShelf({
                       captureId={covers.get(name)?.captureId}
                     />
                   </span>
-                  <span>
-                    <strong>{name}</strong>
-                    {count > 0 && (
-                      <small>{episodeCountLabel(count)}</small>
-                    )}
-                  </span>
+                  <TitleAndDescription
+                    title={name}
+                    description={
+                      count > 0 ? episodeCountLabel(count) : undefined
+                    }
+                  />
                   {total && (
                     <span className="due-count" aria-hidden="true">
                       {total.due} due
@@ -552,12 +553,12 @@ export default function ReviewEpisodeShelf({
                 <small aria-hidden="true" className="due-number">
                   {i + 1}
                 </small>
-                <span>
-                  <strong>{rowTitle(e)}</strong>
-                  <small>
-                    {!e.saved && !e.ready ? "Generate cards" : episodeStatus(e)}
-                  </small>
-                </span>
+                <TitleAndDescription
+                  title={rowTitle(e)}
+                  description={
+                    !e.saved && !e.ready ? "Generate cards" : episodeStatus(e)
+                  }
+                />
                 {opening === e.show + "|" + e.key ? (
                   <LoadingLabel>Opening…</LoadingLabel>
                 ) : (

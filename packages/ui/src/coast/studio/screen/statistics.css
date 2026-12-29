@@ -1,0 +1,437 @@
+.statsPage.page {
+  max-width: 1110px;
+}
+.choice.statsTabs {
+  max-width: 500px;
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  min-height: 46px;
+  margin-bottom: 22px;
+}
+.choice.statsTabs button {
+  padding: 6px 3px;
+  font-weight: 640;
+}
+.choice.statsTabs button[aria-current="true"] {
+  color: var(--coast-studio-sea);
+}
+.quietPicker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--coast-studio-sea);
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: 12px;
+}
+.quietPicker select {
+  position: absolute;
+  inset: 0px;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.quietPicker:focus-within {
+  box-shadow: var(--coast-studio-ring);
+}
+.quietPicker.periodSelect {
+  background: var(--coast-studio-soft);
+  color: var(--coast-studio-ink);
+  padding: 0px 12px;
+  gap: 9px;
+}
+.streakCard {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+  border-radius: 22px;
+  background: var(--coast-studio-panel);
+  container-type: inline-size;
+}
+.streakBanner {
+  position: relative;
+  background: var(--coast-studio-background-14);
+  isolation: isolate;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  min-height: 112px;
+  padding: 20px;
+  color: var(--coast-studio-color-15);
+}
+.streakScene.art {
+  border-radius: 0px;
+  position: absolute;
+  inset: 0px 0px 0px auto;
+  z-index: -2;
+  width: 81%;
+  height: 100%;
+}
+.streakBanner::after {
+  position: absolute;
+  content: "";
+  inset: 0px;
+  z-index: -1;
+  background: var(--coast-studio-background-16);
+}
+.streakHeadline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.streakHeadline .flex {
+  font-size: 14px;
+  font-weight: 620;
+  gap: 5px;
+}
+.streakHeadline strong,
+.timeFigure strong {
+  font-size: 36px;
+  line-height: 1.18;
+  letter-spacing: -0.048em;
+  font-weight: 720;
+}
+.streakArrow {
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  background: var(--coast-studio-background-17);
+  display: grid;
+  place-items: center;
+}
+.weekDays,
+.streakGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0px, 1fr));
+  text-align: center;
+}
+.weekDays {
+  padding: 13px 10px 17px;
+}
+.weekDay {
+  display: flex;
+  gap: 8px;
+  flex-direction: column;
+  align-items: center;
+  font-weight: 580;
+  color: var(--coast-studio-muted);
+}
+.weekDay small,
+.streakGrid small {
+  font-size: 12px;
+}
+.weekDay.now {
+  color: var(--coast-studio-sea);
+  font-weight: 730;
+}
+.weekDay i {
+  display: grid;
+  place-items: center;
+  background: var(--coast-studio-line);
+  color: var(--coast-studio-color-0);
+  width: clamp(24px, 7.7cqw, 32px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+}
+.weekDay.studied i {
+  background: var(--coast-studio-bright);
+}
+.weekDay.now i {
+  outline: 2px solid var(--coast-studio-sky);
+  outline-offset: 2px;
+}
+.weekDay i .ic {
+  stroke-width: 2.5;
+}
+.timeGraph,
+.wordSummary,
+.dailyMix {
+  min-width: 0px;
+}
+.streakCard + .timeGraph {
+  margin-top: 18px;
+}
+.timeFigure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.timeFigure span {
+  font-size: 14px;
+  color: var(--coast-studio-muted);
+  font-weight: 530;
+}
+.timeGraph .plotArea {
+  margin-top: 12px;
+}
+.timeGraph .bars {
+  height: 149px;
+  margin: 14px auto 8px;
+}
+.timeGraph .bars:not(.dense) .plotstick {
+  width: min(65%, 35px);
+}
+.timeGraph .bars .plotstick i[style="height:0%"] {
+  min-height: 0px;
+}
+.graphLinks {
+  gap: 3px;
+}
+.graphLinks .link {
+  font-size: 14px;
+}
+@container (max-width: 315px) {
+  .streakBanner {
+    padding: 16px;
+    min-height: 98px;
+  }
+}
+@container (max-width: 315px) {
+  .streakHeadline .flex {
+    font-size: 12px;
+  }
+}
+@container (max-width: 315px) {
+  .streakHeadline strong {
+    font-size: 32px;
+  }
+}
+@container (max-width: 315px) {
+  .weekDays {
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 315px) {
+  .weekDay small {
+    font-size: 11px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .choice.statsTabs button,
+  .graphLinks .link {
+    font-size: 13px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .timeGraph .bars {
+    height: 122px;
+  }
+}
+.timeSlice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0px, 1fr));
+  padding: 13px 0px;
+  margin: 10px 0px 5px;
+  border-block: 1px solid var(--coast-studio-line);
+  font-variant-numeric: tabular-nums;
+}
+.timeSlice > div {
+  display: grid;
+  gap: 3px;
+  justify-content: center;
+}
+.timeSlice > div + div {
+  border-inline-start: 1px solid var(--coast-studio-line);
+}
+.timeSlice span {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--coast-studio-muted);
+}
+.timeSlice strong {
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 640;
+}
+.plotArea:has(.timeSlice) .bars button.here {
+  background: color-mix(in srgb, var(--coast-studio-wash) 62%, transparent);
+}
+.plotArea:has(.timeSlice) .bars .here small {
+  font-weight: 720;
+}
+.plotArea:has(.timeSlice) .bars i[style="height:0%"] {
+  min-height: 0px;
+}
+.plotArea:has(.timeSlice) .plotReading {
+  white-space: normal;
+  text-align: right;
+}
+@container viewport (max-width: 365px) {
+  .timeSlice span {
+    font-size: 12px;
+  }
+}
+@container viewport (max-width: 365px) {
+  .timeSlice strong {
+    font-size: 15px;
+  }
+}
+.streakScene.art {
+  max-width: 398px;
+}
+.streakBanner::after {
+  background: var(--coast-studio-background-18);
+}
+@media (forced-colors: active) {
+  #device
+    :is(
+      .btn,
+      .playFab,
+      .reviewTile,
+      .sheet,
+      .menu,
+      .grouped,
+      .card,
+      .panelTabs,
+      .timerLine,
+      .notice,
+      .readingJump,
+      .xCaption > span,
+      .reviewStamp i,
+      .paperPair,
+      .toast
+    ) {
+    outline: buttontext solid 1px;
+    outline-offset: -1px;
+  }
+}
+@media (forced-colors: active) {
+  #device
+    :is(
+      .choice button,
+      .tabs button,
+      .rail > button,
+      .readshort button,
+      .ib,
+      .btn,
+      button.link,
+      button[aria-current]
+    ).current,
+  #device .choice button:is(
+    .sel, [aria-pressed="true"], [aria-current="true"]
+  ),
+  #device .ib[aria-pressed="true"],
+  #device [aria-current="page"],
+  #device .btn[aria-pressed="true"],
+  #device button[aria-selected="true"],
+  #device .btn.primary,
+  #device .playFab,
+  .modes [aria-pressed="true"] {
+    outline: highlighttext solid 1px;
+    outline-offset: -1px;
+    forced-color-adjust: none !important;
+    background: var(--coast-studio-background-19) !important;
+    color: var(--coast-studio-color-20) !important;
+  }
+}
+@media (forced-colors: active) {
+  #device .choice button,
+  #device .tabs button,
+  #device .readshort button.current {
+    border-radius: 9px;
+  }
+}
+@media (forced-colors: active) {
+  #device .passage.current,
+  .xLine.current,
+  #device [data-cue].current {
+    box-shadow: none;
+    outline: highlight solid 2px;
+    outline-offset: 1px;
+    border-radius: 5px;
+  }
+}
+@media (forced-colors: active) {
+  #device
+    :is(
+      .wave,
+      .clipWindow,
+      .meter,
+      .switch,
+      .radio,
+      .check,
+      .battery,
+      .grab i,
+      .gesture i
+    ) {
+    forced-color-adjust: none;
+    color: var(--coast-studio-color-21);
+    background: var(--coast-studio-background-22);
+    box-shadow: none;
+    border-color: var(--coast-studio-color-21);
+  }
+}
+@media (forced-colors: active) {
+  #device .switch,
+  #device .meter,
+  #device .battery {
+    outline: canvastext solid 1px;
+    outline-offset: -1px;
+  }
+}
+@media (forced-colors: active) {
+  #device :is(.gesture i, .grab i) {
+    background: var(--coast-studio-color-21);
+  }
+}
+@media (forced-colors: active) {
+  #device .meter i {
+    background: var(--coast-studio-background-19);
+  }
+}
+@media (forced-colors: active) {
+  #device button:disabled,
+  #device button[aria-disabled="true"] {
+    opacity: 1;
+    outline-color: var(--coast-studio-outline-color-23);
+    color: var(--coast-studio-outline-color-23) !important;
+  }
+}
+@media (forced-colors: active) {
+  #device .check svg,
+  #device .ib svg,
+  #device .btn svg,
+  #device .tabs svg {
+    color: inherit;
+  }
+}
+@media (forced-colors: active) {
+  #device :is(button, a, [tabindex], select, input, textarea):focus-visible,
+  #device .wave:focus-within {
+    outline: highlight dashed 3px !important;
+    outline-offset: 2px !important;
+  }
+}
+@media (forced-colors: active) {
+  #device :is(.primary, .playFab, .current, .sel):focus-visible {
+    outline: canvastext dashed 3px !important;
+  }
+}
+@media (forced-colors: active) {
+  #device .sheet:focus,
+  #device .surface:focus {
+    outline-offset: -2px !important;
+  }
+}
+@media (forced-colors: active) {
+  #device .token rt {
+    opacity: 1;
+  }
+}
+@media (forced-colors: active) {
+  #device svg:not(.art svg) {
+    forced-color-adjust: preserve-parent-color;
+  }
+}
+.companionButtons input[type="range"]::-webkit-slider-thumb {
+  height: 15px;
+  width: 15px;
+  margin-top: -5px;
+  border-width: 2px;
+}

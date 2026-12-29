@@ -1,0 +1,371 @@
+/* savi player — dark, mobile-first (390px), thumb-sized targets. */
+
+/* Watching review is shared by desktop and web. Long imported titles and AI
+ * text must wrap; controls remain usable on narrow phones and touch tablets.
+ * Inline dictionary words keep natural sentence spacing instead of becoming
+ * a grid of oversized buttons. The containing line provides vertical space. */
+.watching-review {
+  overflow-wrap: anywhere;
+}
+.watching-review button:not(.review-word),
+.watching-review summary,
+.watching-review label:has(input[type="checkbox"]) {
+  min-height: 48px;
+  align-content: center;
+}
+.episode-review-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.episode-review-filter button {
+  min-height: 48px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.episode-review-filter button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .watching-review button {
+    max-width: 100%;
+  }
+  .watching-review input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+}
+@media (hover: none) {
+  .watching-review .review-shortcut {
+    display: none;
+  }
+}
+
+:root {
+  color-scheme: dark;
+  --bg: var(--coast-canvas);
+  --surface: var(--coast-surface);
+  --surface-2: var(--coast-soft);
+  --border: var(--coast-line);
+  --text: var(--coast-ink);
+  --muted: var(--coast-muted);
+  --accent: var(--coast-focus);
+  --accent-ink: var(--coast-inverse);
+  --accent-dim: var(--coast-wash);
+  --flag: var(--coast-warning);
+  --flag-ink: var(--coast-inverse);
+  --danger: var(--coast-danger);
+  --radius: var(--coast-control-radius);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior-y: none;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans",
+    "Noto Sans JP", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-size: 16px;
+}
+
+#root,
+.app {
+  width: 100%;
+  height: 100dvh;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* ── Shared chrome ─────────────────────────────────────────────────── */
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.screen.with-mini-player {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: calc(env(safe-area-inset-top) + 10px) 12px 8px;
+  flex-shrink: 0;
+}
+
+.topbar-title {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-heading {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+}
+
+.topbar-heading .topbar-title {
+  margin: 0;
+}
+
+.episode-position {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.episode-step {
+  color: var(--text);
+  font-size: 27px;
+}
+
+.episode-step:disabled {
+  opacity: 0.22;
+  cursor: default;
+}
+
+.icon-btn {
+  min-width: 48px;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  font-size: 22px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.icon-btn:active {
+  background: var(--surface-2);
+}
+
+.synthesis-btn {
+  color: var(--accent);
+  font-size: 18px;
+  border: 1px solid var(--border);
+}
+
+.center-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  padding: 24px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.state-detail {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.primary-btn {
+  min-height: 50px;
+  padding: 0 22px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 650;
+  font-size: 16px;
+  margin-top: 12px;
+}
+
+.primary-btn:active {
+  filter: brightness(1.15);
+}
+
+/* The quieter sibling of .primary-btn — e.g. "Back" beside "Retry". */
+.secondary-btn {
+  min-height: 50px;
+  padding: 0 22px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 16px;
+  margin-top: 12px;
+}
+
+/* ── Episode list ──────────────────────────────────────────────────── */
+
+.episode-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 12px calc(env(safe-area-inset-bottom) + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.episode-card {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 72px;
+}
+
+.episode-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  text-align: left;
+  padding: 16px;
+  border-radius: var(--radius);
+}
+
+.episode-open:active {
+  background: var(--surface-2);
+}
+
+/* Per-episode offline download control */
+.dl-btn {
+  align-self: center;
+  min-width: 48px;
+  min-height: 48px;
+  margin-right: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.dl-btn:active {
+  background: var(--surface-2);
+}
+
+.dl-btn.downloaded {
+  color: var(--accent);
+  border-color: var(--accent-dim);
+  background: var(--accent-dim);
+}
+
+.dl-btn.downloading {
+  color: var(--accent);
+  animation: dl-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dl-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.offline-hint {
+  margin: 2px 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.linklike.inline {
+  min-height: 0;
+  padding: 0;
+}
+
+.episode-title {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.episode-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.show-filter {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-dim);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lang-chip {
+  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  background: var(--accent-dim);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+/* Marks an episode that streams from the user's Google Drive (synced, no
+   local copy). */
+.cloud-chip {
+  font-size: 12px;
+  color: var(--muted);
+}

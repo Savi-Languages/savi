@@ -1,0 +1,276 @@
+.reader-timeline {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: 48px auto;
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.reader-timeline input {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 100%;
+  height: 48px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  accent-color: var(--accent);
+}
+.reader-timeline span {
+  grid-row: 2;
+  pointer-events: none;
+}
+.reader-timeline span:last-child {
+  grid-column: 2;
+  text-align: end;
+}
+.reader-timeline span:first-of-type {
+  grid-column: 1;
+}
+.reader-playback-menu small {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.reading-dialog label.reader-preference-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+}
+.reading-dialog .reading-jump {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.reading-dialog .reading-jump label {
+  margin: 0;
+}
+.reading-dialog .reading-jump :is(input, button) {
+  height: 48px;
+  min-width: 48px;
+}
+.reader-dictionary-download {
+  display: grid;
+  gap: 10px;
+}
+.reading-text-selection summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.reader-message > strong {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.reader-mnemonic {
+  margin-top: 0.6rem;
+  line-height: 1.55;
+}
+.reader-disclosure .reader-thread {
+  display: grid;
+  gap: 0.75rem;
+}
+.reader-message {
+  max-width: 94%;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+  background: var(--surface-2);
+}
+.reader-message-user {
+  justify-self: end;
+  border: 1px solid var(--border);
+}
+.reader-message-assistant {
+  justify-self: start;
+}
+.reader-question-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.reader-message p {
+  line-height: 1.55;
+  margin: 0.25rem 0;
+}
+.reader-disclosure form {
+  margin-block-start: 0.75rem;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+}
+.reader-disclosure label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.reader-disclosure textarea {
+  background: var(--surface);
+  color: inherit;
+  padding: 0.65rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  resize: vertical;
+}
+.reader-disclosure form button {
+  justify-self: end;
+  min-width: 5rem;
+}
+.reader-disclosure .reader-message p {
+  color: var(--text);
+  font-size: 0.94rem;
+}
+.reader-mnemonic strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.reading-shelf-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reading-shelf-search input {
+  flex: 1;
+  min-width: 0;
+}
+.reading-shelf-search button {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+.reading-shelf-search button[aria-pressed="true"] {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.reading-book-open,
+.reading-resume-card {
+  min-height: 54px;
+}
+.reading-book-info strong,
+.reading-book-info small {
+  display: block;
+}
+
+/* The dictionary stack already separates the selection and kanji. */
+.reader-phrase-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reader-phrase-note > :last-child,
+.reader-phrase-note .reader-phrase-meaning > :last-child {
+  margin-bottom: 0;
+}
+.reader-phrase-note .reader-phrase-words > :last-child {
+  padding-bottom: 0;
+}
+.reader-phrase-note h3 {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0 0 0.4rem;
+}
+.reader-phrase-meaning p {
+  margin: 0.35rem 0 0.65rem;
+  line-height: 1.55;
+}
+.reader-phrase-meaning p:first-child {
+  font-size: 1.08rem;
+  font-weight: 550;
+}
+.reader-phrase-words {
+  margin: 0.7rem 0;
+}
+.reader-phrase-words > div {
+  display: grid;
+  grid-template-columns: minmax(5em, 2fr) minmax(0, 3fr);
+  gap: 0.75rem;
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  padding: 0.55rem 0;
+  overflow-wrap: anywhere;
+}
+.reader-phrase-words dt {
+  font-weight: 600;
+}
+.reader-phrase-words dt:only-child {
+  grid-column: 1 / -1;
+}
+.reader-range-boundary {
+  margin: 0.45rem 0;
+}
+.reader-phrase-words mark {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.reader-phrase-words dt small {
+  display: block;
+  font-size: 0.82em;
+  color: var(--muted);
+}
+.reader-phrase-words dd {
+  margin: 0;
+}
+
+.reader-phrase-words summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: 0.25rem;
+}
+.reader-phrase-words ul {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.1rem;
+  list-style: disc;
+}
+.reader-phrase-words li + li {
+  margin-top: 0.35rem;
+}
+
+.reading-show-group {
+  align-self: start;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 0.85rem;
+}
+.reading-show-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  text-align: start;
+}
+.reading-show-toggle strong {
+  overflow-wrap: anywhere;
+}
+.reading-show-toggle span {
+  color: var(--color-accent);
+}
+.reading-show-group .reading-book {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+}
+
+.reader-phrase-kana {
+  color: var(--accent);
+  font-size: 1.125rem;
+  line-height: 1.6;
+  margin-bottom: 0.25rem;
+  overflow-wrap: anywhere;
+}

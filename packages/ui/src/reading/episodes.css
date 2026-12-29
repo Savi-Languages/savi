@@ -1,0 +1,235 @@
+/* Episode reading shares the existing reading palette and show artwork. */
+.reading-continue {
+  margin: 24px 0;
+}
+.reading-continue-grid,
+.reading-shows-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+.reading-continue-grid {
+  margin-top: 12px;
+  align-items: stretch;
+}
+@media (max-width: 640px) {
+  .reading-continue-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .reading-continue-grid .reading-resume-card {
+    padding: 14px 16px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+  .reading-resume-card + .reading-resume-card {
+    border-top: 1px solid var(--border);
+  }
+}
+.reading-resume-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.reading-resume-card strong,
+.reading-resume-card small {
+  display: block;
+}
+.reading-resume-card p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 8px 0 0;
+}
+.reading-resume-card .reading-audio-status {
+  margin: 4px 0 0;
+}
+.reading-resume-link {
+  color: var(--accent);
+}
+.reading-resume-card small {
+  color: var(--muted);
+  margin-top: 5px;
+}
+.reading-episode-failure {
+  padding: 0 16px 8px;
+}
+.reading-episode-failure > button {
+  min-height: 48px;
+  color: var(--accent);
+}
+.reading-next-episode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+}
+.reading-next-episode button {
+  padding: 12px;
+}
+.reading-source-note {
+  padding: 8px 16px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .reading-library-head {
+    flex-wrap: wrap;
+  }
+}
+
+.reader-answer {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.reading-home {
+  padding: 24px;
+}
+@media (max-width: 767px) {
+  .reading-home {
+    padding: 16px 16px 40px;
+  }
+}
+.reader-translation {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.reader-translation button {
+  text-decoration: underline;
+}
+.reader-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.reader-disclosure summary {
+  cursor: pointer;
+  min-height: 44px;
+}
+.reading-dialog-sheet .reader-source-line {
+  min-height: 48px;
+  align-content: center;
+}
+.reader-disclosure textarea {
+  width: 100%;
+  font-size: 16px;
+}
+.reader-disclosure form {
+  display: grid;
+  gap: 0.6rem;
+}
+.reader-details-button {
+  align-self: flex-start;
+  min-height: 44px;
+}
+/* Keep the reading column aligned through gaps in a timed transcript.
+   Plain books use the full text width and still offer passage study. */
+.reading-passage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-areas: "text study";
+  align-items: start;
+  column-gap: 3px;
+  padding-inline-start: 12px;
+  color: var(--text);
+}
+.reading-paper[data-timed] .reading-passage {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-areas: "cue text study";
+  padding-inline-start: 0;
+}
+.reading-paper[data-timed] .reading-chapter {
+  margin-inline-start: 47px;
+}
+.reading-passage > .reading-passage-translation {
+  grid-column: 1;
+  grid-row: 2;
+  margin-inline: 0;
+}
+.reading-paper[data-timed] .reading-passage > .reading-passage-translation {
+  grid-column: 2;
+}
+.coast-listen-copy > .reading-passage-translation {
+  display: block;
+  margin-inline: 0;
+}
+.reading-passage > p {
+  grid-area: text;
+  margin: 0;
+  padding-block: max(0px, calc((44px - 2.1em) / 2));
+}
+.reading-passage .reading-word {
+  max-width: 100%;
+}
+.reading-passage p:lang(ja) {
+  line-break: strict;
+}
+.reading-passage > button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+}
+.reading-passage .reading-cue {
+  grid-area: cue;
+  color: var(--accent);
+}
+.reading-cue svg {
+  width: 29px;
+  height: 29px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 50%;
+  padding: 6px;
+}
+.reading-passage[data-playing] .reading-cue svg {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.reading-study {
+  grid-area: study;
+}
+.reading-passage[data-bookmarked] .reading-study {
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .reading-passage > button:hover {
+    background: var(--surface-2);
+    color: var(--accent);
+  }
+}
+.reader-transport {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2vw, 18px);
+  max-width: 740px;
+  margin-inline: auto;
+}
+.reader-transport > button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  flex: none;
+}
+.reader-transport button.reading-play {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+}

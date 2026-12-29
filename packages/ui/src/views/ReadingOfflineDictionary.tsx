@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import Icon from "./Icon";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useSyncExternalStore } from "react";
@@ -45,12 +46,13 @@ export default function ReadingOfflineDictionary({
     >
       <div className="dict-status">
         <Icon name="book" />
-        <div>
-          <strong>Japanese to English</strong>
-          <small>
-            {status.state === "ready" ? "Available offline" : "Offline lookups"}
-          </small>
-        </div>
+        <TitleAndDescription
+          as="div"
+          title="Japanese to English"
+          description={
+            status.state === "ready" ? "Available offline" : "Offline lookups"
+          }
+        />
       </div>
       <p className="reading-small">
         {readingDictionaryInfo.entries.toLocaleString()} entries ·{" "}

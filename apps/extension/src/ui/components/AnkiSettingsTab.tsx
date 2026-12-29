@@ -8,9 +8,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import AnkiSelect from './AnkiSelect';
 import React, { useCallback, useEffect, useState } from 'react';
 import TutorialBubble from './TutorialBubble';
-import AddIcon from '@mui/icons-material/Add';
-import InputAdornment from '@mui/material/InputAdornment';
-import IconButton from '@mui/material/IconButton';
+import AddItemAdornment from './AddItemAdornment';
 import ListField from './ListField';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
@@ -90,17 +88,13 @@ function AddCustomField({ onAddCustomField }: AddCustomFieldProps) {
             slotProps={{
                 input: {
                     endAdornment: (
-                        <InputAdornment position="end">
-                            <IconButton
-                                disabled={fieldName.trim() === ''}
-                                onClick={() => {
-                                    onAddCustomField(fieldName.trim());
-                                    setFieldName('');
-                                }}
-                            >
-                                <AddIcon fontSize="small" />
-                            </IconButton>
-                        </InputAdornment>
+                        <AddItemAdornment
+                            disabled={fieldName.trim() === ''}
+                            onClick={() => {
+                                onAddCustomField(fieldName.trim());
+                                setFieldName('');
+                            }}
+                        />
                     ),
                 },
             }}

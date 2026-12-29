@@ -1,64 +1,22 @@
-import ChartTooltipRow from "./ChartTooltipRow";
 import MetricCard from "./MetricCard";
-import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
 import { TimeStats } from "./studio/TimeStats";
 import CoastPage from "./CoastPage";
 import LoadingLabel from "./LoadingLabel";
-// The learning-time tab of Stats (SV-22), rendering SV-21's engagement data.
-//
-// Every "day" on this screen is computed client-side by localDays.ts — the
-// cloud only ever returns UTC buckets. See
-// docs/cloud-api/get-stats-engagement.md.
-
 import { useEffect, useMemo, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { useAppLang } from "../lib/appLang";
-import { toSaviError } from "../lib/saviError";
-import type { SaviError } from "../lib/saviError";
-import { api } from "../lib/instances";
 import { useShowLibrary } from "../lib/showLibrary";
-import {
-  buildSourceNames,
-  sourceLabel,
-  type SourceNames,
-} from "../lib/sourceLabel";
-import {
-  formatDuration,
-  KIND_FIELD,
-  KIND_META,
-  kindColors,
-} from "../lib/kindPalette";
-import type { ActivityKind } from "../lib/engagementClock";
-import {
-  currentStreak,
-  foldToLocalDays,
-  foldToLocalHours,
-  KIND_ORDER,
-  localDayOf,
-  startOfLocalDay,
-  type EngagementReport,
-  type LocalDay,
-  type LocalHour,
-} from "../lib/localDays";
-import { useLocalDay } from "../lib/useLocalDay";
+import { buildSourceNames } from "../lib/sourceLabel";
+import { formatDuration } from "../lib/kindPalette";
+import type { LocalDay, LocalHour } from "../lib/localDays";
 import FaultNotice from "./FaultNotice";
+import { Panel, Card } from "./stats/sections";
+import { ActivityTable, ActivityChart } from "./stats/ActivityChart";
+import { DepthMix } from "./stats/DepthMix";
+import { TopSources } from "./stats/TopSources";
 
-/** Days of history to fetch regardless of the selected range.
- *
- *  The streak is computed by walking backwards through the loaded days, so it
- *  can only ever be as long as the window it is given — defaulting the view to
- *  "Today" would otherwise cap the Streak card at 1 and quietly under-report
- *  it. The calendar uses the same independent 90-day history. */
-const STREAK_WINDOW_DAYS = 90;
+import { useEngagementReport } from "./stats/useEngagementReport";
 
 const RANGES = [
   { days: 1, label: "Today" },
@@ -87,15 +45,6 @@ export default function EngagementStats({
   }, [detail, advanced]);
   const lang = useAppLang();
   const [rangeDays, setRangeDays] = useState<number>(coast ? 7 : 1);
-  const { timeZone, start: todayStart } = useLocalDay();
-  const dayKey = JSON.stringify([lang, timeZone, todayStart]);
-  const [report, setReport] = usePageSnapshot<EngagementReport | null>(
-    "report:" + dayKey + ":" + rangeDays,
-    null,
-  );
-  const [error, setError] = useState<SaviError | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
   const [showTable, setShowTable] = useState(false);
 
   // The same account/language library used by Re-listen includes local,
@@ -106,108 +55,19 @@ export default function EngagementStats({
     [library.episodes],
   );
 
-  // The window is derived from the viewer's own local midnights, then sent as
-  // UTC instants — "the last 30 days" is a calendar idea, and the calendar
-  // lives on this side.
-  const { fromMs, toMs } = useMemo(
-    () => ({
-      fromMs: startOfLocalDay(todayStart, timeZone, 1 - rangeDays),
-      toMs: startOfLocalDay(todayStart, timeZone, 1),
-    }),
-    [todayStart, timeZone, rangeDays],
-  );
-
-  // The streak reads its OWN window, not the selected one.
-  //
-  // It is computed by walking backwards through loaded days, so it can only be
-  // as long as the window it is given — with the view defaulting to "Today",
-  // sharing the display request would cap the Streak card at 1. Widening the
-  // display request instead would have been worse: `totals` and `topSources`
-  // are computed server-side over whatever window is asked for, so "Where the
-  // time went" would have reported 30 days under a heading that says today.
-  //
-  // Keyed on the DAY, not the range, so switching 7d/30d/90d never refetches
-  // it — this runs once per day per language.
-  const [streakDays, setStreakDays] = usePageSnapshot<LocalDay[]>(
-    "streak:" + dayKey,
-    [],
-  );
-  useEffect(() => {
-    let cancelled = false;
-
-    const from = startOfLocalDay(todayStart, timeZone, 1 - STREAK_WINDOW_DAYS);
-    api
-      .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
-      .then((r) => {
-        if (cancelled) return;
-        setStreakDays(
-          foldToLocalDays(r.buckets, {
-            timeZone,
-            fillFrom: from,
-            fillTo: toMs,
-          }),
-        );
-      })
-      // A missing streak is a blank card, not an error state.
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [lang, todayStart, toMs, timeZone]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .engagementStats({ lang: lang || undefined, fromMs, toMs })
-      .then((r) => {
-        if (!cancelled) setReport(r);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled)
-          setError(
-            toSaviError(e, {
-              component: "ui.engagementStats",
-              code: "engagement_unloadable",
-            }),
-          );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [lang, fromMs, toMs, retry]);
-
-  const days = useMemo<LocalDay[]>(
-    () =>
-      report
-        ? foldToLocalDays(report.buckets, {
-            timeZone,
-            fillFrom: fromMs,
-            fillTo: toMs,
-          })
-        : [],
-    [report, timeZone, fromMs, toMs],
-  );
-  const importedByDay = useMemo(
-    () =>
-      new Map((report?.importedDays ?? []).map((d) => [d.date, d.estimatedMs])),
-    [report],
-  );
-  const importedTotal = days.reduce(
-    (total, day) => total + (importedByDay.get(day.day) ?? 0),
-    0,
-  );
-  // Today's own hours. Computed unconditionally — this sits above the early
-  // returns below because a hook behind a branch is a hook that sometimes
-  // doesn't run.
-  const hours = useMemo<LocalHour[]>(
-    () => (report ? foldToLocalHours(report.buckets, todayStart, toMs) : []),
-    [report, todayStart, toMs],
-  );
+  const {
+    report,
+    error,
+    loading,
+    retryReport,
+    days,
+    hours,
+    streakDays,
+    streak,
+    windowTotal,
+    importedByDay,
+    importedTotal,
+  } = useEngagementReport(lang, rangeDays);
 
   const rangePicker = (
     <div className="flex flex-wrap items-center gap-2">
@@ -258,7 +118,7 @@ export default function EngagementStats({
             error ? (
               <>
                 <p role="alert">Your learning time could not be loaded.</p>
-                <button type="button" onClick={() => setRetry((n) => n + 1)}>
+                <button type="button" onClick={retryReport}>
                   Retry
                 </button>
               </>
@@ -282,7 +142,7 @@ export default function EngagementStats({
               <FaultNotice fault={error} />
               <button
                 className="mt-2 min-h-12 px-4 text-accent"
-                onClick={() => setRetry((n) => n + 1)}
+                onClick={retryReport}
               >
                 Retry
               </button>
@@ -297,13 +157,6 @@ export default function EngagementStats({
     );
   }
 
-  const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);
-  const today = localDayOf(Date.now(), timeZone);
-  // From its own window — see the effect above.
-  const streak = currentStreak(
-    streakDays.length > 0 ? streakDays : days,
-    today,
-  );
   if (coast && !advanced && days.length) {
     const peak = Math.max(1, ...days.map((d) => d.totalMs));
     const minutes = (ms: number) => Math.round(ms / 60000);
@@ -577,330 +430,5 @@ export default function EngagementStats({
         </>
       )}
     </div>
-  );
-}
-
-function Panel({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      className={
-        "rounded-card border border-dashed border-border bg-surface p-8 " +
-        "text-center text-[15px] text-muted"
-      }
-    >
-      {children}
-    </div>
-  );
-}
-
-function Card({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-card border border-border bg-surface p-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h2 className="text-sm font-medium text-muted">{title}</h2>
-        {action}
-      </div>
-      <div className="mt-3">{children}</div>
-    </section>
-  );
-}
-
-function ActivityTable({
-  hours,
-  days,
-  importedByDay,
-}: {
-  hours?: LocalHour[];
-  days: LocalDay[];
-  importedByDay: ReadonlyMap<string, number>;
-}) {
-  const periods = hours
-    ? hours.map((h) => ({
-        label: String(h.hour).padStart(2, "0") + ":00",
-        byKind: h.byKind,
-        imported: 0,
-      }))
-    : days.map((d) => ({
-        label: d.day,
-        byKind: d.byKind,
-        imported: importedByDay.get(d.day) ?? 0,
-      }));
-  return (
-    <table className="w-full text-left text-sm">
-      <caption className="sr-only">Recorded learning activity</caption>
-      <thead className="text-muted">
-        <tr>
-          <th scope="col">{hours ? "Local hour" : "Local date"}</th>
-          <th scope="col">Activity</th>
-          <th scope="col" className="text-right">
-            Time
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {periods.flatMap(({ label, byKind, imported }) => {
-          const activity = KIND_ORDER.map((k) => ({
-            name: KIND_META[k].label,
-            ms: byKind[KIND_FIELD[k]] ?? 0,
-          }));
-          if (imported)
-            activity.push({ name: "Imported estimate", ms: imported });
-          return activity
-            .filter(({ ms }) => ms > 0)
-            .map(({ name, ms }) => (
-              <tr key={label + name} className="border-t border-border">
-                <th scope="row" className="py-2 pr-2 font-medium tabular-nums">
-                  {label}
-                </th>
-                <td className="py-2 pr-2 text-muted">{name}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatDuration(ms)}
-                </td>
-              </tr>
-            ));
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-/** Stacked daily totals. Bars stack in depth order, deepest at the bottom. */
-function engagementTick(minutes: number): string {
-  if (minutes === 0) return "0";
-  if (minutes < 1) return `${Number((minutes * 60).toPrecision(2))}s`;
-  if (minutes < 60) return `${Number(minutes.toFixed(1))}m`;
-  return `${Number((minutes / 60).toFixed(1))}h`;
-}
-
-type ActivityChartProps =
-  | { hours: LocalHour[]; days?: never; importedByDay?: never }
-  | {
-      hours?: never;
-      days: LocalDay[];
-      importedByDay: ReadonlyMap<string, number>;
-    };
-
-function ActivityChart({ hours, days, importedByDay }: ActivityChartProps) {
-  const colors = kindColors();
-  const hourly = hours !== undefined;
-  // Keep all 24 hours so idle periods remain visible.
-  const data = (hours ?? days ?? []).map((period) => {
-    const label =
-      "hour" in period
-        ? String(period.hour).padStart(2, "0")
-        : period.day.slice(5);
-    const imported =
-      "day" in period ? (importedByDay?.get(period.day) ?? 0) : 0;
-    return {
-      label,
-      ...Object.fromEntries(
-        KIND_ORDER.map((kind) => [
-          kind,
-          period.byKind[KIND_FIELD[kind]] / 60_000,
-        ]),
-      ),
-      imported: imported / 60_000,
-      totalMs: period.totalMs + imported,
-    };
-  });
-
-  return (
-    <div className="h-56 w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          margin={{ top: 4, right: hourly ? 8 : 4, bottom: 0, left: 0 }}
-        >
-          <XAxis
-            dataKey="label"
-            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
-            axisLine={{ stroke: "var(--color-border)" }}
-            tickLine={false}
-            interval={hourly ? 2 : "preserveStartEnd"}
-            minTickGap={hourly ? undefined : 16}
-            height={40}
-            label={{
-              value: hourly ? "Local hour" : "Local date",
-              position: "insideBottom",
-              offset: 0,
-              fill: "var(--color-muted)",
-              fontSize: 13,
-            }}
-          />
-          <YAxis
-            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
-            axisLine={false}
-            tickLine={false}
-            width={44}
-            tickFormatter={engagementTick}
-          />
-          <Tooltip
-            cursor={{ fill: "var(--color-surface-2)" }}
-            content={({ active, payload, label }) => {
-              if (!active || !payload?.length) return null;
-              const row = payload[0].payload as { totalMs: number };
-              return (
-                <div
-                  className={
-                    "rounded-[10px] border border-border bg-surface-2 p-2 " +
-                    "text-xs shadow-lg"
-                  }
-                >
-                  <div className="mb-1 font-medium text-text">
-                    {hourly ? label + ":00" : label}
-                  </div>
-                  {[...payload]
-                    .reverse()
-                    .filter((p) => (p.value as number) > 0)
-                    .map((p) => (
-                      <ChartTooltipRow
-                        key={p.dataKey as string}
-                        color={p.color}
-                        label={
-                          p.dataKey === "imported"
-                            ? "Imported (estimate)"
-                            : KIND_META[p.dataKey as ActivityKind].label
-                        }
-                        value={formatDuration((p.value as number) * 60_000)}
-                      />
-                    ))}
-                  <div
-                    className={
-                      "mt-1 border-t border-border pt-1 text-right " +
-                      "tabular-nums text-text"
-                    }
-                  >
-                    {formatDuration(row.totalMs)}
-                  </div>
-                </div>
-              );
-            }}
-          />
-          {KIND_ORDER.map((kind) => (
-            <Bar
-              key={kind}
-              dataKey={kind}
-              stackId="activity"
-              fill={colors[kind]}
-              radius={hourly ? undefined : 0}
-            />
-          ))}
-          {!hourly && (
-            <Bar
-              dataKey="imported"
-              stackId="activity"
-              fill="var(--color-muted)"
-              fillOpacity={0.5}
-            />
-          )}
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-/** One 100%-wide stacked bar. A pie would be worse: five slices, several tiny,
- *  and the ordering (the depth ladder) is the message. */
-function DepthMix({ days }: { days: LocalDay[] }) {
-  const colors = kindColors();
-  const totals = KIND_ORDER.map((kind) => ({
-    kind,
-    ms: days.reduce((n, d) => n + d.byKind[KIND_FIELD[kind]], 0),
-  }));
-  const total = totals.reduce((n, t) => n + t.ms, 0);
-  if (total === 0) return null;
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div
-        className={"flex h-3 w-full overflow-hidden rounded-full bg-surface-2"}
-      >
-        {totals.map(
-          (t) =>
-            t.ms > 0 && (
-              <div
-                key={t.kind}
-                style={{
-                  width: `${(t.ms / total) * 100}%`,
-                  background: colors[t.kind],
-                }}
-                title={`${KIND_META[t.kind].label} — ${formatDuration(t.ms)}`}
-              />
-            ),
-        )}
-      </div>
-      <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-        {totals
-          .filter((t) => t.ms > 0)
-          .map((t) => (
-            <li key={t.kind} className="flex items-center gap-2 text-sm">
-              <span
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ background: colors[t.kind] }}
-              />
-              <span className="text-text">{KIND_META[t.kind].label}</span>
-              <span className="truncate text-xs text-muted">
-                {KIND_META[t.kind].hint}
-              </span>
-              <span className="ml-auto shrink-0 tabular-nums text-muted">
-                {Math.round((t.ms / total) * 100)}% · {formatDuration(t.ms)}
-              </span>
-            </li>
-          ))}
-      </ul>
-    </div>
-  );
-}
-
-/** Top provenances. The same episode can appear twice, at two depths — that's
- *  the point of splitting `watch` from `listen`, so it isn't merged away. */
-function TopSources({
-  report,
-  names,
-}: {
-  report: EngagementReport;
-  names: SourceNames;
-}) {
-  const colors = kindColors();
-  const rows = report.topSources.slice(0, 8);
-  const max = Math.max(...rows.map((r) => r.engagedMs), 1);
-
-  return (
-    <ul className="flex flex-col gap-2">
-      {rows.map((row) => (
-        <li key={`${row.source}:${row.kind}`} className="flex flex-col gap-1">
-          <div className="flex items-baseline gap-2 text-sm">
-            <span className="truncate text-text">
-              {sourceLabel(row.source, names)}
-            </span>
-            <span className="shrink-0 text-xs text-muted">
-              {KIND_META[row.kind].label}
-            </span>
-            <span className="ml-auto shrink-0 tabular-nums text-muted">
-              {formatDuration(row.engagedMs)}
-            </span>
-          </div>
-          <div
-            className={"h-1.5 w-full overflow-hidden rounded-full bg-surface-2"}
-          >
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: `${(row.engagedMs / max) * 100}%`,
-                background: colors[row.kind],
-              }}
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
   );
 }

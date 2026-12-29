@@ -1,0 +1,183 @@
+/*
+ * ── Auth (shared <LoginForm>) ───────────────────────────────────────────────
+ */
+.auth {
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: max(20px, env(safe-area-inset-top)) 20px
+    max(20px, env(safe-area-inset-bottom));
+}
+
+.auth > * {
+  margin-block: auto;
+  flex-shrink: 0;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 24px;
+}
+
+.auth-title {
+  margin: 0 0 4px;
+  font-size: clamp(24px, 6vw, 30px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+.auth-sub {
+  margin: 0 0 6px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.auth-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.auth-input {
+  width: 100%;
+  min-height: 48px;
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.auth-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.auth-password {
+  display: grid;
+  align-items: center;
+}
+
+.auth-password > * {
+  grid-area: 1 / 1;
+}
+
+.auth-password input {
+  padding-right: 64px;
+}
+
+.auth-password button {
+  justify-self: end;
+  color: var(--accent);
+  min-height: 48px;
+  min-width: 60px;
+  border-radius: 8px;
+}
+
+.auth-error {
+  margin: 0;
+  color: var(--flag);
+  font-size: 13px;
+}
+
+.auth-button {
+  min-height: 48px;
+  margin-top: 4px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+}
+
+.auth-button:disabled {
+  opacity: 0.6;
+}
+
+.auth-notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.auth-switch {
+  min-height: 48px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.auth-switch:hover {
+  color: var(--accent);
+}
+
+.auth-recovery-signout {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.consent-facts {
+  display: grid;
+  gap: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.consent-facts dt {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.consent-facts dd {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+.auth-card button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Web shell: a small fixed sign-out, clear of WordsView's topbar. */
+.web-signout {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 50;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.web-signout:hover {
+  color: var(--text);
+}

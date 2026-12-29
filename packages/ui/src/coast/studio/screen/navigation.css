@@ -1,0 +1,337 @@
+.scroll,
+.vscroll {
+  flex: 1 1 0%;
+  overflow-x: hidden;
+}
+.scroll,
+.vscroll,
+.sheetbody,
+.pane {
+  scroll-padding: 16px 0px 30px;
+}
+#device:is([data-dev="ios"], [data-dev="android"], [data-dev="tablet"])
+  :is(.scroll, .vscroll, .rail, .sheetbody, .pane, .hscroll) {
+  scrollbar-width: none;
+}
+.page {
+  width: 100%;
+  max-width: 1250px;
+  padding: 24px var(--pad) 52px;
+  margin-inline: auto;
+  min-width: 0px;
+}
+.pagehead {
+  margin: 0px 0px 23px;
+}
+.titlepair {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.titlepair h1 {
+  flex: 1 1 0%;
+  min-width: 0px;
+  overflow-wrap: anywhere;
+}
+.titlepair .flex {
+  flex-shrink: 0;
+}
+.os {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  height: 43px;
+  padding: 3px 33px 0px 36px;
+  font-size: 15px;
+  font-weight: 700;
+  position: relative;
+  user-select: none;
+}
+.os span,
+.battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.battery {
+  width: 23px;
+  height: 11px;
+  border-radius: 3.5px;
+  position: relative;
+  border: 1px solid var(--coast-studio-muted);
+  padding: 1px;
+  margin-left: 1px;
+}
+.battery::before {
+  content: "";
+  width: 96%;
+  height: 100%;
+  background: var(--coast-studio-ink);
+  border-radius: 1.7px;
+}
+.battery::after {
+  content: "";
+  width: 1.6px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--coast-studio-muted);
+  position: absolute;
+  left: 100%;
+  margin-left: 2px;
+}
+#device[data-dev="android"] .os {
+  padding: 1px 22px 0px;
+  height: 34px;
+  font-size: 14px;
+}
+#device[data-dev="android"] .os .battery {
+  width: 18px;
+  height: 10px;
+  transform: rotate(-90deg);
+  margin-inline: -3px;
+}
+.lens {
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: var(--coast-studio-background-6);
+  border-radius: 50%;
+  position: absolute;
+  left: calc(50% - 7px);
+}
+.gesture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 21px;
+  flex: 0 0 auto;
+}
+.gesture i {
+  background: var(--coast-studio-ink);
+  width: 136px;
+  height: 4.5px;
+  border-radius: 8px;
+}
+#device[data-dev="android"] .gesture {
+  height: 18px;
+}
+#device[data-dev="android"] .gesture i {
+  height: 4px;
+  width: 103px;
+}
+.toptools {
+  padding: 18px var(--pad) 13px;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.tabs {
+  position: relative;
+  padding: 7px 10px 3px;
+  height: 66px;
+  border-top: 1px solid var(--coast-studio-line);
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  background: var(--coast-studio-bg);
+}
+.tabs button {
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 570;
+  color: var(--coast-studio-muted);
+  letter-spacing: 0px;
+}
+.tabs button > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  width: 52px;
+  border-radius: 20px;
+}
+.tabs button.current {
+  color: var(--coast-studio-sea);
+  font-weight: 660;
+}
+#device[data-dev="android"] .tabs {
+  height: 73px;
+}
+#device[data-dev="android"] .tabs button > span {
+  height: 30px;
+  width: 56px;
+}
+#device[data-dev="android"] .tabs button.current > span {
+  background: var(--coast-studio-wash);
+}
+#device[data-dev="android"]
+  :is(.btn:not(.sm), .choice:not(.chips), .choice:not(.chips) button) {
+  border-radius: 30px;
+}
+#device:has(.tabs):not(:has(.sheet)) #toast {
+  bottom: 104px;
+}
+#float {
+  position: absolute;
+  inset: 0px;
+  z-index: 30;
+}
+#device.still *,
+#device.still ::before,
+#device.still ::after {
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@container viewport (max-width: 879px) {
+  .page {
+    padding-top: 17px;
+  }
+}
+@container viewport (max-width: 879px) {
+  .pagehead {
+    margin-bottom: 20px;
+  }
+}
+@container viewport (max-width: 879px) {
+  h1 {
+    font-size: 35px;
+  }
+}
+@container viewport (max-width: 879px) {
+  .toptools + .scroll .page {
+    padding-top: 10px;
+  }
+}
+@container viewport (max-width: 879px) {
+  .tabs {
+    justify-content: center;
+    gap: 8px;
+  }
+}
+@container viewport (max-width: 879px) {
+  .tabs button {
+    max-width: 125px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .surface {
+    --pad: clamp(17px, 5.9cqw, 26px);
+  }
+}
+@container viewport (max-width: 619px) {
+  .os + .shell .toptools,
+  .toptools {
+    padding: 6px var(--pad) 7px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .toptools {
+    gap: 5px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .toptools > .primary {
+    margin-right: -5px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .page {
+    padding: 10px var(--pad) 30px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .toptools + .scroll .page {
+    padding-top: 8px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .pagehead {
+    margin-bottom: 20px;
+  }
+}
+@container viewport (max-width: 619px) {
+  h1 {
+    font-size: 33px;
+  }
+}
+@container viewport (max-width: 619px) {
+  h2 {
+    font-size: 21px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .item {
+    gap: 12px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .itemtext > span {
+    font-size: 13.5px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .badge {
+    padding: 4px 8px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .tabs {
+    gap: 0px;
+    padding-inline: 8px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .choice button {
+    padding-inline: 5px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .subhead {
+    margin-top: 23px;
+  }
+}
+@container viewport (max-width: 619px) {
+  .tabs {
+    padding-bottom: max(3px, env(safe-area-inset-bottom));
+  }
+}
+@container viewport (max-width: 369px) {
+  h1 {
+    font-size: 30px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .btn {
+    padding-inline: 14px;
+    font-size: 15px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .item {
+    gap: 10px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .itemtext > strong {
+    font-size: 15px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .thumb {
+    width: 51px;
+    height: 51px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .choice button {
+    font-size: 13px;
+  }
+}
+@container viewport (max-width: 369px) {
+  .os {
+    padding-inline: 25px;
+  }
+}

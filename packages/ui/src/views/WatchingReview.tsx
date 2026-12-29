@@ -1,3 +1,4 @@
+import { DefinitionList } from "./DefinitionRow";
 import SubtitlePreferenceToggle from "./SubtitlePreferenceToggle";
 import {
   useSubtitleReviewPreferences,
@@ -1111,16 +1112,12 @@ export default function WatchingReview({
                 {sessionKnown > 0 && <> · {sessionKnown} already known</>}
                 {sessionSkipped > 0 && <> · {sessionSkipped} skipped</>}
               </p>
-              <dl>
-                <div>
-                  <dt>Forgot</dt>
-                  <dd>{sessionAgain}</dd>
-                </div>
-                <div>
-                  <dt>Remembered</dt>
-                  <dd>{sessionReviewed - sessionAgain}</dd>
-                </div>
-              </dl>
+              <DefinitionList
+                items={{
+                  Forgot: sessionAgain,
+                  Remembered: sessionReviewed - sessionAgain,
+                }}
+              />
               {session.next && (
                 <button
                   className={primaryButton}

@@ -25,7 +25,6 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TableSortLabel from '@mui/material/TableSortLabel';
 import TextField from '@mui/material/TextField';
-import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import CloseIcon from '@mui/icons-material/Close';
@@ -58,6 +57,7 @@ import {
 import { getTokenStatus, normalizedLookupTerms } from '@/lib/util';
 import { Yomitan } from '@/lib/yomitan';
 import Box from '@mui/material/Box';
+import DialogToolbar from './DialogToolbar';
 
 type SortField = 'token' | 'lemmas' | 'source' | 'status' | 'states' | 'track' | 'cardIds' | 'noteIds' | 'suspended';
 type SortDirection = 'asc' | 'desc';
@@ -650,14 +650,12 @@ const BulkUpdateDialog: React.FC<{
     return (
         <>
             <Dialog open={open} onClose={onClose}>
-                <Toolbar>
-                    <Typography noWrap variant="h6" sx={{ flexGrow: 1 }}>
-                        {t('settings.dictionaryBrowser.updateSelected', { selectedCount: selectedRows.length })}
-                    </Typography>
-                    <IconButton edge="end" onClick={onClose} disabled={mutating}>
-                        <CloseIcon />
-                    </IconButton>
-                </Toolbar>
+                <DialogToolbar
+                    title={t('settings.dictionaryBrowser.updateSelected', { selectedCount: selectedRows.length })}
+                    onClose={onClose}
+                    closeDisabled={mutating}
+                    noWrap
+                />
                 <DialogContent>
                     <Box display="flex" flexDirection="column" sx={{ gap: 1 }}>
                         {error && <Alert severity="error">{error}</Alert>}
@@ -1698,14 +1696,11 @@ export default function WordBrowserDialog({
                 fullWidth
                 maxWidth="xl"
             >
-                <Toolbar>
-                    <Typography variant="h6" sx={{ flexGrow: 1 }}>
-                        {t('settings.dictionaryBrowser.title')}
-                    </Typography>
-                    <IconButton edge="end" onClick={onClose} disabled={mutating}>
-                        <CloseIcon />
-                    </IconButton>
-                </Toolbar>
+                <DialogToolbar
+                    title={t('settings.dictionaryBrowser.title')}
+                    onClose={onClose}
+                    closeDisabled={mutating}
+                />
                 <DialogContent sx={{ pt: 1 }}>
                     <Stack spacing={2}>
                         {loadError && <Alert severity="error">{loadError}</Alert>}

@@ -1,3 +1,4 @@
+import { ReaderToggle, ReaderSelect } from "./ReaderControls";
 import PreferenceSwitch from "./PreferenceSwitch";
 import { useState } from "react";
 import { readingAccountScope } from "../lib/readingRepository";
@@ -62,18 +63,15 @@ export function TextAppearance({
             "The sea looked just like a silver mirror."
           ))}
       </div>
-      <label>
-        Type
-        <select
-          value={prefs.typeface}
-          onChange={(e) =>
-            update({ typeface: e.target.value === "sans" ? "sans" : "serif" })
-          }
-        >
-          <option value="serif">{lang === "ja" ? "Mincho" : "Serif"}</option>
-          <option value="sans">Sans</option>
-        </select>
-      </label>
+      <ReaderSelect
+        label="Type"
+        value={prefs.typeface}
+        options={[
+          ["serif", lang === "ja" ? "Mincho" : "Serif"],
+          ["sans", "Sans"],
+        ]}
+        onChange={(typeface) => update({ typeface })}
+      />
       {(["read", "listen"] as const).map((mode) => (
         <label key={mode}>
           {mode === "read" ? "Reading" : "Listening"} size
@@ -96,37 +94,22 @@ export function TextAppearance({
           </select>
         </label>
       ))}
-      <label>
-        Line spacing
-        <select
-          value={prefs.spacing}
-          onChange={(e) =>
-            update({
-              spacing:
-                e.target.value === "compact"
-                  ? "compact"
-                  : e.target.value === "wide"
-                    ? "wide"
-                    : "relaxed",
-            })
-          }
-        >
-          <option value="compact">Compact</option>
-          <option value="relaxed">Relaxed</option>
-          <option value="wide">Wide</option>
-        </select>
-      </label>
-      <PreferenceSwitch
-        className="coast-after"
+      <ReaderSelect
+        label="Line spacing"
+        value={prefs.spacing}
+        options={[
+          ["compact", "Compact"],
+          ["relaxed", "Relaxed"],
+          ["wide", "Wide"],
+        ]}
+        onChange={(spacing) => update({ spacing })}
+      />
+      <ReaderToggle
+        label="Night reading"
+        description="Reduce glare with deep ocean tones."
         checked={prefs.night}
         onChange={(night) => update({ night })}
-        label="Night reading"
-        role="checkbox"
-      >
-        <span>
-          Night reading<small>Reduce glare with deep ocean tones.</small>
-        </span>
-      </PreferenceSwitch>
+      />
       {hasReadings && lang === "ja" && <h3>Japanese</h3>}
       {hasReadings && (
         <PreferenceSwitch

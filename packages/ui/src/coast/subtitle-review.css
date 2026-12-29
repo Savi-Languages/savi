@@ -1,0 +1,394 @@
+dialog.coast-dialog .review-options-body .review-setup {
+  padding: 0;
+  gap: 0;
+  display: flex;
+  align-items: stretch;
+}
+dialog.coast-dialog .review-options-body .review-question {
+  color: var(--coast-muted);
+  font:
+    650 12px/1.5 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.08em;
+  margin: 0 0 15px;
+  text-transform: uppercase;
+}
+.review-options-body .review-modes {
+  background: var(--coast-soft);
+  padding: 4px;
+  gap: 0;
+  border-radius: 26px;
+}
+dialog.reading-dialog.coast-dialog
+  .review-options-body
+  .review-modes
+  button.chip {
+  border: none;
+  border-radius: 24px;
+  color: var(--coast-muted);
+  font:
+    600 14px DM,
+    system-ui,
+    sans-serif;
+  min-height: 36px;
+  background: transparent;
+  min-width: 0;
+}
+dialog.reading-dialog.coast-dialog
+  .review-options-body
+  .review-modes
+  button.chip.on {
+  color: var(--coast-ink);
+  background: var(--coast-surface);
+  box-shadow: var(--coast-selected-shadow);
+}
+.review-options-body :is(.review-mode-hint, details p) {
+  font:
+    14px/1.5 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-muted);
+  text-align: left;
+  margin: 15px 0;
+}
+dialog.reading-dialog .review-options-body .review-size {
+  gap: 0;
+  margin: 10px 0 0;
+  color: var(--coast-ink);
+}
+.review-options-body .review-size span {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 15px;
+}
+.review-options-body .review-size strong {
+  color: var(--coast-focus);
+}
+.review-options-body .review-size input[type="range"] {
+  width: 100%;
+  padding: 0;
+  accent-color: var(--coast-accent);
+}
+.review-options-body .subtitle-pref strong {
+  font-size: 16px;
+  font-weight: 620;
+}
+.review-options-body .subtitle-pref small {
+  display: block;
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.review-options-body summary {
+  list-style: none;
+  cursor: pointer;
+}
+.review-options-body summary::-webkit-details-marker {
+  display: none;
+}
+dialog.reading-dialog .review-options-body .review-display label {
+  margin: 0;
+  flex-direction: row;
+  align-items: center;
+}
+dialog.reading-dialog .review-options-body .review-display input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+dialog.reading-dialog.coast-dialog:has(.review-options-body) .coast-sheet-done {
+  gap: 8px;
+}
+
+.more-targets > p {
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.more-targets .target-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+dialog.reading-dialog.coast-dialog
+  .target-choices
+  button:disabled[aria-checked="true"] {
+  color: var(--coast-focus);
+  background: var(--coast-wash);
+  opacity: 1;
+}
+.target-choices button small {
+  margin-left: 8px;
+  font-size: 13px;
+}
+dialog.reading-dialog.coast-dialog .target-choices button {
+  min-width: 48px;
+  padding: 5px 12px;
+  border-radius: 18px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  font-size: 14px;
+  min-height: 48px;
+}
+dialog.reading-dialog.coast-dialog .target-choices button[aria-checked="true"] {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+}
+.more-targets label {
+  font-weight: 600;
+}
+.more-targets label span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog.reading-dialog.coast-dialog .more-targets input {
+  flex: 1;
+  min-width: 0;
+  background: var(--coast-soft);
+  min-height: 48px;
+  border: none;
+  padding: 0 15px;
+  border-radius: 13px;
+  font-size: 16px;
+  font-weight: 400;
+}
+dialog.reading-dialog.coast-dialog .more-targets label button {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font-size: 22px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  padding: 0;
+}
+.more-targets p[role="alert"] {
+  color: var(--coast-danger);
+}
+
+.review-followup {
+  font:
+    14px/1.55 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-muted);
+}
+.review-followup .recall-word strong {
+  color: var(--coast-ink);
+}
+.review-followup h3 {
+  color: var(--coast-ink);
+  font-size: 18px;
+  margin: 22px 0 14px;
+  font-weight: 650;
+}
+dialog.reading-dialog.coast-dialog .review-followup .recall-word button {
+  min-width: 48px;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.review-followup .study-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+dialog.reading-dialog.coast-dialog .review-followup .study-prompts button {
+  flex: none;
+  width: auto;
+  color: var(--coast-ink);
+  min-height: 48px;
+  font-size: 14px;
+  font-weight: 580;
+  border-radius: 13px;
+}
+.coast-questions .reader-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-block: 20px 4px;
+  min-width: 0;
+}
+.coast-questions .reader-thread:empty {
+  display: none;
+}
+.coast-questions .reader-message {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 19px;
+  width: fit-content;
+  max-width: 92%;
+  min-width: 0;
+  font:
+    400 16px/1.6 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+  align-self: flex-start;
+  border-bottom-left-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.coast-questions .reader-message.reader-message-user {
+  align-self: flex-end;
+  border-radius: 19px 19px 6px 19px;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.coast-questions .reader-thread .reader-message p {
+  color: inherit;
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.coast-questions .reader-message > strong,
+dialog.coast-dialog .follow-composer label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+dialog.reading-dialog.coast-dialog .follow-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  padding: 0;
+  border: 0;
+  gap: 10px;
+  align-items: end;
+  margin: 0;
+}
+dialog.reading-dialog.coast-dialog .reader-disclosure .follow-composer {
+  margin-top: 14px;
+}
+dialog.reading-dialog.coast-dialog .coast-question-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 68px;
+  max-height: min(164px, 26dvh);
+  overflow-y: auto;
+  background: var(--coast-soft);
+  color: var(--coast-ink);
+  padding: 10px 14px;
+  font:
+    400 16px/24px DM,
+    system-ui,
+    sans-serif;
+  border: 0;
+  resize: none;
+  border-radius: 18px;
+}
+dialog.reading-dialog.coast-dialog .follow-composer .reading-primary {
+  min-width: 48px;
+  min-height: 48px;
+  width: 48px;
+  border-radius: 50%;
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  padding: 0;
+  font-size: 22px;
+  display: grid;
+  place-items: center;
+}
+dialog.reading-dialog.coast-dialog .follow-composer .reading-primary:disabled {
+  background: var(--coast-soft);
+  color: var(--coast-muted);
+  opacity: 1;
+}
+
+.discussion-context summary {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.discussion-context summary svg {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  border-radius: 12px;
+}
+.discussion-context small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+dialog.reading-dialog[open]:has(dialog[open] .discussion-context) {
+  visibility: hidden;
+}
+dialog.reading-dialog[open]:has(dialog[open] .discussion-context)::backdrop {
+  background: transparent;
+}
+dialog.reading-dialog[open]:has(
+    > div > .reading-dialog-body > .review-followup
+  ) {
+  visibility: visible;
+}
+
+dialog.coast-dialog .subtitle-prefs .subtitle-pref small {
+  font:
+    400 14px/1.45 DM,
+    system-ui,
+    sans-serif;
+  color: var(--coast-muted);
+}
+
+.decision-allowance,
+.decision-allowance span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.decision-allowance {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: -5px;
+}
+.decision-state span[data-state="Accepted"] {
+  color: var(--coast-success);
+  background: color-mix(in srgb, var(--coast-success) 10%, transparent);
+}
+@media (max-width: 767px) {
+  dialog.coast-dialog[data-page]:has(.decision-allowance) > div > header h2 {
+    margin-block: 0;
+  }
+}
+
+.decisions article .decision-context {
+  margin-top: 17px;
+}
+.decisions article .decision-context p[lang] {
+  margin-right: 50px;
+}
+.decisions .decision-why {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.decisions .decision-actions {
+  margin-top: 10px;
+}
+
+.decisions .decision-state + strong {
+  line-height: 1.7;
+}
+.decisions .decision-state + strong + small {
+  margin-bottom: 16px;
+}
+.decisions h3 {
+  margin-top: 22px;
+}

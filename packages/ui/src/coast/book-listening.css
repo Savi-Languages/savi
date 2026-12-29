@@ -1,0 +1,386 @@
+dialog.coast-dialog[open] .player-settings-body .playback-mode {
+  padding: 4px;
+  border-radius: 30px;
+  background: var(--coast-soft);
+  gap: 0;
+}
+dialog.coast-dialog[open] .player-settings-body .playback-mode button {
+  border: 0;
+  background: none;
+  min-height: 34px;
+  font-size: 14px;
+  border-radius: 30px;
+  color: var(--coast-muted);
+}
+dialog.coast-dialog[open]
+  .player-settings-body
+  .playback-mode
+  [aria-pressed="true"] {
+  background: var(--coast-surface);
+  color: var(--coast-ink);
+  box-shadow: var(--coast-selected-shadow);
+}
+dialog.coast-dialog[open] .player-settings-body .playback-mode-hint {
+  font-size: 14px;
+  line-height: 1.5;
+  margin-top: 8px;
+  text-align: left;
+}
+dialog.coast-dialog[open] .player-settings-actions {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+dialog.coast-dialog[open] .player-settings-body summary > svg {
+  width: 38px;
+  height: 38px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  padding: 9px;
+  border-radius: 12px;
+}
+dialog.coast-dialog[open] .player-settings-body summary {
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  padding: 12px 0;
+}
+
+dialog.coast-dialog[open] .player-settings-actions .coast-sheet-row::after {
+  margin-left: auto;
+}
+dialog.coast-dialog[open] .pref-find input[type="search"] {
+  padding-left: 40px;
+  border-radius: 13px;
+  background: var(--coast-soft);
+  height: 46px;
+}
+dialog.coast-dialog[open] .pref-find + p {
+  margin: 14px 0;
+  color: var(--coast-muted);
+  font-size: 14px;
+}
+
+.reading-reader[data-mode="listen"] .reading-audio-bar {
+  border-top: none;
+  box-shadow: none;
+}
+.reading-reader[data-mode="listen"] .book-head {
+  padding-block: 7px;
+  align-items: center;
+}
+.reading-reader[data-mode="listen"] .book-head [role="group"] {
+  height: 40px;
+}
+.book-listen .book-record {
+  margin-block: 11px clamp(14px, 3.25dvh, 35px);
+}
+.book-listen h1 {
+  font:
+    650 clamp(23px, 6.3cqw, 30px)/1.5 "Yu Mincho",
+    serif;
+  font-size: clamp(23px, 6.3cqw, 30px);
+  letter-spacing: 0.035em;
+  text-wrap: balance;
+}
+.book-listen p {
+  margin-top: 3px;
+}
+.coast-listen-copy {
+  width: 100%;
+  margin: 44px auto 0;
+  max-width: 620px;
+}
+.playback-screen[data-mode] .book-listen > button,
+.coast-listen-copy p {
+  text-align: center;
+  text-wrap: balance;
+  font:
+    570 26px/1.95 "Yu Mincho",
+    serif;
+  letter-spacing: 0.01em;
+  color: var(--coast-ink);
+}
+.coast-listen-copy button.reading-word {
+  border: 0;
+  vertical-align: baseline;
+  display: inline-block;
+  font: inherit;
+  letter-spacing: normal;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.coast-listen-copy button.reading-word:hover {
+  background: var(--coast-wash);
+}
+.coast-listen-copy rt {
+  font-size: 0.44em;
+  letter-spacing: 0.035em;
+}
+@media (max-height: 720px), (max-height: 800px) and (max-width: 420px) {
+  .book-listen .book-record {
+    width: min(68cqw, 31dvh);
+    margin-block: 0 12px;
+  }
+  .playback-screen[data-mode] .book-listen > button,
+  .coast-listen-copy {
+    margin-top: 10px;
+  }
+  .playback-screen[data-mode] .book-listen > button,
+  .coast-listen-copy p {
+    font-size: 20px;
+  }
+}
+
+.book-record .record-play .ic-play {
+  margin-left: 4%;
+}
+.book-listen > p {
+  line-height: 1.52;
+  letter-spacing: -0.008em;
+}
+.reading-reader[data-mode="listen"] .reader-timeline {
+  font-size: 13px;
+  letter-spacing: -0.014em;
+}
+.reading-reader[data-mode="listen"] .reader-timeline input {
+  align-self: end;
+  margin-top: 5px;
+}
+
+.reading-reader[data-mode="read"] .book-head {
+  padding-block: 8.5px;
+}
+.reading-reader[data-mode="read"] .book-title p {
+  font:
+    510 13.5px/1.52 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.008em;
+  min-height: 22.52px;
+}
+.reading-reader[data-mode="read"] .reading-passage > p {
+  letter-spacing: inherit;
+  font-weight: inherit;
+  padding-block: 0;
+}
+.reading-reader[data-mode="read"] .reading-word ruby {
+  ruby-align: center;
+  font: inherit;
+}
+.reading-reader[data-mode="read"] .reading-word rt {
+  font:
+    600 0.44em/1.05 "Hiragino Kaku Gothic ProN",
+    sans-serif;
+  letter-spacing: 0.035em;
+  color: inherit;
+}
+.reading-reader[data-mode="read"] .reading-audio-bar {
+  padding: 13px clamp(15px, 5.5cqw, 38px);
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  border-color: var(--coast-line);
+}
+.reading-reader[data-mode="read"] .reader-transport {
+  gap: 16px;
+  max-width: 720px;
+}
+.reading-reader[data-mode="read"] .reader-transport > button {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.reading-reader[data-mode="read"] .reader-transport button.reading-play {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+.reading-reader[data-mode="read"] .reader-timeline input {
+  height: 44px;
+}
+.reading-reader[data-mode="read"] .reader-timeline {
+  line-height: 1.2;
+  grid-template-rows: 44px auto;
+  color: var(--coast-muted);
+  font-size: 13.5px;
+  font-weight: 510;
+}
+
+.reading-reader[data-mode="read"] .reading-scroll {
+  scrollbar-gutter: auto;
+}
+@media (max-width: 767px) {
+  .reading-reader[data-mode="read"] .reading-scroll {
+    scrollbar-width: none;
+  }
+  .reading-reader[data-mode="read"] .reading-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .reading-reader[data-mode="read"] .reading-passage {
+    margin-top: 16px;
+  }
+}
+.reading-reader[data-mode="read"] .reading-passage > p:lang(ja) {
+  font-family:
+    "Yu Mincho", YuMincho, "Hiragino Mincho ProN", "Noto Serif JP", serif;
+  letter-spacing: 0.02em;
+}
+.reading-reader[data-mode="read"] .reading-word rt,
+.coast-listen-copy .reading-word rt {
+  font-family:
+    "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo,
+    "Noto Sans JP", sans-serif;
+}
+
+.reading-reader[data-mode="read"] .reading-passage {
+  padding: 8px 0;
+  margin: 8px -14px;
+  border-radius: 20px;
+  min-height: 48px;
+}
+.reading-reader[data-mode="read"] .reading-passage.is-active {
+  background: var(--coast-wash);
+}
+.reading-reader[data-mode="read"] .reading-passage > button {
+  width: 42px;
+  height: 46px;
+  padding: 0;
+  top: 7px;
+  display: grid;
+  place-items: center;
+  opacity: 1;
+  border-radius: 50%;
+  color: var(--coast-muted);
+  background: transparent;
+}
+.reading-reader[data-mode="read"] .reading-passage .reading-cue {
+  left: 0;
+  color: var(--coast-focus);
+}
+.reading-reader[data-mode="read"] .reading-passage .reading-study {
+  right: -3px;
+}
+.reading-reader[data-mode="read"] .book-title > div:before {
+  content: "";
+  display: block;
+  width: 34px;
+  height: 4px;
+  border-radius: 5px;
+  background: var(--coast-focus);
+  margin-bottom: 12px;
+}
+.book-record > div > .show-art,
+.book-record > div > .coast-cover-placeholder,
+.library-spine > .show-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  aspect-ratio: auto;
+}
+.book-record > div > .coast-cover-placeholder {
+  padding-top: 16%;
+}
+.book-record > div > .show-art img,
+.library-spine > .show-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.reading-show-toggle small {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--coast-muted);
+  text-align: start;
+  font-weight: 500;
+}
+
+.reading-reader[data-mode="read"] .reading-paper .reading-passage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-areas: "text study";
+  align-items: start;
+  gap: 0;
+  padding-inline: 14px 0;
+}
+.reading-reader[data-mode="read"] .reading-paper[data-timed] .reading-passage {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-areas: "cue text study";
+  padding-inline: 0;
+}
+.reading-reader[data-mode="read"] .reading-paper .reading-passage > button {
+  position: static;
+  min-width: 44px;
+  min-height: 44px;
+  align-self: start;
+}
+.reading-reader[data-mode="read"] .reading-paper .reading-passage > p {
+  min-width: 0;
+  grid-area: text;
+}
+.reading-reader[data-mode="read"]
+  .reading-paper
+  .reading-passage
+  .reading-cue
+  svg {
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+}
+.reading-reader[data-mode="read"]
+  .reading-paper
+  .reading-passage[data-playing]
+  .reading-cue
+  svg {
+  background: var(--coast-accent);
+  color: var(--coast-on-accent);
+}
+.reading-reader[data-mode="read"] .book-title > div {
+  min-width: 0;
+}
+.reading-reader[data-mode="read"] .book-title {
+  align-items: center;
+}
+
+.reading-reader .reading-passage .line-flag-button[aria-pressed="true"] {
+  color: var(--coast-warning);
+}
+.reading-reader .reading-passage .line-flag-button[aria-expanded="true"] {
+  color: var(--coast-focus);
+}
+.reading-reader[data-mode="listen"] .reader-transport:has(.reading-play) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-inline: 0;
+  column-gap: 0;
+}
+@media (forced-colors: active) {
+  .reading-passage.is-active {
+    outline: 2px solid Highlight;
+  }
+}
+@media (max-height: 450px) and (orientation: landscape) {
+  .reading-reader[data-mode] .book-head {
+    padding-block: max(2px, env(safe-area-inset-top)) 2px;
+  }
+  .reading-reader[data-mode] .reading-paper {
+    padding-block: 0 24px;
+  }
+  .reading-reader .book-title {
+    margin-bottom: 4px;
+  }
+  .reading-reader .book-title h1 {
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  .reading-reader .book-title p {
+    margin-block: 0;
+  }
+  .reading-reader[data-mode] .reading-audio-bar {
+    padding-block: 0 max(4px, env(safe-area-inset-bottom));
+  }
+}

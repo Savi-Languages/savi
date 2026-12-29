@@ -1,0 +1,260 @@
+/* ── Reviewer (SV-20) ─────────────────────────────────────────────────── */
+
+.field-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.field input[type="range"] {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.review-episode-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 16px;
+  text-align: left;
+  color: var(--accent);
+  font-weight: 500;
+  background: var(--surface);
+}
+.review-setup {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 18px;
+  padding: 20px;
+  max-width: 36rem;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.review-setup .review-modes .chip {
+  flex: 1;
+  min-height: 48px;
+  padding: 8px 4px;
+}
+.review-setup summary,
+.review-setup label:has(input[type="checkbox"]) {
+  min-height: 44px;
+  align-content: center;
+}
+.review-modes {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.review-mode-hint {
+  margin: -8px 0 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review-size {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.review-setup input {
+  font-size: 16px;
+}
+.review-size input[type="range"] {
+  height: 48px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.review-estimates-setting {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.review-estimates-setting input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.review-backlog {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.flashcard-view {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 8px 16px 16px;
+  max-width: 36rem;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.review-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-progress progress {
+  flex: 1;
+  min-width: 1rem;
+  height: 4px;
+  accent-color: var(--accent);
+}
+
+.review-undo {
+  border: none;
+  background: none;
+  color: var(--accent);
+  min-height: 48px;
+  padding: 0 10px;
+  font-size: 14px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.review-undo:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.review-card {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 16px;
+  min-height: 220px;
+  text-align: center;
+}
+
+.review-front-word {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.review-front-word h2 {
+  margin: 0;
+  font: inherit;
+}
+
+/* The sentence the word was last met in. Deliberately quiet: it is context for
+   the headword, not a second thing to read. Sized so a long subtitle line
+   still fits without pushing the rating buttons off a phone screen. */
+.review-context-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 auto;
+  max-width: min(100%, 34em);
+  font-size: 16px;
+  text-align: start;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.review-context-line .review-replay {
+  background: transparent;
+}
+
+/* The form actually heard — `mía` where the headword is `mío`. The whole point
+   of showing the line, so it carries the emphasis. */
+.review-context-surface {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.review-senses {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+
+.review-sense {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid transparent;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.review-sense[aria-current] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+  border-radius: 4px;
+}
+
+.review-estimate {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.review-generic-badge {
+  justify-self: start;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 5px;
+  cursor: help;
+}

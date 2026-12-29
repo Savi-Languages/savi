@@ -5,6 +5,7 @@ export function SheetAction({
   icon,
   children,
   detail,
+  detailIsStatus,
   onClick,
   className,
   disabled,
@@ -12,6 +13,7 @@ export function SheetAction({
   icon: IconName;
   children: ReactNode;
   detail?: ReactNode;
+  detailIsStatus?: boolean;
   onClick(): void;
   className?: string;
   disabled?: boolean;
@@ -26,7 +28,9 @@ export function SheetAction({
       <Icon name={icon} />
       <span>
         {children}
-        {detail != null && <small>{detail}</small>}
+        {detail != null && (
+          <small role={detailIsStatus ? "status" : undefined}>{detail}</small>
+        )}
       </span>
     </button>
   );

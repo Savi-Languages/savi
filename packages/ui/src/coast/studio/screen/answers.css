@@ -1,0 +1,321 @@
+.sessionStage {
+  container: reviewStage / size;
+  width: 100%;
+}
+.sessionStage .questionBody {
+  max-width: 546px;
+  padding-block: 19px 23px;
+}
+.answerTerm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  position: relative;
+}
+.answerTerm .ib {
+  position: absolute;
+  left: calc(100% + 18px);
+  width: 39px;
+  height: 39px;
+}
+.answered .answerTerm h1[lang="ja"] {
+  font-size: clamp(58px, 15.8cqw, 74px);
+  line-height: 1.28;
+}
+.answered .answerTerm:has(.ib) {
+  max-width: calc(100% - 112px);
+}
+.answered .questionFace {
+  gap: 10px;
+}
+.answered .cardYomi {
+  font-size: 21px;
+  letter-spacing: 0.055em;
+  line-height: 1.4;
+}
+.answerDef {
+  margin-top: 7px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.answerDef .gloss {
+  max-width: 100%;
+  font-size: 27px;
+  line-height: 1.22;
+  letter-spacing: -0.03em;
+}
+.answerDef .moreSense {
+  margin-top: 6px;
+  font-size: 16px;
+}
+.answered .revealExtra {
+  margin: 30px auto 0px;
+  max-width: 430px;
+}
+.sessionStage .rateFoot {
+  max-width: 526px;
+  padding-block: 12px clamp(18px, 3cqh, 35px);
+  background: var(--coast-studio-bg);
+}
+.sessionStage .rateFoot .cardMore {
+  background: none;
+  color: var(--coast-studio-sea);
+  min-height: 46px;
+  border: 0px;
+  margin-bottom: 13px;
+  font-size: 16px;
+  gap: 8px;
+}
+.sessionStage .rateFoot .cardMore:hover {
+  background: var(--coast-studio-wash);
+}
+.rateKeys {
+  grid-template-columns: repeat(2, minmax(0px, 1fr));
+  gap: 12px;
+}
+.rateKeys .rateKey {
+  min-height: 65px;
+  font-weight: 610;
+  font-size: 16px;
+  min-width: 0px;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 16px;
+}
+.rateKey.rating1 {
+  background: var(--coast-studio-soft);
+  color: var(--coast-studio-ink);
+}
+.rateKey.rating1 small {
+  color: var(--coast-studio-muted);
+}
+.rateKey.rating3 small {
+  color: var(--coast-studio-color-0);
+}
+@container reviewStage (max-height: 700px) {
+  .sessionStage .questionBody {
+    padding-block: 12px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answered .answerTerm h1[lang="ja"]:not(.midTerm, .longTerm) {
+    font-size: 48px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answered .questionFace {
+    gap: 5px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answered .cardYomi {
+    font-size: 18px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answerDef .gloss {
+    font-size: 23px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answerDef .moreSense {
+    margin-top: 3px;
+    font-size: 14px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .answered .revealExtra {
+    margin-top: 16px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .sessionStage .rateFoot {
+    padding-block: 5px 12px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .sessionStage .rateFoot .cardMore {
+    margin-bottom: 5px;
+    min-height: 42px;
+  }
+}
+@container reviewStage (max-height: 700px) {
+  .rateKeys .rateKey {
+    min-height: 57px;
+  }
+}
+@container viewport (max-width: 365px) {
+  .rateKeys .rateKey {
+    font-size: 14px;
+  }
+}
+@container viewport (max-width: 365px) {
+  .sessionHead .ib {
+    width: 33px;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .answered .questionBody {
+    display: grid;
+    max-width: 875px;
+    grid-template-columns: minmax(0px, 1fr) minmax(0px, 1.2fr);
+    gap: 26px;
+    align-items: center;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .answered .revealExtra {
+    margin: 0px;
+    padding: 0px;
+    border: none;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .answered .rateFoot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 690px;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .sessionStage .rateFoot .cardMore {
+    width: 175px;
+    margin-bottom: 0px;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .rateKeys {
+    flex: 1 1 0%;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .questionFace h1[lang="ja"] {
+    font-size: 42px;
+  }
+}
+@container reviewStage (min-width: 560px) and (max-height: 480px) {
+  .sessionHead {
+    padding-block: 5px;
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .sessionStage .questionBody {
+    padding-block: 7px;
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .answered .revealExtra {
+    margin-top: 12px;
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .answerDef {
+    margin-top: 1px;
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .answered .answerTerm h1[lang="ja"]:not(.midTerm, .longTerm) {
+    font-size: 44px;
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .sessionStage .rateFoot {
+    box-shadow: 0 -7px 9px var(--coast-studio-bg);
+  }
+}
+@container reviewStage (max-height: 590px) {
+  .sessionStage .sessionHead {
+    padding-block: 4px;
+  }
+}
+.statsTabs {
+  max-width: 460px;
+}
+.plotArea {
+  min-width: 0px;
+  margin-top: 20px;
+}
+.bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  height: 200px;
+  padding: 0px 8px 0px 5px;
+  margin: 19px 0px 15px;
+  width: 100%;
+}
+.bars::before {
+  content: "";
+  position: absolute;
+  inset: 0px 0px 29px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to top,
+    var(--coast-studio-line) 0 1px,
+    transparent 1px 25%
+  );
+}
+.bars button,
+.bars .plotBar {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  gap: 10px;
+  min-width: 0px;
+  border-radius: 8px;
+}
+.bars button:hover {
+  background: color-mix(in srgb, var(--coast-studio-wash) 61%, transparent);
+}
+.bars .plotstick {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  flex: 1 1 0%;
+  width: min(80%, 42px);
+  border-radius: 7px 7px 0px 0px;
+  overflow: hidden;
+  min-width: 1px;
+}
+.bars i {
+  display: block;
+  width: 100%;
+  background: var(--coast-studio-sky);
+  border-radius: 6px 6px 0px 0px;
+  min-height: 2px;
+  transform-origin: center bottom;
+}
+.bars i.est {
+  background: var(--coast-studio-switch);
+  min-height: 0px;
+}
+.bars .here i:last-child,
+.bars button:hover i:last-child {
+  background: var(--coast-studio-bright);
+}
+.bars small {
+  font-size: 12px;
+  font-weight: 530;
+  line-height: 19px;
+  white-space: nowrap;
+  color: var(--coast-studio-muted);
+  height: 19px;
+  flex: 0 0 auto;
+}
+.bars .here small {
+  color: var(--coast-studio-sea);
+}
+@container viewport (max-width: 619px) {
+  .bars {
+    height: 175px;
+    gap: 4px;
+  }
+}

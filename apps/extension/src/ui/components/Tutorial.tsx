@@ -20,6 +20,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { AsbPlayerToVideoCommandV2, RequestSubtitlesMessage, RequestSubtitlesResponse } from '@/lib';
 import TutorialBubble from '@/ui/components/TutorialBubble';
 import { isFirefox } from '@/lib/browser-detection';
+import { boldTranslationComponents } from './boldTranslationComponents';
 
 const settingsProvider = new SettingsProvider(new ExtensionSettingsStorage());
 const tabRegistry = new TabRegistry(settingsProvider);
@@ -127,7 +128,7 @@ const LoadSubtitlesDialog: React.FC<{ open: boolean; count?: number; onClose: ()
                 {count === undefined && isMobile && (
                     <Trans
                         i18nKey="ftue.loadSubtitlesMobile"
-                        components={[<b key={0}>Savi</b>, <b key={1}>extensions</b>]}
+                        components={boldTranslationComponents(['Savi', 'extensions'])}
                     />
                 )}
             </DialogContent>
@@ -143,7 +144,7 @@ const SidePanelBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ s
             text={
                 <Trans
                     i18nKey="ftue.sidePanel"
-                    components={[<b key={0}>Side Panel</b>, <b key={1}>navigate</b>, <b key={2}>mine</b>]}
+                    components={boldTranslationComponents(['Side Panel', 'navigate', 'mine'])}
                 />
             }
             onConfirm={onConfirm}
@@ -153,51 +154,39 @@ const SidePanelBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ s
     );
 };
 
-const OverlayBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ show, onConfirm }) => {
-    return (
-        <TutorialBubble
-            show={show}
-            placement="bottom"
-            text={
-                <Trans
-                    i18nKey="ftue.overlay"
-                    components={[
-                        <b key={0}>Video Overlay</b>,
-                        <b key={1}>toggle</b>,
-                        <b key={2}>mine</b>,
-                        <b key={3}>switch playback modes</b>,
-                    ]}
-                />
-            }
-            onConfirm={onConfirm}
-        >
-            <div
-                style={{
-                    position: 'absolute',
-                    top: 55,
-                    left: '50%',
-                    transform: 'translateX(calc(-50% - 85px))',
-                }}
-            />
-        </TutorialBubble>
-    );
-};
+interface OverlayTutorialBubbleProps {
+    show: boolean;
+    onConfirm: () => void;
+    step: 'controls' | 'scroll';
+}
 
-const OverlayScrollBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ show, onConfirm }) => {
+function OverlayTutorialBubble({ show, onConfirm, step }: OverlayTutorialBubbleProps) {
     return (
         <TutorialBubble
             show={show}
             placement="bottom"
             text={
-                <Trans
-                    i18nKey={'ftue.overlayScroll'}
-                    components={[
-                        <b key={0}>Scroll</b>,
-                        <b key={1}>subtitle navigation</b>,
-                        <b key={2}>subtitle offset</b>,
-                        <b key={3}>playback rate</b>,
-                    ]}
-                />
+                step === 'controls' ? (
+                    <Trans
+                        i18nKey="ftue.overlay"
+                        components={boldTranslationComponents([
+                            'Video Overlay',
+                            'toggle',
+                            'mine',
+                            'switch playback modes',
+                        ])}
+                    />
+                ) : (
+                    <Trans
+                        i18nKey={'ftue.overlayScroll'}
+                        components={boldTranslationComponents([
+                            'Scroll',
+                            'subtitle navigation',
+                            'subtitle offset',
+                            'playback rate',
+                        ])}
+                    />
+                )
             }
             onConfirm={onConfirm}
         >
@@ -206,12 +195,12 @@ const OverlayScrollBubble: React.FC<{ show: boolean; onConfirm: () => void }> = 
                     position: 'absolute',
                     top: 55,
                     left: '50%',
-                    transform: 'translateX(calc(-50% + 80px))',
+                    transform: step === 'controls' ? 'translateX(calc(-50% - 85px))' : 'translateX(calc(-50% + 80px))',
                 }}
             />
         </TutorialBubble>
     );
-};
+}
 
 const FinishedDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
     return (
@@ -327,11 +316,13 @@ const Tutorial: React.FC<{ className: string; show: boolean }> = ({ className, s
                                         </IconButton>
                                     )}
                                 </div>
-                                <OverlayBubble
+                                <OverlayTutorialBubble
+                                    step="controls"
                                     show={show && step === Step.overlay}
                                     onConfirm={() => setStep(Step.overlayScrollControl)}
                                 />
-                                <OverlayScrollBubble
+                                <OverlayTutorialBubble
+                                    step="scroll"
                                     show={show && step === Step.overlayScrollControl}
                                     onConfirm={() => setStep(Step.almostDone)}
                                 />

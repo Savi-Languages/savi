@@ -1,0 +1,250 @@
+/* Deleting an episode is irreversible, so the control is quiet until armed:
+   a dim icon that only becomes a labelled, coloured button on the first
+   click. Sized to the same 32px rhythm as the takes/download buttons beside
+   it so the row doesn't reflow when it changes shape. */
+.episode-delete {
+  flex: none;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.episode-delete:hover {
+  background: var(--surface-2);
+}
+
+.episode-delete.confirm {
+  color: var(--danger);
+  border-color: var(--danger);
+  font-size: 12px;
+}
+
+.episode-delete.error {
+  color: var(--danger);
+  border-color: var(--danger);
+  font-weight: 700;
+}
+
+.episode-grades {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.watching-review .episode-grades button {
+  font-size: 0.875rem;
+  min-height: 52px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  padding: 10px 8px;
+}
+
+.review-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+
+.review-actions > .primary-btn {
+  width: 100%;
+  min-height: 48px;
+}
+@media (min-width: 768px) and (min-height: 600px) {
+  .review-stage {
+    flex: none;
+    margin-block: auto;
+  }
+  .review-card {
+    min-height: min(24rem, 45dvh);
+  }
+}
+
+@media (max-height: 470px) {
+  .review-stage {
+    gap: 6px;
+  }
+  .review-card {
+    min-height: 0;
+  }
+  .review-actions {
+    gap: 4px;
+    padding-block: 4px;
+  }
+}
+
+.review-focus-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.review-summary {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  text-align: center;
+}
+
+.review-summary h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.review-summary-total {
+  margin: 0;
+  color: var(--muted);
+}
+
+.review-summary-grades {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+
+.review-summary-grades li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.grade-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.grade-dot.grade-1 {
+  background: #ff6b6b;
+}
+.grade-dot.grade-2 {
+  background: var(--flag);
+}
+.grade-dot.grade-3 {
+  background: var(--accent);
+}
+.grade-dot.grade-4 {
+  background: #6bd98a;
+}
+
+.review-summary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* Flashcard audio replay (SV-22): sits inline with the target-language word,
+   sized to stay a comfortable tap target without crowding the card. */
+.review-replay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  flex-shrink: 0;
+  padding: 6px;
+  min-height: 48px;
+  min-width: 48px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.review-replay:hover {
+  color: var(--accent);
+}
+/* Fetching the real clip. A cold episode costs three range requests, and a
+   button that looks idle for that long reads as broken — the learner presses
+   it again, which records a second encounter for a sentence they have not
+   heard yet. The ring replaces the glyph rather than sitting beside it, so the
+   button does not resize and the line does not reflow mid-read. */
+.review-replay.is-loading > * {
+  visibility: hidden;
+}
+.review-replay.is-loading::after {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: review-replay-spin 0.7s linear infinite;
+}
+.review-replay.is-loading {
+  position: relative;
+  color: var(--accent);
+}
+.review-audio-status {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 0.875em;
+  color: var(--muted);
+}
+@keyframes review-replay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-btn.downloading,
+  .review-replay.is-loading::after {
+    animation: none;
+  }
+}
+
+/* System palettes can map selected and unselected fills to the same color. */
+@media (forced-colors: active) {
+  .line-text [aria-current="true"] {
+    text-decoration: underline double Highlight;
+    text-underline-offset: 0.2em;
+  }
+  :is(button, a, [role="tab"]):is(
+    [aria-current="page"],
+    [aria-current="true"],
+    [aria-pressed="true"],
+    [aria-selected="true"]
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  :is(button, a, [role="tab"]):focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: -3px;
+  }
+}
+
+/* Attention, independently of the learner's vocabulary bucket colour. */
+.line-text .tok.target {
+  text-decoration: underline;
+  text-decoration-color: #c8b8f5;
+  text-decoration-thickness: 0.09em;
+  text-underline-offset: 0.2em;
+  background: rgba(180, 155, 230, 0.12);
+  border-radius: 0.12em;
+}
