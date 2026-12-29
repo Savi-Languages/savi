@@ -684,7 +684,7 @@ dialog.coast-dialog[open] .pref-find + p {
 }
 
 .reading-reader .reading-passage .line-flag-button[aria-pressed="true"] {
-  color: var(--flag);
+  color: var(--coast-warning);
 }
 .reading-reader .reading-passage .line-flag-button[aria-expanded="true"] {
   color: var(--coast-focus);

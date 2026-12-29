@@ -1,5 +1,5 @@
 .reading-dict-reading {
-  color: var(--accent);
+  color: var(--coast-focus);
   font-size: 18px;
   margin: 0 0 8px;
 }
@@ -8,15 +8,15 @@
   gap: 0.75rem;
 }
 .reader-definitions > small {
-  color: var(--muted);
+  color: var(--coast-muted);
   font-size: 0.72rem;
 }
 .reader-meanings {
-  border-inline-start: 3px solid var(--accent);
+  border-inline-start: 3px solid var(--coast-focus);
   padding-inline-start: 1rem;
 }
 .reader-meanings h3 {
-  color: var(--muted);
+  color: var(--coast-muted);
   font-size: 0.75rem;
   font-weight: 650;
   margin: 0.65rem 0 0.25rem;
@@ -30,9 +30,9 @@
   line-height: 1.5;
 }
 .reader-meanings li::marker {
-  color: var(--muted);
+  color: var(--coast-muted);
   font-size: 0.82rem;
 }
 .reader-meanings button {
-  color: var(--accent);
+  color: var(--coast-focus);
 }
