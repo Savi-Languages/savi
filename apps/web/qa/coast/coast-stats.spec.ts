@@ -17,6 +17,13 @@ test("calendar paging and activity details keep independent controls", async ({
   const dialog = page.getByRole("dialog", { name: "Streak calendar" });
   await expect(dialog.getByText("Best in 90 days")).toBeVisible();
   await expect(dialog.getByRole("button", { pressed: true })).toHaveCount(1);
+  await expect(dialog.locator('[aria-current="date"]')).toHaveCount(1);
+  const rest = dialog.getByRole("button", { name: /Rest day/ }).first();
+  await rest.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByText("Rest day · No measured activity"),
+  ).toBeVisible();
   for (let i = 0; i < 3; i++) await click("Earlier dates");
   await expect(
     dialog.getByRole("button", { name: "Earlier dates" }),
@@ -126,4 +133,23 @@ test("current library tools and fallback artwork", async ({ page }) => {
   await expect(page.locator(".heroart .coast-cover-placeholder")).toHaveText(
     "夕暮",
   );
+});
+
+test("personal stats separate saved totals and due cards", async ({
+  page,
+}, info) => {
+  const button = page.getByRole("button", { name: /Personal stats/ });
+  await button.click();
+  await expect(page.getByText("Measured today · 14 min")).toBeVisible();
+  await expect(page.getByText("Known words · 38")).toBeVisible();
+  await expect(page.getByText("Saved · 7", { exact: true })).toBeVisible();
+  const due = page.getByText("Episode cards due · 3");
+  await due.scrollIntoViewIfNeeded();
+  await expect(due).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("personal.png"),
+    animations: "disabled",
+  });
+  await button.click();
+  await expect(due).toHaveCount(0);
 });

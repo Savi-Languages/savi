@@ -10,6 +10,7 @@ test("accepting cloud progress restores it without a new write", async ({
   const confirm = page.getByRole("button", { name: "Use selected position" });
   await expect(confirm).toBeDisabled();
   await page.getByRole("radio", { name: /Cloud copy/ }).check();
+  await expect(page.getByLabel("Position preview")).toContainText("Passage 8");
   await confirm.click();
   await page.getByRole("button", { name: "Book options" }).click();
   await page.getByRole("button", { name: "Book contents" }).click();
@@ -139,11 +140,17 @@ test("a local import uploads once when Reading returns", async ({ page }) => {
 
 test("device position keeps bookmarks from the other copy", async ({
   page,
-}) => {
+}, testInfo) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("soak.appearance", "dark"),
+  );
   await page.goto("/qa/reading.html?conflictProgressOnce");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   const sheet = page.getByRole("dialog", { name: "Choose your place" });
   await sheet.getByRole("radio", { name: /This device/ }).check();
+  await expect(sheet.getByLabel("Position preview")).toContainText("Passage 1");
+  await expect(sheet.getByLabel("Position preview")).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("compare.png") });
   await sheet.getByRole("button", { name: "Use selected position" }).click();
   await expect(sheet).toBeHidden();
   const saved = await page.evaluate(

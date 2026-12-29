@@ -1,3 +1,7 @@
+import { configureSpeechHost } from "@ui/lib/speech";
+import { ReadingRepository } from "@ui/lib/readingRepository";
+import { historyCache } from "@ui/lib/wordHistory";
+import { queue, api, daemonApi } from "@ui/lib/instances";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
@@ -105,7 +109,40 @@ export async function createReviewQaFixture() {
   const largeShelf = new URLSearchParams(location.search).has("largeShelf");
   const coastReview = new URLSearchParams(location.search).has("coastReview");
   const coastMirror = new URLSearchParams(location.search).has("coastMirror");
-  const fixtureCardCount = coastReview ? 15 : 30;
+  const singleCard = new URLSearchParams(location.search).has("singleCard");
+  const replayGrade = new URLSearchParams(location.search).has("replayGrade");
+  if (replayGrade) {
+    Object.assign(window, {
+      gradeQueue: {
+        pending: async () => [...(await queue.pendingEpisodeGrades())],
+        drain: () => queue.drain(api, daemonApi),
+      },
+    });
+  }
+  if (singleCard) items = [base];
+  if (new URLSearchParams(location.search).has("listeningCheck")) {
+    items = [{ ...base, learningKind: "listening" }];
+    configureSpeechHost({
+      available: () => true,
+      ready: () => true,
+      prime: () => {},
+      voices: () => [{ lang: "ja-JP", name: "Fixture", localService: true }],
+      subscribe: () => () => {},
+      speak: async (_text, _lang, start) => {
+        start?.();
+        document.body.dataset.voiceStarted = "yes";
+      },
+      cancel: () => {},
+    });
+    Object.assign(window, {
+      async lineChecks() {
+        const repo = new ReadingRepository();
+        const cache = historyCache(repo.cache, repo.scope, base.lang);
+        return (await cache.load(base.focus)) ?? [];
+      },
+    });
+  }
+  const fixtureCardCount = singleCard ? 1 : coastReview ? 15 : 30;
   if (coastReview) {
     items = Array.from({ length: fixtureCardCount }, (_, i) => {
       const show = i < 10 ? "海辺の手紙" : i < 13 ? "町の声" : "市場の日本語";
@@ -328,6 +365,8 @@ long English text wrapping inside a narrow review card.</p></div></div>`;
     new URLSearchParams(location.search).get("preparing"),
   );
   return {
+    replayGrade,
+    singleCard,
     largeShelf,
     identity,
     line,

@@ -6,6 +6,8 @@ export function serveReviewStudy(
   request: ReviewQaRequest,
 ): Response | Promise<Response> | undefined {
   const {
+    replayGrade,
+    singleCard,
     respond,
     shot,
     coastMirror,
@@ -154,6 +156,27 @@ export function serveReviewStudy(
       ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}`,
     );
     if (old) {
+      if (replayGrade) {
+        // A lost response after the synthetic server committed the rating.
+        // Keep the receipt across a reload to detect a second action ID.
+        const key = "qa.episode-receipt";
+        const prior = sessionStorage.getItem(key);
+        const receipt = JSON.stringify([old.id, body.rating, body.actionId]);
+        if (prior && prior !== receipt) {
+          document.body.dataset.duplicateRating = "true";
+          return respond({}, 409);
+        }
+        sessionStorage.setItem(key, receipt);
+        if (!sessionStorage.getItem("qa.reconnected"))
+          throw new TypeError("Reply lost");
+        document.body.dataset.replayedId = body.actionId;
+      }
+      if (singleCard) {
+        document.body.dataset.episodeGrade = body.rating;
+        document.body.dataset.gradeCount = String(
+          Number(document.body.dataset.gradeCount ?? 0) + 1,
+        );
+      }
       const updated = {
         ...old,
         state: body.rating === "admit" ? "scheduled" : old.state,

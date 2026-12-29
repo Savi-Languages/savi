@@ -6,6 +6,7 @@ export function serveReadingLibrary(
   request: ReadingQaRequest,
 ): Response | Promise<Response> | undefined {
   const { fixtureOptions, respond, practiceFixture } = fixture;
+  const { wordHistory, firstEncounter } = fixture;
   const { path, method, body, url } = request;
   if (fixtureOptions.has("alignmentRecovery")) {
     if (path === "/v2/reading/tools")
@@ -50,6 +51,46 @@ export function serveReadingLibrary(
       503,
     );
   if (path === "/v2/settings") return respond({ settings: fixture.settings });
+  if (wordHistory && path === "/v2/words/ja/history") {
+    return (async () => {
+      if (sessionStorage.getItem("qa.history-offline")) throw Error("Offline");
+      if (sessionStorage.getItem("qa.history-hold")) {
+        sessionStorage.setItem("qa.history-pending", "yes");
+        await new Promise<void>((resolve) =>
+          window.addEventListener("qa:release-history", () => resolve(), {
+            once: true,
+          }),
+        );
+        sessionStorage.removeItem("qa.history-pending");
+      }
+      const contact = {
+        id: "hear",
+        kind: "encounter",
+        at: firstEncounter + 180000,
+      };
+      const recall = {
+        id: "grade",
+        kind: "rating",
+        direction: "comprehension",
+        sense: "same",
+        meaning: "same",
+        rating: 3,
+        at: firstEncounter + 86400000,
+      };
+      return respond({
+        events:
+          body.term === "同じ"
+            ? [
+                contact,
+                recall,
+                { id: "reply", kind: "reply", at: firstEncounter + 172800000 },
+                contact,
+                recall,
+              ]
+            : [],
+      });
+    })();
+  }
   if (fixtureOptions.has("vocabulary") && path === "/v2/events") {
     const batches = JSON.parse(sessionStorage.getItem("qa.events") ?? "[]");
     batches.push(body);

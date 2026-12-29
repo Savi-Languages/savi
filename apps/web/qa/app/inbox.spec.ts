@@ -1,0 +1,163 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function openInbox(page: Page) {
+  await page.goto("/qa/reading.html?shows&library");
+  await page
+    .getByRole("button", { name: "Import", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /Immersion inbox/ }).click();
+}
+
+test("inbox keeps links private until import", async ({ page }, info) => {
+  const remote: string[] = [];
+  await page.route("https://example.test/**", (route) => {
+    remote.push(route.request().url());
+    return route.abort();
+  });
+  const open = () => openInbox(page);
+  await open();
+  const link = "https://example.test/video";
+  const add = async () => {
+    await page.getByLabel("Link or text").fill(link);
+    await page.getByRole("button", { name: "Save in inbox" }).click();
+    await expect(page.getByText("Pending (1)")).toBeVisible();
+  };
+  await add();
+  await open();
+  await add();
+  await page.getByRole("button", { name: /^Link.txt/ }).click();
+  await expect(page.getByText(link)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("inbox.png") });
+  await page.getByRole("button", { name: "Keep in inbox" }).click();
+  await page.getByRole("button", { name: "Remove Link.txt" }).click();
+  await expect(page.getByText("Pending (0)")).toBeVisible();
+  expect(remote).toEqual([]);
+  await page.getByLabel("Link or text").fill("今日は晴れです。");
+  await page.getByRole("button", { name: "Save in inbox" }).click();
+  await page.getByRole("button", { name: /^Passage.txt/ }).click();
+  await page.getByRole("button", { name: "Review import" }).click();
+  await expect(page.getByLabel("Text or aligned transcript")).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Paste", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Add to my library" }).click();
+  await expect(page.getByRole("article", { name: "Book text" })).toBeVisible();
+  await open();
+  await expect(page.getByText("Pending (0)")).toBeVisible();
+});
+
+test("a failed delete rolls back in IndexedDB and can be retried", async ({
+  page,
+}) => {
+  await openInbox(page);
+  const content = "Synthetic text saved for review.";
+  await page.getByLabel("Link or text").fill(content);
+  await page.getByRole("button", { name: "Save in inbox" }).click();
+  await expect(page.getByText("Pending (1)")).toBeVisible();
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (key) {
+      if (typeof key === "string" && key.includes(":inbox:item:")) {
+        IDBObjectStore.prototype.delete = original;
+        throw Error("Synthetic interrupted delete");
+      }
+      return original.call(this, key);
+    };
+  });
+  const remove = page.getByRole("button", { name: "Remove Passage.txt" });
+  await remove.click();
+  await expect(page.getByText("Synthetic interrupted delete")).toBeVisible();
+  await openInbox(page);
+  await page.getByRole("button", { name: /^Passage.txt/ }).click();
+  await expect(page.getByText(content)).toBeVisible();
+  await page.getByRole("button", { name: "Keep in inbox" }).click();
+  await remove.click();
+  await expect(page.getByText("Pending (0)")).toBeVisible();
+  await openInbox(page);
+  await expect(remove).toHaveCount(0);
+});
+
+test("adding a file leaves unfinished text in the inbox composer", async ({
+  page,
+}) => {
+  await openInbox(page);
+  const composer = page.getByLabel("Link or text");
+  await composer.fill("A separate thought.");
+  await page.getByLabel("Choose a file").setInputFiles({
+    name: "Other.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("The file contents."),
+  });
+  await expect(page.getByText("Pending (1)")).toBeVisible();
+  await expect(composer).toHaveValue("A separate thought.");
+  await page.getByRole("button", { name: "Save in inbox" }).click();
+  await expect(page.getByText("Pending (2)")).toBeVisible();
+  await expect(composer).toHaveValue("");
+  await openInbox(page);
+  await page.getByRole("button", { name: /^Passage.txt/ }).click();
+  await expect(page.getByText("A separate thought.")).toBeVisible();
+});
+
+test("screenshot import needs a transcript and approval", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await openInbox(page);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 300;
+    canvas.height = 64;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#faf6ed";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#222";
+    context.font = "20px sans-serif";
+    context.fillText("A word on a page.", 12, 38);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.getByLabel("Choose a file").setInputFiles({
+    name: "Screenshot_" + "123456789".repeat(9) + ".png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  const row = page.getByRole("button", { name: /^Screenshot_/ });
+  await expect(row).toBeVisible();
+  const fits = () =>
+    page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <= window.innerWidth &&
+        Array.from(document.querySelectorAll(".coast-inbox button")).every(
+          (button) => button.getBoundingClientRect().right <= window.innerWidth,
+        ),
+    );
+  await page.screenshot({ path: info.outputPath("list.png") });
+  await expect.poll(fits).toBe(true);
+  const remove = page.getByRole("button", { name: /^Remove Screenshot_/ });
+  expect(
+    await remove.evaluate((button) => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      return range.getClientRects().length;
+    }),
+  ).toBe(1);
+  await row.click();
+  const image = page.getByRole("img", { name: "Shared screenshot" });
+  await expect(image).toHaveJSProperty("naturalWidth", 300);
+  const review = page.getByRole("button", { name: "Review import" });
+  await expect(review).toBeDisabled();
+  const text = page.getByLabel("Text from screenshot");
+  await text.fill("   ");
+  await expect(review).toBeDisabled();
+  await text.fill("A word on a page.");
+  await expect.poll(fits).toBe(true);
+  await page.screenshot({ path: info.outputPath("screenshot.png") });
+  await review.click();
+  await expect(page.getByText("Screenshot.txt", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add to my library" }).click();
+  await expect(page.getByRole("article", { name: "Book text" })).toContainText(
+    "A word on a page.",
+  );
+  await openInbox(page);
+  await expect(page.getByText("Pending (0)")).toBeVisible();
+});

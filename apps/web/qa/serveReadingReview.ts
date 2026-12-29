@@ -32,10 +32,12 @@ export function serveReadingReview(
     path === "/v2/watch-review/scene" &&
     method === "POST"
   ) {
+    if (body.task !== "feedback" && "response" in body)
+      throw Error("Only feedback can include a reply.");
     return respond({
       model: "Practice fixture",
       answer: {
-        sourceIds: body.task === "search" ? [body.lines[0].id] : [],
+        sourceIds: [body.lines[0].id],
         explanation:
           body.task === "search"
             ? "Use お願いします to make a polite request."
@@ -59,6 +61,26 @@ export function serveReadingReview(
         Array.from(knownFixtureWords, (word) => [word, "known"]),
       ),
     });
+  if (
+    fixtureOptions.has("auditSaves") &&
+    path.startsWith("/v2/watch-review") &&
+    method !== "GET"
+  ) {
+    const key = "qa.bookmark-writes";
+    const writes = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    sessionStorage.setItem(
+      key,
+      JSON.stringify([
+        ...writes,
+        {
+          method,
+          path,
+          rating: body.rating,
+          actionId: body.actionId,
+        },
+      ]),
+    );
+  }
   if (path === "/v2/watch-review" && method === "GET")
     return respond({ items });
   if (path === "/v2/watch-review" && method === "POST") {
@@ -73,6 +95,18 @@ export function serveReadingReview(
     return respond(item);
   }
   if (path.startsWith("/v2/watch-review/") && method === "PUT") {
+    if (["save_bookmark", "remove_bookmark"].includes(body.rating)) {
+      if (fixture.failBookmark) {
+        fixture.failBookmark = false;
+        return respond({ error: "Fixture bookmark outage" }, 503);
+      }
+      const row = items.find(
+        (v) => (v as { id: string }).id === path.split("/").at(-1),
+      ) as { bookmarked?: boolean } | undefined;
+      if (!row) return respond({ error: "Unknown bookmark" }, 404);
+      row.bookmarked = body.rating === "save_bookmark";
+      return respond(row);
+    }
     const item = items.at(-1) as { focus?: string } | undefined;
     if (fixtureOptions.has("colorStates") && body.rating === "already_known") {
       if (item?.focus) knownFixtureWords.add(item.focus);

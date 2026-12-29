@@ -101,14 +101,26 @@ test("placement, saving, grading and undo", async ({ page }, info) => {
   await page.getByRole("button", { name: /Remembered/ }).click();
   await reveal.click();
   await page.getByRole("button", { name: /Remembered/ }).click();
-  const result = await page.evaluate(() => {
-    const key = Object.keys(localStorage).find((k) =>
-      k.startsWith("savi:recall:"),
-    );
-    return key && JSON.parse(localStorage.getItem(key)!).reading;
+  const recall = () =>
+    page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) =>
+        k.startsWith("savi:recall:"),
+      );
+      return key && JSON.parse(localStorage.getItem(key)!).reading;
+    });
+  await expect(
+    page.getByRole("heading", { name: "Session complete" }),
+  ).toBeVisible();
+  await expect.poll(recall).toMatchObject({
+    train: { n: 1, actual: 1 },
+    holdout: { n: 0, actual: 0 },
   });
-  expect(result.train).toMatchObject({ n: 1, actual: 1 });
-  expect(result.holdout).toMatchObject({ n: 1, actual: 1 });
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(recall).toMatchObject({
+    train: { n: 1, actual: 1 },
+    holdout: { n: 1, actual: 1 },
+  });
+  const result = await recall();
   // Eleven unknown answers should lower the initial 70% estimate.
   expect(result.train.raw).toBeLessThan(0.7);
   await page.goto(url);

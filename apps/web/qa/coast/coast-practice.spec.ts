@@ -17,7 +17,9 @@ async function openPractice(page: Page) {
 }
 
 test("Practice playback, search, feedback and consent", async ({ page: p }) => {
-  await p.goto("/qa/reading.html?shows&library&coastHome&practice");
+  // The daemon adds the capture ID to its media URL, so use the local
+  // HTTP clip. A blob URL with an appended query cannot be played.
+  await p.goto("/qa/reading.html?shows&library&coastHome&practice&slowAudio");
   const action = async (name: string) => {
     await p
       .getByRole("button", { name, exact: true })
@@ -94,9 +96,22 @@ test("Practice playback, search, feedback and consent", async ({ page: p }) => {
     .waitFor({ timeout: 8000 });
   await action("Back to Practice");
   await jump(/Try a reply/);
+  await action("Skip speaking");
+  await action("Practice aloud");
   await action("Give me a situation");
   await p.getByText("Order a cup of tea.").waitFor({ timeout: 8000 });
-  await p.getByLabel("Your response").fill("紅茶をお願いします。");
+  const reply = p.getByLabel("Your response");
+  await reply.fill("An unsent reply");
+  await action("Give me a situation");
+  const dialog = p.getByRole("dialog", { name: "Replace your draft?" });
+  await expect(dialog).toBeVisible();
+  await action("Keep writing");
+  await expect(dialog).toHaveCount(0);
+  await expect(reply).toHaveValue("An unsent reply");
+  await action("Give me a situation");
+  await action("Replace draft");
+  await expect(reply).toHaveValue("");
+  await reply.fill("紅茶をお願いします。");
   await action("Get feedback");
   await p.getByText(/For a polite request/).waitFor({ timeout: 8000 });
   await action("Back to Practice");

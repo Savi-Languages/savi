@@ -8,6 +8,7 @@ import { createReadingEpisodeFixtures } from "./readingEpisodeFixtures";
 export function createReadingQaFixture() {
   const episodes = createReadingEpisodeFixtures();
   const { fixtureOptions, wordDialog, showEpisodes } = episodes;
+  const { showSidecar, savedRecording } = episodes;
   const ID = "11111111-1111-4111-8111-111111111111";
   const coastHome = fixtureOptions.has("coastHome");
   const coastListen = coastHome || fixtureOptions.has("coastListen");
@@ -157,6 +158,11 @@ export function createReadingQaFixture() {
         });
       }
     }
+    if (fixtureOptions.has("longMoment")) {
+      const repeated = "灯台の光が見えた。" + "Harbour".repeat(9);
+      records[0].document.sentences[1].text = repeated;
+      records[0].document.sentences[2].text = repeated;
+    }
   }
   if (fixtureOptions.has("expression") && records[0]?.document.id === ID) {
     records[0].document.sentences[0] = {
@@ -186,28 +192,105 @@ export function createReadingQaFixture() {
   let settings: Record<string, { value: unknown; updatedAtMs: number }> =
     JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
   const items: unknown[] = [];
+  const wordHistory = fixtureOptions.has("wordHistory");
+  const firstEncounter = Date.UTC(2025, 4, 14, 12);
+  if (fixtureOptions.has("videoStudy")) {
+    // Three confirmed actions on the second occurrence of the same cue.
+    const episode = showEpisodes[0];
+    const cue = showSidecar.lines[1];
+    const removed = fixtureOptions.has("removedCue");
+    for (const [focus, state, feedback] of [
+      ["言葉", "bookmark", null],
+      ["同じ", "scheduled", null],
+      ["一度", "bookmark", "already_known"],
+    ] as const) {
+      const bookmark = {
+        id: "video-" + focus,
+        lang: "ja",
+        show: episode.show,
+        episodeId: removed ? "removed-source" : episode.captureId,
+        episodeTitle: removed ? "Deleted private recording" : episode.title,
+        lineText: removed ? "Deleted private example" : cue.text,
+        lineStartMs: cue.sourceStartMs,
+        lineEndMs: cue.sourceStartMs + cue.endMs - cue.startMs,
+        focus,
+        meaning: wordHistory && focus === "同じ" ? "same" : "",
+        state: "bookmark",
+        reason: "Saved while watching",
+        kind: "bookmark",
+        bookmarked: true,
+        dismissed: false,
+        createdAtMs: wordHistory ? firstEncounter + 60000 : 1000,
+      };
+      items.push(bookmark);
+      if (wordHistory && focus === "同じ") {
+        const doc = records[0].document;
+        const text = "同じ場所で待つ。";
+        doc.sentences[1] = { text, startMs: 4000, endMs: 9000 };
+        items.push(
+          {
+            ...bookmark,
+            id: "early",
+            kind: "hover",
+            lineStartMs: 10000,
+            lineEndMs: 13000,
+            createdAtMs: firstEncounter,
+          },
+          {
+            ...bookmark,
+            id: "book",
+            episodeId: "reading:" + ID + ":1",
+            episodeTitle: doc.title,
+            lineText: text,
+            lineStartMs: 4000,
+            lineEndMs: 9000,
+            createdAtMs: firstEncounter + 90000,
+          },
+        );
+      }
+      // A legacy target and an explicit bookmark can share a source.
+      // Listening alone does not put vocabulary in review.
+      items.push({
+        ...bookmark,
+        id: "target-" + focus,
+        kind: "learn",
+        learningKind: focus === "言葉" ? "listening" : "vocabulary",
+        state: focus === "言葉" ? "scheduled" : state,
+        feedback,
+        dismissed: !!feedback,
+        createdAtMs: 900,
+      });
+    }
+  }
   const knownFixtureWords = new Set<string>();
   if (fixtureOptions.has("searchItems")) {
     if (fixtureOptions.has("savedOrigin")) {
       records[0].progress.audioMs = 0;
       records[0].progress.sentence = 0;
     }
+    const cue = showSidecar.lines[1];
     const item = {
       id: "search-word",
-      episodeId: coastHome ? "reading:" + ID + ":1" : "qa-episode",
-      lineStartMs: 4000,
-      lineEndMs: 9000,
-      episodeTitle: "夕暮れの灯台",
+      episodeId: coastHome ? "reading:" + ID + ":1" : showEpisodes[0].id,
+      lineStartMs: coastHome ? 4000 : cue.sourceStartMs,
+      lineEndMs: coastHome ? 9000 : cue.sourceStartMs + cue.endMs - cue.startMs,
+      episodeTitle: coastHome ? "夕暮れの灯台" : showEpisodes[0].title,
       lang: "ja",
       focus: "鏡",
       meaning: "mirror",
-      lineText: coastHome
-        ? records[0].document.sentences[1].text
-        : "海は鏡のようだった。",
+      lineText: coastHome ? records[0].document.sentences[1].text : cue.text,
       state: "bookmark",
       kind: "bookmark",
       createdAtMs: Date.now(),
     };
+    if (savedRecording) {
+      items.push({
+        ...item,
+        id: "replaced-recording",
+        focus: "古い",
+        lineText: "古い字幕のようだった。",
+      });
+    }
     if (coastHome && fixtureOptions.has("coastSaved")) {
       item.meaning = "かがみ · mirror";
       const story = records[0].document.sentences;
@@ -235,6 +318,30 @@ export function createReadingQaFixture() {
           meaning,
           createdAtMs: item.createdAtMs - i - 1,
         });
+      });
+    }
+    if (fixtureOptions.has("duplicateSave")) {
+      const phrase = {
+        ...item,
+        id: "saved-phrase",
+        focus: "海の鏡",
+        meaning: "sea mirror",
+        reason: "Saved phrase",
+      };
+      items.push(phrase, {
+        ...phrase,
+        id: "prior-phrase",
+        reason: "",
+        kind: "learn",
+        state: "scheduled",
+        show: "Distant shore",
+      });
+      items.push({
+        ...item,
+        id: "prior-study",
+        kind: "learn",
+        state: "scheduled",
+        show: "Old Harbour",
       });
     }
     items.push(item, {
@@ -355,6 +462,8 @@ export function createReadingQaFixture() {
   let drivePending = false;
   return {
     ...episodes,
+    wordHistory,
+    firstEncounter,
     ID,
     coastHome,
     coastListen,

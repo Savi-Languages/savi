@@ -1,14 +1,20 @@
 import { rainInPassage } from "../readingLookups";
 import { test, type Page } from "@playwright/test";
 
+export function usesHttpAudio(mode: string) {
+  // Episode audio carries a capture query. Adding one to a blob URL
+  // invalidates it. Windows WebKit also needs HTTP for reading clips.
+  return (
+    mode === "episode" ||
+    (process.platform === "win32" &&
+      test.info().project.use.browserName === "webkit")
+  );
+}
+
 async function open(page: Page, mode: string, flags = "") {
-  // WebKit on Windows needs HTTP audio, including in word-clip playback.
-  const httpAudio =
-    process.platform === "win32" &&
-    test.info().project.use.browserName === "webkit";
   await page.goto(
     `/qa/reading.html?wordDialog=${mode}&ankiFilePreview${flags}` +
-      (httpAudio ? "&httpAudio" : ""),
+      (usesHttpAudio(mode) ? "&httpAudio" : ""),
   );
   if (mode === "reading") {
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();

@@ -1,4 +1,4 @@
-import { open } from "./word-dialog-parity.testFixtures";
+import { open, usesHttpAudio } from "./word-dialog-parity.testFixtures";
 import { rainInPassage } from "../readingLookups";
 import { test, expect } from "@playwright/test";
 import { waitForAudioProgress } from "../audioProgress";
@@ -89,6 +89,10 @@ for (const mode of ["reading", "episode"]) {
     ).toBeVisible();
     await sheet.getByRole("button", { name: "Play sentence" }).click();
     const audio = page.locator("audio").first();
+    if (mode === "episode") {
+      const src = await audio.evaluate((e: HTMLAudioElement) => e.src);
+      expect(new URL(src).searchParams.get("capture")).toBe("qa-capture-1");
+    }
     await waitForAudioProgress(audio, 2);
     await expect
       .poll(() =>
@@ -163,6 +167,8 @@ for (const mode of ["reading", "episode"]) {
     const sheet = await open(page, mode);
     const native = await sheet.elementHandle();
     const quote = await sheet.locator(".reading-quote").elementHandle();
+    await expect(sheet.getByLabel("Kanji and mnemonics")).toContainText("雨");
+    await expect(sheet.locator(".reading-quote")).toBeInViewport({ ratio: 1 });
     await sheet.getByRole("button", rainInPassage).first().click();
     expect(await native!.evaluate((el) => el.isConnected)).toBe(true);
     expect(await quote!.evaluate((el) => el.isConnected)).toBe(true);
@@ -320,7 +326,9 @@ test(
         });
       };
     });
-    await page.goto("/qa/reading.html");
+    await page.goto(
+      "/qa/reading.html" + (usesHttpAudio("reading") ? "?httpAudio" : ""),
+    );
     await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
     await page
       .getByRole("button", { name: /雨.*look up/ })
@@ -343,13 +351,14 @@ test(
     await play.click();
     const audio = page.locator("audio");
     await expect
-      .poll(() => audio.evaluate((el) => el.currentTime))
+      .poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime))
       .toBeGreaterThan(0.1);
     await expect(dialog.getByRole("alert")).toHaveCount(0);
     await expect
       .poll(() =>
         audio.evaluate(
-          (el) => el.paused && Math.abs(el.currentTime - 1) < 0.28,
+          (el: HTMLAudioElement) =>
+            el.paused && Math.abs(el.currentTime - 1) < 0.28,
         ),
       )
       .toBe(true);

@@ -9,6 +9,7 @@ import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
 import { readingReviewItem } from "@ui/lib/readingStudy";
 import { ReadingAnkiQueue } from "@ui/lib/readingLocalTools";
 import { ReadingRepository } from "@ui/lib/readingRepository";
+import AssistantAccess from "@ui/views/AssistantAccess";
 import { resetAppLang } from "@ui/lib/appLang";
 import SaviApp from "@ui/App";
 import { navigate } from "@ui/lib/navigation";
@@ -28,6 +29,8 @@ import { serveReadingAssistance } from "./serveReadingAssistance";
 import { serveReadingReview } from "./serveReadingReview";
 const fixture = createReadingQaFixture();
 const {
+  wordHistory,
+  firstEncounter,
   fixtureOptions,
   wordDialog,
   showFixture,
@@ -82,6 +85,11 @@ function App() {
   const [reportOpen, setReportOpen] = useState(false);
   const [choosingCapture, setChoosingCapture] = useState(false);
   const readingLibrary = useReadingLibraryState(route.page === "reading");
+  if (
+    fixtureOptions.has("assistantPilot") &&
+    !(route.page === "reading" && route.bookId)
+  )
+    return <AssistantAccess lang="ja" />;
   if (wordDialog === "episode") {
     const episode = {
       ...showEpisodes[0],
@@ -209,6 +217,38 @@ const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(coastHome ? 42 : coastListen ? 37 : 12))
   .then(async () => {
+    if (wordHistory) {
+      const { recordLineCheck } = await import("@ui/lib/wordHistory");
+      const word = { lang: "ja", focus: "同じ" };
+      await recordLineCheck(
+        { ...word, id: "book" },
+        "read",
+        firstEncounter + 120000,
+        "reading",
+        3,
+      );
+      await recordLineCheck(
+        { ...word, id: "video-同じ:listening" },
+        "hear",
+        firstEncounter + 180000,
+        "listening",
+        1,
+      );
+    }
+    if (fixtureOptions.has("repeatCue")) {
+      const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
+      await new ReadingStudyCache(repository).saveDictionary("ja", "言葉", {
+        lang: "ja",
+        term: "言葉",
+        entries: [
+          {
+            kanji: ["言葉"],
+            readings: ["ことば"],
+            senses: [{ pos: [], glosses: ["word", "expression"] }],
+          },
+        ],
+      });
+    }
     if (fixtureOptions.has("restoreV3Translation")) {
       const key = `account:${repository.scope}:reading-study-v1:translations`;
       const rows =

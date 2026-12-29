@@ -157,6 +157,18 @@ export function serveReadingCoast(
       ],
     });
   }
+  if (fixtureOptions.has("library") && path === "/v2/stats/personal") {
+    const query = url.searchParams;
+    return respond({
+      lang: query.get("lang"),
+      fromMs: Number(query.get("fromMs")),
+      toMs: Number(query.get("toMs")),
+      measuredMs: 840000,
+      known: 38,
+      saved: 7,
+      due: 3,
+    });
+  }
   if (fixtureOptions.has("library") && path === "/v2/stats/engagement") {
     const buckets = [12, 25, 8, 31, 17, 20, 14]
       .flatMap((minutes, index) =>

@@ -7,6 +7,7 @@ export function serveReviewCollection(
 ): Response | Promise<Response> | undefined {
   const { base, respond, qaActivity, legacyReview, changes, decisionPreview } =
     fixture;
+  const { replayGrade } = fixture;
   const { path, init, body, url } = request;
   if (path === "/v2/watch-review/discover")
     return (async () => {
@@ -67,6 +68,13 @@ export function serveReviewCollection(
     return respond({ ok: true, eventId: body.eventId, lemmas: 1 });
   }
   if (path === "/v2/events") {
+    if (replayGrade && body.encounters?.[0]?.source === "review:episode") {
+      if (!sessionStorage.getItem("qa.reconnected"))
+        throw new TypeError("Offline");
+      const log = document.body.dataset;
+      log.contactId = body.encounters[0].id;
+      log.contactCount = String(Number(log.contactCount ?? 0) + 1);
+    }
     qaActivity.sessions.push(
       ...(Array.isArray(body.sessions) ? body.sessions : []),
     );

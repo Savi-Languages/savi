@@ -73,11 +73,15 @@ test("a follow-up uses the card reading and keeps its source", async ({
   ).toBeVisible();
   const ask = details.getByRole("button", { name: "Ask a follow-up" });
   await expect(ask).toBeInViewport();
-  await details.getByRole("button", { name: "Card display settings" }).click();
+  const settings = details.getByRole("button", {
+    name: "Card display settings",
+  });
+  await settings.click();
   const options = page.getByRole("dialog", { name: "Card display settings" });
   await expect(options.getByText("Pitch accent")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(options).toHaveCount(0);
+  await expect(settings).toBeFocused();
   await ask.click();
   const sheet = page.getByRole("dialog", { name: "Ask a follow-up" });
   await sheet.getByRole("button", { name: "How do I read it?" }).click();
@@ -86,6 +90,7 @@ test("a follow-up uses the card reading and keeps its source", async ({
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await expect(details).toBeVisible();
+  await expect(ask).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   await expect(trigger).toBeFocused();

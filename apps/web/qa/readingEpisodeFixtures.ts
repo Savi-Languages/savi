@@ -123,14 +123,20 @@ export function createReadingEpisodeFixtures() {
     });
   }
   const soundCues = fixtureOptions.has("soundCues");
+  const coastHome = fixtureOptions.has("coastHome");
+  const savedRecording = fixtureOptions.has("searchItems") && !coastHome;
   const cueText = (n: number) =>
-    practiceFixture
-      ? n === 0
-        ? "「今日は何にしますか。」"
-        : "「紅茶をお願いします。」"
-      : soundCues && n === 2
-        ? "（エンジン音）"
-        : `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
+    fixtureOptions.has("repeatCue") && (n === 0 || n === 2)
+      ? "同じ言葉をもう一度。"
+      : practiceFixture
+        ? n === 0
+          ? "「今日は何にしますか。」"
+          : "「紅茶をお願いします。」"
+        : soundCues && n === 2
+          ? "（エンジン音）"
+          : savedRecording && n === 2
+            ? "海は鏡のようだった。"
+            : `第${n + 1}節。雨が止んだ。猫が静かな道を歩いている。`;
   const showSidecar = {
     title: fixtureOptions.has("legacyPosition") ? "夕暮れの灯台" : "QA episode",
     source: "fixture",
@@ -173,6 +179,7 @@ export function createReadingEpisodeFixtures() {
       return `${time(10 + i * 4)} --> ${time(13 + i * 4)}\n${cueText(i)}`;
     }).join("\n\n");
   return {
+    savedRecording,
     fixtureOptions,
     wordDialog,
     showFixture,

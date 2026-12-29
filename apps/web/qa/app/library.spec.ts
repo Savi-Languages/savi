@@ -1,3 +1,4 @@
+import { readingWavBytes } from "../readingWav";
 import { test, expect } from "@playwright/test";
 
 test("Home opens one reader and returns to Home", async ({ page }) => {
@@ -178,7 +179,12 @@ test("Search opens saved lines and filters other languages", async ({
   await expect(dialog.getByRole("button", { name: /miroir/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Lines", exact: true }).click();
   await dialog.getByRole("searchbox").fill("ようだった");
-  await dialog.getByRole("button", { name: /海は鏡/ }).click();
+  const saved = dialog.locator("section").filter({
+    has: page.getByRole("heading", { name: "Saved lines" }),
+  });
+  await expect(saved.getByRole("button", { name: /海は鏡/ })).toBeVisible();
+  await expect(dialog.getByText(/古い字幕/)).toHaveCount(0);
+  await saved.getByRole("button", { name: /海は鏡/ }).click();
   await expect(
     page.getByRole("dialog", { name: "Encounter history", exact: true }),
   ).toBeVisible();
@@ -279,11 +285,15 @@ test("Saved encounters open the selected line in either mode", async ({
   await button("Read").click();
   await expect(button("Read")).toHaveAttribute("aria-pressed", "true");
   await button("Back to Saved").click();
-  await item.click();
+  const history = page.getByRole("dialog", { name: "Encounter history" });
+  await expect(history).toContainText("鏡");
   await button("Listen").click();
   await expect(page.locator(".reader-timeline input")).toHaveValue("4000");
   await expect(page.locator(".coast-listen-copy")).toContainText("鏡");
   await button("Back to Saved").click();
+  await expect(history).toContainText("鏡");
+  await page.keyboard.press("Escape");
+  await expect(history).toHaveCount(0);
   await expect(item).toBeVisible();
 });
 
@@ -330,6 +340,15 @@ test("remove only a download without losing the episode", async ({ page }) => {
   const download = info.getByRole("button", { name: "Download for offline" });
   await download.click();
   await expect(info.getByRole("button", { name: /Downloaded/ })).toBeVisible();
+  await info.getByRole("button", { name: /Playback source/ }).click();
+  const source = page.getByRole("dialog", { name: "Playback source" });
+  await expect(
+    source.getByRole("button", { name: /^On device/ }),
+  ).toBeEnabled();
+  await expect(
+    source.getByRole("button", { name: /^Original capture/ }),
+  ).toBeEnabled();
+  await source.getByRole("button", { name: /Close Playback source/ }).click();
   const open = info.getByRole("button", { name: /^Delete / });
   await open.click();
   const remove = page.getByRole("dialog", { name: "Remove recording" });
@@ -342,4 +361,129 @@ test("remove only a download without losing the episode", async ({ page }) => {
   await open.click();
   await expect(only).toHaveCount(0);
   await expect(remove).toContainText("夕暮れの灯台");
+});
+
+test("Downloads filters and opens the saved transcript offline", async ({
+  page,
+  browserName,
+}, info) => {
+  const calls: string[] = [];
+  await page.route("**/v2/episodes/**", (route) => {
+    calls.push(route.request().url());
+    return route.request().url().endsWith("/audio")
+      ? route.fulfill({
+          body: Buffer.from(readingWavBytes()),
+          contentType: "audio/wav",
+        })
+      : route.fulfill({
+          json: {
+            title: "夕暮れの灯台",
+            lang: "ja",
+            lines: [
+              { index: 0, text: "灯台の光", startMs: 0, endMs: 1200 },
+              { index: 1, text: "海の声", startMs: 2000, endMs: 9000 },
+            ],
+          },
+        });
+  });
+  await page.goto("/qa/reading.html?shows&library&coastShelf");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Downloads").click();
+  const filter = page.getByRole("group", { name: "Show downloads" });
+  await expect(filter.getByRole("button", { pressed: true })).toHaveText(
+    "On device",
+  );
+  await button("Updates").click();
+  await expect(page.getByText("No updates found.")).toBeVisible();
+  await button("All").click();
+  const entry = page
+    .locator(".download-page article")
+    .filter({
+      hasText: "夕暮れの灯台",
+    })
+    .first();
+  await entry.getByRole("button", { name: "Download audio" }).click();
+  await expect(entry.getByText("Remove download")).toBeVisible({
+    timeout: 30000,
+  });
+  await button("On device").click();
+  await expect(entry).toBeVisible();
+  await expect(entry.getByText("Update available")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("downloads.png") });
+  // Some WebKit builds lack a media backend. Check the fixture separately
+  // so unsupported audio cannot hide a saved-file or playback regression.
+  const decoder = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+    const audio = new Audio();
+    try {
+      return await new Promise<boolean>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(Error("Audio probe timed out")),
+          20000,
+        );
+        audio.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        audio.onerror = () => {
+          clearTimeout(timer);
+          if (audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
+            resolve(false);
+          else reject(Error(audio.error?.message || "Audio probe failed"));
+        };
+        audio.src = url;
+      });
+    } finally {
+      audio.removeAttribute("src");
+      audio.load();
+      URL.revokeObjectURL(url);
+    }
+  }, Buffer.from(readingWavBytes()).toString("base64"));
+  calls.length = 0;
+  // WebKit's offline emulation can block local blob media. Deny every
+  // HTTP request directly so local playback still has to use saved bytes.
+  await page.route(/^https?:/, (route) => {
+    calls.push(route.request().url());
+    return route.abort();
+  });
+  if (browserName !== "webkit") await page.context().setOffline(true);
+  await button("Offline mix").click();
+  await button("Build mix").click();
+  await expect(page.getByText("0:08 total · 0:00 saved")).toBeVisible();
+  if (decoder) {
+    await button("Play mix").click();
+    await expect(page.getByText(/2 of 2 ·/)).toBeVisible({ timeout: 15000 });
+    const seek = page.getByRole("slider", { name: "Clip position" });
+    await expect
+      .poll(async () => Number(await seek.inputValue()))
+      .toBeGreaterThan(0);
+    await button("Pause mix").click();
+    await seek.fill("0");
+    await seek.fill("6999");
+    await expect(seek).toHaveValue("6999");
+    await page.keyboard.press("Escape");
+    await button("Offline mix").click();
+    await expect(seek).toHaveValue("6999");
+    await page.screenshot({
+      path: info.outputPath("offline-mix.png"),
+      animations: "disabled",
+    });
+    await button("Skip").click();
+    await expect(page.getByText("Mix complete")).toBeVisible();
+  } else {
+    info.annotations.push({
+      type: "media capability",
+      description: "The browser cannot decode the independent WAV fixture.",
+    });
+    await expect(page.getByRole("alert")).toContainText("Could not play");
+    await button("Skip").click();
+    await button("Skip").click();
+    await expect(page.getByText("Mix complete")).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await entry.getByRole("button", { name: /夕暮れの灯台/ }).click();
+  await expect(page.getByText("灯台の光").first()).toBeVisible();
+  expect(calls.filter((url) => url.endsWith("/audio"))).toEqual([]);
 });

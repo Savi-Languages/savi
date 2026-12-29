@@ -1,5 +1,58 @@
 import { expect, test, type Page } from "@playwright/test";
 
+for (const prompt of [false, true]) {
+  test(
+    "listening evidence with voice " +
+      (prompt ? "before" : "after") +
+      " reveal",
+    async ({ page }) => {
+      await page.route(/^https?:/, (route) =>
+        new URL(route.request().url()).hostname === "127.0.0.1"
+          ? route.continue()
+          : route.abort(),
+      );
+      await page.addInitScript(() => {
+        localStorage.setItem("soak.playAfterReveal", "on");
+        localStorage.setItem("soak.review.grades", "full");
+      });
+      await page.goto("/qa/?singleCard&listeningCheck");
+      const button = (name: string | RegExp) =>
+        page.getByRole("button", { name });
+      await button("Antihero").first().click({ timeout: 45000 });
+      await button(/Review Antihero/).click();
+      await expect(page.getByText("What did you hear?")).toBeVisible();
+      const body = page.locator("body");
+      if (prompt) {
+        await button(/Play episode audio/).click();
+        await expect(body).toHaveAttribute("data-voice-started", "yes");
+      }
+      await button("Show answer").click();
+      await expect(body).toHaveAttribute("data-voice-started", "yes");
+      await page.keyboard.press("3");
+      await button("Back to episodes").click();
+      await expect(body).toHaveAttribute("data-episode-grade", "good");
+      const checks = () =>
+        page.evaluate(() =>
+          (
+            window as Window & { lineChecks: () => Promise<unknown[]> }
+          ).lineChecks(),
+        );
+      if (prompt) {
+        await expect.poll(checks).toEqual([
+          expect.objectContaining({
+            itemId: "sample-1",
+            kind: "check",
+            direction: "listening",
+            rating: 3,
+          }),
+        ]);
+      } else {
+        expect(await checks()).toEqual([]);
+      }
+    },
+  );
+}
+
 async function openCards(page: Page) {
   await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary");
   await page.getByRole("button", { name: "Start review", exact: true }).click();
@@ -120,4 +173,45 @@ test("recall estimates are opt-in and only appear on answers", async ({
     "Estimated recall 0%",
     "Estimated recall 0%",
   ]);
+});
+
+test("the last mixed card stays undoable until Done", async ({ page }) => {
+  await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&singleCard");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  await page.keyboard.press("3");
+  const summary = page.locator(".due-finish");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await summary.getByRole("button", { name: "Undo last rating" }).click();
+  await expect(page.getByText("単語1", { exact: true }).first()).toBeVisible();
+  await page.keyboard.press("3");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await summary.getByRole("button", { name: "Done" }).click();
+  await expect(summary).toHaveCount(0);
+});
+
+test("episode summary undo changes a grade without a second write", async ({
+  page,
+}) => {
+  await page.goto("/qa/?singleCard");
+  await page.evaluate(() => localStorage.setItem("soak.review.grades", "full"));
+  await page.getByRole("button", { name: "Antihero", exact: true }).click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const grades = page.locator(".episode-grades button");
+  await expect(grades).toHaveText(["Forgot", "Hard", "Remembered", "Easy"]);
+  await page.keyboard.press("1");
+  const summary = page.locator(".due-finish");
+  await expect(summary.locator("dd")).toHaveText(["1", "0"]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(grades).toHaveCount(4);
+  await page.keyboard.press("2");
+  await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  await expect(page.locator("body")).not.toHaveAttribute("data-grade-count");
+  await page.getByRole("button", { name: "Back to episodes" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-grade-count", "1");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-episode-grade",
+    "hard",
+  );
 });

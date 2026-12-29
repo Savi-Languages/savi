@@ -89,7 +89,9 @@ test("word study keeps a long transcript in place", async ({ page }) => {
       open.call(this);
     };
   });
-  await page.goto("/qa/reading.html?wordDialog=episode&longTranscript");
+  await page.goto(
+    "/qa/reading.html?wordDialog=episode&longTranscript&httpAudio",
+  );
   const root = page.locator(".transcript");
   const middle = root.locator(".line").nth(61);
   const word = middle.getByRole("button", { name: "雨", exact: true }).first();
