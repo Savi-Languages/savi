@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import { useState } from "react";
 import { readingAccountScope } from "../lib/readingRepository";
 import {
@@ -115,27 +116,27 @@ export function TextAppearance({
           <option value="wide">Wide</option>
         </select>
       </label>
-      <label className="coast-after">
+      <PreferenceSwitch
+        className="coast-after"
+        checked={prefs.night}
+        onChange={(night) => update({ night })}
+        label="Night reading"
+        role="checkbox"
+      >
         <span>
           Night reading<small>Reduce glare with deep ocean tones.</small>
         </span>
-        <input
-          type="checkbox"
-          aria-label="Night reading"
-          checked={prefs.night}
-          onChange={(e) => update({ night: e.target.checked })}
-        />
-      </label>
+      </PreferenceSwitch>
       {hasReadings && lang === "ja" && <h3>Japanese</h3>}
       {hasReadings && (
-        <label className="coast-after">
+        <PreferenceSwitch
+          className="coast-after"
+          checked={prefs.furigana}
+          onChange={(furigana) => update({ furigana })}
+          role="checkbox"
+        >
           {lang === "ja" ? "Furigana" : "Pronunciation guides"}
-          <input
-            type="checkbox"
-            checked={prefs.furigana}
-            onChange={(e) => update({ furigana: e.target.checked })}
-          />
-        </label>
+        </PreferenceSwitch>
       )}
     </div>
   );

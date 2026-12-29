@@ -1,3 +1,5 @@
+import PreferenceSwitch from "./PreferenceSwitch";
+import ChoiceGroup from "../coast/ChoiceGroup";
 import { createPortal } from "react-dom";
 import { CompactPlayer } from "./MiniPlayer";
 import { learnerKey, observe } from "../lib/localEvidence";
@@ -3140,6 +3142,20 @@ export default function PlayerView({
     title: titleForView ?? "",
     subtitle: showLabelForView,
   };
+  const lineTools = (
+    <>
+      <PassageSteps
+        unit="line"
+        previous={
+          prevLineStart(transportLines, currentMs) === null ? undefined : goPrev
+        }
+        next={
+          nextLineStart(transportLines, currentMs) === null ? undefined : goNext
+        }
+      />
+      {!preview && <TimerButton timer={sleepTimer} playButton={playButton} />}
+    </>
+  );
   const navigation = episodeNavigation && (
     <nav className="reader-episodes" aria-label="Episodes">
       <button
@@ -3200,6 +3216,12 @@ export default function PlayerView({
         settingsOpen={playerSettingsOpen}
         onSettings={() => setPlayerSettingsOpen(true)}
       >
+        {(episodeNavigation || !listen || !sidecar) && (
+          <div className="reader-queue-tools">
+            {navigation}
+            {(!listen || !sidecar) && lineTools}
+          </div>
+        )}
         {audioError !== null && (
           <div className="player-audio-fault">
             <FaultNotice fault={audioError} />
@@ -3246,7 +3268,6 @@ export default function PlayerView({
             action={{ ...action, disabled: audioBlocked }}
             cover={{ url: artworkUrl, title: episode.title ?? "" }}
           >
-            {navigation}
             <button lang={sourceLang ?? "und"} onClick={() => setListen(false)}>
               {selectedCue?.text ?? sidecar.lines[0]?.text}
             </button>
@@ -3267,7 +3288,6 @@ export default function PlayerView({
             onWheel={markUserScroll}
           >
             <ReaderHeading {...title} />
-            {!listen && navigation}
             {!preview && (
               <LegacyPositionRecovery
                 key={episode.id}
@@ -3408,28 +3428,19 @@ export default function PlayerView({
                 aria-label="Playback mode"
               >
                 <h3>Audio</h3>
-                <div
+                <ChoiceGroup
+                  kind="filter"
+                  label="Episode audio mode"
                   className="playback-mode"
-                  role="group"
-                  aria-label="Episode audio mode"
-                >
-                  <button
-                    type="button"
-                    className={!condensed.enabled ? "on" : ""}
-                    aria-pressed={!condensed.enabled}
-                    onClick={() => setCondensedPlayback(api, false)}
-                  >
-                    Full episode
-                  </button>
-                  <button
-                    type="button"
-                    className={condensed.enabled ? "on" : ""}
-                    aria-pressed={condensed.enabled}
-                    onClick={() => setCondensedPlayback(api, true)}
-                  >
-                    Dialogue only
-                  </button>
-                </div>
+                  options={[
+                    { value: "full", label: "Full episode" },
+                    { value: "dialogue", label: "Dialogue only" },
+                  ]}
+                  value={condensed.enabled ? "dialogue" : "full"}
+                  onChange={(mode) =>
+                    setCondensedPlayback(api, mode === "dialogue")
+                  }
+                />
                 <p className="playback-mode-hint">
                   {condensed.enabled
                     ? "Skips long stretches without subtitles."
@@ -3478,37 +3489,39 @@ export default function PlayerView({
                     prefs={studyPreferences.preferences}
                     update={studyPreferences.update}
                   />
-                  <label className="player-setting-toggle">
+                  <PreferenceSwitch
+                    className="player-setting-toggle"
+                    checked={wordTools.enabled}
+                    onChange={(checked) => setWordToolsPreference(api, checked)}
+                    label="Word tools"
+                  >
                     <span>Word tools</span>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label="Word tools"
-                      checked={wordTools.enabled}
-                      onChange={(event) =>
-                        setWordToolsPreference(api, event.target.checked)
+                  </PreferenceSwitch>
+                  <PreferenceSwitch
+                    className="player-setting-toggle"
+                    checked={highlightTargets}
+                    onChange={(checked) => {
+                      setHighlightTargets(checked);
+                      try {
+                        localStorage.setItem(
+                          "soak.highlightTargets",
+                          checked ? "1" : "0",
+                        );
+                      } catch {
+                        // Keep the choice for this session.
                       }
-                    />
-                  </label>
-                  <label className="player-setting-toggle">
+                    }}
+                    role="checkbox"
+                  >
                     <span>Highlight listening targets</span>
-                    <input
-                      type="checkbox"
-                      checked={highlightTargets}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setHighlightTargets(checked);
-                        try {
-                          localStorage.setItem(
-                            "soak.highlightTargets",
-                            checked ? "1" : "0",
-                          );
-                        } catch {}
-                      }}
-                    />
-                  </label>
+                  </PreferenceSwitch>
                   {translationTarget ? (
-                    <label className="player-setting-toggle">
+                    <PreferenceSwitch
+                      className="player-setting-toggle"
+                      checked={showTranslations}
+                      onChange={setShowTranslations}
+                      label="Show translations"
+                    >
                       <span>
                         <strong>Show translations</strong>
                         <small>
@@ -3516,16 +3529,7 @@ export default function PlayerView({
                           thought.
                         </small>
                       </span>
-                      <input
-                        aria-label="Show translations"
-                        role="switch"
-                        type="checkbox"
-                        checked={showTranslations}
-                        onChange={(event) =>
-                          setShowTranslations(event.target.checked)
-                        }
-                      />
-                    </label>
+                    </PreferenceSwitch>
                   ) : (
                     <p className="player-settings-note">
                       Translations are hidden for English audio.
@@ -3557,7 +3561,14 @@ export default function PlayerView({
                       </button>
                     </div>
                   )}
-                  <label className="player-setting-toggle">
+                  <PreferenceSwitch
+                    className="player-setting-toggle"
+                    checked={studyPreferences.preferences.sentenceTranslation}
+                    onChange={(checked) =>
+                      studyPreferences.update({ sentenceTranslation: checked })
+                    }
+                    label="Sentence translation in word dialogs"
+                  >
                     <span>
                       <strong>Sentence translation in word dialogs</strong>
                       <small>
@@ -3565,18 +3576,7 @@ export default function PlayerView({
                         Re-listen.
                       </small>
                     </span>
-                    <input
-                      aria-label="Sentence translation in word dialogs"
-                      role="switch"
-                      type="checkbox"
-                      checked={studyPreferences.preferences.sentenceTranslation}
-                      onChange={(event) =>
-                        studyPreferences.update({
-                          sentenceTranslation: event.target.checked,
-                        })
-                      }
-                    />
-                  </label>
+                  </PreferenceSwitch>
                   {studyError && (
                     <p className="player-settings-note" role="status">
                       {studyError}{" "}
@@ -3750,22 +3750,7 @@ export default function PlayerView({
             >
               <strong>{speed}×</strong>
             </button>
-            <PassageSteps
-              unit="line"
-              previous={
-                prevLineStart(transportLines, currentMs) === null
-                  ? undefined
-                  : goPrev
-              }
-              next={
-                nextLineStart(transportLines, currentMs) === null
-                  ? undefined
-                  : goNext
-              }
-            />
-            {!preview && (
-              <TimerButton timer={sleepTimer} playButton={playButton} />
-            )}
+            {listen && sidecar && lineTools}
           </ReaderTransport>
         </footer>
       </ReadListenPage>

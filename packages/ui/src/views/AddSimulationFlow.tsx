@@ -1,3 +1,4 @@
+import { SheetAction } from "./SheetAction";
 import "../coast/viewing.css";
 import { guardAccount } from "../lib/accountSubject";
 import ChoiceGroup from "../coast/ChoiceGroup";
@@ -1166,12 +1167,13 @@ function RunningStep({
       )}
 
       {missing.length > 0 && (
-        <button onClick={() => inspect(true)} className="coast-sheet-row">
-          <Icon name="warning" />
-          <span>
-            Incomplete plan<small>{missing.length} missing</small>
-          </span>
-        </button>
+        <SheetAction
+          icon="warning"
+          detail={`${missing.length} missing`}
+          onClick={() => inspect(true)}
+        >
+          Incomplete plan
+        </SheetAction>
       )}
       {durations && (
         <ReadingDialog title="Edit runtimes" onClose={() => edit(undefined)}>
@@ -1217,9 +1219,9 @@ function RunningStep({
             const name = isTv ? "Episode " + n : "Movie";
             return (
               <div key={n}>
-                <button
-                  type="button"
-                  className="coast-sheet-row"
+                <SheetAction
+                  icon={failed ? "refresh" : "captions"}
+                  detail={failed ? "Retry subtitle search" : "Upload subtitles"}
                   onClick={() => {
                     if (failed) {
                       inspect(false);
@@ -1229,14 +1231,8 @@ function RunningStep({
                     }
                   }}
                 >
-                  <Icon name={failed ? "refresh" : "captions"} />
-                  <span>
-                    {name}
-                    <small>
-                      {failed ? "Retry subtitle search" : "Upload subtitles"}
-                    </small>
-                  </span>
-                </button>
+                  {name}
+                </SheetAction>
                 {!failed && (
                   <input
                     hidden
@@ -1258,16 +1254,15 @@ function RunningStep({
               </div>
             );
           })}
-          <button
-            className="coast-sheet-row"
+          <SheetAction
+            icon="clock"
             onClick={() => {
               inspect(false);
               edit(minutes.map(String));
             }}
           >
-            <Icon name="clock" />
-            <span>Edit runtimes</span>
-          </button>
+            Edit runtimes
+          </SheetAction>
           <button className="coast-sheet-done" onClick={() => inspect(false)}>
             Return to subtitles
           </button>

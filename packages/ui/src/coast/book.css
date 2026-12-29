@@ -253,12 +253,45 @@
   background: transparent;
 }
 
+.reader-queue-tools,
 .reader-episodes {
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 8px;
-  margin-block: 4px;
+  justify-content: center;
+}
+.reader-queue-tools {
+  position: relative;
+  width: 100%;
+  max-width: 620px;
+  padding-inline: 8px;
+  margin-inline: auto;
+  color: var(--coast-muted);
+  gap: clamp(0px, (100cqw - 320px) / 8, 18px);
+}
+.reader-queue-tools button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+}
+.reader-episodes {
+  min-width: 0;
+  margin-right: auto;
+  text-align: center;
+}
+.reader-queue-tools .sleep-timer {
+  position: static;
+}
+.reader-queue-tools .sleep-timer-panel {
+  top: calc(100% + 4px);
+  bottom: auto;
+  right: 12px;
+  max-width: calc(100cqw - 24px);
+  max-height: calc(100dvh - 150px);
+}
+.reader-queue-tools .sleep-timer-panel button {
+  width: 100%;
 }
 .reader-episodes .episode-position {
   font-size: 13px;
@@ -277,7 +310,7 @@
   grid-column: 2 / -1;
   text-align: start;
 }
-.reading-reader .reader-transport .sleep-timer-trigger {
+.reading-reader .sleep-timer-trigger {
   padding: 2px;
   color: var(--coast-ink);
   background: transparent;
@@ -650,23 +683,16 @@ dialog.coast-dialog[open] .pref-find + p {
   align-items: center;
 }
 
-/* Keep queue actions available without narrowing the reading column. */
-.playback-screen[data-mode="read"] .reader-transport {
-  gap: clamp(2px, 1cqw, 12px);
+.reading-reader .reading-passage .line-flag-button[aria-pressed="true"] {
+  color: var(--flag);
 }
-.playback-screen .reader-timeline span {
-  white-space: nowrap;
+.reading-reader .reading-passage .line-flag-button[aria-expanded="true"] {
+  color: var(--coast-focus);
 }
-@container (max-width: 420px) {
-  .playback-screen[data-mode="read"] .reader-transport {
-    display: grid;
-    grid-template-columns: 48px minmax(0, 1fr) 48px;
-    justify-items: center;
-    row-gap: 4px;
-  }
-  .playback-screen[data-mode="read"] .reader-timeline {
-    width: 100%;
-  }
+.reading-reader[data-mode="listen"] .reader-transport:has(.reading-play) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-inline: 0;
+  column-gap: 0;
 }
 @media (forced-colors: active) {
   .reading-passage.is-active {

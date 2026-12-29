@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import { api } from "../lib/instances";
 import {
   PassageTranslation,
@@ -1189,16 +1190,14 @@ export function ReaderSession({
     <>
       <div className="reading-settings">
         <ReaderStudySettings prefs={prefs} update={preferences} />
-        <label className="coast-after">
+        <PreferenceSwitch
+          className="coast-after"
+          checked={prefs.sentenceTranslation}
+          onChange={(checked) => preferences({ sentenceTranslation: checked })}
+          role="checkbox"
+        >
           Sentence translation in word dialogs
-          <input
-            type="checkbox"
-            checked={prefs.sentenceTranslation}
-            onChange={(event) =>
-              preferences({ sentenceTranslation: event.target.checked })
-            }
-          />
-        </label>
+        </PreferenceSwitch>
         {doc.origin === "device-capture" && (
           <p className="reading-small">
             Translation sends the selected passage even when transcript sync is
@@ -2044,16 +2043,14 @@ export function ReaderSession({
                   : doc.sentences[currentPassage]?.text.slice(0, 100)
               }
             />
-            <label className="coast-after">
+            <PreferenceSwitch
+              className="coast-after"
+              checked={prefs.wordColor}
+              onChange={(checked) => preferences({ wordColor: checked })}
+              role="checkbox"
+            >
               Color words by learning status
-              <input
-                type="checkbox"
-                checked={prefs.wordColor}
-                onChange={(event) =>
-                  preferences({ wordColor: event.target.checked })
-                }
-              />
-            </label>
+            </PreferenceSwitch>
             <ul className="reading-color-key" aria-label="Word color key">
               <li>
                 <span className="reading-color-swatch is-learning" />
@@ -2073,20 +2070,20 @@ export function ReaderSession({
               </li>
             </ul>
             {!matchesLanguage(doc.lang, "en") && (
-              <label className="coast-after">
+              <PreferenceSwitch
+                className="coast-after"
+                checked={showEnglish}
+                onChange={setShowEnglish}
+                label="Show English translations"
+                role="checkbox"
+              >
                 <span>
                   Show English translations
                   <small>
                     Sends visible passages to the translation provider.
                   </small>
                 </span>
-                <input
-                  type="checkbox"
-                  aria-label="Show English translations"
-                  checked={showEnglish}
-                  onChange={(event) => setShowEnglish(event.target.checked)}
-                />
-              </label>
+              </PreferenceSwitch>
             )}
             <SettingsGroup title="Word study" icon="book">
               {wordStudyBody}

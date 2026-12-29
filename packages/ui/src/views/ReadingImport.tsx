@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import SpeechModelChoices from "./SpeechModelChoices";
 import TranscriptClip from "./TranscriptClip";
 import { readingSample } from "../lib/readingSample";
@@ -683,15 +684,16 @@ export default function ReadingImport({
             </>
           )}
           {text && audio && (alignment || align || draft?.align) && (
-            <label className="reading-inline-label">
-              <input
-                type="checkbox"
-                checked={align}
-                disabled={busy}
-                onChange={(e) => setAlign(e.target.checked)}
-              />
+            <PreferenceSwitch
+              className="reading-inline-label"
+              checked={align}
+              onChange={setAlign}
+              role="checkbox"
+              inputFirst
+              disabled={busy}
+            >
               <span>Align audio to this text on my computer</span>
-            </label>
+            </PreferenceSwitch>
           )}
           {text && audio && align && !alignment && (
             <small>Turn off alignment to import without your computer.</small>

@@ -16,7 +16,7 @@ type Props<Value> = {
 
 export default function SettingsRadioGroup<Value extends string | number>({
     label,
-    labelComponent,
+    labelComponent = 'label',
     row,
     value,
     options,
