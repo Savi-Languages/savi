@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import RatingRecovery, { storeRating } from "./RatingRecovery";
 import ReviewHome from "./ReviewHome";
 import ReviewDetailsSheet from "./ReviewDetailsSheet";
@@ -1027,41 +1028,38 @@ export default function ReviewView({
               />
             </label>
 
-            <label className="subtitle-pref">
+            <PreferenceSwitch
+              className="subtitle-pref"
+              label="Show estimated recall on answers"
+              checked={estimates}
+              ariaDisabled={estimateSaving}
+              onChange={async (enabled) => {
+                // Preserve keyboard focus while saving so Escape and Tab
+                // still work. React controls the value during repeat taps.
+                if (estimateSaving) return;
+                estimatesTouched.current = true;
+                setEstimates(enabled);
+                setEstimateSaving(true);
+                setEstimateError(false);
+                try {
+                  await api.putSetting(
+                    "review.showRecallEstimates",
+                    enabled,
+                    Date.now(),
+                  );
+                } catch {
+                  setEstimates(!enabled);
+                  setEstimateError(true);
+                } finally {
+                  setEstimateSaving(false);
+                }
+              }}
+            >
               <span>
                 <strong>Show estimated recall</strong>
                 <small>Visible once you reveal the answer.</small>
               </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label="Show estimated recall on answers"
-                checked={estimates}
-                aria-disabled={estimateSaving}
-                onChange={async (event) => {
-                  // Preserve keyboard focus while saving so Escape and Tab
-                  // still work. React controls the value during repeat taps.
-                  if (estimateSaving) return;
-                  const enabled = event.currentTarget.checked;
-                  estimatesTouched.current = true;
-                  setEstimates(enabled);
-                  setEstimateSaving(true);
-                  setEstimateError(false);
-                  try {
-                    await api.putSetting(
-                      "review.showRecallEstimates",
-                      enabled,
-                      Date.now(),
-                    );
-                  } catch {
-                    setEstimates(!enabled);
-                    setEstimateError(true);
-                  } finally {
-                    setEstimateSaving(false);
-                  }
-                }}
-              />
-            </label>
+            </PreferenceSwitch>
             {estimateError && (
               <p role="alert">Couldn’t save recall settings. Try again.</p>
             )}

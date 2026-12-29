@@ -1,3 +1,5 @@
+import MetricCard from "./MetricCard";
+import VocabularyNote from "./VocabularyNote";
 import WordProgress from "./WordProgress";
 import LoadingLabel from "./LoadingLabel";
 // Lexical coverage by frequency band (SV-22).
@@ -97,23 +99,23 @@ export default function CoverageBands({
 
   if (state === "loading")
     return (
-      <Note>
+      <VocabularyNote>
         <LoadingLabel>Loading…</LoadingLabel>
-      </Note>
+      </VocabularyNote>
     );
   if (state === "unavailable") {
     return (
-      <Note>
+      <VocabularyNote>
         Frequency bands aren't available for this language yet. Use Browse all
         words to open your tracked vocabulary.
-      </Note>
+      </VocabularyNote>
     );
   }
   if (state === "error" || !data)
     return (
-      <Note>
+      <VocabularyNote>
         {error ? <FaultNotice fault={error} /> : "Couldn't load coverage."}
-      </Note>
+      </VocabularyNote>
     );
 
   // Bands past the user's reach are all-zero and just push the interesting
@@ -254,12 +256,14 @@ function Summary({
             ))}
           </div>
         </div>
-        <Stat
+        <MetricCard
+          className="min-w-fit flex-1"
           label="Known"
           value={known}
           title={"Every meaning holds for at least 21 days."}
         />
-        <Stat
+        <MetricCard
+          className="min-w-fit flex-1"
           label="Learning"
           value={wordBox}
           title={
@@ -267,7 +271,8 @@ function Summary({
             "21 days. Most of an active vocabulary lives here."
           }
         />
-        <Stat
+        <MetricCard
+          className="min-w-fit flex-1"
           label="Seen"
           value={seenOnce}
           title={
@@ -367,44 +372,6 @@ function Gain({
       >
         {value > 0 ? `+${value.toLocaleString()}` : "0"}
       </span>
-    </div>
-  );
-}
-
-function Stat({
-  label,
-  value,
-  title,
-}: {
-  label: string;
-  value: number;
-  title: string;
-}) {
-  return (
-    <div
-      className={
-        "min-w-fit flex-1 cursor-help rounded-card border border-border " +
-        "bg-surface p-3"
-      }
-      title={title}
-    >
-      <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">
-        {value.toLocaleString()}
-      </div>
-    </div>
-  );
-}
-
-function Note({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      className={
-        "rounded-card border border-dashed border-border bg-surface p-6 " +
-        "text-center text-sm text-muted"
-      }
-    >
-      {children}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import CountTable from "./CountTable";
 // The frequency-rank histogram, shared by the words tab's coverage bands and
 // the show simulation's predicted gains (SV-30 follow-up).
 //
@@ -101,32 +102,20 @@ export default function RankHistogram(props: Props) {
               </select>
             </label>
           )}
-          <table className="w-full text-left text-sm tabular-nums">
-            <caption className="sr-only">
-              {props.yLabel} by frequency rank
-            </caption>
-            <thead className="text-muted">
-              <tr>
-                <th scope="col">Word rank</th>
-                <th scope="col" className="text-right">
-                  {metric.label}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {props.bins.map((bin) => (
-                <tr key={bin.startRank} className="border-t border-border">
-                  <th scope="row" className="py-2 font-normal">
-                    {(bin.startRank + 1).toLocaleString()}–
-                    {bin.endRank.toLocaleString()}
-                  </th>
-                  <td className="text-right">
-                    {(bin.values[metric.key] ?? 0).toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <CountTable
+            className="text-sm"
+            caption={props.yLabel + " by frequency rank"}
+            captionClassName="sr-only"
+            rowHeading="Word rank"
+            countHeading={metric.label}
+            rows={props.bins.map((bin) => ({
+              key: bin.startRank,
+              label:
+                (bin.startRank + 1).toLocaleString() + "–" +
+                bin.endRank.toLocaleString(),
+              count: bin.values[metric.key] ?? 0,
+            }))}
+          />
         </>
       ) : (
         <HistogramChart {...props} />

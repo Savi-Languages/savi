@@ -1,3 +1,4 @@
+import MetricCard from "./MetricCard";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
@@ -462,17 +463,17 @@ export default function EngagementStats({
           the analogous shape at this resolution. */}
       {(windowTotal > 0 || streak > 0) && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat
+          <MetricCard
             label={isToday ? "Today" : "Total"}
             value={formatDuration(windowTotal)}
           />
           {isToday ? (
-            <Stat
+            <MetricCard
               label="Hours active"
               value={activeHours === 0 ? "—" : `${activeHours} / 24`}
             />
           ) : (
-            <Stat
+            <MetricCard
               label="Daily average"
               value={formatDuration(
                 days.length > 0 ? windowTotal / days.length : 0,
@@ -480,7 +481,7 @@ export default function EngagementStats({
             />
           )}
           {isToday ? (
-            <Stat
+            <MetricCard
               label="Busiest hour"
               value={
                 peakHour === null
@@ -489,12 +490,12 @@ export default function EngagementStats({
               }
             />
           ) : (
-            <Stat
+            <MetricCard
               label="Days active"
               value={`${activeDays} / ${days.length}`}
             />
           )}
-          <Stat
+          <MetricCard
             label="Streak"
             value={
               streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`
@@ -667,15 +668,6 @@ function ActivityTable({
         })}
       </tbody>
     </table>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-card border border-border bg-surface p-3">
-      <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
-    </div>
   );
 }
 

@@ -746,13 +746,20 @@ export default function DriveSyncSection({
             >
               <div className="drive-disconnect drive-actions">
                 {error && <FaultNotice fault={error} />}
-                {!canPreserve ? (
+                {!canPreserve || driveEpisodes?.length === 0 ? (
                   <>
-                    <p>
-                      Your episodes stay in your Google Drive, but Soak loses
-                      access to them here after disconnecting. Reconnect on your
-                      desktop to download them back.
-                    </p>
+                    {!canPreserve ? (
+                      <p>
+                        Your episodes stay in your Google Drive, but Soak
+                        loses access to them here after disconnecting.
+                        Reconnect on your desktop to download them back.
+                      </p>
+                    ) : (
+                      <p>
+                        No synced episodes to download. Disconnect Google
+                        Drive?
+                      </p>
+                    )}
                     <div className="row-between">
                       <button
                         className="linklike"
@@ -801,32 +808,6 @@ export default function DriveSyncSection({
                       Cancel
                     </button>
                   </div>
-                ) : driveEpisodes.length === 0 ? (
-                  <>
-                    <p>
-                      No synced episodes to download. Disconnect Google Drive?
-                    </p>
-                    <div className="row-between">
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={disconnectOnly}
-                      >
-                        {busy === "disconnecting" ? (
-                          <LoadingLabel>Disconnecting…</LoadingLabel>
-                        ) : (
-                          "Disconnect"
-                        )}
-                      </button>
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={cancelDisconnect}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </>
                 ) : (
                   <>
                     <p>

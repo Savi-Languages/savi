@@ -1,3 +1,4 @@
+import VocabularyNote from "./VocabularyNote";
 import Picker from "./Picker";
 import LoadMore from "./LoadMore";
 import { speak } from "../lib/speech";
@@ -204,7 +205,7 @@ export default function WordList({
       )}
 
       {error ? (
-        <Note>
+        <VocabularyNote>
           <FaultNotice fault={error} />
           <button
             className="min-h-12 text-accent"
@@ -212,19 +213,19 @@ export default function WordList({
           >
             Retry
           </button>
-        </Note>
+        </VocabularyNote>
       ) : loading ? (
-        <Note>
+        <VocabularyNote>
           <LoadingLabel>Loading…</LoadingLabel>
-        </Note>
+        </VocabularyNote>
       ) : rows.length === 0 ? (
-        <Note>
+        <VocabularyNote>
           {debounced
             ? `Nothing matches "${debounced}".`
             : bucket === "all"
               ? "No words tracked yet for this language."
               : "No words in this group yet."}
-        </Note>
+        </VocabularyNote>
       ) : (
         <ul>
           {rows.map((w) => (
@@ -430,17 +431,4 @@ export function relativeDay(ms: number, now = Date.now()): string {
   if (days < 30) return `${days}d ago`;
   if (days < 365) return `${Math.round(days / 30)}mo ago`;
   return `${Math.round(days / 365)}y ago`;
-}
-
-function Note({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      className={
-        "rounded-card border border-dashed border-border bg-surface p-6 " +
-        "text-center text-sm text-muted"
-      }
-    >
-      {children}
-    </div>
-  );
 }

@@ -2,8 +2,7 @@ import { useEffect } from "react";
 import { api } from "../lib/instances";
 import { useProviderKeys } from "../lib/useProviderKeys";
 import type { SettingsResponse } from "../lib/types";
-import FaultNotice from "./FaultNotice";
-import { ProviderKeyForm, RemoveProviderKey } from "./ProviderKeyForm";
+import ProviderKeySection from "./ProviderKeySection";
 
 function masked(key: string): string {
   return key.length <= 4 ? "••••" : `••••${key.slice(-4)}`;
@@ -58,68 +57,38 @@ export default function ApiKeysSection() {
   const now = Date.now();
 
   return (
-    <section
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-      }
-    >
-      <div>
-        <h2 className="text-[15px] font-medium text-text">
-          OpenSubtitles API keys
-        </h2>
-        <p className="text-sm text-muted">
-          Downloads subtitles for show and film simulations.
-        </p>
-      </div>
-
-      {error && (
-        <div>
-          <FaultNotice fault={error} />
-          <button className="settings-key-trigger" onClick={reload}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      {keys !== null && keys.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {keys.map((key) => (
-            <li
-              key={key.id}
-              className="flex flex-wrap items-center gap-2 text-sm"
+    <ProviderKeySection
+      title="OpenSubtitles API keys"
+      description="Downloads subtitles for show and film simulations."
+      kind="subtitle"
+      keys={keys}
+      error={error}
+      reload={reload}
+      keyName={(key) => "OpenSubtitles " + masked(key.key)}
+      beforeRemove={keys?.length === 1 ? retireLegacyImport : undefined}
+      renderDetails={(key) => (
+        <>
+          <code className="rounded bg-surface-2 px-1.5 py-0.5 text-text">
+            {masked(key.key)}
+          </code>
+          {key.label !== null && (
+            <span className="text-muted">{key.label}</span>
+          )}
+          {key.exhaustedUntilMs > now && (
+            <span
+              className={
+                "rounded-full bg-danger/15 px-2 py-0.5 text-xs text-danger"
+              }
             >
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-text">
-                {masked(key.key)}
-              </code>
-              {key.label !== null && (
-                <span className="text-muted">{key.label}</span>
-              )}
-              {key.exhaustedUntilMs > now && (
-                <span
-                  className={
-                    "rounded-full bg-danger/15 px-2 py-0.5 text-xs text-danger"
-                  }
-                >
-                  quota spent — resets{" "}
-                  {new Date(key.exhaustedUntilMs).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
-              )}
-              <RemoveProviderKey
-                id={key.id}
-                name={"OpenSubtitles " + masked(key.key)}
-                beforeRemove={
-                  keys.length === 1 ? retireLegacyImport : undefined
-                }
-                onRemoved={reload}
-              />
-            </li>
-          ))}
-        </ul>
+              quota spent — resets{" "}
+              {new Date(key.exhaustedUntilMs).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </span>
+          )}
+        </>
       )}
-      <ProviderKeyForm kind="subtitle" onSaved={reload} />
-    </section>
+    />
   );
 }

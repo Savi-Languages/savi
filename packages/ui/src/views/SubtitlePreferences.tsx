@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import { useEffect, useState } from "react";
 import { api } from "../lib/instances";
 import { optionalAccountSubject } from "../lib/accountSubject";
@@ -74,20 +75,18 @@ export default function SubtitlePreferences({
     title: string,
     description: string,
   ) => (
-    <label className="subtitle-pref">
+    <PreferenceSwitch
+      className="subtitle-pref"
+      label={title}
+      checked={values[key]}
+      disabled={!ready || saving}
+      onChange={(checked) => void save(key, checked)}
+    >
       <span>
         <strong>{title}</strong>
         <small>{description}</small>
       </span>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={title}
-        checked={values[key]}
-        disabled={!ready || saving}
-        onChange={(event) => void save(key, event.target.checked)}
-      />
-    </label>
+    </PreferenceSwitch>
   );
   return (
     <div className="subtitle-prefs subtitle-track-settings">

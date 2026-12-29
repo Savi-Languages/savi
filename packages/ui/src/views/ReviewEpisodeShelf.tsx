@@ -1,3 +1,4 @@
+import SearchField from "./SearchField";
 import { episodeCountLabel } from "../lib/format";
 import { useShowLibrary } from "../lib/showLibrary";
 import { displayTitle, showOf } from "../lib/episodeDisplay";
@@ -414,16 +415,14 @@ export default function ReviewEpisodeShelf({
             )}
           </button>
         </div>
-        <div className="pref-find">
-          <Icon name="search" size={18} />
-          <input
-            type="search"
-            aria-label={show ? "Find an episode" : "Find a show or episode"}
-            placeholder={show ? "Find an episode" : "Find a show"}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
+        <SearchField
+          input={{
+            "aria-label": show ? "Find an episode" : "Find a show or episode",
+            placeholder: show ? "Find an episode" : "Find a show",
+            value: search,
+            onChange: (e) => setSearch(e.target.value),
+          }}
+        />
       </>
       <h2 className="sr-only" tabIndex={-1}>
         {show ? "Episodes" : "Shows"}
