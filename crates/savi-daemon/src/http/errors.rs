@@ -1,7 +1,7 @@
 use super::*;
 
 impl ApiError {
-    fn of(status: StatusCode, m: impl Into<String>) -> Self {
+    pub(super) fn of(status: StatusCode, m: impl Into<String>) -> Self {
         Self {
             status,
             message: m.into(),

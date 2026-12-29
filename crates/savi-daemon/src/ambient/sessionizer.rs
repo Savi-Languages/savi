@@ -1,5 +1,3 @@
-use super::*;
-
 /// Silence longer than this ends an ambient run — the same idle threshold the
 /// engagement clock uses for a paused video.
 pub const AMBIENT_RUN_GAP_MS: i64 = 60_000;

@@ -17,7 +17,9 @@ use connection::{
     daemon_url, exempt_loopback_from_proxy, merged_no_proxy, pick_port,
 };
 use diagnostics::truncate_for_log;
-use run_marker::{claim_run_marker, clear_run_marker, UNCLEAN_MARKER};
+#[cfg(test)]
+use run_marker::UNCLEAN_MARKER;
+use run_marker::{claim_run_marker, clear_run_marker};
 use settings::{spawn_model_download, DaemonSettings};
 
 mod cloud_sync;

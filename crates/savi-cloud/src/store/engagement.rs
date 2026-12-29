@@ -1,4 +1,4 @@
-use super::{BTreeMap, EngagementSession};
+use super::EngagementSession;
 
 /// Collapse sessions to one synthetic row per `(bucket, kind, source)`, summing
 /// the additive fields. The reference implementation of the grouping the

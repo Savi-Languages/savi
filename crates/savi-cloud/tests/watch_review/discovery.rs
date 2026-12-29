@@ -164,6 +164,7 @@ async fn discoveries_require_opt_in_and_validate_sources_before_saving() {
     assert_eq!(result["added"], 1, "{result}");
     assert_eq!(result["picks"][0]["focus"], "準備");
     assert_eq!(result["fullTranscriptLines"], 2);
+    assert_eq!(result["model"], fake.chat_specs()[0].2);
     let inputs = fake.chat_inputs();
     let payload: serde_json::Value =
         serde_json::from_str(&inputs[0][1].content).unwrap();

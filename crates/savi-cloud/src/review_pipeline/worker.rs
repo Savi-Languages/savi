@@ -1,6 +1,6 @@
 use super::{
-    analyze, enabled, json, now_ms, status, valid_line, ApiError, ApiResult,
-    AppState, Arc, AuthUser, Job, Json, Path, SaveItem, State, Value,
+    analyze, enabled, json, now_ms, valid_line, ApiError, ApiResult, AppState,
+    Arc, AuthUser, Job, Json, Path, SaveItem, State, Value,
 };
 
 pub(super) async fn consent(s: &AppState, job: &Job) -> anyhow::Result<bool> {

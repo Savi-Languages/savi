@@ -1,5 +1,3 @@
-use super::*;
-
 /// The daemon binds only to IPv4 loopback. Do not advertise `localhost`: a
 /// client may resolve that to `::1` first, where there is intentionally no
 /// listener, and report a healthy daemon as unreachable.

@@ -1,5 +1,3 @@
-use super::*;
-
 // ── Did the last run end on its own terms? ────────────────────────────────
 //
 // A crash reports NOTHING. When the daemon took the whole process down with

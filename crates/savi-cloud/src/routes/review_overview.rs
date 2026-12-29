@@ -1,7 +1,7 @@
 use super::{
-    projections, review, review_deck, tokens_per_day, word_values, ApiError,
-    ApiResult, AppState, Arc, AuthUser, Bucket, Json, Path, ReviewSessionQuery,
-    Serialize, State, DEFAULT_THROUGHPUT, THROUGHPUT_WINDOW_DAYS,
+    review, review_deck, tokens_per_day, word_values, ApiError, ApiResult,
+    AppState, Arc, AuthUser, Bucket, Json, Path, ReviewSessionQuery, Serialize,
+    State, DEFAULT_THROUGHPUT, THROUGHPUT_WINDOW_DAYS,
 };
 
 #[derive(Serialize)]

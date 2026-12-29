@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_sharing, app_with_state, get, post, send};
+use super::fixtures::{app_sharing, app_with_state, get, post, send};
 use super::*;
 
 /// A client that gives up mid-fold must not take the fold down with it.

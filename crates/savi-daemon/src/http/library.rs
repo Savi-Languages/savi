@@ -96,7 +96,7 @@ pub(super) async fn list_episodes(
 /// Load `id`'s sidecar and append its summary; silently skip ids that don't
 /// pass `valid_id` or whose sidecar is missing/corrupt (keeps a bad file from
 /// breaking the whole listing).
-fn push_episode(
+pub(super) fn push_episode(
     state: &AppState,
     library: &std::path::Path,
     id: String,

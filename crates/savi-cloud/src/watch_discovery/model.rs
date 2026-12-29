@@ -111,7 +111,7 @@ pub(super) async fn propose(
     s: &AppState,
     user: &str,
     payload: Value,
-) -> ApiResult<Reply> {
+) -> ApiResult<(Reply, String)> {
     let Some(ai) = s.ai.clone() else {
         return Err(ApiError::bad_request(
             "Strong AI is unavailable; no discoveries were saved",
@@ -157,5 +157,5 @@ pub(super) async fn propose(
             "AI exceeded the discovery response limits",
         ));
     }
-    Ok(reply)
+    Ok((reply, response.model))
 }

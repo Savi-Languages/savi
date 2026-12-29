@@ -1,6 +1,6 @@
 use super::{
-    chat, translate, ChatMessage, ChatProvider, Completion, DeeplResult,
-    Duration, LlmError, LlmTransport,
+    ChatMessage, ChatProvider, Completion, DeeplResult, Duration, LlmError,
+    LlmTransport,
 };
 
 /// In-memory fake transport for tests: scripted per provider-name / DeepL-key,

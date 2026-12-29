@@ -1,6 +1,6 @@
 use super::fixtures::{
     capture_test_env, delete_req, ffmpeg_available, get, post_json, send,
-    TestEnv,
+    TestEnv, TOKEN,
 };
 use super::*;
 

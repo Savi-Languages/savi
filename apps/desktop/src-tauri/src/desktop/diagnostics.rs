@@ -1,5 +1,3 @@
-use super::*;
-
 pub(super) fn truncate_for_log(mut line: String, max_bytes: usize) -> String {
     if line.len() <= max_bytes {
         return line;

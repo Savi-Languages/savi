@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_and_store, app_on, req, scene, send, turn};
+use super::fixtures::{app_and_store, app_on, req, scene, send, turn};
 use super::*;
 
 /// Which object operation a [`GatedObjects`] stops at.

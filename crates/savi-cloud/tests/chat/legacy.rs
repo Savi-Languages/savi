@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_and_store, req, scene, send, turn};
+use super::fixtures::{app, app_and_store, req, scene, send};
 use super::*;
 
 #[tokio::test]

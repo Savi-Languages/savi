@@ -1,7 +1,6 @@
 use super::{
-    projections, review, review_deck, tokens_per_day, word_values, ApiError,
-    ApiResult, AppState, Arc, AuthUser, Bucket, Deserialize, Json, Path,
-    Serialize, State,
+    review, review_deck, tokens_per_day, word_values, ApiError, ApiResult,
+    AppState, Arc, AuthUser, Bucket, Deserialize, Json, Path, Serialize, State,
 };
 
 #[derive(Deserialize)]
