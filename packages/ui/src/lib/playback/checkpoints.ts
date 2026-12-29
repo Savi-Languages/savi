@@ -1,6 +1,3 @@
-/** Rows written before 0.76.12, or with no account set: no known owner. */
-export const KEY_PREFIX = "savi.pos:";
-
 /** A cloud answer that arrives late is still followed while the listener is
  *  within this of where playback started — a quick Play during a slow read
  *  is not a choice of position; listening on past it is. */
@@ -164,12 +161,4 @@ export function openingPosition(
   )
     ? cloud
     : local;
-}
-
-/** The unscoped keys an episode's row may sit under, newest format first. */
-export function legacyKeysOf(episodeKey: string, legacyId?: string): string[] {
-  const keys = [KEY_PREFIX + episodeKey];
-  if (legacyId !== undefined && legacyId !== episodeKey)
-    keys.push(KEY_PREFIX + legacyId);
-  return keys;
 }

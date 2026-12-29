@@ -11,10 +11,8 @@ import {
   type RemotePositions,
   type PositionStore,
   type StoredPosition,
-  KEY_PREFIX,
   type SaveOptions,
   parseStored,
-  legacyKeysOf,
 } from "./playback/checkpoints";
 import { MIN_RESUME_MS } from "./playback/resume";
 export {
@@ -40,9 +38,20 @@ export {
   openingPosition,
 } from "./playback/checkpoints";
 
+/** Rows written before 0.76.12, or with no account set: no known owner. */
+const KEY_PREFIX = "savi.pos:";
+
 /** An account's rows: `savi.pos.u:<userId>:<episodeKey>`. A different prefix,
  *  so no episode key can forge one. */
 const USER_KEY_PREFIX = "savi.pos.u:";
+
+/** The unscoped keys an episode's row may sit under, newest format first. */
+function legacyKeysOf(episodeKey: string, legacyId?: string): string[] {
+  const keys = [KEY_PREFIX + episodeKey];
+  if (legacyId !== undefined && legacyId !== episodeKey)
+    keys.push(KEY_PREFIX + legacyId);
+  return keys;
+}
 
 /** How long to wait before asking the cloud again after it couldn't answer
  *  (the last delay repeats). An unavailable answer decides nothing — see
