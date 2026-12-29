@@ -7,3 +7,10 @@
 @import "./screen/answers.css";
 @import "./screen/statistics.css";
 @import "./screen/device.css";
+@import "../../styles/cover-placeholder.css";
+
+@container viewport (min-width:620px) and (max-width:879px) {
+  .statsPage .pagehead h1 {
+    line-height: 48px;
+  }
+}

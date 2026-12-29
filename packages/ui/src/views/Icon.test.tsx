@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import Icon, { ICON_NAMES } from "./Icon";
@@ -42,21 +45,18 @@ const EMOJI_PRONE = new RegExp(
   "u",
 );
 
-// Every UI source under src/, minus tests, as raw text (Vite's glob — the
-// package has no Node types, and this stays inside vite/client).
-const SOURCES = import.meta.glob<string>(
-  ["../**/*.ts", "../**/*.tsx", "!../**/*.test.*", "!../**/*.spec.*"],
-  {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  },
-);
-
 it("no UI source renders an emoji-prone glyph", () => {
+  // The check only needs text. Eager raw imports make Vitest transform and
+  // fetch the entire UI tree before it can even collect this suite.
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
+    (file) => /\.tsx?$/.test(file) && !/\.(test|spec)\./.test(file),
+  );
   const offenders: string[] = [];
-  expect(Object.keys(SOURCES).length).toBeGreaterThan(50);
-  for (const [file, source] of Object.entries(SOURCES)) {
+  expect(files).toContain(join("views", "Icon.tsx"));
+  expect(files.length).toBeGreaterThan(50);
+  for (const file of files) {
+    const source = readFileSync(join(root, file), "utf8");
     // Comments may describe glyphs; rendered text may not carry them. Block
     // comments are blanked line-for-line so the reported line numbers hold.
     const code = source.replace(/\/\*[\s\S]*?\*\//g, (c) =>
@@ -64,10 +64,7 @@ it("no UI source renders an emoji-prone glyph", () => {
     );
     code.split("\n").forEach((line, i) => {
       if (EMOJI_PRONE.test(line.replace(/\/\/.*$/, ""))) {
-        offenders.push(
-          `${file.replace("../", "")}:${i + 1}: ` +
-            `${source.split("\n")[i].trim()}`,
-        );
+        offenders.push(`${file}:${i + 1}: ${source.split("\n")[i].trim()}`);
       }
     });
   }
