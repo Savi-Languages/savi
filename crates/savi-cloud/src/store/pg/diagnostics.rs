@@ -1,4 +1,4 @@
-use super::{PgStore, Row};
+use super::PgStore;
 
 impl PgStore {
     /// Measure the link to this database: fixed per-query cost, and row
