@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_sharing, get, post, send, T0};
+use super::fixtures::{app_sharing, get, post, send, T0};
 use super::gloss::gloss_line;
 use super::*;
 

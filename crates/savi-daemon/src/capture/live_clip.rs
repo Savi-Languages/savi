@@ -41,11 +41,10 @@ pub fn clip_line_from_live_capture_at(
 
     // The line's source-time window, from the capture's own subtitle track.
     let subs = manifest
-        .subtitles
-        .as_ref()
+        .subtitle_content()
         .ok_or(CaptureError::NoSubtitles)?;
     let want = strip_ws(line_text);
-    let line = crate::condense::parse_subtitles(&subs.content)?
+    let line = crate::condense::parse_subtitles(subs)?
         .into_iter()
         .find(|l| {
             strip_ws(&l.text) == want

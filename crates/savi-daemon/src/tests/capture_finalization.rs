@@ -3,7 +3,7 @@ use super::capture_fixtures::{
     start_capture_expecting_audio, wait_for_capture_audio,
 };
 use super::fixtures::{
-    capture_test_env, capture_test_env_with_factory, post_json, send,
+    capture_test_env, capture_test_env_with_factory, post_json, send, TOKEN,
 };
 use super::*;
 

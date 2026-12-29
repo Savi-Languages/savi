@@ -1,7 +1,7 @@
 use super::{
-    ai, consent, daily_limit, hash, is_learning, json, now_ms, Analysis,
-    AnalyzerRegistry, AppState, Arc, BTreeSet, ChatMessage, Familiarity,
-    HashSet, Job, Knowledge, Point, Serialize, Value,
+    ai, brainbase, consent, daily_limit, hash, is_learning, json, now_ms,
+    Analysis, AnalyzerRegistry, AppState, Arc, BTreeSet, ChatMessage,
+    Familiarity, HashSet, Job, Knowledge, Point, Serialize, Value,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -403,7 +403,10 @@ async fn review_chat(
 
 // Fetch fresh ownership and consent before each billable request, including
 // the verification pass. Never use credentials from a triggering request.
-async fn check_submission(s: &AppState, job: &Job) -> Result<(), String> {
+pub(super) async fn check_submission(
+    s: &AppState,
+    job: &Job,
+) -> Result<(), String> {
     let current = s
         .store
         .review_job(&job.user, &job.id)

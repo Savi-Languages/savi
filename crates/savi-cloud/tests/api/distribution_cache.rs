@@ -1,7 +1,5 @@
 use super::distribution_gains::gain_at;
-use super::fixtures::{
-    app, app_sharing, app_with_state, get, get_as, post, send,
-};
+use super::fixtures::{app_sharing, app_with_state, get, get_as, post, send};
 use super::*;
 
 /// The Words tab's cost, and what SV-26's fold cache never covered.

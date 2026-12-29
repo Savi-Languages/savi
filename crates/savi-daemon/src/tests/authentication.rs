@@ -1,6 +1,6 @@
 use super::fixtures::{
     get, get_jwt, get_split, post_json, post_json_split, provision_owner, send,
-    test_env,
+    test_env, TOKEN,
 };
 use super::*;
 

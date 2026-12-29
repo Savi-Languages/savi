@@ -176,12 +176,8 @@ pub fn insert_sidx(b: &[u8]) -> Result<Vec<u8>, IndexError> {
     out.extend_from_slice(&b[insert_at..]);
 
     // Shift the mfra's absolute moof offsets (it moved by `delta` too).
-    if let Some(mfra) = mfra {
-        let mfra_at = mfra.at + delta;
-        let moved = Box_ {
-            at: mfra_at,
-            ..mfra
-        };
+    if let Some(mut moved) = mfra {
+        moved.at += delta;
         for tfra in children(&out, moved.body(), moved.end())
             .ok_or(IndexError::Unsupported("bad mfra"))?
         {

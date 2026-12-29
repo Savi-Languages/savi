@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_on_unconsented, req, scene, send};
+use super::fixtures::{app_on_unconsented, req, scene, send};
 use super::*;
 
 #[tokio::test]

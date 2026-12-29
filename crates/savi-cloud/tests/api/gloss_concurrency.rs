@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_with_ai, post, send};
+use super::fixtures::{app_with_ai, post, send};
 use super::*;
 
 /// A transport that records how many translate calls are in flight at once.

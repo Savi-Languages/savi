@@ -1,4 +1,4 @@
-use super::*;
+use super::HeardTextBody;
 use savi_core::encounter::EncounterContext;
 
 fn body(json: serde_json::Value) -> HeardTextBody {

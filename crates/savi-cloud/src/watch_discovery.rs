@@ -12,6 +12,7 @@ use savi_core::{
     event::now_ms,
     review::{self, Direction},
     subtitle::parse_subtitles,
+    vocab::Bucket,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -301,7 +302,7 @@ async fn run(
         candidates: &candidates,
         remaining,
     });
-    let reply = model::propose(&s, &user, payload).await?;
+    let (reply, model) = model::propose(&s, &user, payload).await?;
     if s.store
         .watch_context_get(&user, &format!("anki:{}", b.lang))
         .await?
@@ -472,7 +473,7 @@ async fn run(
         "summary":reply.summary,
         "picks":added,
         "rejected":rejected,
-        "model":response.model,
+        "model":model,
         "checkedAtMs":now_ms(),
         "fullTranscriptLines":lines.len(),
         "eligibleWords":candidates.len(),

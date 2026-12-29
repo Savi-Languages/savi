@@ -18,8 +18,8 @@ pub(super) struct ManifestSegment {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ManifestSubtitles {
-    pub(super) content: String,
-    pub(super) format: String,
+    content: String,
+    format: String,
 }
 
 /// The complete on-disk session state. Written on start, on every
@@ -57,6 +57,10 @@ pub(super) struct Manifest {
 }
 
 impl Manifest {
+    pub(super) fn subtitle_content(&self) -> Option<&str> {
+        self.subtitles.as_ref().map(|s| s.content.as_str())
+    }
+
     pub(super) const FILE: &'static str = "manifest.json";
 
     /// Snapshot a live session into its serializable manifest form.

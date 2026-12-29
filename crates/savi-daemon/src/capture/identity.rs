@@ -1,5 +1,3 @@
-use super::*;
-
 /// Filesystem-safe, **deterministic** key for an episode id. The SAME
 /// `episode_id` always maps to the SAME key (and thus the same working dir),
 /// which is what makes resume work: `capture/start` for an episode whose dir

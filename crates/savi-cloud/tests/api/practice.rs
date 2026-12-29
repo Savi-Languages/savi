@@ -1,4 +1,4 @@
-use super::fixtures::{app, app_sharing, get, post, send, session};
+use super::fixtures::{app, app_sharing, get, post, send};
 use super::*;
 
 #[tokio::test]

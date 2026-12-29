@@ -129,7 +129,7 @@ pub async fn step(
     let config = Config::load()?;
     let now = savi_core::event::now_ms();
     // A disabled job must keep no phantom submission receipt.
-    super::check_submission(&s, job).await?;
+    super::analysis::check_submission(&s, job).await?;
     let Some(run) = &job.provider_run else {
         // Persist intent BEFORE making a potentially billable, non-idempotent
         // call. The account budget is enforced atomically by the store.

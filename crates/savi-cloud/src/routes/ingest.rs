@@ -234,4 +234,5 @@ pub async fn post_mark_known(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-// ── SV-20: the Anki-style word reviewer ─────────────────────────────────────
+#[cfg(test)]
+mod heard_context_tests;

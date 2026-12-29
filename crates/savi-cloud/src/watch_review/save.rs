@@ -1,7 +1,7 @@
 use super::{
-    screenshot, screenshot_key, valid_screenshot, valid_text_timing,
-    vocabulary, ApiError, ApiResult, AppState, Arc, AuthUser, Digest, Json,
-    ReviewScope, SaveItem, Sha256, State, StatusCode, WatchAction, WatchItem,
+    screenshot_key, valid_screenshot, valid_text_timing, vocabulary, ApiError,
+    ApiResult, AppState, Arc, AuthUser, Digest, Json, ReviewScope, SaveItem,
+    Sha256, State, StatusCode, WatchAction, WatchItem,
 };
 
 pub async fn save(

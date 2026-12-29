@@ -1,6 +1,6 @@
 use super::{
-    chat, deepl_source, deepl_target, deepl_url, savi_warn, AiState,
-    ChatMessage, ChatProvider, ChatResponse, LlmError, LlmTransport, Profile,
+    deepl_source, deepl_target, deepl_url, savi_warn, AiState, ChatMessage,
+    ChatProvider, ChatResponse, LlmError, LlmTransport, Profile,
     TranslateRequest, TranslateResponse, TranslationMode, UserAi,
     DEEPL_TIMEOUT, TRANSLATE_MAX_TOKENS,
 };

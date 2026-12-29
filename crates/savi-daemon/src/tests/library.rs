@@ -1,6 +1,6 @@
 use super::fixtures::{
     capture_test_env, ffmpeg_available, get, post_json, send, test_env,
-    write_sidecar,
+    write_sidecar, TOKEN,
 };
 use super::sync_fixtures::seed_synced_episode;
 use super::takes::capture_take;

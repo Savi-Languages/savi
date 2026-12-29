@@ -26,7 +26,7 @@ pub use rows::{
     OAUTH_STATE_TTL_MS,
 };
 pub(crate) use settings::{flatten, Leaf};
-use settings::{leaf_to_json, reassemble, setting_row_from_leaves, top_key_of};
+use settings::{setting_row_from_leaves, top_key_of};
 
 use crate::posters::PosterRow;
 use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};

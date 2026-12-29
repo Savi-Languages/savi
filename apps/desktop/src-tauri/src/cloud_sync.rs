@@ -27,6 +27,7 @@ mod drain;
 mod session;
 
 pub(crate) use drain::{drain_cycle, DrainError};
+#[cfg(test)]
 use session::STALE_MARGIN_S;
 pub use session::{CloudSession, SyncState};
 

@@ -1,7 +1,6 @@
 use super::{
-    evidence_version, json, now_ms, ApiError, ApiResult, AppState, Arc,
-    AuthUser, Deserialize, Evidence, Json, Pick, Query, Serialize, State,
-    Value,
+    json, now_ms, ApiError, ApiResult, AppState, Arc, AuthUser, Deserialize,
+    Evidence, Json, Pick, Query, Serialize, State, Value,
 };
 
 #[derive(Clone, Serialize, Deserialize)]

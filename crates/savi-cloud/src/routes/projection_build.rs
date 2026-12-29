@@ -1,12 +1,11 @@
 use super::{
-    deck_over, latest_instant, now_ms, persist, projections, review, savi_info,
-    savi_notice, ApiError, AppState, Arc, HashMap, TokenEncounter,
-    PERSIST_DELTA_ROWS,
+    deck_over, latest_instant, now_ms, persist, review, savi_info, savi_notice,
+    ApiError, AppState, Arc, HashMap, TokenEncounter, PERSIST_DELTA_ROWS,
 };
 
-/// The expensive half of [`projections`], run on its own task so no caller's
-/// lifetime can cancel it. Single-flighted: whoever arrives second waits on the
-/// build lock and then finds the winner's fold already published.
+/// Build the result for [`super::projections()`] in a separate task so a
+/// caller disconnecting cannot cancel the work. Concurrent callers wait on
+/// the build lock and reuse the published result.
 pub(super) async fn build_projections(
     state: &Arc<AppState>,
     user: &str,

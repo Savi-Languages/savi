@@ -1,4 +1,4 @@
-use super::fixtures::{app, get, post, send, session, T0};
+use super::fixtures::{app, get, post, send, T0};
 use super::*;
 
 /// Two Spanish glossed encounters far in the past — both words are due.

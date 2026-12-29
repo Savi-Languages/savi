@@ -1,6 +1,7 @@
 use super::{
     EpisodeMeta, HashMap, MediaMetaProvider, MetaError, MovieDetail,
-    SeasonMeta, ShowDetail, ShowHit, REQUEST_TIMEOUT,
+    SeasonMeta, ShowDetail, ShowHit, REQUEST_TIMEOUT, TMDB_BASE,
+    TMDB_IMAGE_BASE,
 };
 
 /// The real transport (blocking ureq; handlers wrap in `spawn_blocking`).

@@ -101,6 +101,4 @@ use crate::store::is_deliberate_bundle;
 #[cfg(test)]
 mod distribution_key_tests;
 #[cfg(test)]
-mod heard_context_tests;
-#[cfg(test)]
 mod rotation_tests;
