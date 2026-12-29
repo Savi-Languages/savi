@@ -1,4 +1,4 @@
-use super::fixtures::{add_user_key, app, app_byok, chat_body, post, send};
+use super::fixtures::{add_user_key, app_byok, chat_body, post, send};
 use super::*;
 
 #[tokio::test]

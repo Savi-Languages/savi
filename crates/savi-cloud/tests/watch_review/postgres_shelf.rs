@@ -1,5 +1,5 @@
 #[cfg(feature = "postgres")]
-use super::fixtures::{app, app_with_store, item, req};
+use super::fixtures::{app_with_store, item, req};
 #[cfg(feature = "postgres")]
 use super::postgres_state::migrated_test_store;
 #[cfg(feature = "postgres")]

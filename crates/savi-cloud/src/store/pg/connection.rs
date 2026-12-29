@@ -1,6 +1,4 @@
-use super::{
-    shelf, FromStr, PgConnectOptions, PgPoolOptions, PgStore, MIGRATIONS,
-};
+use super::{shelf, FromStr, PgConnectOptions, PgPoolOptions, PgStore};
 
 impl PgStore {
     /// A store whose pool holds at most ONE connection — for tests.
