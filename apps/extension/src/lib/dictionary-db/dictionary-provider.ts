@@ -107,7 +107,7 @@ export class DictionaryProvider {
             new Blob([JSON.stringify((await this._storage.exportRecordLocalBulk()).exportedRecords)], {
                 type: 'application/json',
             }),
-            `asbplayer-local-words-${getCurrentTimeString()}.json`
+            `savi-local-words-${getCurrentTimeString()}.json`
         );
     }
 

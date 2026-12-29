@@ -742,7 +742,7 @@ const withIgnoredKeysRemoved = (settings: any) => {
 export const exportSettings = (settings: AsbplayerSettings) => {
     download(
         new Blob([JSON.stringify(withIgnoredKeysRemoved(settings))], { type: 'application/json' }),
-        `asbplayer-settings-${getCurrentTimeString()}.json`
+        `savi-settings-${getCurrentTimeString()}.json`
     );
 };
 

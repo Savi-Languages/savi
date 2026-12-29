@@ -268,7 +268,7 @@
         }
     },
     "ftue": {
-        "welcome": "Witamy w asbplayerze.",
+        "welcome": "Witamy w Savi.",
         "welcomeBody": "Sprawdź sekcję <0>readme</0>, aby zobaczyć jak zacząć.",
         "welcomeBody2": "Scroll down for a quick intro, or check out the <0>user guide</0>.",
         "toolbar": "Click the 🧩 icon in the toolbar, and select <0>Savi</0> to open the Savi <1>Popup</1>.<2/>Use the 📌 button to pin Savi to the toolbar for easy access.",
@@ -334,7 +334,7 @@
         "extensionNotInstalled": "Zainstaluj <1>rozszerzenie Chrome</1> aby zsynchronizować napisy ze strumieniowanym wideo",
         "extensionUpdateAvailable": "Dostępna jest <1>aktualizacja</1> rozszerzenia.",
         "noSubtitles": "Brak napisów",
-        "videoElementsDetected": "Załaduj napisy, aby rozpocząć korzystanie z asbplayera.",
+        "videoElementsDetected": "Załaduj napisy, aby rozpocząć korzystanie z Savi.",
         "noVideoElementsDetected": "Nie wykryto żadnego wideo.",
         "restoreLastSession": "Przywróć ostatnią sesję"
     },
@@ -345,7 +345,7 @@
         "grantedPrompt": "Nagrywanie audio zostało włączone dla tej karty. Teraz możesz rozpocząć kopanie."
     },
     "audioCaptureFailed": {
-        "message": "Audio zabezpieczone DRM nie może być nagrane w wersji asbplayera na Firefoxa."
+        "message": "Audio zabezpieczone DRM nie może być nagrane w wersji Savi na Firefoxa."
     },
     "settings": {
         "appIntegration": "App integration",

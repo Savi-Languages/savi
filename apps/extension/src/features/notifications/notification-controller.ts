@@ -19,7 +19,7 @@ export default class NotificationController {
                     <head>
                         <meta charset="utf-8" />
                         <meta name="viewport" content="width=device-width, initial-scale=1" />
-                        <title>asbplayer</title>
+                        <title>Savi</title>
                         <style>
                         @import url(${browser.runtime.getURL('/fonts/fonts.css')});
                         </style>
