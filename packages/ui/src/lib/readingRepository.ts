@@ -20,323 +20,45 @@ import {
   newMarks,
   type ReadingMarks,
 } from "./readingMarks";
+import {
+  readingAccountScope,
+  transcriptLookup,
+  type Cached,
+  storeReadingCopy,
+  withReadingLock,
+  canonical,
+  type ReadingCheckpoint,
+  checkpoint,
+  readingAccessDenied,
+  unavailable,
+  ReadingServiceMissing,
+  reconcileReadingProgress,
+} from "./reading/progress";
+import { type ReadingCache, IndexedReadingCache } from "./reading/cache";
+import {
+  configuredAudioStorage,
+  episodeStorage,
+  type StoredReadingAudio,
+  type ReadingAudioSource,
+} from "./reading/audioStorage";
+export { type ReadingCache, IndexedReadingCache } from "./reading/cache";
+export {
+  type EpisodeReadingStorage,
+  configureEpisodeReadingStorage,
+  type StoredReadingAudio,
+  type ReadingAudioSource,
+  type ReadingAudioStorage,
+  configureReadingAudioStorage,
+} from "./reading/audioStorage";
+export {
+  readingAccountScope,
+  withReadingLock,
+  reconcileReadingProgress,
+  readingAccessDenied,
+  type CachedReading,
+  storeReadingCopy,
+} from "./reading/progress";
 
-export interface ReadingCache {
-  has?(key: string): Promise<boolean>;
-  keys?(prefix: string): Promise<string[]>;
-  get<T>(key: string): Promise<T | undefined>;
-  put<T>(key: string, value: T): Promise<void>;
-  /** Commit a document and its lookup entry together when supported. */
-  putMany?(entries: ReadonlyArray<readonly [string, unknown]>): Promise<void>;
-  delete?(key: string): Promise<void>;
-  all<T>(prefix: string): Promise<T[]>;
-  scan?<T>(prefix: string, visit: (value: T) => void): Promise<void>;
-}
-export class IndexedReadingCache implements ReadingCache {
-  private async db(): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open("savi-reading-cache", 1);
-      req.onupgradeneeded = () => req.result.createObjectStore("cache");
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () =>
-        reject(
-          Error("Reading storage unavailable. Check device storage and retry."),
-        );
-    });
-  }
-  private async matchingKeys(query: IDBValidKey | IDBKeyRange) {
-    const db = await this.db();
-    try {
-      return await new Promise<string[]>((resolve, reject) => {
-        const tx = db.transaction("cache");
-        const req = tx.objectStore("cache").getAllKeys(query);
-        tx.oncomplete = () => resolve(req.result.map(String));
-        tx.onabort = tx.onerror = () =>
-          reject(
-            Error("Audio availability could not be checked on this device."),
-          );
-      });
-    } finally {
-      db.close();
-    }
-  }
-  async has(key: string): Promise<boolean> {
-    return (await this.matchingKeys(key)).length > 0;
-  }
-  keys(prefix: string): Promise<string[]> {
-    return this.matchingKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"));
-  }
-  async get<T>(key: string): Promise<T | undefined> {
-    const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache");
-      const req = tx.objectStore("cache").get(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(req.result);
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(Error("Could not read from this device. Try again."));
-      };
-    });
-  }
-  put<T>(key: string, value: T): Promise<void> {
-    return this.putMany([[key, value]]);
-  }
-  async putMany(entries: ReadonlyArray<readonly [string, unknown]>) {
-    const db = await this.db();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction("cache", "readwrite");
-        tx.oncomplete = () => resolve();
-        tx.onabort = tx.onerror = () =>
-          reject(
-            Error(
-              "Could not save reading on this device. Check available storage.",
-            ),
-          );
-        try {
-          const store = tx.objectStore("cache");
-          for (const [key, value] of entries) store.put(value, key);
-        } catch (error) {
-          tx.abort();
-          reject(error);
-        }
-      });
-    } finally {
-      db.close();
-    }
-  }
-  async delete(key: string): Promise<void> {
-    const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache", "readwrite");
-      tx.objectStore("cache").delete(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(Error("Could not remove reading from this device."));
-      };
-    });
-  }
-  async all<T>(prefix: string): Promise<T[]> {
-    const rows: T[] = [];
-    await this.scan<T>(prefix, (row) => rows.push(row));
-    return rows;
-  }
-  async scan<T>(prefix: string, visit: (value: T) => void): Promise<void> {
-    const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache");
-      const req = tx
-        .objectStore("cache")
-        .openCursor(IDBKeyRange.bound(prefix, prefix + "\uffff"));
-      req.onsuccess = () => {
-        const c = req.result;
-        if (c) {
-          visit(c.value);
-          c.continue();
-        }
-      };
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(Error("Could not open your reading library. Try again."));
-      };
-    });
-  }
-}
-export function readingAccountScope(): string {
-  const token = api.token;
-  if (!token) throw Error("Sign in to open your reading library.");
-  // Decode only for local cache isolation; the server remains the auth
-  // authority.
-  let owner: string;
-  if (token.startsWith("dev:")) owner = token;
-  else {
-    try {
-      const encoded = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      const p = JSON.parse(atob(encoded));
-      if (typeof p.sub !== "string" || !p.sub) throw Error();
-      owner = `${p.iss ?? ""}:${p.sub}`;
-    } catch {
-      throw Error("Your session needs refreshing. Sign in again.");
-    }
-  }
-  return `${api.baseUrl}|${owner}`;
-}
-const readingTasks = new Map<string, Promise<unknown>>();
-/**
- * Serializes cache/network mutations across repositories and, where supported,
- * tabs.
- */
-export function withReadingLock<T>(
-  key: string,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const previous = readingTasks.get(key) ?? Promise.resolve();
-  const next = previous
-    .catch(() => {})
-    .then(() =>
-      typeof navigator !== "undefined" && navigator.locks
-        ? navigator.locks.request("savi-reading:" + key, fn)
-        : fn(),
-    );
-  readingTasks.set(key, next);
-  void next
-    .finally(() => {
-      if (readingTasks.get(key) === next) readingTasks.delete(key);
-    })
-    .catch(() => {});
-  return next;
-}
-export function reconcileReadingProgress(
-  cloud: ReadingProgress,
-  before: ReadingProgress,
-  current: ReadingProgress,
-): ReadingProgress {
-  const merged = { ...cloud };
-  for (const field of [
-    "sentence",
-    "audioMs",
-    "startedAtMs",
-    "lastReadAtMs",
-    "finished",
-    "archived",
-    "audioFileId",
-  ] as const) {
-    if (before[field] !== current[field])
-      Object.assign(merged, { [field]: current[field] });
-  }
-  const old = new Set(before.bookmarks);
-  const now = new Set(current.bookmarks);
-  const bookmarks = new Set(cloud.bookmarks);
-  for (const index of old) if (!now.has(index)) bookmarks.delete(index);
-  for (const index of now) if (!old.has(index)) bookmarks.add(index);
-  merged.bookmarks = [...bookmarks];
-  return merged;
-}
-
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
-}
-class ReadingServiceMissing extends ApiError {}
-export function readingAccessDenied(error: unknown) {
-  return error instanceof ApiError && [401, 403].includes(error.status);
-}
-const unavailable = (e: unknown) =>
-  e instanceof ReadingServiceMissing ||
-  (e instanceof ApiError && (e.status === 0 || e.status >= 500));
-function transcriptLookup(episodeKey: string, sidecarHash: string) {
-  return encodeURIComponent(JSON.stringify([episodeKey, sidecarHash]));
-}
-export interface CachedReading {
-  record: ReadingRecord;
-  // pending belongs to the legacy document/version API. Progress has
-  // its own persistent outbox, including when transcripts stay private.
-  roaming?: ReadingMarks;
-  pending: boolean;
-  lastAttempt?: { version: number; progress: ReadingProgress };
-}
-type Cached = CachedReading;
-interface ReadingCheckpoint {
-  id: string;
-  captured: boolean;
-  pending: boolean;
-  progressPending?: boolean;
-}
-function checkpoint({ record, pending, roaming }: Cached): ReadingCheckpoint {
-  const captured = capturedReading(record.document);
-  if (!captured) return { id: record.document.id, pending, captured };
-  const p = record.progress;
-  const progressPending = roaming
-    ? !!roaming.dirty.length
-    : !!(
-        p.startedAtMs ||
-        p.sentence ||
-        p.audioMs ||
-        p.finished ||
-        p.bookmarks.length
-      );
-  return { id: record.document.id, pending, captured, progressPending };
-}
-
-// A resume or reconnect should not deserialize every novel or transcript.
-// Write the small sync index atomically, including during native recovery.
-export async function storeReadingCopy(
-  cache: ReadingCache,
-  scope: string,
-  book: Cached,
-  transcriptKey?: string,
-) {
-  const meta = checkpoint(book);
-  const key = `account:${scope}:book:${meta.id}`;
-  const index = `account:${scope}:checkpoint:${meta.id}`;
-  if (cache.putMany) {
-    const entries: [string, unknown][] = [
-      [key, book],
-      [index, meta],
-    ];
-    if (transcriptKey) entries.push([transcriptKey, true]);
-    try {
-      await cache.putMany(entries);
-      return;
-    } catch {
-      // Give the document priority if the derived entries exceed quota.
-      // Missing index rows are repaired on the next sync.
-      await cache.delete?.(index).catch(() => {});
-    }
-  }
-  await cache.put(key, book);
-}
-export interface EpisodeReadingStorage {
-  restore(scope: string, cache: ReadingCache): Promise<void>;
-  save(scope: string, book: CachedReading): Promise<void>;
-  remove(scope: string, id: string): Promise<void>;
-}
-let episodeStorage: EpisodeReadingStorage | undefined;
-export function configureEpisodeReadingStorage(storage: EpisodeReadingStorage) {
-  episodeStorage = storage;
-}
-export interface StoredReadingAudio {
-  bytes: ArrayBuffer;
-  type: string;
-}
-export interface ReadingAudioSource {
-  url: string;
-  type: string;
-}
-export interface ReadingAudioStorage {
-  has(scope: string, id: string): Promise<boolean>;
-  read(scope: string, id: string): Promise<Blob | undefined>;
-  write(
-    scope: string,
-    id: string,
-    audio: Blob | StoredReadingAudio,
-  ): Promise<void>;
-  remove(scope: string, id: string): Promise<void>;
-  source?(scope: string, id: string): Promise<ReadingAudioSource | undefined>;
-}
-let configuredAudioStorage: ReadingAudioStorage | undefined;
-/** Native hosts install persistent app-files storage before rendering. */
-export function configureReadingAudioStorage(
-  storage: ReadingAudioStorage | undefined,
-): void {
-  configuredAudioStorage = storage;
-}
 export class ReadingRepository {
   private prefix: string;
   constructor(

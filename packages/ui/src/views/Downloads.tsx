@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import ShowArtwork from "./ShowArtwork";
 import BookCover from "./BookCover";
@@ -202,18 +203,18 @@ export default function Downloads({
                   <BookCover title={item.title} />
                 )}
               </span>
-              <span>
-                <strong>{item.title}</strong>
-                <small>
-                  {item.update
+              <TitleAndDescription
+                title={item.title}
+                description={
+                  item.update
                     ? "Update available"
                     : item.copy
                       ? "On device"
                       : item.ep
                         ? "In library"
-                        : "No local audio"}
-                </small>
-              </span>
+                        : "No local audio"
+                }
+              />
               <Glyph name="Step" />
             </button>
             {canSave && (!item.copy || item.update) && (

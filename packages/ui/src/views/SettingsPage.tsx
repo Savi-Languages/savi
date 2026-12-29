@@ -1,6 +1,6 @@
+import SettingsToggle from "./settings/SettingsToggle";
 import SearchField from "./SearchField";
 import PreferenceSwitch from "./PreferenceSwitch";
-import BackgroundListening from "./BackgroundListening";
 import ConnectionHelp from "./ConnectionHelp";
 import AccountSettings from "./AccountSettings";
 import ReaderAppearance from "./ReaderAppearance";
@@ -10,8 +10,6 @@ import { changeAppearance, changeMotion } from "../lib/appearance";
 import { goBack, navigate } from "../lib/navigation";
 import Appearance from "./Appearance";
 import VocabularySetup from "./VocabularySetup";
-import LoadingLabel from "./LoadingLabel";
-import { accountSubject } from "../lib/accountSubject";
 import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
@@ -23,8 +21,7 @@ import {
   setWordToolsPreference,
   useWordToolsPreference,
 } from "../lib/wordToolsPreference";
-import { api, queue } from "../lib/instances";
-import { syncAccountProgress } from "../lib/accountProgress";
+import { api } from "../lib/instances";
 import ProgressSyncPanel from "./ProgressSyncPanel";
 import Recommendations from "./Recommendations";
 import NetflixImportSection from "./NetflixImportSection";
@@ -38,9 +35,14 @@ import {
   PreferenceFilter,
 } from "./SettingsGroup";
 import {
-  updateTranscriptSync,
-  useTranscriptSync,
-} from "../lib/transcriptSyncSettings";
+  TranscriptSyncControl,
+  useTranscriptPrivacy,
+} from "./settings/TranscriptSyncControl";
+import {
+  useLegacyActivityRecovery,
+} from "./settings/useLegacyActivityRecovery";
+import { RecoveryConfirmation } from "./settings/RecoveryConfirmation";
+import { DeliberatePractice } from "./settings/DeliberatePractice";
 
 interface Props {
   background?: boolean;
@@ -86,33 +88,21 @@ export default function SettingsPage({
   languagePack,
 }: Props) {
   const [sceneRevision, updateScenes] = useState(0);
-  const [retained, setRetained] = useState(0);
-  const [recoverable, setRecoverable] = useState(0);
-  const [recovering, setRecovering] = useState(false);
-  const [recoveryOwner] = useState(() => {
-    try {
-      return accountSubject(api.token);
-    } catch {
-      return "";
-    }
-  });
-  const [status, setStatus] = useState<string | null>(null);
-  const [savingPrivacy, setSavingPrivacy] = useState(false);
-  const [privacyStatus, setPrivacyStatus] = useState("");
+  const { retained, recoverable, recovering, status, confirmRecovery } =
+    useLegacyActivityRecovery();
+  const transcriptPrivacy = useTranscriptPrivacy();
+  const { transcriptSync } = transcriptPrivacy;
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
   const condensedPlayback = useCondensedPlayback();
   const wordTools = useWordToolsPreference();
-  const transcriptSync = useTranscriptSync();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
   // selectable instead of silently snapping to another language.
   const [choosing, setChoosing] = useState(false);
 
   useEffect(() => {
-    void queue.retainedCount().then(setRetained);
-    void queue.recoverableCount().then(setRecoverable);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
     api
       .getSettings()
@@ -139,28 +129,6 @@ export default function SettingsPage({
       .catch(() => {});
   };
 
-  async function savePrivacy(enabled: boolean) {
-    setSavingPrivacy(true);
-    setPrivacyStatus("");
-    try {
-      const saved = await updateTranscriptSync(api, enabled);
-      if (saved.enabled) void syncAccountProgress().catch(() => {});
-      setPrivacyStatus(
-        saved.enabled
-          ? "Captured transcripts can sync across devices."
-          : "Captured transcripts stay on this device.",
-      );
-    } catch {
-      setPrivacyStatus(
-        enabled
-          ? "Sync could not be enabled. Try again when connected."
-          : "Sync is off here. Your account still needs updating.",
-      );
-    } finally {
-      setSavingPrivacy(false);
-    }
-  }
-
   const [query, setQuery] = useState("");
   const [night, setNight] = useState(
     () => document.documentElement.dataset.coast === "dark",
@@ -179,45 +147,12 @@ export default function SettingsPage({
     return () => observer.disconnect();
   }, []);
   const filter = query.trim().toLowerCase();
-  const transcriptControl = (descriptionId: string) => (
-    <section className="settings-item">
-      <PreferenceSwitch
-        role="checkbox"
-        className="settings-toggle"
-        inputClassName="h-5 w-5 accent-[var(--color-accent)]"
-        checked={transcriptSync.enabled}
-        describedBy={descriptionId}
-        disabled={savingPrivacy}
-        onChange={(checked) => void savePrivacy(checked)}
-      >
-        <span>Sync captured transcripts</span>
-      </PreferenceSwitch>
-      <p id={descriptionId} className="text-sm text-muted">
-        Bookmarks and positions sync automatically when signed in. Turn this on
-        to also upload transcript text. Turning it off leaves existing cloud
-        copies in place. Translation and study can send selected passages.
-      </p>
-      <p role="status" className="empty:hidden text-sm text-muted">
-        {savingPrivacy ? (
-          <LoadingLabel>Saving…</LoadingLabel>
-        ) : (
-          privacyStatus ||
-          (transcriptSync.pendingOptOut &&
-            "Sync is off here. Your account still needs updating.")
-        )}
-      </p>
-      {transcriptSync.pendingOptOut && !savingPrivacy && (
-        <button
-          type="button"
-          className="settings-key-trigger justify-self-start"
-          onClick={() => void savePrivacy(false)}
-        >
-          Retry account update
-        </button>
-      )}
-    </section>
+  const privacy = (
+    <TranscriptSyncControl
+      descriptionId="savi-transcript-privacy"
+      privacy={transcriptPrivacy}
+    />
   );
-  const privacy = transcriptControl("savi-transcript-privacy");
   const recovery = (
     <>
       {recoverable > 0 && (
@@ -225,84 +160,17 @@ export default function SettingsPage({
           key={recoverable}
           recoverable={recoverable}
           recovering={recovering}
-          confirm={() => {
-            setRecovering(true);
-
-            void queue
-              .recoverLegacy(recoveryOwner)
-              .then(async (count) => {
-                setRetained(await queue.retainedCount());
-                setRecoverable(await queue.recoverableCount());
-                setStatus(`Recovered ${count} events for this account.`);
-                void syncAccountProgress().catch(() => {});
-              })
-              .catch((e) =>
-                setStatus(
-                  e instanceof Error
-                    ? e.message
-                    : "Recovery failed. Your activity is still stored.",
-                ),
-              )
-              .finally(() => setRecovering(false));
-          }}
+          confirm={confirmRecovery}
         />
       )}
     </>
   );
   const practice = (
-    <BackgroundListening
+    <DeliberatePractice
       control={listening}
-      count={deliberateApps.split(",").filter((v) => v.trim()).length}
-    >
-      <section className="settings-item">
-        <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
-          Apps that count as deliberate practice
-        </label>
-        <input
-          id="savi-deliberate-apps"
-          type="text"
-          value={deliberateApps}
-          placeholder="com.rosettastone"
-          onChange={(e) => setDeliberateApps(e.target.value)}
-          // Written on blur, not per keystroke: this is a last-write-wins
-          // roaming setting, and a PUT per character would race itself.
-          onBlur={() =>
-            void api
-              .putSetting(
-                "engagement.deliberateApps",
-                deliberateApps.trim(),
-                Date.now(),
-              )
-              .catch(() => {})
-          }
-          className={
-            "min-h-11 w-full rounded-[10px] border border-border " +
-            "bg-surface-2 px-3 text-text"
-          }
-        />
-        <p className="text-sm text-muted">
-          Enter app IDs separated by commas. Matching prefixes count toward
-          focused practice, including past sessions.
-        </p>
-        {/* Suggest the app IDs already present in listening history. */}
-        <HeardApps
-          selected={deliberateApps}
-          onAdd={(id) => {
-            const next = [
-              ...deliberateApps
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean),
-              id,
-            ].join(", ");
-            setDeliberateApps(next);
-            void api
-              .putSetting("engagement.deliberateApps", next, Date.now())
-              .catch(() => {});
-          }}
-        />
-      </section>
-    </BackgroundListening>
+      deliberateApps={deliberateApps}
+      setDeliberateApps={setDeliberateApps}
+    />
   );
   if (background && listening)
     return (
@@ -325,7 +193,12 @@ export default function SettingsPage({
             ? "Account"
             : "Local"
       }
-      privacy={transcriptControl("drive-transcript-privacy")}
+      privacy={
+        <TranscriptSyncControl
+          descriptionId="drive-transcript-privacy"
+          privacy={transcriptPrivacy}
+        />
+      }
     />
   );
   if (drive)
@@ -432,37 +305,27 @@ export default function SettingsPage({
               </span>
             </button>
           </div>
-          <section className="settings-item">
-            <PreferenceSwitch
-              role="checkbox"
-              className="settings-toggle"
-              inputClassName="h-5 w-5 accent-[var(--color-accent)]"
-              checked={wordTools.enabled}
-              inputId="savi-word-tools"
-              onChange={(checked) => setWordToolsPreference(api, checked)}
-            >
-              <span>Word help while listening</span>
-            </PreferenceSwitch>
-            <p className="text-sm text-muted">
-              Show furigana, vocabulary colors, and word lookups in episode
-              transcripts.
-            </p>
-          </section>
-          <section className="settings-item">
-            <PreferenceSwitch
-              role="checkbox"
-              className="settings-toggle"
-              inputClassName="h-5 w-5 accent-[var(--color-accent)]"
-              checked={condensedPlayback.enabled}
-              inputId="savi-condensed-playback"
-              onChange={(checked) => setCondensedPlayback(api, checked)}
-            >
-              <span>Default to dialogue only</span>
-            </PreferenceSwitch>
-            <p className="text-sm text-muted">
-              Skip gaps between lines. You can change this in the player.
-            </p>
-          </section>
+          <SettingsToggle
+            inputId="savi-word-tools"
+            title="Word help while listening"
+            checked={wordTools.enabled}
+            onChange={(checked) => setWordToolsPreference(api, checked)}
+            description={
+              <>
+                Show furigana, vocabulary colors, and word lookups in episode
+                transcripts.
+              </>
+            }
+          />
+          <SettingsToggle
+            inputId="savi-condensed-playback"
+            title="Default to dialogue only"
+            checked={condensedPlayback.enabled}
+            onChange={(checked) => setCondensedPlayback(api, checked)}
+            description={
+              <>Skip gaps between lines. You can change this in the player.</>
+            }
+          />
           <section className="settings-item">
             <label
               htmlFor="savi-gloss-threshold"
@@ -615,119 +478,5 @@ export default function SettingsPage({
       </PreferenceFilter.Provider>
       {mobile && mobileCapture}
     </div>
-  );
-}
-
-/** The `ambient:` bundle ids the tap has actually heard, as one-tap chips.
- *
- *  Exists because the field above is otherwise unusable: a bundle id is not
- *  something anyone knows offhand ("Rosetta Stone" is `com.rosettastone.Learn`,
- *  which you'd have to run `osascript -e 'id of app "Rosetta Stone"'` to
- *  discover), and a wrong guess fails silently — the setting simply matches
- *  nothing. Reading them off real sessions makes the list self-populating. */
-function HeardApps({
-  selected,
-  onAdd,
-}: {
-  selected: string;
-  onAdd(id: string): void;
-}) {
-  const [apps, setApps] = useState<string[]>([]);
-
-  useEffect(() => {
-    // 90 days is generous enough to catch an app used occasionally, and this
-    // is the same aggregate the Stats page already loads.
-    const toMs = Date.now();
-    api
-      .engagementStats({ fromMs: toMs - 90 * 86_400_000, toMs })
-      .then((r) => {
-        const seen = new Set<string>();
-        for (const s of r.topSources) {
-          const bundle = s.source.startsWith("ambient:")
-            ? s.source.slice(8)
-            : null;
-          if (bundle) seen.add(bundle);
-        }
-        setApps([...seen].sort());
-      })
-      .catch(() => {});
-  }, []);
-
-  // Already-listed apps drop out of the suggestions — the prefix rule means
-  // `com.rosettastone` already covers `com.rosettastone.Learn`.
-  const chosen = selected
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  const suggestions = apps.filter(
-    (a) => !chosen.some((c) => a.toLowerCase().startsWith(c)),
-  );
-  if (suggestions.length === 0) return null;
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs text-muted">
-        Apps Soak has heard, tap to add:
-      </span>
-      <div className="flex flex-wrap gap-2">
-        {suggestions.map((app) => (
-          <button
-            key={app}
-            type="button"
-            onClick={() => onAdd(app)}
-            className={
-              "min-h-9 rounded-full border border-border px-3 text-sm " +
-              "text-muted hover:border-accent hover:text-text"
-            }
-          >
-            + {app}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function RecoveryConfirmation({
-  recoverable,
-  recovering,
-  confirm,
-}: {
-  recoverable: number;
-  recovering: boolean;
-  confirm: () => void;
-}) {
-  const [ownsLegacy, setOwnsLegacy] = useState(false);
-  return (
-    <section className="account-recovery">
-      <p>
-        You have {recoverable} {recoverable === 1 ? "event" : "events"} without
-        an account. Recover only the activity that belongs to you.
-      </p>
-      <p className="coast-recovery-help">
-        Recovered events will join the queue for this account. Other accounts’
-        records stay separate.
-      </p>
-      <PreferenceSwitch
-        className="account-owner"
-        role="checkbox"
-        inputFirst
-        checked={ownsLegacy}
-        onChange={setOwnsLegacy}
-      >
-        This older activity belongs to me.
-      </PreferenceSwitch>
-      <button
-        type="button"
-        disabled={!ownsLegacy || recovering}
-        className="coast-sheet-done"
-        onClick={() => {
-          setOwnsLegacy(false);
-          confirm();
-        }}
-      >
-        <Icon name="refresh" size={17} /> Recover my activity
-      </button>
-    </section>
   );
 }

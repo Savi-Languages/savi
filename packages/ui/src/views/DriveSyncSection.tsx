@@ -1,3 +1,7 @@
+import { SheetAction } from "./SheetAction";
+import { DriveDisconnectDialog } from "./DriveDisconnectDialog";
+import { DriveConfirmationActions } from "./DriveConfirmationActions";
+import { DefinitionList } from "./DefinitionRow";
 import type { ReactNode } from "react";
 import ReadingDialog from "./ReadingDialog";
 import "../coast/drive.css";
@@ -37,10 +41,6 @@ import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
 import Icon from "./Icon";
 import FaultNotice from "./FaultNotice";
-
-function onlineOnly(count: number) {
-  return count + (count === 1 ? " recording" : " recordings") + " online only";
-}
 
 interface Props {
   transcriptState?: string;
@@ -577,26 +577,19 @@ export default function DriveSyncSection({
             Connect this Google account?{" "}
             <strong>{status?.googleEmail ?? "unknown account"}</strong>
           </p>
-          <div className="row-between">
-            <button
-              className="linklike"
-              disabled={busy !== null}
-              onClick={onConfirm}
-            >
-              {busy === "confirming" ? (
+          <DriveConfirmationActions
+            disabled={busy !== null}
+            onConfirm={onConfirm}
+            onDismiss={disconnectOnly}
+            confirmLabel={
+              busy === "confirming" ? (
                 <LoadingLabel>Confirming…</LoadingLabel>
               ) : (
                 "Yes, connect"
-              )}
-            </button>
-            <button
-              className="linklike"
-              disabled={busy !== null}
-              onClick={disconnectOnly}
-            >
-              Not my account
-            </button>
-          </div>
+              )
+            }
+            dismissLabel="Not my account"
+          />
         </div>
       )}
 
@@ -619,24 +612,21 @@ export default function DriveSyncSection({
             </p>
           ) : (
             <>
-              <button
-                className="coast-sheet-row"
+              <SheetAction
+                icon="folder"
+                detail={
+                  hasVault
+                    ? settings.vaultPath
+                    : "Choose a folder to start syncing"
+                }
                 onClick={() => {
                   setVaultDraft(hasVault ? settings.vaultPath : "Soak");
                   setFolderCheck(undefined);
                   editFolder(true);
                 }}
               >
-                <Icon name="folder" />
-                <span>
-                  Recording folder
-                  <small>
-                    {hasVault
-                      ? settings.vaultPath
-                      : "Choose a folder to start syncing"}
-                  </small>
-                </span>
-              </button>
+                Recording folder
+              </SheetAction>
               {folder && (
                 <ReadingDialog
                   title="Recording folder"
@@ -664,34 +654,31 @@ export default function DriveSyncSection({
                         }}
                       />
                     </label>
-                    <button
-                      type="button"
-                      className="coast-sheet-row"
+                    <SheetAction
+                      icon="folder"
                       disabled={!validFolder || busy !== null}
                       onClick={checkFolder}
+                      detailIsStatus
+                      detail={
+                        !validFolder
+                          ? "Enter a folder name. Avoid . or .. on their own."
+                          : busy === "checking"
+                            ? "Checking access…"
+                            : folderCheck === "available"
+                              ? "Soak can add recordings here."
+                              : folderCheck === "missing"
+                                ? "No accessible match. " +
+                                  "Save to create a folder."
+                                : folderCheck === "readonly"
+                                  ? "Read-only. Choose another folder."
+                                  : folderCheck === "unknown"
+                                    ? "Folder found. Write " +
+                                      "access is unconfirmed."
+                                    : "Verify access"
+                      }
                     >
-                      <Icon name="folder" />
-                      <span>
-                        Check folder
-                        <small role="status">
-                          {!validFolder
-                            ? "Enter a folder name. Avoid . or .. on their own."
-                            : busy === "checking"
-                              ? "Checking access…"
-                              : folderCheck === "available"
-                                ? "Soak can add recordings here."
-                                : folderCheck === "missing"
-                                  ? "No accessible match. " +
-                                    "Save to create a folder."
-                                  : folderCheck === "readonly"
-                                    ? "Read-only. Choose another folder."
-                                    : folderCheck === "unknown"
-                                      ? "Folder found. Write " +
-                                        "access is unconfirmed."
-                                      : "Verify access"}
-                        </small>
-                      </span>
-                    </button>
+                      Check folder
+                    </SheetAction>
                     <label className="settings-toggle coast-vault-pause">
                       <span>Pause sync while changing folders</span>
                       <input
@@ -738,162 +725,19 @@ export default function DriveSyncSection({
           )}
 
           {disconnectPrompt ? (
-            <ReadingDialog
-              title="Disconnect Drive"
-              onClose={() => {
-                if (!busy) cancelDisconnect();
-              }}
-            >
-              <div className="drive-disconnect drive-actions">
-                {error && <FaultNotice fault={error} />}
-                {!canPreserve || driveEpisodes?.length === 0 ? (
-                  <>
-                    {!canPreserve ? (
-                      <p>
-                        Your episodes stay in your Google Drive, but Soak
-                        loses access to them here after disconnecting.
-                        Reconnect on your desktop to download them back.
-                      </p>
-                    ) : (
-                      <p>
-                        No synced episodes to download. Disconnect Google
-                        Drive?
-                      </p>
-                    )}
-                    <div className="row-between">
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={disconnectOnly}
-                      >
-                        {busy === "disconnecting" ? (
-                          <LoadingLabel>Disconnecting…</LoadingLabel>
-                        ) : (
-                          "Disconnect"
-                        )}
-                      </button>
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={cancelDisconnect}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </>
-                ) : driveEpisodes === null ? (
-                  <div>
-                    <p className="drawer-status">
-                      {error ? (
-                        "Your library could not be checked."
-                      ) : (
-                        <LoadingLabel>
-                          Checking your synced library…
-                        </LoadingLabel>
-                      )}
-                    </p>
-                    {error && (
-                      <button
-                        className="linklike"
-                        onClick={openDisconnectPrompt}
-                      >
-                        Retry
-                      </button>
-                    )}
-                    <button
-                      className="linklike"
-                      disabled={busy !== null}
-                      onClick={cancelDisconnect}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <p>
-                      Recordings stay in Drive. Soak loses access to them here.
-                      Downloaded episodes stay available.
-                    </p>
-                    <section className="drive-inventory">
-                      {savedCount === null ? (
-                        <strong>
-                          {driveEpisodes.length} synced recording
-                          {driveEpisodes.length === 1 ? "" : "s"}
-                        </strong>
-                      ) : (
-                        <strong>
-                          {savedCount === driveEpisodes.length
-                            ? "All recordings saved here"
-                            : onlineOnly(driveEpisodes.length - savedCount)}
-                        </strong>
-                      )}
-                      <p>
-                        {savedCount === driveEpisodes.length
-                          ? "Verify saved copies before disconnecting?"
-                          : "Download these before disconnecting?"}
-                      </p>
-                      {savedCount !== null && !restoreProgress && (
-                        <>
-                          <progress
-                            aria-label="Saved on this device"
-                            value={savedCount}
-                            max={driveEpisodes.length}
-                          />
-                          <small>
-                            {savedCount} of {driveEpisodes.length} saved
-                          </small>
-                        </>
-                      )}
-                    </section>
-                    {restoreProgress && (
-                      <div className="drawer-status">
-                        <span>
-                          Downloaded {restoreProgress.done} of{" "}
-                          {restoreProgress.total}
-                        </span>
-                        <progress
-                          aria-label="Downloading recordings"
-                          value={restoreProgress.done}
-                          max={restoreProgress.total || 1}
-                        />
-                      </div>
-                    )}
-                    <button
-                      className="primary-btn"
-                      disabled={busy !== null}
-                      onClick={downloadAndDisconnect}
-                    >
-                      {busy === "disconnecting" ? (
-                        <LoadingLabel>Downloading…</LoadingLabel>
-                      ) : (
-                        <>
-                          <Icon name="download" size={18} />
-                          {savedCount === driveEpisodes.length
-                            ? "Verify & disconnect"
-                            : "Download & disconnect"}
-                        </>
-                      )}
-                    </button>
-                    <div className="row-between">
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={disconnectOnly}
-                      >
-                        Disconnect anyway
-                      </button>
-                      <button
-                        className="linklike"
-                        disabled={busy !== null}
-                        onClick={cancelDisconnect}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </ReadingDialog>
+            <DriveDisconnectDialog
+              busy={busy !== null}
+              canPreserve={canPreserve}
+              disconnecting={busy === "disconnecting"}
+              episodeCount={driveEpisodes?.length ?? null}
+              error={error}
+              savedCount={savedCount}
+              restoreProgress={restoreProgress}
+              openDisconnectPrompt={openDisconnectPrompt}
+              cancelDisconnect={cancelDisconnect}
+              disconnectOnly={disconnectOnly}
+              downloadAndDisconnect={downloadAndDisconnect}
+            />
           ) : (
             <button
               className="linklike"
@@ -909,11 +753,10 @@ export default function DriveSyncSection({
       {privacy && !pending && (
         <section className="drive-summary">
           <h3>What syncs</h3>
-          <dl>
-            <div>
-              <dt>Recording audio</dt>
-              <dd>
-                {!status || !settingsLoaded || settingsLoadFailed
+          <DefinitionList
+            items={{
+              "Recording audio":
+                !status || !settingsLoaded || settingsLoadFailed
                   ? "Check connection"
                   : !connected
                     ? "Local"
@@ -921,18 +764,11 @@ export default function DriveSyncSection({
                       ? "Paused"
                       : hasVault
                         ? "Google Drive"
-                        : "Choose folder"}
-              </dd>
-            </div>
-            <div>
-              <dt>Transcript text</dt>
-              <dd>{transcriptState}</dd>
-            </div>
-            <div>
-              <dt>Positions</dt>
-              <dd>{api.token ? "Account" : "Local"}</dd>
-            </div>
-          </dl>
+                        : "Choose folder",
+              "Transcript text": transcriptState,
+              Positions: api.token ? "Account" : "Local",
+            }}
+          />
           <button
             type="button"
             className="coast-sheet-row"

@@ -1,3 +1,5 @@
+import { TitleAndDescription } from "./TitleAndDescription";
+import { DefinitionList } from "./DefinitionRow";
 import { SheetAction } from "./SheetAction";
 import { type ReactNode, useEffect, useState } from "react";
 import { languageLabel } from "./languageLabel";
@@ -68,10 +70,10 @@ export default function AccountSettings({
   const profile = (
     <span className="account-id">
       <b aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</b>
-      <span>
-        <strong>{name}</strong>
-        {email && <small>{email}</small>}
-      </span>
+      <TitleAndDescription
+        title={name}
+        description={email ? email : undefined}
+      />
     </span>
   );
   const close = () => {
@@ -173,16 +175,12 @@ export default function AccountSettings({
         <ReadingDialog page title="Account" onClose={() => setOpen(false)}>
           <div className="account-card">
             {profile}
-            <dl>
-              <div>
-                <dt>Learning language</dt>
-                <dd>{languageLabel(lang)}</dd>
-              </div>
-              <div>
-                <dt>Account progress</dt>
-                <dd>{summary}</dd>
-              </div>
-            </dl>
+            <DefinitionList
+              items={{
+                "Learning language": languageLabel(lang),
+                "Account progress": summary,
+              }}
+            />
           </div>
           {(
             [

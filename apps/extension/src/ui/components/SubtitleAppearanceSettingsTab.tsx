@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import AddIcon from '@mui/icons-material/Add';
+import AddItemAdornment from './AddItemAdornment';
 import LockIcon from '@mui/icons-material/Lock';
 import ClearIcon from '@mui/icons-material/Clear';
 import EditIcon from '@mui/icons-material/Edit';
@@ -67,17 +67,13 @@ function AddCustomStyle({ styleKey, onStyleKey, onAddCustomStyle }: AddCustomSty
                     InputProps={{
                         ...params.InputProps,
                         endAdornment: (
-                            <InputAdornment position="end">
-                                <IconButton
-                                    disabled={cssStyles.find((s) => s === styleKey) === undefined}
-                                    onClick={() => {
-                                        onAddCustomStyle(styleKey);
-                                        onStyleKey(cssStyles[0]);
-                                    }}
-                                >
-                                    <AddIcon fontSize="small" />
-                                </IconButton>
-                            </InputAdornment>
+                            <AddItemAdornment
+                                disabled={cssStyles.find((s) => s === styleKey) === undefined}
+                                onClick={() => {
+                                    onAddCustomStyle(styleKey);
+                                    onStyleKey(cssStyles[0]);
+                                }}
+                            />
                         ),
                     }}
                 />

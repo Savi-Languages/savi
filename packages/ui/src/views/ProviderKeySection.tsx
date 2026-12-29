@@ -1,3 +1,4 @@
+import { SettingsCard } from "./SettingsCard";
 import type { ReactNode } from "react";
 import type { SaviError } from "../lib/saviError";
 import type { UserApiKey } from "../lib/types";
@@ -28,15 +29,7 @@ export default function ProviderKeySection({
   children?: ReactNode;
 }) {
   return (
-    <section
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-      }
-    >
-      <div>
-        <h2 className="text-[15px] font-medium text-text">{title}</h2>
-        {description && <p className="text-sm text-muted">{description}</p>}
-      </div>
+    <SettingsCard title={title} description={description}>
       {error && (
         <div>
           <FaultNotice fault={error} />
@@ -65,6 +58,6 @@ export default function ProviderKeySection({
       ) : null}
       <ProviderKeyForm kind={kind} onSaved={reload} />
       {children}
-    </section>
+    </SettingsCard>
   );
 }

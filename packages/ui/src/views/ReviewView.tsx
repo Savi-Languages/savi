@@ -1,19 +1,18 @@
 import PreferenceSwitch from "./PreferenceSwitch";
-import RatingRecovery, { storeRating } from "./RatingRecovery";
+import RatingRecovery from "./RatingRecovery";
+import { storeRating } from "./RatingRecovery";
 import ReviewHome from "./ReviewHome";
-import ReviewDetailsSheet from "./ReviewDetailsSheet";
-import CoastPage from "./CoastPage";
-import OfflineKanjiDetails from "./OfflineKanjiDetails";
-import "./episodeReview.css";
-import { Glyph } from "../coast/studio/Glyph";
-import { Answer } from "./studio/Answer";
-import { loadReviewCard, splitCardSections } from "../lib/reviewCard";
 import { visibleGrades } from "../lib/gradeDisplay";
-import "../coast/grades.css";
-import type { ReactNode } from "react";
-import CardPreferences, { playAfterReveal } from "./CardPreferences";
-import ReviewCardDetails from "./ReviewCardDetails";
-import ReviewLineMeaning from "./ReviewLineMeaning";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import CardPreferences from "./CardPreferences";
+import { playAfterReveal } from "./CardPreferences";
 import {
   frontAudioEnabled,
   type CardDisplay,
@@ -23,18 +22,6 @@ import {
 import LoadingLabel from "./LoadingLabel";
 import { hasNativePlayback } from "../lib/playbackElement";
 import { playNativeEpisodeClip } from "../lib/nativeEpisodeClip";
-// SV-20: the Anki-style word reviewer, re-parented into SV-22's sidebar shell.
-//
-// The shell supplies the page chrome, so `embedded` drops the view's own
-// topbar. Everything else is unchanged from SV-20 — the flow, the hotkeys, and
-// the offline-queued ratings were already self-contained.
-//
-// Flow: setup (mode + size slider) → cards (flip → rate each sense with
-// visible focus progression; hotkeys Space/Enter + 1-4) → summary. Every
-// rating rides the offline queue to the cloud as a ReviewEvent + paired
-// review-context encounter (client UUIDs → idempotent retries).
-
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { api, drainSoon, queue } from "../lib/instances";
@@ -78,9 +65,6 @@ import {
   currentCard,
   DEFAULT_SESSION_SIZE,
   flip,
-  GRADES,
-  currentSenses,
-  focusedSenseIndex,
   isDone,
   undo,
   keyAction,
@@ -88,13 +72,11 @@ import {
   MIN_SESSION_SIZE,
   rate,
   startSession,
-  summarize,
   viewOrdinal,
   type SessionState,
 } from "../lib/reviewSession";
 import type {
   EncounterContext,
-  ReviewCardContext,
   ReviewDirection,
   ReviewRatePayload,
 } from "../lib/types";
@@ -102,56 +84,28 @@ import {
   parseLineRef,
   resolveEncounterLine,
   SidecarCache,
-  splitAroundSurface,
   type ResolvedLine,
 } from "../lib/encounterLine";
-
-/**
- * A clip failure as a stable CODE, never its message.
- *
- * The message can carry an episode id, a URL, or a vendor's wording — none of
- * which may leave the device, and none of which aggregates. These four cover
- * every way the path has actually failed, and the split is the diagnosis:
- * `transport` is a wiring bug (the daemon serves no CORS headers, so the
- * webview's own fetch is rejected), `no_index` is a property of the file,
- * `decode` is MSE dropping frames, `timeout` is a stall. Told apart, the CORS
- * bug would have been one query on day one instead of four rounds of guessing.
- */
-export function clipFailureReason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  if (/not fragmented|not placeable/i.test(text)) return "no_index";
-  if (/empty buffer/i.test(text)) return "decode";
-  if (/changed since it was indexed/i.test(text)) return "stale_index";
-  if (/timed out/i.test(text)) return "timeout";
-  // A CORS rejection surfaces as a bare TypeError ("Load failed" in WebKit,
-  // "Failed to fetch" in Chromium) — no status, no detail.
-  if (/load failed|failed to fetch|access control|networkerror/i.test(text))
-    return "transport";
-  if (/episode audio \d+/i.test(text)) return "http_error";
-  return "other";
-}
-
-function audioCacheKey({ episode }: ResolvedLine): string {
-  return JSON.stringify([
-    episode.source,
-    episode.id,
-    episode.captureId,
-    episode.drive?.audioFileId,
-    episode.drive?.audioRevision,
-  ]);
-}
-
-const MAX_CONTEXT_ATTEMPTS = 3;
-const emptyLines: ReadonlyMap<string, ResolvedLine> = new Map();
-
-/** The context and line a card is currently showing, as ONE value.
- *
- *  A pair rather than two lookups so the highlighted surface can never come
- *  from a different candidate than the sentence printed beside it. */
-interface Presented {
-  context: ReviewCardContext | null;
-  line: ResolvedLine | null;
-}
+import {
+  newId,
+  type Phase,
+  previousSize,
+  rememberSize,
+  SIZE_SETTING_KEY,
+  type Presented,
+} from "./review/reviewSession";
+import {
+  emptyLines,
+  MAX_CONTEXT_ATTEMPTS,
+  audioCacheKey,
+  clipFailureReason,
+  isTypingTarget,
+  CardStage,
+} from "./review/CardStage";
+import { Summary } from "./review/Summary";
+import "./episodeReview.css";
+import "../coast/grades.css";
+export { clipFailureReason } from "./review/CardStage";
 
 interface Props {
   chooseShow?: (show: string) => void;
@@ -163,48 +117,6 @@ interface Props {
   onBack?(): void;
   /** Rendered inside the shell (SV-22) rather than as its own full screen. */
   embedded?: boolean;
-}
-
-type Phase =
-  | { name: "setup" }
-  | { name: "loading" }
-  | { name: "review"; session: SessionState }
-  | { name: "empty" }
-  | { name: "error"; message: string };
-
-const SIZE_SETTING_KEY = "review.sessionSize";
-
-// Reuse the last size on a warm visit. Keep the account check in memory
-// only, including when a desktop session uses an opaque credential.
-let recentSize: { owner: () => void; size: number } | undefined;
-function previousSize() {
-  try {
-    recentSize?.owner();
-    return recentSize?.size;
-  } catch {
-    recentSize = undefined;
-    return undefined;
-  }
-}
-
-function newId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  const rand = Math.random().toString(36).slice(2, 10);
-  return `r-${Date.now().toString(36)}-${rand}`;
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
 }
 
 export default function ReviewView({
@@ -308,7 +220,7 @@ export default function ReviewView({
         adopt(readPlacement(res.settings?.[placementKey]?.value));
         if (!sizeTouched.current && value?.sessionSize !== undefined) {
           const current = clampSessionSize(value.sessionSize);
-          recentSize = { owner: check, size: current };
+          rememberSize(check, current);
           setSize((old) => old ?? current);
         }
         const recall =
@@ -334,7 +246,7 @@ export default function ReviewView({
     setPhase({ name: "loading" });
     const assertSameAccount = guardAccount(api);
     if (sizeTouched.current) {
-      recentSize = { owner: assertSameAccount, size };
+      rememberSize(assertSameAccount, size);
       void api.putSetting(SIZE_SETTING_KEY, size, Date.now()).catch(() => {});
     }
     api
@@ -1131,572 +1043,5 @@ export default function ReviewView({
         />
       )}
     </Container>
-  );
-}
-
-function CardStage({
-  display,
-  updateDisplay,
-  onExit,
-  resolving,
-  session,
-  lang,
-  presented,
-  onPlayWord,
-  onPlayLine,
-  loadingLine,
-  failedLine,
-  estimates,
-  forecasts,
-  recordedAudio,
-  voices,
-  onFlip,
-  onRate,
-  onUndo,
-}: {
-  display: CardDisplay;
-  updateDisplay(next: CardDisplay): void;
-  onExit(): void;
-  resolving: boolean;
-  session: SessionState;
-  lang: string;
-  /** The rotation entry this view of the card shows, and its pre-resolved
-   *  line — as one value, so the highlighted surface always belongs to the
-   *  sentence printed beside it. */
-  presented: Presented;
-  /**
-   * Speak + record. Playing is an encounter, so it must not be done locally.
-   */
-  onPlayWord(text: string): void;
-  onPlayLine(line: ResolvedLine, focusSurface?: string): void;
-  /** Which line's real audio is currently being fetched, if any. */
-  loadingLine: string | null;
-  failedLine: string | null;
-  estimates: boolean;
-  forecasts?: ReturnType<typeof reviewForecast>;
-  recordedAudio: boolean;
-  voices: VoiceStatus;
-  onFlip(): void;
-  onRate(rating: number): void;
-  onUndo(): void;
-}) {
-  const card = currentCard(session);
-  // The TARGET-language side: visible immediately in comprehension, only after
-  // the flip in production (speaking it early would give the answer away).
-  const targetVisible =
-    card !== null && (card.direction === "comprehension" || session.flipped);
-  const [panel, setPanel] = useState("");
-  const [detail, setDetail] = useState({
-    term: "",
-    reading: "",
-    definition: "",
-    hint: "",
-  });
-  const lineData = presented.line;
-  const item = useMemo(() => {
-    if (!card || !session.flipped || lang !== "ja") return null;
-    const line = lineData;
-    return {
-      id: "mixed:" + card.lemma,
-      lang,
-      focus: card.lemma,
-      meaning: card.senses[0]?.gloss ?? "",
-      episodeId: line?.episode.id ?? "",
-      episodeTitle: line?.episode.title ?? "",
-      show: line?.episode.show ?? "",
-      lineText: line?.text ?? "",
-      lineStartMs: line?.startMs ?? 0,
-      lineEndMs: line?.endMs ?? 0,
-      context: line?.context,
-      kind: "refresh" as const,
-      reason: "",
-      createdAtMs: 0,
-      dueAtMs: 0,
-      dismissed: false,
-    };
-  }, [card, session.flipped, lang, lineData]);
-  useEffect(() => {
-    let active = true;
-    if (item && (display.reading || display.meaning || display.kanji))
-      void loadReviewCard(item)
-        .then(({ html }) => {
-          if (!active) return;
-          const sections = splitCardSections(html);
-          const gloss = sections.meaning?.[0]?.querySelector(".sense .gloss");
-          const block = sections.kanji?.[0]?.querySelector(".kanji-block");
-          const story = block?.querySelector(".kanji-story");
-          const approved = story?.querySelector(".kanji-story-src");
-          const single = block?.querySelector(".kanji-char")?.textContent;
-          const tip =
-            approved?.textContent === "RTK" && single === item.focus
-              ? story?.textContent?.replace(/^RTK\s*/, "").trim()
-              : "";
-          setDetail({
-            term: item.focus,
-            reading: sections.reading?.[0]?.textContent?.trim() ?? "",
-            definition: gloss?.textContent?.trim() ?? "",
-            hint: tip ?? "",
-          });
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [item, display.reading, display.meaning, display.kanji]);
-  if (!card) return null;
-  const comprehension = card.direction === "comprehension";
-  const canSpeak = voices !== "missing" && speechAvailable();
-  const canPlay = session.flipped || frontAudioEnabled();
-  const replay = canPlay && canSpeak && !resolving && !presented.line && (
-    <ReplayButton
-      onPlay={() => onPlayWord(card.lemma)}
-      label={`Play ${card.lemma} again`}
-    />
-  );
-  // Production hides it until the flip: the line CONTAINS the word, so showing
-  // it on a "what's the Spanish for X?" front hands over the answer.
-  const { context: shown, line } = presented;
-  const context =
-    line && (comprehension || session.flipped) ? (
-      <EncounterLine
-        lang={lang}
-        line={line.text}
-        surface={shown?.surface ?? ""}
-        playable={canPlay && (recordedAudio || canSpeak)}
-        onPlay={() => onPlayLine(line, shown?.surface)}
-        loading={loadingLine === line.text}
-        failed={failedLine === line.text}
-      />
-    ) : null;
-
-  const focus = focusedSenseIndex(session);
-  const multi = currentSenses(session).length > 1;
-  const grades = visibleGrades();
-  const rich = detail.term === card.lemma ? detail : null;
-  const definition =
-    display.meaning &&
-    rich?.definition &&
-    rich.definition !== card.senses[focus]?.gloss
-      ? rich.definition
-      : "";
-  return (
-    <section className="review-stage live-session">
-      <CoastPage
-        page="answer"
-        onCommand={(cmd) => {
-          if (cmd === "leaveReview") onExit();
-          if (cmd === "undoRating") onUndo();
-          if (cmd === "go:cardDetails") setPanel("details");
-          if (cmd === "go:cardSettings") setPanel("settings");
-          if (cmd === "clip:w17") onPlayWord(card.lemma);
-        }}
-      >
-        <Answer
-          lang={lang}
-          canUndo={!!session.past.length}
-          canPlay={canSpeak && !resolving}
-          data={{
-            card: {
-              position:
-                "Card " + (session.pos + 1) + " of " + session.queue.length,
-              progress: (100 * session.pos) / session.queue.length,
-              term: card.lemma,
-              reading: display.reading ? (rich?.reading ?? "") : "",
-              meaning: card.senses[focus]?.gloss ?? "",
-              sense: multi
-                ? "Rate meaning " +
-                  (session.slot + 1) +
-                  " of " +
-                  currentSenses(session).length
-                : definition,
-              on: "",
-              kun: "",
-              hint: "",
-              again: "",
-              good: "",
-            },
-          }}
-          front={
-            session.flipped ? undefined : (
-              <div className="questionBody moveTarget">
-                <div className="questionFace">
-                  <span className="eyebrow">
-                    {comprehension
-                      ? "What does this mean?"
-                      : lang === "ja"
-                        ? "What’s the Japanese word?"
-                        : "What’s the word?"}
-                  </span>
-                  {targetVisible ? (
-                    <div className="answerTerm">
-                      <h1 lang={lang}>
-                        <button type="button" onClick={onFlip}>
-                          {card.lemma}
-                        </button>
-                      </h1>
-                    </div>
-                  ) : (
-                    card.senses.map((s) => (
-                      <h2 className="gloss" key={s.senseKey}>
-                        {s.gloss}
-                      </h2>
-                    ))
-                  )}
-                  {targetVisible &&
-                    canPlay &&
-                    !resolving &&
-                    (canSpeak || (line && recordedAudio)) && (
-                      <div className="flex mid listenPair">
-                        {canSpeak && (
-                          <button
-                            type="button"
-                            className="btn secondary sm pill"
-                            aria-label={`Play ${card.lemma} again`}
-                            onClick={() => onPlayWord(card.lemma)}
-                          >
-                            <Glyph name="Speaker" />
-                            Word
-                          </button>
-                        )}
-                        {line && (recordedAudio || canSpeak) && (
-                          <button
-                            type="button"
-                            className="btn soft sm pill"
-                            aria-label={
-                              failedLine === line.text
-                                ? "Retry line audio"
-                                : "Play this line (o)"
-                            }
-                            aria-busy={loadingLine === line.text}
-                            disabled={loadingLine === line.text}
-                            onClick={() => onPlayLine(line, shown?.surface)}
-                          >
-                            <Glyph name="Play" />
-                            {loadingLine === line.text
-                              ? "Loading…"
-                              : failedLine === line.text
-                                ? "Retry"
-                                : "Line"}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  {targetVisible && line && (
-                    <EncounterLine
-                      lang={lang}
-                      line={line.text}
-                      surface={shown?.surface ?? ""}
-                      playable={false}
-                      onPlay={() => onPlayLine(line, shown?.surface)}
-                      failed={failedLine === line.text}
-                    />
-                  )}
-                </div>
-              </div>
-            )
-          }
-          extra={
-            <>
-              {estimates &&
-                card.senses.map((sense, index) => (
-                  <p key={sense.senseKey} className="hint">
-                    Estimated recall{" "}
-                    {Math.round(
-                      ((index === 0
-                        ? forecasts?.prediction(card)
-                        : undefined) ?? sense.retrievability) * 100,
-                    )}
-                    %
-                  </p>
-                ))}
-              {lang === "ja" && display.kanji ? (
-                <OfflineKanjiDetails
-                  term={card.lemma}
-                  coast
-                  mnemonics
-                  hint={rich?.hint}
-                />
-              ) : null}
-            </>
-          }
-          grades={
-            session.flipped ? (
-              <div
-                className="rateKeys coast-grades"
-                aria-label="Did you remember?"
-              >
-                {grades.map((g) => (
-                  <button
-                    key={g.rating}
-                    className={"rateKey rating" + g.rating}
-                    data-grade={g.rating}
-                    aria-keyshortcuts={g.key}
-                    onClick={() => onRate(g.rating)}
-                  >
-                    <strong>
-                      {grades.length === 2
-                        ? g.rating === 1
-                          ? "Forgot"
-                          : "Remembered"
-                        : g.label}
-                    </strong>
-                    {grades.length === 2 && (
-                      <small aria-hidden="true">
-                        {g.rating === 1 ? "This session" : "Future review"}
-                      </small>
-                    )}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <button className="btn primary block" onClick={onFlip}>
-                Show answer
-              </button>
-            )
-          }
-        />
-      </CoastPage>
-      {panel === "settings" && (
-        <CardPreferences
-          close={() => setPanel("")}
-          value={display}
-          onChange={updateDisplay}
-        />
-      )}
-      {session.flipped && (
-        <ReviewDetailsSheet
-          key={JSON.stringify([
-            lang,
-            card.lemma,
-            focus,
-            line?.episode.id,
-            line?.startMs,
-            line?.text,
-          ])}
-          open={panel === "details"}
-          close={() => setPanel("")}
-          display={display}
-          onDisplayChange={updateDisplay}
-          lang={lang}
-          word={card.lemma}
-          reading={rich?.reading}
-          source={line?.episode.title ?? ""}
-          sentence={line?.text ?? ""}
-          meaning={
-            card.senses[focusedSenseIndex(session)]?.gloss ??
-            card.senses[0]?.gloss ??
-            ""
-          }
-        >
-          <div className="review-card coast-card-content">
-            {targetVisible && (
-              <>
-                <div className="review-front-word">
-                  <h2 lang={lang}>{card.lemma}</h2>
-                  {replay}
-                </div>
-                {context}
-              </>
-            )}
-            {(session.flipped || !comprehension) && (
-              <ul aria-label="Meanings" className="review-senses">
-                {card.senses.map((sense, index) => {
-                  const active =
-                    session.flipped && index === focusedSenseIndex(session);
-                  return (
-                    <li
-                      key={sense.senseKey}
-                      className="review-sense"
-                      aria-current={active ? "step" : undefined}
-                    >
-                      <span>{sense.gloss}</span>
-                      {session.flipped && sense.generated && (
-                        <small className="review-generic-badge">
-                          General definition
-                        </small>
-                      )}
-                      {session.flipped && estimates && (
-                        <small className="review-estimate">
-                          Estimated recall{" "}
-                          {Math.round(
-                            ((index === 0
-                              ? forecasts?.prediction(card)
-                              : undefined) ?? sense.retrievability) * 100,
-                          )}
-                          %
-                        </small>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {session.flipped && line && (
-              <ReviewLineMeaning
-                key={line.text}
-                line={line.text}
-                lang={lang}
-                context={line.context}
-              />
-            )}
-            {item && (
-              <ReviewCardDetails
-                insideSheet
-                display={{ ...display, screenshot: false }}
-                item={item}
-              />
-            )}
-          </div>
-        </ReviewDetailsSheet>
-      )}
-    </section>
-  );
-}
-
-function Summary({
-  session,
-  onAgain,
-  onBack,
-}: {
-  session: SessionState;
-  onAgain(): void;
-  /** Absent in the shell: Review is a top-level destination, so "back to
-   *  episodes" isn't where finishing a session should send you — the sidebar
-   *  is right there. */
-  onBack?(): void;
-}) {
-  const s = summarize(session.ratings);
-  const words = new Set(session.ratings.map((r) => r.lemma)).size;
-  useEffect(() => {
-    trackAnalyticsEvent({
-      event: "flashcard_session_completed",
-      properties: { rating_count: s.total },
-    });
-  }, [s.total]);
-  return (
-    <section className="due-finish">
-      <div data-coast-art="" aria-hidden="true">
-        <Glyph name="Harbor" />
-      </div>
-      <h2>Session complete</h2>
-      <p>
-        {words} {words === 1 ? "word" : "words"} reviewed
-        {s.total !== words && <> · {s.total} ratings</>}
-      </p>
-      <dl>
-        {GRADES.filter(
-          (g) => g.rating === 1 || g.rating === 3 || s.byRating[g.rating],
-        ).map((g) => (
-          <div key={g.rating}>
-            <dt>{g.label}</dt>
-            <dd>{s.byRating[g.rating] ?? 0}</dd>
-          </div>
-        ))}
-      </dl>
-      <button className="primary-btn" onClick={onBack ?? onAgain}>
-        Done
-      </button>
-      {onBack && (
-        <button className="linklike" onClick={onAgain}>
-          Review more
-        </button>
-      )}
-    </section>
-  );
-}
-
-function EncounterLine({
-  lang,
-  playable,
-  line,
-  surface,
-  onPlay,
-  loading,
-  failed,
-}: {
-  playable: boolean;
-  lang: string;
-  line: string;
-  surface: string;
-  onPlay(): void;
-  loading?: boolean;
-  failed: boolean;
-}) {
-  const split = splitAroundSurface(line, surface);
-  return (
-    <p className="review-context-line">
-      <span lang={lang}>
-        {split ? (
-          <>
-            {split[0]}
-            <strong className="review-context-surface">{split[1]}</strong>
-            {split[2]}
-          </>
-        ) : (
-          line
-        )}
-      </span>
-      {playable && (
-        <ReplayButton
-          onPlay={onPlay}
-          label={failed ? "Retry line audio" : "Play this line (o)"}
-          loading={loading}
-        />
-      )}
-      {failed && (
-        <span className="review-audio-status" role="status">
-          Audio unavailable. Tap play to retry.
-        </span>
-      )}
-    </p>
-  );
-}
-
-function ReplayButton({
-  onPlay,
-  label,
-  loading,
-}: {
-  /** Speaking is the caller's job — every play is also an ENCOUNTER, and this
-   *  button must not be able to make a sound without recording one. */
-  onPlay(): void;
-  /** Tooltip; the line's button names its own hotkey, since `o` is otherwise
-   *  undiscoverable next to the word's `p`. */
-  label: string;
-  /** Fetching the real clip. Real audio costs three range requests on a cold
-   *  episode, which is long enough that a button doing nothing visible reads as
-   *  broken — and the learner presses it again, which records a second
-   *  encounter for a sentence they have not heard yet. */
-  loading?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className={loading ? "review-replay is-loading" : "review-replay"}
-      aria-label={loading ? `${label} — loading` : label}
-      aria-busy={loading || undefined}
-      aria-disabled={loading || undefined}
-      title={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!loading) onPlay();
-      }}
-    >
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden
-      >
-        <path d="M11 5 6 9H3v6h3l5 4z" />
-        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-        <path d="M18.5 5.5a9 9 0 0 1 0 13" />
-      </svg>
-    </button>
   );
 }

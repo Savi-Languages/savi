@@ -1,6 +1,21 @@
 import PreferenceSwitch from "./PreferenceSwitch";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 
+const studyOptions = [
+  {
+    name: "automaticExamples",
+    title: "Examples and explanations",
+    description: "Show examples and an AI explanation when a word opens.",
+    compact: "Automatically show examples and AI explanations",
+  },
+  {
+    name: "fullStudyContext",
+    title: "Use the episode for context",
+    description: "Include the transcript with AI requests for this episode.",
+    compact: "Use the episode transcript for AI context",
+  },
+] as const;
+
 export default function ReaderStudySettings({
   prefs,
   update,
@@ -12,40 +27,24 @@ export default function ReaderStudySettings({
 }) {
   return (
     <>
-      <PreferenceSwitch
-        role="checkbox"
-        inputFirst
-        checked={!!prefs.automaticExamples}
-        onChange={(automaticExamples) => update({ automaticExamples })}
-      >
-        {sheet ? (
-          <span>
-            Examples and explanations
-            <small>
-              Show examples and an AI explanation when a word opens.
-            </small>
-          </span>
-        ) : (
-          "Automatically show examples and AI explanations"
-        )}
-      </PreferenceSwitch>
-      <PreferenceSwitch
-        role="checkbox"
-        inputFirst
-        checked={!!prefs.fullStudyContext}
-        onChange={(fullStudyContext) => update({ fullStudyContext })}
-      >
-        {sheet ? (
-          <span>
-            Use the episode for context
-            <small>
-              Include the transcript with AI requests for this episode.
-            </small>
-          </span>
-        ) : (
-          "Use the episode transcript for AI context"
-        )}
-      </PreferenceSwitch>
+      {studyOptions.map(({ name, title, description, compact }) => (
+        <PreferenceSwitch
+          key={name}
+          role="checkbox"
+          inputFirst
+          checked={!!prefs[name]}
+          onChange={(checked) => update({ [name]: checked })}
+        >
+          {sheet ? (
+            <span>
+              {title}
+              <small>{description}</small>
+            </span>
+          ) : (
+            compact
+          )}
+        </PreferenceSwitch>
+      ))}
       <AnkiExportPreference prefs={prefs} update={update} />
     </>
   );

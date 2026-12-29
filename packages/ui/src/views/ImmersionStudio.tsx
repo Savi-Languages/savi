@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import { useStudyProgress } from "../lib/studyProgress";
 import { listeningReviewItem } from "../lib/readingStudy";
 import LoadingLabel from "./LoadingLabel";
@@ -449,12 +450,10 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const autoplay = (
     <label className="subtitle-pref practice-autoplay">
       {preferences ? (
-        <span>
-          <strong>Play the next episode</strong>
-          <small>
-            Continue with the next available recording in this show.
-          </small>
-        </span>
+        <TitleAndDescription
+          title="Play the next episode"
+          description="Continue with the next available recording in this show."
+        />
       ) : (
         <span>Autoplay next episode</span>
       )}
@@ -519,18 +518,16 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           <div className="subtitle-prefs">
             {(["watch", "explore", "listen"] as const).map((m, i) => (
               <label key={m} className="subtitle-pref">
-                <span>
-                  <strong>{["Watch", "Explore", "Listen"][i]}</strong>
-                  <small>
-                    {
-                      [
-                        "Keep subtitles out of the way until you ask for help.",
-                        "Show dialogue and make expressions easy to inspect.",
-                        "Hear the moment first, then reveal the words.",
-                      ][i]
-                    }
-                  </small>
-                </span>
+                <TitleAndDescription
+                  title={["Watch", "Explore", "Listen"][i]}
+                  description={
+                    [
+                      "Keep subtitles out of the way until you ask for help.",
+                      "Show dialogue and make expressions easy to inspect.",
+                      "Hear the moment first, then reveal the words.",
+                    ][i]
+                  }
+                />
                 <input
                   type="radio"
                   name="immersion-mode"

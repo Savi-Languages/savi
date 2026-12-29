@@ -1,0 +1,321 @@
+.coast-practice {
+  max-width: 740px;
+  margin: auto;
+  padding: 0 clamp(17px, 5.9vw, 26px) 42px;
+  color: var(--coast-ink);
+  font:
+    16px/1.46 DM,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.014em;
+}
+.coast-shell:has(.coast-practice) > nav[aria-label="Main"].grid {
+  display: none;
+}
+.coast-practice > header,
+.practice-episode,
+.practice-autoplay,
+.practice-item,
+.practice-selection,
+.practice-transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coast-practice > header {
+  margin: 0 0 19px;
+}
+.coast-practice h1 {
+  font-size: clamp(27px, 7.8vw, 32px);
+  font-weight: 680;
+  line-height: 1.36;
+  letter-spacing: -0.04em;
+}
+.coast-practice h2 {
+  font-size: 21px;
+  line-height: 1.35;
+  margin: 22px 0 14px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.coast-practice p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--coast-muted);
+  margin: 16px 0;
+}
+.coast-practice > header button,
+.practice-back,
+.practice-transport button {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.coast-practice > header button {
+  background: var(--coast-soft);
+  height: 42px;
+  width: 42px;
+  margin-right: -6px;
+}
+.practice-back {
+  margin-left: -16px;
+  margin-bottom: 3px;
+}
+.practice-art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2.15;
+  background-position: center;
+  background-size: cover;
+  background-image: url("./practice-cafe.svg");
+  border-radius: 21px;
+}
+.practice-art.town {
+  background-image: url("./practice-town.svg");
+}
+.practice-hero {
+  background: var(--coast-wash);
+  border-radius: 21px;
+  overflow: hidden;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 10px;
+}
+.practice-hero .practice-art {
+  border-radius: 0;
+}
+.practice-hero > span {
+  display: block;
+  position: relative;
+  padding: 16px 46px 16px 18px;
+  font-size: 14px;
+  color: var(--coast-muted);
+}
+.practice-hero small {
+  display: block;
+  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  color: var(--coast-link);
+}
+.practice-hero strong {
+  display: block;
+  font: 600 21px/1.35 serif;
+  color: var(--coast-ink);
+  margin: 6px 0;
+}
+.practice-hero svg {
+  position: absolute;
+  top: calc(50% - 10px);
+  right: 18px;
+  color: var(--coast-link);
+}
+.practice-item,
+.practice-selection {
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 0;
+  text-align: left;
+  font-weight: 600;
+}
+.practice-item + .practice-item {
+  border-top: 1px solid var(--coast-line);
+}
+.practice-item > svg {
+  background: var(--coast-wash);
+  color: var(--coast-link);
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  padding: 10px;
+  flex: none;
+}
+.practice-item > span,
+.practice-selection > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.practice-item small,
+.practice-selection small {
+  display: block;
+  color: var(--coast-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.practice-item::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--coast-muted);
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+  margin-right: 6px;
+}
+.practice-conversation {
+  background: var(--coast-wash);
+  padding: 18px;
+  border-radius: 18px;
+}
+.practice-primary,
+.practice-soft {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  width: 100%;
+  border-radius: 26px;
+  font-weight: 650;
+  margin: 15px 0;
+}
+.practice-primary,
+.practice-transport button:nth-child(2) {
+  color: var(--coast-on-accent);
+  background: var(--coast-accent);
+}
+.practice-soft {
+  color: var(--coast-link);
+  background: var(--coast-wash);
+}
+.practice-episode small {
+  font-weight: 600;
+  background: var(--coast-soft);
+  border-radius: 9px;
+  padding: 4px 8px;
+}
+.practice-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 44px;
+}
+.practice-wave i {
+  flex: 1;
+  height: 40px;
+  background: var(--coast-switch);
+  border-radius: 8px;
+}
+.practice-wave i[data-active="true"] {
+  background: var(--coast-accent);
+}
+.practice-transport {
+  justify-content: center;
+  gap: 26px;
+  margin: 13px 0 37px;
+}
+.practice-transport button:nth-child(2) {
+  width: 66px;
+  height: 66px;
+}
+.coast-practice > label {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 24px 0 28px;
+}
+.coast-practice > label :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  border: none;
+  background: var(--coast-soft);
+  border-radius: 13px;
+  padding: 12px 16px;
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 400;
+}
+.coast-practice > label select {
+  background: var(--coast-surface);
+  border: 1px solid var(--coast-line);
+}
+.coast-practice > label textarea {
+  min-height: 106px;
+  resize: vertical;
+}
+.practice-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 11px;
+  margin-top: -15px;
+  color: var(--coast-link);
+  font-size: 14px;
+  font-weight: 600;
+}
+.practice-picks button {
+  min-height: 40px;
+}
+.practice-art.small {
+  width: 80px;
+  height: 80px;
+}
+.practice-selection .practice-art {
+  width: 58px;
+  height: 58px;
+  border-radius: 13px;
+}
+.practice-selection:nth-of-type(even) .practice-art {
+  background-image: url("./practice-town.svg");
+}
+.coast-practice > label.practice-autoplay {
+  display: flex;
+  min-height: 48px;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+}
+.coast-practice > .decision-context {
+  padding: 14px 17px;
+}
+.coast-practice > .decision-context button {
+  color: var(--coast-link);
+  font-weight: 600;
+  font-size: 14px;
+  min-height: 40px;
+}
+.coast-practice > .decision-context button:first-child {
+  float: right;
+}
+.coast-practice > .decision-context p[lang] {
+  font: 550 22px/1.7 serif;
+  color: var(--coast-ink);
+  margin: 0;
+}
+.practice-dialogue p {
+  font: 500 21px/1.6 serif;
+}
+.practice-dialogue p[aria-current="true"] {
+  color: var(--coast-link);
+}
+
+dialog.reading-dialog.coast-dialog .subtitle-pref input[type="radio"] {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  flex: none;
+  accent-color: var(--coast-accent);
+}
+dialog.reading-dialog.coast-dialog .subtitle-pref small {
+  font-size: 14px;
+}
+.coast-practice > .practice-hero {
+  margin-bottom: 14px;
+}
+.coast-practice .practice-hero strong {
+  margin-block: 8px;
+}
+.coast-practice .practice-item {
+  min-height: 69px;
+}
+.coast-practice > header {
+  margin-bottom: 20px;
+}
+.coast-practice .practice-wave {
+  pointer-events: none;
+}

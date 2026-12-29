@@ -1,3 +1,4 @@
+import { ReaderToggle } from "./ReaderControls";
 import PreferenceSwitch from "./PreferenceSwitch";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import { ToolRow } from "./ToolRow";
@@ -105,18 +106,12 @@ export default function ReadingPlaybackTools({
                   : "Play each passage " + repeating + " times, then move on."}
             </small>
             {next !== undefined && (
-              <PreferenceSwitch
-                className="coast-after"
+              <ReaderToggle
+                label="Play next episode"
+                description="Stay in the same language and series."
                 checked={next}
                 onChange={onNext}
-                label="Play next episode"
-                role="checkbox"
-              >
-                <span>
-                  Play next episode
-                  <small>Stay in the same language and series.</small>
-                </span>
-              </PreferenceSwitch>
+              />
             )}
             <ToolRow
               title="Sleep timer"

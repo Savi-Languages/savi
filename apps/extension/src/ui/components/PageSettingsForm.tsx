@@ -2,13 +2,9 @@ import { JSX } from 'react';
 import { MutablePageConfig, Page, PageConfig, PageSettings, YoutubePage } from '@/lib/settings';
 import { useTranslation } from 'react-i18next';
 import Dialog from '@mui/material/Dialog';
-import Toolbar from '@mui/material/Toolbar';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
-import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
-import CloseIcon from '@mui/icons-material/Close';
-import IconButton from '@mui/material/IconButton';
 import TextField from './SettingsTextField';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
@@ -17,6 +13,7 @@ import LabelWithHoverEffect from './LabelWithHoverEffect';
 import { pageMetadata } from '@/lib/pages';
 import ListField from './ListField';
 import SettingsTextField from './SettingsTextField';
+import DialogToolbar from './DialogToolbar';
 
 const maxAdditionalHostsLength = 50;
 const youtubeTargetLanguageLimit = 3;
@@ -99,14 +96,7 @@ const DefaultPageSettingsForm = ({
     return (
         <>
             <Dialog fullWidth open={open} onClose={onClose}>
-                <Toolbar>
-                    <Typography variant="h6" sx={{ flexGrow: 1 }}>
-                        {pageMetadata[pageKey].title}
-                    </Typography>
-                    <IconButton edge="end" onClick={onClose}>
-                        <CloseIcon />
-                    </IconButton>
-                </Toolbar>
+                <DialogToolbar title={pageMetadata[pageKey].title} onClose={onClose} />
                 <DialogContent>
                     <Stack spacing={1}>
                         {hasModifications && (

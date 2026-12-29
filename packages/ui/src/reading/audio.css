@@ -1,0 +1,305 @@
+.reading-audio-bar {
+  border-top: 1px solid var(--border, #2a313c);
+  background: var(--surface, #171b22);
+  padding: 12px 24px max(14px, env(safe-area-inset-bottom));
+  flex-shrink: 0;
+}
+.reading-seek {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 750px;
+  margin: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.reading-seek input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent, #4cc2ff);
+  height: 22px;
+}
+.reading-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 6px auto 0;
+}
+.reading-controls > button {
+  padding: 6px 12px;
+  min-width: 44px;
+  font-size: 19px;
+}
+.reading-controls > button:first-child {
+  font-size: 12px;
+}
+.reading-controls > select {
+  background: transparent;
+  color: var(--text);
+  min-height: 44px;
+  max-width: 75px;
+  font-size: 12px;
+}
+.reading-controls .reading-play {
+  background: var(--accent, #4cc2ff);
+  color: var(--accent-ink);
+  min-width: 62px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.reading-sleep {
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-width: 360px) {
+  .reading-controls .reading-play[data-waiting="true"] {
+    font-size: 0;
+  }
+  .reading-controls .reading-play[data-waiting="true"]::after {
+    content: "Next";
+    font-size: 16px;
+  }
+}
+.reading-sleep button {
+  padding: 2px 8px;
+  min-height: 28px;
+}
+.reading-audio-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.reading-file-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 9px 14px;
+  background: var(--surface-2, #20262f);
+  color: var(--text);
+  border: 1px solid var(--border, #2a313c);
+  border-radius: 9px;
+  cursor: pointer;
+  font-size: 13px;
+  position: relative;
+}
+.reading-file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.reading-file-button:focus-within {
+  outline: 2px solid var(--accent, #4cc2ff);
+}
+.reading-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-width: min(620px, calc(100vw - 24px));
+  width: 100%;
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  background: var(--surface, #171b22);
+  border: 1px solid var(--border, #2a313c);
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 20px 80px #0008;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.reading-dialog:not(.reading-dialog-sheet) {
+  padding: 0;
+}
+.reading-dialog:not(.reading-dialog-sheet) > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 16px 24px;
+  background: var(--surface, #171b22);
+  border-bottom: 1px solid var(--border, #2a313c);
+}
+.reading-dialog:not(.reading-dialog-sheet) .reading-dialog-body {
+  display: block;
+  padding: 0 24px 24px;
+}
+.reading-dialog::backdrop {
+  background: #06090cc4;
+  backdrop-filter: blur(5px);
+}
+.reading-dialog header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.reading-dialog header h2 {
+  font-size: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.reading-dialog header > button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  min-height: 48px;
+}
+.reading-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0;
+}
+.reading-dialog label.reading-inline-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.reading-inline-label input[type="checkbox"] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent, #4cc2ff);
+}
+.reading-inline-label span {
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.5;
+}
+.reading-anki-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.reading-anki-fields label {
+  min-width: 0;
+  margin: 12px 0 0;
+}
+.reading-study-disclosure {
+  border-top: 1px solid var(--border, #2a313c);
+  padding-top: 6px;
+}
+.reading-study-disclosure > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+}
+.reading-study-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.reading-dialog small,
+.reading-small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.reading-dialog > div > p {
+  color: var(--muted);
+}
+.reading-dialog button:not(.reading-primary):not(.bg-accent) {
+  padding: 8px 12px;
+  background: var(--surface-2, #20262f);
+}
+.reading-dialog input[type="file"] {
+  font-size: 12px;
+  max-width: 100%;
+  padding: 8px 0;
+}
+.reading-drop {
+  border: 1px solid var(--border, #2a313c);
+  border-radius: 12px;
+  background: var(--surface-2, #20262f);
+  margin: 16px 0;
+}
+.reading-drop .reading-import-file {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  min-height: 64px;
+  cursor: pointer;
+}
+.reading-import-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.reading-import-row + .reading-import-row {
+  border-top: 1px solid var(--border, #2a313c);
+}
+.reading-import-row button.reading-remove-attachment {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  min-height: 48px;
+  padding: 0;
+  margin-right: 4px;
+  background: transparent;
+}
+.reading-import-file:focus-within {
+  outline: 2px solid var(--accent, #4cc2ff);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+.reading-import-file strong,
+.reading-import-file small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.reading-import-file strong {
+  font-size: 15px;
+}
+.reading-import-file small {
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.reading-import-file > :is(svg, span:last-of-type) {
+  color: var(--accent);
+}
+.reading-import-file > span:last-of-type {
+  font-weight: 600;
+}
+.reading-import-file input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.reading-import-file:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.reading-import-storage summary {
+  display: list-item;
+  align-content: center;
+  min-height: 48px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.reading-import-storage p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}

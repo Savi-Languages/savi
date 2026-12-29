@@ -1,0 +1,284 @@
+/* ── Settings drawer ───────────────────────────────────────────────── */
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 31;
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  padding: 18px 16px calc(env(safe-area-inset-bottom) + 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.drawer-title {
+  margin: 0;
+  font-size: 17px;
+}
+
+.field label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.field input {
+  width: 100%;
+  min-height: 48px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.linklike {
+  color: var(--accent);
+  min-height: 44px;
+  padding: 0 10px;
+  font-weight: 600;
+}
+
+.drawer-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.drawer-close {
+  align-self: center;
+}
+
+/* Player settings use the same native-friendly bottom sheet as settings, but
+   need a bounded scroller because target-word lists can be long. */
+.player-settings {
+  max-height: min(82dvh, 760px);
+}
+
+.player-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.player-settings-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.player-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.player-settings-section h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.player-settings .transcript-tools {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.player-settings-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.player-setting-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.player-setting-toggle span,
+.player-setting-toggle strong,
+.player-setting-toggle small {
+  display: block;
+}
+
+.player-setting-toggle strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.player-setting-toggle small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.player-setting-toggle input {
+  appearance: none;
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex: 0 0 42px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 0.16s,
+    border-color 0.16s;
+}
+
+.player-setting-toggle input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.16s;
+}
+
+.player-setting-toggle input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.player-setting-toggle input:checked::before {
+  transform: translateX(18px);
+}
+
+.player-setting-toggle input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.player-settings-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.player-settings-actions button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/*
+ * ── Drive audio sync (settings section) ─────────────────────────────────────
+ */
+.drive-sync {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The toggle is a checkbox — opt it out of the full-width .field input rule. */
+.drive-sync input[type="checkbox"] {
+  width: auto;
+  min-height: auto;
+  accent-color: var(--accent);
+}
+
+.drive-sync .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.drive-pending,
+.drive-connected,
+.drive-disconnect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.drive-pending p,
+.drive-connected p,
+.drive-disconnect p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.drawer-status.error {
+  color: var(--coast-danger);
+}
+
+.drawer-status.success {
+  color: var(--coast-success);
+}
+
+/* Persistent "vault saved / here's where it's going" confirmation. */
+.drive-saved {
+  margin: 0;
+  font-size: 13px;
+  color: var(--coast-success);
+}
+
+/* Prompt when connected but no vault is chosen yet. */
+.hint.warn {
+  color: var(--coast-warning);
+}
+
+.drive-sync .primary-btn {
+  align-self: flex-start;
+}
+.drive-sync .primary-btn:disabled {
+  opacity: 0.5;
+}

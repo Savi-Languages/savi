@@ -1,18 +1,10 @@
 import ChoiceGroup from "../coast/ChoiceGroup";
 import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
-import "../coast/forecast.css";
 import LoadingLabel from "./LoadingLabel";
-// The media selector (SV-30; split into Shows/Movies sub-tabs at SV-48): a
-// watchlist of simulated shows and films — how much vocabulary each would
-// teach, how comprehensible it is, how fast it talks — with sort/filter and
-// an add-simulation flow. Everything reads from the cloud; the daemon plays
-// no part here.
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
-import { toSaviError } from "../lib/saviError";
-import type { SaviError } from "../lib/saviError";
+import { toSaviError, type SaviError } from "../lib/saviError";
 import { api } from "../lib/instances";
 import { navigate, type MediaTab } from "../lib/navigation";
 import {
@@ -24,27 +16,21 @@ import {
   wpmThreshold,
   type SimFilters,
   type SimSort,
-  type SimSortKey,
   type WpmThreshold,
 } from "../lib/showSim";
 import { useShowLibrary } from "../lib/showLibrary";
 import type { ShowSimulationSummary } from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
-
 import SimulationRow from "./SimulationRow";
 import FaultNotice from "./FaultNotice";
-
-const SORT_LABELS: Record<SimSortKey, string> = {
-  gainPerHour: "Gain per hour",
-  knownRatio: "Known words",
-  wordsPerMinute: "Speaking speed",
-  rating: "Rating",
-};
-
-const MEDIA_OPTIONS = [
-  { value: "shows", label: "Shows" },
-  { value: "movies", label: "Movies" },
-] as const;
+import {
+  MEDIA_OPTIONS,
+  SORT_LABELS,
+  SortFilterBar,
+} from "./media/SortFilterBar";
+import { SimulationExplainer } from "./media/SimulationExplainer";
+import "../coast/forecast.css";
+export { SimulationExplainer } from "./media/SimulationExplainer";
 
 interface Props {
   tab: MediaTab;
@@ -409,246 +395,6 @@ export default function MediaPage({ tab }: Props) {
           </ul>
         </>
       )}
-    </div>
-  );
-}
-
-/** What "simulate" means, in the user's terms.
- *
- *  Inline disclosure rather than a modal or a `title=` tooltip: the house rule
- *  is no modals (see SimulationRow), a native tooltip is unreachable on touch,
- *  and this is several sentences of genuine explanation rather than a label.
- *
- *  The claims here are the ones docs/learning/show-simulation.md and
- *  simulate.rs support — a day-by-day FSRS run over actual episode subtitles
- *  against a reviews-only counterfactual. It says "predicts" and names its
- *  assumptions, because the numbers are a forecast about a deck that is still
- *  moving, and overselling them is the sort of ease-of-effort claim the brand
- *  deliberately avoids. */
-// Exported for direct render-testing (SV-48) — MediaPage itself needs
-// several network mocks (listSimulations, engagementStats, the poster
-// round-trip) just to reach the point where this renders, and the copy fix
-// under test doesn't depend on any of that.
-export function SimulationExplainer({
-  mediaType,
-}: {
-  mediaType: "tv" | "movie";
-}) {
-  const isMovie = mediaType === "movie";
-  const unit = isMovie ? "film" : "season";
-  const sourceWord = isMovie ? "the film's" : "the season's";
-  const taughtBy = isMovie
-    ? "words the film taught you"
-    : "words the show taught you";
-  const segmentPhrase = isMovie ? "scene by scene" : "episode by episode";
-  return (
-    <section id="media-explainer">
-      <p>
-        Soak compares two possible routines, one with watching and one with
-        reviews alone.
-      </p>
-      <ul>
-        <li className="coast-sheet-row">
-          <Icon name="stats" />
-          <span>
-            Words gained per hour
-            <small>
-              Additional words predicted to last about two months per hour of
-              screen time.
-            </small>
-          </span>
-        </li>
-        <li className="coast-sheet-row">
-          <Icon name="book" />
-          <span>
-            Words known
-            <small>
-              The share of the dialogue you could follow today without help.
-            </small>
-          </span>
-        </li>
-        <li className="coast-sheet-row">
-          <Icon name="headphones" />
-          <span>
-            Speaking pace
-            <small>Words per minute compared with your usual pace.</small>
-          </span>
-        </li>
-        <li className="coast-sheet-row">
-          <Icon name="cards" />
-          <span>
-            New words
-            <small>
-              Expected additions to your review queue from watching.
-            </small>
-          </span>
-        </li>
-      </ul>
-      <details>
-        <summary>Forecast assumptions and subtitle sources</summary>
-        <p>
-          Ask “what would this {unit} actually teach me?” Soak fetches{" "}
-          {sourceWord} real subtitles and checks your vocabulary,
-          {segmentPhrase}.
-        </p>
-        <p>
-          Your review schedule, viewing time and current vocabulary affect the
-          estimate. Running the same review model twice isolates {taughtBy}.
-        </p>
-        <p>
-          We flag when a {unit} talks faster than you have comfortably followed
-          before. The queue estimate counts new words the{" "}
-          {isMovie ? "film" : "show"} would put into review.
-        </p>
-        <p>
-          To get subtitles from OpenSubtitles, a {unit} needs an API key in
-          Settings. You can upload subtitles for{" "}
-          {isMovie ? "a film" : "episodes"} it does not carry.
-        </p>
-      </details>
-    </section>
-  );
-}
-
-function SortFilterBar({
-  sort,
-  onSort,
-  filters,
-  onFilters,
-  genres,
-}: {
-  sort: SimSort;
-  onSort(sort: SimSort): void;
-  filters: SimFilters;
-  onFilters(filters: SimFilters): void;
-  genres: string[];
-}) {
-  const numeric = (value: string): number | null => {
-    const parsed = Number(value);
-    return value.trim() === "" || Number.isNaN(parsed) ? null : parsed;
-  };
-
-  return (
-    <div className="media-filters">
-      <div className="media-sort">
-        <label htmlFor="media-sort-key">Sort by</label>
-        <select
-          id="media-sort-key"
-          value={sort.key}
-          onChange={(e) =>
-            onSort({ ...sort, key: e.target.value as SimSortKey })
-          }
-          className={
-            "rounded-md border border-border bg-surface px-2 py-1 text-text"
-          }
-        >
-          {(Object.keys(SORT_LABELS) as SimSortKey[]).map((key) => (
-            <option key={key} value={key}>
-              {SORT_LABELS[key]}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={() =>
-            onSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })
-          }
-          title={sort.dir === "desc" ? "Highest first" : "Lowest first"}
-          aria-label={
-            sort.dir === "desc" ? "Sort lowest first" : "Sort highest first"
-          }
-          className="rounded-md border border-border px-2 py-1 text-text"
-        >
-          {sort.dir === "desc" ? "↓" : "↑"}
-        </button>
-      </div>
-
-      {genres.length > 0 && (
-        <label className="flex items-center gap-1.5 text-muted">
-          Genre
-          <select
-            value={filters.genres[0] ?? ""}
-            onChange={(e) =>
-              onFilters({
-                ...filters,
-                genres: e.target.value === "" ? [] : [e.target.value],
-              })
-            }
-            className={
-              "rounded-md border border-border bg-surface px-2 py-1 text-text"
-            }
-          >
-            <option value="">any</option>
-            {genres.map((genre) => (
-              <option key={genre} value={genre}>
-                {genre}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      <label className="flex items-center gap-1.5 text-muted">
-        Minimum known (%)
-        <input
-          type="number"
-          min={0}
-          max={100}
-          placeholder="—"
-          value={
-            filters.minKnownRatio === null
-              ? ""
-              : Math.round(filters.minKnownRatio * 100)
-          }
-          onChange={(e) => {
-            const pct = numeric(e.target.value);
-            onFilters({
-              ...filters,
-              minKnownRatio: pct === null ? null : pct / 100,
-            });
-          }}
-          className={
-            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
-            "text-text"
-          }
-        />
-      </label>
-
-      <label className="flex items-center gap-1.5 text-muted">
-        Maximum words/min
-        <input
-          type="number"
-          min={0}
-          placeholder="—"
-          value={filters.maxWpm ?? ""}
-          onChange={(e) =>
-            onFilters({ ...filters, maxWpm: numeric(e.target.value) })
-          }
-          className={
-            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
-            "text-text"
-          }
-        />
-      </label>
-
-      <label className="flex items-center gap-1.5 text-muted">
-        Minimum rating
-        <input
-          type="number"
-          min={0}
-          max={10}
-          step={0.5}
-          placeholder="—"
-          value={filters.minRating ?? ""}
-          onChange={(e) =>
-            onFilters({ ...filters, minRating: numeric(e.target.value) })
-          }
-          className={
-            "w-16 rounded-md border border-border bg-surface px-2 py-1 " +
-            "text-text"
-          }
-        />
-      </label>
     </div>
   );
 }

@@ -60,6 +60,37 @@ indexes and handler-only changes separately. Check [cloud](../cloud-api/README.m
 [daemon](../daemon-api/README.md) and [database](../database/README.md)
 references and their indexes.
 
+### Finding a UI change
+
+Start at the route in `packages/ui/src/views`. The screen owns the session.
+Feature folders hold the controls, hooks and pure functions it composes.
+Look for an existing shared control before adding a feature-specific one.
+
+- Episodes and books both use `ReadListenPage`. For a layout problem, check
+  the shared shell and `ReaderTransport` first. For a book, follow
+  `ReaderView` to `reader/ReaderSession`, then the hook for audio, progress,
+  translation or viewport state. Keep one playback controller per session.
+- `PlayerView` owns the episode audio element, recovery and queue handoff.
+  For an incorrect time, compare `player/usePlaybackClock` with the saved
+  checkpoint in `lib/playback`. For lock-screen actions, start with
+  `player/episodeMediaSession` and `player/useNativeQueue`. Run
+  `pnpm --filter @savi/ui exec vitest run src/views/player` for these cases.
+- For a dictionary issue, trace `WordStudyDialog` into `wordStudy`. Lookups,
+  translation, the selected passage and export controls have separate owners.
+  Review uses `review/CardStage` and the same study controls.
+- The public library entry points stay in `packages/ui/src/lib`. Wire types
+  live in `contracts`. Reading storage and document operations live in
+  `reading`, offline mutations in `queue` and route parsing in `navigation`.
+  Keep internal imports pointed at the module that defines the symbol.
+- The extension keeps its own platform controls. Under `apps/extension/src`,
+  see `player/components/controls`, `ui/components/dictionary-settings` and
+  `ui/components/statistics`. Shared settings types live in
+  `lib/settings/model`.
+
+For styles, start at the existing stylesheet import. Follow its ordered
+imports to the rules for that feature. Check both the cascade and the
+shared Coast tokens before changing a selector.
+
 ## Consent and event integrity
 
 Keep ambient audio on the device. Transcribe locally. Aggregate short windows

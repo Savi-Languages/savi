@@ -1,3 +1,4 @@
+import { TitleAndDescription } from "./TitleAndDescription";
 import { useEffect, useState } from "react";
 import {
   onProgressSync,
@@ -76,16 +77,16 @@ export default function ProgressSyncPanel() {
       <div className="coast-progress-card">
         <div role="status">
           <Icon name="cloud" />
-          <span>
-            <strong>
-              {pending
+          <TitleAndDescription
+            title={
+              pending
                 ? count
                   ? "Waiting to sync"
                   : "Up to date"
-                : "Account progress"}
-            </strong>
-            <small>
-              {pending
+                : "Account progress"
+            }
+            description={
+              pending
                 ? count
                   ? count +
                     (count === 1
@@ -94,9 +95,9 @@ export default function ProgressSyncPanel() {
                   : summary(pending)
                 : pending === null
                   ? "Sync status unavailable."
-                  : "Checking this device…"}
-            </small>
-          </span>
+                  : "Checking this device…"
+            }
+          />
         </div>
         <button
           type="button"

@@ -8,6 +8,7 @@ import IconButton from '@mui/material/IconButton';
 import SearchIcon from '@mui/icons-material/Search';
 import Tooltip from './Tooltip';
 import TutorialBubble from './TutorialBubble';
+import { boldTranslationComponents } from './boldTranslationComponents';
 
 interface Props {
     anki: Anki;
@@ -84,7 +85,7 @@ export default function WordField({
                 <>
                     <Trans
                         i18nKey="ftue.ankiDialogDefinition"
-                        components={[<b key={0}>Definition Field</b>, <b key={1}>Word Field</b>]}
+                        components={boldTranslationComponents(['Definition Field', 'Word Field'])}
                     />
                     <p />
                     <Trans

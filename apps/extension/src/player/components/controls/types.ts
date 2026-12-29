@@ -1,0 +1,70 @@
+import { MutableRefObject } from 'react';
+import { AudioTrackModel, PlayMode, VideoTabModel } from '@/lib';
+import { SubtitleAlignment } from '@/lib/settings';
+import Clock from '../../services/clock';
+import PlaybackPreferences from '../../services/playback-preferences';
+
+export interface Point {
+    x: number;
+    y: number;
+}
+
+export interface ControlsProps {
+    clock: Clock;
+    length: number;
+    offsetEnabled?: boolean;
+    displayLength?: number;
+    offset: number;
+    playbackRate: number;
+    playbackRateEnabled?: boolean;
+    onAudioTrackSelected: (id: string) => void;
+    onSeek: (progress: number) => void;
+    onSeekPreview?: (progress: number) => string | undefined;
+    mousePositionRef: MutableRefObject<Point | undefined>;
+    onShow?: (show: boolean) => void;
+    onPause: () => void;
+    onPlay: () => void;
+    onTabSelected?: (tab: VideoTabModel) => void;
+    onUnloadVideo?: () => void;
+    onOffsetChange: (offset: number) => void;
+    onPlaybackRateChange: (playbackRate: number) => void;
+    onVolumeChange?: (volume: number) => void;
+    disableKeyEvents?: boolean;
+    playbackPreferences: PlaybackPreferences;
+    closeEnabled?: boolean;
+    onClose?: () => void;
+    volumeEnabled?: boolean;
+    playModes?: Set<PlayMode>;
+    previewEnabled: boolean;
+    playModeEnabled?: boolean;
+    onPlayMode?: (playMode: PlayMode) => void;
+    subtitlesEnabled?: boolean;
+    subtitlesToggle?: boolean;
+    onSubtitlesToggle?: () => void;
+    audioTracks?: AudioTrackModel[];
+    selectedAudioTrack?: string;
+    tabs?: VideoTabModel[];
+    selectedTab?: VideoTabModel;
+    popOutEnabled?: boolean;
+    popOut?: boolean;
+    onPopOutToggle?: () => void;
+    fullscreenEnabled?: boolean;
+    fullscreen?: boolean;
+    onFullscreenToggle?: () => void;
+    hideSubtitlePlayerToggleEnabled?: boolean;
+    subtitlePlayerHidden?: boolean;
+    onHideSubtitlePlayerToggle?: () => void;
+    showOnMouseMovement: boolean;
+    theaterModeToggleEnabled?: boolean;
+    theaterModeEnabled?: boolean;
+    onTheaterModeToggle?: () => void;
+    subtitleAlignmentEnabled?: boolean;
+    subtitleAlignment?: SubtitleAlignment;
+    onSubtitleAlignment?: (alignment: SubtitleAlignment) => void;
+    hideToolbar?: boolean;
+    onLoadFiles?: () => void;
+    blurOverlayEnabled?: boolean;
+    onBlurOverlayToggle?: () => void;
+    videoWidth?: number | undefined;
+    videoHeight?: number | undefined;
+}
