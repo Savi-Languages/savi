@@ -1,12 +1,25 @@
 import { useEffect, useRef, type ButtonHTMLAttributes } from "react";
+type WordButton = ButtonHTMLAttributes<HTMLButtonElement>;
+
+export default function ReadingWordButton({
+  onHold,
+  onClick,
+  ...props
+}: WordButton & { onHold?: () => void }) {
+  const click: WordButton["onClick"] = (event) => {
+    event.currentTarget.focus({ preventScroll: true });
+    onClick?.(event);
+  };
+  // Long transcripts do not need gesture state on every untimed word.
+  if (!onHold) return <button {...props} onClick={click} />;
+  return <SeekableWord {...props} onClick={click} onHold={onHold} />;
+}
+
 /**
  * A held word seeks; movement cancels the gesture so reading remains
  * scrollable.
  */
-export default function ReadingWordButton({
-  onHold,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { onHold?: () => void }) {
+function SeekableWord({ onHold, ...props }: WordButton & { onHold(): void }) {
   const gesture = useRef({
     timer: null as ReturnType<typeof setTimeout> | null,
     x: 0,
@@ -29,7 +42,7 @@ export default function ReadingWordButton({
           y: e.clientY,
           held: false,
         };
-        if (e.button !== 0 || !onHold) return;
+        if (e.button !== 0) return;
         gesture.current.timer = setTimeout(() => {
           gesture.current.held = true;
           onHold();
@@ -48,7 +61,7 @@ export default function ReadingWordButton({
       onPointerCancel={cancel}
       onPointerLeave={cancel}
       onContextMenu={(e) => {
-        if (onHold) e.preventDefault();
+        e.preventDefault();
       }}
       onClick={(e) => {
         if (gesture.current.held) {
@@ -56,7 +69,6 @@ export default function ReadingWordButton({
           e.preventDefault();
           return;
         }
-        e.currentTarget.focus({ preventScroll: true });
         props.onClick?.(e);
       }}
     />

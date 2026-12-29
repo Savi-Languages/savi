@@ -1,4 +1,5 @@
 import ReadingDialog from "./ReadingDialog";
+import { BookMeter, BookSummary } from "./BookSummary";
 import { useRef, useState } from "react";
 import { ToolRow } from "./ToolRow";
 import { navigate } from "../lib/navigation";
@@ -34,39 +35,29 @@ export default function BookAudio({
   const saved = !!record.progress.audioFileId;
   return (
     <section className="book-audio">
-      <div className="audio-cover">
-        <div className="book-landscape" />
-        <strong>
-          <span lang={lang}>{title}</span>
-          <small>
-            {!audio
-              ? resolving
-                ? "Loading audio…"
-                : "No audio on this device"
-              : saved
-                ? "Drive audio"
-                : "Local audio"}
-          </small>
-        </strong>
-      </div>
-      <div className="book-meter">
-        <strong>
-          Audio coverage{" "}
-          <span>
-            {count} / {total}
-          </span>
-        </strong>
-        <progress aria-label="Audio coverage" max={total || 1} value={count} />
-        <p>
-          {!audio
-            ? "Add a file to listen."
-            : !timed
-              ? "Estimated passage timings."
-              : timed === total
-                ? "Every passage has audio."
-                : "Some passages have audio."}
-        </p>
-      </div>
+      <BookSummary title={title} lang={lang}>
+        {!audio
+          ? resolving
+            ? "Loading audio…"
+            : "No audio on this device"
+          : saved
+            ? "Drive audio"
+            : "Local audio"}
+      </BookSummary>
+      <BookMeter
+        label="Audio coverage"
+        total={total}
+        value={count}
+        caption={`${count} / ${total}`}
+      >
+        {!audio
+          ? "Add a file to listen."
+          : !timed
+            ? "Estimated passage timings."
+            : timed === total
+              ? "Every passage has audio."
+              : "Some passages have audio."}
+      </BookMeter>
       <input
         type="file"
         hidden

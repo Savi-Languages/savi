@@ -379,6 +379,25 @@ async function mount({
   return { ...view, media };
 }
 
+it("uses the Coast reader for queued reading and listening", async () => {
+  h.state.lineCount = 3;
+  const { container, media } = await mount();
+  act(() => media.metadata());
+  const audio = container.querySelector("audio");
+  const reader = container.querySelector(".reading-reader");
+  expect(reader).toBeTruthy();
+  expect(reader?.querySelector(".reading-paper .reading-cue")).toBeTruthy();
+  const seek = screen.getByRole("slider", { name: "Seek" });
+  expect(seek.closest(".reader-transport")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Listen" }));
+  expect(reader?.getAttribute("data-mode")).toBe("listen");
+  expect(reader?.querySelector(".record-play")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(reader?.getAttribute("data-mode")).toBe("read");
+  expect(container.querySelector("audio")).toBe(audio);
+});
+
 it("continues once when the queue arrives after the episode ends", async () => {
   const { media, rerender } = await mount({ queueLoading: true });
   const onEnded = vi.fn();

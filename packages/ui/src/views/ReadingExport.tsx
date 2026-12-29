@@ -10,6 +10,7 @@ import { ReadingStudyCache } from "../lib/readingStudyCache";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 import "../coast/subtitles.css";
+import { BookSummary } from "./BookSummary";
 import "../coast/reading-export.css";
 
 export default function ReadingExport({
@@ -68,16 +69,10 @@ export default function ReadingExport({
       }
     >
       <div className="reading-export">
-        <div className="audio-cover">
-          <div className="book-landscape" />
-          <strong>
-            <span lang={doc.lang}>{doc.title}</span>
-            <small>
-              {doc.sentences.length}{" "}
-              {doc.sentences.length === 1 ? "passage" : "passages"}
-            </small>
-          </strong>
-        </div>
+        <BookSummary title={doc.title} lang={doc.lang}>
+          {doc.sentences.length}{" "}
+          {doc.sentences.length === 1 ? "passage" : "passages"}
+        </BookSummary>
         <label className="subtitle-pref">
           Format
           <select
