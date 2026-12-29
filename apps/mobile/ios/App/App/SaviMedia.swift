@@ -1,5 +1,6 @@
 import AVFoundation
 import Capacitor
+import CryptoKit
 import Foundation
 
 @objc(SaviMedia) public class SaviMedia: CAPPlugin, CAPBridgedPlugin {
