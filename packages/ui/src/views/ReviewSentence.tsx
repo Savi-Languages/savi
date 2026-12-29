@@ -1,14 +1,13 @@
+import DictionaryMeanings from "./DictionaryMeanings";
+import KanjiBreakdown from "./KanjiBreakdown";
 import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
 import { studyApi } from "../lib/studyApi";
+import type { DictEntry } from "../lib/types";
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
-type Entry = {
-  readings: string[];
-  senses: { glosses: string[]; pos: string[] }[];
-};
-type Lookup = { entries: Entry[]; kanji: KanjiData[] };
+type Lookup = { entries: DictEntry[]; kanji: KanjiData[] };
 async function request(path: string, body?: unknown) {
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
@@ -191,32 +190,22 @@ export default function ReviewSentence({
                 No dictionary entry found for this word.
               </p>
             ) : (
-              entries.slice(0, 3).map((entry, index) => (
-                <div key={index}>
-                  <p lang={lang} className="text-sm text-accent">
-                    {entry.readings.join(" · ")}
-                  </p>
-                  <ul className="list-inside list-disc">
-                    {entry.senses.slice(0, 3).map((sense, i) => (
-                      <li key={i}>{sense.glosses.join("; ")}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))
+              <DictionaryMeanings
+                key={term}
+                data={{ lang, entries }}
+                reading={token.reading ?? undefined}
+              />
             )}
           </div>
           <p className="mt-2 text-xs text-muted">
             Dictionary meanings · choose the sense that fits the sentence.
           </p>
           {!!lookup?.kanji.length && (
-            <section className="coast-kanji-grid" aria-label="Kanji breakdown">
-              <h3>Kanji breakdown</h3>
-              <div className="coast-kanji-list">
-                {lookup.kanji.map((k) => (
-                  <KanjiCard key={k.kanji} {...k} />
-                ))}
-              </div>
-            </section>
+            <KanjiBreakdown title="Kanji breakdown">
+              {lookup.kanji.map((k) => (
+                <KanjiCard key={k.kanji} {...k} />
+              ))}
+            </KanjiBreakdown>
           )}
         </aside>
       )}

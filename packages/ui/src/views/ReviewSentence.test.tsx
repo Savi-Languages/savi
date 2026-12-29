@@ -80,6 +80,21 @@ it("ignores a slow definition after moving to another word", async () => {
   await act(async () => resolve(response(entry("stale meaning"))));
   expect(screen.queryByText("stale meaning")).toBeNull();
 });
+it("expands long entries through the shared dictionary meanings", async () => {
+  const senses = ["one", "two", "three", "four", "five"].map((meaning) => ({
+    pos: [],
+    glosses: [meaning],
+  }));
+  fetchRaw
+    .mockResolvedValueOnce(response({ tokens }))
+    .mockResolvedValueOnce(response({ entries: [{ readings: [], senses }] }));
+  render(<ReviewSentence text="手中に ある？" lang="ja" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Look up 手中" }));
+  expect(await screen.findByText("four")).toBeTruthy();
+  expect(screen.queryByText("five")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "All 5 meanings" }));
+  expect(screen.getByText("five")).toBeTruthy();
+});
 it(
   "keeps the original sentence when " + "tokenization fails and retries",
   async () => {
