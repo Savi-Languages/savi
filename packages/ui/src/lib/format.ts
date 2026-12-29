@@ -23,3 +23,7 @@ export function formatDateTime(ms: number): string {
   });
   return `${date}, ${time}`;
 }
+
+export function episodeCountLabel(count: number) {
+  return count + (count === 1 ? " episode" : " episodes");
+}

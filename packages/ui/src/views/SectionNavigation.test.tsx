@@ -7,7 +7,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import CoastPage from "./CoastPage";
 import LibraryHeader from "./LibraryHeader";
+import { Shows } from "./studio/Shows";
 import StatsPage from "./StatsPage";
 
 vi.mock("../lib/appLang", () => ({
@@ -50,6 +52,23 @@ it("changes shelves in place and keeps all languages on Shows", () => {
   expect(screen.getByText("Import")).toBeDefined();
   fireEvent.click(shows());
   expect(location.pathname).toBe("/relisten");
+  expect(history.length).toBe(depth);
+});
+
+it("changes the Coast Library shelf without adding a history entry", () => {
+  const depth = history.length;
+  render(
+    <CoastPage page="shows" onCommand={() => {}}>
+      <Shows data={{ shows: [] }} />
+    </CoastPage>,
+  );
+  const group = document
+    .querySelector(".coast-studio")!
+    .shadowRoot!.querySelector<HTMLElement>('[aria-label="Library"]')!;
+  const shows = within(group).getByRole("button", { name: "Shows" });
+  expect(shows.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(within(group).getByRole("button", { name: "Books" }));
+  expect(location.pathname).toBe("/reading");
   expect(history.length).toBe(depth);
 });
 

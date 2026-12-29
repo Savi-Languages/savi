@@ -2,7 +2,7 @@ import { languageLabel } from "./languageLabel";
 import { BrowseWords } from "./WordProgress";
 import SavedPassages from "./SavedPassages";
 import CoastPage from "./CoastPage";
-import { TimeStats } from "../coast/studio/TimeStats";
+import { TimeStats } from "./studio/TimeStats";
 import { useAppLang } from "../lib/appLang";
 import CoverageBands from "./CoverageBands";
 import EngagementStats from "./EngagementStats";

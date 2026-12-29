@@ -1,5 +1,20 @@
-import { Glyph } from "./Glyph";
-import type { ScreenData } from "./model";
+import {
+  StudioLanguageButton,
+  StudioPageHeading,
+} from "../../coast/studio/PageHeading";
+import { useContext } from "react";
+import ChoiceGroup from "../../coast/ChoiceGroup";
+import { StudioCommand } from "./commands";
+import { Glyph } from "../../coast/studio/Glyph";
+import type { ScreenData } from "../../coast/studio/model";
+const sections = [
+  { value: "stats", label: "Time" },
+  { value: "vocabulary", label: "Vocabulary" },
+  { value: "saved", label: "Saved" },
+] as const;
+
+const section = { time: "stats", words: "vocabulary", saved: "saved" } as const;
+
 export function TimeStats({
   data,
   status,
@@ -22,6 +37,7 @@ export function TimeStats({
     "day" | "days" | "streak" | "total" | "average" | "language"
   >;
 }) {
+  const command = useContext(StudioCommand);
   const day = data.days[data.day];
   return (
     <>
@@ -44,49 +60,17 @@ export function TimeStats({
             </header>
           ) : (
             <>
-              <header className="pagehead ">
-                <div className="titlepair">
-                  <h1>Stats</h1>
-                  <button
-                    type="button"
-                    className="btn soft sm pill"
-                    data-command="go:language"
-                  >
-                    <Glyph name="Language" />
-                    <span>{data.language}</span>
-                  </button>
-                </div>
-              </header>
-              <div
+              <StudioPageHeading title="Stats">
+                <StudioLanguageButton language={data.language} />
+              </StudioPageHeading>
+              <ChoiceGroup
                 className="choice statsTabs"
-                role="navigation"
-                aria-label="Stats sections"
-              >
-                <button
-                  type="button"
-                  className={active === "time" ? "sel" : undefined}
-                  data-command="statsView:stats"
-                  aria-current={active === "time"}
-                >
-                  Time
-                </button>
-                <button
-                  type="button"
-                  data-command="statsView:vocabulary"
-                  className={active === "words" ? "sel" : undefined}
-                  aria-current={active === "words"}
-                >
-                  Vocabulary
-                </button>
-                <button
-                  type="button"
-                  data-command="statsView:saved"
-                  className={active === "saved" ? "sel" : undefined}
-                  aria-current={active === "saved"}
-                >
-                  Saved
-                </button>
-              </div>
+                kind="navigation"
+                label="Stats sections"
+                value={section[active]}
+                options={sections}
+                onChange={(value) => command("statsView:" + value)}
+              />
             </>
           )}
           {status ?? (

@@ -1,7 +1,7 @@
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
-import { TimeStats } from "../coast/studio/TimeStats";
+import { TimeStats } from "./studio/TimeStats";
 import CoastPage from "./CoastPage";
 import LoadingLabel from "./LoadingLabel";
 // The learning-time tab of Stats (SV-22), rendering SV-21's engagement data.
@@ -551,9 +551,9 @@ export default function EngagementStats({
                   importedByDay={importedByDay}
                 />
               ) : isToday ? (
-                <HourlyChart hours={hours} />
+                <ActivityChart hours={hours} />
               ) : (
-                <DailyChart days={days} importedByDay={importedByDay} />
+                <ActivityChart days={days} importedByDay={importedByDay} />
               )}
               {!showTable && !isToday && importedTotal > 0 && (
                 <p className="text-xs text-muted">
@@ -687,36 +687,55 @@ function engagementTick(minutes: number): string {
   return `${Number((minutes / 60).toFixed(1))}h`;
 }
 
-/** Today, by local hour. Stacked in the same depth order as the daily chart,
- *  so the two read identically apart from their axis.
- *
- *  All 24 hours are drawn even when empty: the gaps ARE the information at
- *  this resolution — "I did nothing after 15:00" is the thing worth seeing,
- *  and a chart that omits empty hours hides exactly that. */
-function HourlyChart({ hours }: { hours: LocalHour[] }) {
+type ActivityChartProps =
+  | { hours: LocalHour[]; days?: never; importedByDay?: never }
+  | {
+      hours?: never;
+      days: LocalDay[];
+      importedByDay: ReadonlyMap<string, number>;
+    };
+
+function ActivityChart({ hours, days, importedByDay }: ActivityChartProps) {
   const colors = kindColors();
-  const data = hours.map((h) => ({
-    hour: h.hour,
-    label: String(h.hour).padStart(2, "0"),
-    ...Object.fromEntries(
-      KIND_ORDER.map((k) => [k, h.byKind[KIND_FIELD[k]] / 60_000]),
-    ),
-    totalMs: h.totalMs,
-  }));
+  const hourly = hours !== undefined;
+  // Keep all 24 hours so idle periods remain visible.
+  const data = (hours ?? days ?? []).map((period) => {
+    const label =
+      "hour" in period
+        ? String(period.hour).padStart(2, "0")
+        : period.day.slice(5);
+    const imported =
+      "day" in period ? (importedByDay?.get(period.day) ?? 0) : 0;
+    return {
+      label,
+      ...Object.fromEntries(
+        KIND_ORDER.map((kind) => [
+          kind,
+          period.byKind[KIND_FIELD[kind]] / 60_000,
+        ]),
+      ),
+      imported: imported / 60_000,
+      totalMs: period.totalMs + imported,
+    };
+  });
 
   return (
     <div className="h-56 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+        <BarChart
+          data={data}
+          margin={{ top: 4, right: hourly ? 8 : 4, bottom: 0, left: 0 }}
+        >
           <XAxis
             dataKey="label"
             tick={{ fill: "var(--color-muted)", fontSize: 13 }}
             axisLine={{ stroke: "var(--color-border)" }}
             tickLine={false}
-            interval={2}
+            interval={hourly ? 2 : "preserveStartEnd"}
+            minTickGap={hourly ? undefined : 16}
             height={40}
             label={{
-              value: "Local hour",
+              value: hourly ? "Local hour" : "Local date",
               position: "insideBottom",
               offset: 0,
               fill: "var(--color-muted)",
@@ -735,7 +754,6 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
             content={({ active, payload, label }) => {
               if (!active || !payload?.length) return null;
               const row = payload[0].payload as { totalMs: number };
-              if (row.totalMs === 0) return null;
               return (
                 <div
                   className={
@@ -743,107 +761,9 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
                     "text-xs shadow-lg"
                   }
                 >
-                  <div className="mb-1 font-medium text-text">{label}:00</div>
-                  {[...payload]
-                    .reverse()
-                    .filter((p) => (p.value as number) > 0)
-                    .map((p) => (
-                      <div
-                        key={p.dataKey as string}
-                        className="flex items-center gap-2"
-                      >
-                        <span
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ background: p.color }}
-                        />
-                        <span className="text-muted">
-                          {KIND_META[p.dataKey as ActivityKind]?.label ??
-                            String(p.dataKey)}
-                        </span>
-                        <span className="ml-auto tabular-nums text-text">
-                          {formatDuration((p.value as number) * 60_000)}
-                        </span>
-                      </div>
-                    ))}
-                  <div
-                    className={
-                      "mt-1 border-t border-border pt-1 text-right " +
-                      "tabular-nums text-text"
-                    }
-                  >
-                    {formatDuration(row.totalMs)}
+                  <div className="mb-1 font-medium text-text">
+                    {hourly ? label + ":00" : label}
                   </div>
-                </div>
-              );
-            }}
-          />
-          {KIND_ORDER.map((kind) => (
-            <Bar key={kind} dataKey={kind} stackId="h" fill={colors[kind]} />
-          ))}
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-function DailyChart({
-  days,
-  importedByDay,
-}: {
-  days: LocalDay[];
-  importedByDay: ReadonlyMap<string, number>;
-}) {
-  const colors = kindColors();
-  const data = days.map((d) => ({
-    day: d.day,
-    label: d.day.slice(5), // MM-DD — the year is never in question here
-    ...Object.fromEntries(
-      KIND_ORDER.map((k) => [k, d.byKind[KIND_FIELD[k]] / 60_000]),
-    ),
-    imported: (importedByDay.get(d.day) ?? 0) / 60_000,
-    totalMs: d.totalMs + (importedByDay.get(d.day) ?? 0),
-  }));
-
-  return (
-    <div className="h-56 w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-          <XAxis
-            dataKey="label"
-            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
-            axisLine={{ stroke: "var(--color-border)" }}
-            tickLine={false}
-            interval="preserveStartEnd"
-            minTickGap={16}
-            height={40}
-            label={{
-              value: "Local date",
-              position: "insideBottom",
-              offset: 0,
-              fill: "var(--color-muted)",
-              fontSize: 13,
-            }}
-          />
-          <YAxis
-            tick={{ fill: "var(--color-muted)", fontSize: 13 }}
-            axisLine={false}
-            tickLine={false}
-            width={44}
-            tickFormatter={engagementTick}
-          />
-          <Tooltip
-            cursor={{ fill: "var(--color-surface-2)" }}
-            content={({ active, payload, label }) => {
-              if (!active || !payload?.length) return null;
-              const row = payload[0].payload as { totalMs: number };
-              return (
-                <div
-                  className={
-                    "rounded-[10px] border border-border bg-surface-2 p-2 " +
-                    "text-xs shadow-lg"
-                  }
-                >
-                  <div className="mb-1 font-medium text-text">{label}</div>
                   {[...payload]
                     .reverse()
                     .filter((p) => (p.value as number) > 0)
@@ -882,17 +802,19 @@ function DailyChart({
             <Bar
               key={kind}
               dataKey={kind}
-              stackId="k"
+              stackId="activity"
               fill={colors[kind]}
-              radius={0}
+              radius={hourly ? undefined : 0}
             />
           ))}
-          <Bar
-            dataKey="imported"
-            stackId="k"
-            fill="var(--color-muted)"
-            fillOpacity={0.5}
-          />
+          {!hourly && (
+            <Bar
+              dataKey="imported"
+              stackId="activity"
+              fill="var(--color-muted)"
+              fillOpacity={0.5}
+            />
+          )}
         </BarChart>
       </ResponsiveContainer>
     </div>

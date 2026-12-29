@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import { useState, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Home } from "./studio/Home";
+import { StudioCommand } from "./studio/commands";
 import { Shows } from "./studio/Shows";
 import { Reader } from "../coast/studio/Reader";
 import { Answer } from "./studio/Answer";
-import { TimeStats } from "../coast/studio/TimeStats";
+import { TimeStats } from "./studio/TimeStats";
 import { Glyph } from "../coast/studio/Glyph";
 import type { Screen, ScreenData } from "../coast/studio/model";
 import palette from "../coast/tokens.css?inline";
@@ -128,7 +129,9 @@ export function Studio({
                   )}
                   <div className="shell">
                     <div className="workarea">
-                      {children ?? (data && <View data={data} />)}
+                      <StudioCommand.Provider value={onCommand}>
+                        {children ?? (data && <View data={data} />)}
+                      </StudioCommand.Provider>
                       {normal && frame && (
                         <nav className="tabs" aria-label="Main">
                           {tabs.map(([key, label, icon]) => (
