@@ -1326,9 +1326,12 @@ export default function PlayerView({
       return prev === idx ? prev : idx;
     });
     const now = Date.now();
-    if (now - sampleAtRef.current >= 100) {
+    const sampleDue = now - sampleAtRef.current >= 100;
+    // A resumed WebView can deliver several ticks and a pause together.
+    // Once paused, there's no next tick to correct a throttled timestamp.
+    if (sampleDue || audio.paused) setCurrentMs(displayMs);
+    if (sampleDue) {
       sampleAtRef.current = now;
-      setCurrentMs(displayMs);
       updatePositionState();
       const prevMs = lastSampleMsRef.current;
       lastSampleMsRef.current = tMs;
