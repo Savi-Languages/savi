@@ -4,6 +4,7 @@ import type { EpisodeNavigationState } from "./EpisodeNavigation";
 
 export interface PlayerViewProps {
   episode: LibraryEpisode;
+  episodeMode?: [listen: boolean, setListen: (listen: boolean) => void];
   showKey?: string;
   /** Stable account namespace for resume checkpoints across auth startup. */
   accountId?: string;

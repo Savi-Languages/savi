@@ -54,6 +54,7 @@ export { playPlayerSentence } from "./player/playerTransport";
 
 export default function PlayerView({
   episode,
+  episodeMode,
   showKey,
   accountId,
   autoPlay = false,
@@ -80,7 +81,7 @@ export default function PlayerView({
   episodeNavigation,
 }: PlayerViewProps) {
   const transcript = usePlayerTranscript({ accountId, episode });
-  const viewState = usePlayerControls();
+  const viewState = usePlayerControls(episodeMode);
   const time = usePlayerTimeState({ preview, episode, transcript });
   const artwork = useEpisodeArtwork({ episode, showKey });
   const studyState = usePlayerStudyState({
