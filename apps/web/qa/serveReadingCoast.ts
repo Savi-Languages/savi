@@ -1,0 +1,191 @@
+import type { ReadingQaFixture } from "./readingFixture";
+import type { ReadingQaRequest } from "./readingRequests";
+export function serveReadingCoast(
+  fixture: ReadingQaFixture,
+  request: ReadingQaRequest,
+): Response | Promise<Response> | undefined {
+  const { fixtureOptions, respond, forecast } = fixture;
+  const { path, url, method, body } = request;
+  if (fixtureOptions.has("coastHistory")) {
+    if (path === "/v2/history/sessions") return respond({ sessions: [] });
+    if (path === "/v2/shows/search") {
+      const title = "海辺の手紙";
+      const show = { title, tmdbId: 81, mediaType: "tv" };
+      return respond({
+        results: url.searchParams.get("query") === title ? [show] : [],
+      });
+    }
+    if (path === "/v2/shows/81/season/1") {
+      const episodes = [1, 2].map((episodeNumber) => ({
+        episodeNumber,
+        name: episodeNumber === 1 ? "夕暮れの灯台" : "朝の市場",
+        runtimeMinutes: 24,
+      }));
+      const show = { title: "海辺の手紙", seasonCount: 1 };
+      return respond({ show, season: { episodes } });
+    }
+  }
+  if (fixtureOptions.has("coastForecast")) {
+    if (path === "/v2/media/simulations")
+      return respond({ simulations: fixture.forecastSaved ? [forecast] : [] });
+    if (path === "/v2/media/simulations/coast") {
+      if (method === "DELETE") fixture.forecastSaved = false;
+      return respond(method === "DELETE" ? { ok: true } : forecast);
+    }
+    if (path.endsWith("/targets"))
+      return respond({ topWords: [], episodes: [] });
+    if (path === "/v2/media/search") return respond({ results: [forecast] });
+    if (path === "/v2/media/tv/81/season/1")
+      return respond({
+        show: { ...forecast, seasonCount: 1 },
+        season: {
+          seasonNumber: 1,
+          episodes: [1, 2, 3, 4, 5].map((n) => ({
+            episodeNumber: n,
+            runtimeMinutes: n === 1 ? null : 25,
+            name: "Episode " + n,
+          })),
+        },
+      });
+    if (
+      path === "/v2/media/subtitles" ||
+      path === "/v2/media/parse-subtitles"
+    ) {
+      if (body.episodeNumber === 2 && path === "/v2/media/subtitles")
+        return respond({ error: "Missing subtitles" }, 404);
+      return respond({
+        episodeNumber: body.episodeNumber,
+        tokenCount: 197,
+        speakingMs: 100000,
+        cueCount: 14,
+        lemmaCounts: [{ lemma: "鏡", count: 1 }],
+        subtitleFileName: "coast.srt",
+        source: path.endsWith("parse-subtitles") ? "upload" : "opensubtitles",
+      });
+    }
+    if (path === "/v2/media/simulate")
+      return (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (body.episodes?.length !== 5)
+          return respond({ error: "Incomplete" }, 400);
+        fixture.forecastSaved = true;
+        return respond(forecast);
+      })();
+  }
+  if (fixtureOptions.has("coastDrive")) {
+    if (path === "/v2/drive/status")
+      return respond({
+        connected: fixture.driveLinked,
+        pendingConfirmation: fixture.drivePending,
+        googleEmail: "alex@example.test",
+      });
+    if (path === "/v2/drive/oauth/start") {
+      fixture.drivePending = true;
+      return respond({ authUrl: "https://example.test/consent" });
+    }
+    if (path === "/v2/drive/confirm") {
+      fixture.drivePending = false;
+      fixture.driveLinked = true;
+      return respond({ ok: true, googleEmail: "alex@example.test" });
+    }
+    if (path === "/v2/drive" && method === "DELETE") {
+      fixture.driveLinked = false;
+      return respond({ ok: true });
+    }
+  }
+  if (
+    fixtureOptions.get("failReading") === "offline" &&
+    (path === "/v2/reading" || path.startsWith("/v2/reading/"))
+  )
+    throw new TypeError("Reading fixture is offline");
+  if (fixtureOptions.has("library") && path.endsWith("/distribution")) {
+    const gains = (url.searchParams.get("gainsFrom") ?? "")
+      .split(",")
+      .map((from, i) => ({
+        fromMs: Number(from),
+        known: [1, 4, 5, 6][i],
+        wordBox: [2, 8, 15, 21][i],
+        new: [4, 33, 82, 151][i],
+      }));
+    const bands = [3, 2, 1, 0, 0, 0, 0, 0].map((known, i) => {
+      const newCount = [70, 38, 20, 10, 9, 4, 0, 0][i];
+      const wordBox = [9, 5, 4, 2, 1, 0, 0, 0][i];
+      return {
+        band: i + 1,
+        label:
+          (i * 1000 + 1).toLocaleString() +
+          "–" +
+          ((i + 1) * 1000).toLocaleString(),
+        startRank: i * 1000 + 1,
+        endRank: (i + 1) * 1000 + 1,
+        total: 1000,
+        known,
+        wordBox,
+        new: newCount,
+        untracked: 1000 - known - wordBox - newCount,
+      };
+    });
+    return respond({
+      summary: { known: 6, wordBox: 21, new: 151, tracked: 178, gains },
+      bands,
+      offList: {
+        band: 0,
+        label: "Other",
+        startRank: 0,
+        endRank: 0,
+        total: 0,
+        untracked: 0,
+        known: 0,
+        new: 0,
+        wordBox: 0,
+      },
+      supersenses: [
+        {
+          domain: "noun.location",
+          label: "Places",
+          known: 3,
+          wordBox: 8,
+          new: 70,
+        },
+        {
+          domain: "noun.object",
+          label: "Objects",
+          known: 3,
+          wordBox: 13,
+          new: 81,
+        },
+      ],
+    });
+  }
+  if (fixtureOptions.has("library") && path === "/v2/stats/engagement") {
+    const buckets = [12, 25, 8, 31, 17, 20, 14]
+      .flatMap((minutes, index) =>
+        ["listen", "watch", "flashcard"].map((kind, slot) => ({
+          kind,
+          bucketStartMs: Date.now() - (6 - index) * 86400000,
+          engagedMs: minutes * [30000, 20000, 10000][slot],
+        })),
+      )
+      .filter((b) => b.bucketStartMs >= Number(url.searchParams.get("fromMs")));
+    const total = (kind: string) =>
+      buckets
+        .filter((b) => b.kind === kind)
+        .reduce((n, b) => n + b.engagedMs, 0);
+    return respond({
+      buckets,
+      bucketMs: 3600000,
+      topSources: [],
+      totals: {
+        flashcardMs: total("flashcard"),
+        chatMs: 0,
+        watchMs: total("watch"),
+        relistenMs: 0,
+        listenMs: total("listen"),
+        ambientMs: 0,
+      },
+    });
+  }
+  if (fixtureOptions.has("library") && path === "/v2/review/ja/overview")
+    return respond({ backlogSize: 15 });
+  return undefined;
+}

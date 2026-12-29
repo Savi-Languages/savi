@@ -1,13 +1,13 @@
-import { TitleAndDescription } from "./TitleAndDescription";
+import { reviewShelfResults } from "./reviewShelfResults";
+import { ShelfShowRows, ShelfEpisodeRows, rowTitle } from "./ReviewShelfRows";
+
 import SearchField from "./SearchField";
-import { episodeCountLabel } from "../lib/format";
+
 import { useShowLibrary } from "../lib/showLibrary";
-import { displayTitle, showOf } from "../lib/episodeDisplay";
-import { reviewEpisodeIdentity } from "../lib/reviewEpisodeShelf";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import ReadingDialog from "./ReadingDialog";
 import EpisodeSuggestions from "./EpisodeSuggestions";
-import ShowArtwork from "./ShowArtwork";
+
 import LoadMore from "./LoadMore";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -39,30 +39,7 @@ interface Props {
   sync(): Promise<void>;
   start(episode: ShelfEpisode, page: ShelfPage): void;
 }
-function rowTitle(episode: ShelfEpisode) {
-  const prefix = episode.show + " ";
-  const marker = episode.title.slice(prefix.length);
-  return episode.title.startsWith(prefix) && /^S[0-9]+E[0-9]+$/.test(marker)
-    ? marker
-    : episode.title;
-}
-function episodeStatus(episode: ShelfEpisode) {
-  if (episode.ready) return readyCount(episode);
-  if (episode.nextDue) {
-    const due = new Date(episode.nextDue).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    return "Next review " + due;
-  }
-  return episode.saved + " saved";
-}
-function readyCount(episode: ShelfEpisode) {
-  const unit = episode.ready === 1 ? "item" : "items";
-  return `${episode.ready} ${unit} ready`;
-}
+
 export default function ReviewEpisodeShelf({
   size = 10,
   onAdded,
@@ -300,58 +277,24 @@ export default function ReviewEpisodeShelf({
       if (current === version.current) setOpening("");
     }
   }
-  // Earlier paginated servers return
-  // bounded episode summaries for this request.
-  const visiblePrior = after ? prior : [];
-  const responses = page ? [...visiblePrior, page] : visiblePrior;
-  const shows = [
-    ...new Set(
-      responses.flatMap((p) => p.shows ?? p.episodes.map((e) => e.show)),
-    ),
-  ];
-  const merged = new Map<string, ShelfEpisode>();
-  for (const p of responses)
-    for (const row of p.episodes)
-      if (row.show === show) merged.set(row.key, row);
-  const sources = new Map<string, LibraryEpisode>();
-  const covers = new Map<string, LibraryEpisode>();
-  const countsByShow = new Map<string, number>();
-  if (lang === "ja")
-    for (const ep of library.episodes) {
-      const name = showOf(ep) ?? "Other watching";
-      covers.set(name, ep);
-      countsByShow.set(name, (countsByShow.get(name) ?? 0) + 1);
-      if (!show) {
-        if (
-          !shows.includes(name) &&
-          name.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-        )
-          shows.push(name);
-        continue;
-      }
-      if (name !== show) continue;
-      const { key, title } = reviewEpisodeIdentity({
-        show: name,
-        episodeId: ep.id,
-        episodeTitle: displayTitle(ep),
-      });
-      if (!title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-        continue;
-      sources.set(key, ep);
-      if (!merged.has(key))
-        merged.set(key, {
-          show: name,
-          title,
-          key,
-          ready: 0,
-          saved: 0,
-          nextDue: null,
-        });
-    }
-  const rows = Array.from(merged.values()).sort((a, b) =>
-    a.title.localeCompare(b.title, undefined, { numeric: true }),
-  );
-  const totalRows = show ? rows.length : shows.length;
+  const {
+    shows,
+    merged,
+    sources,
+    covers,
+    countsByShow,
+    rows,
+    totalRows,
+    counts,
+  } = reviewShelfResults({
+    prior,
+    page,
+    after,
+    show,
+    lang,
+    episodes: library.episodes,
+    query,
+  });
   useLayoutEffect(() => {
     if (show || !active || !page || !showReturn.current) return;
     const saved = showReturn.current;
@@ -364,18 +307,7 @@ export default function ReviewEpisodeShelf({
       .find((button) => button.dataset.show === saved.name)
       ?.focus({ preventScroll: true });
   }, [show, active, page]);
-  function counts(name: string) {
-    const found = page?.showCounts?.find((c) => c.name === name);
-    if (found) return found;
-    // A paginated episode response can omit part of the show.
-    if (!page || page.next || after || query || !page.episodes.length) return;
-    const rows = page.episodes.filter((e) => e.show === name);
-    if (rows.length)
-      return {
-        episodes: rows.length,
-        due: rows.reduce((n, e) => n + e.ready, 0),
-      };
-  }
+
   const updating = opening === "sync" || (status === "loading" && !!page);
   return (
     <section
@@ -480,98 +412,33 @@ export default function ReviewEpisodeShelf({
               : "No episodes ready to review."}
         </p>
       ) : !show ? (
-        <ul aria-label="Shows">
-          {shows.slice(0, visible).map((name) => {
-            const total = counts(name);
-            const count = Math.max(
-              total?.episodes ?? 0,
-              countsByShow.get(name) ?? 0,
-            );
-            return (
-              <li key={name}>
-                <button
-                  type="button"
-                  aria-label={name}
-                  data-show={name}
-                  onClick={() => {
-                    showReturn.current = {
-                      name,
-                      top: shelf.current?.closest("main")?.scrollTop ?? 0,
-                    };
-                    setEpisodeCursors([]);
-                    focusAfterLoad.current = "page";
-                    selectShow(name);
-                  }}
-                >
-                  <span
-                    data-coast-art=""
-                    aria-hidden="true"
-                    className="due-art"
-                  >
-                    <ShowArtwork
-                      coast
-                      showKey={covers.get(name)?.showId || name}
-                      title={name}
-                      captureId={covers.get(name)?.captureId}
-                    />
-                  </span>
-                  <TitleAndDescription
-                    title={name}
-                    description={
-                      count > 0 ? episodeCountLabel(count) : undefined
-                    }
-                  />
-                  {total && (
-                    <span className="due-count" aria-hidden="true">
-                      {total.due} due
-                    </span>
-                  )}
-                  <span aria-hidden="true">›</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <ShelfShowRows
+          shows={shows.slice(0, visible)}
+          counts={counts}
+          countsByShow={countsByShow}
+          covers={covers}
+          onShow={(name) => {
+            showReturn.current = {
+              name,
+              top: shelf.current?.closest("main")?.scrollTop ?? 0,
+            };
+            setEpisodeCursors([]);
+            focusAfterLoad.current = "page";
+            selectShow(name);
+          }}
+        />
       ) : (
-        <ul aria-label={show}>
-          {rows.slice(0, visible).map((e, i) => (
-            <li key={e.key}>
-              <button
-                type="button"
-                aria-label={
-                  `Review ${show}, ${rowTitle(e)}, ${readyCount(e)}` +
-                  (e.ready ? "" : ", " + episodeStatus(e))
-                }
-                disabled={(!e.ready && !sources.has(e.key)) || !!opening}
-                onClick={(ev) => {
-                  const episode = sources.get(e.key);
-                  if (episode)
-                    select({ row: e, button: ev.currentTarget, episode });
-                  else void open(e, ev.currentTarget);
-                }}
-              >
-                <small aria-hidden="true" className="due-number">
-                  {i + 1}
-                </small>
-                <TitleAndDescription
-                  title={rowTitle(e)}
-                  description={
-                    !e.saved && !e.ready ? "Generate cards" : episodeStatus(e)
-                  }
-                />
-                {opening === e.show + "|" + e.key ? (
-                  <LoadingLabel>Opening…</LoadingLabel>
-                ) : (
-                  e.ready > 0 && (
-                    <span className="due-action" aria-hidden="true">
-                      Review
-                    </span>
-                  )
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ShelfEpisodeRows
+          show={show}
+          rows={rows.slice(0, visible)}
+          opening={opening}
+          sources={sources}
+          onEpisode={(e, button) => {
+            const episode = sources.get(e.key);
+            if (episode) select({ row: e, button: button, episode });
+            else void open(e, button);
+          }}
+        />
       )}
       {!!message && <p role="alert">{message}</p>}
       {visible < totalRows ? (
