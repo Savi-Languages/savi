@@ -6,9 +6,8 @@ import { providerName, reachableProviders } from "../lib/aiProviders";
 import { useModelChoices } from "../lib/aiSettings";
 import { api } from "../lib/instances";
 import { useProviderKeys } from "../lib/useProviderKeys";
-import FaultNotice from "./FaultNotice";
 import ModelPicker from "./ModelPicker";
-import { ProviderKeyForm, RemoveProviderKey } from "./ProviderKeyForm";
+import ProviderKeySection from "./ProviderKeySection";
 
 export default function AiProvidersSection({
   onSceneChange,
@@ -19,60 +18,36 @@ export default function AiProvidersSection({
   const [open, show] = useState(false);
   const providers = reachableProviders(keys ?? []);
 
+  const description = keys?.length
+    ? "Your newest key is used first."
+    : keys
+      ? "Using Soak’s keys."
+      : undefined;
+
   return (
-    <section
-      className={
-        "flex flex-col gap-3 rounded-card border border-border bg-surface p-4"
-      }
+    <ProviderKeySection
+      title="AI provider keys"
+      kind="ai"
+      description={description}
+      keys={keys}
+      error={error}
+      reload={reload}
+      keyName={(key) => providerName(key.provider) + " " + key.key}
+      renderDetails={(key, index) => (
+        <>
+          {/* Rows are ordered by precedence. */}
+          <span className="w-14 shrink-0 text-xs text-muted">
+            {index === 0 ? "first" : `${index + 1}.`}
+          </span>
+          <span className="font-medium text-text">
+            {providerName(key.provider)}
+          </span>
+          <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">
+            {key.key}
+          </code>
+        </>
+      )}
     >
-      <div>
-        <h2 className="text-[15px] font-medium text-text">AI provider keys</h2>
-        {keys && (
-          <p className="text-sm text-muted">
-            {keys.length
-              ? "Your newest key is used first."
-              : "Using Soak’s keys."}
-          </p>
-        )}
-      </div>
-      {error && (
-        <div>
-          <FaultNotice fault={error} />
-          <button className="settings-key-trigger" onClick={reload}>
-            Retry
-          </button>
-        </div>
-      )}
-      {keys !== null && keys.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {keys.map((key, i) => (
-            <li
-              key={key.id}
-              className="flex flex-wrap items-center gap-2 text-sm"
-            >
-              {/* Listed in the order they are spent, so the badge names a fact
-                  about the chain rather than about this list's sorting. */}
-              <span className="w-14 shrink-0 text-xs text-muted">
-                {i === 0 ? "first" : `${i + 1}.`}
-              </span>
-              <span className="font-medium text-text">
-                {providerName(key.provider)}
-              </span>
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">
-                {key.key}
-              </code>
-
-              <RemoveProviderKey
-                id={key.id}
-                name={providerName(key.provider) + " " + key.key}
-                onRemoved={reload}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      <ProviderKeyForm kind="ai" onSaved={reload} />
-
       {providers.length > 0 && (
         <button className="coast-sheet-row" onClick={() => show(true)}>
           <Icon name="sliders" />
@@ -86,7 +61,7 @@ export default function AiProvidersSection({
           onSceneChange={onSceneChange}
         />
       )}
-    </section>
+    </ProviderKeySection>
   );
 }
 function Routing({

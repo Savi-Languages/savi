@@ -1,3 +1,4 @@
+import SearchField from "./SearchField";
 import LoadMore from "./LoadMore";
 import { useMemo, useState } from "react";
 import type { AnnotatedToken, SidecarLine } from "../lib/types";
@@ -54,19 +55,17 @@ export default function EpisodeFind({
   return (
     <ReadingDialog title="Find in episode" onClose={close} sheet>
       <div className="coast-episode-find">
-        <div className="pref-find">
-          <Icon name="search" size={18} />
-          <input
-            type="search"
-            aria-label="Search transcript"
-            placeholder="Word or reading"
-            value={query}
-            onChange={(e) => {
+        <SearchField
+          input={{
+            "aria-label": "Search transcript",
+            placeholder: "Word or reading",
+            value: query,
+            onChange: (e) => {
               setQuery(e.target.value);
               setLimit(30);
-            }}
-          />
-        </div>
+            },
+          }}
+        />
         <ChoiceGroup
           kind="filter"
           label="Transcript lines"

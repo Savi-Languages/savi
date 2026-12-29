@@ -1,3 +1,5 @@
+import SearchField from "./SearchField";
+import PreferenceSwitch from "./PreferenceSwitch";
 import BackgroundListening from "./BackgroundListening";
 import ConnectionHelp from "./ConnectionHelp";
 import AccountSettings from "./AccountSettings";
@@ -347,17 +349,15 @@ export default function SettingsPage({
       </button>
       <PageHeader title="Settings" />
       {choosing && <LearningLanguage close={() => setChoosing(false)} />}
-      <div className="pref-find">
-        <Icon name="search" size={18} />
-        <input
-          type="search"
-          className="settings-search"
-          placeholder="Find a preference"
-          aria-label="Find a preference"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
+      <SearchField
+        input={{
+          className: "settings-search",
+          placeholder: "Find a preference",
+          "aria-label": "Find a preference",
+          value: query,
+          onChange: (event) => setQuery(event.target.value),
+        }}
+      />
       <PreferenceFilter.Provider value={filter}>
         <AccountSettings
           privacyOnly={privacyOnly}
@@ -395,34 +395,27 @@ export default function SettingsPage({
           </section>
           {languagePack}
         </div>
-        <label className="pref-toggle" hidden={!"night mode".includes(filter)}>
+        <PreferenceSwitch
+          className="pref-toggle"
+          hidden={!"night mode".includes(filter)}
+          checked={night}
+          onChange={(checked) => changeAppearance(checked ? "dark" : "light")}
+        >
           <Icon name="moon" size={20} />
           Night mode
-          <input
-            type="checkbox"
-            role="switch"
-            checked={night}
-            onChange={(e) =>
-              changeAppearance(e.target.checked ? "dark" : "light")
-            }
-          />
-        </label>
-        <label
+        </PreferenceSwitch>
+        <PreferenceSwitch
           className="pref-toggle"
           hidden={!"reduce motion".includes(filter)}
+          checked={motion}
+          onChange={(checked) => {
+            setMotion(checked);
+            changeMotion(checked);
+          }}
         >
           <Icon name="sliders" size={20} />
           Reduce motion
-          <input
-            type="checkbox"
-            role="switch"
-            checked={motion}
-            onChange={(e) => {
-              setMotion(e.target.checked);
-              changeMotion(e.target.checked);
-            }}
-          />
-        </label>
+        </PreferenceSwitch>
         {!filter && <h2 className="pref-subtitle">Study</h2>}
 
         <SettingsGroup

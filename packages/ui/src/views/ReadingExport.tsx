@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import { useRef, useState } from "react";
 import type { FileExport } from "../lib/fileExport";
 import type { ReadingRecord } from "../lib/reading";
@@ -85,29 +86,25 @@ export default function ReadingExport({
             <option value="json">JSON</option>
           </select>
         </label>
-        <label className="subtitle-pref">
+        <PreferenceSwitch
+          className="subtitle-pref"
+          disabled={busy}
+          checked={english}
+          onChange={(checked) => {
+            includeEnglish(checked);
+            report("");
+          }}
+        >
           Include English translations
-          <input
-            type="checkbox"
-            role="switch"
-            disabled={busy}
-            checked={english}
-            onChange={(event) => {
-              includeEnglish(event.target.checked);
-              report("");
-            }}
-          />
-        </label>
-        <label className="subtitle-pref">
+        </PreferenceSwitch>
+        <PreferenceSwitch
+          className="subtitle-pref"
+          disabled={busy}
+          checked={marks}
+          onChange={includeMarks}
+        >
           Include bookmarks
-          <input
-            type="checkbox"
-            role="switch"
-            disabled={busy}
-            checked={marks}
-            onChange={(event) => includeMarks(event.target.checked)}
-          />
-        </label>
+        </PreferenceSwitch>
         <p>This saves a local copy. Audio isn’t included.</p>
         {english && (
           <p>Only English translations saved on this device are included.</p>

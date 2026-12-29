@@ -1,3 +1,4 @@
+import CountTable from "./CountTable";
 // The review-backlog shape (SV-22, over SV-20's overview endpoint).
 //
 // The issue asked for this "in a fun way, like a smoothed distribution graph"
@@ -254,29 +255,17 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         <summary className="min-h-12 cursor-pointer py-3 text-accent">
           View recall ranges
         </summary>
-        <table className="w-full text-left tabular-nums">
-          <caption className="pb-2 text-left text-muted">
-            Each estimate uses the word’s least familiar meaning.
-          </caption>
-          <thead className="text-muted">
-            <tr>
-              <th scope="col">Estimated recall</th>
-              <th scope="col" className="text-right">
-                Words
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.map((p) => (
-              <tr key={p.x} className="border-t border-border">
-                <th scope="row" className="py-2 font-normal">
-                  {p.range}
-                </th>
-                <td className="text-right">{p.count.toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <CountTable
+          caption="Each estimate uses the word’s least familiar meaning."
+          captionClassName="pb-2 text-left text-muted"
+          rowHeading="Estimated recall"
+          countHeading="Words"
+          rows={points.map((point) => ({
+            key: point.x,
+            label: point.range,
+            count: point.count,
+          }))}
+        />
       </details>
     </section>
   );
