@@ -6,6 +6,7 @@ import android.content.*;
 import android.media.browse.MediaBrowser;
 import android.media.session.*;
 import android.os.*;
+import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
