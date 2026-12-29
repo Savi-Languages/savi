@@ -32,7 +32,7 @@ import {
   ReaderHeading,
   ReaderPaper,
   ReaderTransport,
-} from "../coast/ReadListenPage";
+} from "./ReadListenPage";
 import EpisodeFind from "./EpisodeFind";
 import ReadingDialog from "./ReadingDialog";
 import { AnkiExportPreference } from "./ReaderStudySettings";

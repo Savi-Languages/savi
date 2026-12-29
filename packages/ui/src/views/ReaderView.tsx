@@ -17,7 +17,7 @@ import {
   ReaderHeading,
   ReaderPaper,
   ReaderTransport,
-} from "../coast/ReadListenPage";
+} from "./ReadListenPage";
 import ReadingExport from "./ReadingExport";
 import ReadingExportQueue from "./ReadingExportQueue";
 import { readingFile } from "../lib/readingExport";
