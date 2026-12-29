@@ -1,45 +1,14 @@
 import React from 'react';
-import { useCallback, useEffect, useMemo, useState, useRef, ReactNode } from 'react';
-import { makeStyles } from '@mui/styles';
-import type { Theme } from '@mui/material';
-import { ListRange, TableVirtuoso, TableVirtuosoHandle } from 'react-virtuoso';
-import { keysAreEqual } from '../services/util';
+import { useCallback, useEffect, useMemo, useRef, ReactNode } from 'react';
+import { TableVirtuoso } from 'react-virtuoso';
 import { useResize } from '../hooks/use-resize';
 import { useDragging } from '../hooks/use-dragging';
-import { useTranslation } from 'react-i18next';
-import {
-    PostMineAction,
-    SubtitleModel,
-    AutoPauseContext,
-    CopySubtitleWithAdditionalFieldsMessage,
-    CardTextFieldValues,
-} from '@/lib';
-import { AsbplayerSettings } from '@/lib/settings';
-import {
-    surroundingSubtitles,
-    mockSurroundingSubtitles,
-    surroundingSubtitlesAroundInterval,
-    extractText,
-} from '@/lib/util';
-import { SubtitleCollection } from '@/lib/subtitle-collection';
-import {
-    renderRichTextWindow,
-    emptyRichTextWindow,
-    RichTextWindow,
-    SubtitleAnnotations,
-} from '@/lib/subtitle-annotations';
-import { KeyBinder } from '@/lib/key-binder';
+import { PostMineAction, SubtitleModel } from '@/lib';
+import { surroundingSubtitlesAroundInterval } from '@/lib/util';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
-import Clock from '../services/clock';
-import { useAppBarHeight } from '@/lib/hooks/use-app-bar-height';
-import { useSubtitleFind } from '../hooks/use-subtitle-find';
-import ChromeExtension from '../services/chrome-extension';
-import { ExtensionMessage } from '../services/chrome-extension';
-import { MineSubtitleCommand, WebSocketClient } from '@/lib/web-socket-client';
 import { clampSubtitlePlayerWidth } from './video-subtitle-split';
 import {
-    type DisplaySubtitleModel,
     intersects,
     type SubtitleRowContext,
     subtitleTableComponents,
@@ -47,666 +16,63 @@ import {
     computeSubtitleItemKey,
 } from './subtitles/rows';
 import { SubtitleFindBar, ResizeHandle } from './subtitles/FindBar';
+import type { SubtitlePlayerProps } from './subtitles/layout';
+import { useSubtitleTracking } from './subtitles/useSubtitleTracking';
+import { useSubtitleActions } from './subtitles/useSubtitleActions';
 import './subtitles.css';
+
 export { type DisplaySubtitleModel } from './subtitles/rows';
 
 let lastKnownWidth: number | undefined;
 export const minSubtitlePlayerWidth = 200;
 const calculateInitialWidth = () => lastKnownWidth ?? Math.max(350, 0.25 * window.innerWidth);
 
-interface StylesProps {
-    resizable: boolean;
-    appBarHidden: boolean;
-    appBarHeight: number;
-}
-
-const useSubtitlePlayerStyles = makeStyles<Theme, StylesProps, string>((theme) => ({
-    container: {
-        height: ({ appBarHidden, appBarHeight }) => (appBarHidden ? '100%' : `calc(100vh - ${appBarHeight}px)`),
-        position: 'relative',
-        overflow: 'hidden',
-        backgroundColor: theme.palette.background.default,
-        width: ({ resizable }) => (resizable ? 'auto' : '100%'),
-        '&:focus': {
-            outline: 'none',
-        },
-    },
-    noSubtitles: {
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 15,
-        textAlign: 'center',
-    },
-}));
-
-interface MineSubtitleParams extends CardTextFieldValues {
-    postMineAction: PostMineAction;
-}
-
-interface SubtitlePlayerProps {
-    clock: Clock;
-    extension: ChromeExtension;
-    onSeek: (progress: number, shouldPlay: boolean) => void;
-    onCopy: (
-        subtitle: SubtitleModel,
-        surroundingSubtitles: SubtitleModel[],
-        postMineAction: PostMineAction,
-        forceUseGivenSubtitle?: boolean,
-        cardTextFieldValues?: CardTextFieldValues
-    ) => void;
-    onOffsetChange: (offset: number) => void;
-    onToggleSubtitleTrack: (track: number) => void;
-    onSubtitlesHighlighted: (subtitles: SubtitleModel[]) => void;
-    onMouseOver: (e: React.MouseEvent) => void;
-    onMouseOut: (e: React.MouseEvent) => void;
-    onResizeStart?: () => void;
-    onResizeEnd?: (width: number) => void;
-    autoPauseContext: AutoPauseContext;
-    subtitles?: DisplaySubtitleModel[];
-    subtitleCollection: SubtitleAnnotations | SubtitleCollection<DisplaySubtitleModel>;
-    length: number;
-    jumpToSubtitle?: SubtitleModel;
-    onJumpToSubtitleHandled?: () => void;
-    compressed: boolean;
-    resizable: boolean;
-    showCopyButton: boolean;
-    loading: boolean;
-    drawerOpen: boolean;
-    appBarHidden: boolean;
-    displayHelp?: string;
-    disableKeyEvents: boolean;
-    disableMiningBinds: boolean;
-    lastJumpToTopTimestamp: number;
-    hidden: boolean;
-    disabledSubtitleTracks: { [track: number]: boolean };
-    settings: AsbplayerSettings;
-    keyBinder: KeyBinder;
-    maxResizeWidth: number;
-    initialWidth?: number;
-    webSocketClient?: WebSocketClient;
-}
-
-export default function SubtitlePlayer({
-    clock,
-    extension,
-    onSeek,
-    onCopy,
-    onOffsetChange,
-    onToggleSubtitleTrack,
-    onSubtitlesHighlighted,
-    onMouseOver,
-    onMouseOut,
-    onResizeStart,
-    onResizeEnd,
-    autoPauseContext,
-    subtitles,
-    subtitleCollection,
-    length,
-    jumpToSubtitle,
-    onJumpToSubtitleHandled,
-    compressed,
-    resizable,
-    showCopyButton,
-    loading,
-    drawerOpen,
-    appBarHidden,
-    displayHelp,
-    disableKeyEvents,
-    disableMiningBinds,
-    lastJumpToTopTimestamp,
-    hidden,
-    disabledSubtitleTracks,
-    settings,
-    keyBinder,
-    maxResizeWidth,
-    initialWidth,
-    webSocketClient,
-}: SubtitlePlayerProps) {
-    const { t } = useTranslation();
-    const clockRef = useRef<Clock>(clock);
-    clockRef.current = clock;
-    const subtitleListRef = useRef<DisplaySubtitleModel[]>(undefined);
-    subtitleListRef.current = subtitles;
-
-    const virtuosoRef = useRef<TableVirtuosoHandle>(null);
-    const scrollerElementRef = useRef<HTMLElement | null>(null);
-    const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
-        scrollerElementRef.current = element instanceof HTMLElement ? element : null;
-    }, []);
-
-    const richTextWindowRef = useRef<RichTextWindow>(emptyRichTextWindow());
-    const visibleRangeRef = useRef<ListRange>({ startIndex: 0, endIndex: 0 });
-    const handleVisibleRangeChanged = useCallback((range: ListRange) => {
-        visibleRangeRef.current = range;
-    }, []);
-
-    const handleRangeChanged = useCallback(
-        (range: ListRange) => {
-            handleVisibleRangeChanged(range);
-            if (!subtitleListRef.current?.length) return;
-            const windowSubtitles = subtitleListRef.current.slice(range.startIndex, range.endIndex + 1);
-            richTextWindowRef.current = renderRichTextWindow(
-                richTextWindowRef.current,
-                windowSubtitles,
-                'subtitlePlayer',
-                settings.dictionaryTracks
-            );
-        },
-        [settings.dictionaryTracks, handleVisibleRangeChanged]
-    );
-
-    useEffect(() => {
-        const range = richTextWindowRef.current.range;
-        richTextWindowRef.current = emptyRichTextWindow();
-        if (range && subtitles?.length) {
-            const windowSubtitles = subtitles.slice(range.min, range.max + 1);
-            richTextWindowRef.current = renderRichTextWindow(
-                richTextWindowRef.current,
-                windowSubtitles,
-                'subtitlePlayer',
-                settings.dictionaryTracks
-            );
-        }
-    }, [subtitles, settings.dictionaryTracks]);
-
-    const subtitleCollectionRef = useRef<SubtitleAnnotations | SubtitleCollection<DisplaySubtitleModel>>(
-        subtitleCollection
-    );
-    subtitleCollectionRef.current = subtitleCollection;
-
-    const highlightedSubtitleIndexesRef = useRef<{ [index: number]: boolean }>({});
-    const [currentSubtitleIndexes, setCurrentSubtitleIndexes] = useState<{ [index: number]: boolean }>({});
-    const [selectedSubtitleIndexes, setSelectedSubtitleIndexes] = useState<boolean[]>();
-    const [highlightedJumpToSubtitleIndex, setHighlightedJumpToSubtitleIndex] = useState<number>();
-    const disableKeyEventsRef = useRef<boolean>(disableKeyEvents);
-    disableKeyEventsRef.current = disableKeyEvents;
-    const lengthRef = useRef<number>(0);
-    lengthRef.current = length;
-    const hiddenRef = useRef<boolean>(false);
-    hiddenRef.current = hidden;
-    const lastScrollTimestampRef = useRef<number>(0);
-    const requestAnimationRef = useRef<number>(undefined);
-    const drawerOpenRef = useRef<boolean>(undefined);
-    drawerOpenRef.current = drawerOpen;
-    const appBarHeight = useAppBarHeight();
-    const classes = useSubtitlePlayerStyles({ resizable, appBarHidden, appBarHeight });
-    const autoPauseContextRef = useRef<AutoPauseContext>(undefined);
-    autoPauseContextRef.current = autoPauseContext;
-    const onSubtitlesHighlightedRef = useRef<(subtitles: SubtitleModel[]) => void>(undefined);
-    onSubtitlesHighlightedRef.current = onSubtitlesHighlighted;
-    const find = useSubtitleFind({
-        subtitles,
-        dictionaryTracks: settings.dictionaryTracks,
-        disableKeyEventsRef,
-        hiddenRef,
-        lastScrollTimestampRef,
-        subtitleListRef,
-        virtuosoRef,
-        visibleRangeRef,
-        setHighlightedJumpToSubtitleIndex,
-    });
-
-    // This effect should be scheduled only once as re-scheduling seems to cause performance issues.
-    // Therefore all of the state it operates on is contained in refs.
-    useEffect(() => {
-        const update = () => {
-            const clock = clockRef.current;
-            const currentSubtitleIndexes: { [index: number]: boolean } = {};
-            const timestamp = clock.time(lengthRef.current);
-
-            let slice = subtitleCollectionRef.current.subtitlesAt(timestamp);
-            const showing = slice.showing.length === 0 ? (slice.lastShown ?? []) : slice.showing;
-            let smallestIndex: number | undefined;
-
-            for (const s of showing) {
-                currentSubtitleIndexes[s.index] = true;
-
-                if (smallestIndex === undefined || s.index < smallestIndex) {
-                    smallestIndex = s.index;
-                }
-            }
-
-            if (!keysAreEqual(currentSubtitleIndexes, highlightedSubtitleIndexesRef.current)) {
-                highlightedSubtitleIndexesRef.current = currentSubtitleIndexes;
-                setCurrentSubtitleIndexes(currentSubtitleIndexes);
-                onSubtitlesHighlightedRef.current?.(showing);
-
-                if (smallestIndex !== undefined) {
-                    const allowScroll = !hiddenRef.current && Date.now() - lastScrollTimestampRef.current > 5000;
-
-                    if (allowScroll) {
-                        virtuosoRef.current?.scrollToIndex({
-                            index: smallestIndex,
-                            align: 'center',
-                            behavior: 'smooth',
-                        });
-                    }
-                }
-            }
-
-            if (slice.startedShowing !== undefined) {
-                autoPauseContextRef.current?.startedShowing(slice.startedShowing);
-            }
-
-            if (slice.willStopShowing !== undefined) {
-                autoPauseContextRef.current?.willStopShowing(slice.willStopShowing);
-            }
-
-            requestAnimationRef.current = requestAnimationFrame(update);
-        };
-
-        requestAnimationRef.current = requestAnimationFrame(update);
-
-        return () => {
-            if (requestAnimationRef.current !== undefined) {
-                cancelAnimationFrame(requestAnimationRef.current);
-            }
-        };
-    }, []);
-
-    const scrollToCurrentSubtitle = useCallback(() => {
-        const indexes = Object.keys(highlightedSubtitleIndexesRef.current);
-        if (indexes.length === 0) return;
-        virtuosoRef.current?.scrollToIndex({
-            index: Number(indexes[0]),
-            align: 'center',
-            behavior: 'smooth',
-        });
-    }, []);
-
-    useEffect(() => {
-        if (hidden) {
-            return;
-        }
-
-        function scrollIfVisible() {
-            if (document.visibilityState === 'visible') {
-                scrollToCurrentSubtitle();
-            }
-        }
-
-        document.addEventListener('visibilitychange', scrollIfVisible);
-
-        return () => document.removeEventListener('visibilitychange', scrollIfVisible);
-    }, [hidden, scrollToCurrentSubtitle]);
-
-    useEffect(() => {
-        if (!hidden) {
-            scrollToCurrentSubtitle();
-        }
-    }, [hidden, scrollToCurrentSubtitle]);
-
-    useEffect(() => {
-        if (hiddenRef.current || !subtitleListRef.current?.length) return;
-        virtuosoRef.current?.scrollToIndex({
-            index: 0,
-            align: 'center',
-            behavior: 'smooth',
-        });
-    }, [lastJumpToTopTimestamp]);
-
-    useEffect(() => {
-        return keyBinder.bindAdjustOffset(
-            (event, offset) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onOffsetChange(offset);
-            },
-            () => disableKeyEvents,
-            () => subtitles
-        );
-    }, [keyBinder, onOffsetChange, disableKeyEvents, subtitles]);
-
-    useEffect(() => {
-        return keyBinder.bindResetOffet(
-            (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onOffsetChange(0);
-            },
-            () => disableKeyEvents
-        );
-    }, [keyBinder, onOffsetChange, disableKeyEvents]);
-
-    useEffect(() => {
-        return keyBinder.bindOffsetToSubtitle(
-            (event, offset) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onOffsetChange(offset);
-            },
-            () => disableKeyEvents,
-            () => clock.time(length),
-            () => subtitles,
-            () => settings.seekableTracks
-        );
-    }, [keyBinder, onOffsetChange, disableKeyEvents, clock, subtitles, length, settings.seekableTracks]);
-
-    useEffect(() => {
-        return keyBinder.bindSeekToSubtitle(
-            (event, subtitle) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onSeek(subtitle.start, clock.running ?? false);
-            },
-            () => disableKeyEvents,
-            () => clock.time(length),
-            () => subtitles,
-            () => settingsRef.current.seekableTracks
-        );
-    }, [keyBinder, onSeek, subtitles, disableKeyEvents, clock, length]);
-
-    useEffect(() => {
-        return keyBinder.bindSeekToBeginningOfCurrentSubtitle(
-            (event, subtitle) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onSeek(subtitle.start, settings.alwaysPlayOnSubtitleRepeat || clock.running);
-            },
-            () => disableKeyEvents,
-            () => clock.time(length),
-            () => subtitles,
-            () => settingsRef.current.seekableTracks
-        );
-    }, [keyBinder, onSeek, subtitles, disableKeyEvents, clock, length, settings.alwaysPlayOnSubtitleRepeat]);
-
-    useEffect(() => {
-        return keyBinder.bindSeekBackwardOrForward(
-            (event, forward) => {
-                event.stopPropagation();
-                event.preventDefault();
-                if (forward) {
-                    onSeek(Math.min(length, clock.time(length) + settings.seekDuration * 1000), clock.running);
-                } else {
-                    onSeek(Math.max(0, clock.time(length) - settings.seekDuration * 1000), clock.running);
-                }
-            },
-            () => disableKeyEvents
-        );
-    }, [keyBinder, clock, length, disableKeyEvents, settings.seekDuration, onSeek]);
-
-    useEffect(() => {
-        if (!jumpToSubtitle || !subtitles) {
-            return;
-        }
-
-        let jumpToIndex = -1;
-        let i = 0;
-        for (const s of subtitles) {
-            if (s.originalStart === jumpToSubtitle.originalStart && jumpToSubtitle.text.includes(s.text)) {
-                jumpToIndex = i;
-                break;
-            }
-            ++i;
-        }
-
-        const target = jumpToIndex !== -1 ? subtitles[jumpToIndex] : jumpToSubtitle;
-        onSeek(target.start, clock.running);
-        onJumpToSubtitleHandled?.();
-
-        if (!hiddenRef.current && jumpToIndex !== -1) {
-            virtuosoRef.current?.scrollToIndex({
-                index: jumpToIndex,
-                align: 'center',
-                behavior: 'smooth',
-            });
-            setHighlightedJumpToSubtitleIndex(jumpToIndex);
-            setTimeout(() => setHighlightedJumpToSubtitleIndex(undefined), 1000);
-        }
-    }, [jumpToSubtitle, subtitles, onSeek, onJumpToSubtitleHandled, clock]);
-
-    const currentMockSubtitle = useCallback(() => {
-        const timestamp = clock.time(length);
-        const end = Math.min(timestamp + 5000, length);
-        return {
-            text: '',
-            start: timestamp,
-            originalStart: timestamp,
-            end: end,
-            originalEnd: end,
-            track: 0,
-        };
-    }, [clock, length]);
-
-    const calculateSurroundingSubtitlesForIndex = useCallback(
-        (index: number) => {
-            if (!subtitles || subtitles.length === 0) {
-                return mockSurroundingSubtitles(currentMockSubtitle(), length, 5000);
-            }
-
-            return surroundingSubtitles(
-                subtitles,
-                index,
-                settings.surroundingSubtitlesCountRadius,
-                settings.surroundingSubtitlesTimeRadius
-            );
-        },
-        [
-            length,
-            subtitles,
-            currentMockSubtitle,
-            settings.surroundingSubtitlesCountRadius,
-            settings.surroundingSubtitlesTimeRadius,
-        ]
-    );
-
-    const calculateSurroundingSubtitles = useCallback(() => {
-        if (!highlightedSubtitleIndexesRef.current) {
-            return [];
-        }
-
-        const index = Math.min(...Object.keys(highlightedSubtitleIndexesRef.current).map((i) => Number(i)));
-        return calculateSurroundingSubtitlesForIndex(index);
-    }, [calculateSurroundingSubtitlesForIndex]);
-
-    const calculateCurrentSubtitle = useCallback(() => {
-        if (!subtitles || subtitles.length === 0) {
-            const timestamp = clock.time(length);
-            const end = Math.min(timestamp + 5000, length);
-            return {
-                text: '',
-                start: timestamp,
-                originalStart: timestamp,
-                end: end,
-                originalEnd: end,
-                track: 0,
-            };
-        }
-
-        if (!highlightedSubtitleIndexesRef.current) {
-            return undefined;
-        }
-
-        const subtitleIndexes = Object.keys(highlightedSubtitleIndexesRef.current).map((i) => Number(i));
-
-        if (subtitleIndexes.length === 0) {
-            return undefined;
-        }
-
-        const index = Math.min(...subtitleIndexes);
-        return subtitles[index];
-    }, [clock, subtitles, length]);
-
-    useEffect(() => {
-        return keyBinder.bindCopy(
-            (event, subtitle) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onCopy(subtitle, calculateSurroundingSubtitles(), PostMineAction.none);
-            },
-            () => disableKeyEvents || disableMiningBinds,
-            () => calculateCurrentSubtitle()
-        );
-    }, [
-        keyBinder,
-        disableKeyEvents,
-        disableMiningBinds,
-        calculateCurrentSubtitle,
-        calculateSurroundingSubtitles,
+export default function SubtitlePlayer(props: SubtitlePlayerProps) {
+    const {
         onCopy,
-    ]);
-
-    const copyFromWebSocketClient = useCallback(
-        ({ postMineAction, text, word, definition, customFieldValues }: MineSubtitleParams) => {
-            if (!subtitles || subtitles.length === 0) {
-                return false;
-            }
-
-            let index = -1;
-
-            if (text) {
-                index = subtitles.findIndex((s) => s.text === text);
-
-                if (index === -1) {
-                    const trimmedText = text.trim();
-                    index =
-                        subtitles.filter((s) => s.text.includes(trimmedText)).length === 1
-                            ? subtitles.findIndex((s) => s.text.includes(trimmedText))
-                            : -1;
-                }
-            }
-
-            const subtitle = index === -1 ? calculateCurrentSubtitle() : subtitles![index];
-
-            if (subtitle) {
-                const surroundingSubtitles =
-                    index === -1 ? calculateSurroundingSubtitles() : calculateSurroundingSubtitlesForIndex(index);
-                const cardTextFieldValues = {
-                    text: index === -1 ? text : extractText(subtitle, surroundingSubtitles),
-                    word,
-                    definition,
-                    customFieldValues,
-                };
-                onCopy(subtitle, surroundingSubtitles, postMineAction, true, cardTextFieldValues);
-                return true;
-            }
-
-            return false;
-        },
-        [
-            onCopy,
-            calculateCurrentSubtitle,
-            calculateSurroundingSubtitles,
-            calculateSurroundingSubtitlesForIndex,
-            subtitles,
-        ]
-    );
-
-    useEffect(() => {
-        if (!webSocketClient || extension.supportsWebSocketClient) {
-            // Do not handle mining commands here if the extension supports the web socket client.
-            // The extension will handle the commands for us.
-            return;
-        }
-
-        webSocketClient.onMineSubtitle = async ({
-            body: { fields: receivedFields, postMineAction: receivedPostMineAction },
-        }: MineSubtitleCommand) => {
-            const fields = receivedFields ?? {};
-            const word = fields[settings.wordField] || undefined;
-            const definition = fields[settings.definitionField] || undefined;
-            const text = fields[settings.sentenceField] || undefined;
-            const customFieldValues = Object.fromEntries(
-                Object.entries(settings.customAnkiFields)
-                    .map(([asbplayerFieldName, ankiFieldName]) => {
-                        const fieldValue = fields[ankiFieldName];
-
-                        if (fieldValue === undefined) {
-                            return undefined;
-                        }
-
-                        return [asbplayerFieldName, fieldValue];
-                    })
-                    .filter((entry) => entry !== undefined) as string[][]
-            );
-            const postMineAction = receivedPostMineAction ?? PostMineAction.showAnkiDialog;
-            return copyFromWebSocketClient({ postMineAction, text, word, definition, customFieldValues });
-        };
-    }, [webSocketClient, extension, settings, copyFromWebSocketClient]);
-
-    useEffect(() => {
-        if (extension.installed) {
-            return extension.subscribe((message: ExtensionMessage) => {
-                if (!document.hasFocus() || message.data.command !== 'copy-subtitle-with-additional-fields') {
-                    return;
-                }
-
-                const copySubtitleMessage = message.data as CopySubtitleWithAdditionalFieldsMessage;
-                copyFromWebSocketClient(copySubtitleMessage);
-            });
-        }
-    }, [extension, copyFromWebSocketClient]);
-
-    useEffect(() => {
-        return keyBinder.bindToggleSubtitleTrackInList(
-            (event, track) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onToggleSubtitleTrack(track);
-            },
-            () => disableKeyEvents
-        );
-    }, [keyBinder, disableKeyEvents, onToggleSubtitleTrack]);
-
-    const mineCard = useCallback(
-        (event: KeyboardEvent, postMineAction: PostMineAction) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const currentSubtitle = calculateCurrentSubtitle();
-
-            if (currentSubtitle) {
-                onCopy(currentSubtitle, calculateSurroundingSubtitles(), postMineAction);
-            }
-        },
-        [onCopy, calculateCurrentSubtitle, calculateSurroundingSubtitles]
-    );
-
-    useEffect(() => {
-        return keyBinder.bindAnkiExport(
-            (event) => mineCard(event, PostMineAction.showAnkiDialog),
-            () => disableKeyEvents || disableMiningBinds
-        );
-    }, [mineCard, keyBinder, disableKeyEvents, disableMiningBinds]);
-
-    useEffect(() => {
-        return keyBinder.bindUpdateLastCard(
-            (event) => mineCard(event, PostMineAction.updateLastCard),
-            () => disableKeyEvents || disableMiningBinds
-        );
-    }, [mineCard, keyBinder, disableKeyEvents, disableMiningBinds]);
-
-    useEffect(() => {
-        return keyBinder.bindExportCard(
-            (event) => mineCard(event, PostMineAction.exportCard),
-            () => disableKeyEvents || disableMiningBinds
-        );
-    }, [mineCard, keyBinder, disableKeyEvents, disableMiningBinds]);
-
-    const handleClick = useCallback((index: number) => {
-        const currentSubtitles = subtitleListRef.current;
-        if (!currentSubtitles) {
-            return;
-        }
-
-        const highlightedSubtitleIndexes = highlightedSubtitleIndexesRef.current || {};
-        onSeekRef.current(
-            currentSubtitles[index].start,
-            !clockRef.current.running && index in highlightedSubtitleIndexes
-        );
-    }, []);
+        onMouseOver,
+        onMouseOut,
+        onResizeStart,
+        onResizeEnd,
+        subtitles,
+        compressed,
+        resizable,
+        showCopyButton,
+        loading,
+        displayHelp,
+        disableKeyEvents,
+        disabledSubtitleTracks,
+        settings,
+        maxResizeWidth,
+        initialWidth,
+    } = props;
+    const subtitleTracking = useSubtitleTracking(props);
+    const {
+        subtitleListRef,
+        settingsRef,
+        scrollToCurrentSubtitle,
+        setSelectedSubtitleIndexes,
+        scrollerElementRef,
+        selectedSubtitleIndexes,
+        richTextWindowRef,
+        highlightedJumpToSubtitleIndex,
+        currentSubtitleIndexes,
+        lastScrollTimestampRef,
+        classes,
+        t,
+        virtuosoRef,
+        handleScrollerRef,
+        handleRangeChanged,
+        find,
+    } = subtitleTracking;
+    const subtitleActions = useSubtitleActions(props, subtitleTracking);
+    const { calculateSurroundingSubtitlesForIndex, handleClick } = subtitleActions;
 
     // Avoid re-rendering the entire subtitle table by having handleCopy operate on refs
     const calculateSurroundingSubtitlesForIndexRef = useRef(calculateSurroundingSubtitlesForIndex);
     calculateSurroundingSubtitlesForIndexRef.current = calculateSurroundingSubtitlesForIndex;
-    const settingsRef = useRef(settings);
-    settingsRef.current = settings;
     const onCopyRef = useRef(onCopy);
     onCopyRef.current = onCopy;
-    const onSeekRef = useRef(onSeek);
-    onSeekRef.current = onSeek;
 
     const handleCopy = useCallback((e: React.MouseEvent<HTMLButtonElement, MouseEvent>, index: number) => {
         e.preventDefault();

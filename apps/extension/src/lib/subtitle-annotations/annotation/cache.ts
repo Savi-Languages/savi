@@ -1,0 +1,9 @@
+export const TOKEN_CACHE_BUILD_AHEAD_INIT = 10;
+export const TOKEN_CACHE_BUILD_AHEAD = 100;
+export const TOKEN_CACHE_BUILD_AHEAD_THRESHOLD = 10; // Only build ahead with only this many rich subtitles left
+export const TOKEN_CACHE_BATCH_SIZE = 1; // Processing more than 1 at a time is slower
+export const TOKEN_CACHE_DEFAULT_REFRESH_INTERVAL = 10000;
+export const TOKEN_CACHE_STATISTICS_REFRESH_INTERVAL = 1000;
+export const YOMITAN_RETRY_DELAY = 10000;
+export const ANKI_REFRESH_INTERVAL = 10000; // We need to poll in-case the user mines to Anki outside of asbplayer (e.g directly from Yomitan), local requests so no rate concerns
+export const WANIKANI_REFRESH_INTERVAL = 10000;

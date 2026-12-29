@@ -1,42 +1,27 @@
 import { guideUrl } from '@/lib/project-links';
 import Box from '@mui/material/Box';
 import {
-    AsbPlayerToTabCommand,
     AsbPlayerToVideoCommandV2,
     MediaFragment,
     CopyHistoryItem,
     ExtensionToVideoCommand,
-    LoadSubtitlesMessage,
-    RequestSubtitlesMessage,
     ShowAnkiUiMessage,
-    VideoTabModel,
     ExtensionToAsbPlayerCommand,
     CopySubtitleMessage,
     CardModel,
-    RequestSubtitlesResponse,
     JumpToSubtitleMessage,
     DownloadImageMessage,
     DownloadAudioMessage,
-    CardExportedMessage,
+    type Command,
+    type OpenStatisticsOverlayMessage,
 } from '@/lib';
-import type { AsbplayerInstance, Command, Message, OpenStatisticsOverlayMessage } from '@/lib';
-import type { BulkExportStartedPayload } from '../../features/mining/bulk-export-controller';
-import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
 import { AudioClip } from '@/lib/audio-clip';
-import { ChromeExtension, useCopyHistory } from '@/player';
+import { useCopyHistory } from '@/player';
 import { useI18n } from '../hooks/use-i18n';
-import { SubtitleReader } from '@/lib/subtitle-reader';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Player from '@/player/components/Player';
-import { PlaybackPreferences } from '@/player';
-import { AlertColor } from '@mui/material/Alert';
 import Alert from '@/player/components/Alert';
-import { LocalizedError } from '@/player';
-import { useTranslation } from 'react-i18next';
 import SidePanelHome from './SidePanelHome';
-import { DisplaySubtitleModel } from '@/player/components/SubtitlePlayer';
-import { useCurrentTabId } from '../hooks/use-current-tab-id';
-import { useVideoElementCount } from '../hooks/use-video-element-count';
 import CenteredGridContainer from './CenteredGridContainer';
 import CenteredGridItem from './CenteredGridItem';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -44,373 +29,55 @@ import SidePanelBottomControls from './SidePanelBottomControls';
 import SidePanelRecordingOverlay from './SidePanelRecordingOverlay';
 import SidePanelTopControls from './SidePanelTopControls';
 import CopyHistory from '@/player/components/CopyHistory';
-import { useAppKeyBinder } from '@/player/hooks/use-app-key-binder';
-import { download, timeDurationDisplay } from '@/lib/util';
-import { MiningContext } from '@/player/services/mining-context';
 import BulkExportModal from '@/player/components/BulkExportModal';
 import { IndexedDBCopyHistoryRepository } from '@/lib/copy-history';
 import { mp3WorkerFactory } from '../../services/mp3-worker-factory';
-import { pgsParserWorkerFactory } from '../../services/pgs-parser-worker-factory';
-import { DictionaryProvider } from '@/lib/dictionary-db';
 import StatisticsDrawer from '@/ui/components/StatisticsDrawer';
-import { useSidePanelRequestedLocation } from '../hooks/use-side-panel-requested-location';
 import { clearExtensionRequestedLocation } from '@/services/side-panel';
 import { uiTabRegistry } from '../hooks/use-media-id';
 import { createStatisticsPopup } from '@/features/statistics/statistics-popup';
+import { type Props, emptyArray, miningContext } from './side-panel/connections';
+import { usePanelSession } from './side-panel/usePanelSession';
+import { usePanelActions } from './side-panel/usePanelActions';
 
-interface Props {
-    dictionaryProvider: DictionaryProvider;
-    settingsProvider: SettingsProvider;
-    settings: AsbplayerSettings;
-    extension: ChromeExtension;
-}
-
-const sameVideoTab = (a: VideoTabModel, b: VideoTabModel) => {
-    return a.id === b.id && a.src === b.src && a.synced === b.synced && a.syncedTimestamp === b.syncedTimestamp;
-};
-
-const sameAsbplayerInstance = (a: AsbplayerInstance, b: AsbplayerInstance) => {
-    if (a.syncedVideoElement === undefined) {
-        if (b.syncedVideoElement !== a.syncedVideoElement) {
-            return false;
-        } // else both undefined
-    } else {
-        if (b.syncedVideoElement === undefined) {
-            return false;
-        }
-
-        if (!sameVideoTab(a.syncedVideoElement, b.syncedVideoElement)) {
-            return false;
-        }
-    }
-
-    return (
-        a.id === b.id &&
-        a.tabId === b.tabId &&
-        a.sidePanel === b.sidePanel &&
-        a.timestamp === b.timestamp &&
-        a.videoPlayer === b.videoPlayer &&
-        a.loadedSubtitles === b.loadedSubtitles
-    );
-};
-
-const emptyArray: VideoTabModel[] = [];
-const miningContext = new MiningContext();
-
-export default function SidePanel({ dictionaryProvider, settingsProvider, settings, extension }: Props) {
-    const { t } = useTranslation();
-    const playbackPreferences = useMemo(() => new PlaybackPreferences(settings, extension), [settings, extension]);
-    const subtitleReader = useMemo(
-        () =>
-            new SubtitleReader({
-                regexFilter: settings.subtitleRegexFilter,
-                regexFilterTextReplacement: settings.subtitleRegexFilterTextReplacement,
-                subtitleHtml: settings.subtitleHtml,
-                convertNetflixRuby: settings.convertNetflixRuby,
-                pgsParserWorkerFactory,
-            }),
-        [
-            settings.subtitleRegexFilter,
-            settings.subtitleRegexFilterTextReplacement,
-            settings.subtitleHtml,
-            settings.convertNetflixRuby,
-        ]
-    );
-    const [subtitles, setSubtitles] = useState<DisplaySubtitleModel[]>();
-    const [subtitleFileNames, setSubtitleFileNames] = useState<string[]>();
-    const [canDownloadSubtitles, setCanDownloadSubtitles] = useState<boolean>(true);
-    const [alert, setAlert] = useState<string>();
-    const [alertOpen, setAlertOpen] = useState<boolean>(false);
-    const [alertSeverity, setAlertSeverity] = useState<AlertColor>();
-    const [initializing, setInitializing] = useState<boolean>(true);
-    const [syncedVideoTab, setSyncedVideoElement] = useState<VideoTabModel>();
-    const [recordingAudio, setRecordingAudio] = useState<boolean>(false);
-    const [viewingAsbplayer, setViewingAsbplayer] = useState<AsbplayerInstance>();
-
-    const keyBinder = useAppKeyBinder(settings.keyBindSet, extension);
-    const currentTabId = useCurrentTabId();
-    const videoElementCount = useVideoElementCount({ extension, currentTabId });
-
-    useEffect(() => {
-        extension.loadedSubtitles = subtitles !== undefined && subtitles.length > 0;
-        extension.startHeartbeat();
-    }, [extension, subtitles]);
-
-    useEffect(() => {
-        setCanDownloadSubtitles(subtitles?.some((s) => s.text !== '') ?? false);
-    }, [subtitles]);
-
-    useEffect(() => {
-        if (currentTabId === undefined) {
-            return;
-        }
-
-        return extension.subscribeTabs(async (tabs) => {
-            const currentVideoTabs = tabs.filter((t) => t.id === currentTabId);
-
-            if (currentVideoTabs.length > 0) {
-                let lastSyncedVideoTab: VideoTabModel | undefined;
-
-                for (const t of currentVideoTabs) {
-                    if (!t.synced) {
-                        continue;
-                    }
-
-                    if (lastSyncedVideoTab === undefined || t.syncedTimestamp! > lastSyncedVideoTab.syncedTimestamp!) {
-                        lastSyncedVideoTab = t;
-                    }
-                }
-
-                if (
-                    lastSyncedVideoTab !== undefined &&
-                    (syncedVideoTab === undefined || !sameVideoTab(lastSyncedVideoTab, syncedVideoTab))
-                ) {
-                    const message: ExtensionToVideoCommand<RequestSubtitlesMessage> = {
-                        sender: 'asbplayer-extension-to-video',
-                        message: {
-                            command: 'request-subtitles',
-                        },
-                        src: lastSyncedVideoTab.src,
-                    };
-                    const response = (await browser.tabs.sendMessage(lastSyncedVideoTab.id, message)) as
-                        | RequestSubtitlesResponse
-                        | undefined;
-
-                    if (response !== undefined) {
-                        const subs = response.subtitles;
-                        const length = subs.length > 0 ? subs[subs.length - 1].end : 0;
-                        setSyncedVideoElement(lastSyncedVideoTab);
-                        setSubtitles(
-                            subs.map((s, index) => ({
-                                ...s,
-                                index,
-                                displayTime: timeDurationDisplay(s.start, length),
-                            }))
-                        );
-                        setSubtitleFileNames(response.subtitleFileNames);
-                    }
-                }
-            }
-
-            setInitializing(false);
-        });
-    }, [extension, subtitles, initializing, currentTabId, syncedVideoTab]);
-
-    useEffect(() => {
-        return extension.subscribe((message) => {
-            if (message.data.command === 'close-side-panel') {
-                window.close();
-            }
-        });
-    }, [extension]);
-
-    useEffect(() => {
-        // Allows background script to detect when the side panel has closed. See background.ts.
-        browser.runtime.connect({ name: `asbplayer-side-panel-${extension.id}` });
-    }, [extension]);
-
-    const { appRequestedLocation, extensionRequestedLocation } = useSidePanelRequestedLocation();
-
-    useEffect(() => {
-        extension.sidePanelAppRequestedLocation = appRequestedLocation;
-        // Force restarts the heartbeat so that the tab registry can immediately receive the new location
-        extension.startHeartbeat();
-    }, [extension, appRequestedLocation]);
-
-    useEffect(() => {
-        if (currentTabId === undefined || syncedVideoTab === undefined) {
-            return;
-        }
-
-        return extension.subscribeTabs((tabs) => {
-            const tabStillExists =
-                tabs.find((t) => t.id === syncedVideoTab.id && t.src === syncedVideoTab.src && t.synced) !== undefined;
-
-            if (!tabStillExists) {
-                setSubtitles(undefined);
-                setSyncedVideoElement(undefined);
-            }
-        });
-    }, [extension, currentTabId, syncedVideoTab]);
-
-    useEffect(() => {
-        if (currentTabId === undefined) {
-            setViewingAsbplayer(undefined);
-            return;
-        }
-
-        return extension.subscribeTabs(() => {
-            const asbplayer = extension.asbplayers?.find((a) => a.tabId === currentTabId && !a.videoPlayer);
-            if (asbplayer === undefined) {
-                setViewingAsbplayer(undefined);
-                return;
-            }
-
-            if (viewingAsbplayer === undefined || !sameAsbplayerInstance(asbplayer, viewingAsbplayer)) {
-                setViewingAsbplayer(asbplayer);
-            }
-        });
-    }, [currentTabId, viewingAsbplayer, extension]);
-
-    useEffect(() => {
-        return extension.subscribe((message) => {
-            if (message.data.command === 'recording-started') {
-                setRecordingAudio(true);
-            } else if (message.data.command === 'recording-finished') {
-                setRecordingAudio(false);
-            }
-        });
-    }, [extension]);
-
-    useEffect(() => {
-        return keyBinder.bindToggleSidePanel(
-            () => window.close(),
-            () => false
-        );
-    }, [keyBinder]);
-
-    const handleError = useCallback(
-        (message: any) => {
-            console.error(message);
-
-            setAlertSeverity('error');
-
-            if (message instanceof LocalizedError) {
-                setAlert(t(message.locKey, message.locParams) ?? '<failed to localize error>');
-            } else if (message instanceof Error) {
-                setAlert(message.message);
-            } else if (typeof message === 'string') {
-                setAlert(message);
-            } else {
-                setAlert(String(message));
-            }
-
-            setAlertOpen(true);
-        },
-        [t]
-    );
-
-    const handleAlertClosed = useCallback(() => setAlertOpen(false), []);
-
-    const handleMineSubtitle = useCallback(() => {
-        if (syncedVideoTab === undefined) {
-            return;
-        }
-
-        const message: AsbPlayerToVideoCommandV2<CopySubtitleMessage> = {
-            sender: 'asbplayerv2',
-            message: { command: 'copy-subtitle', postMineAction: settings.clickToMineDefaultAction },
-            tabId: syncedVideoTab.id,
-            src: syncedVideoTab.src,
-        };
-        browser.runtime.sendMessage(message);
-    }, [syncedVideoTab, settings.clickToMineDefaultAction]);
-
-    const handleLoadSubtitles = useCallback(() => {
-        if (currentTabId === undefined) {
-            return;
-        }
-
-        const message: AsbPlayerToTabCommand<LoadSubtitlesMessage> = {
-            sender: 'asbplayerv2',
-            message: { command: 'load-subtitles' },
-            tabId: currentTabId,
-        };
-        browser.runtime.sendMessage(message);
-    }, [currentTabId]);
-
-    const handleDownloadSubtitles = useCallback(() => {
-        if (subtitles) {
-            const fileName =
-                subtitleFileNames !== undefined && subtitleFileNames.length > 0
-                    ? `${subtitleFileNames[0]}.srt`
-                    : 'subtitles.srt';
-            download(new Blob([subtitleReader.subtitlesToSrt(subtitles)], { type: 'text/plain' }), fileName);
-        }
-    }, [subtitles, subtitleFileNames, subtitleReader]);
-
-    const handleBulkExportSubtitles = useCallback(async () => {
-        if (!syncedVideoTab) return;
-        const startCommand: AsbPlayerToVideoCommandV2<Message> = {
-            sender: 'asbplayerv2',
-            message: { command: 'start-bulk-export' } as Message,
-            tabId: syncedVideoTab.id,
-            src: syncedVideoTab.src,
-        };
-        browser.runtime.sendMessage(startCommand);
-    }, [syncedVideoTab]);
-
-    const handleBulkExportCancel = useCallback(async () => {
-        if (!syncedVideoTab) return;
-        const cancelCommand: AsbPlayerToVideoCommandV2<Message> = {
-            sender: 'asbplayerv2',
-            message: { command: 'cancel-bulk-export' } as Message,
-            tabId: syncedVideoTab.id,
-            src: syncedVideoTab.src,
-        };
-        browser.runtime.sendMessage(cancelCommand);
-    }, [syncedVideoTab]);
-
-    // Local bulk export UI state
-    const [bulkOpen, setBulkOpen] = useState<boolean>(false);
-    const [bulkCurrent, setBulkCurrent] = useState<number>(0);
-    const [bulkTotal, setBulkTotal] = useState<number>(0);
-
-    // Listen for bulk export lifecycle messages from background
-    useEffect(() => {
-        const listener = (message: any) => {
-            if (message?.sender === 'asbplayerv2' && message?.message?.command === 'bulk-export-started') {
-                const total = (message.message as BulkExportStartedPayload).total ?? 0;
-                setBulkOpen(true);
-                setBulkTotal(total);
-                setBulkCurrent(0);
-            } else if (
-                message?.sender === 'asbplayer-extension-to-video' &&
-                message?.message?.command === 'card-exported'
-            ) {
-                const exported = message.message as CardExportedMessage;
-                if (exported.isBulkExport) {
-                    setBulkCurrent((c) => c + 1);
-                }
-            } else if (
-                message?.sender === 'asbplayerv2' &&
-                (message?.message?.command === 'bulk-export-completed' ||
-                    message?.message?.command === 'bulk-export-cancelled')
-            ) {
-                setBulkOpen(false);
-            }
-        };
-        browser.runtime.onMessage.addListener(listener);
-        return () => browser.runtime.onMessage.removeListener(listener);
-    }, []);
-
-    const topControlsRef = useRef<HTMLDivElement>(null);
-    const [showTopControls, setShowTopControls] = useState<boolean>(false);
-
-    const handleMouseMove = useCallback(
-        (e: React.MouseEvent<HTMLDivElement>) => {
-            const bounds = topControlsRef.current?.getBoundingClientRect();
-
-            if (!bounds) {
-                return;
-            }
-            const xDistance = Math.min(
-                Math.abs(e.clientX - bounds.left),
-                Math.abs(e.clientX - bounds.left - bounds.width)
-            );
-            const yDistance = Math.min(
-                Math.abs(e.clientY - bounds.top),
-                Math.abs(e.clientY - bounds.top - bounds.height)
-            );
-
-            if (!showTopControls && xDistance < 100 && yDistance < 100) {
-                setShowTopControls(true);
-            } else if (showTopControls && (xDistance >= 100 || yDistance >= 100)) {
-                setShowTopControls(false);
-            }
-        },
-        [showTopControls]
-    );
+export default function SidePanel(props: Props) {
+    const { dictionaryProvider, settingsProvider, settings, extension } = props;
+    const panelSession = usePanelSession(props);
+    const {
+        viewingAsbplayer,
+        currentTabId,
+        recordingAudio,
+        syncedVideoTab,
+        initializing,
+        videoElementCount,
+        alertOpen,
+        handleAlertClosed,
+        alertSeverity,
+        alert,
+        appRequestedLocation,
+        extensionRequestedLocation,
+        subtitles,
+        canDownloadSubtitles,
+        subtitleReader,
+        playbackPreferences,
+        handleError,
+        setSubtitles,
+        keyBinder,
+    } = panelSession;
+    const panelActions = usePanelActions(props, panelSession);
+    const {
+        handleMouseMove,
+        handleLoadSubtitles,
+        topControlsRef,
+        showTopControls,
+        handleDownloadSubtitles,
+        handleBulkExportSubtitles,
+        handleMineSubtitle,
+        bulkOpen,
+        bulkCurrent,
+        bulkTotal,
+        handleBulkExportCancel,
+    } = panelActions;
 
     const copyHistoryRepository = useMemo(
         () => new IndexedDBCopyHistoryRepository(settings.miningHistoryStorageLimit),
