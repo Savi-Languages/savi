@@ -399,30 +399,3 @@
   min-height: 48px;
   margin: -8px 0 -3px -14px;
 }
-
-.coast-cover-placeholder {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(135deg, var(--coast-wash), var(--coast-soft));
-  color: var(--coast-focus);
-  font-size: 1.15em;
-  font-weight: 700;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .show-art > .coast-cover-placeholder:has(+ img[style*="opacity: 0"]) {
-    animation: coast-reveal 1s ease-in-out infinite alternate;
-  }
-}
-@keyframes coast-reveal {
-  to {
-    opacity: 0.55;
-  }
-}
-
-@container viewport (min-width:620px) and (max-width:879px) {
-  .statsPage .pagehead h1 {
-    line-height: 48px;
-  }
-}
