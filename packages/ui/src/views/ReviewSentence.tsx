@@ -190,11 +190,7 @@ export default function ReviewSentence({
                 No dictionary entry found for this word.
               </p>
             ) : (
-              <DictionaryMeanings
-                key={term}
-                data={{ lang, entries }}
-                reading={token.reading ?? undefined}
-              />
+              <DictionaryMeanings key={term} data={{ lang, entries }} compact />
             )}
           </div>
           <p className="mt-2 text-xs text-muted">

@@ -11,6 +11,7 @@ export default function PreferenceSwitch({
   ariaDisabled,
   role = "switch",
   inputFirst,
+  inputClassName,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -22,10 +23,12 @@ export default function PreferenceSwitch({
   ariaDisabled?: boolean;
   role?: "checkbox" | "switch";
   inputFirst?: boolean;
+  inputClassName?: string;
 }) {
   const input = (
     <input
       type="checkbox"
+      className={inputClassName}
       role={role}
       checked={checked}
       aria-label={label}

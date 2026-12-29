@@ -1,4 +1,5 @@
 import Icon from "./Icon";
+import { SheetAction } from "./SheetAction";
 import "../coast/recording-words.css";
 import LoadingLabel from "./LoadingLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -371,10 +372,9 @@ export default function EpisodeDiscoveryPanel({
             </button>
           )}
           {onDecisions && (
-            <button className="coast-sheet-row" onClick={onDecisions}>
-              <Icon name="clock" size={20} />
-              <span>All decisions</span>
-            </button>
+            <SheetAction icon="clock" onClick={onDecisions}>
+              All decisions
+            </SheetAction>
           )}
         </div>
       )}
