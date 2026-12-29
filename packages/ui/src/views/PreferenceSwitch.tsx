@@ -9,6 +9,8 @@ export default function PreferenceSwitch({
   hidden,
   disabled,
   ariaDisabled,
+  role = "switch",
+  inputFirst,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -18,19 +20,25 @@ export default function PreferenceSwitch({
   hidden?: boolean;
   disabled?: boolean;
   ariaDisabled?: boolean;
+  role?: "checkbox" | "switch";
+  inputFirst?: boolean;
 }) {
+  const input = (
+    <input
+      type="checkbox"
+      role={role}
+      checked={checked}
+      aria-label={label}
+      aria-disabled={ariaDisabled}
+      disabled={disabled}
+      onChange={(event) => onChange(event.currentTarget.checked)}
+    />
+  );
   return (
     <label className={className} hidden={hidden}>
+      {inputFirst && input}
       {children}
-      <input
-        type="checkbox"
-        role="switch"
-        checked={checked}
-        aria-label={label}
-        aria-disabled={ariaDisabled}
-        disabled={disabled}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-      />
+      {!inputFirst && input}
     </label>
   );
 }

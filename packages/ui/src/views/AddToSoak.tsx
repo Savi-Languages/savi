@@ -1,3 +1,4 @@
+import { SheetAction } from "./SheetAction";
 import {
   createContext,
   useContext,
@@ -47,13 +48,9 @@ export default function AddToSoak(props: ComponentProps<typeof ReadingImport>) {
     note: string,
     click: () => void,
   ) => (
-    <button type="button" className="coast-sheet-row" onClick={click}>
-      <Icon name={icon} />
-      <span>
-        {label}
-        <small>{note}</small>
-      </span>
-    </button>
+    <SheetAction icon={icon} onClick={click} detail={note}>
+      {label}
+    </SheetAction>
   );
   return (
     <ReadingDialog title="Add to Soak" onClose={onClose}>

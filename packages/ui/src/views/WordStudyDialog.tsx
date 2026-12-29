@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import { useStudyProgress } from "../lib/studyProgress";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import "./studySheet.css";
@@ -1226,17 +1227,18 @@ function WordDetails({
               />
             </label>
           </div>
-          <label className="reading-inline-label">
-            <input
-              type="checkbox"
-              checked={!!availableAudio && wantsAudio}
-              disabled={!availableAudio}
-              onChange={(event) => setWantsAudio(event.target.checked)}
-            />
+          <PreferenceSwitch
+            className="reading-inline-label"
+            checked={!!availableAudio && wantsAudio}
+            onChange={setWantsAudio}
+            role="checkbox"
+            inputFirst
+            disabled={!availableAudio}
+          >
             <span>
               Original {cardAudio?.kind ?? "sentence"} audio on the back
             </span>
-          </label>
+          </PreferenceSwitch>
           {preferences.cardType === "word" &&
             cardAudio?.kind === "sentence" && (
               <p>

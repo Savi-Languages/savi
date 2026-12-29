@@ -1,3 +1,4 @@
+import { SheetAction } from "./SheetAction";
 import { type ReactNode, useEffect, useState } from "react";
 import { languageLabel } from "./languageLabel";
 import { pendingProgress, onProgressSync } from "../lib/accountProgress";
@@ -115,53 +116,41 @@ export default function AccountSettings({
       title="Privacy and sync"
       onClose={privacyOnly ? goBack : close}
     >
-      <button
-        className="coast-sheet-row"
+      <SheetAction
+        icon="cloud"
+        detail="Automatic when signed in"
         onClick={() => openDetail("Saved passages and positions")}
       >
-        <Icon name="cloud" />
-        <span>
-          Saved passages and positions<small>Automatic when signed in</small>
-        </span>
-      </button>
+        Saved passages and positions
+      </SheetAction>
       <div className="settings-group-body">{privacy}</div>
-      <button
-        className="coast-sheet-row"
+      <SheetAction
+        icon="headphones"
+        detail="Google Drive sync and storage"
         onClick={() => openDetail("Recording audio")}
       >
-        <Icon name="headphones" />
-        <span>
-          Recording audio<small>Google Drive sync and storage</small>
-        </span>
-      </button>
+        Recording audio
+      </SheetAction>
       <h3 className="coast-account-section">Study data</h3>
-      <button
-        className="coast-sheet-row"
+      <SheetAction
+        icon="stats"
+        detail="Apps counted as focused listening"
         onClick={() => openDetail("Deliberate practice")}
       >
-        <Icon name="stats" />
-        <span>
-          Deliberate practice
-          <small>Apps counted as focused listening</small>
-        </span>
-      </button>
-      <button
-        className="coast-sheet-row coast-privacy-note"
+        Deliberate practice
+      </SheetAction>
+      <SheetAction
+        icon="privacy"
+        detail="AI providers"
+        className="coast-privacy-note"
         onClick={() => openDetail("AI providers")}
       >
-        <Icon name="privacy" />
-        <span>
-          Translation and study can send selected passages to a provider even
-          when transcript sync is off.<small>AI providers</small>
-        </span>
-      </button>
-      <button
-        className="coast-sheet-row"
-        onClick={() => openDetail("Earlier activity")}
-      >
-        <Icon name="clock" />
-        <span>Unassigned activity</span>
-      </button>
+        Translation and study can send selected passages to a provider even when
+        transcript sync is off.
+      </SheetAction>
+      <SheetAction icon="clock" onClick={() => openDetail("Earlier activity")}>
+        Unassigned activity
+      </SheetAction>
       {detailDialog}
     </ReadingDialog>
   );
@@ -203,49 +192,41 @@ export default function AccountSettings({
               ["warning", "Help with connections"],
             ] as const
           ).map(([icon, label]) => (
-            <button
-              key={label}
-              className="coast-sheet-row"
-              onClick={() => show(label)}
-            >
-              <Icon name={icon} />
-              <span>{label}</span>
-            </button>
+            <SheetAction key={label} icon={icon} onClick={() => show(label)}>
+              {label}
+            </SheetAction>
           ))}
           {signOut && (
-            <button
-              className="coast-sheet-row account-exit"
+            <SheetAction
+              icon="signOut"
+              className="account-exit"
               onClick={() => show("Sign out?")}
             >
-              <Icon name="signOut" />
-              <span>Sign out</span>
-            </button>
+              Sign out
+            </SheetAction>
           )}
           {action === "Privacy and sync" && privacyDialog}
           {action === "Check progress" && (
             <ReadingDialog page title="Account progress" onClose={close}>
               <ProgressSyncPanel />
-              <button
-                className="coast-sheet-row"
+              <SheetAction
+                icon="privacy"
                 onClick={() => openDetail("Transcript settings")}
               >
-                <Icon name="privacy" />
-                <span>Transcript settings</span>
-              </button>
-              <button
-                className="coast-sheet-row"
+                Transcript settings
+              </SheetAction>
+              <SheetAction
+                icon="clock"
                 onClick={() => openDetail("Earlier activity")}
               >
-                <Icon name="clock" />
-                <span>Earlier activity</span>
-              </button>
-              <button
-                className="coast-sheet-row"
+                Earlier activity
+              </SheetAction>
+              <SheetAction
+                icon="download"
                 onClick={() => navigate({ page: "reading", downloads: true })}
               >
-                <Icon name="download" />
-                <span>Downloads</span>
-              </button>
+                Downloads
+              </SheetAction>
               {detailDialog}
             </ReadingDialog>
           )}
@@ -261,20 +242,18 @@ export default function AccountSettings({
                 account on both devices. Check progress to retry pending
                 uploads.
               </p>
-              <button
-                className="coast-sheet-row"
+              <SheetAction
+                icon="refresh"
                 onClick={() => show("Check progress")}
               >
-                <Icon name="refresh" />
-                <span>Check progress</span>
-              </button>
-              <button
-                className="coast-sheet-row"
+                Check progress
+              </SheetAction>
+              <SheetAction
+                icon="privacy"
                 onClick={() => show("Privacy and sync")}
               >
-                <Icon name="privacy" />
-                <span>Privacy and sync</span>
-              </button>
+                Privacy and sync
+              </SheetAction>
             </ReadingDialog>
           )}
           {action === "Sign out?" && signOut && (

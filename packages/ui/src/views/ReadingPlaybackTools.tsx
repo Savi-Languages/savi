@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import { ToolRow } from "./ToolRow";
 import Icon from "./Icon";
@@ -70,14 +71,14 @@ export default function ReadingPlaybackTools({
               }))}
               onChange={(v) => onRate(Number(v))}
             />
-            <label className="coast-after">
+            <PreferenceSwitch
+              className="coast-after"
+              checked={intensive}
+              onChange={onIntensive}
+              role="checkbox"
+            >
               <span>Pause after each passage</span>
-              <input
-                type="checkbox"
-                checked={intensive}
-                onChange={(e) => onIntensive(e.target.checked)}
-              />
-            </label>
+            </PreferenceSwitch>
 
             <h3>Plays per passage</h3>
             <ChoiceGroup
@@ -104,18 +105,18 @@ export default function ReadingPlaybackTools({
                   : "Play each passage " + repeating + " times, then move on."}
             </small>
             {next !== undefined && (
-              <label className="coast-after">
+              <PreferenceSwitch
+                className="coast-after"
+                checked={next}
+                onChange={onNext}
+                label="Play next episode"
+                role="checkbox"
+              >
                 <span>
                   Play next episode
                   <small>Stay in the same language and series.</small>
                 </span>
-                <input
-                  aria-label="Play next episode"
-                  type="checkbox"
-                  checked={next}
-                  onChange={(e) => onNext(e.target.checked)}
-                />
-              </label>
+              </PreferenceSwitch>
             )}
             <ToolRow
               title="Sleep timer"

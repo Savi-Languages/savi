@@ -640,8 +640,11 @@ button {
   content-visibility: hidden;
 }
 
-.line-text .speaking-cue {
+.line-text [aria-current="true"] {
   background: var(--coast-wash);
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .line-translation {
@@ -649,17 +652,6 @@ button {
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: anywhere;
-}
-
-.line-translation.loading {
-  font-style: italic;
-}
-
-button.line-translation.retry {
-  align-self: flex-start;
-  min-height: 36px;
-  color: var(--accent);
-  text-align: left;
 }
 
 .line-flag-button {
