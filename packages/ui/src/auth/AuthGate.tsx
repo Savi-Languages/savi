@@ -1,3 +1,4 @@
+import AuthMessage from "./AuthMessage";
 import AccountRecovery from "./AccountRecovery";
 import {
   loadTranscriptSync,
@@ -223,20 +224,14 @@ export default function AuthGate({
     (session && preferences === "loading")
   ) {
     return (
-      <div className="auth">
-        <p className="auth-sub" role="status">
-          <LoadingLabel>Loading…</LoadingLabel>
-        </p>
-      </div>
+      <AuthMessage role="status">
+        <LoadingLabel>Loading…</LoadingLabel>
+      </AuthMessage>
     );
   }
   if (signInPaused) {
     return (
-      <div className="auth">
-        <p className="auth-sub" role="status">
-          Stopping desktop sync…
-        </p>
-      </div>
+      <AuthMessage role="status">Stopping desktop sync…</AuthMessage>
     );
   }
   if (!session) return <LoginForm client={client} />;
@@ -313,11 +308,9 @@ export default function AuthGate({
   // at somebody who accepted long ago on another device.
   if (consent.status === "unknown") {
     return (
-      <div className="auth">
-        <p className="auth-sub" role="status">
-          <LoadingLabel>Loading…</LoadingLabel>
-        </p>
-      </div>
+      <AuthMessage role="status">
+        <LoadingLabel>Loading…</LoadingLabel>
+      </AuthMessage>
     );
   }
   if (consent.status === "needed") {

@@ -1,6 +1,6 @@
+import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import CssBaseline from '@mui/material/CssBaseline';
 import CloseIcon from '@mui/icons-material/Close';
 import SettingsIcon from '@mui/icons-material/Settings';
 import Button from '@mui/material/Button';
@@ -12,7 +12,6 @@ import Grid from '@mui/material/Grid';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import Bridge from '../bridge';
@@ -89,8 +88,7 @@ export default function VideoSelectUi({ bridge }: Props) {
     }, [bridge]);
 
     return (
-        <ThemeProvider theme={theme}>
-            <CssBaseline />
+        <ExtensionTheme theme={theme}>
             <Dialog open={open} fullWidth maxWidth="sm">
                 {videoElements.length > 0 && (
                     <>
@@ -167,6 +165,6 @@ export default function VideoSelectUi({ bridge }: Props) {
                     </>
                 )}
             </Dialog>
-        </ThemeProvider>
+        </ExtensionTheme>
     );
 }

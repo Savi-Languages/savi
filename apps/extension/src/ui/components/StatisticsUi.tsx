@@ -1,39 +1,18 @@
-import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-storage';
-import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';
-import { ExtensionMessage } from '@/player';
-import { useChromeExtension } from '@/player/hooks/use-chrome-extension';
+import { useExtensionSurfaceSettings } from '../hooks/use-extension-surface-settings';
+import ExtensionTheme from './ExtensionTheme';
 import Statistics from '@/ui/components/Statistics';
-import { DictionaryProvider } from '@/lib/dictionary-db';
-import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
 import { createTheme } from '@/lib/theme';
 import { useI18n } from '../hooks/use-i18n';
 import Paper from '@mui/material/Paper';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
-import { useEffect, useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { uiTabRegistry, useLastMediaId, useMediaId } from '../hooks/use-media-id';
 import { Command, OpenStatisticsOverlayMessage } from '@/lib';
 import { useCurrentTabId } from '../hooks/use-current-tab-id';
 
-const dictionaryProvider = new DictionaryProvider(new ExtensionDictionaryStorage());
-const settingsProvider = new SettingsProvider(new ExtensionSettingsStorage());
-
 const StatisticsUi = () => {
-    const [settings, setSettings] = useState<AsbplayerSettings>();
+    const { dictionaryProvider, settings } =
+        useExtensionSurfaceSettings('statisticsPopup');
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);
-    const extension = useChromeExtension({ component: 'statisticsPopup' });
-
-    useEffect(() => {
-        settingsProvider.getAll().then(setSettings);
-    }, []);
-
-    useEffect(() => {
-        return extension.subscribe((message: ExtensionMessage) => {
-            if (message.data.command === 'settings-updated') {
-                settingsProvider.getAll().then(setSettings);
-            }
-        });
-    }, [extension]);
 
     const handleViewAnnotationSettings = useCallback(async () => {
         await browser.tabs.create({
@@ -68,8 +47,7 @@ const StatisticsUi = () => {
     }
 
     return (
-        <ThemeProvider theme={theme}>
-            <CssBaseline />
+        <ExtensionTheme theme={theme}>
             <Paper square sx={{ display: 'flex', width: '100vw', height: '100vh', overflowY: 'scroll' }}>
                 <Statistics
                     mediaId={mediaIdWithSubtitles}
@@ -84,7 +62,7 @@ const StatisticsUi = () => {
                     sx={{ m: 2, width: '100%', flexGrow: 1 }}
                 />
             </Paper>
-        </ThemeProvider>
+        </ExtensionTheme>
     );
 };
 

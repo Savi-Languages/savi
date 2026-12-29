@@ -1,8 +1,10 @@
+import type { PublicPath } from 'wxt/browser';
+import { fetchLocalization } from './localization-fetcher';
 import { isFirefoxBuild } from './build-flags';
 import FrameBridgeClient, { FetchOptions } from './frame-bridge-client';
 import { frameColorScheme } from './frame-color-scheme';
 
-export const uiFrameForHtml = (html: (lang: string) => Promise<string>) => {
+const uiFrameForHtml = (html: (lang: string) => Promise<string>) => {
     return new UiFrame(async (frame: HTMLIFrameElement, lang: string) => {
         if (isFirefoxBuild) {
             // Firefox does not allow document.write() into the about:blank iframe.
@@ -25,6 +27,42 @@ export const uiFrameForSrc = (src: string) => {
         frame.src = src;
     });
 };
+
+const pages = {
+    anki: { title: 'Savi - Anki', entrypoint: '/anki-ui.js' },
+    notification: { title: 'Savi', entrypoint: '/notification-ui.js' },
+    videoDataSync: {
+        title: 'Savi - Video Data Sync',
+        entrypoint: '/video-data-sync-ui.js',
+    },
+    videoSelect: {
+        title: 'Savi - Video Select',
+        entrypoint: '/video-select-ui.js',
+    },
+} as const satisfies Record<string, { title: string; entrypoint: PublicPath }>;
+
+export const uiFrameForPage = (page: keyof typeof pages) =>
+    uiFrameForHtml(async (lang) => {
+        const { title, entrypoint } = pages[page];
+        const fonts = browser.runtime.getURL('/fonts/fonts.css');
+        const script = browser.runtime.getURL(entrypoint);
+        const localization = JSON.stringify(await fetchLocalization(lang));
+
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${title}</title>
+    <style>@import url(${fonts});</style>
+</head>
+<body>
+    <div id="root" style="width:100%;height:100vh;"></div>
+    <script type="application/json" id="loc">${localization}</script>
+    <script type="module" src="${script}"></script>
+</body>
+</html>`;
+    });
 
 type FrameInitializer = (frame: HTMLIFrameElement, lang: string) => Promise<void>;
 

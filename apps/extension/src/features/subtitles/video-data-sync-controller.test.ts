@@ -14,7 +14,7 @@ jest.mock('@/services/binding', () => ({ __esModule: true, default: class {} }))
 jest.mock('@/services/ui-frame', () => ({
     __esModule: true,
     default: class {},
-    uiFrameForHtml: () => fakeFrame,
+    uiFrameForPage: () => fakeFrame,
 }));
 let pageKey = 'netflix';
 jest.mock('@/services/pages', () => ({

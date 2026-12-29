@@ -1,18 +1,14 @@
+import SettingsRadioGroup from './SettingsRadioGroup';
 import TextField from './SettingsTextField';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import FormLabel from '@mui/material/FormLabel';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
 import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
-import Radio from '@mui/material/Radio';
 import { isWebmMediaFragmentSupported, PostMineAction, PostMinePlayback } from '@/lib';
 import { AsbplayerSettings } from '@/lib/settings';
 import Switch from '@mui/material/Switch';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import FormControl from '@mui/material/FormControl';
 import SettingsSection from './SettingsSection';
 
 interface Props {
@@ -52,121 +48,31 @@ const MiningSettingsTab: React.FC<Props> = ({ settings, onSettingChanged, showWe
 
     return (
         <Stack spacing={1}>
-            <FormControl>
-                <FormLabel component="legend">{t('settings.clickToMineDefaultAction')}</FormLabel>
-                <RadioGroup row={false}>
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={clickToMineDefaultAction === PostMineAction.showAnkiDialog}
-                                value={PostMineAction.showAnkiDialog}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('clickToMineDefaultAction', PostMineAction.showAnkiDialog)
-                                }
-                            />
-                        }
-                        label={t('postMineAction.showAnkiDialog')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={clickToMineDefaultAction === PostMineAction.updateLastCard}
-                                value={PostMineAction.updateLastCard}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('clickToMineDefaultAction', PostMineAction.updateLastCard)
-                                }
-                            />
-                        }
-                        label={t('postMineAction.updateLastCard')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={clickToMineDefaultAction === PostMineAction.showUpdateCardDialog}
-                                value={PostMineAction.showUpdateCardDialog}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('clickToMineDefaultAction', PostMineAction.showUpdateCardDialog)
-                                }
-                            />
-                        }
-                        label={t('postMineAction.showUpdateCardDialog')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={clickToMineDefaultAction === PostMineAction.exportCard}
-                                value={PostMineAction.exportCard}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('clickToMineDefaultAction', PostMineAction.exportCard)
-                                }
-                            />
-                        }
-                        label={t('postMineAction.exportCard')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={clickToMineDefaultAction === PostMineAction.none}
-                                value={PostMineAction.none}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('clickToMineDefaultAction', PostMineAction.none)
-                                }
-                            />
-                        }
-                        label={t('postMineAction.none')}
-                    />
-                </RadioGroup>
-            </FormControl>
+            <SettingsRadioGroup
+                label={t('settings.clickToMineDefaultAction')}
+                labelComponent="legend"
+                value={clickToMineDefaultAction}
+                onChange={(choice) => onSettingChanged('clickToMineDefaultAction', choice)}
+                options={[
+                    { value: PostMineAction.showAnkiDialog, label: t('postMineAction.showAnkiDialog') },
+                    { value: PostMineAction.updateLastCard, label: t('postMineAction.updateLastCard') },
+                    { value: PostMineAction.showUpdateCardDialog, label: t('postMineAction.showUpdateCardDialog') },
+                    { value: PostMineAction.exportCard, label: t('postMineAction.exportCard') },
+                    { value: PostMineAction.none, label: t('postMineAction.none') },
+                ]}
+            />
 
-            <FormControl>
-                <FormLabel component="legend">{t('settings.postMinePlayback')}</FormLabel>
-                <RadioGroup row={false}>
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={postMiningPlaybackState === PostMinePlayback.remember}
-                                value={PostMinePlayback.remember}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('postMiningPlaybackState', PostMinePlayback.remember)
-                                }
-                            />
-                        }
-                        label={t('postMinePlayback.remember')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={postMiningPlaybackState === PostMinePlayback.play}
-                                value={PostMinePlayback.play}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('postMiningPlaybackState', PostMinePlayback.play)
-                                }
-                            />
-                        }
-                        label={t('postMinePlayback.play')}
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Radio
-                                checked={postMiningPlaybackState === PostMinePlayback.pause}
-                                value={PostMinePlayback.pause}
-                                onChange={(event) =>
-                                    event.target.checked &&
-                                    onSettingChanged('postMiningPlaybackState', PostMinePlayback.pause)
-                                }
-                            />
-                        }
-                        label={t('postMinePlayback.pause')}
-                    />
-                </RadioGroup>
-            </FormControl>
+            <SettingsRadioGroup
+                label={t('settings.postMinePlayback')}
+                labelComponent="legend"
+                value={postMiningPlaybackState}
+                onChange={(choice) => onSettingChanged('postMiningPlaybackState', choice)}
+                options={[
+                    { value: PostMinePlayback.remember, label: t('postMinePlayback.remember') },
+                    { value: PostMinePlayback.play, label: t('postMinePlayback.play') },
+                    { value: PostMinePlayback.pause, label: t('postMinePlayback.pause') },
+                ]}
+            />
             <SwitchLabelWithHoverEffect
                 control={
                     <Switch

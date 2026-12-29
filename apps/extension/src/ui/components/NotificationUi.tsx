@@ -1,3 +1,4 @@
+import ExtensionTheme from './ExtensionTheme';
 import { releaseUrl } from '@/lib/project-links';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -7,8 +8,6 @@ import Bridge from '../bridge';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import Button from '@mui/material/Button';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
 import { PaletteMode } from '@mui/material/styles';
 import { Message, UpdateStateMessage } from '@/lib';
 import { createTheme } from '@/lib/theme';
@@ -68,8 +67,7 @@ const NotificationUi = ({ bridge }: Props) => {
     const theme = useMemo(() => createTheme(themeType), [themeType]);
 
     return (
-        <ThemeProvider theme={theme}>
-            <CssBaseline />
+        <ExtensionTheme theme={theme}>
             {message && title && (
                 <Dialog open={true} disableEnforceFocus fullWidth maxWidth="sm" onClose={handleClose}>
                     <DialogTitle>{title}</DialogTitle>
@@ -104,7 +102,7 @@ const NotificationUi = ({ bridge }: Props) => {
                     </Alert>
                 </Snackbar>
             )}
-        </ThemeProvider>
+        </ExtensionTheme>
     );
 };
 

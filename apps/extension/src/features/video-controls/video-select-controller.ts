@@ -9,8 +9,7 @@ import {
 import { SettingsProvider } from '@/lib/settings';
 import { VideoElement } from '../../ui/components/VideoSelectUi';
 import Binding from '../../services/binding';
-import UiFrame, { uiFrameForHtml } from '../../services/ui-frame';
-import { fetchLocalization } from '../../services/localization-fetcher';
+import UiFrame, { uiFrameForPage } from '../../services/ui-frame';
 import { ExtensionSettingsStorage } from '../../services/extension-settings-storage';
 
 export default class VideoSelectController {
@@ -27,24 +26,7 @@ export default class VideoSelectController {
 
     constructor(bindings: Binding[]) {
         this._bindings = bindings;
-        this._frame = uiFrameForHtml(
-            async (lang) => `<!DOCTYPE html>
-                <html lang="en">
-                <head>
-                    <meta charset="utf-8" />
-                    <meta name="viewport" content="width=device-width, initial-scale=1" />
-                    <title>Savi - Video Select</title>
-                    <style>
-                        @import url(${browser.runtime.getURL('/fonts/fonts.css')});
-                    </style>
-                </head>
-                <body>
-                    <div id="root" style="width:100%;height:100vh;"></div>
-                    <script type="application/json" id="loc">${JSON.stringify(await fetchLocalization(lang))}</script>
-                    <script type="module" src="${browser.runtime.getURL('/video-select-ui.js')}"></script>
-                </body>
-            </html>`
-        );
+        this._frame = uiFrameForPage('videoSelect');
     }
 
     bind() {

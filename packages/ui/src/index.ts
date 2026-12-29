@@ -51,6 +51,7 @@ export type * from "./lib/types";
 // lower-level `<LoginForm>` / `useSession` are exposed for bespoke flows.
 export { createAuthClient } from "./auth/client";
 export { default as AuthGate } from "./auth/AuthGate";
+export { default as AuthMessage } from "./auth/AuthMessage";
 export { default as LoginForm } from "./auth/LoginForm";
 export { useSession } from "./auth/useSession";
 export type { Session, SupabaseClient } from "./auth/client";

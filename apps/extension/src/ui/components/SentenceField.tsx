@@ -1,5 +1,5 @@
 import Paper from '@mui/material/Paper';
-import TextField from '@mui/material/TextField';
+import AnkiCardField from './AnkiCardField';
 import makeStyles from '@mui/styles/makeStyles';
 import { SubtitleModel } from '@/lib';
 import SubtitleTextImage from './SubtitleTextImage';
@@ -49,12 +49,8 @@ export default function SentenceField({ width, text, label, onChangeText, select
                 selectedSubtitles={selectedSubtitles.filter((s) => s.textImage !== undefined)}
                 width={width}
             />
-            <TextField
-                variant="filled"
-                color="primary"
+            <AnkiCardField
                 multiline
-                fullWidth
-                maxRows={8}
                 label={label}
                 value={text}
                 onChange={(e) => onChangeText(e.target.value)}

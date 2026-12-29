@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
-import TextField from '@mui/material/TextField';
+import AnkiCardField from './AnkiCardField';
 import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
 import FileCopyIcon from '@mui/icons-material/FileCopy';
@@ -76,10 +76,7 @@ export default function ImageField({ image, onViewImage, onCopyImageToClipboard,
 
     return (
         <div className={classes.root} onClick={onViewImage}>
-            <TextField
-                variant="filled"
-                color="primary"
-                fullWidth
+            <AnkiCardField
                 value={image.name}
                 label={t('ankiDialog.image')}
                 helperText={imageHelperText}

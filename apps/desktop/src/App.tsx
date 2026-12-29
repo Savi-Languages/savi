@@ -12,6 +12,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AuthGate,
+  AuthMessage,
   App as SaviApp,
   createAuthClient,
   getAppLang,
@@ -277,13 +278,11 @@ export default function App() {
   }, []);
   if (!supabase) {
     return (
-      <div className="auth">
-        <p className="auth-sub">
-          Missing Supabase config. Set VITE_SUPABASE_URL and
-          VITE_SUPABASE_ANON_KEY in <code>apps/.env</code>, and
-          VITE_SAVI_API_URL in <code>apps/desktop/.env.local</code>.
-        </p>
-      </div>
+      <AuthMessage>
+        Missing Supabase config. Set VITE_SUPABASE_URL and
+        VITE_SUPABASE_ANON_KEY in <code>apps/.env</code>, and
+        VITE_SAVI_API_URL in <code>apps/desktop/.env.local</code>.
+      </AuthMessage>
     );
   }
   if (shellClear === "failed" || shellClear === "retrying") {

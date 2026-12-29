@@ -15,35 +15,11 @@ import {
 } from '@/lib';
 import { AnkiSettings, SettingsProvider, ankiSettingsKeys } from '@/lib/settings';
 import { sourceString } from '@/lib/util';
-import UiFrame, { uiFrameForHtml } from '../../services/ui-frame';
-import { fetchLocalization } from '../../services/localization-fetcher';
+import UiFrame, { uiFrameForPage } from '../../services/ui-frame';
 import { ExtensionGlobalStateProvider } from '../../services/extension-global-state-provider';
 import { isOnTutorialPage } from '@/services/tutorial';
 
 const globalStateProvider = new ExtensionGlobalStateProvider();
-
-// We need to write the HTML into the iframe manually so that the iframe keeps it's about:blank URL.
-// Otherwise, Chrome won't insert content scripts into the iframe (e.g. Yomichan won't work).
-async function html(language: string) {
-    return `<!DOCTYPE html>
-                <html lang="en">
-                <head>
-                    <meta charset="utf-8" />
-                    <meta name="viewport" content="width=device-width, initial-scale=1" />
-                    <title>Savi - Anki</title>
-                    <style>
-                        @import url(${browser.runtime.getURL('/fonts/fonts.css')});
-                    </style>
-                </head>
-                <body>
-                    <div id="root" style="width:100%;height:100vh;"></div>
-                    <script type="application/json" id="loc">${JSON.stringify(
-                        await fetchLocalization(language)
-                    )}</script>
-                    <script type="module" src="${browser.runtime.getURL('/anki-ui.js')}"></script>
-                </body>
-            </html>`;
-}
 
 export class TabAnkiUiController {
     private readonly _frame: UiFrame;
@@ -51,7 +27,7 @@ export class TabAnkiUiController {
     private readonly _inTutorial = isOnTutorialPage();
 
     constructor(settings: SettingsProvider) {
-        this._frame = uiFrameForHtml(html);
+        this._frame = uiFrameForPage('anki');
         this._settings = settings;
     }
 

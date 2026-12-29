@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
-import TextField from '@mui/material/TextField';
+import AnkiCardField from './AnkiCardField';
 import InputAdornment from '@mui/material/InputAdornment';
 import Tooltip from './Tooltip';
 import IconButton from '@mui/material/IconButton';
@@ -119,10 +119,7 @@ export default function AudioField({
 
     return (
         <div className={classes.root} onClick={onPlayAudio}>
-            <TextField
-                variant="filled"
-                color="primary"
-                fullWidth
+            <AnkiCardField
                 value={audioClip.name}
                 label={t('ankiDialog.audio')}
                 helperText={audioHelperText}

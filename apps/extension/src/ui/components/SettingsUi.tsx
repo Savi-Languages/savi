@@ -1,5 +1,4 @@
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
+import ExtensionTheme from './ExtensionTheme';
 import { useSettings } from '../hooks/use-settings';
 import { useMemo } from 'react';
 import SettingsPage from './SettingsPage';
@@ -23,8 +22,7 @@ const SettingsUi = () => {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <SettingsPage
                     dictionaryProvider={dictionaryProvider}
                     settings={settings}
@@ -34,7 +32,7 @@ const SettingsUi = () => {
                     onAnnotationTutorialSeen={handleAnnotationTutorialSeen}
                     {...profileContext}
                 />
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 };

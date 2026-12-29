@@ -1,10 +1,9 @@
+import ExtensionTheme from './ExtensionTheme';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
 import Paper from '@mui/material/Paper';
 import { useI18n } from '../hooks/use-i18n';
 import { createTheme } from '@/lib/theme';
@@ -27,8 +26,7 @@ export default function FtueUi() {
     }, []);
     if (!initialized) return null;
     return (
-        <ThemeProvider theme={createTheme(themeType)}>
-            <CssBaseline />
+        <ExtensionTheme theme={createTheme(themeType)}>
             <Paper square sx={{ minHeight: '100dvh', p: { xs: 3, md: 6 } }}>
                 <Box sx={{ maxWidth: 920, mx: 'auto' }}>
                     <SaviBrand caption={t('saviUi.watchingCompanion')} />
@@ -91,6 +89,6 @@ export default function FtueUi() {
                     )}
                 </Box>
             </Paper>
-        </ThemeProvider>
+        </ExtensionTheme>
     );
 }

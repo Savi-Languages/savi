@@ -1,7 +1,6 @@
+import ExtensionTheme from './ExtensionTheme';
 import { guideUrl } from '@/lib/project-links';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import CssBaseline from '@mui/material/CssBaseline';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
 import {
     ExtensionToVideoCommand,
     GrantedActiveTabPermissionMessage,
@@ -114,8 +113,7 @@ export function PopupUi({ commands }: Props) {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <Paper
                     square
                     style={{
@@ -138,7 +136,7 @@ export function PopupUi({ commands }: Props) {
                         />
                     </Box>
                 </Paper>
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 }

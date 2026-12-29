@@ -1,3 +1,4 @@
+import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     MediaFragmentModel,
@@ -25,9 +26,7 @@ import {
 } from '@/lib';
 import { createTheme } from '@/lib/theme';
 import type { Profile } from '@/lib/settings';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
 import Alert, { AlertColor } from '@mui/material/Alert';
-import CssBaseline from '@mui/material/CssBaseline';
 import AnkiDialog from '@/ui/components/AnkiDialog';
 import Snackbar from '@mui/material/Snackbar';
 import Bridge from '../bridge';
@@ -355,8 +354,7 @@ export default function AnkiUi({ bridge }: Props) {
 
     return (
         <StyledEngineProvider injectFirst>
-            <ThemeProvider theme={theme}>
-                <CssBaseline />
+            <ExtensionTheme theme={theme}>
                 <Snackbar
                     anchorOrigin={{ horizontal: 'center', vertical: 'top' }}
                     open={alertOpen}
@@ -398,7 +396,7 @@ export default function AnkiUi({ bridge }: Props) {
                         inTutorial={inTutorial}
                     />
                 )}
-            </ThemeProvider>
+            </ExtensionTheme>
         </StyledEngineProvider>
     );
 }

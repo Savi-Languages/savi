@@ -1,13 +1,7 @@
-import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-storage';
-import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';
-import { ExtensionMessage } from '@/player';
-import { useChromeExtension } from '@/player/hooks/use-chrome-extension';
-import { DictionaryProvider } from '@/lib/dictionary-db';
-import { AsbplayerSettings, SettingsProvider } from '@/lib/settings';
+import { useExtensionSurfaceSettings } from '../hooks/use-extension-surface-settings';
+import ExtensionTheme from './ExtensionTheme';
 import { createTheme } from '@/lib/theme';
 import { useI18n } from '../hooks/use-i18n';
-import ThemeProvider from '@mui/material/styles/ThemeProvider';
-import CssBaseline from '@mui/material/CssBaseline';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import StatisticsOverlay from '@/ui/components/StatisticsOverlay';
 import {
@@ -33,9 +27,6 @@ export interface OpenStatisticsOverlayOneUncollectedDialogMessage extends Messag
     readonly mediaId: string;
 }
 
-const dictionaryProvider = new DictionaryProvider(new ExtensionDictionaryStorage());
-const settingsProvider = new SettingsProvider(new ExtensionSettingsStorage());
-
 const useThisTabId = () => {
     const [tabId, setTabId] = useState<number>();
     useEffect(() => {
@@ -51,25 +42,13 @@ const useThisTabId = () => {
 };
 
 const StatisticsOverlayUi = () => {
-    const [settings, setSettings] = useState<AsbplayerSettings>();
+    const { dictionaryProvider, settings } =
+        useExtensionSurfaceSettings('statisticsPopup');
     const [mediaId, setMediaId] = useState<string>();
     const mediaIdRef = useRef<string | undefined>(undefined);
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);
-    const extension = useChromeExtension({ component: 'statisticsPopup' });
 
     mediaIdRef.current = mediaId;
-
-    useEffect(() => {
-        settingsProvider.getAll().then(setSettings);
-    }, []);
-
-    useEffect(() => {
-        return extension.subscribe((message: ExtensionMessage) => {
-            if (message.data.command === 'settings-updated') {
-                settingsProvider.getAll().then(setSettings);
-            }
-        });
-    }, [extension]);
 
     const handleOpenStatistics = useCallback(() => {
         const command: TabToExtensionCommand<OpenStatisticsMessage> = {
@@ -208,8 +187,7 @@ const StatisticsOverlayUi = () => {
     }
 
     return (
-        <ThemeProvider theme={theme}>
-            <CssBaseline />
+        <ExtensionTheme theme={theme}>
             <Box
                 sx={{
                     display: 'flex',
@@ -229,7 +207,7 @@ const StatisticsOverlayUi = () => {
                     onOpenSentenceDetails={handleOpenSentenceDetails}
                 />
             </Box>
-        </ThemeProvider>
+        </ExtensionTheme>
     );
 };
 
