@@ -35,7 +35,9 @@ The isolated analyzer fixture was corrected; the production analyzer was unchang
 
 ## Implementation requirements
 
-1. Preserve the desktop evidence rules in `crates/savi-daemon/src/anki.rs`: prefer
+1. Preserve the desktop evidence rules in
+   `crates/savi-daemon/src/anki/fields.rs` and
+   `crates/savi-daemon/src/anki/snapshot.rs`: prefer
    explicit expression fields, then highlighted/cloze targets and whole prompts;
    prefer active cards over suspended cards and distinguish reviewed intervals
    from new cards. Reading a collection must never review, reschedule or add cards.

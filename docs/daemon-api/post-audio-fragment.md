@@ -4,6 +4,9 @@
 > fragments) with an up-front **`sidx` index** (0.76.6). Bytes in, bytes out —
 > no re-encode, no quality loss.
 
+- **Handler:** `crates/savi-daemon/src/http/capture_playback.rs::post_audio_fragment`
+- **Route:** `crates/savi-daemon/src/http/router.rs::fragment_router`
+
 ## Request
 
 | | |

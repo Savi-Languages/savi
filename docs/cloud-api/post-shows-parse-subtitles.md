@@ -2,11 +2,11 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `POST /v2/media/parse-subtitles` — same handler (`crates/savi-cloud/src/shows.rs::post_parse_subtitles`), same request/response shape (this route's shape never changed — films just don't have an upload-cache identity yet). New callers should use [`POST /v2/media/parse-subtitles`](./post-media-parse-subtitles.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `POST /v2/media/parse-subtitles` — same handler (`crates/savi-cloud/src/shows/subtitles.rs::post_parse_subtitles`), same request/response shape (this route's shape never changed — films just don't have an upload-cache identity yet). New callers should use [`POST /v2/media/parse-subtitles`](./post-media-parse-subtitles.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/shows.rs::post_parse_subtitles`
+- **Handler:** `crates/savi-cloud/src/shows/subtitles.rs::post_parse_subtitles`
 
 ## Request / Response
 

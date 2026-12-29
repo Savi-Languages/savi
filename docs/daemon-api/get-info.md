@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** LAN token or owner JWT, like every daemon route (loopback is not a trust boundary)
-- **Handler:** inline in `crates/savi-daemon/src/lib.rs::build_router`
+- **Handler:** inline in `crates/savi-daemon/src/http/router.rs::build_router`
 
 ## Request
 

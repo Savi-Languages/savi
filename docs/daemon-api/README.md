@@ -8,7 +8,7 @@ It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 
 ## Auth & posture
 
-- **Every API route is behind the auth middleware** (`crates/savi-daemon/src/lib.rs::auth`), which accepts either of two credentials. There is no unauthenticated mode; a bad/missing credential returns `401`.
+- **Every API route is behind the auth middleware** (`crates/savi-daemon/src/http/account_auth.rs::auth`), which accepts either of two credentials. There is no unauthenticated mode; a bad/missing credential returns `401`.
   1. **The LAN token** — the shared secret from the daemon's config, as `Authorization: Bearer <token>` **or** `?token=<token>` (the query form exists because the `<audio>` element can't set headers, and is the ONLY place the LAN token is required — a JWT in a URL would leak into logs/history). End state: this token is the shell↔daemon provisioning secret and transition fallback, never shown in any UI.
   2. **The pinned owner's Supabase JWT** (header only) — the same account token the cloud accepts. The desktop webview provisions this via [`POST /v2/auth/trust`](post-auth-trust.md): it fetches the project JWKS (the daemon itself performs no outbound I/O) and pins the signed-in user's `sub` as the owner, re-provisioning on every boot + auth change (which is also how rotated keys arrive). A JWT is accepted only if it verifies against those keys (alg pinned per key, `aud=authenticated`) **and** its `sub` equals the pinned owner; until provisioning, JWT auth fails closed. Verification lives in `crates/savi-daemon/src/auth_jwt.rs`.
 - **Identity travels separately: the `X-Savi-Account` header (the credential split).** The two credentials above answer *"may this caller talk to this daemon"*; `X-Savi-Account` answers *"which cloud account owns this request"*, carrying the caller's Supabase access token alongside a LAN-token bearer. It **never grants access by itself** — it only decides what JWT the AI endpoints relay to the cloud proxy. Verification is the same pinned-owner check; the outcome surfaces in AI responses as a typed `unavailable` reason: `noAccount` (no identity sent), `accountMismatch` (a valid session for a *different* account — sign into the same one), `accountUnverified` (present but unverifiable: expired, malformed, or trust not provisioned yet). A rejected header costs AI only; every local endpoint keeps working. This is the extension's request shape — the wrong-account case used to be a total `401` when identity and capability shared one bearer.
@@ -59,6 +59,8 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 
 ## Endpoint index
 
+Endpoint registration lives in `crates/savi-daemon/src/http/router.rs::build_router`. The audio fragment route uses the `fragment_router` subrouter in the same file.
+
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
 | GET | `/v2/health` | Liveness + credential check. | [get-health.md](get-health.md) |
@@ -66,6 +68,7 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 | POST | `/v2/auth/trust` | Provision account-JWT trust (JWKS + pinned owner). | [post-auth-trust.md](post-auth-trust.md) |
 | POST | `/v2/config/ambient-langs` | Scope ambient capture to the language(s) being studied. | [post-config-ambient-langs.md](post-config-ambient-langs.md) |
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
+| GET | `/v2/library/recent-episodes` | Page through recent local recordings in one language. | [get-library-recent-episodes.md](get-library-recent-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
 | DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
 | POST | `/v2/episodes/{id}/restore` | Write a Drive-synced episode back to local disk (on disconnect). | [post-episodes-id-restore.md](post-episodes-id-restore.md) |
@@ -74,6 +77,7 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 | GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |
 | GET | `/v2/episodes/{id}/sidecar` | Raw sidecar bytes (byte-exact for upload; md5 matches the manifest). | [get-episodes-id-sidecar.md](get-episodes-id-sidecar.md) |
 | GET | `/v2/episodes/{id}/sync-manifest` | Per-file sizes + MD5s + capture signals for the Drive upload loop. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md) |
+| DELETE | `/v2/episodes/{id}/sync-manifest` | Reclaim local files after acknowledging the exact uploaded manifest. | [delete-episodes-id-sync-manifest.md](delete-episodes-id-sync-manifest.md) |
 | GET | `/v2/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
 | GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
 | POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
@@ -85,10 +89,10 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 | POST | `/v2/events/session` | Record a block of actively-engaged learning time. | [post-events-session.md](post-events-session.md) |
 | POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
 | POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
-| GET | `/v2/reading/tools` | Report optional local alignment and Anki capabilities. | [reading-tools.md](reading-tools.md) |
-| POST | `/v2/reading/align` | Start or resume a private local audio-alignment job. | [reading-tools.md](reading-tools.md) |
-| GET | `/v2/reading/align/{id}` | Read an owner-scoped alignment job's status and result. | [reading-tools.md](reading-tools.md) |
-| POST | `/v2/reading/anki` | Export a bounded Reading word or sentence card through AnkiConnect. | [reading-tools.md](reading-tools.md) |
+| GET | `/v2/reading/tools` | Report optional local alignment and Anki capabilities. | [get-reading-tools.md](get-reading-tools.md) |
+| POST | `/v2/reading/align` | Start or resume a private local audio-alignment job. | [post-reading-align.md](post-reading-align.md) |
+| GET | `/v2/reading/align/{id}` | Read an owner-scoped alignment job's status and result. | [get-reading-align-id.md](get-reading-align-id.md) |
+| POST | `/v2/reading/anki` | Export a bounded Reading word or sentence card through AnkiConnect. | [post-reading-anki.md](post-reading-anki.md) |
 | GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
 | POST | `/v2/outbox/ack` | Mark outbox rows the cloud accepted as synced. | [post-outbox-ack.md](post-outbox-ack.md) |
 | GET | `/v2/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |
@@ -113,7 +117,10 @@ Server errors (5xx) also print one line to the daemon's stderr: `savi: <componen
 | GET | `/v2/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
 | GET | `/v2/anki/knowledge` | Read a compact, language-filtered Anki evidence snapshot. | [get-anki-knowledge.md](get-anki-knowledge.md) |
 | POST | `/v2/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
+| POST | `/v2/review/card` | Prepare an episode review card. | [post-review-card.md](post-review-card.md) |
 | POST | `/v2/targets/mine` | Collect a heard target with optional idempotent Anki export. | [post-targets-mine.md](post-targets-mine.md) |
 | POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
+
+See [local reading tools](reading-tools.md) for the shared runtime and storage model.
 
 > Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_sidecar_raw`
+- **Handler:** `crates/savi-daemon/src/http/library_assets.rs::get_sidecar_raw`
 
 ## Request
 

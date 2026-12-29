@@ -20,7 +20,7 @@ And: make it scale beyond one learner.
 
 | Piece | Where | What it gives us |
 |---|---|---|
-| Anki seed import | `savi-daemon/src/anki.rs` (AnkiConnect `notesInfo`/`cardsInfo` → `anki_seed` events) | The learner's existing known words, in the event log |
+| Anki seed import | `savi-daemon/src/anki/seed.rs` (AnkiConnect `notesInfo`/`cardsInfo` → `anki_seed` events) | The learner's existing known words, in the event log |
 | Per-lemma state | `savi-cloud/src/lemma_state.rs`, `deck_cache.rs` (`Deck::fold`) | Known / learning / new per lemma, with FSRS S, D, R(t) |
 | Frequency bands | `savi-cloud/src/frequency.rs` (Nation-style) | How generally useful a word is |
 | Semantic domains | `savi-cloud/src/supersense.rs` | What *kind* of word it is |

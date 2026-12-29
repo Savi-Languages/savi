@@ -53,6 +53,7 @@ import { replaySaviLine, togglePlayMode, seek, play, playNetflix, pause } from '
 import { bindVideo, bindControllers, notifyReady, refreshSettings, unbind } from './lifecycle';
 import {
     applySaviLanguageGate,
+    syncImmersionGloss,
     loadSubtitles,
     updateSubtitles,
     resetSubtitles,
@@ -482,6 +483,10 @@ export class VideoBinding {
 
     applySaviLanguageGate(verdict: LanguageGateVerdict) {
         return applySaviLanguageGate(this, verdict);
+    }
+
+    syncImmersionGloss() {
+        syncImmersionGloss(this);
     }
 
     _bind() {

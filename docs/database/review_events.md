@@ -5,7 +5,7 @@
 > The **third append-only event stream** (SV-20): one row per explicit reviewer rating — an FSRS grade for one (lemma, sense, direction) flashcard. Same contract as the other two streams: client-generated UUID primary key (idempotent ingest), server `seq` from the shared [`events_seq`](./events_seq.md), rows are **immutable** (corrections are new events). Derived scheduling state (stability/difficulty/retrievability) is **never stored** — `savi_core::review` recomputes it by replay on every read.
 
 - **Store:** cloud Postgres (savi-cloud) — the daemon has **no** review table; ratings originate in the UI (web/desktop) and post straight to the cloud under the user's JWT.
-- **Migration:** `crates/savi-cloud/migrations/0005_review.sql`
+- **Migration:** `crates/savi-cloud/migrations/0007_review.sql`
 - **Rust type:** `savi_core::review::ReviewEvent`
 - **TS mirror:** `packages/shared/src/index.ts::ReviewEvent`
 

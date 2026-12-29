@@ -5,7 +5,8 @@
 > The *deliberate* counterpart to [`token_encounters`](./token_encounters.md). Where encounters are passive exposures, each row here records a thing the user (or an import) did to a specific word: **flagged** it, **mined** it, **marked it known**, or seeded it from an **Anki** card. These already name the word by its dictionary **lemma** (e.g. `話す`), not the raw **surface** form — see the [primer](../README.md).
 
 - **Lives in:** both — local SQLite (daemon) and cloud Postgres (savi-cloud)
-- **Defined in:** `crates/savi-core/src/store.rs` (SQLite, user_version 3) and `crates/savi-cloud/migrations/0001_init.sql` (Postgres)
+- **Defined in:** `crates/savi-daemon/src/store/migrations.rs` (SQLite, user_version 3) and `crates/savi-cloud/migrations/0001_init.sql` (Postgres)
+- **Daemon outbox:** `crates/savi-daemon/src/store/outbox.rs` writes rows, reads pending records, and marks accepted rows as synced.
 - **Status:** active
 - **Append-only / mutable:** append-only, immutable. Client-generated UUID `id`; corrections are new events (the latest explicit evidence wins at projection time).
 

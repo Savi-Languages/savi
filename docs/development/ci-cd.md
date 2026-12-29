@@ -65,7 +65,7 @@ host for it — it used to run on macOS at 10×), `version:check`,
 `test:scripts`, and a `cargo check` of `savi-daemon` for
 `x86_64-pc-windows-gnu`. That last one is the daemon's only appearance on an
 ordinary merge: **the daemon's tests do not run on Linux** — it does not even
-compile there ([`ambient.rs`](../../crates/savi-daemon/src/ambient.rs) gates
+compile there ([`ambient/sessionizer.rs`](../../crates/savi-daemon/src/ambient/sessionizer.rs) gates
 `host_tz_offset_min` on `cfg(unix)` while `libc` is a macOS-only dependency;
 found by SV-51 and left alone, since Linux is not a daemon target). The
 cross-check compiles it for Windows instead, `cfg(windows)` arms and all, so

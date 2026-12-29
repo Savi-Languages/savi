@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_takes`
+- **Handler:** `crates/savi-daemon/src/http/takes.rs::get_takes`
 
 ## Request
 
@@ -28,7 +28,7 @@ Query params: None. Body: None.
 | `404 Not Found` | Episode has no take store (`{ "error": "episode '<id>' has no take store" }`) — e.g. legacy/ingested single-file episodes. |
 | `500 Internal Server Error` | Store read failure. |
 
-`TakesResponse` (`crates/savi-daemon/src/lib.rs`):
+`TakesResponse` (`crates/savi-daemon/src/http/takes.rs`):
 
 | Field | Type | Notes |
 | --- | --- | --- |

@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_outbox_ack`
+- **Handler:** `crates/savi-daemon/src/http/outbox_routes.rs::post_outbox_ack`
 
 ## Request
 

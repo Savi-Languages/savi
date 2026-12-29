@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::get_stats_engagement`
+- **Handler:** `crates/savi-cloud/src/routes/engagement.rs::get_stats_engagement`
 
 ## ⚠️ This endpoint knows nothing about calendars
 

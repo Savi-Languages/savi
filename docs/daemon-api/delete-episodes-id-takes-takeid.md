@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::delete_take`
+- **Handler:** `crates/savi-daemon/src/http/takes.rs::delete_take`
 
 ## Request
 

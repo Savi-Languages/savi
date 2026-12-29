@@ -5,7 +5,7 @@
 > Append one turn to a saved scene (SV-10). Constant-size whatever the scene's length.
 
 - **Auth:** Supabase JWT (`Authorization: Bearer …`). The owner is taken from the token, never the body.
-- **Implemented in:** [`crates/savi-cloud/src/chat.rs`](../../crates/savi-cloud/src/chat.rs)
+- **Implemented in:** [`crates/savi-cloud/src/chat/write.rs`](../../crates/savi-cloud/src/chat/write.rs)
 
 ## Why this exists
 

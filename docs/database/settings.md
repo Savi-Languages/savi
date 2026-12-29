@@ -28,7 +28,7 @@ The composite PRIMARY KEY `(user_id, key)` provides the only index — sufficien
 
 ## Semantics
 
-- **Decomposition (`flatten`/`reassemble`, `crates/savi-cloud/src/store.rs`):** on write a value is flattened into typed scalar leaves (objects recurse with dotted keys; arrays are rejected — settings are objects of scalars); on read the leaves of each top-level key reassemble into the original nested value. The `SettingRow` wire shape (`value`, `version`, `updatedAtMs`) is unchanged.
+- **Decomposition (`flatten`/`reassemble`, `crates/savi-cloud/src/store/settings.rs`):** on write a value is flattened into typed scalar leaves (objects recurse with dotted keys; arrays are rejected — settings are objects of scalars); on read the leaves of each top-level key reassemble into the original nested value. The `SettingRow` wire shape (`value`, `version`, `updatedAtMs`) is unchanged.
 - **Last-write-wins (top-key-level, atomic):** a `PUT /v2/settings/{key}` replaces **all** of that key's leaves atomically, and applies iff its `updated_at_ms >=` the newest stored leaf's (ties accept); `version` bumps on each accepted write. A stale write is rejected whole (no partial leaves). This is the explicitly-chosen strategy for mutable data, deliberately separate from the conflict-free append-only event log — see CLAUDE.md ("Mutable bits (settings/profile) are last-write-wins").
 - Settings have separate read and write endpoints outside the event batch.
 - **Cloud-only:** there is no local SQLite mirror of this table. The in-memory store (`InMemoryStore`) stores the same leaf shape so dev/tests match Postgres.

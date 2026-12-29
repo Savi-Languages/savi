@@ -10,7 +10,7 @@
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
-- **Handler:** `crates/savi-daemon/src/lib.rs::delete_episode` → `episode_store::delete_episode_artifacts`
+- **Handler:** `crates/savi-daemon/src/http/sync_delete.rs::delete_episode` → `crates/savi-daemon/src/episode_store/artifacts.rs::delete_episode_artifacts_unlocked`
 
 ## Request
 

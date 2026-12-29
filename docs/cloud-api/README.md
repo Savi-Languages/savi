@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the two backends).
 
-Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; general handlers live in `crates/savi-cloud/src/routes.rs`, with feature modules such as `reading.rs` owning their route logic.
+Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; general handlers are organized in `crates/savi-cloud/src/routes/`, with feature modules such as `crates/savi-cloud/src/reading.rs` and `crates/savi-cloud/src/reading/` owning their route logic.
 
 ## Endpoints
 

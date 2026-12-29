@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_ingest_youtube`
+- **Handler:** `crates/savi-daemon/src/http/ingest.rs::post_ingest_youtube`
 - **Module:** `crates/savi-daemon/src/youtube.rs`
 - **Requires:** `yt-dlp` and `ffmpeg`/`ffprobe` on `PATH`
 

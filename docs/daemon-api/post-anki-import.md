@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_anki_import`
+- **Handler:** `crates/savi-daemon/src/http/anki_import.rs::post_anki_import`
 
 ## Request
 

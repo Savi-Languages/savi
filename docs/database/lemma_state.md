@@ -59,7 +59,7 @@ The trade this makes explicit: gains stop being freely re-derivable at read time
 
 `lemma_form`'s primary key was `(user_id, lang, lemma, surface)`, which encoded the fold's old retention rule — one slot per distinct surface — into the schema. That made rotation impossible for the common case: a word only ever met as `mía` had exactly one candidate sentence, so no amount of per-view rotation could vary what its card showed. The fold now keeps up to 3 lines per surface, so several rows share a surface and the key moved to `position`, which was always the real identity.
 
-**No data change and no `DELETE`.** Existing rows already satisfy the new key (`position` is unique per lemma by construction). The migration finds the old constraint by **column set** via `pg_constraint` — 0015 declared it inline, so its name is server-generated — drops it, and re-adds under an explicit name; on a re-run the surviving key no longer matches the old column set, which is what makes it idempotent. `migrate()` re-applies every migration on every boot, so a `DELETE` here would fire on every cold start.
+**No data change and no `DELETE`.** Existing rows already satisfy the new key (`position` is unique per lemma by construction). The migration finds the old constraint by **column set** via `pg_constraint` — 0015 declared it inline, so its name is server-generated — drops it, and re-adds under an explicit name. If the migration must be retried before [its ledger entry](./schema_migrations.md) is written, the surviving key no longer matches the old column set.
 
 **Invalidation is a `projection_version` bump, never a `DELETE` of `lemma_form` rows.** This is the subtle case: rows folded under the old rule are not *wrong*, they are **thin** — one line per form, nothing for the rotation to walk — and thin is invisible. The torn-state guard checks `lemma_state` emptiness only, so nothing else would notice, and every restored deck would quietly serve a card that never rotates. Deleting the form rows instead would be worse: an empty child table beside a live cursor restores a deck with an empty `encountered_as`, re-folds nothing, and every card loses its context entirely.
 
@@ -90,8 +90,10 @@ This is a real trade, not a formality. Today a projection change re-derives for 
 
 ## Concurrent publication and restore
 
-Snapshot restore now reads the cursor and all components in one read-only
-REPEATABLE READ transaction. Publication uses a per-user/language transaction
+[Snapshot restore](../../crates/savi-cloud/src/store/pg/postgres_snapshot_read.rs)
+reads the cursor and all components in one read-only REPEATABLE READ
+transaction. [Publication](../../crates/savi-cloud/src/store/pg/postgres_snapshot_write.rs)
+uses a per-user/language transaction
 advisory lock and rejects stale or incomparable cursor metadata before replacing
 rows. See [egress controls](../operations/egress-controls.md) for the ordering safeguards,
 connection budget and isolated concurrency tests. No schema change is required.

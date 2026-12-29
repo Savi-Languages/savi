@@ -12,7 +12,7 @@ Original audio uses the existing daemon/Drive transport. Captured cue index, ori
 
 - `episodeReading.ts`: bounded subtitle parsing, immutable provenance, deterministic document IDs, episode ordering and revision deduplication.
 - `episodeReadingLibrary.ts`: account-scoped catalog cache, on-demand creation, source verification, Drive fallback and offline audio.
-- Existing Reading document/progress APIs and IndexedDB cache: optional source cue coordinates, episode provenance, started/last-read timestamps and list preview. Existing JSON columns handle the fields; there is no additional migration beyond the reader foundation's `0026_reading.sql`.
+- Existing Reading document/progress APIs and IndexedDB cache: optional source cue coordinates, episode provenance, started/last-read timestamps and list preview. Existing JSON columns handle the fields; there is no additional migration beyond the reader foundation's `0034_reading_documents.sql`.
 - The list capability `episode-reading-v1` protects against old servers that would silently strip unknown provenance. Unsupported servers leave the complete reading/progress local and display the pending-sync state. Cloud sync becomes available after the updated backend is released.
 - Slow GET/create/update requests cannot overwrite a newer local checkpoint. Optimistic conflicts remain explicit.
 - Revised transcript/audio snapshots remap the current passage only when text and original time agree. They do not reuse an unverified audio position or assume completion of changed content.

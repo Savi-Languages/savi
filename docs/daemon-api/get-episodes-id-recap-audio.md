@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_recap_audio`
+- **Handler:** `crates/savi-daemon/src/http/recap_routes.rs::get_recap_audio`
 
 ## Request
 

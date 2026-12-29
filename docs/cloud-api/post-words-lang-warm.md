@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::post_words_warm`
+- **Handler:** `crates/savi-cloud/src/routes/words.rs::post_words_warm`
 
 ## Request
 

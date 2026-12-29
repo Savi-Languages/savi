@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_tokenize`
+- **Handler:** `crates/savi-daemon/src/http/dictionary.rs::post_tokenize`
 
 ## Request
 

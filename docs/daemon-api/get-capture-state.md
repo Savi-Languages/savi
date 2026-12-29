@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`), or the pinned owner's Supabase JWT (header only) — the same [auth middleware](README.md#auth--posture) as every route
-- **Handler:** `crates/savi-daemon/src/lib.rs::get_capture_state`
+- **Handler:** `crates/savi-daemon/src/http/capture_start.rs::get_capture_state`
 
 ## Implementation status
 
@@ -51,9 +51,9 @@ Path params: None. Query params: None. No body.
 **When a session disappears.** Two ways, and the second is the one a client cannot otherwise observe:
 
 1. **Finished.** [`POST /v2/capture/finish`](./post-capture-finish.md) takes the session out of the registry (`CaptureManager::take`) before any stitching starts, so the session is gone from this response whether the stitch then succeeds or fails.
-2. **Swept.** `lib.rs::sweep_orphan_captures` runs every 5 minutes (`ORPHAN_SWEEP_EVERY`) and runs the same finish for any session with no activity — ops, chunks, subtitle batches, or watched-line events — for **90 minutes** (`ORPHAN_IDLE`). This only fires when the browser went away without finishing (quit/crash/sleep). A swept session that *can't* finish (empty — no subtitles, no segments) is still released from the registry, so it stops being reported either way; its working dir stays on disk for a future resume.
+2. **Swept.** `crates/savi-daemon/src/http/router.rs::serve` schedules `crates/savi-daemon/src/http/capture_finish.rs::sweep_orphan_captures` every 5 minutes (`ORPHAN_SWEEP_EVERY`) and runs the same finish for any session with no activity — ops, chunks, subtitle batches, or watched-line events — for **90 minutes** (`ORPHAN_IDLE`). This only fires when the browser went away without finishing (quit/crash/sleep). A swept session that *can't* finish (empty — no subtitles, no segments) is still released from the registry, so it stops being reported either way; its working dir stays on disk for a future resume.
 
-Both transitions are covered by `crates/savi-daemon/src/tests.rs`: `capture_state_reports_open_sessions_and_forgets_finished_ones` (absent before start → present with the matching `captureId` while open → absent after finish) and `capture_state_stops_reporting_a_session_the_daemon_swept` (a session the daemon reaped on its own is no longer reported, with nobody having called finish).
+Both transitions are covered by `crates/savi-daemon/src/tests/capture_sessions.rs`: `capture_state_reports_open_sessions_and_forgets_finished_ones` (absent before start → present with the matching `captureId` while open → absent after finish) and `capture_state_stops_reporting_a_session_the_daemon_swept` (a session the daemon reaped on its own is no longer reported, with nobody having called finish).
 
 A stale client that keeps sending ops for a swept session gets [`sessionGone`](./post-capture-playback-state.md) and restarts the capture; this route is how it can find out *without* sending an op first.
 

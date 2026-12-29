@@ -6,6 +6,8 @@ account to that owner. A LAN token alone returns 403. Embedded mining also
 requires an owner-attributed outbox. The caller checks cloud eligibility
 before submitting the request. The daemon validates the owner locally.
 
+- **Handler:** `crates/savi-daemon/src/target_mining.rs::mine_target`
+
 Body fields are `account`, `episodeId`, `tmdb`, `lineStartMs`, `occurredAtMs`,
 `lang`, `lineText`, `surface`, `lemma`, optional `reading`, `gloss`,
 `imageBase64`, `exportToAnki` and the decision fields `eligible` and

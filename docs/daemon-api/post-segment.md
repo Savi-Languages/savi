@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`); account identity via `X-Savi-Account` (see [Auth & posture](./README.md#auth--posture))
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_segment`
+- **Handler:** `crates/savi-daemon/src/http/dictionary.rs::post_segment`
 
 ## Request
 
@@ -34,7 +34,7 @@ JSON body (`SegmentBody`):
 `ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback — and a fallback names its reason in `unavailable`: `noAccount` \| `accountMismatch` \| `accountUnverified` (the request's account state, see [Auth & posture](./README.md#auth--posture)) or `provider` (a verified identity was relayed; the cloud failed, or the split didn't reconcile). The shape of `tokens` depends on `ai`:
 
 - `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v2/tokenize`).
-- `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
+- `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment/segmentation.rs`): the `AnnotatedToken` triple plus optional context fields.
 
 | Field | Type | Notes |
 | --- | --- | --- |

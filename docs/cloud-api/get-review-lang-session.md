@@ -6,7 +6,7 @@
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/routes.rs::get_review_session`
+- **Handler:** `crates/savi-cloud/src/routes/review_session.rs::get_review_session`
 
 ## Request
 

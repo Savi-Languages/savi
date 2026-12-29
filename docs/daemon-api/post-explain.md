@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`); account identity via `X-Savi-Account` (see [Auth & posture](./README.md#auth--posture))
-- **Handler:** `crates/savi-daemon/src/lib.rs::post_explain`
+- **Handler:** `crates/savi-daemon/src/http/dictionary.rs::post_explain`
 
 ## Request
 

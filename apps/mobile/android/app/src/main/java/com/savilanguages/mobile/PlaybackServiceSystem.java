@@ -127,6 +127,7 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
   /** One fully materialized successor lets Media3 cross an episode boundary
    *  even while Android has frozen the WebView behind the lock screen. */
   PlaybackResume queued;
+  boolean awaitingSuccessor;
   boolean notifiedPlaying=false;
   final Handler timer = new Handler(Looper.getMainLooper());
   AudioFocusRequest focus;

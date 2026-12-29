@@ -2,11 +2,11 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `DELETE /v2/media/simulations/{id}` — same handler (`crates/savi-cloud/src/shows.rs::delete_simulation`). New callers should use [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `DELETE /v2/media/simulations/{id}` — same handler (`crates/savi-cloud/src/shows/simulations.rs::delete_simulation`). New callers should use [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
-- **Handler:** `crates/savi-cloud/src/shows.rs::delete_simulation`
+- **Handler:** `crates/savi-cloud/src/shows/simulations.rs::delete_simulation`
 
 ## Response
 

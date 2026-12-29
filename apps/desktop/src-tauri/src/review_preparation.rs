@@ -2,77 +2,30 @@
 //! Runs without a Review window. Files remain the retry source until every
 //! batch is accepted; an interrupted upload is replayed with deterministic cue
 //! IDs.
+
+mod cues;
+mod receipts;
+
+use cues::{compatible_manifest, cue_batch};
+use receipts::{
+    account_namespace, fingerprint, persist_revisions, receipt_matches,
+    retry_delay,
+};
+
 use crate::cloud_sync::SyncState;
+
 use base64::Engine;
+
 use serde_json::{json, Value};
+
 use sha2::{Digest, Sha256};
+
 use std::{collections::HashMap, sync::Arc, time::Duration};
+
 use tauri::{AppHandle, Emitter};
+
 use tauri_plugin_http::reqwest;
 
-fn cue_batch(episode: &Value, sidecar: &Value) -> Vec<Value> {
-    if episode["lang"] != "ja" || sidecar["lang"] != "ja" {
-        return vec![];
-    }
-    let Some(lines) = sidecar["lines"].as_array() else {
-        return vec![];
-    };
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| {
-            let start = line["sourceStartMs"].as_i64()?;
-            let duration =
-                line["endMs"].as_i64()? - line["startMs"].as_i64()?;
-            let text = line["text"].as_str()?;
-            if start < 0
-                || duration <= 0
-                || duration > 120000
-                || text.trim().is_empty()
-                || text.len() > 4000
-            {
-                return None;
-            }
-            Some(json!({"lang":"ja","episodeId":episode["captureId"].as_str()
-            .or(episode["id"].as_str())?,
-            "show":episode["show"].as_str().unwrap_or(""),
-                "episodeTitle":episode["title"].as_str().unwrap_or(""),
-            "lineStartMs":start,"lineEndMs":start+duration,"lineText":text,
-            "context":lines[i.saturating_sub(2)..i].iter()
-            .filter_map(|l|l["text"].as_str()).filter(|s|s.len()<=4000)
-            .collect::<Vec<_>>(),
-            "kind":"hover","focus":"","meaning":"","reason":"","dwellMs":0}))
-        })
-        .collect()
-}
-fn retry_delay(attempts: u32) -> u64 {
-    30u64
-        .saturating_mul(1u64 << attempts.saturating_sub(1).min(7))
-        .min(3600)
-}
-fn compatible_manifest(current: &Value, ids: &[String]) -> bool {
-    current["deleted"] != true
-        && current["revision"].as_i64().is_some_and(|v| v > 0)
-        && current["analysisIds"].as_array().is_some_and(|old| {
-            old.len() == ids.len()
-                && old.iter().all(|id| {
-                    id.as_str()
-                        .is_some_and(|id| ids.iter().any(|new| new == id))
-                })
-        })
-}
-fn fingerprint(value: &Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
-}
-fn receipt_matches(
-    receipts: &HashMap<String, String>,
-    key: &str,
-    summary: &Value,
-) -> bool {
-    receipts
-        .get(key)
-        .is_some_and(|saved| saved == &fingerprint(summary))
-}
 async fn get(
     client: &reqwest::Client,
     url: String,
@@ -92,33 +45,6 @@ async fn get(
     serde_json::from_str(&body).map_err(|_| ())
 }
 
-// This is a cache namespace only. Every cloud request is still authenticated by
-// the server. Rotating an access token must not re-upload the entire library.
-fn account_namespace(token: &str) -> Option<String> {
-    let body = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(token.split('.').nth(1)?)
-        .ok()?;
-    let claims: Value = serde_json::from_slice(&body).ok()?;
-    Some(format!(
-        "{}:{}",
-        claims["iss"].as_str()?,
-        claims["sub"].as_str()?
-    ))
-}
-fn persist_revisions<T: serde::Serialize>(
-    path: &std::path::Path,
-    revisions: &T,
-) -> std::io::Result<()> {
-    use std::io::Write;
-    let temporary = path.with_extension("tmp");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut file = std::fs::File::create(&temporary)?;
-    file.write_all(&serde_json::to_vec(revisions)?)?;
-    file.sync_all()?;
-    std::fs::rename(temporary, path)
-}
 fn upload_allowed(settings: &Value) -> bool {
     settings["settings"]["saviBackgroundReview"]["value"] == true
         && settings["settings"]["transcriptSync"]["value"]["enabled"] == true
@@ -483,111 +409,6 @@ pub fn spawn(
         }
     });
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn local_transcripts_require_explicit_sync_consent() {
-        for consent in [Value::Null, json!({"enabled":false}), json!(true)] {
-            assert!(!upload_allowed(&json!({"settings":{
-                "saviBackgroundReview":{"value":true},
-                 "transcriptSync":{"value":consent}
-            }})));
-        }
-        assert!(upload_allowed(&json!({"settings":{
-            "saviBackgroundReview":{"value":true},
-             "transcriptSync":{"value":{"enabled":true}}
-        }})));
-        assert!(!upload_allowed(
-            &json!({"settings":{"transcriptSync":{"value":{"enabled":true}}}})
-        ));
-    }
 
-    #[test]
-    fn source_conflict_receipts_survive_restart_and_retry_on_change() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("conflicts.json");
-        let summary = json!({"id":"one","sidecarRevision":1});
-        let receipts = HashMap::from([("a".to_owned(), fingerprint(&summary))]);
-        persist_revisions(&path, &receipts).unwrap();
-        let restored =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert!(receipt_matches(&restored, "a", &summary));
-        assert!(!receipt_matches(
-            &restored,
-            "a",
-            &json!({"id":"one","sidecarRevision":2})
-        ));
-        assert!(!receipt_matches(&restored, "other-account", &summary));
-        assert_eq!(
-            fingerprint(&json!("hello")),
-            "5aa762ae383fbb727af3c7a36d4940a5b8c40a989452d2304fc958ff3f354e7a"
-        );
-    }
-    #[test]
-    fn retries_back_off_and_conflicts_never_replace_divergent_sources() {
-        assert_eq!(retry_delay(1), 30);
-        assert_eq!(retry_delay(20), 3600);
-        let ids = vec!["a".into(), "b".into()];
-        assert!(compatible_manifest(
-            &json!({"revision":2,"analysisIds":["a","b"]}),
-            &ids
-        ));
-        assert!(!compatible_manifest(
-            &json!({"revision":2,"analysisIds":["a"]}),
-            &ids
-        ));
-        assert!(!compatible_manifest(
-            &json!({"revision":2,"analysisIds":["c"]}),
-            &ids
-        ));
-        assert!(!compatible_manifest(
-            &json!({"revision":2,"analysisIds":[],"deleted":true}),
-            &ids
-        ));
-    }
-    #[test]
-    fn revision_cursors_survive_restart_and_keep_other_accounts() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("revisions.json");
-        let mut cursors: HashMap<String, i64> = HashMap::from([
-            ("account-a:source".into(), 1),
-            ("account-b:source".into(), 3),
-        ]);
-        persist_revisions(&path, &cursors).unwrap();
-        cursors.insert("account-a:source".into(), 2);
-        persist_revisions(&path, &cursors).unwrap();
-        let restored: HashMap<String, i64> =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(restored["account-a:source"], 2);
-        assert_eq!(restored["account-b:source"], 3);
-    }
-    #[test]
-    fn source_timeline_and_context_survive_preparation_without_interest() {
-        let e = json!({
-            "id":"show/one",
-            "captureId":"netflix_123",
-            "lang":"ja",
-            "title":"episode"
-        });
-        let s = json!({"lang":"ja",
-            "lines":[{"text":"前","sourceStartMs":1000,"startMs":0,"endMs":1000},
-        {"text":"食べない","sourceStartMs":9000,"startMs":1000,"endMs":2500}]});
-        let lines = cue_batch(&e, &s);
-        assert_eq!(lines[1]["lineStartMs"], 9000);
-        assert_eq!(lines[1]["lineEndMs"], 10500);
-        assert_eq!(lines[1]["context"], json!(["前"]));
-        assert_eq!(lines[1]["episodeId"], "netflix_123");
-        assert_eq!(lines[1]["dwellMs"], 0);
-    }
-    #[test]
-    fn absent_source_times_and_wrong_languages_are_not_guessed() {
-        let e = json!({"id":"one","lang":"ja"});
-        let s = json!({
-            "lang":"ja",
-            "lines":[{"text":"文","startMs":0,"endMs":1000}]
-        });
-        assert!(cue_batch(&e, &s).is_empty());
-        assert!(cue_batch(&json!({"id":"one","lang":"en"}), &s).is_empty());
-    }
-}
+#[cfg(test)]
+mod tests;

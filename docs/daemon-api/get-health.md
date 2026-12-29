@@ -6,7 +6,7 @@
 
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** LAN token (`Authorization: Bearer <token>` or `?token=`) or the pinned owner's Supabase JWT (header only) — see [`POST /v2/auth/trust`](post-auth-trust.md)
-- **Handler:** `crates/savi-daemon/src/lib.rs` (inline closure in `build_router`)
+- **Handler:** inline in `crates/savi-daemon/src/http/router.rs::build_router`
 
 ## Request
 
