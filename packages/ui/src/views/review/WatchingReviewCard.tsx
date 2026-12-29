@@ -1,3 +1,4 @@
+import { visibleGrades } from "../../lib/gradeDisplay";
 import { frontAudioEnabled, saveCardDisplay } from "../../lib/reviewCard";
 import { speechAvailable } from "../../lib/speech";
 import ReviewLineMeaning from "../ReviewLineMeaning";
@@ -31,6 +32,8 @@ interface WatchingReviewCardProps {
   busy: boolean;
   markingKnown: boolean;
   rate(rating: string): Promise<void>;
+  production: boolean;
+  gradeCard(grade: number): void;
   answer: {
     revealed: boolean;
     translation: WatchingTranslation;
@@ -55,6 +58,8 @@ export function WatchingReviewCard({
   busy,
   markingKnown,
   rate,
+  production,
+  gradeCard,
   answer,
   audio,
   cardDisplay,
@@ -81,7 +86,9 @@ export function WatchingReviewCard({
       <div className="due-face">
         <div className="review-front flex flex-col gap-2">
           {!revealed && item.focus && item.learningKind !== "listening" && (
-            <p className="due-prompt">What does this mean?</p>
+            <p className="due-prompt">
+              {production ? "How do you say this?" : "What does this mean?"}
+            </p>
           )}
           <div className="due-word flex flex-wrap items-center gap-2">
             <h2
@@ -90,7 +97,9 @@ export function WatchingReviewCard({
             >
               {item.learningKind === "listening" && !revealed
                 ? "What did you hear?"
-                : item.focus || "What does this line mean?"}
+                : production && !revealed
+                  ? item.meaning
+                  : item.focus || "What does this line mean?"}
             </h2>
             {!revealed && (
               <button
@@ -120,7 +129,7 @@ export function WatchingReviewCard({
 
         {(revealed ||
           item.learningKind === "listening" ||
-          frontAudioEnabled()) &&
+          (!production && frontAudioEnabled())) &&
           (hasReviewTiming(item) || speechAvailable()) && (
             <div className="due-audio grid gap-2">
               {hasReviewTiming(item) && (
@@ -292,35 +301,27 @@ export function WatchingReviewCard({
         <div className="episode-grades">
           {!item.dismissed && (
             <div className="coast-grades">
-              <button
-                data-grade="1"
-                aria-label="Forgot. Review again soon, about 10 minutes"
-                disabled={busy}
-                onClick={() =>
-                  void rate(
-                    (item.state ?? "scheduled") === "scheduled"
-                      ? "again"
-                      : "episode_again",
-                  )
-                }
-              >
-                Forgot
-                <small>About 10 minutes</small>
-              </button>
-              <button
-                data-grade="3"
-                aria-label="I remembered it"
-                disabled={busy}
-                onClick={() =>
-                  void rate(
-                    (item.state ?? "scheduled") === "scheduled"
-                      ? "good"
-                      : "episode_good",
-                  )
-                }
-              >
-                Remembered
-              </button>
+              {visibleGrades().map(({ rating, key, label }) => (
+                <button
+                  key={rating}
+                  data-grade={rating}
+                  aria-keyshortcuts={key}
+                  aria-label={
+                    rating === 3
+                      ? "I remembered it"
+                      : rating === 1
+                        ? "Forgot. Review again soon, about 10 minutes"
+                        : label
+                  }
+                  disabled={busy}
+                  onClick={() => gradeCard(rating)}
+                >
+                  {label}
+                  {rating === 1 && visibleGrades().length === 2 && (
+                    <small>About 10 minutes</small>
+                  )}
+                </button>
+              ))}
             </div>
           )}
         </div>

@@ -335,3 +335,15 @@ describe("formatRuntime", () => {
     expect(formatRuntime(0)).toBe("0m");
   });
 });
+
+it("does not rank missing speech as slow or include it under a cap", () => {
+  const sims = [
+    sim({ id: "silent", speakingMs: 0, wordsPerMinute: 0 }),
+    sim({ id: "spoken" }),
+  ];
+  const sort = { key: "wordsPerMinute", dir: "asc" } as const;
+  expect(sortAndFilter(sims, sort, NO_FILTERS)[0].id).toBe("spoken");
+  expect(
+    sortAndFilter(sims, sort, { ...NO_FILTERS, maxWpm: 140 }).map((s) => s.id),
+  ).toEqual(["spoken"]);
+});

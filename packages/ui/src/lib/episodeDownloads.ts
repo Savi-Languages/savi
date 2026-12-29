@@ -8,6 +8,8 @@ export interface DownloadCursor {
   captureId: string;
 }
 export interface EpisodeDownloads {
+  storageBytes?(): Promise<number>;
+  savedSidecar?(episode: LibraryEpisode): Promise<import("./types").Sidecar>;
   /** Publish a verified batch in one index update. */
   preserve?(
     episodes: DriveEpisode[],

@@ -4,6 +4,7 @@ import { matchesLanguage } from "../../lib/languageTag";
 import { learnerKey, observe } from "../../lib/localEvidence";
 import { offlineReadingDictionary } from "../../lib/offlineReadingDictionary";
 import { readerDictionary } from "../../lib/readerDictionary";
+import { verifiedReading } from "../../lib/readerPronunciation";
 import { readingExpression } from "../../lib/readingExpression";
 import type { ReadingStudyCache } from "../../lib/readingStudyCache";
 import type { DictResponse } from "../../lib/types";
@@ -91,7 +92,7 @@ export function useWordDictionary(
             onSelect({
               ...readingExpression(match.term, token.textOffset, tokens),
               expressionBase: token,
-              reading: match.entries[0]?.readings[0],
+              reading: verifiedReading({ text: match.term }, match),
             });
             return;
           }

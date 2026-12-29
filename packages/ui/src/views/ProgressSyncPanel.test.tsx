@@ -156,3 +156,22 @@ it("reports listening events that need repair", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
   expect(await screen.findByText(/needs sync repair/)).toBeTruthy();
 });
+
+it("hides pending books after switching accounts offline", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));
+  await new ReadingRepository().add(doc);
+  const view = render(<ProgressSyncPanel />);
+  await screen.findByText("Waiting to sync · 1 book");
+
+  api.setToken("dev:other-learner");
+  positions.setUser("other-learner");
+  view.rerender(<ProgressSyncPanel />);
+  expect(screen.queryByText("Waiting to sync · 1 book")).toBeNull();
+  await screen.findByText("No changes waiting to upload.");
+
+  api.setToken("dev:learner");
+  positions.setUser("learner");
+  view.rerender(<ProgressSyncPanel />);
+  await screen.findByText("Waiting to sync · 1 book");
+});

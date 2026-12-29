@@ -14,9 +14,7 @@
 //                               real 206 range slices from it (iOS <audio>
 //                               sends Range requests — see rangeResponse.ts);
 //                               otherwise plain network passthrough.
-//   /v2/*                    → network-first; offline fallback to the cached
-//                               sidecar for downloaded episodes (and refresh
-//                               the cached sidecar on successful fetches).
+//   /v2/*                    → prefer a saved transcript alongside its audio.
 //   same-origin /assets/*     → cache-first (Vite content-hashes these).
 //   same-origin navigations   → network-first with cached-shell fallback.
 //   everything else           → untouched (falls through to the network).
@@ -28,12 +26,7 @@
 
 import { driveAudioFileId } from "./lib/driveAudioPath";
 import { createDriveAudioProxy } from "./lib/driveProxy";
-import {
-  audioPath,
-  episodeCacheName,
-  matchByPathname,
-  sidecarPath,
-} from "./lib/episodeCache";
+import { savedPair } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
 import {
   DRIVE_AUDIO_SCOPE,
@@ -140,14 +133,25 @@ sw.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (
+    (url.searchParams.get("original") === "1" || request.cache === "reload") &&
+    (AUDIO_RE.test(url.pathname) || SIDECAR_RE.test(url.pathname))
+  )
+    return;
   const audioMatch = AUDIO_RE.exec(url.pathname);
   if (audioMatch) {
-    event.respondWith(serveAudio(request, decodeURIComponent(audioMatch[1])));
+    event.respondWith(
+      serveAudio(
+        request,
+        decodeURIComponent(audioMatch[1]),
+        url.searchParams.get("capture"),
+      ),
+    );
     return;
   }
 
   if (url.pathname.startsWith("/v2/")) {
-    event.respondWith(serveApi(request, url.pathname));
+    event.respondWith(serveApi(request, url));
     return;
   }
 
@@ -210,76 +214,40 @@ async function driveFetch(
 async function serveAudio(
   request: Request,
   episodeId: string,
+  captureId: string | null,
 ): Promise<Response> {
-  const cacheName = episodeCacheName(episodeId);
-  if (await sw.caches.has(cacheName)) {
-    const cache = await sw.caches.open(cacheName);
-    const cached = await matchByPathname(cache, audioPath(episodeId));
-    if (cached) {
-      // Cache.match returns a fresh copy each call, so consuming it is safe.
-      const body = await cached.arrayBuffer();
-      const built = buildRangeResponse(
-        body,
-        request.headers.get("range"),
-        cached.headers.get("content-type"),
-      );
-      return new Response(built.body, {
-        status: built.status,
-        statusText: built.statusText,
-        headers: built.headers,
-      });
-    }
+  const cached = (await savedPair(sw.caches, episodeId, captureId))?.audio;
+  if (cached) {
+    // Cache.match returns a fresh copy each call, so consuming it is safe.
+    const body = await cached.arrayBuffer();
+    const built = buildRangeResponse(
+      body,
+      request.headers.get("range"),
+      cached.headers.get("content-type"),
+    );
+    return new Response(built.body, {
+      status: built.status,
+      statusText: built.statusText,
+      headers: built.headers,
+    });
   }
   return fetch(request);
 }
 
-/**
- * JSON API: network-first. Successful sidecar fetches refresh an existing
- * download's copy (never create one); offline sidecar requests fall back to
- * the downloaded copy.
- */
-async function serveApi(request: Request, pathname: string): Promise<Response> {
-  const sidecarMatch = SIDECAR_RE.exec(pathname);
-  const episodeId = sidecarMatch ? decodeURIComponent(sidecarMatch[1]) : null;
-
-  try {
-    const response = await fetch(request);
-    if (episodeId !== null && response.ok) {
-      await refreshSidecar(episodeId, response.clone());
-    }
-    return response;
-  } catch (err) {
-    if (episodeId !== null) {
-      const fallback = await cachedSidecar(episodeId);
-      if (fallback) return fallback;
-    }
-    throw err;
+/** A saved transcript belongs to the same revision as its audio. */
+async function serveApi(request: Request, url: URL): Promise<Response> {
+  const match = SIDECAR_RE.exec(url.pathname);
+  if (match) {
+    const saved = (
+      await savedPair(
+        sw.caches,
+        decodeURIComponent(match[1]),
+        url.searchParams.get("capture"),
+      )
+    )?.sidecar;
+    if (saved) return saved;
   }
-}
-
-async function cachedSidecar(episodeId: string): Promise<Response | undefined> {
-  if (!(await sw.caches.has(episodeCacheName(episodeId)))) return undefined;
-  const cache = await sw.caches.open(episodeCacheName(episodeId));
-  return matchByPathname(cache, sidecarPath(episodeId));
-}
-
-async function refreshSidecar(
-  episodeId: string,
-  response: Response,
-): Promise<void> {
-  try {
-    if (!(await sw.caches.has(episodeCacheName(episodeId)))) return;
-    const cache = await sw.caches.open(episodeCacheName(episodeId));
-    // Re-put under the existing (normalized, token-free) key.
-    for (const key of await cache.keys()) {
-      if (new URL(key.url).pathname === sidecarPath(episodeId)) {
-        await cache.put(key, response);
-        return;
-      }
-    }
-  } catch {
-    // Refresh is best-effort; the page already has the network response.
-  }
+  return fetch(request);
 }
 
 /** Hashed build assets are immutable: cache hit wins, misses fill the cache. */

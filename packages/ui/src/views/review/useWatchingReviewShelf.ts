@@ -1,7 +1,8 @@
+import { episodeSet } from "../../lib/reviewPreferences";
 import type { RefObject } from "react";
 import { useCallback, useRef, useState } from "react";
 import { guardAccount } from "../../lib/accountSubject";
-import { api } from "../../lib/instances";
+import { api, queue } from "../../lib/instances";
 import {
   legacyShelfPage,
   reviewShelfUrl,
@@ -47,7 +48,7 @@ export function useWatchingReviewShelf(
   const legacyItems = useRef<WatchReviewItem[] | null>(null);
   const legacyLoad = useRef<Promise<void> | null>(null);
   const pageLifetime = useRef(new AbortController());
-  const fetchPage = useCallback(
+  const fetchBatch = useCallback(
     async (
       query: ShelfQuery,
       signal = pageLifetime.current.signal,
@@ -75,6 +76,23 @@ export function useWatchingReviewShelf(
       }
     },
     [downloadForSession],
+  );
+  const fetchPage = useCallback(
+    async (
+      query: ShelfQuery,
+      signal?: AbortSignal,
+      onPreparing?: () => void,
+    ) => {
+      if (!query.episode || query.ids)
+        return fetchBatch(query, signal, onPreparing);
+      const pending = await queue.pendingEpisodeGrades();
+      return episodeSet(
+        (part) => fetchBatch(part, signal, onPreparing),
+        query,
+        pending,
+      );
+    },
+    [fetchBatch],
   );
   function refreshAfterAdding() {
     if (legacyItems.current)

@@ -95,3 +95,43 @@ dialog.coast-dialog[open] .encounter > button {
   padding: 12px 0;
   font-size: 14px;
 }
+.encounter article:focus {
+  outline: 2px solid var(--coast-focus);
+}
+.coast-word-timeline {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.coast-word-timeline ol {
+  list-style: none;
+  padding: 0;
+}
+.coast-word-timeline p {
+  margin: 12px 0;
+}
+.coast-word-timeline > small {
+  margin-top: 10px;
+}
+.coast-word-timeline li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  border-top: 1px solid var(--coast-line);
+}
+.coast-word-timeline dd {
+  margin-left: 12px;
+  text-align: right;
+}
+.coast-word-timeline small {
+  display: block;
+  font-size: 13px;
+}
+dialog.coast-dialog[open] .coast-word-timeline button {
+  min-height: 44px;
+  padding: 0 12px;
+  background: var(--coast-wash);
+  color: var(--coast-focus);
+  font-weight: 550;
+  border-radius: 12px;
+}

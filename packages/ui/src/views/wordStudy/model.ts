@@ -44,7 +44,7 @@ export interface StudyProps {
   cardEpisodeId?: string;
   sentence: ReadingSentence;
   passages?: readonly { text: string }[];
-  selection: { index: number; token?: ReadingToken };
+  selection: { index: number; sourceIndex?: number; token?: ReadingToken };
   onSelect: (token: ReadingToken) => void;
   tokens: ReadingToken[];
   bookmarked?: boolean;

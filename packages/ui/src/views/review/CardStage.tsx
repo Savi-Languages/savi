@@ -364,6 +364,10 @@ export function CardStage({
           onDisplayChange={updateDisplay}
           lang={lang}
           word={card.lemma}
+          surface={shown?.surface}
+          context={Array.from(line?.context?.join("\n") ?? "")
+            .slice(0, 6000)
+            .join("")}
           reading={rich?.reading}
           source={line?.episode.title ?? ""}
           sentence={line?.text ?? ""}

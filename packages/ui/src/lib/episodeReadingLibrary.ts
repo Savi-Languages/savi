@@ -16,7 +16,7 @@ import {
   readingEpisodeKey,
 } from "./episodeReading";
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
-import type { ReadingRecord } from "./reading";
+import type { ReadingRecord, ReadingSentence } from "./reading";
 import type { Sidecar, SyncManifest } from "./types";
 import {
   resolveAudioUrl,
@@ -214,6 +214,7 @@ export async function episodeStudySubtitles(
 export async function prepareEpisodeReading(
   repository: ReadingRepository,
   ep: LibraryEpisode,
+  requiredCue?: ReadingSentence,
 ): Promise<ReadingRecord> {
   check(repository);
   const chosen = await chooseAudioSource(ep);
@@ -243,6 +244,26 @@ export async function prepareEpisodeReading(
     );
   } catch (e) {
     if (raw === null) throw e;
+    document = await buildEpisodeReading(
+      ep,
+      s,
+      null,
+      before === after ? before : null,
+    );
+  }
+  if (
+    raw !== null &&
+    requiredCue &&
+    !document.sentences.some(
+      (s) =>
+        s.sourceCue?.index === requiredCue.sourceCue?.index &&
+        s.sourceCue?.startMs === requiredCue.sourceCue?.startMs &&
+        s.startMs === requiredCue.startMs &&
+        s.endMs === requiredCue.endMs &&
+        s.text === requiredCue.text,
+    )
+  ) {
+    // The full subtitle track can differ from the line that was recorded.
     document = await buildEpisodeReading(
       ep,
       s,

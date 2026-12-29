@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import WatchingReview from "./WatchingReview";
 
 const mocks = vi.hoisted(() => ({
+  enqueue: vi.fn(async () => {}),
   request: vi.fn(),
   putSetting: vi.fn(),
   reviewAudio: vi.fn(),
@@ -19,7 +20,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("../lib/instances", () => ({
-  queue: { currentOwner: () => null },
+  drainSoon: vi.fn(),
+  queue: {
+    currentOwner: () => "test",
+    currentScope: () => '["http://local","test"]',
+    pendingEpisodeGrades: async () => new Set(),
+    enqueue: mocks.enqueue,
+  },
   daemonApi: {
     hasBaseUrl: true,
     baseUrl: "http://daemon",
@@ -28,6 +35,8 @@ vi.mock("../lib/instances", () => ({
     getEpisodes: async () => ({ episodes: [], warnings: [] }),
   },
   api: {
+    baseUrl: "http://local",
+    token: "dev:test",
     showPoster: async () => ({ posterUrl: null, backdropUrl: null }),
     getSettings: async () => ({
       settings: { saviRecordedHistoryComplete: { value: true } },

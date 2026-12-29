@@ -420,7 +420,11 @@ export default function ReviewCardDetails({
           <button
             className="episode-detail-trigger"
             aria-haspopup="dialog"
-            onClick={() => showDetail(item.id)}
+            onClick={(event) => {
+              // A WebKit tap can open the sheet without focusing its trigger.
+              event.currentTarget.focus({ preventScroll: true });
+              showDetail(item.id);
+            }}
           >
             Card details
           </button>
@@ -442,6 +446,9 @@ export default function ReviewCardDetails({
             reading={reading}
             source={item.episodeTitle || item.show}
             sentence={item.lineText}
+            context={Array.from(studyContext || item.context?.join("\n") || "")
+              .slice(0, 6000)
+              .join("")}
             meaning={item.meaning ?? ""}
           >
             <div className="review-followup episode-detail-content">

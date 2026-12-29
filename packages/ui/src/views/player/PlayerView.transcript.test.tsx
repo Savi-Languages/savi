@@ -14,6 +14,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import PlayerView from "../PlayerView";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 installPlayerFixture();
@@ -58,6 +59,145 @@ describe("PlayerView transcript tools", () => {
       });
     },
   );
+
+  it("keeps only the replacement transcript's translation", async () => {
+    const source = await import("../../lib/audioSource");
+    const { SubtitleTranslationLoader } =
+      await import("../../lib/subtitleTranslation");
+    const sidecar = await source.resolveSidecar(episode);
+    const load = vi.spyOn(SubtitleTranslationLoader.prototype, "load");
+    const fetch = vi.spyOn(source, "resolveSidecar");
+    let finish!: (value: string) => void;
+    const first = new Promise<string>((resolve) => (finish = resolve));
+    try {
+      fetch
+        .mockResolvedValueOnce({ ...sidecar, captionTrust: "auto" })
+        .mockResolvedValueOnce({ ...sidecar, captionTrust: "human" });
+      load.mockReturnValueOnce(first).mockResolvedValue("New translation");
+      localStorage.removeItem("savi.player.translations");
+      const { rerender } = await mount({
+        selected: { ...episode, lang: "en" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Player settings" }));
+      fireEvent.click(screen.getByText("Transcript display"));
+      expect(await screen.findByText("Auto-generated captions")).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("switch", { name: "Show translations" }),
+      );
+      expect(load).toHaveBeenCalledWith("es", "en", "hola");
+      load.mockClear();
+      rerender(
+        <PlayerView
+          episode={{ ...episode, captureId: "cap-2" }}
+          onBack={() => {}}
+          onSynthesis={() => {}}
+        />,
+      );
+      await flush();
+      expect(load).toHaveBeenCalledWith("es", "en", "hola");
+      await act(async () => finish("Old translation"));
+      expect(screen.queryByText("Old translation")).toBeNull();
+      expect(screen.getAllByText("New translation")).toHaveLength(3);
+    } finally {
+      localStorage.removeItem("savi.player.translations");
+      load.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it("never caches late translations from a replaced track", async () => {
+    const { api } = await import("../../lib/instances");
+    const { ReadingStudyCache } = await import("../../lib/readingStudyCache");
+    const cache = new Map<string, string>();
+    const read = vi
+      .spyOn(ReadingStudyCache.prototype, "translation")
+      .mockImplementation(async (_from, _to, text) => cache.get(text));
+    const save = vi
+      .spyOn(ReadingStudyCache.prototype, "saveTranslation")
+      .mockImplementation(async (_from, _to, text, value) => {
+        cache.set(text, value);
+        return true;
+      });
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => (release = resolve));
+    const translate = vi.mocked(api.translate);
+    translate.mockImplementationOnce(async () => {
+      await first;
+      return { text: "Old translation", provider: "fixture" };
+    });
+    translate.mockResolvedValue({ text: "Current", provider: "fixture" });
+    try {
+      playerMocks.state.lineCount = 1;
+      localStorage.setItem("savi.player.translations", "1");
+      const { rerender } = await mount();
+      expect(translate).toHaveBeenCalledWith("hola", "en", "es");
+      const switchTo = (captureId: string) =>
+        rerender(
+          <PlayerView
+            episode={{ ...episode, captureId }}
+            onBack={() => {}}
+            onSynthesis={() => {}}
+          />,
+        );
+      switchTo("second");
+      expect(await screen.findByText("Current")).toBeTruthy();
+      await act(async () => release());
+      expect(screen.queryByText("Old translation")).toBeNull();
+      switchTo("third");
+      await flush();
+      expect(cache.get("hola")).toBe("Current");
+      expect(screen.getByText("Current")).toBeTruthy();
+      expect(translate).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      localStorage.removeItem("savi.player.translations");
+      translate.mockReset();
+      read.mockRestore();
+      save.mockRestore();
+    }
+  });
+
+  it("keeps a word dialog only on the selected caption track", async () => {
+    const { offlineReadingDictionary } =
+      await import("../../lib/offlineReadingDictionary");
+    const lookup = vi.spyOn(offlineReadingDictionary, "lookup");
+    const longest = vi.spyOn(offlineReadingDictionary, "longest");
+    lookup.mockResolvedValue({ lang: "ja", term: "少佐", entries: [] });
+    longest.mockResolvedValue(null);
+    try {
+      playerMocks.state.firstLine = "少佐の許可。";
+      const selected = { ...episode, source: "daemon" as const, lang: "ja" };
+      const { rerender, container } = await mount({ selected });
+      expect(container.querySelector(".line-text")?.getAttribute("lang")).toBe(
+        selected.lang,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "少佐" }));
+      const dialog = () => screen.queryByRole("dialog", { name: "少佐" });
+      await waitFor(() => expect(dialog()).toBeTruthy());
+      const switchTo = (captureId: string) =>
+        rerender(
+          <PlayerView
+            episode={{ ...selected, captureId }}
+            onBack={() => {}}
+            onSynthesis={() => {}}
+          />,
+        );
+      switchTo("cap-1");
+      await flush();
+      expect(dialog()).toBeTruthy();
+      playerMocks.state.firstLine = "猫です。";
+      switchTo("cap-2");
+      await flush();
+      expect(container.querySelector(".line-text")?.textContent).toContain(
+        playerMocks.state.firstLine,
+      );
+      expect(dialog()).toBeNull();
+    } finally {
+      lookup.mockRestore();
+      longest.mockRestore();
+    }
+  });
 
   it("excludes sound labels from synced listening history", async () => {
     playerMocks.state.firstLine = "（エンジン音）";
@@ -122,11 +262,11 @@ describe("PlayerView transcript tools", () => {
       expect(dialog.textContent).toContain("Show examples and AI explanation");
       expect(dialog.textContent).toContain("Learn this word");
       fireEvent.click(screen.getByRole("button", { name: "Save word" }));
-      expect(
-        (await screen.findByRole("button", { name: "Saved" })).hasAttribute(
-          "disabled",
-        ),
-      ).toBe(true);
+      const bookmark = await screen.findByRole("button", {
+        name: "Remove from Saved",
+      });
+      expect(bookmark.getAttribute("aria-pressed")).toBe("true");
+      expect(bookmark.hasAttribute("disabled")).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: "Learn this word" }));
       expect(
         (await screen.findByRole("button", { name: "In review" })).hasAttribute(

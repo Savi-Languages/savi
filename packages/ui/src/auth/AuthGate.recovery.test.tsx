@@ -85,6 +85,33 @@ it("retries immediately on reconnect and coalesces wake events", async () => {
   expect(screen.getByText("Library and upload loop")).toBeTruthy();
 });
 
+it("ignores late reconnects at Welcome and retries on return", async () => {
+  await mount();
+  let finish!: (settings: typeof accepted) => void;
+  mocks.settings.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to welcome" }));
+  await act(async () => finish(accepted));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60000);
+  });
+  expect(screen.getByText("Try a Japanese story")).toBeTruthy();
+  expect(screen.queryByText("Library and upload loop")).toBeNull();
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  mocks.settings.mockResolvedValue(accepted);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reconnect to this account" }),
+  );
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
 it("offers a distinct manual retry without requiring sign-out", async () => {
   await mount();
   mocks.settings.mockResolvedValue(accepted);

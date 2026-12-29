@@ -1,3 +1,5 @@
+import { learnerKey } from "../../lib/localEvidence";
+import { useCaptionMode } from "../ListeningCaptions";
 import { useAppLang } from "../../lib/appLang";
 import { hasNativePlayback } from "../../lib/playbackElement";
 import { SentencePreview } from "../../lib/sentencePreview";
@@ -34,13 +36,25 @@ export function usePlayerElement({
   const audioBlocked = competingAudio || hideCompactControls;
   const competing = useRef(audioBlocked);
   const appLang = useAppLang();
-  const reportedLang = episode.lang ?? sidecar?.lang;
+  const reportedLang =
+    sidecar?.lang && sidecar.lang !== "und" ? sidecar.lang : episode.lang;
   const sourceLang =
     reportedLang && reportedLang !== "und" ? reportedLang : appLang;
-  return { audioRef, audioBlocked, competing, appLang, sourceLang };
+  const captionControl = useCaptionMode(
+    JSON.stringify([learnerKey(), sourceLang]),
+  );
+  return {
+    audioRef,
+    audioBlocked,
+    competing,
+    appLang,
+    sourceLang,
+    captionControl,
+  };
 }
 
 interface PlaybackSessionOptions {
+  transcript: Pick<ReturnType<typeof usePlayerTranscript>, "sidecar">;
   element: Pick<ReturnType<typeof usePlayerElement>, "audioRef">;
   episode: PlayerViewProps["episode"];
   preview: boolean;
@@ -48,6 +62,7 @@ interface PlaybackSessionOptions {
 }
 
 export function usePlaybackSession({
+  transcript,
   element,
   episode,
   preview,
@@ -69,7 +84,7 @@ export function usePlaybackSession({
       if (audio) subtitleBoundaryRef.current.clear(audio);
       sentencePreviewRef.current?.cancel();
     },
-    [episode.id],
+    [episode.id, transcript.sidecar],
   );
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive

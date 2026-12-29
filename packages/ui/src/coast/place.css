@@ -61,3 +61,13 @@ dialog.coast-dialog[open] .place-choice input[type="radio"] {
   color: var(--coast-muted);
   font-weight: 400;
 }
+
+.coast-place-preview {
+  padding: 16px;
+  background: var(--coast-wash);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.coast-place-preview b {
+  color: var(--coast-ink);
+}

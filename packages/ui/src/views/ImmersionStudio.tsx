@@ -1,3 +1,5 @@
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
+import { useAppLang } from "../lib/appLang";
 import {
   ImmersionPreferences,
   PracticeEpisodeRow,
@@ -18,6 +20,11 @@ import Icon from "./Icon";
 import { toSaviError } from "../lib/saviError";
 
 export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
+  const owner = useStudyAccountRevision();
+  const lang = useAppLang();
+  return <Practice key={JSON.stringify([owner, lang])} onBack={onBack} />;
+}
+function Practice({ onBack }: { onBack: () => void }) {
   const {
     lang,
     busy,
@@ -76,6 +83,8 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
   const { history, saving, moment, savedMoment, saveMoment } = moments;
   const {
     ask,
+    replaceDraft,
+    confirmReplacement,
     practicePrompt,
     response,
     setResponse,
@@ -441,6 +450,9 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   line={line}
                   lang={lang}
                   busy={busy}
+                  replaceDraft={replaceDraft}
+                  confirmReplacement={confirmReplacement}
+                  pause={() => player.current?.pause()}
                   practicePrompt={practicePrompt}
                   response={response}
                   setResponse={setResponse}

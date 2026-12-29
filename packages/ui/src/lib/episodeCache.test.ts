@@ -1,7 +1,7 @@
 // EpisodeCache unit tests against a stubbed CacheStorage (vitest runs in
 // node — Request/Response/Headers come from undici globals, no jsdom).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   EPISODE_CACHE_PREFIX,
   EpisodeCache,
@@ -55,6 +55,10 @@ class FakeCache {
 
   async keys(): Promise<Request[]> {
     return [...this.entries.keys()].map((url) => new Request(url));
+  }
+
+  async delete(key: RequestInfo | URL) {
+    return this.entries.delete(toUrl(key));
   }
 }
 
@@ -493,11 +497,233 @@ it("preserves offline playback and metadata if refreshing fails", async () => {
   };
   const changed = stubFetch({
     ...happyRoutes("ep-1"),
-    [BASE + sidecarPath("ep-1")]: () => new Response("different"),
+    [BASE + sidecarPath("ep-1")]: () =>
+      sidecarResponse({ ...sidecarFixture, title: "Updated" }),
   });
   const full = makeEpisodeCache({ cs, fetchFn: changed.fetchFn });
   await expect(full.downloadEpisode("ep-1")).rejects.toThrow("quota");
   const after = await matchByPathname(cache, sidecarPath("ep-1"));
   expect(await after?.text()).toBe(saved);
   expect(await original.isDownloaded("ep-1")).toBe(true);
+});
+
+it("keeps the capture id and refuses to open an incomplete copy", async () => {
+  const cs = new FakeCacheStorage();
+  const { fetchFn } = stubFetch(happyRoutes("ep-1"));
+  const ec = makeEpisodeCache({ cs, fetchFn });
+  await ec.downloadEpisode("ep-1", "one/日本");
+  expect((await ec.listDownloadedSummaries())[0].captureId).toBe("one/日本");
+  expect(await (await ec.saved("ep-1", "sidecar")).json()).toEqual(
+    sidecarFixture,
+  );
+  await ec.removeDownload("ep-1");
+  await expect(ec.saved("ep-1", "audio")).rejects.toThrow(/unavailable/);
+});
+
+describe("publishing a replacement recording", () => {
+  const id = "show/one";
+  const next = {
+    [BASE + sidecarPath(id)]: () =>
+      sidecarResponse({ ...sidecarFixture, title: "New" }),
+    [BASE + audioPath(id)]: () => new Response(new Uint8Array([9, 8])),
+  };
+  async function setup() {
+    const cs = new FakeCacheStorage();
+    const { fetchFn } = stubFetch(happyRoutes(id));
+    await makeEpisodeCache({ cs, fetchFn }).downloadEpisode(id, "A", 1);
+    return { cs, cache: await cs.open(episodeCacheName(id)) };
+  }
+  async function saved(cs: FakeCacheStorage) {
+    const fresh = makeEpisodeCache({ cs });
+    const audio = await fresh.saved(id, "audio");
+    const [row] = await fresh.listDownloadedSummaries();
+    return [
+      row.captureId,
+      row.createdAtMs,
+      row.title,
+      [...new Uint8Array(await audio.arrayBuffer())],
+    ];
+  }
+  const original = ["A", 1, "Episode One", AUDIO_BYTES];
+
+  it("exposes only the old pair until new audio is committed", async () => {
+    const { cs, cache } = await setup();
+    const put = cache.put.bind(cache);
+    let during: unknown;
+    cache.put = async (key, response) => {
+      if (toUrl(key).endsWith("/audio")) during = await saved(cs);
+      return put(key, response);
+    };
+    const ec = makeEpisodeCache({ cs, fetchFn: stubFetch(next).fetchFn });
+    await ec.downloadEpisode(id, "B", 2);
+    expect(during).toEqual(original);
+    expect(await saved(cs)).toEqual(["B", 2, "New", [9, 8]]);
+    expect(await cache.keys()).toHaveLength(2);
+    for (const key of await cache.keys())
+      expect(new URL(key.url).search).toBe("");
+  });
+
+  it("rolls back staged audio when publishing metadata fails", async () => {
+    const { cs, cache } = await setup();
+    const put = cache.put.bind(cache);
+    cache.put = async (key, response) => {
+      if (toUrl(key).endsWith(sidecarPath(id))) throw Error("metadata quota");
+      return put(key, response);
+    };
+    const ec = makeEpisodeCache({ cs, fetchFn: stubFetch(next).fetchFn });
+    await expect(ec.downloadEpisode(id)).rejects.toThrow("metadata quota");
+    expect(await saved(cs)).toEqual(original);
+    expect(await cache.keys()).toHaveLength(2);
+  });
+
+  it.each([
+    () => new Response("incomplete"),
+    () => sidecarResponse({ lines: "wrong" }),
+    () => new Response(null, { status: 204 }),
+  ])(
+    "rejects an unusable new transcript before replacing a pair",
+    async (bad) => {
+      const { cs } = await setup();
+      const { fetchFn } = stubFetch({ ...next, [BASE + sidecarPath(id)]: bad });
+      const ec = makeEpisodeCache({ cs, fetchFn });
+      await expect(ec.downloadEpisode(id)).rejects.toThrow();
+      expect(await saved(cs)).toEqual(original);
+    },
+  );
+
+  it("protects another capture at a reused recording path", async () => {
+    const { cs } = await setup();
+    const ec = makeEpisodeCache({ cs });
+    await expect(ec.saved(id, "sidecar", "B")).rejects.toThrow(/unavailable/);
+    await expect(ec.saved(id, "audio", "B")).rejects.toThrow(/unavailable/);
+    await expect(ec.removeDownload(id, "B")).rejects.toThrow(/changed/);
+    expect(await saved(cs)).toEqual(original);
+    expect((await ec.saved(id, "audio", "A")).status).toBe(200);
+  });
+
+  it("discards a zero-byte stream without a length header", async () => {
+    const { cs } = await setup();
+    const { fetchFn } = stubFetch({
+      ...next,
+      [BASE + audioPath(id)]: () => new Response(""),
+    });
+    const ec = makeEpisodeCache({ cs, fetchFn });
+    await expect(ec.downloadEpisode(id, "B")).rejects.toThrow(/empty/);
+    expect(await saved(cs)).toEqual(original);
+  });
+
+  it("preserves the old pair if disconnected while staging", async () => {
+    const { cs, cache } = await setup();
+    const options = { cs, fetchFn: stubFetch(next).fetchFn, token: "one" };
+    const put = cache.put.bind(cache);
+    cache.put = async (key, response) => {
+      await put(key, response);
+      options.token = "two";
+    };
+    const ec = makeEpisodeCache(options);
+    await expect(ec.downloadEpisode(id, "B")).rejects.toThrow(/changed/);
+    expect(await saved(cs)).toEqual(original);
+    expect(await cache.keys()).toHaveLength(2);
+  });
+
+  it("serializes overlapping saves and stale removals", async () => {
+    const { cs, cache } = await setup();
+    const first = makeEpisodeCache({ cs, fetchFn: stubFetch(next).fetchFn });
+    const second = makeEpisodeCache({
+      cs,
+      fetchFn: stubFetch(happyRoutes(id)).fetchFn,
+    });
+    const results = await Promise.allSettled([
+      first.downloadEpisode(id, "B", 2),
+      second.downloadEpisode(id, "C", 3),
+      first.removeDownload(id, "B"),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(await saved(cs)).toEqual(["C", 3, "Episode One", AUDIO_BYTES]);
+    expect(await cache.keys()).toHaveLength(2);
+  });
+
+  it("reads earlier copies without a capture header", async () => {
+    const cs = new FakeCacheStorage();
+    const { fetchFn } = stubFetch(happyRoutes(id));
+    const ec = makeEpisodeCache({ cs, fetchFn });
+    await ec.downloadEpisode(id);
+    expect((await ec.saved(id, "audio", "A")).status).toBe(200);
+    expect(await ec.removeDownload(id, "A")).toBe(true);
+  });
+
+  it("serves only committed, matching pairs through the worker", async () => {
+    const { cs, cache } = await setup();
+    type Event = {
+      request: Request;
+      respondWith(value: Promise<Response>): void;
+    };
+    let handle!: (event: Event) => void;
+    vi.stubGlobal("__SW_VERSION__", "synthetic");
+    vi.stubGlobal("self", {
+      caches: cs,
+      addEventListener(type: string, listener: typeof handle) {
+        if (type === "fetch") handle = listener;
+      },
+    });
+    const network = vi.fn(async () => new Response("network"));
+    vi.stubGlobal("fetch", network);
+    const get = (path: string, init?: RequestInit) => {
+      let result: Promise<Response> | undefined;
+      handle({
+        request: new Request(BASE + path, init),
+        respondWith(value) {
+          result = value;
+        },
+      });
+      return result;
+    };
+    const sidecar = sidecarPath(id);
+    const audio = audioPath(id);
+    try {
+      await import("../sw");
+      for (const path of [sidecar, audio]) {
+        expect(get(path + "?original=1")).toBeUndefined();
+        expect(get(path, { cache: "reload" })).toBeUndefined();
+      }
+      const full = await get(audio);
+      expect(full?.status).toBe(200);
+      expect([...new Uint8Array(await full!.arrayBuffer())]).toEqual(
+        AUDIO_BYTES,
+      );
+      const ec = makeEpisodeCache({ cs, fetchFn: stubFetch(next).fetchFn });
+      await ec.downloadEpisode(id, "B", 2);
+      const part = await get(audio + "?capture=B", {
+        headers: { range: "bytes=1-1" },
+      });
+      expect(part?.status).toBe(206);
+      expect(part?.headers.get("content-range")).toBe("bytes 1-1/2");
+      expect([...new Uint8Array(await part!.arrayBuffer())]).toEqual([8]);
+      expect(
+        (await get(audio, { headers: { range: "bytes=4-" } }))?.status,
+      ).toBe(416);
+      expect(await (await get(sidecar + "?capture=B"))?.json()).toMatchObject({
+        title: "New",
+      });
+      expect(network).not.toHaveBeenCalled();
+      for (const path of [sidecar, audio]) {
+        expect(await (await get(path + "?capture=A"))?.text()).toBe("network");
+      }
+      const staged = (await cache.keys()).find((k) =>
+        k.url.endsWith("/audio"),
+      )!;
+      await cache.delete(staged);
+      expect(await (await get(sidecar))?.text()).toBe("network");
+      await cache.put(staged, audioResponse());
+      await cache.delete(BASE + sidecar);
+      expect(await (await get(audio))?.text()).toBe("network");
+      expect(network).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

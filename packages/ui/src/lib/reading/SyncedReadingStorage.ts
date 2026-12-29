@@ -1,11 +1,22 @@
+import { withRequestTimeout } from "../requestTimeout";
+import { api } from "../instances";
 import { ApiError } from "../api";
 import {
+  checkReadingBookmarkCount,
+  type ReadingDocument,
+  type ReadingProgress,
   emptyReadingProgress,
   type ReadingRecord,
   type ReadingSummary,
 } from "../reading";
 import { getTranscriptSync } from "../transcriptSyncSettings";
-import { capturedReading } from "../readingMarks";
+import {
+  capturedReading,
+  editMarks,
+  markWrites,
+  newMarks,
+  positionRevision,
+} from "../readingMarks";
 import {
   type Cached,
   withReadingLock,
@@ -13,6 +24,7 @@ import {
   type ReadingCheckpoint,
   readingAccessDenied,
   unavailable,
+  mergeBookmarks,
   reconcileReadingProgress,
 } from "./progress";
 import { episodeStorage } from "./audioStorage";
@@ -90,8 +102,9 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
     c: Cached,
     newImport = false,
     capabilities?: string[],
-    original = c.record.progress,
+    resolvingFrom?: ReadingProgress,
   ): Promise<Cached> {
+    let original = resolvingFrom ?? c.record.progress;
     const captured = capturedReading(c.record.document);
     if (captured && this.signedIn()) c = await this.uploadMarks(c);
     if (!c.pending) return c;
@@ -156,6 +169,7 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
             await this.putBook(record.document.id, {
               record,
               pending: true,
+              bookmarkBase: created.progress.bookmarks,
             });
           },
         );
@@ -166,7 +180,23 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
       const path = "/" + id + "?compact=true";
       type Ack = Omit<ReadingRecord, "document">;
       let saved: Ack | undefined;
-      if (c.lastAttempt) {
+      let acknowledgedBookmarks: number[] | undefined;
+      if (c.lastAttempt?.resolvingFrom) {
+        const attempt = c.lastAttempt;
+        const remote = await this.previewProgress(id);
+        if (
+          remote.version !== attempt.version + 1 ||
+          canonical(remote.progress) !== canonical(attempt.progress)
+        )
+          throw new ApiError(
+            409,
+            "Progress changed on another device. Check both positions.",
+          );
+        // A checkpoint made after a lost reply belongs on top of the
+        // confirmed choice, not on the pre-resolution device position.
+        original = c.lastAttempt.resolvingFrom;
+        saved = remote;
+      } else if (c.lastAttempt) {
         const remote = await this.requestFn<Ack>(
           path,
           "GET",
@@ -184,11 +214,18 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
             );
           if (canonical(remote.progress) === canonical(record.progress))
             saved = remote;
-          else record = { ...record, version: remote.version };
+          else {
+            acknowledgedBookmarks = remote.progress.bookmarks;
+            record = { ...record, version: remote.version };
+          }
         }
       }
       if (!saved) {
-        await this.rememberAttempt(record);
+        await this.rememberAttempt(
+          record,
+          resolvingFrom,
+          acknowledgedBookmarks,
+        );
         if (captured && !getTranscriptSync().enabled)
           return (await this.cache.get<Cached>(this.key(id))) ?? c;
         saved = await this.requestFn<Ack>(
@@ -211,12 +248,23 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
             ? {
                 record: {
                   ...ack,
-                  progress: latest.record.progress,
+                  progress: reconcileReadingProgress(
+                    ack.progress,
+                    original,
+                    latest.record.progress,
+                  ),
                   updatedAtMs: latest.record.updatedAtMs,
                 },
                 pending: true,
+                bookmarkBase: ack.progress.bookmarks,
               }
-            : { record: ack, pending: false };
+            : {
+                record: ack,
+                pending: false,
+                ...(resolvingFrom || c.lastAttempt?.resolvingFrom
+                  ? { bookmarkBase: c.bookmarkBase }
+                  : {}),
+              };
           await this.putBook(record.document.id, clean);
           return clean;
         },
@@ -257,16 +305,33 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
       );
     }
   }
-  private async rememberAttempt(record: ReadingRecord): Promise<void> {
+  private async rememberAttempt(
+    record: ReadingRecord,
+    resolvingFrom?: ReadingProgress,
+    acknowledgedBookmarks?: number[],
+  ): Promise<void> {
     await withReadingLock(this.key(record.document.id) + ":local", async () => {
       const latest = await this.cache.get<Cached>(this.key(record.document.id));
+      if (
+        resolvingFrom &&
+        (!this.signedIn() ||
+          !latest ||
+          canonical(latest.record.document) !== canonical(record.document) ||
+          canonical(latest.record.progress) !== canonical(resolvingFrom))
+      )
+        throw Error("Your place changed. Check the latest positions.");
       await this.putBook(record.document.id, {
-        record: {
-          ...(latest?.record ?? record),
-          version: record.version,
-        },
+        record:
+          resolvingFrom && latest
+            ? latest.record
+            : { ...(latest?.record ?? record), version: record.version },
         pending: true,
-        lastAttempt: { version: record.version, progress: record.progress },
+        bookmarkBase: acknowledgedBookmarks ?? latest?.bookmarkBase,
+        lastAttempt: {
+          version: record.version,
+          progress: record.progress,
+          resolvingFrom,
+        },
       });
     });
   }
@@ -274,46 +339,218 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
    * Conflict resolution is explicit. Do not silently overwrite a newer device.
    */
   async previewProgress(id: string): Promise<ReadingRecord> {
-    return this.requestFn<ReadingRecord>(
+    if (!this.signedIn()) throw Error("Account changed.");
+    const remote = await this.requestFn<ReadingRecord>(
       "/" + id,
       "GET",
       undefined,
       this.scope,
     );
+    const cached = await this.cache.get<Cached>(this.key(id));
+    if (!this.signedIn()) throw Error("Account changed.");
+    if (
+      !cached ||
+      !remote ||
+      remote.document.id !== id ||
+      canonical(cached.record.document) !== canonical(remote.document) ||
+      !remote.document.sentences[remote.progress.sentence]
+    )
+      throw Error("Reading changed. Reopen the current edition.");
+    return remote;
+  }
+
+  async comparePlaces(document: ReadingDocument) {
+    if (!this.signedIn()) throw Error("Account changed.");
+    const cached = await this.cache.get<Cached>(this.key(document.id));
+    if (!this.signedIn()) throw Error("Account changed.");
+    if (
+      !cached ||
+      canonical(document) !== canonical(cached.record.document) ||
+      !document.sentences[cached.record.progress.sentence]
+    )
+      throw Error("Reading changed. Reopen the current edition.");
+    const local = cached.record;
+    if (capturedReading(document) && cached.roaming) {
+      const marks = await this.checkMarks(local, cached.roaming);
+      if (marks.conflict && marks.remote && marks.revision) {
+        return {
+          local,
+          remote: {
+            ...local,
+            progress: marks.remote,
+            markRevision: marks.revision,
+          },
+        };
+      }
+      if (!getTranscriptSync().enabled)
+        throw Error("Your place changed. Reopen this book.");
+    }
+    return { local, remote: await this.previewProgress(document.id) };
+  }
+
+  // Private transcripts use numeric settings under a per-revision key.
+  // Resolve through those same rows without requesting the document.
+  private async resolveMarks(
+    local: ReadingRecord,
+    remote: ReadingRecord,
+    revision: string,
+    selected: ReadingProgress,
+  ) {
+    const id = local.document.id;
+    const key = this.key(id);
+    const cached = await this.cache.get<Cached>(key);
+    if (
+      !cached?.roaming ||
+      canonical(local.document) !== canonical(cached.record.document) ||
+      canonical(remote.document) !== canonical(local.document) ||
+      cached.roaming.prefix !== (await newMarks(local.document)).prefix
+    )
+      throw Error("Reading changed. Reopen the current edition.");
+    const marks = cached.roaming;
+    const checked = await this.checkMarks(cached.record, marks);
+    const samePlace = (progress: ReadingProgress) =>
+      progress.sentence === selected.sentence &&
+      progress.audioMs === selected.audioMs &&
+      progress.finished === selected.finished;
+    const acknowledged =
+      checked.remote &&
+      samePlace(checked.remote) &&
+      checked.revision === positionRevision(marks);
+    if (checked.confirmed && samePlace(checked.progress))
+      return (await this.confirmMarks(cached, checked.state, checked.progress))
+        .record;
+    if (
+      !marks.dirty.length &&
+      acknowledged &&
+      samePlace(cached.record.progress)
+    )
+      return cached.record;
+    if (
+      !checked.remote ||
+      checked.revision !== revision ||
+      canonical(checked.remote) !== canonical(remote.progress) ||
+      canonical(cached.record.progress) !== canonical(local.progress)
+    )
+      throw Error("Your place changed. Check the latest positions.");
+    const progress = {
+      ...checked.progress,
+      sentence: selected.sentence,
+      audioMs: selected.audioMs,
+      finished: selected.finished,
+    };
+    const decided = editMarks(
+      { ...checked.state, seenAt: checked.state.clock },
+      { ...progress, sentence: -1 },
+      progress,
+      Date.now(),
+    );
+    const before = {
+      ...cached,
+      roaming: { ...marks, choosing: decided.position },
+    };
+    await withReadingLock(key + ":local", async () => {
+      const latest = await this.cache.get<Cached>(key);
+      if (!this.signedIn() || canonical(latest) !== canonical(cached))
+        throw Error("Your place changed. Check the latest positions.");
+      await this.putBook(id, before);
+    });
+    // A position is the final acknowledgement. Retrying bookmarks writes
+    // identical rows with their original timestamps.
+    const writes = markWrites(decided);
+    writes.sort(
+      (a, b) => Number(a.key.endsWith("_p")) - Number(b.key.endsWith("_p")),
+    );
+    for (const { key, value, at } of writes) {
+      if (!this.signedIn()) throw Error("Account changed.");
+      const row = await withRequestTimeout(() =>
+        api.putSetting(key, value, at),
+      );
+      if (row.value !== value)
+        throw Error("Your place changed. Check both positions.");
+    }
+    const after = await this.checkMarks(local, before.roaming);
+    if (!after.confirmed)
+      throw Error("Your place changed. Check the latest positions.");
+    return (await this.confirmMarks(before, after.state, after.progress))
+      .record;
   }
 
   async resolvePlace(
     local: ReadingRecord,
-    remote: ReadingRecord,
+    remote: ReadingRecord & { markRevision?: string },
     choice: "device" | "cloud",
   ): Promise<ReadingRecord> {
     const id = local.document.id;
     return this.serial(id, async () => {
+      if (!this.signedIn()) throw Error("Account changed.");
+      if (remote.markRevision)
+        return this.resolveMarks(
+          local,
+          remote,
+          remote.markRevision,
+          (choice === "device" ? local : remote).progress,
+        );
+      const latest = await this.previewProgress(id);
       const cached = await this.cache.get<Cached>(this.key(id));
+      if (!this.signedIn()) throw Error("Account changed.");
       if (
         !cached ||
-        remote.document.id !== id ||
-        canonical(cached.record.progress) !== canonical(local.progress)
+        canonical(local.document) !== canonical(latest.document) ||
+        canonical(remote.document) !== canonical(latest.document) ||
+        canonical(cached.record.document) !== canonical(latest.document)
       )
-        throw Error("Your place changed. Check the latest positions.");
+        throw Error("Reading changed. Reopen the current edition.");
       const selected = choice === "cloud" ? remote : local;
       const progress = {
         ...remote.progress,
         sentence: selected.progress.sentence,
         audioMs: selected.progress.audioMs,
+        audioFileId: selected.progress.audioFileId,
         lastReadAtMs: selected.progress.lastReadAtMs,
         finished: selected.progress.finished,
-        bookmarks: Array.from(
-          new Set([...remote.progress.bookmarks, ...local.progress.bookmarks]),
+        // Older pending records lack a base. Preserve both sets in that case.
+        bookmarks: mergeBookmarks(
+          remote.progress.bookmarks,
+          !cached.pending &&
+            cached.record.version === local.version &&
+            canonical(cached.record.progress) === canonical(local.progress)
+            ? local.progress.bookmarks
+            : (cached.bookmarkBase ?? []),
+          local.progress.bookmarks,
         ).sort((a, b) => a - b),
       };
-      if (canonical(progress) === canonical(remote.progress)) {
-        const latest = await this.previewProgress(id);
+      checkReadingBookmarkCount(
+        remote.progress.bookmarks.length,
+        progress.bookmarks.length,
+      );
+      const unchanged =
+        latest.version === remote.version &&
+        canonical(latest.progress) === canonical(remote.progress);
+      const matches = canonical(latest.progress) === canonical(progress);
+      const confirmed =
+        matches &&
+        !cached.pending &&
+        cached.record.version === latest.version &&
+        canonical(cached.record.progress) === canonical(progress);
+      const alreadySaved =
+        matches &&
+        latest.version === remote.version + 1 &&
+        (confirmed ||
+          (cached.lastAttempt?.version === remote.version &&
+            canonical(cached.lastAttempt.progress) === canonical(progress)));
+      if (
+        (!unchanged && !alreadySaved) ||
+        (canonical(cached.record.progress) !== canonical(local.progress) &&
+          !confirmed)
+      )
+        throw Error("Your place changed. Check the latest positions.");
+      if (matches) {
         return withReadingLock(this.key(id) + ":local", async () => {
           const current = await this.cache.get<Cached>(this.key(id));
           if (
-            latest.version !== remote.version ||
-            canonical(current?.record.progress) !== canonical(local.progress)
+            !this.signedIn() ||
+            !current ||
+            canonical(current.record) !== canonical(cached.record)
           )
             throw Error("Your place changed. Check the latest positions.");
           await this.putBook(id, {
@@ -336,6 +573,7 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
         undefined,
         local.progress,
       );
+      if (!this.signedIn()) throw Error("Account changed.");
       if (result.pending) throw Error("Could not sync. Check both positions.");
       return result.record;
     });
@@ -374,6 +612,7 @@ export abstract class SyncedReadingStorage extends ReadingStorage {
                   updatedAtMs: latest.record.updatedAtMs,
                 },
                 pending: true,
+                bookmarkBase: r.progress.bookmarks,
               }
             : { record: r, pending: false };
         await this.putBook(id, next);

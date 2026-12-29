@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReadingRecord } from "../../lib/reading";
+import { samePassageTiming, type ReadingRecord } from "../../lib/reading";
+import type { ReadingEncounter } from "../../lib/navigation";
+import { useSearchReturn } from "../../lib/useSearchReturn";
 import type { ReadingPlayer } from "../../lib/readingPlayer";
 import { matchesLanguage } from "../../lib/languageTag";
 import { useReadingPreferences } from "../../lib/readingPreferences";
@@ -32,6 +34,7 @@ import { READER_PAGE_SIZE, useReaderViewport } from "./useReaderViewport";
 export function ReaderSession({
   encounter,
   initial,
+  pending = false,
   repository,
   onBack,
   showOptions = false,
@@ -39,11 +42,12 @@ export function ReaderSession({
   backLabel = "Back to reading library",
 }: {
   initial: ReadingRecord;
+  pending?: boolean;
   repository: ReadingRepository;
   onBack: () => void;
   showOptions?: boolean;
   showBookmarks?: boolean;
-  encounter?: { index: number; text: string; listen: boolean };
+  encounter?: ReadingEncounter;
   backLabel?: string;
 }) {
   const dock = useDock();
@@ -55,6 +59,13 @@ export function ReaderSession({
   const [settings, setSettings] = useState(false);
   const [options, setOptions] = useState(showOptions);
   const [contents, setContents] = useState(showBookmarks);
+  const findScope = JSON.stringify([
+    "book",
+    repository.scope,
+    doc.lang,
+    doc.id,
+  ]);
+  const dismissFind = useSearchReturn(findScope, setContents);
   const [notice, setNotice] = useState("");
   const [settingsError, setSettingsError] = useState("");
   const [tool, setTool] = useState<string | null>(null);
@@ -89,6 +100,7 @@ export function ReaderSession({
     run,
   } = useReaderProgress({
     initial,
+    pending,
     repository,
     controller,
     scrollCheckpoint,
@@ -98,6 +110,7 @@ export function ReaderSession({
     },
   });
   const audioSource = useReaderAudio({
+    encounter,
     doc,
     record,
     repository,
@@ -205,18 +218,22 @@ export function ReaderSession({
       !!tool ||
       playback.waiting,
   );
-  const openedEncounter = useRef(false);
+  const openedEncounter = useRef<typeof encounter>(undefined);
   useEffect(() => {
-    if (!encounter || openedEncounter.current) return;
+    if (!encounter || openedEncounter.current === encounter) return;
     const { index, text, listen: requested } = encounter;
     const sentence = doc.sentences[index];
-    if (!sentence || sentence.text !== text) {
-      openedEncounter.current = true;
+    if (
+      !sentence ||
+      sentence.text !== text ||
+      (encounter.timing && !samePassageTiming(encounter.timing, sentence))
+    ) {
+      openedEncounter.current = encounter;
       setNotice("The saved line has changed. Showing your last position.");
       return;
     }
     if (requested && !audioUrl && !audioStatus) return;
-    openedEncounter.current = true;
+    openedEncounter.current = encounter;
     const timed = requested && !!audioUrl && sentence.startMs !== undefined;
     jump(index, timed, false);
     setListen(timed);
@@ -441,6 +458,9 @@ export function ReaderSession({
       )}
       {contents && (
         <FindBook
+          scope={findScope}
+          annotations={evidenceByIndex}
+          repository={repository}
           doc={doc}
           bookmarks={record.progress.bookmarks}
           bookmarkTab={showBookmarks}
@@ -448,7 +468,10 @@ export function ReaderSession({
           current={listen && currentPassage >= 0 ? currentPassage : location}
           known={knownPercent}
           format={time}
-          close={() => setContents(false)}
+          close={() => {
+            dismissFind();
+            setContents(false);
+          }}
           choose={(index, resume) => {
             const timed = doc.sentences[index]?.startMs !== undefined;
             if (listen && (resume || !timed)) setListen(false);

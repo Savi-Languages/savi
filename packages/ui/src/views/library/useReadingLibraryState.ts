@@ -1,5 +1,5 @@
 import type { Order } from "../BookDisplay";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readingAccountScope } from "../../lib/readingRepository";
 import type { ReadingSummary } from "../../lib/reading";
 
@@ -24,12 +24,19 @@ export function shelfProgress(book: ReadingSummary) {
 }
 export function useReadingLibraryState(active: boolean) {
   const scope = readingAccountScope();
-  const group = true;
+  const [group, setGroup] = useState(true);
   const [order, sort] = useState<Order>("Recently opened");
   const [filter, setFilter] = useState("all");
   const [details, setDetails] = useState(false);
   const [owner, setOwner] = useState<string>();
-  useEffect(() => {
+  const [expandedShow, setExpandedShow] = useState<string>();
+  const [query, setQuery] = useState("");
+  const returnTarget = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    setFilter("all");
+    setExpandedShow(undefined);
+    setQuery("");
+    returnTarget.current = null;
     let prefs: Partial<{ group: boolean; details: boolean; order: Order }> = {};
     try {
       prefs =
@@ -38,6 +45,7 @@ export function useReadingLibraryState(active: boolean) {
       // Use the default shelf when storage is blocked or invalid.
     }
 
+    setGroup(prefs.group !== false);
     setDetails(prefs.details === true);
     sort(
       prefs.order && ["Title", "Progress", "Level"].includes(prefs.order)
@@ -57,9 +65,6 @@ export function useReadingLibraryState(active: boolean) {
       // The current shelf selection still works in memory.
     }
   }, [owner, scope, group, details, order]);
-  const [expandedShow, setExpandedShow] = useState<string>();
-  const [query, setQuery] = useState("");
-  const returnTarget = useRef<string | null>(null);
   useEffect(() => {
     if (!active) {
       returnTarget.current = null;
@@ -68,6 +73,7 @@ export function useReadingLibraryState(active: boolean) {
   }, [active]);
   return {
     group,
+    setGroup,
     order,
     sort,
     expandedShow,

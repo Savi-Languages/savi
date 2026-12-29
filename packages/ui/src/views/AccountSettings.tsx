@@ -1,14 +1,14 @@
 import { TitleAndDescription } from "./TitleAndDescription";
 import { DefinitionList } from "./DefinitionRow";
 import { SheetAction } from "./SheetAction";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { languageLabel } from "./languageLabel";
-import { pendingProgress, onProgressSync } from "../lib/accountProgress";
 import { useAppLang } from "../lib/appLang";
 import { goBack, navigate } from "../lib/navigation";
 import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
-import ProgressSyncPanel from "./ProgressSyncPanel";
+import ConnectionHelp from "./ConnectionHelp";
+import ProgressSyncPanel, { usePendingProgress } from "./ProgressSyncPanel";
 import "../coast/account.css";
 
 interface Props {
@@ -41,31 +41,9 @@ export default function AccountSettings({
   const [open, setOpen] = useState(false);
   const [action, show] = useState("");
   const [detail, openDetail] = useState("");
-  const [changes, setChanges] = useState<number | null>();
-
-  useEffect(() => {
-    if (!open) return;
-    setChanges(undefined);
-    let revision = 0;
-    function refresh() {
-      const current = ++revision;
-      void pendingProgress().then(
-        (v) => {
-          if (current === revision)
-            setChanges(v.activity + v.reading + v.listening);
-        },
-        () => {
-          if (current === revision) setChanges(null);
-        },
-      );
-    }
-    refresh();
-    const stop = onProgressSync(refresh);
-    return () => {
-      revision++;
-      stop();
-    };
-  }, [open, action]);
+  const pending = usePendingProgress(open, action);
+  const changes =
+    pending && pending.activity + pending.reading + pending.listening;
   const name = email?.split("@")[0] || "Soak account";
   const profile = (
     <span className="account-id">
@@ -235,11 +213,7 @@ export default function AccountSettings({
           )}
           {action === "Help with connections" && (
             <ReadingDialog title={action} onClose={close}>
-              <p>
-                Check your network and confirm you’re signed in to the same
-                account on both devices. Check progress to retry pending
-                uploads.
-              </p>
+              <ConnectionHelp drive />
               <SheetAction
                 icon="refresh"
                 onClick={() => show("Check progress")}
@@ -278,22 +252,7 @@ export default function AccountSettings({
                 Recordings and local data stay on this device. Unsent changes
                 stay with this account.
               </p>
-              {changes !== 0 && (
-                <button
-                  className="coast-pending-progress"
-                  onClick={() => show("Check progress")}
-                >
-                  <Icon name="warning" />
-                  <span>
-                    {changes == null
-                      ? changes === null
-                        ? "Couldn’t check sync status"
-                        : "Checking sync status…"
-                      : summary + " to sync."}
-                    <small>Check progress</small>
-                  </span>
-                </button>
-              )}
+              <ProgressSyncPanel />
             </ReadingDialog>
           )}
         </ReadingDialog>

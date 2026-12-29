@@ -442,8 +442,16 @@ export default function ReviewView({
       {phase.name === "review" && isDone(phase.session) && (
         <Summary
           session={phase.session}
-          onAgain={() => setPhase({ name: "setup" })}
-          onBack={onBack}
+          onAgain={exitSession}
+          onUndo={() => applyUndo(phase.session)}
+          onBack={
+            onBack
+              ? () => {
+                  flushPending();
+                  onBack();
+                }
+              : undefined
+          }
         />
       )}
     </Container>

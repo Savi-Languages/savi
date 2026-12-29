@@ -1,6 +1,7 @@
 import {
   japaneseWord,
   matureTargets,
+  inspectTargets,
   type EvidenceNote,
 } from "./ankiKnowledgeSnapshot";
 import { guardAccount } from "./accountSubject";
@@ -19,14 +20,27 @@ export function configureVocabularyImport(reader: ReadCollection) {
 export const acceptsCollection = () => !!readCollection;
 
 export async function importVocabulary(file: File, signal: AbortSignal) {
+  signal.throwIfAborted();
   if (file.name.toLowerCase().endsWith(".txt")) {
     if (file.size > 1_000_000) throw Error("Use a word list under 1 MB.");
-    const words = (await file.text()).split(/\r?\n/).map(japaneseWord);
-    return { mature: [...new Set(words.filter(Boolean))], strong: [] };
+    const lines = (await file.text())
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    signal.throwIfAborted();
+    const words = lines.map(japaneseWord).filter(Boolean);
+    const mature = [...new Set(words)];
+    return {
+      mature,
+      strong: [] as string[],
+      duplicates: words.length - mature.length,
+      excluded: lines.length - words.length,
+      unit: "lines",
+    };
   }
   if (!readCollection) throw Error("Use a .txt list, one word per line.");
   const { notes } = await readCollection(file, signal);
-  return { mature: matureTargets(notes), strong: matureTargets(notes, 180) };
+  signal.throwIfAborted();
+  return { ...inspectTargets(notes), strong: matureTargets(notes, 180) };
 }
 
 // A suggestion is never a word event. Favor evidence across multiple days

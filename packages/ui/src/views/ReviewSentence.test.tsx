@@ -17,10 +17,12 @@ vi.mock("../lib/instances", () => ({
     fetchRaw,
   },
 }));
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import ReviewSentence from "./ReviewSentence";
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 const tokens = [
   { text: "手中", lemma: "手中", reading: "しゅちゅう" },
@@ -180,3 +182,108 @@ it(
     expect(fetchRaw).toHaveBeenCalledTimes(2);
   },
 );
+
+it("distinguishes the spoken form from the headword", async () => {
+  const tokens = [{ text: "来た", lemma: "来る", reading: "キタ" }];
+  fetchRaw.mockImplementation(async (url: string) =>
+    response(url.endsWith("tokenize") ? { tokens } : entry("come")),
+  );
+  render(<ReviewSentence text="来た" lang="ja" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Look up 来た" }));
+  await screen.findByText("come");
+  const panel = screen.getByLabelText("Word definition");
+  expect(panel.querySelector("strong")?.textContent).toBe("来た");
+  expect(panel.textContent).toContain("きた");
+  expect(panel.textContent).toContain("Dictionary form 来る");
+});
+
+it("explains an unambiguous offline reading", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(offlineReadingDictionary, "available").mockResolvedValue(true);
+  vi.spyOn(offlineReadingDictionary, "lookup").mockResolvedValue({
+    term: "切符",
+    lang: "ja",
+    entries: [
+      {
+        kanji: ["切符"],
+        readings: ["キップ"],
+        senses: [{ pos: [], glosses: ["ticket"] }],
+      },
+    ],
+  });
+  render(<ReviewSentence text="切符" lang="ja" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Look up 切符" }));
+  await screen.findByText("ticket");
+  expect(screen.queryByText(/silent beat/)).toBeTruthy();
+  expect(fetchRaw).not.toHaveBeenCalled();
+});
+
+it("uses the selected occurrence even when both share a lookup", async () => {
+  const tokens = [
+    { text: "明日", reading: "アシタ" },
+    { text: "も" },
+    { text: "明日", reading: "アス" },
+  ];
+  fetchRaw.mockImplementation(async (url: string) =>
+    response(
+      url.endsWith("tokenize")
+        ? { tokens }
+        : {
+            term: "明日",
+            lang: "ja",
+            entries: [
+              {
+                readings: ["あした", "あす"],
+                senses: [{ pos: [], glosses: ["tomorrow"] }],
+              },
+            ],
+          },
+    ),
+  );
+  render(<ReviewSentence text="明日も明日" lang="ja-JP" />);
+  const buttons = await screen.findAllByRole("button", {
+    name: "Look up 明日",
+  });
+  fireEvent.click(buttons[0]);
+  await screen.findByText("tomorrow");
+  expect(screen.queryByText(/whole word/)).toBeTruthy();
+  fireEvent.click(buttons[1]);
+  expect(screen.queryByText(/whole word/)).toBeNull();
+  expect(screen.getByText("あす")).toBeTruthy();
+  expect(fetchRaw).toHaveBeenCalledTimes(2);
+});
+
+it("looks up a new word in the installed pack with no requests", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(offlineReadingDictionary, "available").mockResolvedValue(true);
+  const lookup = vi
+    .spyOn(offlineReadingDictionary, "lookup")
+    .mockResolvedValue({
+      term: "電車",
+      lang: "ja",
+      entries: [
+        {
+          kanji: ["電車"],
+          readings: ["でんしゃ"],
+          senses: [{ pos: [], glosses: ["electric train"] }],
+        },
+      ],
+    });
+  render(<ReviewSentence text="電車 に乗る。" lang="ja" />);
+  const word = await screen.findByRole("button", { name: "Look up 電車" });
+  expect(word.closest("p")?.textContent).toBe("電車 に乗る。");
+  fireEvent.click(word);
+  expect(await screen.findByText("electric train")).toBeTruthy();
+  expect(screen.getByText("Offline dictionary")).toBeTruthy();
+  expect(lookup).toHaveBeenCalledWith("ja", "電車");
+  expect(fetchRaw).not.toHaveBeenCalled();
+});
+
+it("keeps an offline sentence readable without a pack", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(offlineReadingDictionary, "available").mockResolvedValue(false);
+  render(<ReviewSentence text="電車" lang="ja" />);
+  await screen.findByRole("button", { name: /Word lookup unavailable/ });
+  expect(screen.getByText("電車")).toBeTruthy();
+  expect(fetchRaw).not.toHaveBeenCalled();
+});

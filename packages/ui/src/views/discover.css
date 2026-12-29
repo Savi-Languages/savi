@@ -121,3 +121,34 @@
 .discover-page > header {
   margin: 10px 0;
 }
+
+.coast-pick-filters {
+  color: var(--coast-ink);
+  margin-bottom: 12px;
+}
+.coast-pick-filters summary,
+.coast-pick-filters button {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 0;
+  color: var(--coast-focus);
+}
+.coast-pick-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.coast-pick-filters input {
+  min-height: 44px;
+  border-radius: 12px;
+  width: 100%;
+  padding-inline: 10px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.coast-pick-filters p {
+  color: var(--coast-muted);
+  font-size: 14px;
+}

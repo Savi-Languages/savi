@@ -1,3 +1,7 @@
+import LocalReply from "../LocalReply";
+import { optionalAccountSubject } from "../../lib/accountSubject";
+import { api } from "../../lib/instances";
+import ReadingDialog from "../ReadingDialog";
 import LoadingLabel from "../LoadingLabel";
 import SubtitleContext from "../SubtitleContext";
 import Icon from "../Icon";
@@ -21,6 +25,9 @@ export function SpeakPracticePrompt({
   index,
   line,
   lang,
+  replaceDraft,
+  confirmReplacement,
+  pause,
   busy,
   practicePrompt,
   response,
@@ -33,6 +40,9 @@ export function SpeakPracticePrompt({
   index: number;
   line: SidecarLine;
   lang: string;
+  replaceDraft: boolean;
+  confirmReplacement(value: boolean): void;
+  pause(): void;
   busy: boolean;
   practicePrompt: string;
   response: string;
@@ -53,17 +63,60 @@ export function SpeakPracticePrompt({
       <button
         className="practice-soft"
         disabled={busy}
-        onClick={() => void ask("prompt")}
+        onClick={() => {
+          if (response.trim()) confirmReplacement(true);
+          else void ask("prompt");
+        }}
       >
         <Icon name="speech" size={18} />
         Give me a situation
       </button>
+      {replaceDraft && (
+        <ReadingDialog
+          title="Replace your draft?"
+          onClose={() => confirmReplacement(false)}
+          footer={
+            <button
+              className="coast-sheet-done"
+              onClick={() => {
+                confirmReplacement(false);
+                void ask("prompt");
+              }}
+            >
+              Replace draft
+            </button>
+          }
+        >
+          <p>
+            Your draft stays here until a new situation is ready. Then it will
+            be cleared. This request only sends the scene text.
+          </p>
+          <button
+            className="coast-sheet-row"
+            onClick={() => confirmReplacement(false)}
+          >
+            Keep writing
+          </button>
+        </ReadingDialog>
+      )}
       {practicePrompt && <p className="text-lg">{practicePrompt}</p>}
+      <LocalReply
+        key={JSON.stringify([
+          api.baseUrl,
+          optionalAccountSubject(api.token),
+          episodeId,
+          index,
+          practicePrompt,
+          line.text,
+        ])}
+        pause={pause}
+      />
       <label className="flex flex-col gap-2">
         Your response
         <textarea
           placeholder="Write your reply…"
           value={response}
+          readOnly={busy}
           onChange={(e) => setResponse(e.target.value)}
           aria-label="Your response"
         />
@@ -76,8 +129,8 @@ export function SpeakPracticePrompt({
         Get feedback
       </button>
       <p className="text-xs text-muted">
-        Feedback sends the scene text and your reply to Soak’s AI provider. Your
-        review grades stay the same.
+        A new situation shares scene text with Soak’s AI provider. Choose “Get
+        feedback” to share your typed reply. Your review grades stay the same.
       </p>
 
       {recording}
@@ -106,6 +159,7 @@ export function SearchPracticePrompt({
         What do you want to express?
         <input
           value={intention}
+          readOnly={busy}
           onChange={(e) => setIntention(e.target.value)}
           placeholder="Ask for directions politely"
           aria-label="Intention"
@@ -113,7 +167,7 @@ export function SearchPracticePrompt({
       </label>
       <div className="practice-picks">
         {["Order tea", "Ask for directions", "Ask for more"].map((s) => (
-          <button key={s} onClick={() => setIntention(s)}>
+          <button key={s} disabled={busy} onClick={() => setIntention(s)}>
             {s}
           </button>
         ))}

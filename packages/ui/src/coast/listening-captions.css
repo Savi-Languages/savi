@@ -1,0 +1,18 @@
+.coast-hints {
+  display: grid;
+  gap: 10px;
+  padding-block: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.book-listen .coast-hints > p[lang] {
+  font-size: 1.35rem;
+  line-height: 1.7;
+  color: var(--coast-ink);
+  white-space: pre-line;
+}
+.coast-hints > button {
+  color: var(--coast-focus);
+  font-weight: 650;
+  min-height: 44px;
+}

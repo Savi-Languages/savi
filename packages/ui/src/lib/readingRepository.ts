@@ -315,7 +315,7 @@ export class ReadingRepository extends SyncedReadingStorage {
         version: 0,
         updatedAtMs: Date.now(),
       };
-      const next = { record, pending: true };
+      const next = { record, pending: true, bookmarkBase: [] };
       await this.putBook(document.id, next);
       return this.flush(next, true);
     });
@@ -363,7 +363,17 @@ export class ReadingRepository extends SyncedReadingStorage {
         pending: true,
         lastAttempt: old.lastAttempt,
       };
+      if (!capturedReading(old.record.document) && !old.pending)
+        next.bookmarkBase = old.record.progress.bookmarks;
       if (capturedReading(old.record.document) && this.signedIn()) {
+        // Once a transcript has been uploaded its position and bookmarks
+        // travel in the revision-scoped settings outbox. Sending the same
+        // move through the document API too can replay a stale revision.
+        next.pending =
+          old.pending ||
+          old.record.version === 0 ||
+          progress.archived !== old.record.progress.archived ||
+          progress.audioFileId !== old.record.progress.audioFileId;
         next.roaming = editMarks(
           await this.tracked(old),
           old.record.progress,

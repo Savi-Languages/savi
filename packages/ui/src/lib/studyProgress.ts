@@ -1,14 +1,19 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { guardAccount } from "./accountSubject";
 import { api } from "./instances";
-import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
+import {
+  isSaved,
+  watchReviewRequest,
+  type WatchReviewItem,
+} from "./watchReview";
 
-type Action = "bookmark" | "admit" | "already_known" | "listening";
+type Action =
+  "remove_bookmark" | "bookmark" | "admit" | "already_known" | "listening";
 type Source = Pick<
   WatchReviewItem,
   "lang" | "episodeId" | "focus" | "lineStartMs" | "lineText" | "textTiming"
 >;
-const sourceKey = (row: Source) =>
+export const sourceKey = (row: Source) =>
   JSON.stringify([
     row.lang,
     row.episodeId,
@@ -37,6 +42,9 @@ export function scheduled(row: WatchReviewItem) {
 class StudyProgress {
   readonly check = guardAccount(api);
   private rows = new Map<string, WatchReviewItem>();
+  // Older scheduled rows and explicit bookmarks may refer to one target.
+  private bookmarks = new Map<string, Map<string, WatchReviewItem>>();
+  private savedOnly = new Set<string>();
   private listening = new Map<string, WatchReviewItem>();
   private known = new Map<string, WatchReviewItem>();
   private learning = new Map<string, WatchReviewItem>();
@@ -74,7 +82,24 @@ class StudyProgress {
       return;
     }
     const key = sourceKey(row);
+    const marks = this.bookmarks.get(key);
+    if (isSaved(row)) {
+      const group = marks ?? new Map<string, WatchReviewItem>();
+      group.set(row.id, row);
+      this.bookmarks.set(key, group);
+    } else if (marks?.delete(row.id) && !marks.size) this.bookmarks.delete(key);
+    // A known target can be hidden from Review while staying in Saved.
+    // Toggling its bookmark must not bring it back into the learning queue.
+    if (this.savedOnly.has(row.id)) return;
     const previous = this.rows.get(key);
+    if (
+      previous &&
+      previous.id !== row.id &&
+      (scheduled(previous) || previous.feedback === "already_known") &&
+      !scheduled(row) &&
+      row.feedback !== "already_known"
+    )
+      return;
     if (previous && this.learning.get(pointKey(previous))?.id === previous.id)
       this.learning.delete(pointKey(previous));
     if (previous && this.known.get(wordKey(previous))?.id === previous.id)
@@ -97,20 +122,43 @@ class StudyProgress {
     if (this.loading) return this.loading;
     if (!force && Date.now() - this.synced < 60000) return;
     this.changes.clear();
-    this.loading = watchReviewRequest<{ items: WatchReviewItem[] }>(
-      "",
-      "GET",
-      undefined,
-      AbortSignal.timeout(30000),
-    )
-      .then(({ items }) => {
+    const signal = AbortSignal.timeout(30000);
+    const list = (path: string) =>
+      watchReviewRequest<{ items: WatchReviewItem[] }>(
+        path,
+        "GET",
+        undefined,
+        signal,
+      );
+    this.loading = Promise.all([
+      list(""),
+      list("?saved=true").catch(() => undefined),
+    ])
+      .then(([{ items }, saved]) => {
         this.check();
         if (!Array.isArray(items)) throw Error("Review history unavailable");
+        // An unavailable Saved list isn't evidence of a removal. Keep only
+        // the scoped bookmarks that the normal review list cannot confirm.
+        const savedRows = Array.isArray(saved?.items)
+          ? saved.items
+          : [...this.bookmarks.values()].flatMap((group) =>
+              [...group.values()].filter((row) => this.savedOnly.has(row.id)),
+            );
         this.rows.clear();
+        this.bookmarks.clear();
+        this.savedOnly.clear();
         this.listening.clear();
         this.known.clear();
         this.learning.clear();
         for (const row of items) this.index(row);
+        if (savedRows.length) {
+          const visible = new Set(items.map((row) => row.id));
+          for (const row of savedRows) {
+            if (!isSaved(row) || visible.has(row.id)) continue;
+            this.savedOnly.add(row.id);
+            this.index(row);
+          }
+        }
         // A delayed read cannot undo a local save acknowledged during that
         // request.
         for (const row of this.changes.values()) this.index(row);
@@ -132,7 +180,7 @@ class StudyProgress {
     const row = this.rows.get(key);
     const audio = this.listening.get(key);
     return {
-      saved: !!row && !row.dismissed && row.state !== "candidate",
+      saved: this.bookmarks.has(key),
       learning:
         (!!row && scheduled(row)) ||
         (!!item.focus && this.learning.has(pointKey(row ?? item))),
@@ -171,7 +219,22 @@ class StudyProgress {
       this.confirm(restored);
       return restored;
     }
+    const bookmarks = this.bookmarks.get(key);
+    if (action === "bookmark" && bookmarks?.size) {
+      const group = [...bookmarks.values()];
+      return group.find((row) => row.kind === "bookmark") ?? group[0];
+    }
+    if (action === "remove_bookmark") {
+      // Saved supplies a persisted id. In the player and reader we only
+      // have a source, so clear each of its legacy and explicit flags.
+      const group = item.id ? [item] : [...(bookmarks?.values() ?? [])];
+      if (!group.length) throw Error("Reopen Saved.");
+      let last = item;
+      for (const row of group) last = await this.update(row, action);
+      return last;
+    }
     let saved = this.rows.get(key);
+
     if (item.focus && (action === "admit" || action === "already_known")) {
       const known = this.known.get(wordKey(item));
       if (known) return known;
@@ -180,40 +243,58 @@ class StudyProgress {
         if (current) return current;
       }
     }
-    if (!saved) {
+    // A legacy review cannot store a phrase label via a flag-only PUT.
+    // Save the explicit phrase separately and leave its schedule intact.
+    const separatePhrase =
+      action === "bookmark" &&
+      item.reason === "Saved phrase" &&
+      saved?.kind !== "bookmark" &&
+      saved?.reason !== item.reason;
+    if (!saved || separatePhrase) {
       saved = await watchReviewRequest<WatchReviewItem>("", "POST", {
         ...item,
         kind: "bookmark",
+        bookmarked: action === "bookmark",
       });
       this.check();
       if (!saved.id) throw Error("Could not confirm this save.");
       saved = { ...item, ...saved };
       this.confirm(saved);
     }
-    if (
-      action === "bookmark" &&
-      !saved.dismissed &&
-      saved.state !== "candidate"
-    )
-      return saved;
+    if (action === "bookmark" && isSaved(saved)) return saved;
     if (
       action === "admit" &&
       (scheduled(saved) || saved.feedback === "already_known")
     )
       return saved;
     if (action === "already_known" && saved.feedback === action) return saved;
+    return this.update(saved, action);
+  }
+  private async update(saved: WatchReviewItem, action: Action) {
+    this.check();
+    // Reuse the id on retries of this intent only. An intervening restore
+    // ends the previous removal even if its response was lost.
+    if (action === "bookmark" || action === "remove_bookmark") {
+      const previous = action === "bookmark" ? "remove_bookmark" : "bookmark";
+      this.attempts.delete(JSON.stringify([saved.id, previous]));
+    }
     const intent = JSON.stringify([saved.id, action]);
     const actionId = this.attempts.get(intent) ?? crypto.randomUUID();
     this.attempts.set(intent, actionId);
     const result = await watchReviewRequest<WatchReviewItem>(
       "/" + encodeURIComponent(saved.id),
       "PUT",
-      { rating: action, actionId },
+      { rating: action === "bookmark" ? "save_bookmark" : action, actionId },
     );
     this.check();
     this.attempts.delete(intent);
     const row = { ...saved, ...result };
     this.confirm(row);
+    if (
+      (action === "bookmark" && !isSaved(row)) ||
+      (action === "remove_bookmark" && isSaved(row))
+    )
+      throw Error("This bookmark changed. Try again.");
     return row;
   }
 }

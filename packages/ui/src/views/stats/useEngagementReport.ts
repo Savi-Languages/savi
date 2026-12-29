@@ -1,26 +1,18 @@
+import { guardAccount } from "../../lib/accountSubject";
+import { streakWindow, type WindowResult } from "../../lib/streakWindow";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/instances";
 import { usePageSnapshot } from "../../lib/usePageSnapshot";
 import { useLocalDay } from "../../lib/useLocalDay";
 import { toSaviError, type SaviError } from "../../lib/saviError";
 import {
-  currentStreak,
   foldToLocalDays,
   foldToLocalHours,
-  localDayOf,
   startOfLocalDay,
   type EngagementReport,
   type LocalDay,
   type LocalHour,
 } from "../../lib/localDays";
-
-/** Days of history to fetch regardless of the selected range.
- *
- *  The streak is computed by walking backwards through the loaded days, so it
- *  can only ever be as long as the window it is given — defaulting the view to
- *  "Today" would otherwise cap the Streak card at 1 and quietly under-report
- *  it. The calendar uses the same independent 90-day history. */
-const STREAK_WINDOW_DAYS = 90;
 
 export function useEngagementReport(lang: string, rangeDays: number) {
   const { timeZone, start: todayStart } = useLocalDay();
@@ -43,44 +35,38 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     [todayStart, timeZone, rangeDays],
   );
 
-  // The streak reads its OWN window, not the selected one.
-  //
-  // It is computed by walking backwards through loaded days, so it can only be
-  // as long as the window it is given — with the view defaulting to "Today",
-  // sharing the display request would cap the Streak card at 1. Widening the
-  // display request instead would have been worse: `totals` and `topSources`
-  // are computed server-side over whatever window is asked for, so "Where the
-  // time went" would have reported 30 days under a heading that says today.
-  //
-  // Keyed on the DAY, not the range, so switching 7d/30d/90d never refetches
-  // it — this runs once per day per language.
-  const [streakDays, setStreakDays] = usePageSnapshot<LocalDay[]>(
+  const [history, saveHistory] = usePageSnapshot<WindowResult | undefined>(
     "streak:" + dayKey,
-    [],
+    undefined,
   );
+  const [failed, markFailed] = useState("");
+  const [request, retryStreak] = useState(0);
+  const streakDays = history?.days ?? [];
   useEffect(() => {
-    let cancelled = false;
-
-    const from = startOfLocalDay(todayStart, timeZone, 1 - STREAK_WINDOW_DAYS);
-    api
-      .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
-      .then((r) => {
-        if (cancelled) return;
-        setStreakDays(
-          foldToLocalDays(r.buckets, {
-            timeZone,
-            fillFrom: from,
-            fillTo: toMs,
-          }),
-        );
+    let active = true;
+    const guard = guardAccount(api);
+    markFailed("");
+    void streakWindow(todayStart, timeZone, async (fromMs, toMs) => {
+      guard();
+      if (!active) throw Error();
+      const result = await api.engagementStats({
+        lang: lang || undefined,
+        fromMs,
+        toMs,
+      });
+      guard();
+      return result.buckets;
+    })
+      .then((result) => {
+        if (active) saveHistory(result);
       })
       .catch(() => {
-        // Show the report without a streak when it is unavailable.
+        if (active) markFailed(dayKey);
       });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [lang, todayStart, toMs, timeZone]);
+  }, [lang, dayKey, todayStart, timeZone, request, saveHistory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,13 +123,23 @@ export function useEngagementReport(lang: string, rangeDays: number) {
   );
 
   const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);
-  const today = localDayOf(Date.now(), timeZone);
   // From its own window — see the effect above.
-  const streak = currentStreak(
-    streakDays.length > 0 ? streakDays : days,
-    today,
-  );
+  const streak = history?.current ?? 0;
+  const streakLabel = history
+    ? streak +
+      (history.lowerBound ? "+" : "") +
+      (streak === 1 ? " day" : " days")
+    : failed === dayKey
+      ? "Unavailable"
+      : "Loading…";
   return {
+    history,
+    dayKey,
+    todayStart,
+    toMs,
+    failed,
+    retryStreak,
+    streakLabel,
     report,
     error,
     loading,

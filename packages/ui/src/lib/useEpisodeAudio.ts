@@ -10,6 +10,7 @@ export function episodeAssetKey(
 ) {
   return JSON.stringify([
     episode.source,
+    episode.playback,
     episode.id,
     episode.captureId,
     kind === "audio"

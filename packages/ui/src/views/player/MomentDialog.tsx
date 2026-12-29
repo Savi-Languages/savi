@@ -1,3 +1,6 @@
+import MomentBookmark from "../MomentBookmark";
+import type { LibraryEpisode } from "../../lib/driveLibrary";
+import { listeningReviewItem } from "../../lib/readingStudy";
 import ReadingDialog from "../ReadingDialog";
 import { formatDuration } from "../../lib/format";
 import type { Sidecar, SidecarLine } from "../../lib/types";
@@ -7,7 +10,8 @@ export function MomentDialog({
   sidecar,
   moment,
   sourceLang,
-  episodeId,
+  episode,
+  sidecarKey,
   closeMoment,
   replayLine,
   playFromLine,
@@ -17,7 +21,8 @@ export function MomentDialog({
   sidecar: Sidecar;
   moment: number;
   sourceLang: string;
-  episodeId: string;
+  episode: LibraryEpisode;
+  sidecarKey: string;
   closeMoment(): void;
   replayLine(line: SidecarLine): void;
   playFromLine(line: SidecarLine): void;
@@ -52,6 +57,18 @@ export function MomentDialog({
             </button>
           </section>
         )}
+        {sidecar.lines[moment] && (
+          <MomentBookmark
+            key={sidecarKey + ":" + moment}
+            item={listeningReviewItem(
+              episode,
+              sourceLang,
+              sidecar.lines[moment],
+              sidecar.lines,
+              moment,
+            )}
+          />
+        )}
         {sidecar.lines
           .slice(Math.max(0, moment - 1), moment + 2)
           .map((line) => (
@@ -61,7 +78,7 @@ export function MomentDialog({
               </button>
               <span lang={sourceLang}>{line.text}</span>
               <LineFlagButton
-                episodeId={episodeId}
+                episodeId={episode.id}
                 lineId={line.index}
                 onFlag={() => markFlag(line, sidecar)}
               />

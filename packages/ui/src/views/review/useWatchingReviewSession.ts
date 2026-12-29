@@ -1,3 +1,5 @@
+import { reviewPreferences } from "../../lib/reviewPreferences";
+import { episodeRating } from "../../lib/episodeRating";
 import * as subtitles from "../../lib/useSubtitleReviewPreferences";
 import { studyProgress } from "../../lib/studyProgress";
 import { readingAccountScope } from "../../lib/readingRepository";
@@ -7,7 +9,13 @@ import { stopSpeaking } from "../../lib/speech";
 import { disposePlaybackAudio } from "../../lib/playbackElement";
 import { rememberTargets } from "../../lib/watchTargets";
 import { readCardDisplay } from "../../lib/reviewCard";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAppLang } from "../../lib/appLang";
 import { useAnkiKnowledgeStatus } from "../../lib/ankiKnowledge";
 import { guardAccount } from "../../lib/accountSubject";
@@ -46,24 +54,20 @@ export function useWatchingReviewSession(
   downloadForSession: boolean,
 ) {
   const lang = useAppLang();
-  const sizeKey = () =>
-    "soak.review.set-size:" + readingAccountScope() + ":" + lang;
-  const [episodeSize, setEpisodeSize] = useState(() => {
+  const defaults = () => {
     try {
-      const n = Number(localStorage.getItem(sizeKey()));
-      if ([5, 10, 15, 20, 24].includes(n)) return n;
+      return reviewPreferences(readingAccountScope(), lang);
     } catch {
-      /* Private storage disabled. */
+      return { mode: "comprehension" as const, size: undefined };
     }
-    return 10;
-  });
+  };
+  const [episodeSize, setEpisodeSize] = useState(() => defaults().size ?? 10);
+  const [direction, setDirection] = useState(() => defaults().mode);
   useEffect(() => {
-    try {
-      localStorage.setItem(sizeKey(), String(episodeSize));
-    } catch {
-      /* Keep the current session's selection. */
-    }
-  }, [episodeSize, lang]);
+    const settings = defaults();
+    setEpisodeSize(settings.size ?? 10);
+    setDirection(settings.mode);
+  }, [lang]);
   const speaking = useRef(false);
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
@@ -78,6 +82,7 @@ export function useWatchingReviewSession(
   });
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
+  const promptAudio = useRef<"waiting" | "played" | "skipped">("waiting");
   const [actionBusy, setBusy] = useState(false);
   const busy = actionBusy || subtitlePreferences.saving;
   const [lastKnown, setLastKnown] = useState<WatchReviewItem>();
@@ -93,7 +98,7 @@ export function useWatchingReviewSession(
       if (event.defaultPrevented) return;
       event.preventDefault();
       if (!busyRef.current) {
-        if (session) setSession(null);
+        if (session) void leaveSession();
         else setShow(undefined);
       }
     };
@@ -167,6 +172,10 @@ export function useWatchingReviewSession(
         )
       : [];
   const item = items.find((i) => i.id === remaining[0]);
+  const production =
+    direction === "production" &&
+    item?.learningKind !== "listening" &&
+    Boolean(item?.meaning.trim() && item.focus.trim());
   useEffect(() => {
     if (!session || busy || legacyItems.current) return;
     const controller = new AbortController();
@@ -260,6 +269,100 @@ export function useWatchingReviewSession(
       };
     });
   }
+  const held = useRef<ReturnType<typeof episodeRating> | null>(null);
+  const [gradeAction, setGradeAction] = useState<"undo" | "retry">();
+  const showingAnswer = useRef<string | undefined>(undefined);
+  const commit = useCallback(async () => {
+    const pending = held.current;
+    if (!pending) return;
+    const updated = await pending.save().catch((error) => {
+      if (pending === held.current && !pending.canUndo())
+        setGradeAction("retry");
+      throw error;
+    });
+    if (pending !== held.current || !pending.current()) return;
+    held.current = null;
+    setGradeAction(undefined);
+    if (!updated) {
+      setError("Rating saved on this device. Sync when connected.");
+      return;
+    }
+    if (legacyItems.current)
+      legacyItems.current = legacyItems.current.map((i) =>
+        i.id === updated.id ? updated : i,
+      );
+    setItems((old) => old.map((i) => (i.id === updated.id ? updated : i)));
+  }, []);
+  useEffect(() => {
+    const persist = () => {
+      const pending = held.current;
+      if (!pending) return;
+      held.current = null;
+      setGradeAction(undefined);
+      void pending.save(true).catch(() => {
+        if (pending.current() && alive.current) {
+          held.current = pending;
+          setGradeAction(pending.canUndo() ? "undo" : "retry");
+          setError("Couldn’t confirm your last rating.");
+        }
+      });
+    };
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, [lang]);
+  function undoGrade() {
+    const pending = held.current;
+    if (!pending?.current() || !pending.canUndo() || busyRef.current) return;
+    held.current = null;
+    setGradeAction(undefined);
+    showingAnswer.current = pending.target.id;
+    setCompleted((ids) => ids.filter((id) => id !== pending.target.id));
+    setSessionReviewed((n) => n - 1);
+    if (pending.grade === 1) setSessionAgain((n) => n - 1);
+    setError("");
+  }
+  async function afterCommit(next: () => void) {
+    if (busyRef.current) return;
+    const current = guardAccount(api);
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await commit();
+      current();
+      if (alive.current) next();
+    } catch {
+      setError(
+        held.current?.canUndo()
+          ? "Couldn’t save that grade. Retry or undo it."
+          : "Couldn’t confirm your last rating. Retry to check it.",
+      );
+    } finally {
+      busyRef.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  function leaveSession() {
+    return afterCommit(() => setSession(null));
+  }
+  function gradeCard(grade: number) {
+    if (!item || !revealed || item.dismissed) return;
+    void afterCommit(() => {
+      held.current = episodeRating(item, grade, {
+        production,
+        heard: promptAudio.current === "played",
+      });
+      ratingVersion.current++;
+      finishItem(item.id);
+      setSessionReviewed((n) => n + 1);
+      if (grade === 1) setSessionAgain((n) => n + 1);
+      setGradeAction("undo");
+      player.current?.pause();
+    });
+  }
   function finishItem(id: string) {
     setRevealed(false);
     setTranslation(null);
@@ -272,7 +375,10 @@ export function useWatchingReviewSession(
     playGeneration.current++;
     if (speaking.current) stopSpeaking();
     speaking.current = false;
-    setRevealed(false);
+    setRevealed(!!item && showingAnswer.current === item.id);
+    promptAudio.current =
+      item && showingAnswer.current === item.id ? "skipped" : "waiting";
+    showingAnswer.current = undefined;
     setTranslation(null);
     setAudioMessage("");
     setAudioState("idle");
@@ -290,6 +396,13 @@ export function useWatchingReviewSession(
     item,
     session,
     revealed,
+    production,
+    promptAudio,
+    busyRef,
+    canUndoGrade: () => !!held.current?.canUndo(),
+    undoGrade,
+    gradeCard,
+    reveal,
     audioState,
     speaking,
     playGeneration,
@@ -311,6 +424,8 @@ export function useWatchingReviewSession(
     setBusy(true);
     setError("");
     try {
+      if (held.current) await commit();
+      checkAccount();
       if (
         pendingAction.current?.item !== target.id ||
         pendingAction.current.rating !== rating
@@ -356,21 +471,7 @@ export function useWatchingReviewSession(
         player.current?.pause();
         return;
       }
-      if (
-        [
-          "again",
-          "hard",
-          "good",
-          "easy",
-          "episode_again",
-          "episode_good",
-        ].includes(rating)
-      ) {
-        finishItem(target.id);
-        setSessionReviewed((count) => count + 1);
-        if (rating === "again" || rating === "episode_again")
-          setSessionAgain((count) => count + 1);
-      } else if (!["admit", "listening", "restore"].includes(rating)) {
+      if (!["admit", "listening", "restore"].includes(rating)) {
         finishItem(target.id);
         setSessionSkipped((count) => count + 1);
       }
@@ -386,6 +487,7 @@ export function useWatchingReviewSession(
   async function reveal() {
     if (!item) return;
     const generation = requestGeneration.current;
+    if (promptAudio.current === "waiting") promptAudio.current = "skipped";
     if (!revealed && playAfterReveal()) void play(true, true);
     setRevealed(true);
     // Selected extra targets receive their definition from the rich card.
@@ -432,6 +534,11 @@ export function useWatchingReviewSession(
     setBusy,
     lastKnown,
     rate,
+    gradeAction,
+    undoGrade,
+    afterCommit,
+    commit,
+    leaveSession,
     alive,
     setNow,
     setItems,
@@ -444,6 +551,8 @@ export function useWatchingReviewSession(
       startEpisode,
     },
     preferences: {
+      direction,
+      setDirection,
       preferencesOpen,
       setPreferencesOpen,
       subtitlePreferences,
@@ -454,6 +563,8 @@ export function useWatchingReviewSession(
     practice: {
       practicePanel,
       reviewCard,
+      production,
+      gradeCard,
       revealed,
       item,
       remaining,

@@ -1,3 +1,8 @@
+import { readingAccountScope } from "../../lib/readingRepository";
+import {
+  reviewPreferences,
+  saveReviewPreferences,
+} from "../../lib/reviewPreferences";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trackAnalyticsEvent } from "../../lib/analytics";
 import { api } from "../../lib/instances";
@@ -27,8 +32,21 @@ import {
 
 export function useReviewSetup(lang: string) {
   const [phase, setPhase] = useState<Phase>({ name: "setup" });
-  const [mode, setMode] = useState<ReviewDirection>("comprehension");
-  const [size, setSize] = useState(previousSize);
+  const initial = () => {
+    try {
+      return reviewPreferences(readingAccountScope(), lang);
+    } catch {
+      return undefined;
+    }
+  };
+  const [mode, changeMode] = useState<ReviewDirection>(
+    () => initial()?.mode ?? "comprehension",
+  );
+  const setMode = (mode: ReviewDirection) => {
+    changeMode(mode);
+    saveReviewPreferences(readingAccountScope(), lang, { mode });
+  };
+  const [size, setSize] = useState(() => initial()?.size ?? previousSize());
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
@@ -145,7 +163,9 @@ export function useReviewSetup(lang: string) {
   }, [lang, size, mode]);
   function setSessionSize(value: number) {
     sizeTouched.current = true;
-    setSize(clampSessionSize(value));
+    const size = clampSessionSize(value);
+    setSize(size);
+    saveReviewPreferences(readingAccountScope(), lang, { size });
   }
 
   async function saveEstimates(enabled: boolean) {

@@ -8,6 +8,7 @@ export class SentencePreview {
   private stopAtMs: number | null = null;
   private awaitingStartMs: number | null = null;
   private stoppedAtBoundary = false;
+  private generation = 0;
 
   constructor(readonly audio: BoundaryAudio) {}
 
@@ -19,17 +20,20 @@ export class SentencePreview {
     if (endMs <= startMs) return;
     this.audio.pause();
     this.cancel();
+    const request = this.generation;
     this.audio.currentTime = startMs / 1000;
     this.stopAtMs = endMs;
     this.awaitingStartMs = startMs;
     this.audio.setPlaybackBoundary?.(endMs);
     try {
       await this.audio.play();
+      if (request !== this.generation) return;
       // Browser seeks are synchronous. Native playback resolves play() before
       // its post-seek position crosses the bridge, so only browser playback
       // can safely disarm this guard here.
       if (!this.audio.setPlaybackBoundary) this.awaitingStartMs = null;
     } catch (error) {
+      if (request !== this.generation) return;
       this.cancel();
       throw error;
     }
@@ -70,6 +74,7 @@ export class SentencePreview {
   }
 
   cancel(): void {
+    this.generation++;
     this.stopAtMs = null;
     this.awaitingStartMs = null;
     this.stoppedAtBoundary = false;

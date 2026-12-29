@@ -22,6 +22,25 @@ class AudioStub extends EventTarget {
 }
 
 describe("sentence preview", () => {
+  it("keeps the newer boundary after a late play rejection", async () => {
+    const audio = new AudioStub();
+    let reject!: (reason: Error) => void;
+    const first = new Promise<void>((_, no) => {
+      reject = no;
+    });
+    audio.play = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValue(undefined);
+    const preview = new SentencePreview(audio as unknown as HTMLAudioElement);
+    const earlier = preview.play(500, 1500);
+    await preview.play(2000, 3500);
+    reject(Error("interrupted"));
+    await earlier;
+    expect(audio.boundaries.at(-1)).toBe(3500);
+    expect(preview.isActive()).toBe(true);
+  });
+
   it(
     "treats a native line-boundary " + "ended event as preview completion",
     async () => {

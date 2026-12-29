@@ -1,0 +1,44 @@
+.coast-inbox {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  color: var(--coast-ink);
+}
+.coast-inbox label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.coast-inbox textarea {
+  min-height: 112px;
+  padding: 12px;
+  border-radius: 14px;
+  color: var(--coast-ink);
+  background: var(--coast-soft);
+}
+.coast-inbox input,
+.coast-inbox img {
+  width: 100%;
+  min-width: 0;
+}
+.coast-inbox article {
+  display: flex;
+  gap: 12px;
+  border-top: 1px solid var(--coast-line);
+}
+.coast-inbox article .coast-sheet-row {
+  flex: 1;
+  min-width: 0;
+}
+.coast-inbox article button:last-child {
+  flex: none;
+  align-self: center;
+  white-space: nowrap;
+}
+.coast-inbox button {
+  min-height: 44px;
+  color: var(--coast-focus);
+}
+.coast-inbox [role="alert"] {
+  color: var(--coast-danger);
+}

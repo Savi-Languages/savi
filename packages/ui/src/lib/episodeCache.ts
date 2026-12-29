@@ -9,7 +9,9 @@
 // Cache layout (one cache per episode, so removal is a single delete):
 //   cache name : "savi-episode-<id>" — keyed by EPISODE ID, never by token
 //   entries : <baseUrl>/v2/episodes/<id> (sidecar JSON)
-//                <baseUrl>/v2/episodes/<id>/audio  (full 200 audio body)
+//                <baseUrl>/v2/episodes/<id>/audio  (first saved audio)
+// On refresh the sidecar names a new audio generation, written in full
+// before that sidecar is published. Legacy copies need no migration.
 //
 // Keys are normalized by construction: downloadEpisode builds them from
 // baseUrl + path with NO query string, so no ?token= can ever appear in a
@@ -55,6 +57,73 @@ export async function matchByPathname(
   return undefined;
 }
 
+const generationHeader = "x-savi-audio-generation";
+const generationPath = (id: string, generation: string) =>
+  sidecarPath(id) + "/saved/" + generation + "/audio";
+
+function matchesCapture(sidecar: Response, captureId?: string | null) {
+  const saved = sidecar.headers.get("x-savi-capture");
+  return !saved || !captureId || saved === encodeURIComponent(captureId);
+}
+
+/** Both app and service worker must serve a committed audio/transcript pair. */
+export async function savedPair(
+  storage: CacheStorage,
+  id: string,
+  captureId?: string | null,
+) {
+  const name = episodeCacheName(id);
+  if (!(await storage.has(name))) return;
+  const cache = await storage.open(name);
+  // A refresh may retire the first generation between these two reads.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sidecar = await matchByPathname(cache, sidecarPath(id));
+    if (sidecar?.status !== 200 || !matchesCapture(sidecar, captureId)) return;
+    const generation = sidecar.headers.get(generationHeader);
+    if (generation && !/^[0-9a-f-]{36}$/.test(generation)) return;
+    const audio = await matchByPathname(
+      cache,
+      generation ? generationPath(id, generation) : audioPath(id),
+    );
+    if (audio?.status === 200) return { sidecar, audio };
+  }
+}
+
+const writers = new Map<string, Promise<unknown>>();
+function writeEpisode<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const name = episodeCacheName(id);
+  if (typeof navigator !== "undefined" && navigator.locks)
+    return navigator.locks.request(name, fn);
+  const previous = writers.get(name) ?? Promise.resolve();
+  const job = previous.then(fn, fn);
+  writers.set(name, job);
+  const done = () => {
+    if (writers.get(name) === job) writers.delete(name);
+  };
+  void job.then(done, done);
+  return job;
+}
+
+// Chunked transfers may have no Content-Length. Inspect the staged response
+// without buffering a second copy of a potentially large recording.
+async function checkAudio(cache: Cache, audio: Request) {
+  const reader = (await cache.match(audio))?.body?.getReader();
+  if (reader) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength) return;
+      }
+    } finally {
+      void reader.cancel().catch(() => {
+        // A failed stream can reject cancellation with the original error.
+      });
+    }
+  }
+  throw Error("The downloaded recording is empty.");
+}
+
 // ── EpisodeCache ─────────────────────────────────────────────────────────
 
 export interface EpisodeCacheDeps {
@@ -82,11 +151,12 @@ export class EpisodeCache {
     return cs;
   }
 
-  /**
-   * Fetch both responses before changing a download. If the audio write
-   * fails, restore the previous metadata alongside the untouched audio.
-   */
-  async downloadEpisode(episodeId: string): Promise<void> {
+  /** Commit with a single metadata write after staging the complete audio. */
+  async downloadEpisode(
+    episodeId: string,
+    captureId?: string | null,
+    revision?: number | null,
+  ): Promise<void> {
     const cs = this.requireCaches();
     const base = this.deps.getBaseUrl();
     const token = this.deps.getToken();
@@ -98,20 +168,24 @@ export class EpisodeCache {
     const sidecarUrl = base + sidecarPath(episodeId);
     const audioUrl = base + audioPath(episodeId);
 
-    const cache = await cs.open(episodeCacheName(episodeId));
-    const keys = await cache.keys();
-    const existing = (path: string) =>
-      keys.find((key) => new URL(key.url).pathname === path);
-    const sidecar = existing(sidecarPath(episodeId));
-    const audio = existing(audioPath(episodeId));
-    const previous = sidecar && audio && (await cache.match(sidecar));
-    let wroteMetadata = false;
-    try {
-      const sidecarRes = await this.deps.fetchFn(sidecarUrl, { headers });
-      if (!sidecarRes.ok) {
+    const check = () => {
+      if (base !== this.deps.getBaseUrl() || token !== this.deps.getToken())
+        throw Error("Connection changed during download. Try again.");
+    };
+    return writeEpisode(episodeId, async () => {
+      check();
+      const sidecarRes = await this.deps.fetchFn(sidecarUrl, {
+        headers,
+        cache: "reload",
+      });
+      if (sidecarRes.status !== 200) {
         throw new Error(`Sidecar download failed: HTTP ${sidecarRes.status}`);
       }
-      const audioRes = await this.deps.fetchFn(audioUrl, { headers });
+      check();
+      const audioRes = await this.deps.fetchFn(audioUrl, {
+        headers,
+        cache: "reload",
+      });
       if (!audioRes.ok) {
         throw new Error(`Audio download failed: HTTP ${audioRes.status}`);
       }
@@ -120,31 +194,87 @@ export class EpisodeCache {
         // must never be cached as if it were the whole file.
         throw new Error(`Audio download was partial: HTTP ${audioRes.status}`);
       }
-      await cache.put(sidecar ?? new Request(sidecarUrl), sidecarRes);
-      wroteMetadata = true;
-      await cache.put(audio ?? new Request(audioUrl), audioRes);
-    } catch (e) {
-      if (!previous) await cs.delete(episodeCacheName(episodeId));
-      else if (wroteMetadata && sidecar) await cache.put(sidecar, previous);
-      throw e;
-    }
+      const text = await sidecarRes.text();
+      if (!Array.isArray(JSON.parse(text)?.lines))
+        throw Error("The downloaded transcript is invalid.");
+      if (!audioRes.body || audioRes.headers.get("content-length") === "0")
+        throw Error("The downloaded recording is empty.");
+      check();
+      const name = episodeCacheName(episodeId);
+      const cache = await cs.open(name);
+      const keys = await cache.keys();
+      const path = sidecarPath(episodeId);
+      const sidecar = keys.find((k) => new URL(k.url).pathname === path);
+      const generation = keys.length ? crypto.randomUUID() : undefined;
+      const audio = new Request(
+        generation ? base + generationPath(episodeId, generation) : audioUrl,
+      );
+      const metadata = new Headers(sidecarRes.headers);
+      metadata.delete("x-savi-capture");
+      metadata.delete("x-savi-revision");
+      metadata.delete(generationHeader);
+      if (generation) metadata.set(generationHeader, generation);
+      if (captureId)
+        metadata.set("x-savi-capture", encodeURIComponent(captureId));
+      if (revision) metadata.set("x-savi-revision", String(revision));
+      try {
+        await cache.put(audio, audioRes);
+        await checkAudio(cache, audio);
+        check();
+        await cache.put(
+          sidecar ?? new Request(sidecarUrl),
+          new Response(text, { headers: metadata }),
+        );
+      } catch (error) {
+        if (!keys.length) await cs.delete(name);
+        else await cache.delete(audio).catch(() => false);
+        throw error;
+      }
+      // Old and interrupted versions are now unreachable. A cleanup error
+      // must not roll back the newly published pair.
+      for (const key of keys) {
+        const old = new URL(key.url).pathname;
+        if (old === audioPath(episodeId) || old.startsWith(path + "/saved/"))
+          await cache.delete(key).catch(() => false);
+      }
+    });
   }
 
   /** True only when BOTH the sidecar and the audio entry are present. */
   async isDownloaded(episodeId: string): Promise<boolean> {
     const cs = this.deps.cacheStorage();
-    if (!cs) return false;
-    if (!(await cs.has(episodeCacheName(episodeId)))) return false;
-    const cache = await cs.open(episodeCacheName(episodeId));
-    const sidecar = await matchByPathname(cache, sidecarPath(episodeId));
-    const audio = await matchByPathname(cache, audioPath(episodeId));
-    return sidecar !== undefined && audio !== undefined;
+    return !!(cs && (await savedPair(cs, episodeId)));
   }
 
-  async removeDownload(episodeId: string): Promise<boolean> {
+  async saved(
+    episodeId: string,
+    kind: "audio" | "sidecar",
+    captureId?: string | null,
+  ) {
+    const cs = this.deps.cacheStorage();
+    const pair = cs && (await savedPair(cs, episodeId, captureId));
+    if (pair) return pair[kind];
+    throw Error("Saved recording unavailable. Retry the download.");
+  }
+
+  async removeDownload(
+    episodeId: string,
+    captureId?: string | null,
+  ): Promise<boolean> {
     const cs = this.deps.cacheStorage();
     if (!cs) return false;
-    return cs.delete(episodeCacheName(episodeId));
+    return writeEpisode(episodeId, async () => {
+      const name = episodeCacheName(episodeId);
+      if (captureId && (await cs.has(name))) {
+        const sidecar = await matchByPathname(
+          await cs.open(name),
+          sidecarPath(episodeId),
+        );
+        if (sidecar && !matchesCapture(sidecar, captureId))
+          throw Error("The download changed. Refresh before removing it.");
+      }
+      return cs.delete(name);
+    });
   }
 
   /** Ids of episodes with a COMPLETE download (partial caches are skipped). */
@@ -169,14 +299,19 @@ export class EpisodeCache {
     const cs = this.deps.cacheStorage();
     if (!cs) return [];
     const summaries: EpisodeSummary[] = [];
-    for (const id of await this.listDownloaded()) {
+    for (const name of (await cs.keys()).sort()) {
+      const id = episodeIdFromCacheName(name);
+      if (id === null) continue;
       try {
-        const cache = await cs.open(episodeCacheName(id));
-        const res = await matchByPathname(cache, sidecarPath(id));
+        const res = (await savedPair(cs, id))?.sidecar;
         if (!res) continue;
         const sidecar = (await res.json()) as Sidecar;
+        const stamp = Number(res.headers.get("x-savi-revision"));
+        const capture = res.headers.get("x-savi-capture");
         summaries.push({
           id,
+          ...(stamp > 0 ? { createdAtMs: stamp } : {}),
+          ...(capture ? { captureId: decodeURIComponent(capture) } : {}),
           title: sidecar.title,
           lang: sidecar.lang,
           lineCount: sidecar.lines.length,

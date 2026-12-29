@@ -23,6 +23,7 @@ export function TimeStats({
   period = 7,
   table = false,
   activity,
+  personal,
   secondary = "Reading",
 }: {
   active?: "time" | "words" | "saved";
@@ -30,6 +31,7 @@ export function TimeStats({
   week?: ScreenData["days"];
   period?: number;
   table?: boolean;
+  personal?: import("react").ReactNode;
   activity?: import("react").ReactNode;
   secondary?: string;
   data: Pick<
@@ -235,6 +237,7 @@ export function TimeStats({
                 </div>
               )}
             </section>
+            {!activity && personal}
           </>
         )}
       </div>

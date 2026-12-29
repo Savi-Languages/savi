@@ -8,6 +8,7 @@ import type { ReadingRepository } from "../../lib/readingRepository";
 import type { ReaderRun } from "./readerActions";
 
 export function useReaderProgress({
+  pending,
   initial,
   repository,
   controller,
@@ -15,6 +16,7 @@ export function useReaderProgress({
   lastAudioSave,
   onCloudPosition,
 }: {
+  pending: boolean;
   initial: ReadingRecord;
   repository: ReadingRepository;
   controller: RefObject<ReadingPlayer | null>;
@@ -85,6 +87,25 @@ export function useReaderProgress({
     );
   }
   useEffect(() => {
+    if (pending) {
+      // Opening the chooser is not a new read. Keep the offline checkpoint's
+      // time and let a previously acknowledged choice restore its own place.
+      const revision = progressRevision.current;
+      void repository.sync(doc.id).then(
+        (saved) => {
+          if (
+            mounted.current &&
+            revision === progressRevision.current &&
+            !saved.pending
+          )
+            applyCloudProgress(saved.record);
+        },
+        (e) => {
+          if (mounted.current) setError(String(e));
+        },
+      );
+      return;
+    }
     changeProgress(
       {
         startedAtMs: progress.current.startedAtMs ?? Date.now(),

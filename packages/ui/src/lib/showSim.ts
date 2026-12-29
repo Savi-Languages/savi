@@ -33,6 +33,9 @@ export const NO_FILTERS: SimFilters = {
   maxWpm: null,
 };
 
+export function hasPace(sim: ShowSimulationSummary) {
+  return sim.speakingMs > 0 && sim.tokenCount > 0 && sim.wordsPerMinute > 0;
+}
 function sortValue(sim: ShowSimulationSummary, key: SimSortKey): number | null {
   switch (key) {
     case "gainPerHour":
@@ -40,7 +43,7 @@ function sortValue(sim: ShowSimulationSummary, key: SimSortKey): number | null {
     case "knownRatio":
       return sim.knownRatio;
     case "wordsPerMinute":
-      return sim.wordsPerMinute;
+      return hasPace(sim) ? sim.wordsPerMinute : null;
     case "rating":
       return sim.rating;
   }
@@ -59,7 +62,8 @@ export function sortAndFilter(
         (sim.rating ?? Number.NEGATIVE_INFINITY) >= filters.minRating) &&
       (filters.minKnownRatio === null ||
         sim.knownRatio >= filters.minKnownRatio) &&
-      (filters.maxWpm === null || sim.wordsPerMinute <= filters.maxWpm),
+      (filters.maxWpm === null ||
+        (hasPace(sim) && sim.wordsPerMinute <= filters.maxWpm)),
   );
   const sign = sort.dir === "asc" ? 1 : -1;
   return kept.sort((a, b) => {
@@ -140,11 +144,7 @@ export function wpmThreshold(
   const perShow = new Map<string, number>();
   for (const s of sims) {
     const key = `${s.mediaType}:${s.tmdbId}`;
-    if (
-      watchedTmdbIds.has(s.tmdbId) &&
-      s.wordsPerMinute > 0 &&
-      !perShow.has(key)
-    ) {
+    if (watchedTmdbIds.has(s.tmdbId) && hasPace(s) && !perShow.has(key)) {
       perShow.set(key, s.wordsPerMinute);
     }
   }

@@ -1,7 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "./instances";
-import { matureTargets, japaneseWord } from "./ankiKnowledgeSnapshot";
-import { checkCandidates, knownForImport, saveKnown } from "./vocabularySetup";
+import {
+  inspectTargets,
+  matureTargets,
+  japaneseWord,
+} from "./ankiKnowledgeSnapshot";
+import {
+  importVocabulary,
+  checkCandidates,
+  knownForImport,
+  saveKnown,
+} from "./vocabularySetup";
 import type { WordListRow } from "./types";
 
 afterEach(() => {
@@ -24,6 +33,11 @@ it("distinguishes targets, sentences, duplicate and suspended cards", () => {
     note("<b>子供</b>", 300, 1),
     note("<b>practice</b>", 300),
   ];
+  expect(inspectTargets(notes)).toMatchObject({
+    duplicates: 1,
+    excluded: 5,
+    unit: "notes",
+  });
   expect(matureTargets(notes)).toEqual(["仕事", "学校"]);
   expect(matureTargets(notes, 180)).toEqual(["仕事"]);
   expect(japaneseWord("https://example.com")).toBe("");
@@ -99,4 +113,18 @@ it("retries only the interrupted batch with the original IDs", async () => {
     expect.objectContaining({ id: ids.get("100") }),
   ]);
   expect(seen).toEqual(words);
+});
+
+it("counts rejects, normalized duplicates and cancelled reads", async () => {
+  const file = new File(["学校\n仕事\n学校\n[sound:no.mp3]\n"], "study.txt");
+  const controller = new AbortController();
+  const result = await importVocabulary(file, controller.signal);
+  expect(result).toMatchObject({
+    duplicates: 1,
+    excluded: 1,
+    mature: ["学校", "仕事"],
+  });
+  const late = importVocabulary(file, controller.signal);
+  controller.abort();
+  await expect(late).rejects.toThrow();
 });

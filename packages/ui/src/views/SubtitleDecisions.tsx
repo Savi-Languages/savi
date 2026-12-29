@@ -2,9 +2,10 @@ import { studyProgress } from "../lib/studyProgress";
 import LoadMore from "./LoadMore";
 import type { DiscoveryStatus } from "../lib/episodeDiscovery";
 import SubtitleContext from "./SubtitleContext";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
-import { optionalAccountSubject } from "../lib/accountSubject";
+import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
 
 import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
 import ReadingDialog from "./ReadingDialog";
@@ -26,18 +27,59 @@ interface Assessment {
     priorExposureDays: number;
     reviews: number;
   }[];
-  pick?: { focus: string; meaning: string } | null;
+  pick?: {
+    focus: string;
+    meaning: string;
+    quote?: string;
+    targetLemmas?: string[];
+  } | null;
 }
 type Row = { event?: Assessment; item?: WatchReviewItem };
+function excerpt(line: string, quote?: string) {
+  if (!quote?.trim()) return;
+  if (line.includes(quote)) return quote;
+  // The server accepts a quotation across subtitle line wraps. Keep
+  // the original spacing when highlighting it.
+  const letters = Array.from(line.matchAll(/\S/g));
+  const compact = quote.replace(/\s/g, "");
+  const offset = letters
+    .map((m) => m[0])
+    .join("")
+    .indexOf(compact);
+  if (offset < 0) return;
+  const last = letters[offset + compact.length - 1];
+  return line.slice(letters[offset].index, last.index + 1);
+}
+
+function sameSource(event: Assessment, item?: WatchReviewItem) {
+  const pick = event.pick;
+  if (pick?.quote && !excerpt(event.lineText, pick.quote)) return false;
+  return (
+    !item ||
+    (event.lineText === item.lineText &&
+      (!event.show || !item.show || event.show === item.show) &&
+      (!pick?.focus || !item.focus || pick.focus === item.focus))
+  );
+}
+
 function state({ event, item }: Row) {
-  if (item?.dismissed || event?.status === "skipped") return "Dismissed";
+  if (item?.dismissed || (!item && event?.status === "skipped"))
+    return "Dismissed";
   if (item?.state === "candidate") return "Pending";
   if (item?.state === "scheduled" || event?.status === "saved")
     return "Accepted";
   return "Pending";
 }
 
-export default function SubtitleDecisions({
+export default function SubtitleDecisions(props: {
+  lang: string;
+  hoverLimit: number;
+  close: () => void;
+}) {
+  const key = JSON.stringify([props.lang, useStudyAccountRevision()]);
+  return <DecisionList {...props} key={key} />;
+}
+function DecisionList({
   lang,
   hoverLimit,
   close,
@@ -57,6 +99,7 @@ export default function SubtitleDecisions({
   const pending = useRef<
     { id: string; rating: string; actionId: string } | undefined
   >(undefined);
+  const [guard] = useState(() => guardAccount(api));
   const [owner] = useState(() => optionalAccountSubject(api.token));
   useEffect(() => {
     const request = new AbortController();
@@ -70,6 +113,7 @@ export default function SubtitleDecisions({
         request.signal,
       )
         .then((result) => {
+          guard();
           if (
             request.signal.aborted ||
             owner !== optionalAccountSubject(api.token)
@@ -103,6 +147,7 @@ export default function SubtitleDecisions({
       items: WatchReviewItem[];
     }>("", "GET", undefined, request.signal)
       .then(({ aiDecisions = [], items }) => {
+        guard();
         if (
           request.signal.aborted ||
           owner !== optionalAccountSubject(api.token)
@@ -118,9 +163,16 @@ export default function SubtitleDecisions({
             .map((i) => [i.id, i]),
         );
         const list: Row[] = [];
-        for (const event of aiDecisions) {
+        const seen = new Set<string>();
+        const latest = [...aiDecisions].sort(
+          (a, b) => b.checkedAtMs - a.checkedAtMs,
+        );
+        for (const event of latest) {
           if (event.lang !== lang || !event.id || !event.lineText) continue;
-          list.push({ event, item: byId.get(event.id) });
+          const item = byId.get(event.id);
+          if (seen.has(event.id) || !sameSource(event, item)) continue;
+          seen.add(event.id);
+          list.push({ event, item });
           byId.delete(event.id);
         }
         for (const item of byId.values()) list.push({ item });
@@ -135,10 +187,16 @@ export default function SubtitleDecisions({
     return () => request.abort();
   }, [lang, revision, owner]);
   async function act(item: WatchReviewItem, rating: "admit" | "dismiss") {
-    if (busy || owner !== optionalAccountSubject(api.token)) return;
+    if (
+      busy ||
+      item.lang !== lang ||
+      owner !== optionalAccountSubject(api.token)
+    )
+      return;
     setBusy(true);
     message("");
     try {
+      guard();
       if (
         pending.current?.id !== item.id ||
         pending.current.rating !== rating
@@ -155,7 +213,20 @@ export default function SubtitleDecisions({
         "PUT",
         { rating, actionId: pending.current.actionId },
       );
-      if (updated.id !== item.id || updated.lang !== lang) throw Error();
+      if (
+        updated.id !== item.id ||
+        updated.lang !== lang ||
+        updated.episodeId !== item.episodeId ||
+        (updated.textTiming === "untimed") !==
+          (item.textTiming === "untimed") ||
+        (item.textTiming !== "untimed" &&
+          (updated.lineStartMs !== item.lineStartMs ||
+            updated.lineEndMs !== item.lineEndMs)) ||
+        updated.lineText !== item.lineText ||
+        updated.focus !== item.focus
+      )
+        throw Error();
+      guard();
       progress.confirm(updated);
       pending.current = undefined;
       setRows((old) =>
@@ -187,9 +258,19 @@ export default function SubtitleDecisions({
   function content(row: Row, full = false) {
     const { event, item } = row;
     const focus = item?.focus || event?.pick?.focus || "Subtitle";
-    const evidence = event?.evidence?.find(
-      (e) => e.lemma === focus || e.surface === focus,
-    );
+    const targets = event?.pick?.targetLemmas;
+    const line = item?.lineText || event?.lineText || "";
+    const quote = excerpt(line, event?.pick?.quote);
+    const evidence =
+      event?.evidence?.filter((e) => {
+        // The server records each lemma's first form in the cue, which
+        // can precede a different inflection in the chosen quotation.
+        const source = targets?.length ? line : quote || line;
+        if (e.surface && !excerpt(source, e.surface)) return false;
+        return targets?.length
+          ? targets.includes(e.lemma)
+          : e.lemma === focus || e.surface === focus;
+      }) ?? [];
     const start = item?.lineStartMs;
     return (
       <>
@@ -202,11 +283,7 @@ export default function SubtitleDecisions({
         <strong lang={lang}>{focus}</strong>
         <small>{item?.meaning || event?.pick?.meaning}</small>
         <p>{item?.reason || event?.reason}</p>
-        <SubtitleContext
-          line={item?.lineText || event?.lineText || ""}
-          lang={lang}
-          focus={focus}
-        />
+        <SubtitleContext line={line} lang={lang} focus={quote || focus} />
         {full ? (
           <>
             <h3>Learning evidence</h3>
@@ -226,16 +303,18 @@ export default function SubtitleDecisions({
                   </dd>
                 </>
               )}
-              {evidence && (
-                <>
+              {evidence.map((evidence, i) => (
+                <Fragment key={i}>
+                  <dt>Word</dt>
+                  <dd lang={lang}>{evidence.lemma}</dd>
                   <dt>Prior exposure days</dt>
                   <dd>{evidence.priorExposureDays}</dd>
                   <dt>Reviews</dt>
                   <dd>{evidence.reviews}</dd>
                   <dt>Soak vocabulary</dt>
                   <dd>{evidence.status}</dd>
-                </>
-              )}
+                </Fragment>
+              ))}
               {event?.model && (
                 <>
                   <dt>Model</dt>
@@ -243,7 +322,7 @@ export default function SubtitleDecisions({
                 </>
               )}
             </dl>
-            {!evidence && (
+            {!evidence.length && (
               <p>
                 No earlier vocabulary evidence was recorded for this suggestion.
               </p>

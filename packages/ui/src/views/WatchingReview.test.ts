@@ -67,11 +67,14 @@ it(
       screen.queryByRole("button", { name: /^Review Trillion Game/ }),
     ).toBeNull();
     await openShow();
-    const rows = await screen.findAllByRole("button", {
-      name: /Review Trillion Game/,
+    const list = await screen.findByRole("list", { name: "Trillion Game" });
+    await waitFor(() => {
+      const rows = Array.from(list.querySelectorAll("li > button"));
+      expect(
+        rows.map((row) => row.querySelector("strong")?.textContent),
+      ).toEqual(["Episode 2", "Episode 10"]);
+      expect(rows[1].textContent).toContain("2 items");
     });
-    expect(rows[0].textContent).toContain("Episode 2");
-    expect(rows[1].textContent).toContain("2 items");
     expect(screen.queryByRole("article")).toBeNull();
     expect(screen.queryByText("Today’s practice")).toBeNull();
     expect(screen.queryByText("Saved from watching")).toBeNull();
@@ -93,7 +96,9 @@ it(
     expect(screen.queryByRole("heading", { name: "Other episode" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
     expect(
-      screen.getByRole("button", { name: /Review Trillion Game.*Episode 2/ }),
+      await screen.findByRole("button", {
+        name: /Review Trillion Game.*Episode 2/,
+      }),
     ).toBeTruthy();
   },
 );
@@ -105,18 +110,21 @@ it(
     mocks.request.mockImplementation(async (_p = "", method = "GET") => {
       if (method !== "PUT")
         return { items: [first, second], savePausedHovers: false };
-      if (++attempts === 1) throw Error("Temporary failure");
+      if (++attempts === 1)
+        throw Object.assign(Error("Rejected"), { status: 409 });
       return { ...first, dueAtMs: Date.now() + 600000 };
     });
     await enter();
     await grade();
+    await screen.findByRole("heading", { name: "Second moment" });
+    await grade();
     await screen.findByRole("alert");
-    expect(screen.getByText("Item 1 of 2")).toBeTruthy();
+    expect(screen.getByText("Item 2 of 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
     await screen.findByRole("heading", { name: "Second moment" });
     const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
     expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
-    expect(document.activeElement).toBe(screen.getByRole("article"));
+    expect(writes).toHaveLength(2);
   },
 );
 it("rates a candidate directly without an admission step", async () => {
@@ -129,9 +137,74 @@ it("rates a candidate directly without an admission step", async () => {
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /I remembered it/ }));
   await screen.findByRole("heading", { name: "Session complete" });
+  expect(mocks.request.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await screen.findByRole("button", { name: "Back to shows" });
   expect(mocks.request.mock.calls.find((c) => c[1] === "PUT")?.[2].rating).toBe(
     "episode_good",
   );
+});
+it("retries the same grade after reply and storage failure", async () => {
+  setup([first]);
+  await enter();
+  await grade();
+  await screen.findByRole("heading", { name: "Session complete" });
+  const back = () => screen.getByRole("button", { name: "Back to episodes" });
+  const undo = () => screen.queryByRole("button", { name: "Undo last rating" });
+  expect(undo()).toBeTruthy();
+  const applied = new Set<string>();
+  mocks.enqueue.mockRejectedValueOnce(new Error("Storage full"));
+  mocks.request.mockImplementation(async (path, method, body) => {
+    if (method !== "PUT") return { items: [first] };
+    expect(path).toBe("/first");
+    if (!applied.has(body.actionId)) {
+      applied.add(body.actionId);
+      throw new TypeError("Lost response");
+    }
+    return { ...first, dueAtMs: Date.now() + 600000 };
+  });
+  fireEvent.click(back());
+  await screen.findByRole("alert");
+  expect(undo()).toBeNull();
+  fireEvent.keyDown(window, { key: "ArrowLeft" });
+  expect(screen.queryByRole("article")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry last rating" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  fireEvent.click(back());
+  await screen.findByRole("button", { name: "Back to shows" });
+  const writes = mocks.request.mock.calls.filter((c) => c[1] === "PUT");
+  expect(writes).toHaveLength(2);
+  expect(writes[1][2]).toEqual(writes[0][2]);
+  expect(applied.size).toBe(1);
+});
+it("still allows undo after an explicit grade rejection", async () => {
+  setup([first]);
+  await enter();
+  await grade();
+  await screen.findByRole("heading", { name: "Session complete" });
+  mocks.request.mockRejectedValueOnce(
+    Object.assign(new Error("Rejected"), { status: 409 }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await screen.findByRole("alert");
+  fireEvent.keyDown(window, { key: "ArrowLeft" });
+  await screen.findByRole("button", { name: /I remembered it/ });
+  expect(mocks.enqueue).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("offers undo with the episode totals and restores the answer", async () => {
+  setup([first]);
+  await enter();
+  await grade();
+  const heading = await screen.findByRole("heading", {
+    name: "Session complete",
+  });
+  const undo = screen.getByRole("button", { name: "Undo last rating" });
+  expect(heading.closest(".due-finish")?.contains(undo)).toBe(true);
+  fireEvent.click(undo);
+  await screen.findByRole("button", { name: /I remembered it/ });
+  expect(mocks.request.mock.calls.filter((c) => c[1] === "PUT")).toEqual([]);
+  expect(mocks.enqueue).not.toHaveBeenCalled();
 });
 it("skips locally without rating the learner", async () => {
   setup([first]);

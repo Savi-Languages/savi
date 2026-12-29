@@ -1,6 +1,12 @@
 import { DefinitionList } from "./DefinitionRow";
-import { useState, useEffect } from "react";
+import SavedSourceActions from "./SavedSourceActions";
+import { useState, useEffect, useRef } from "react";
+import { guardAccount } from "../lib/accountSubject";
+import { useHistorySource } from "../lib/useHistorySources";
+import { historyGroups, sourceType } from "../lib/wordHistory";
+import VocabularyTimeline from "./VocabularyTimeline";
 import type { WatchReviewItem } from "../lib/watchReview";
+import { scheduled, sourceKey } from "../lib/studyProgress";
 import type { WordListRow } from "../lib/types";
 import { navigate } from "../lib/navigation";
 import { speak } from "../lib/speech";
@@ -11,14 +17,20 @@ import "../coast/encounter.css";
 
 export default function EncounterHistory({
   selected,
+  verified,
+  remove,
   lang,
   items,
   details,
+  openRoute = navigate,
   close,
 }: {
   selected: WatchReviewItem;
+  verified?: boolean;
+  remove?: (item: WatchReviewItem) => Promise<void>;
   items: WatchReviewItem[];
   lang: string;
+  openRoute?: typeof navigate;
   details(): void;
   close(): void;
 }) {
@@ -26,17 +38,35 @@ export default function EncounterHistory({
   const [word, update] = useState<WordListRow>();
   const [reading, pronounce] = useState("");
   const [timeline, setTimeline] = useState(false);
+  const [target, setTarget] = useState<{
+    index: number;
+    skill?: "reading" | "listening";
+  }>();
+  const sourceRef = useRef<HTMLElement>(null);
+  const [seen, setSeen] = useState(3);
+  useEffect(() => {
+    if (!target) return;
+    sourceRef.current?.focus();
+    sourceRef.current?.scrollIntoView({ block: "center" });
+  }, [target]);
   useEffect(() => {
     let active = true;
+    const check = guardAccount(api);
+    update(undefined);
+    pronounce("");
+    setTarget(undefined);
+    setSeen(3);
     void api
       .wordsList(lang, { q: term })
       .then((data) => {
+        check();
         if (active) update(data.words.find((w) => w.lemma === term));
       })
       .catch(() => {});
     void api
       .getDict(lang, term)
       .then((data) => {
+        check();
         if (active) pronounce(data.entries[0]?.readings[0] ?? "");
       })
       .catch(() => {});
@@ -44,17 +74,18 @@ export default function EncounterHistory({
       active = false;
     };
   }, [lang, term]);
-  const entries = items.filter(
-    (i) => i.focus === term && i.lang === selected.lang,
+  const groups = historyGroups(items, term, selected.lang);
+  const lines = groups.flat();
+  // The displayed bookmark may have a separate review row for this cue.
+  const source = sourceKey(selected);
+  const targets = [selected, ...items].filter(
+    (row) => row.learningKind !== "listening" && sourceKey(row) === source,
   );
-  const lines = Array.from(
-    new Map(
-      entries.map((i) => [
-        JSON.stringify([i.episodeId, i.lineStartMs, i.lineText]),
-        i,
-      ]),
-    ).values(),
-  );
+  const savedStatus = targets.some((row) => row.feedback === "already_known")
+    ? "Known"
+    : targets.some(scheduled)
+      ? "Learning"
+      : "Saved";
   return (
     <ReadingDialog sheet title="Encounter history" onClose={close}>
       <div className="encounter">
@@ -80,88 +111,119 @@ export default function EncounterHistory({
               ? { known: "Known", word_box: "Learning", new: "Seen once" }[
                   word.bucket
                 ]
-              : selected.state === "scheduled"
-                ? "Learning"
-                : "Saved",
+              : savedStatus,
           }}
         />
         <h3>In your library</h3>
-        {lines.map((item) => {
-          const source = /^reading:([0-9a-f-]{36}):(\d+)$/i.exec(
-            item.episodeId,
-          );
-          const start = (listen: boolean) => {
-            if (!source) return;
-            close();
-            navigate({
-              page: "reading",
-              bookId: source[1],
-              encounter: {
-                listen,
-                index: Number(source[2]),
-                text: item.lineText,
-              },
-            });
-          };
-          const time = Math.floor(item.lineStartMs / 1000);
-          return (
-            <article key={item.id}>
-              <strong lang={lang}>{item.lineText}</strong>
-              <small>
-                {item.episodeTitle}
-                {Number.isFinite(time) &&
-                  item.textTiming !== "untimed" &&
-                  " · " +
-                    String(Math.floor(time / 60)).padStart(2, "0") +
-                    ":" +
-                    String(time % 60).padStart(2, "0")}
-              </small>
-              {source && (
-                <div>
-                  <button onClick={() => start(false)}>
-                    Read <Icon name="book" size={16} />
-                  </button>
-                  {item.textTiming !== "untimed" &&
-                    item.lineEndMs > item.lineStartMs && (
-                      <button onClick={() => start(true)}>
-                        Listen <Icon name="headphones" size={16} />
-                      </button>
-                    )}
-                </div>
-              )}
-            </article>
-          );
-        })}
+        {lines.slice(0, seen).map((item, index) => (
+          <article
+            key={item.id}
+            tabIndex={-1}
+            ref={target?.index === index ? sourceRef : undefined}
+          >
+            <small>
+              Source {index + 1} · {sourceType(item)} ·{" "}
+              {new Date(item.createdAtMs).toLocaleDateString()}
+            </small>
+            <strong>
+              {item.learningPoint?.meaning ||
+                item.meaning ||
+                "Meaning unconfirmed"}
+            </strong>
+            {target?.index === index && target.skill && (
+              <p>
+                {target.skill === "listening"
+                  ? "Choose Listen. Try to catch the word by ear."
+                  : "Choose Read. Recall the meaning before looking it up."}
+              </p>
+            )}
+            <HistorySource
+              item={item}
+              selected={selected}
+              verified={verified}
+              close={close}
+              openRoute={openRoute}
+              remove={remove ? () => remove(item) : undefined}
+            />
+          </article>
+        ))}
+        {lines.length > seen && (
+          <button onClick={() => setSeen((n) => n + 5)}>More sources</button>
+        )}
         <button aria-expanded={timeline} onClick={() => setTimeline(!timeline)}>
           <Icon name="clock" />
           Vocabulary timeline
           <Icon name="forward" />
         </button>
         {timeline && (
-          <ol>
-            {entries.map((i) => (
-              <li key={i.id}>
-                {new Date(i.createdAtMs).toLocaleDateString()} ·{" "}
-                {i.episodeTitle} ·{" "}
-                {
-                  {
-                    bookmark: "Saved",
-                    hover: "Looked up",
-                    learn: "Learning",
-                    discovery: "Discovered",
-                    refresh: "Reviewed",
-                  }[i.kind]
-                }
-              </li>
-            ))}
-          </ol>
+          <VocabularyTimeline
+            key={JSON.stringify([selected.lang, term])}
+            selected={selected}
+            lines={lines}
+            items={items}
+            showSource={(index, skill) => {
+              setSeen((n) => Math.max(n, index + 1));
+              setTarget({ index, skill });
+            }}
+          />
         )}
-        <button onClick={details}>
+        <button disabled={!verified} onClick={details}>
           <Icon name="cards" />
           Card details
           <Icon name="forward" />
         </button>
       </div>
     </ReadingDialog>
+  );
+}
+
+function HistorySource({
+  item,
+  selected,
+  verified,
+  ...actions
+}: Omit<React.ComponentProps<typeof SavedSourceActions>, "verified"> & {
+  selected: WatchReviewItem;
+  verified?: boolean;
+}) {
+  const other = useHistorySource(item === selected ? undefined : item);
+  const valid = item === selected ? verified : other;
+  return (
+    <>
+      <HistoryLine item={item} valid={valid} />
+      <SavedSourceActions {...actions} item={item} verified={!!valid} />
+    </>
+  );
+}
+
+function HistoryLine({
+  item,
+  valid,
+}: {
+  item: WatchReviewItem;
+  valid?: boolean;
+}) {
+  if (!valid)
+    return (
+      <small>
+        {valid === false
+          ? "Source unavailable on this device"
+          : "Checking source…"}
+      </small>
+    );
+  const time = Math.floor(item.lineStartMs / 1000);
+  return (
+    <>
+      <span lang={item.lang}>{item.lineText}</span>
+      <small>
+        {item.episodeTitle}
+        {Number.isFinite(time) &&
+          item.textTiming !== "untimed" &&
+          " · " +
+            Math.floor(time / 60) +
+            ":" +
+            String(time % 60).padStart(2, "0")}
+      </small>
+    </>
   );
 }

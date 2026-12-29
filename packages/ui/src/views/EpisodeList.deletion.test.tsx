@@ -9,6 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 const mocks = vi.hoisted(() => ({
+  summaries: vi.fn().mockResolvedValue([]),
+  discard: vi.fn().mockResolvedValue(true),
   remove: vi.fn().mockResolvedValue({}),
   settings: vi.fn().mockRejectedValue(Error("cloud offline")),
   request: vi.fn().mockRejectedValue(Error("cloud offline")),
@@ -25,6 +27,7 @@ vi.mock("../lib/instances", () => ({
       episodes: [
         {
           id: "offline-episode",
+          captureId: "current",
           title: "Offline episode",
           lang: "ja",
           durationMs: 1000,
@@ -35,7 +38,11 @@ vi.mock("../lib/instances", () => ({
     deleteEpisode: mocks.remove,
   },
   drive: {},
-  episodeCache: { listDownloaded: async () => [] },
+  episodeCache: {
+    available: true,
+    listDownloadedSummaries: mocks.summaries,
+    removeDownload: mocks.discard,
+  },
 }));
 vi.mock("../lib/watchReview", () => ({ watchReviewRequest: mocks.request }));
 vi.mock("../lib/audioSyncSettings", () => ({
@@ -53,8 +60,46 @@ import EpisodeList from "./EpisodeList";
 import { drainVocabularyRetirements } from "../lib/reviewRetirement";
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
+  mocks.summaries.mockResolvedValue([]);
   localStorage.clear();
 });
+async function showCopy(captureId?: string) {
+  const id = "offline-episode";
+  mocks.summaries.mockResolvedValue([{ id, captureId }]);
+  render(<EpisodeList />);
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Recording details for Offline episode · 日本語",
+    }),
+  );
+  return within(screen.getByRole("dialog", { name: "Recording details" }));
+}
+
+it("does not offer to remove another capture at a reused path", async () => {
+  const details = await showCopy("earlier");
+  expect(details.queryByText("Refresh local copy")).toBeNull();
+  expect(details.getByText("Download for offline")).toBeDefined();
+});
+
+it.each(["current", undefined])(
+  "removes a matching or legacy copy using the selected identity (%s)",
+  async (captureId) => {
+    const details = await showCopy(captureId);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const [button] = await details.findAllByRole("button", {
+      name: "Downloaded — Remove download",
+    });
+    try {
+      mocks.summaries.mockResolvedValue([]);
+      fireEvent.click(button);
+    } finally {
+      confirm.mockRestore();
+    }
+    expect(mocks.discard).toHaveBeenCalledWith("offline-episode", "current");
+    await details.findByText("Download for offline");
+  },
+);
 it(
   "deletes a Japanese local episode through the real confirmation UI while " +
     "cloud settings are offline",

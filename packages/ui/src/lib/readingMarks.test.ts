@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./instances";
-import { emptyReadingProgress, type ReadingDocument } from "./reading";
+import {
+  emptyReadingProgress,
+  type ReadingDocument,
+  type ReadingRecord,
+} from "./reading";
+import { ApiError } from "./api";
 import {
   ReadingRepository,
   readingAccountScope,
   type ReadingCache,
 } from "./readingRepository";
 import { editMarks, markWrites, mergeMarks, newMarks } from "./readingMarks";
-import { resetTranscriptSync } from "./transcriptSyncSettings";
+import {
+  loadTranscriptSync,
+  resetTranscriptSync,
+} from "./transcriptSyncSettings";
 import type { SettingRow } from "./types";
 
 const doc: ReadingDocument = {
@@ -136,6 +144,159 @@ it("syncs and rewinds both ways without sending text", async () => {
   }
 });
 
+it.each(["cloud", "device"] as const)(
+  "compares two offline capture positions and persists the %s choice privately",
+  async (choice) => {
+    const disk = storage();
+    const a = device(disk),
+      b = device();
+    await a.add(doc);
+    await b.add(doc);
+    const base = { ...emptyReadingProgress(), sentence: 1 };
+    await a.save(doc.id, base);
+    await b.open(doc.id);
+    offline = true;
+    await a.save(doc.id, {
+      ...base,
+      sentence: 3,
+      audioMs: 1400,
+      bookmarks: [2],
+    });
+    await b.save(doc.id, {
+      ...base,
+      sentence: 7,
+      audioMs: 4800,
+      bookmarks: [5],
+    });
+    offline = false;
+    await b.syncAll();
+    const restarted = device(disk);
+    const before = structuredClone(settings);
+    await expect(restarted.syncAll()).rejects.toThrow(/another device/);
+    expect((await restarted.open(doc.id)).record.progress.sentence).toBe(3);
+    const { local, remote } = await restarted.comparePlaces(doc);
+    expect(local.progress).toMatchObject({ sentence: 3, audioMs: 1400 });
+    expect(remote.progress).toMatchObject({ sentence: 7, audioMs: 4800 });
+    expect(settings).toEqual(before);
+    const resolved = await restarted.resolvePlace(local, remote, choice);
+    expect(resolved.progress.sentence).toBe(choice === "device" ? 3 : 7);
+    for (const reader of [b, device(disk)]) {
+      expect((await reader.open(doc.id)).record.progress).toMatchObject({
+        sentence: choice === "device" ? 3 : 7,
+        audioMs: choice === "device" ? 1400 : 4800,
+        bookmarks: [2, 5],
+      });
+    }
+    expect(JSON.stringify(settings)).not.toContain("Private");
+  },
+);
+
+it("preserves concurrent offline positions for comparison", async () => {
+  const a = device(),
+    b = device();
+  await a.add(doc);
+  await b.add(doc);
+  await a.open(doc.id);
+  await b.open(doc.id);
+  const start = emptyReadingProgress();
+  await a.save(doc.id, { ...start, sentence: 3 }, true);
+  await b.save(doc.id, { ...start, sentence: 7 }, true);
+  // Both preflight reads see the same revision before either PUT arrives.
+  const read = vi.mocked(api.getSettings);
+  read.mockResolvedValueOnce({ settings: {} });
+  read.mockResolvedValueOnce({ settings: {} });
+  await a.syncAll();
+  await b.syncAll();
+  const [left, right] = await Promise.all([a.open(doc.id), b.open(doc.id)]);
+  expect(left.record.progress.sentence).toBe(3);
+  expect(right.record.progress.sentence).toBe(7);
+  const losing = left.roaming!.dirty.includes(-1) ? a : b;
+  const pair = await losing.comparePlaces(doc);
+  expect(pair.local.progress.sentence).not.toBe(pair.remote.progress.sentence);
+  await losing.resolvePlace(pair.local, pair.remote, "device");
+  for (const reader of [a, b])
+    expect((await reader.open(doc.id)).record.progress.sentence).toBe(
+      pair.local.progress.sentence,
+    );
+});
+
+it("rechecks private positions and recovers a lost choice reply", async () => {
+  const cache = storage(),
+    a = device(cache),
+    b = device();
+  await a.add(doc);
+  await b.add(doc);
+  const start = { ...emptyReadingProgress(), sentence: 1 };
+  await a.save(doc.id, start);
+  await b.open(doc.id);
+  await a.save(doc.id, { ...start, sentence: 3 }, true);
+  await b.save(doc.id, { ...start, sentence: 5 });
+  const pair = await a.comparePlaces(doc);
+  await b.save(doc.id, { ...start, sentence: 6 });
+  const writer = vi.mocked(api.putSetting);
+  writer.mockClear();
+  await expect(
+    a.resolvePlace(pair.local, pair.remote, "cloud"),
+  ).rejects.toThrow(/changed/);
+  expect(writer).not.toHaveBeenCalled();
+  const { local, remote } = await a.comparePlaces(doc);
+  const deliver = writer.getMockImplementation()!;
+  writer.mockImplementationOnce(async (...args) => {
+    await deliver(...args);
+    throw Error("Lost reply");
+  });
+  await expect(a.resolvePlace(local, remote, "cloud")).rejects.toThrow();
+  const restarted = device(cache);
+  await restarted.syncAll();
+  expect((await restarted.open(doc.id)).record.progress.sentence).toBe(6);
+  expect(writer).toHaveBeenCalledTimes(1);
+});
+
+it("avoids stale document writes after a synced capture choice", async () => {
+  await loadTranscriptSync({
+    getSettings: async () => ({
+      settings: { transcriptSync: { value: { enabled: true } } },
+    }),
+  } as never);
+  let server: ReadingRecord = {
+    document: doc,
+    version: 4,
+    updatedAtMs: 1,
+    progress: emptyReadingProgress(),
+  };
+  const request = async <T>(path: string, method: string, body: unknown) => {
+    if (!path) return { capabilities: ["device-capture-reading-v1"] } as T;
+    if (method === "PUT") {
+      const change = body as {
+        expectedVersion: number;
+        progress: ReadingRecord["progress"];
+      };
+      if (server.version !== change.expectedVersion)
+        throw new ApiError(409, "Changed on another device");
+      server = {
+        ...server,
+        version: server.version + 1,
+        progress: change.progress,
+      };
+    }
+    return structuredClone(server) as T;
+  };
+  const copy = () => new ReadingRepository(undefined, storage(), request);
+  const a = copy(),
+    b = copy();
+  await a.open(doc.id);
+  await b.open(doc.id);
+  await a.save(doc.id, { ...server.progress, sentence: 2 }, true);
+  await b.save(doc.id, { ...server.progress, sentence: 7 });
+  await expect(a.syncAll()).rejects.toThrow(/another device/);
+  const { local, remote } = await a.comparePlaces(doc);
+  await a.resolvePlace(local, remote, "device");
+  for (const reader of [a, b]) {
+    await reader.syncAll();
+    expect((await reader.open(doc.id)).record.progress.sentence).toBe(2);
+  }
+});
+
 it("keeps a removal and merges offline additions after restart", async () => {
   const disk = storage(),
     a = device(disk),
@@ -199,6 +360,10 @@ it("retains a newer local checkpoint during a slow pull or push", async () => {
   await b.add(doc);
   const initial = { ...emptyReadingProgress(), sentence: 4 };
   await a.save(doc.id, initial);
+  // A known common baseline isolates the in-flight checkpoint race from
+  // an unreviewed edit on a different device.
+  await b.open(doc.id);
+  vi.mocked(api.getSettings).mockClear();
   let release!: () => void;
   const delay = () =>
     new Promise<void>((ok) => {
@@ -226,6 +391,18 @@ it("retains a newer local checkpoint during a slow pull or push", async () => {
   await uploading;
   await b.syncAll();
   expect((await a.open(doc.id)).record.progress.sentence).toBe(7);
+});
+it("does not assume a first offline edit has seen another writer", async () => {
+  const a = device(),
+    b = device();
+  await a.add(doc);
+  await b.add(doc);
+  await a.save(doc.id, { ...emptyReadingProgress(), sentence: 2 });
+  await b.save(doc.id, { ...emptyReadingProgress(), sentence: 7 }, true);
+  await expect(b.syncAll()).rejects.toThrow(/another device/);
+  const pair = await b.comparePlaces(doc);
+  expect(pair.local.progress.sentence).toBe(7);
+  expect(pair.remote.progress.sentence).toBe(2);
 });
 
 it("bounds all writes and ignores malformed or mismatched rows", async () => {

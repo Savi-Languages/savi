@@ -1,5 +1,6 @@
 import SettingsToggle from "./settings/SettingsToggle";
 import SearchField from "./SearchField";
+import AssistantAccess from "./AssistantAccess";
 import PreferenceSwitch from "./PreferenceSwitch";
 import ConnectionHelp from "./ConnectionHelp";
 import AccountSettings from "./AccountSettings";
@@ -146,10 +147,17 @@ export default function SettingsPage({
   }, []);
   const filter = query.trim().toLowerCase();
   const privacy = (
-    <TranscriptSyncControl
-      descriptionId="savi-transcript-privacy"
-      privacy={transcriptPrivacy}
-    />
+    <>
+      <TranscriptSyncControl
+        descriptionId="savi-transcript-privacy"
+        privacy={transcriptPrivacy}
+      />
+      {typeof location !== "undefined" &&
+        (location.hostname === "tauri.localhost" ||
+          location.protocol === "tauri:") && (
+          <AssistantAccess key={lang} lang={lang} />
+        )}
+    </>
   );
   const recovery = (
     <>

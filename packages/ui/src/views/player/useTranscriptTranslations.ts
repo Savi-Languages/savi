@@ -1,5 +1,13 @@
 import type { TranslationState } from "../PassageText";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { Sidecar } from "../../lib/types";
 import { api } from "../../lib/instances";
 import {
   transcriptGroupText,
@@ -12,6 +20,9 @@ export function useTranscriptTranslations(
   episodeId: string,
   sourceLang: string,
   studyRepository: ReadingRepository,
+  sidecar: Sidecar | null,
+  setDefinition: (value: null) => void,
+  setStudyNotice: (value: string) => void,
 ) {
   const translationTarget = sourceLang.toLowerCase().startsWith("en")
     ? null
@@ -22,23 +33,38 @@ export function useTranscriptTranslations(
   const translationsRef =
     useRef<ReadonlyMap<string, TranslationState>>(translations);
   translationsRef.current = translations;
-  const translationRevisionRef = useRef(0);
+  const activeLoader = useRef<SubtitleTranslationLoader | null>(null);
   const translationCache = useMemo(
     () => new ReadingStudyCache(studyRepository),
     [studyRepository],
   );
-  const translationLoader = useMemo(
-    () =>
-      new SubtitleTranslationLoader(translationCache, (text, target, source) =>
-        api.translate(text, target, source),
-      ),
-    [translationCache],
-  );
-  useEffect(() => {
-    translationRevisionRef.current += 1;
+  const translationLoader = useMemo(() => {
+    // The loader saves successful replies before it updates the player.
+    // Discard late replies here so a replaced track cannot change the cache.
+    const check = () => {
+      if (activeLoader.current !== loader) throw Error("Transcript changed.");
+    };
+    const loader = new SubtitleTranslationLoader(
+      translationCache,
+      async (text, target, source) => {
+        check();
+        const result = await api.translate(text, target, source);
+        check();
+        return result;
+      },
+    );
+    return loader;
+  }, [episodeId, sourceLang, translationCache, sidecar]);
+  useLayoutEffect(() => {
+    activeLoader.current = translationLoader;
     translationsRef.current = new Map();
     setTranslations(new Map());
-  }, [episodeId, sourceLang]);
+    setDefinition(null);
+    setStudyNotice("");
+    return () => {
+      activeLoader.current = null;
+    };
+  }, [translationLoader]);
 
   const setTranslationState = useCallback(
     (text: string, state: TranslationState) => {
@@ -53,20 +79,24 @@ export function useTranscriptTranslations(
   const ensureTranslation = useCallback(
     (rawText: string, retry = false) => {
       const text = rawText.trim();
-      if (!text || !translationTarget) return;
+      if (
+        !text ||
+        !translationTarget ||
+        activeLoader.current !== translationLoader
+      )
+        return;
       const current = translationsRef.current.get(text);
       if (!retry && current && current.status !== "error") return;
-      const revision = translationRevisionRef.current;
       setTranslationState(text, { status: "loading" });
       void translationLoader
         .load(sourceLang, translationTarget, text)
         .then((translated) => {
-          if (translationRevisionRef.current === revision) {
+          if (activeLoader.current === translationLoader) {
             setTranslationState(text, { status: "ready", text: translated });
           }
         })
         .catch(() => {
-          if (translationRevisionRef.current === revision) {
+          if (activeLoader.current === translationLoader) {
             setTranslationState(text, { status: "error" });
           }
         });

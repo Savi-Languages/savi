@@ -1,8 +1,17 @@
+import type { RecallSession } from "../../lib/episodeRecall";
+import { learnerKey } from "../../lib/localEvidence";
+import { useSearchReturn } from "../../lib/useSearchReturn";
 import type { SaviError } from "../../lib/saviError";
 import type { Sidecar } from "../../lib/types";
 import { useState } from "react";
 
-export function usePlayerControls() {
+export function usePlayerControls({
+  sidecar,
+  sidecarKey,
+}: {
+  sidecar: Sidecar | null;
+  sidecarKey: string;
+}) {
   const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
   // <audio> element can clear ITS failure without hiding a sidecar failure.
@@ -11,6 +20,8 @@ export function usePlayerControls() {
   const [activeIndex, setActiveIndex] = useState(-1);
   const [listen, setListen] = useState(false);
   const [finding, setFinding] = useState(false);
+  const findScope = "episode:" + sidecarKey;
+  const dismissFind = useSearchReturn(findScope, setFinding);
   const [moment, saveMoment] = useState<number>();
   const [flagGroup, setFlagGroup] = useState<number>();
   const [sessionFlags, setSessionFlags] = useState<{
@@ -18,6 +29,15 @@ export function usePlayerControls() {
     ids: ReadonlySet<number>;
   }>();
   const [playing, setPlaying] = useState(false);
+  const [recall, offerRecall] = useState<{
+    session: RecallSession;
+    source: Sidecar;
+  }>();
+  const [attempt, showAttempt] = useState<RecallSession>();
+  const availableRecall =
+    recall && recall.source === sidecar && recall.session.owner === learnerKey()
+      ? recall.session
+      : undefined;
   const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   return {
     error,
@@ -30,6 +50,12 @@ export function usePlayerControls() {
     setActiveIndex,
     listen,
     setListen,
+    findScope,
+    dismissFind,
+    offerRecall,
+    availableRecall,
+    attempt,
+    showAttempt,
     finding,
     setFinding,
     moment,

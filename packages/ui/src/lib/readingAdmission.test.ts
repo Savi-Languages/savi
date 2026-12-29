@@ -10,7 +10,10 @@ const mock = vi.hoisted(() => ({
   api: { token: "dev:reading", baseUrl: "local" },
 }));
 vi.mock("./instances", () => ({ api: mock.api }));
-vi.mock("./watchReview", () => ({ watchReviewRequest: mock.request }));
+vi.mock("./watchReview", async (original) => ({
+  ...(await original<typeof import("./watchReview")>()),
+  watchReviewRequest: mock.request,
+}));
 const doc = {
   id: "test",
   lang: "ja",
@@ -79,7 +82,9 @@ it(
       learningKind: "listening",
       state: "candidate",
     };
-    mock.request.mockResolvedValueOnce({ items: [word, audio] });
+    mock.request
+      .mockResolvedValueOnce({ items: [word, audio] })
+      .mockResolvedValueOnce({ items: [word] });
     await progress.refresh(true);
     expect(progress.status(target)).toMatchObject({
       saved: true,
@@ -88,7 +93,12 @@ it(
     });
     expect((await progress.write(target, "listening")).id).toBe(audio.id);
     expect((await saveReadingTarget(target, true)).id).toBe(word.id);
-    expect(mock.request).toHaveBeenCalledTimes(1);
+    expect(
+      mock.request.mock.calls.map(([path, method]) => [path, method]),
+    ).toEqual([
+      ["", "GET"],
+      ["?saved=true", "GET"],
+    ]);
   },
 );
 
@@ -128,6 +138,7 @@ it(
     );
     const refresh = history.refresh(true);
     expect(history.checking).toBe(true);
+    await saveReadingTarget(target, false);
     await saveReadingTarget(target, true);
     release({ items: [] });
     await refresh;

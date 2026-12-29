@@ -211,6 +211,7 @@ export async function loadDriveLibrary(
 /** A library item — an EpisodeSummary tagged with where its audio lives. The
  *  `drive` payload (file ids) is present exactly when `source === "drive"`. */
 export interface LibraryEpisode extends EpisodeSummary {
+  playback?: "saved" | "original" | "drive";
   source: "daemon" | "drive";
   drive?: DriveEpisode;
 }
@@ -258,9 +259,14 @@ export function episodeKey(episode: {
 
 /** Match the recording and the source that owns its playback. */
 export function playerIdentity(
-  episode: Pick<LibraryEpisode, "id" | "source" | "captureId">,
+  episode: Pick<LibraryEpisode, "id" | "source" | "captureId" | "playback">,
 ): string {
-  return JSON.stringify([episode.source, episode.id, episodeKey(episode)]);
+  return JSON.stringify([
+    episode.source,
+    episode.id,
+    episodeKey(episode),
+    episode.playback,
+  ]);
 }
 
 /**

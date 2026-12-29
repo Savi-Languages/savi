@@ -108,7 +108,12 @@ vi.mock("../../lib/instances", async () => {
         now: () => Date.now(),
       },
     ),
-    api: { baseUrl: "", token: "dev:test", showPoster: playerMocks.showPoster },
+    api: {
+      baseUrl: "",
+      token: "dev:test",
+      showPoster: playerMocks.showPoster,
+      translate: vi.fn(),
+    },
     daemonApi: {
       baseUrl: "",
       token: "",
@@ -131,11 +136,11 @@ vi.mock("../../lib/instances", async () => {
 
 vi.mock("../../lib/audioSource", () => ({
   resolveAudioUrl: () => Promise.resolve({ url: "blob:episode" }),
-  resolveSidecar: () =>
+  resolveSidecar: (selected: LibraryEpisode) =>
     Promise.resolve({
       title: "Ep",
       source: "test",
-      lang: "es",
+      lang: selected.lang ?? "es",
       spans: [],
       // A line every 10 s across the whole 20-minute episode, so any span the
       // tracker wrongly treats as listening fires lines.

@@ -7,6 +7,7 @@ export function ImportFile({
   formats,
   accept,
   disabled,
+  shared = false,
   onChoose,
   onRemove,
 }: {
@@ -16,6 +17,7 @@ export function ImportFile({
   formats: string;
   accept: string;
   disabled: boolean;
+  shared?: boolean;
   onChoose(files: FileList | null): void;
   onRemove?: () => void;
 }) {
@@ -36,7 +38,13 @@ export function ImportFile({
           <small id={description}>{file?.name ?? formats}</small>
         </span>
         <span aria-hidden="true">
-          {file ? "Change" : <Icon name="chevronRight" size={16} />}
+          {shared ? (
+            "Shared"
+          ) : file ? (
+            "Change"
+          ) : (
+            <Icon name="chevronRight" size={16} />
+          )}
         </span>
         <input
           ref={input}
@@ -44,11 +52,11 @@ export function ImportFile({
           aria-label={label}
           aria-describedby={description}
           accept={accept}
-          disabled={disabled}
+          disabled={disabled || shared}
           onChange={(event) => onChoose(event.target.files)}
         />
       </label>
-      {file && onRemove && (
+      {file && onRemove && !shared && (
         <button
           type="button"
           className="reading-remove-attachment"

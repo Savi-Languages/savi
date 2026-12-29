@@ -4,8 +4,26 @@ import ReadingDialog from "./ReadingDialog";
 import CardPreferences from "./CardPreferences";
 import Icon from "./Icon";
 import { QuestionPanel, useQuestionThread } from "./ReaderQuestions";
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
+import { splitAroundSurface } from "../lib/encounterLine";
 
-export default function ReviewDetailsSheet({
+export default function ReviewDetailsSheet(
+  props: Parameters<typeof Details>[0],
+) {
+  const owner = useStudyAccountRevision();
+  const key = JSON.stringify([
+    owner,
+    props.lang,
+    props.source,
+    props.sentence,
+    props.word,
+    props.context,
+    props.surface,
+  ]);
+  return <Details key={key} {...props} />;
+}
+
+function Details({
   open,
   display,
   onDisplayChange,
@@ -13,8 +31,10 @@ export default function ReviewDetailsSheet({
   episode = false,
   lang,
   word,
+  surface,
   reading,
   sentence,
+  context,
   source,
   meaning,
   children,
@@ -26,8 +46,10 @@ export default function ReviewDetailsSheet({
   episode?: boolean;
   lang: string;
   word: string;
+  surface?: string;
   reading?: string;
   sentence: string;
+  context?: string;
   source: string;
   meaning: string;
   children: ReactNode;
@@ -36,6 +58,8 @@ export default function ReviewDetailsSheet({
   // A reply can arrive after both dialogs close. Keep the thread on the card.
   const conversation = useQuestionThread();
   if (!open) return null;
+  const match = splitAroundSurface(sentence, surface || word);
+  const selected = match?.[1] || word;
   return (
     <ReadingDialog
       sheet
@@ -46,7 +70,10 @@ export default function ReviewDetailsSheet({
             type="button"
             aria-label="Card display settings"
             aria-haspopup="dialog"
-            onClick={() => showOptions(true)}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              showOptions(true);
+            }}
           >
             <Icon name="sliders" size={20} />
           </button>
@@ -59,12 +86,14 @@ export default function ReviewDetailsSheet({
             conversation={conversation}
             primary
             episode={source}
-            reading={reading}
+            reading={selected === word ? reading : undefined}
             input={{
               lang,
               sentence,
-              context: sentence,
-              selected: word,
+              context: context || sentence,
+              selected,
+              offset: match?.[0].length,
+              ...(selected !== word ? { headword: word } : {}),
             }}
             notes={meaning}
           />

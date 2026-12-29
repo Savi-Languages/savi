@@ -34,6 +34,7 @@ export {
   type PageId,
   type EpisodeView,
   type ReviewSection,
+  type ReadingEncounter,
   type Route,
   type StatsTab,
   type PendingEpisode,
@@ -127,6 +128,56 @@ function browser(): { location: Location; history: History } | null {
  *  beneath it, so `goBack` can tell when "back" in the app IS browser back. */
 interface EntryState {
   saviPrev: string;
+  searchResult?: number;
+  searchOrigin?: number;
+}
+
+export interface SearchState {
+  scope: string;
+  query: string;
+  filter: string;
+  limit: number;
+  scroll: number;
+  unfamiliar?: boolean;
+}
+
+// Only opaque handles enter history. Queries stay in this session.
+const searches = new Map<number, SearchState>();
+let sequence = 0;
+export function restoredSearch(scope: string) {
+  const key = browser()?.history.state?.searchOrigin;
+  const saved = searches.get(key);
+  return saved?.scope === scope ? saved : undefined;
+}
+export function showingSearchResult(scope: string) {
+  return searches.get(browser()?.history.state?.searchResult)?.scope === scope;
+}
+export function dismissSearch(scope: string) {
+  if (restoredSearch(scope))
+    searches.delete(browser()?.history.state.searchOrigin);
+}
+export function openSearchResult(search: SearchState, route: Route = current) {
+  const b = browser();
+  if (b) {
+    const key = ++sequence;
+    const here = b.location.pathname;
+    try {
+      const state = b.history.state;
+      b.history.replaceState({ ...state, searchOrigin: key }, "");
+      b.history.pushState(
+        { saviPrev: here, searchResult: key },
+        "",
+        route === current ? b.location.href : routeToPath(route),
+      );
+      searches.delete(state?.searchOrigin);
+      if (searches.size >= 12) searches.delete(searches.keys().next().value!);
+      searches.set(key, search);
+    } catch {
+      if (route !== current) navigate(route);
+      return;
+    }
+  }
+  if (route !== current) navigate(route, { replace: true });
 }
 
 let current: Route = (() => {
@@ -212,6 +263,11 @@ export function readerOrigin() {
  *  back gesture agree and history doesn't grow. Otherwise (opened from a URL,
  *  nothing beneath) the target replaces this entry. */
 export function goBack(): void {
+  const history = browser()?.history;
+  if (history && searches.has(history.state?.searchResult)) {
+    history.back();
+    return;
+  }
   let target = backTarget(current);
   if (!target) return;
   const b = browser();
@@ -269,6 +325,7 @@ export function getRoute(): Route {
 /** Reset to the landing route — called on sign-out so the next user doesn't
  *  land inside the previous one's episode. */
 export function resetRoute(): void {
+  searches.clear();
   knownEpisodes.clear();
   knownShows.clear();
   navigate({ page: "relisten" }, { replace: true });

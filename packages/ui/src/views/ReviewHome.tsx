@@ -131,7 +131,7 @@ export default function ReviewHome({
           <p>
             {Number.isFinite(due) ? (
               <>
-                <strong>{due}</strong> due now
+                <strong>{due}</strong> in word backlog
               </>
             ) : (
               "Mixed practice"

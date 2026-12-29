@@ -6,6 +6,7 @@ import type { WatchReviewItem } from "./watchReview";
 import type { DictResponse } from "./types";
 import type { ReadingToken } from "./readingStudy";
 import { hiraganaReading } from "./readingFurigana";
+import { uniqueReading } from "./readerPronunciation";
 
 export interface RangeWord {
   word: string;
@@ -136,6 +137,7 @@ export async function rangeWords(
       let uncertainBoundary = false;
       let surface = token.text;
       let entry;
+      let candidates: DictResponse | undefined;
       if (japanese && piece !== surface && !verifiedCompounds.has(surface)) {
         if (kana) {
           // Android can put several kana words into one run (e.g. ないですが).
@@ -153,9 +155,10 @@ export async function rangeWords(
               surface.slice(from + piece.length),
             ].filter(Boolean);
             const hits = await Promise.all(pieces.map(exact));
-            if (hits.every(Boolean))
-              entry = hits[pieces.indexOf(piece)]?.entries[0];
-            else uncertainBoundary = true;
+            if (hits.every(Boolean)) {
+              candidates = hits[pieces.indexOf(piece)];
+              entry = candidates?.entries[0];
+            } else uncertainBoundary = true;
             surface = piece;
           }
         } else if (/^\p{Script=Han}{3,}$/u.test(surface)) {
@@ -164,14 +167,19 @@ export async function rangeWords(
         }
       }
       // Bound remote lookups, but never splice the middle out of a reading.
-      if (japanese && !kana && (i < 3 || i === covered.length - 1))
-        entry = await dictionary(
-          surface === token.text ? (token.lemma ?? surface) : surface,
-        );
+      if (japanese && !kana && (i < 3 || i === covered.length - 1)) {
+        const term =
+          surface === token.text ? (token.lemma ?? surface) : surface;
+        entry = await dictionary(term);
+        candidates = entries.get(term);
+      }
       const reading =
         (surface === token.text && token.reading) ||
         ((surface !== token.text || token.lemma === surface) &&
-          entry?.readings[0]) ||
+          candidates &&
+          (!candidates.term || candidates.term === surface) &&
+          (!candidates.lang || matchesLanguage(candidates.lang, "ja")) &&
+          uniqueReading(surface, candidates.entries)) ||
         (kana ? surface : "");
       const senses = [
         ...new Set(

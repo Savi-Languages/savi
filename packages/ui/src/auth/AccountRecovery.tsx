@@ -6,14 +6,19 @@ import LoadingLabel from "../views/LoadingLabel";
 import FreeStory from "./FreeStory";
 import "./entry.css";
 
-type Recovery = { retry: () => void } & (
+type Recovery = {
+  retry: () => void;
+  welcome?: boolean;
+  visiting?: () => void;
+  connected?: boolean;
+} & (
   | { startup: string }
   | { retrying: boolean; signOut: () => void; signOutError: boolean }
 );
 
 export default function AccountRecovery(props: Recovery) {
   const [sample, preview] = useState(false);
-  const [welcome, showWelcome] = useState(false);
+  const [welcome, showWelcome] = useState(props.welcome ?? false);
   const startup = "startup" in props;
   const busy = !startup && props.retrying;
   if (sample) {
@@ -34,12 +39,18 @@ export default function AccountRecovery(props: Recovery) {
       <main className="auth entry">
         <section className="welcome">
           <WelcomeIntro />
-          <button className="auth-button" onClick={() => preview(true)}>
+          <button
+            className="auth-button"
+            onClick={() => {
+              props.visiting?.();
+              preview(true);
+            }}
+          >
             <Glyph name="Play" />
             Try a Japanese story
           </button>
           <button className="entry-secondary" onClick={props.retry}>
-            Retry sign-in
+            {props.connected ? "Reconnect to this account" : "Retry sign-in"}
           </button>
         </section>
       </main>
@@ -102,12 +113,24 @@ export default function AccountRecovery(props: Recovery) {
               "Retry sign-in"
             )}
           </button>
-          <button className="entry-secondary" onClick={() => preview(true)}>
+          <button
+            className="entry-secondary"
+            onClick={() => {
+              props.visiting?.();
+              preview(true);
+            }}
+          >
             <Icon name="headphones" size={18} />
             Try the free story
           </button>
           {startup ? (
-            <button className="auth-switch" onClick={() => showWelcome(true)}>
+            <button
+              className="auth-switch"
+              onClick={() => {
+                props.visiting?.();
+                showWelcome(true);
+              }}
+            >
               Back to welcome
             </button>
           ) : (

@@ -14,7 +14,10 @@ const server = vi.hoisted(() => ({
   },
 }));
 vi.mock("../lib/instances", () => ({ api: server.api }));
-vi.mock("../lib/watchReview", () => ({ watchReviewRequest: server.request }));
+vi.mock("../lib/watchReview", async (original) => ({
+  ...(await original<typeof import("../lib/watchReview")>()),
+  watchReviewRequest: server.request,
+}));
 vi.mock("../lib/audioSource", () => ({
   resolveSidecar: async () => ({
     lines: ["旅行 学校", "旅行", "電話", "食事", "時間"].map((text, index) => ({

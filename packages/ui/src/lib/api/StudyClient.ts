@@ -324,6 +324,25 @@ export abstract class StudyClient extends ApiSession {
 
   /** Post one reviewer rating: the ReviewEvent + its paired review-context
    *  encounter, in one idempotent /v2/events batch (client UUIDs). */
+  async postEpisodeGrade({
+    itemId,
+    actionId,
+    rating,
+  }: {
+    itemId: string;
+    actionId: string;
+    rating: string;
+  }) {
+    await this.request(
+      "PUT",
+      "/v2/watch-review/" + encodeURIComponent(itemId),
+      {
+        actionId,
+        rating,
+      },
+    );
+  }
+
   postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse> {
     return this.postJson<ReviewRateResponse>("/v2/events", {
       encounters: [payload.encounter],

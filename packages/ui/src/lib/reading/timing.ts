@@ -1,3 +1,31 @@
+import type { ReadingSentence } from "./document";
+
+export type PassageTiming = Pick<
+  ReadingSentence,
+  "startMs" | "endMs" | "sourceCue"
+>;
+
+export function samePassageTiming(a: PassageTiming, b: PassageTiming) {
+  return (
+    a.startMs === b.startMs &&
+    a.endMs === b.endMs &&
+    a.sourceCue?.index === b.sourceCue?.index &&
+    a.sourceCue?.startMs === b.sourceCue?.startMs &&
+    a.sourceCue?.endMs === b.sourceCue?.endMs
+  );
+}
+
+export function hasAudioTiming(line: PassageTiming) {
+  return (
+    line.startMs != null &&
+    line.endMs != null &&
+    Number.isSafeInteger(line.startMs) &&
+    Number.isSafeInteger(line.endMs) &&
+    line.startMs >= 0 &&
+    line.endMs > line.startMs
+  );
+}
+
 // Cache subtree end times so a shorter overlapping cue cannot hide an
 // earlier cue, and a lookup can skip expired subtrees.
 const timeIndexes = new WeakMap<

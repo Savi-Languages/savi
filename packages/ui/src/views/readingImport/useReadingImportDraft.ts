@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ReadingRepository } from "../../lib/readingRepository";
+import {
+  readingAccountScope,
+  type ReadingRepository,
+} from "../../lib/readingRepository";
 import {
   parseReadingImport,
   validateReadingDocument,
@@ -45,12 +48,28 @@ const pack = async (file: File | null): Promise<SavedFile | null> =>
 const unpack = (file: SavedFile | null) =>
   file ? new File([file.bytes], file.name, { type: file.type }) : null;
 
+async function sameInboxFile(source: File, saved: SavedFile | null) {
+  if (!saved || source.size !== saved.bytes.byteLength) return false;
+  const previous = new Uint8Array(saved.bytes);
+  const current = new Uint8Array(await source.arrayBuffer());
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] !== previous[i]) return false;
+  }
+  return true;
+}
+const correctionError =
+  "Could not save your correction on this device. " +
+  "Keep this import open and retry.";
+const savingLibrary = "Saving your reading library…";
+
 export function useReadingImportDraft({
   lang,
   repository,
   onClose,
   onAdded,
   initialAudio,
+  initialText,
+  inboxId,
   pasteFirst,
   origin,
   draftId,
@@ -60,6 +79,8 @@ export function useReadingImportDraft({
   onClose(): void;
   onAdded(id: string): void;
   initialAudio: File | undefined;
+  initialText?: File;
+  inboxId?: string;
   pasteFirst: boolean;
   origin: ReadingDocument["origin"];
   draftId: string | undefined;
@@ -69,9 +90,11 @@ export function useReadingImportDraft({
     (draftId ? ":" + encodeURIComponent(draftId) : "");
   const draftPrefix = `account:${repository.scope}:imports:${lang}:`;
   const draftKey = useRef<string | null>(null);
-  const [paste, setPaste] = useState(pasteFirst);
+  const sharedText = !!inboxId && !!initialText;
+  const sharedAudio = !!inboxId && !!initialAudio;
+  const [paste, setPaste] = useState(pasteFirst && !inboxId);
   const [passage, setPassage] = useState("");
-  const [file, setText] = useState<File | null>(null),
+  const [file, setText] = useState<File | null>(initialText ?? null),
     [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
     [author, setAuthor] = useState(""),
@@ -82,10 +105,13 @@ export function useReadingImportDraft({
     [align, setAlign] = useState(false),
     [alignment, setAlignment] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
+    [closing, setClosing] = useState(false),
     [discard, setDiscard] = useState<"none" | "confirm" | "saving">("none"),
     [restoring, setRestoring] = useState(true);
   const abort = useRef<AbortController | null>(null),
-    busy = !!phase || discard === "saving";
+    busy = !!phase || discard === "saving" || closing;
+  const correction = useRef<Draft | null>(null);
+  const writing = useRef<Promise<boolean> | null>(null);
   const changedFiles = useRef({ text: false, audio: false });
   const text = paste
     ? passage.trim()
@@ -96,7 +122,6 @@ export function useReadingImportDraft({
   const [resume, setResume] = useState(false);
   const preview = !text && !resume && draft?.document;
   const count = draft?.document?.sentences.length ?? 0;
-  const clips = useRef<HTMLAudioElement | null>(null);
   const needsTranscript = !!audio && !text && !draft?.document;
   const needsTextFile = needsTranscript && !canTranscribeReadingAudio();
   useEffect(() => {
@@ -115,10 +140,20 @@ export function useReadingImportDraft({
           if (saved) return { key, saved };
         }
       }
-      return {
-        key: legacyKey,
-        saved: await repository.cache.get<Draft | null>(legacyKey),
-      };
+      const saved = await repository.cache.get<Draft | null>(legacyKey);
+      // Older versions allowed replacing a file without changing its inbox ID.
+      if (
+        inboxId &&
+        saved &&
+        ((initialText && !(await sameInboxFile(initialText, saved.text))) ||
+          (initialAudio && !(await sameInboxFile(initialAudio, saved.audio))))
+      ) {
+        throw Error(
+          "This draft used different content. " +
+            "Check the shared file before importing.",
+        );
+      }
+      return { key: legacyKey, saved };
     }
     void recover()
       .then(({ key, saved }) => {
@@ -144,7 +179,7 @@ export function useReadingImportDraft({
         }
       })
       .catch((e) => {
-        if (alive) setError(String(e));
+        if (alive) setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
         if (alive) setRestoring(false);
@@ -160,15 +195,37 @@ export function useReadingImportDraft({
       alive = false;
       abort.current?.abort();
     };
-  }, [repository, draftId, draftPrefix, legacyKey]);
+  }, [
+    repository,
+    draftId,
+    draftPrefix,
+    legacyKey,
+    inboxId,
+    initialText,
+    initialAudio,
+  ]);
   function choose(files: FileList | null) {
     if (busy || !files?.length) return;
     setError("");
     for (const f of Array.from(files)) {
       if (/\.(txt|md|srt|vtt|json|pdf)$/i.test(f.name)) {
+        if (sharedText) {
+          setError(
+            "Keep the shared text here. " +
+              "Start another import for different text.",
+          );
+          continue;
+        }
         changedFiles.current.text = true;
         setText(f);
       } else if (/\.(mp3|m4a|mp4|ogg|wav|flac|aac|webm)$/i.test(f.name)) {
+        if (sharedAudio) {
+          setError(
+            "Keep the shared audio here. " +
+              "Start another import for different audio.",
+          );
+          continue;
+        }
         changedFiles.current.audio = true;
         setAudio(f);
       } else {
@@ -192,6 +249,49 @@ export function useReadingImportDraft({
       ? draftPrefix + "index:" + key.slice(prefix.length)
       : undefined;
   }
+  // A draft includes the audio file. Keep only the newest pending edit while
+  // one write is in flight, and finish it before closing or deleting the draft.
+  function saveCorrections() {
+    if (writing.current) return writing.current;
+    const key = draftKey.current!;
+    const write = async () => {
+      while (correction.current) {
+        const next = correction.current;
+        try {
+          await repository.cache.put(key, next);
+        } catch {
+          if (next !== correction.current) continue;
+          setError(correctionError);
+          return false;
+        }
+        if (next === correction.current) correction.current = null;
+      }
+      setError((message) => (message === correctionError ? "" : message));
+      return true;
+    };
+    writing.current = write().finally(() => {
+      writing.current = null;
+    });
+    return writing.current;
+  }
+  async function closeImport() {
+    if (closing || discard === "saving") return;
+    abort.current?.abort();
+    if (
+      preview &&
+      draft &&
+      !phase &&
+      (draft.title !== title || draft.author !== author)
+    )
+      correction.current = { ...draft, title, author };
+    if (correction.current) {
+      setClosing(true);
+      const saved = await saveCorrections();
+      setClosing(false);
+      if (!saved) return;
+    }
+    onClose();
+  }
   async function clearDraft(key: string) {
     // Clear the payload first so a stale pointer cannot reopen it.
     await repository.cache.put(key, null);
@@ -208,7 +308,10 @@ export function useReadingImportDraft({
     setDiscard("saving");
     setError("");
     try {
+      await writing.current;
+      controller.signal.throwIfAborted();
       if (draftKey.current) await clearDraft(draftKey.current);
+      correction.current = null;
       if (!controller.signal.aborted) onClose();
     } catch {
       setError("Could not discard this draft. Please try again.");
@@ -229,6 +332,8 @@ export function useReadingImportDraft({
       if (audio && audio.size > 500 * 1024 * 1024)
         throw Error("Audio file must be smaller than 500 MB.");
       setPhase("Saving import files on this device…");
+      await writing.current;
+      controller.signal.throwIfAborted();
       const key = (draftKey.current ??= draftId
         ? legacyKey
         : draftPrefix + "draft:" + crypto.randomUUID());
@@ -245,6 +350,7 @@ export function useReadingImportDraft({
       };
       saved = { ...saved, title, author, model, align };
       await repository.cache.put(key, saved);
+      correction.current = null;
       setDraft(saved);
       controller.signal.throwIfAborted();
       if (!text && !saved.document) setPhase("Preparing audio…");
@@ -265,6 +371,7 @@ export function useReadingImportDraft({
       doc = {
         ...doc,
         ...(origin ? { origin } : {}),
+        ...(inboxId ? { id: inboxId } : {}),
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
@@ -272,6 +379,7 @@ export function useReadingImportDraft({
         // Generated text remains a local draft until the learner reviews it.
         const preview = { ...saved, document: doc };
         await repository.cache.put(key, preview);
+        controller.signal.throwIfAborted();
         setDraft(preview);
         return;
       }
@@ -279,6 +387,7 @@ export function useReadingImportDraft({
         const id = saved.jobId ?? crypto.randomUUID();
         saved = { ...saved, document: doc, jobId: id };
         await repository.cache.put(key, saved);
+        controller.signal.throwIfAborted();
         setDraft(saved);
         setPhase("Starting local acoustic alignment…");
         let job =
@@ -328,8 +437,11 @@ export function useReadingImportDraft({
       validateReadingDocument(doc);
       saved = { ...saved, document: doc };
       await repository.cache.put(key, saved);
+      controller.signal.throwIfAborted();
       setDraft(saved);
-      setPhase("Saving your reading library…");
+      setPhase(savingLibrary);
+      if (inboxId && readingAccountScope() !== repository.scope)
+        throw Error("Account changed. Reopen your inbox.");
       await repository.add(doc, audio ?? undefined);
       await clearDraft(key);
       if (!controller.signal.aborted) onAdded(doc.id);
@@ -359,17 +471,14 @@ export function useReadingImportDraft({
       },
     };
     setDraft(next);
-    void repository.cache
-      .put(draftKey.current!, next)
-      .catch(() =>
-        setError(
-          "Could not save your correction on this device. " +
-            "Keep this import open and retry.",
-        ),
-      );
+    correction.current = next;
+    void saveCorrections();
   }
   return {
+    closeImport,
     files: {
+      sharedText,
+      sharedAudio,
       paste,
       setPaste,
       passage,
@@ -394,7 +503,16 @@ export function useReadingImportDraft({
       needsTextFile,
       needsTranscript,
     },
-    progress: { abort, error, setError, phase, busy, restoring },
+    progress: {
+      abort,
+      error,
+      setError,
+      phase,
+      busy,
+      restoring,
+      closing,
+      savingLibrary,
+    },
     draftReview: {
       preview,
       resume,
@@ -402,7 +520,7 @@ export function useReadingImportDraft({
       draft,
       discard,
       setDiscard,
-      clips,
+      legacyKey,
       count,
       correct,
     },

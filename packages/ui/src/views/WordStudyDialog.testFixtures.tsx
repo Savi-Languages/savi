@@ -86,11 +86,7 @@ const study = episodeWordStudy(
   0,
   0,
 );
-function mount(
-  sentenceTranslation = false,
-  cachedTranslation?: string,
-  overrides?: Partial<ComponentProps<typeof WordStudyDialog>>,
-) {
+function fixture(sentenceTranslation = false, cachedTranslation?: string) {
   const cache = new Map<string, unknown>();
   const repository = new ReadingRepository(readingAccountScope(), {
     get: async <T,>(key: string) => cache.get(key) as T | undefined,
@@ -137,6 +133,14 @@ function mount(
     playClip: vi.fn().mockResolvedValue(undefined),
     loadAudio: vi.fn().mockResolvedValue(new Blob(["audio"])),
   };
+  return props;
+}
+function mount(
+  sentenceTranslation = false,
+  cachedTranslation?: string,
+  overrides?: Partial<ComponentProps<typeof WordStudyDialog>>,
+) {
+  const props = fixture(sentenceTranslation, cachedTranslation);
   const view = render(<WordStudyDialog {...props} {...overrides} />);
   return { ...props, view };
 }
@@ -165,4 +169,4 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-export { mount, mocks, episode, study };
+export { mount, mocks, episode, study, lines, fixture };

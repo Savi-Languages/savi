@@ -176,6 +176,14 @@ dialog.coast-dialog[open] button.voice-dismiss {
   margin: 16px 0 6px;
   font-weight: 650;
 }
+.coast-moment-preview > span,
+.moment-lines > div > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.moment-lines > div > span {
+  flex: 1;
+}
 .moment-lines > div {
   display: flex;
   gap: 10px;
@@ -191,7 +199,7 @@ dialog.reading-dialog.coast-dialog[open] .moment-lines > div button {
   min-width: 44px;
 }
 .moment-lines > div button:first-child {
-  flex: 1;
+  flex: none;
 }
 .moment-lines small {
   display: block;

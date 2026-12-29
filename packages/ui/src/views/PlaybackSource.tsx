@@ -1,5 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { type LibraryEpisode, driveLibraryEpisode } from "../lib/driveLibrary";
+import {
+  type LibraryEpisode,
+  type DriveEpisode,
+  driveLibraryEpisode,
+} from "../lib/driveLibrary";
 import { EpisodeCover } from "./ShowArtwork";
 import { episodeLabel } from "../lib/episodeDisplay";
 import ReadingDialog from "./ReadingDialog";
@@ -8,6 +12,7 @@ export default function PlaybackSource({
   episode: ep,
   title,
   downloaded,
+  remote,
   download,
   play,
   read,
@@ -15,13 +20,14 @@ export default function PlaybackSource({
   episode: LibraryEpisode;
   title: string;
   downloaded?: boolean;
+  remote?: DriveEpisode;
   download?: ReactNode;
   play: (episode: LibraryEpisode) => void;
   read: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const local = ep.source === "daemon";
-  const drive = ep.drive;
+  const drive = remote;
   const label = episodeLabel(ep);
   const code = /^S\d+E\d+$/i.test(label) && title !== label ? label : "";
   function choose(e: LibraryEpisode) {
@@ -59,8 +65,26 @@ export default function PlaybackSource({
           <div className="source-choices">
             <button
               className="coast-sheet-row"
+              disabled={!downloaded}
+              onClick={() => choose({ ...ep, playback: "saved" })}
+            >
+              <Icon name="download" />
+              <span>
+                On device
+                <small>
+                  {downloaded
+                    ? "Play the saved audio and transcript"
+                    : "Download this recording first"}
+                </small>
+              </span>
+              <i aria-hidden="true" data-selected={!!downloaded} />
+            </button>
+            <button
+              className="coast-sheet-row"
               disabled={!local}
-              onClick={() => choose({ ...ep, drive: undefined })}
+              onClick={() =>
+                choose({ ...ep, drive: undefined, playback: "original" })
+              }
             >
               <Icon name="download" />
               <span>
@@ -71,12 +95,15 @@ export default function PlaybackSource({
                     : "Original unavailable here"}
                 </small>
               </span>
-              <i aria-hidden="true" data-selected={local} />
+              <i aria-hidden="true" data-selected={!downloaded && local} />
             </button>
             <button
               className="coast-sheet-row"
               disabled={!drive}
-              onClick={() => drive && choose(driveLibraryEpisode(drive))}
+              onClick={() =>
+                drive &&
+                choose({ ...driveLibraryEpisode(drive), playback: "drive" })
+              }
             >
               <Icon name="cloud" />
               <span>
@@ -85,7 +112,10 @@ export default function PlaybackSource({
                   {drive ? "Play the synced copy" : "No matching Drive copy"}
                 </small>
               </span>
-              <i aria-hidden="true" data-selected={!local && !!drive} />
+              <i
+                aria-hidden="true"
+                data-selected={!downloaded && !local && !!drive}
+              />
             </button>
             <button
               className="coast-sheet-row"

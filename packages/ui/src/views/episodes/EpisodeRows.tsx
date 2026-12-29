@@ -28,6 +28,13 @@ import { episodeCache } from "../../lib/instances";
 import FaultNotice from "../FaultNotice";
 import type { Props, DownloadState } from "./types";
 import { DeleteEpisodeButton } from "./DeleteEpisodeButton";
+// Browser copies belong to a path and its current capture. Native copies
+// follow the durable Drive identity even if the display path changes.
+function downloadKey(ep: LibraryEpisode) {
+  return ep.source === "drive"
+    ? "drive:" + ep.captureId
+    : "local:" + JSON.stringify([ep.id, ep.captureId]);
+}
 
 /** One set of actions for paged shows, multilingual results and old links. */
 export function EpisodeRows({
@@ -75,21 +82,33 @@ export function EpisodeRows({
   const revision = useLibraryRevision();
   useEffect(() => {
     if (!episodeCache.available) return;
+    let active = true;
     void episodeCache
-      .listDownloaded()
-      .then((ids) => {
-        if (!aliveRef.current) return;
+      .listDownloadedSummaries()
+      .then((saved) => {
+        if (!active) return;
+        const copies = new Map(saved.map((ep) => [ep.id, ep.captureId]));
         setDownloads((prev) => {
           const next = new Map(prev);
-          for (const id of ids)
-            if (next.get(id) !== "downloading") next.set(id, "downloaded");
+          for (const ep of rows) {
+            if (ep.source !== "daemon") continue;
+            const key = downloadKey(ep);
+            if (next.get(key) === "downloading") continue;
+            const id = copies.get(ep.id);
+            if (copies.has(ep.id) && (!id || id === ep.captureId))
+              next.set(key, "downloaded");
+            else next.delete(key);
+          }
           return next;
         });
       })
       .catch(() => {
         // Keep the current download badges until the next refresh.
       });
-  }, [revision]);
+    return () => {
+      active = false;
+    };
+  }, [revision, rows]);
   useEffect(() => {
     if (!nativeDownloads) return;
     let active = true;
@@ -100,7 +119,7 @@ export function EpisodeRows({
         .map(
           async (ep) =>
             [
-              ep.episodeId,
+              downloadKey(driveLibraryEpisode(ep)),
               await nativeDownloads.has(driveLibraryEpisode(ep)),
             ] as const,
         ),
@@ -119,23 +138,24 @@ export function EpisodeRows({
     return () => {
       active = false;
     };
-  }, [available, nativeDownloads, revision]);
+  }, [available, nativeDownloads, revision, rows]);
 
   const download = (ep: LibraryEpisode) => {
-    const refreshing = downloads.get(ep.id) === "downloaded";
-    setDownload(ep.id, "downloading");
+    const key = downloadKey(ep);
+    const refreshing = downloads.get(key) === "downloaded";
+    setDownload(key, "downloading");
     setDownloadError(null);
     (nativeDownloads && ep.source === "drive"
       ? nativeDownloads.download(ep)
-      : episodeCache.downloadEpisode(ep.id)
+      : episodeCache.downloadEpisode(ep.id, ep.captureId, ep.createdAtMs)
     )
       .then(() => {
-        setDownload(ep.id, "downloaded");
+        setDownload(key, "downloaded");
         bumpLibrary();
       })
       .catch((e: unknown) => {
         setDownloadError(`Download failed: ${describeError(e)}`);
-        setDownload(ep.id, refreshing ? "downloaded" : null);
+        setDownload(key, refreshing ? "downloaded" : null);
       });
   };
 
@@ -143,8 +163,8 @@ export function EpisodeRows({
     setDownloadError(null);
     if (nativeDownloads && ep.source === "drive")
       await nativeDownloads.remove(ep);
-    else await episodeCache.removeDownload(ep.id);
-    setDownload(ep.id, null);
+    else await episodeCache.removeDownload(ep.id, ep.captureId);
+    setDownload(downloadKey(ep), null);
     bumpLibrary();
   };
 
@@ -159,7 +179,7 @@ export function EpisodeRows({
   };
 
   const downloadButton = (ep: LibraryEpisode, inSource = false) => {
-    const state = downloads.get(ep.id);
+    const state = downloads.get(downloadKey(ep));
     if (state === "downloading") {
       return (
         <button
@@ -253,6 +273,7 @@ export function EpisodeRows({
       )}
       {rows.map((ep) => {
         const key = readingEpisodeKey(ep);
+        const state = downloads.get(downloadKey(ep));
         const title = label(ep);
         // Only expand a bare season code when the capture has a named episode.
         const clean = cleanTitle(ep.title);
@@ -364,7 +385,11 @@ export function EpisodeRows({
                     {progress ? "Continue" : "Open episode"}
                   </button>
                   <PlaybackSource
-                    downloaded={downloads.get(ep.id) === "downloaded"}
+                    remote={remote.find(
+                      (d) =>
+                        d.captureId === (ep.captureId ?? "ingest:" + ep.id),
+                    )}
+                    downloaded={state === "downloaded"}
                     episode={{ ...ep, drive: driveCopyOf(ep, available) }}
                     title={subtitle || title}
                     play={(source) => {
@@ -380,24 +405,21 @@ export function EpisodeRows({
                       setDetail(undefined);
                       readEpisode();
                     }}
-                    download={
-                      downloads.has(ep.id) ? downloadButton(ep, true) : null
-                    }
+                    download={state ? downloadButton(ep, true) : null}
                   />
                   {((ep.source === "daemon" && episodeCache.available) ||
                     (ep.source === "drive" && nativeDownloads)) &&
                     downloadButton(ep, true)}
-                  {ep.source === "daemon" &&
-                    downloads.get(ep.id) === "downloaded" && (
-                      <button
-                        type="button"
-                        className="coast-sheet-row"
-                        onClick={() => download(ep)}
-                      >
-                        <Icon name="refresh" />
-                        <span>Refresh local copy</span>
-                      </button>
-                    )}
+                  {ep.source === "daemon" && state === "downloaded" && (
+                    <button
+                      type="button"
+                      className="coast-sheet-row"
+                      onClick={() => download(ep)}
+                    >
+                      <Icon name="refresh" />
+                      <span>Refresh local copy</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="coast-sheet-row"
@@ -447,7 +469,7 @@ export function EpisodeRows({
                   <DeleteEpisodeButton
                     recordingTitle={subtitle || title}
                     removeOffline={
-                      downloads.get(ep.id) === "downloaded" &&
+                      state === "downloaded" &&
                       (ep.source === "daemon" || ep.source === "drive")
                         ? () => removeOffline(ep)
                         : undefined

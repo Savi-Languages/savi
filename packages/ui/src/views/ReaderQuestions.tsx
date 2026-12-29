@@ -8,6 +8,9 @@ import ReaderAnswerText from "./ReaderAnswerText";
 import { readerAnswer, type ReaderInput } from "../lib/readerAssistant";
 import type { AiChatMessage } from "../lib/types";
 import { pronunciationAnswer } from "../lib/readerPronunciation";
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
+import { guardAccount } from "../lib/accountSubject";
+import { api } from "../lib/instances";
 
 type QuestionProps = {
   episode?: string;
@@ -19,11 +22,13 @@ type QuestionProps = {
 };
 
 export function useQuestionThread() {
+  const [guard] = useState(() => guardAccount(api));
   const [turns, setTurns] = useState<AiChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState("");
   const [failed, setFailed] = useState("");
   return {
+    guard,
     turns,
     setTurns,
     question,
@@ -36,6 +41,21 @@ export function useQuestionThread() {
 }
 
 export default function ReaderQuestions(props: QuestionProps) {
+  const owner = useStudyAccountRevision();
+  const { lang, sentence, selected, offset, context } = props.input;
+  const key = JSON.stringify([
+    owner,
+    lang,
+    sentence,
+    selected,
+    offset,
+    context,
+    props.episode,
+  ]);
+  return <Questions key={key} {...props} />;
+}
+
+function Questions(props: QuestionProps) {
   const conversation = useQuestionThread();
   return <QuestionPanel {...props} conversation={conversation} />;
 }
@@ -133,6 +153,7 @@ export function QuestionPanel({
     setPending(text);
     setFailed("");
     try {
+      conversation.guard();
       const local = pronunciationAnswer(
         text,
         input.selected ?? "",
@@ -141,6 +162,7 @@ export function QuestionPanel({
       );
       const answer =
         local ?? (await readerAnswer("question", input, turns, text, notes));
+      conversation.guard();
       setTurns([
         ...turns,
         { role: "user", content: text },
@@ -251,7 +273,10 @@ export function QuestionPanel({
       <>
         <button
           className={primary ? "coast-sheet-done" : "coast-sheet-row"}
-          onClick={() => setOpen(true)}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setOpen(true);
+          }}
         >
           {(sentenceOnly || primary) && <Icon name="speech" size={20} />}
           {sentenceOnly ? "Ask about this line" : "Ask a follow-up"}

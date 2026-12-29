@@ -21,6 +21,8 @@ export default function ReadingImport({
   onClose,
   onAdded,
   initialAudio,
+  initialText,
+  inboxId,
   pasteFirst = false,
   origin,
   draftId,
@@ -32,6 +34,8 @@ export default function ReadingImport({
   onAdded: (id: string) => void;
   /** Native captures keep their corrections separate from ordinary imports. */
   initialAudio?: File;
+  initialText?: File;
+  inboxId?: string;
   pasteFirst?: boolean;
   origin?: ReadingDocument["origin"];
   draftId?: string;
@@ -45,6 +49,7 @@ export default function ReadingImport({
     speech,
     progress,
     draftReview,
+    closeImport,
     discardDraft,
     add,
   } = useReadingImportDraft({
@@ -53,11 +58,15 @@ export default function ReadingImport({
     onClose,
     onAdded,
     initialAudio,
+    initialText,
+    inboxId,
     pasteFirst,
     origin,
     draftId,
   });
   const {
+    sharedText,
+    sharedAudio,
     paste,
     setPaste,
     passage,
@@ -82,7 +91,16 @@ export default function ReadingImport({
     needsTextFile,
     needsTranscript,
   } = speech;
-  const { abort, error, setError, phase, busy, restoring } = progress;
+  const {
+    abort,
+    error,
+    setError,
+    phase,
+    busy,
+    restoring,
+    closing,
+    savingLibrary,
+  } = progress;
   const {
     preview,
     resume,
@@ -90,7 +108,7 @@ export default function ReadingImport({
     draft,
     discard,
     setDiscard,
-    clips,
+    legacyKey,
     count,
     correct,
   } = draftReview;
@@ -151,10 +169,7 @@ export default function ReadingImport({
       page={!initialAudio || !!preview}
       heading={preview ? "Check the transcript" : undefined}
       title={paste ? "Paste text" : heading}
-      onClose={() => {
-        abort.current?.abort();
-        onClose();
-      }}
+      onClose={() => void closeImport()}
     >
       {resume && draft?.document && (
         <ReadingDialog
@@ -209,7 +224,7 @@ export default function ReadingImport({
                 : ""}
             </p>
           )}
-          {!initialAudio && (
+          {!initialAudio && !inboxId && (
             <div
               className="import-modes"
               role="group"
@@ -261,6 +276,7 @@ export default function ReadingImport({
             >
               <ImportFile
                 label="Text or aligned transcript"
+                shared={sharedText}
                 icon="file"
                 file={text}
                 formats="TXT, Markdown, PDF, SRT, VTT or JSON · up to 16 MB"
@@ -271,6 +287,7 @@ export default function ReadingImport({
               />
               <ImportFile
                 label="Audiobook"
+                shared={sharedAudio}
                 icon="headphones"
                 file={audio}
                 formats="MP3, M4A, OGG, WAV, FLAC · 500 MB"
@@ -373,12 +390,12 @@ export default function ReadingImport({
       )}
       {preview && draft?.document && (
         <ImportTranscript
+          key={legacyKey}
           title={title}
           document={draft.document}
           count={count}
           audio={audio}
-          busy={busy}
-          clips={clips}
+          busy={busy || discard !== "none"}
           correct={correct}
         />
       )}
@@ -388,7 +405,9 @@ export default function ReadingImport({
         </p>
       )}
       <p role="status">
-        {restoring ? (
+        {closing ? (
+          <LoadingLabel>Saving corrections…</LoadingLabel>
+        ) : restoring ? (
           <LoadingLabel>Restoring import…</LoadingLabel>
         ) : discard === "saving" ? (
           <LoadingLabel>Discarding draft…</LoadingLabel>
@@ -450,9 +469,9 @@ export default function ReadingImport({
             )}
           </button>
           {preview && !busy && (
-            <button onClick={onClose}>Save for later</button>
+            <button onClick={() => void closeImport()}>Save for later</button>
           )}
-          {phase && (
+          {phase && phase !== savingLibrary && (
             <button onClick={() => abort.current?.abort()}>Pause import</button>
           )}
           {draft && !busy && (

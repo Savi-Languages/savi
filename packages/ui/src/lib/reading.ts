@@ -19,4 +19,10 @@ export {
   parseReadingImport,
   validateEpisodeSource,
 } from "./reading/import";
-export { activeReadingIndex, mostRecentReadingIndex } from "./reading/timing";
+export {
+  activeReadingIndex,
+  mostRecentReadingIndex,
+  type PassageTiming,
+  samePassageTiming,
+  hasAudioTiming,
+} from "./reading/timing";

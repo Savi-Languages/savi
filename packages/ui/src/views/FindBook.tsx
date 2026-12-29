@@ -1,20 +1,21 @@
 import LoadMore from "./LoadMore";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import type { ReadingDocument } from "../lib/reading";
 import ChoiceGroup from "../coast/ChoiceGroup";
-import { hiraganaReading } from "../lib/readingFurigana";
+import { useSearchList } from "../lib/useSearchReturn";
+import { indexPassage, searchPassages } from "../lib/transcriptSearch";
+import type { AnnotatedToken } from "../lib/types";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+import type { ReadingRepository } from "../lib/readingRepository";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
-
-function normalize(text: string) {
-  return hiraganaReading(text.normalize("NFKC"))
-    .toLocaleLowerCase()
-    .replace(/\s/g, "");
-}
 
 export default function FindBook({
   doc,
   bookmarks,
+  scope,
+  repository,
+  annotations,
   bookmarkTab,
   current,
   saved,
@@ -25,6 +26,9 @@ export default function FindBook({
 }: {
   doc: ReadingDocument;
   bookmarks: number[];
+  scope: string;
+  repository: ReadingRepository;
+  annotations: ReadonlyMap<number, AnnotatedToken[]>;
   bookmarkTab: boolean;
   current: number;
   saved: number;
@@ -33,29 +37,57 @@ export default function FindBook({
   close: () => void;
   format: (ms: number) => string;
 }) {
+  const [translations, setTranslations] = useState<Map<number, string>>();
+  const {
+    container,
+    saved: previous,
+    open,
+  } = useSearchList(scope, !!translations);
   const [tab, setTab] = useState<"passages" | "bookmarks">(
-    bookmarkTab ? "bookmarks" : "passages",
+    (previous ? previous.filter === "bookmarks" : bookmarkTab)
+      ? "bookmarks"
+      : "passages",
   );
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(25);
+  const [query, setQuery] = useState(previous?.query ?? "");
+  const [limit, setLimit] = useState(previous?.limit ?? 25);
+  useEffect(() => {
+    let current = true;
+    void new ReadingStudyCache(repository).bookTranslations(doc).then(
+      (rows) => {
+        if (current) setTranslations(rows);
+      },
+      () => {
+        if (current) setTranslations(new Map());
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [doc, repository]);
+  const rows = useMemo(
+    () =>
+      doc.sentences.map((line, i) =>
+        indexPassage(
+          line,
+          i,
+          doc.lang,
+          annotations.get(i),
+          translations?.get(i),
+        ),
+      ),
+    [doc, annotations, translations],
+  );
   const ids = useMemo(() => {
-    const needle = normalize(query);
-    const source =
-      tab === "bookmarks"
-        ? [...bookmarks].sort((a, b) => a - b)
-        : doc.sentences.map((_, i) => i);
-    return source.filter((i) => {
-      const line = doc.sentences[i];
-      if (!line) return false;
-      if (!needle || normalize(line.text).includes(needle)) return true;
-      const reading =
-        line.words?.map((w) => w.reading ?? w.text).join("") ?? "";
-      return (
-        normalize(reading).includes(needle) ||
-        line.furigana?.some((word) => normalize(word.reading).includes(needle))
-      );
-    });
-  }, [doc, query, bookmarks, tab]);
+    const selected = new Set(bookmarks);
+    return searchPassages(
+      tab === "bookmarks" ? rows.filter((r) => selected.has(r.index)) : rows,
+      query,
+    );
+  }, [rows, query, bookmarks, tab]);
+  function go(index: number) {
+    if (query.trim()) open({ query, filter: tab, limit });
+    choose(index);
+  }
   return (
     <ReadingDialog
       sheet
@@ -89,13 +121,13 @@ export default function FindBook({
         </form>
       }
     >
-      <div className="coast-find-book">
+      <div ref={container} className="coast-find-book">
         <label>
           <Icon name="search" size={18} />
           <input
             type="search"
             aria-label="Find in book"
-            placeholder="Word or reading"
+            placeholder="Word, reading or translation"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -131,7 +163,7 @@ export default function FindBook({
           <details>
             <summary>Chapters</summary>
             {doc.chapters.map((ch) => (
-              <button key={ch.sentence} onClick={() => choose(ch.sentence)}>
+              <button key={ch.sentence} onClick={() => go(ch.sentence)}>
                 {ch.title}
               </button>
             ))}
@@ -140,14 +172,14 @@ export default function FindBook({
         {!ids.length && (
           <p>{query ? "No matching passages" : "No saved passages yet"}</p>
         )}
-        {ids.slice(0, limit).map((i) => {
+        {ids.slice(0, limit).map(({ index: i, match, translation }) => {
           const line = doc.sentences[i];
           return (
             <button
               className="coast-passage-match"
               key={i}
               aria-current={i === current || undefined}
-              onClick={() => choose(i)}
+              onClick={() => go(i)}
             >
               <span>
                 Passage {i + 1}
@@ -155,8 +187,12 @@ export default function FindBook({
                   <time>{format(line.startMs)}</time>
                 )}
                 {i === current && " Current"}
+                {query.trim() && " · " + match}
               </span>
               <strong lang={doc.lang}>{line.text}</strong>
+              {match === "Translation" && (
+                <small lang="en">{translation}</small>
+              )}
             </button>
           );
         })}

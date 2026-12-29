@@ -34,6 +34,7 @@ export interface QueuePayloadMap {
   /** SV-20 reviewer rating (cloud; carries its own client UUIDs, so drain
    *  retries are idempotent server-side). */
   review: ReviewRatePayload;
+  episodeGrade: { itemId: string; actionId: string; rating: string };
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
@@ -73,6 +74,7 @@ export interface EventPoster {
   postFlag(payload: FlagPayload, accountBearer?: string): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
   postEvents(batch: EventBatchPayload): Promise<PushResponse>;
+  postEpisodeGrade?(payload: QueuePayloadMap["episodeGrade"]): Promise<void>;
   postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse>;
 }
 
@@ -159,6 +161,11 @@ export async function postEvent(
       return;
     case "session":
       await cloudApi.postEvents({ sessions: [wholeMs(event.payload)] });
+      return;
+    case "episodeGrade":
+      if (!cloudApi.postEpisodeGrade)
+        throw Error("Episode review is unavailable");
+      await cloudApi.postEpisodeGrade(event.payload);
       return;
     case "review":
       await cloudApi.postReviewRate(event.payload);

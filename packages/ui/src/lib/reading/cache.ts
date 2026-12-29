@@ -6,6 +6,7 @@ export interface ReadingCache {
   /** Commit a document and its lookup entry together when supported. */
   putMany?(entries: ReadonlyArray<readonly [string, unknown]>): Promise<void>;
   delete?(key: string): Promise<void>;
+  deleteMany?(keys: readonly string[]): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
   scan?<T>(prefix: string, visit: (value: T) => void): Promise<void>;
 }
@@ -61,21 +62,31 @@ export class IndexedReadingCache implements ReadingCache {
   put<T>(key: string, value: T): Promise<void> {
     return this.putMany([[key, value]]);
   }
-  async putMany(entries: ReadonlyArray<readonly [string, unknown]>) {
+  putMany(entries: ReadonlyArray<readonly [string, unknown]>) {
+    return this.write((store) => {
+      for (const [key, value] of entries) store.put(value, key);
+    }, "Could not save reading on this device. Check available storage.");
+  }
+  delete(key: string): Promise<void> {
+    return this.deleteMany([key]);
+  }
+  deleteMany(keys: readonly string[]): Promise<void> {
+    return this.write((store) => {
+      for (const key of keys) store.delete(key);
+    }, "Could not remove reading from this device.");
+  }
+  private async write(
+    apply: (store: IDBObjectStore) => void,
+    message: string,
+  ): Promise<void> {
     const db = await this.db();
     try {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction("cache", "readwrite");
         tx.oncomplete = () => resolve();
-        tx.onabort = tx.onerror = () =>
-          reject(
-            Error(
-              "Could not save reading on this device. Check available storage.",
-            ),
-          );
+        tx.onabort = tx.onerror = () => reject(Error(message));
         try {
-          const store = tx.objectStore("cache");
-          for (const [key, value] of entries) store.put(value, key);
+          apply(tx.objectStore("cache"));
         } catch (error) {
           tx.abort();
           reject(error);
@@ -84,21 +95,6 @@ export class IndexedReadingCache implements ReadingCache {
     } finally {
       db.close();
     }
-  }
-  async delete(key: string): Promise<void> {
-    const db = await this.db();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("cache", "readwrite");
-      tx.objectStore("cache").delete(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = tx.onerror = () => {
-        db.close();
-        reject(Error("Could not remove reading from this device."));
-      };
-    });
   }
   async all<T>(prefix: string): Promise<T[]> {
     const rows: T[] = [];

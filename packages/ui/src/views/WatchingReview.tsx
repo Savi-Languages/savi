@@ -1,6 +1,8 @@
+import { saveReviewPreferences } from "../lib/reviewPreferences";
+import { readingAccountScope } from "../lib/readingRepository";
+import type { ReviewDirection } from "../lib/types";
 import {
   WatchingReviewCard,
-  primaryButton,
   secondaryButton,
 } from "./review/WatchingReviewCard";
 import { useWatchingReviewSession } from "./review/useWatchingReviewSession";
@@ -45,6 +47,11 @@ export default function WatchingReview({
     setBusy,
     lastKnown,
     rate,
+    gradeAction,
+    undoGrade,
+    afterCommit,
+    commit,
+    leaveSession,
     alive,
     setNow,
     setItems,
@@ -62,6 +69,8 @@ export default function WatchingReview({
     startEpisode,
   } = shelf;
   const {
+    direction,
+    setDirection,
     preferencesOpen,
     setPreferencesOpen,
     subtitlePreferences,
@@ -73,6 +82,8 @@ export default function WatchingReview({
     practicePanel,
     reviewCard,
     revealed,
+    production,
+    gradeCard,
     item,
     remaining,
     translation,
@@ -94,6 +105,17 @@ export default function WatchingReview({
     setSessionSkipped,
   } = progress;
 
+  const undo = gradeAction === "undo";
+  const lastRating = gradeAction && (
+    <button
+      className={item ? "linklike self-end" : "linklike"}
+      disabled={busy}
+      onClick={undo ? undoGrade : () => void afterCommit(() => {})}
+      aria-keyshortcuts={undo ? "ArrowLeft" : undefined}
+    >
+      {undo ? "Undo last rating" : "Retry last rating"}
+    </button>
+  );
   return (
     <div
       data-review-stage={session ? "session" : show ? "episodes" : "shows"}
@@ -126,12 +148,13 @@ export default function WatchingReview({
                 : "Back to Review"
           }
           onBack={() =>
-            session ? setSession(null) : show ? setShow(undefined) : onBack()
+            session ? void leaveSession() : show ? setShow(undefined) : onBack()
           }
           backDisabled={busy}
         />
       )}
 
+      {session && item && lastRating}
       {lastKnown && (
         <div
           className={
@@ -224,14 +247,18 @@ export default function WatchingReview({
               busy={busy}
               markingKnown={knownPending === item.id}
               rate={rate}
+              production={production}
+              gradeCard={gradeCard}
               answer={{ revealed, translation, reveal }}
               audio={{ audioState, audioMessage, speaking, play }}
               cardDisplay={cardDisplay}
               setCardDisplay={setCardDisplay}
-              skip={() => {
-                finishItem(item.id);
-                setSessionSkipped((n) => n + 1);
-              }}
+              skip={() =>
+                void afterCommit(() => {
+                  finishItem(item.id);
+                  setSessionSkipped((n) => n + 1);
+                })
+              }
               addSelectedTargets={addSelectedTargets}
             />
           ) : (
@@ -256,14 +283,16 @@ export default function WatchingReview({
                   Remembered: sessionReviewed - sessionAgain,
                 }}
               />
+              {lastRating}
               {session.next && (
                 <button
-                  className={primaryButton}
+                  className="primary-btn"
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);
                     setError("");
                     try {
+                      await commit();
                       const batch = await fetchPage({
                         lang,
                         all: false,
@@ -302,8 +331,9 @@ export default function WatchingReview({
                 </button>
               )}
               <button
-                className={primaryButton}
-                onClick={() => setSession(null)}
+                className={session.next ? "linklike" : "primary-btn"}
+                disabled={busy}
+                onClick={() => void leaveSession()}
               >
                 Back to episodes
               </button>
@@ -342,16 +372,37 @@ export default function WatchingReview({
               expanded={preferencesOpen}
             />
           )}
+          <h3>Review mode</h3>
+          <ChoiceGroup
+            kind="filter"
+            label="Review mode"
+            value={direction}
+            options={[
+              { value: "comprehension", label: "Comprehension" },
+              { value: "production", label: "Production" },
+            ]}
+            onChange={(v) => {
+              const mode = v as ReviewDirection;
+              setDirection(mode);
+              saveReviewPreferences(readingAccountScope(), lang, { mode });
+            }}
+          />
           <h3>Cards per episode set</h3>
           <ChoiceGroup
             kind="filter"
             label="Cards per episode set"
             value={String(episodeSize)}
-            options={[5, 10, 15, 20, 24].map((n) => ({
-              value: String(n),
-              label: String(n),
-            }))}
-            onChange={(v) => setEpisodeSize(Number(v))}
+            options={Array.from(new Set([5, 10, 15, 20, 24, episodeSize]))
+              .sort((a, b) => a - b)
+              .map((n) => ({
+                value: String(n),
+                label: String(n),
+              }))}
+            onChange={(v) => {
+              const size = Number(v);
+              setEpisodeSize(size);
+              saveReviewPreferences(readingAccountScope(), lang, { size });
+            }}
           />
           <CardDisplayOptions
             value={cardDisplay}

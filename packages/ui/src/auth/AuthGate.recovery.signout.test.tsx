@@ -31,10 +31,47 @@ it("keeps sign-out visible while mobile finishes a pending login", async () => {
   expect(mocks.signOut).not.toHaveBeenCalled();
 });
 
+it("keeps a startup guest separate when a saved session arrives", async () => {
+  mocks.session = null;
+  mocks.startup = "Offline";
+  const view = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Back to welcome" }));
+  mocks.session = { access_token: "first", user: { id: "alice" } };
+  mocks.startup = null;
+  mocks.settings.mockResolvedValue(accepted);
+  view.rerender(<AuthGate {...props} />);
+  await act(async () => {});
+  expect(screen.getByText("Try a Japanese story")).toBeTruthy();
+  expect(mocks.settings).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry sign-in" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+});
+
+it("can cancel sign-out and reconnect before sending queued work", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(screen.getByText(/1 book.*2 study events/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await act(async () => {});
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  mocks.settings.mockResolvedValue(accepted);
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect to sync" }));
+  await act(async () => {});
+  expect(screen.getByText("Library and upload loop")).toBeTruthy();
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
 it("shows a failed sign-out instead of silently ignoring it", async () => {
   await mount();
   mocks.signOut.mockResolvedValue({ error: new Error("offline") });
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await act(async () => {});
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" }));
   await act(async () => {});
   expect(screen.getByText(/Sign out could not finish/)).toBeTruthy();
 });

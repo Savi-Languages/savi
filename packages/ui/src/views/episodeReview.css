@@ -364,7 +364,7 @@
   min-height: 48px;
   border-radius: 30px;
 }
-.due-finish button + button {
+.due-finish button + button:not(.primary-btn) {
   margin-top: 8px;
   background: transparent;
   color: var(--coast-focus);

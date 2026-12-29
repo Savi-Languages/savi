@@ -5,6 +5,7 @@ import { segmentReadingText, type ReadingToken } from "./readingStudy";
 import { japaneseWord } from "./ankiKnowledgeSnapshot";
 import type { ReadingDocument } from "./reading";
 import { learnerKey, observe } from "./localEvidence";
+import type { Channel } from "./wordKnowledge";
 
 export function passageWords(text: string, tokens?: ReadingToken[]) {
   // Local books may have no server analysis. Emit isolated, unordered
@@ -50,6 +51,9 @@ export function episodeContact(
   item: { lang: string; focus: string; learningKind?: string },
   rating: string,
   id: string,
+  channel: Channel | null = item.learningKind === "listening"
+    ? "listening"
+    : "reading",
 ) {
   if (!/^ja(?:-|$)/i.test(item.lang)) return;
   if (!/^(episode_)?(again|hard|good|easy)$/.test(rating)) return;
@@ -57,10 +61,11 @@ export function episodeContact(
   // A sentence grade is not a word grade. Only count the selected focus.
   if (owner && queue.currentOwner() === owner && focus && focus.length <= 12) {
     recordContact(owner, [focus], "review:episode", id);
+    if (!channel) return;
     observe(
       learnerKey(),
       [focus],
-      item.learningKind === "listening" ? "listening" : "reading",
+      channel,
       rating.endsWith("again") ? "episodeMiss" : "episodeHit",
       Date.now(),
       id,

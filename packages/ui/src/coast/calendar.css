@@ -151,3 +151,15 @@ dialog.reading-dialog.coast-dialog .coast-calendar button {
 .coast-calendar {
   min-height: min(630px, calc(90dvh - 106px));
 }
+
+.calendar-days [aria-current="date"] span {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 1px;
+}
+.calendar-days button:focus-visible {
+  outline: 2px solid var(--coast-focus);
+}
+.calendar-days [data-active="true"] span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -22,9 +23,10 @@ function Library() {
   return <ReadingPage {...state} />;
 }
 
+const profile = vi.hoisted(() => ({ current: "fixture" }));
 const makeRepository = vi.hoisted(() => vi.fn<() => ReadingRepository>());
 vi.mock("../lib/readingRepository", () => ({
-  readingAccountScope: () => "fixture",
+  readingAccountScope: () => profile.current,
   readingAccessDenied: () => false,
   ReadingRepository: class {
     constructor() {
@@ -35,7 +37,135 @@ vi.mock("../lib/readingRepository", () => ({
 vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
 vi.mock("./ReadingImport", () => ({ default: () => null }));
 vi.mock("./ReadingAudioStatus", () => ({ default: () => null }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  profile.current = "fixture";
+  localStorage.clear();
+  clearPageSnapshots();
+});
+
+it("keeps preferences per profile and clears private searches", () => {
+  const { result, rerender } = renderHook(() => useReadingLibraryState(true));
+  act(() => {
+    result.current.sort("Level");
+    result.current.setDetails(true);
+    result.current.setGroup(false);
+    result.current.setQuery("A private title");
+    result.current.setFilter("archived");
+    result.current.setExpandedShow("a-series");
+  });
+  profile.current = "other";
+  rerender();
+  expect(result.current).toMatchObject({
+    order: "Recently opened",
+    details: false,
+    group: true,
+    filter: "all",
+    query: "",
+    expandedShow: undefined,
+  });
+  act(() => result.current.sort("Progress"));
+  profile.current = "fixture";
+  rerender();
+  expect(result.current).toMatchObject({
+    order: "Level",
+    group: false,
+    details: true,
+    query: "",
+  });
+});
+
+function episode(title: string, sentence: number) {
+  return readingSummary({
+    document: {
+      id: title,
+      title,
+      author: "",
+      lang: "ja",
+      sentences: [{ text: "First" }, { text: "Next" }],
+      source: {
+        kind: "episode",
+        episodeId: title,
+        episodeKey: title,
+        captureId: null,
+        showKey: "show",
+        showTitle: "Morning Show",
+        transcriptHash: "a".repeat(64),
+        sidecarHash: "b".repeat(64),
+        audioMd5: null,
+        adapterVersion: 1,
+        transcriptScope: "raw-track",
+        audioCoverage: "complete",
+      },
+    },
+    progress: { ...emptyReadingProgress(), sentence },
+    version: 1,
+    updatedAtMs: 10,
+  });
+}
+
+it("sorts series by progress and finds online books by show", async () => {
+  const books = [episode("Alpha", 0), episode("Zulu", 1)];
+  const onlineOnly = [episode("Beta", 0), episode("Delta", 1)];
+  makeRepository.mockReturnValue({
+    list: async () => ({ books, onlineOnly, offline: true, pending: 0 }),
+  } as unknown as ReadingRepository);
+  localStorage.setItem(
+    "soak.shelf.fixture",
+    JSON.stringify({ order: "Progress" }),
+  );
+  render(<Library />);
+  fireEvent.click(await screen.findByRole("button", { name: /Morning Show/ }));
+  const names = () =>
+    screen
+      .queryAllByRole("button", { name: /^(Alpha|Zulu|Beta|Delta)/ })
+      .map((button) => button.textContent?.match(/Alpha|Zulu|Beta|Delta/)?.[0]);
+  expect(names()).toEqual(["Zulu", "Alpha", "Delta", "Beta"]);
+  const studio = document.querySelector(".coast-studio")!.shadowRoot!;
+  fireEvent.change(studio.querySelector('input[type="search"]')!, {
+    target: { value: "morning show" },
+  });
+  expect(names()).toEqual(["Zulu", "Alpha", "Delta", "Beta"]);
+  fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+  expect(names()).toEqual([]);
+});
+
+it("discards an old profile's delayed shelf after a switch", async () => {
+  let finish!: () => void;
+  const old = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  makeRepository
+    .mockReturnValueOnce({
+      list: async () => {
+        await old;
+        return {
+          books: [],
+          onlineOnly: [episode("Private", 1)],
+          offline: true,
+          pending: 0,
+        };
+      },
+    } as unknown as ReadingRepository)
+    .mockReturnValue({
+      list: async () => ({
+        books: [],
+        onlineOnly: [episode("Public", 1)],
+        offline: true,
+        pending: 0,
+      }),
+    } as unknown as ReadingRepository);
+  const { rerender } = render(<Library />);
+  profile.current = "next";
+  rerender(<Library />);
+  await screen.findByText("Public");
+  await act(async () => {
+    finish();
+    await old;
+  });
+  expect(screen.queryByText("Private")).toBeNull();
+  expect(screen.getByText("Public")).toBeTruthy();
+});
 
 it("keeps focus when a book moves to Continue reading", async () => {
   clearPageSnapshots();

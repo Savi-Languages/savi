@@ -1,3 +1,4 @@
+import { visibleGrades } from "../../lib/gradeDisplay";
 import type { RefObject } from "react";
 import type { WatchingEpisodeSet } from "./useWatchingReviewSession";
 import { frontAudioEnabled } from "../../lib/reviewCard";
@@ -15,6 +16,13 @@ export function useWatchingReviewPlayback({
   item,
   session,
   revealed,
+  production,
+  promptAudio,
+  busyRef,
+  canUndoGrade,
+  undoGrade,
+  gradeCard,
+  reveal,
   audioState,
   speaking,
   playGeneration,
@@ -27,6 +35,13 @@ export function useWatchingReviewPlayback({
   item: WatchReviewItem | undefined;
   session: WatchingEpisodeSet | null;
   revealed: boolean;
+  production: boolean;
+  promptAudio: RefObject<"waiting" | "played" | "skipped">;
+  busyRef: RefObject<boolean>;
+  canUndoGrade(): boolean;
+  undoGrade(): void;
+  gradeCard(grade: number): void;
+  reveal(): Promise<void>;
   audioState: WatchingAudioState;
   speaking: RefObject<boolean>;
   playGeneration: RefObject<number>;
@@ -39,16 +54,15 @@ export function useWatchingReviewPlayback({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
-        !item ||
         !session ||
+        busyRef.current ||
         event.defaultPrevented ||
         document.querySelector("dialog[open]") ||
         event.repeat ||
         event.isComposing ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey ||
-        event.key.toLowerCase() !== "s"
+        event.altKey
       )
         return;
       const target = event.target;
@@ -60,15 +74,41 @@ export function useWatchingReviewPlayback({
         )
       )
         return;
-      event.preventDefault();
-      void play(true);
+      const key = event.key;
+      if (key === "ArrowLeft" && canUndoGrade()) {
+        event.preventDefault();
+        undoGrade();
+        return;
+      }
+      if (!item) return;
+      if (
+        (key === " " || key === "Enter") &&
+        target instanceof Element &&
+        target.closest('button, a[href], [role="button"]')
+      )
+        return;
+      if (["s", "p", "o"].includes(key.toLowerCase())) {
+        event.preventDefault();
+        void play(true);
+      } else if (!revealed && (key === " " || key === "Enter")) {
+        event.preventDefault();
+        void reveal();
+      } else if (revealed) {
+        const grade = visibleGrades().find(
+          (g) => g.key === (key === " " ? "3" : key),
+        );
+        if (!grade) return;
+        event.preventDefault();
+        gradeCard(grade.rating);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, session, audioState, revealed]);
+  });
   async function play(restart = false, afterReveal = false) {
     if (
       !item ||
+      (!revealed && !afterReveal && production) ||
       (!revealed &&
         !afterReveal &&
         item.learningKind !== "listening" &&
@@ -127,6 +167,7 @@ export function useWatchingReviewPlayback({
       speak(text, item.lang, {
         onStart() {
           if (!valid()) return;
+          if (promptAudio.current === "waiting") promptAudio.current = "played";
           started = true;
           setAudioState("playing");
           setAudioMessage("Device voice");
@@ -162,7 +203,9 @@ export function useWatchingReviewPlayback({
       const active = () =>
         alive.current && generation === playGeneration.current;
       audio.addEventListener("playing", () => {
-        if (active()) setAudioState("playing");
+        if (!active()) return;
+        if (promptAudio.current === "waiting") promptAudio.current = "played";
+        setAudioState("playing");
       });
       audio.addEventListener("pause", () => {
         if (active())

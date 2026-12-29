@@ -1,3 +1,4 @@
+import { studyAccountRevision } from "../../lib/studyAccountRevision";
 import { useStudyProgress } from "../../lib/studyProgress";
 import { listeningReviewItem } from "../../lib/readingStudy";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -33,6 +34,7 @@ export type Answer = {
 
 export function useImmersionStudio() {
   const lang = useAppLang();
+  const [owner] = useState(studyAccountRevision);
   const [mode, setMode] = useState<ImmersionMode>("watch");
   const [tab, setTab] = useState("home");
   const [preferences, configure] = useState(false);
@@ -58,6 +60,7 @@ export function useImmersionStudio() {
   const [loading, setLoading] = useState(true);
   const [intention, setIntention] = useState("");
   const [response, setResponse] = useState("");
+  const [replaceDraft, confirmReplacement] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [model, setModel] = useState("");
   const [searched, setSearched] = useState<RecordedLine[]>([]);
@@ -152,6 +155,7 @@ export function useImmersionStudio() {
   useEffect(() => {
     coachGeneration.current++;
     setPracticePrompt("");
+    confirmReplacement(false);
     setBusy(false);
     setError("");
     rangeEnd.current = null;
@@ -216,13 +220,17 @@ export function useImmersionStudio() {
   }, [episode, captionAttempt]);
   useEffect(() => {
     setRevealed(mode === "explore");
+  }, [index, mode]);
+  // Loading the viewing preference does not change the selected dialogue.
+  useEffect(() => {
     setAnswer(null);
     setResponse("");
+    confirmReplacement(false);
     setPracticePrompt("");
     coachGeneration.current++;
     setNotice("");
     setBusy(false);
-  }, [index, mode]);
+  }, [index]);
   async function changeMode(next: ImmersionMode) {
     modeRevision.current++;
     setBusy(true);
@@ -303,20 +311,40 @@ export function useImmersionStudio() {
       }
     }
   }
+  function changeIntention(value: string) {
+    setIntention(value);
+    setAnswer(null);
+    setSearched([]);
+    setError("");
+  }
   async function ask(task: "search" | "prompt" | "feedback") {
-    if (!episode) return;
+    if (!episode || (task !== "search" && !line)) return;
     const gen = ++coachGeneration.current;
+    function checkOwner() {
+      if (owner !== studyAccountRevision()) {
+        setResponse("");
+        setPracticePrompt("");
+        throw Error("Account changed. Reopen Practice.");
+      }
+    }
     setBusy(true);
     setError("");
     setAnswer(null);
     try {
       let records: RecordedLine[] = [];
+      checkOwner();
+      const encoder = new TextEncoder();
+      if (task === "feedback" && encoder.encode(response).length > 4000)
+        throw Error("Your reply is too long. Shorten it and try again.");
       if (task === "search") {
+        if (encoder.encode(intention).length > 2000)
+          throw Error("Your search is too long. Shorten it and try again.");
         records = corpus;
         if (!records.length) {
           const loaded: RecordedLine[] = [];
           for (const [eidx, ep] of episodes.entries()) {
             if (gen !== coachGeneration.current) return;
+            checkOwner();
             try {
               const sc = await resolveSidecar(ep);
               loaded.push(
@@ -331,6 +359,7 @@ export function useImmersionStudio() {
             }
           }
           if (gen !== coachGeneration.current) return;
+          checkOwner();
           records = loaded;
           setCorpus(loaded);
         }
@@ -366,6 +395,8 @@ export function useImmersionStudio() {
         throw new Error(
           "No recorded subtitle lines are available for this request.",
         );
+      if (gen !== coachGeneration.current) return;
+      checkOwner();
       setScopeCount(records.length);
       const result = await watchReviewRequest<{
         answer: Answer;
@@ -376,13 +407,31 @@ export function useImmersionStudio() {
         intention:
           task === "search"
             ? intention
-            : practicePrompt || "A natural response in this scene",
-        response,
+            : task === "feedback" && practicePrompt
+              ? practicePrompt
+              : `A natural response to subtitle line scene:${line.index}`,
+        ...(task === "feedback" ? { response } : {}),
         lines: records.map((r) => ({ id: r.id, text: r.line.text })),
       });
       if (gen !== coachGeneration.current) return;
+      checkOwner();
+      const ids = result.answer.sourceIds;
+      if (
+        !Array.isArray(ids) ||
+        (task !== "search" && !ids.length) ||
+        ids.some((id) => !records.some((record) => record.id === id))
+      )
+        throw Error("The answer did not match the selected subtitles.");
+      if (task === "prompt") {
+        if (!result.answer.prompt?.trim())
+          throw Error("No situation was returned. Please try again.");
+        // This becomes the intention for the next feedback request.
+        if (encoder.encode(result.answer.prompt).length > 2000)
+          throw Error("The situation is too long. Please try again.");
+        setPracticePrompt(result.answer.prompt);
+        setResponse("");
+      }
       setAnswer(result.answer);
-      if (task === "prompt") setPracticePrompt(result.answer.prompt);
       setModel(result.model);
       setSearched(
         records.filter((r) => result.answer.sourceIds.includes(r.id)),
@@ -409,6 +458,7 @@ export function useImmersionStudio() {
     setPlaying(false);
     setBusy(false);
     setPracticePrompt("");
+    confirmReplacement(false);
     setResponse("");
     setNotice("");
     setTab(next);
@@ -488,11 +538,17 @@ export function useImmersionStudio() {
     moments: { history, saving, moment, savedMoment, saveMoment },
     coach: {
       ask,
+      replaceDraft,
+      confirmReplacement,
       practicePrompt,
       response,
-      setResponse,
+      setResponse(value: string) {
+        setResponse(value);
+        setAnswer(null);
+        setError("");
+      },
       intention,
-      setIntention,
+      setIntention: changeIntention,
       scopeCount,
       answer,
       searched,

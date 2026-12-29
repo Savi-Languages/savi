@@ -1,6 +1,7 @@
-import TranscriptClip from "../TranscriptClip";
+import { RecordingPreview, type PreviewHandle } from "../TranscriptClip";
+import Icon from "../Icon";
 import { type ReadingDocument } from "../../lib/reading";
-import type { RefObject } from "react";
+import { useRef, useState } from "react";
 
 export function ImportTranscript({
   title,
@@ -8,7 +9,6 @@ export function ImportTranscript({
   count,
   audio,
   busy,
-  clips,
   correct,
 }: {
   title: string;
@@ -16,9 +16,10 @@ export function ImportTranscript({
   count: number;
   audio: File | null;
   busy: boolean;
-  clips: RefObject<HTMLAudioElement | null>;
   correct(index: number, text: string): void;
 }) {
+  const clips = useRef<PreviewHandle>(null);
+  const [playingRow, setPlayingRow] = useState<number | null>(null);
   return (
     <section className="coast-transcript" aria-label="Transcript preview">
       <p>
@@ -26,6 +27,9 @@ export function ImportTranscript({
         {count === 1 ? "passage" : "passages"}
       </p>
       <p>Edits stay in the local draft until you save.</p>
+      {audio && !busy && (
+        <RecordingPreview ref={clips} file={audio} onRow={setPlayingRow} />
+      )}
       {document.sentences.map((sentence, index) => (
         <div key={index}>
           <label>
@@ -45,14 +49,29 @@ export function ImportTranscript({
             />
           </label>
           {audio && sentence.startMs !== undefined && (
-            <TranscriptClip
-              file={audio}
-              start={sentence.startMs}
-              end={sentence.endMs ?? document.sentences[index + 1]?.startMs}
-              number={index + 1}
+            <button
+              type="button"
+              aria-label={
+                (playingRow === index + 1 ? "Pause" : "Play") +
+                " passage " +
+                (index + 1)
+              }
               disabled={busy}
-              group={clips}
-            />
+              onClick={() =>
+                clips.current?.passage({
+                  row: index + 1,
+                  start: sentence.startMs!,
+                  end:
+                    sentence.endMs ??
+                    document.sentences[index + 1]?.startMs,
+                })
+              }
+            >
+              <Icon
+                name={playingRow === index + 1 ? "pause" : "play"}
+                size={16}
+              />
+            </button>
           )}
         </div>
       ))}

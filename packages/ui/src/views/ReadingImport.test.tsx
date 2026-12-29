@@ -45,6 +45,101 @@ vi.mock("./ReadingDialog", () => ({
 }));
 afterEach(cleanup);
 
+it.each([true, false])(
+  "offers a saved inbox draft only for matching source bytes (match %s)",
+  async (same) => {
+    const cache = new IndexedReadingCache();
+    const repo = new ReadingRepository("fixture", cache);
+    const encode = (value: string) => new TextEncoder().encode(value).buffer;
+    const draft = {
+      text: {
+        name: "shared.txt",
+        type: "text/plain",
+        bytes: encode(same ? "first" : "other"),
+      },
+      audio: null,
+      title: "Previous draft",
+      author: "",
+      model: "",
+      align: false,
+    };
+    vi.spyOn(cache, "get").mockResolvedValue(draft);
+    const save = vi.spyOn(cache, "put").mockResolvedValue(undefined);
+    const source = Object.assign(new File(["first"], "shared.txt"), {
+      arrayBuffer: async () => encode("first"),
+    });
+    render(
+      <ReadingImport
+        repository={repo}
+        lang="ja"
+        onClose={vi.fn()}
+        onAdded={vi.fn()}
+        initialText={source}
+        inboxId="inbox-test"
+        draftId="inbox-inbox-test"
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: /Resume import|Add to my library/ })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    expect(!!screen.queryByText("Resume import")).toBe(same);
+    expect(!!screen.queryByDisplayValue("Previous draft")).toBe(same);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["text", "audio"])(
+  "keeps the shared %s attached while allowing a companion file",
+  async (kind) => {
+    const cache = new IndexedReadingCache();
+    vi.spyOn(cache, "get").mockResolvedValue(undefined);
+    const repo = new ReadingRepository("fixture", cache);
+    const audio = kind === "audio";
+    const original = new File(["shared"], audio ? "shared.wav" : "shared.txt");
+    const replacement = new File(
+      ["replacement"],
+      audio ? "other.wav" : "other.txt",
+    );
+    const companion = new File(
+      ["companion"],
+      audio ? "extra.txt" : "extra.wav",
+    );
+    const view = render(
+      <ReadingImport
+        repository={repo}
+        lang="ja"
+        onClose={vi.fn()}
+        onAdded={vi.fn()}
+        initialAudio={audio ? original : undefined}
+        initialText={audio ? undefined : original}
+        inboxId="inbox-test"
+        draftId="inbox-inbox-test"
+      />,
+    );
+    const textLabel = "Text or aligned transcript";
+    const primary = screen.getByLabelText(audio ? "Audiobook" : textLabel);
+    const other = screen.getByLabelText(audio ? textLabel : "Audiobook");
+    await waitFor(() => expect(other.hasAttribute("disabled")).toBe(false));
+    fireEvent.drop(view.container.querySelector(".reading-drop")!, {
+      dataTransfer: { files: [replacement, companion] },
+    });
+    expect(screen.queryByText(replacement.name)).toBeNull();
+    expect(screen.getByText(original.name)).toBeTruthy();
+    expect(screen.getByText(companion.name)).toBeTruthy();
+    expect(primary.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Paste" })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: audio ? "Remove audiobook" : "Remove text or aligned transcript",
+      }),
+    ).toBeNull();
+  },
+);
+
 it("reuses the parsed ID after draft cleanup fails", async () => {
   const cache = new IndexedReadingCache();
   const repo = new ReadingRepository("fixture", cache);

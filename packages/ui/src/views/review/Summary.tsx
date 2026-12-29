@@ -1,15 +1,17 @@
 import { Glyph } from "../../coast/studio/Glyph";
 import { useEffect } from "react";
 import { trackAnalyticsEvent } from "../../lib/analytics";
-import { GRADES, summarize, type SessionState } from "../../lib/reviewSession";
+import { summarize, type SessionState } from "../../lib/reviewSession";
 
 export function Summary({
   session,
+  onUndo,
   onAgain,
   onBack,
 }: {
   session: SessionState;
   onAgain(): void;
+  onUndo(): void;
   /** Absent in the shell: Review is a top-level destination, so "back to
    *  episodes" isn't where finishing a session should send you — the sidebar
    *  is right there. */
@@ -34,15 +36,20 @@ export function Summary({
         {s.total !== words && <> · {s.total} ratings</>}
       </p>
       <dl>
-        {GRADES.filter(
-          (g) => g.rating === 1 || g.rating === 3 || s.byRating[g.rating],
-        ).map((g) => (
-          <div key={g.rating}>
-            <dt>{g.label}</dt>
-            <dd>{s.byRating[g.rating] ?? 0}</dd>
-          </div>
-        ))}
+        <div>
+          <dt>Forgot</dt>
+          <dd>{s.byRating[1] ?? 0}</dd>
+        </div>
+        <div>
+          <dt>Remembered</dt>
+          <dd>{s.total - (s.byRating[1] ?? 0)}</dd>
+        </div>
       </dl>
+      {session.past.length > 0 && (
+        <button className="linklike" onClick={onUndo}>
+          Undo last rating
+        </button>
+      )}
       <button className="primary-btn" onClick={onBack ?? onAgain}>
         Done
       </button>

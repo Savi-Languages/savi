@@ -1,4 +1,5 @@
 import AuthMessage from "./AuthMessage";
+import ProgressSyncPanel from "../views/ProgressSyncPanel";
 import AccountRecovery from "./AccountRecovery";
 import {
   loadTranscriptSync,
@@ -67,11 +68,18 @@ export default function AuthGate({
     account: string;
     failed: boolean;
   } | null>(null);
+  const [startupGuest, explore] = useState(false);
+  const [confirm, confirmExit] = useState<string | null>(null);
+  const [guest, showGuest] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const retrySettings = useRef<() => void>(() => {});
   const previous = useRef<string | null>(null);
   const account = session?.user.id ?? "";
   const token = session?.access_token ?? "";
+  const visiting = !!account && guest === account;
+  const confirming = !!account && confirm === account;
+  const paused =
+    visiting || startupGuest || confirming || exit?.account === account;
 
   useEffect(() => {
     if (ready && !session) onSignedOut?.();
@@ -93,6 +101,8 @@ export default function AuthGate({
       resetCondensedPlayback();
       setPreferences("loading");
       setAdmitted(false);
+      showGuest(null);
+      confirmExit(null);
       setExit(null);
     }
     api.setToken(token);
@@ -100,7 +110,7 @@ export default function AuthGate({
     setRouteSalt(account);
     positions.setUser(account || null);
     setRetrying(false);
-    if (!account || !token) return;
+    if (!account || !token || paused) return;
 
     let stopped = false;
     let busy = false;
@@ -195,10 +205,11 @@ export default function AuthGate({
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [ready, token, account]);
+  }, [ready, token, account, paused]);
 
   const signOut = async () => {
     const attempt = { account, failed: false };
+    confirmExit(null);
     setExit(attempt);
     try {
       if (beforeSignOut && !(await beforeSignOut()))
@@ -217,7 +228,54 @@ export default function AuthGate({
     );
   };
 
-  if (error) return <AccountRecovery startup={error} retry={retry} />;
+  if (visiting)
+    return (
+      <AccountRecovery
+        welcome
+        connected
+        startup="Your private library is paused."
+        retry={() => {
+          api.retrySettingsConnection();
+          setPreferences("loading");
+          showGuest(null);
+        }}
+      />
+    );
+  if (error || startupGuest)
+    return (
+      <AccountRecovery
+        startup={error || "Your private library is paused."}
+        visiting={() => explore(true)}
+        retry={() => {
+          explore(false);
+          if (error) retry();
+        }}
+      />
+    );
+  if (confirming)
+    return (
+      <div className="auth">
+        <section className="auth-card">
+          <h1 className="auth-title">Sign out?</h1>
+          <p>
+            Recordings and unsent changes stay on this device with this account.
+          </p>
+          <ProgressSyncPanel
+            reconnect={() => {
+              api.retrySettingsConnection();
+              setPreferences("loading");
+              confirmExit(null);
+            }}
+          />
+          <button className="auth-switch" onClick={() => confirmExit(null)}>
+            Cancel
+          </button>
+          <button className="auth-button" onClick={() => void signOut()}>
+            Sign out anyway
+          </button>
+        </section>
+      </div>
+    );
   if (
     !ready ||
     (session && (!token || configuredAccount !== session.user.id)) ||
@@ -290,9 +348,12 @@ export default function AuthGate({
           >
             {retrying ? "Retrying…" : "Retry now"}
           </button>
+          <button className="auth-switch" onClick={() => showGuest(account)}>
+            Back to welcome
+          </button>
           <button
             className="auth-switch auth-recovery-signout"
-            onClick={() => void signOut()}
+            onClick={() => confirmExit(account)}
           >
             Sign out
           </button>

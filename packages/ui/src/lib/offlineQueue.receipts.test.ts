@@ -311,3 +311,43 @@ it(
     ]);
   },
 );
+
+it("replays a pending episode grade once for its owner", async () => {
+  let account = "alice";
+  const queue = new OfflineQueue(
+    new MemoryQueueStore(),
+    () => account,
+    () => JSON.stringify(["https://example.test", account]),
+  );
+  const grade = {
+    itemId: "first",
+    rating: "episode_hard",
+    actionId: "same-action",
+  } as const;
+  for (let attempt = 0; attempt < 2; attempt++)
+    await queue.enqueue("episodeGrade", grade, { id: grade.actionId });
+  const sent: unknown[] = [];
+  let offline = true;
+  const cloud = {
+    ...stubPoster().poster,
+    get token() {
+      return "dev:" + account;
+    },
+    postEpisodeGrade: async (p: unknown) => {
+      if (offline) throw new TypeError("Offline");
+      sent.push(p);
+    },
+  };
+  await queue.drain(cloud, cloud);
+  expect(await queue.pendingEpisodeGrades()).toEqual(new Set(["first"]));
+  account = "bob";
+  offline = false;
+  await queue.drain(cloud, cloud);
+  expect(await queue.pendingEpisodeGrades()).toEqual(new Set());
+  expect(sent).toEqual([]);
+  account = "alice";
+  await queue.drain(cloud, cloud);
+  await queue.drain(cloud, cloud);
+  expect(sent).toEqual([grade]);
+  expect(await queue.pendingEpisodeGrades()).toEqual(new Set());
+});

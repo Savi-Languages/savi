@@ -8,7 +8,6 @@ import { reviewForecast } from "../../lib/reviewForecast";
 import {
   buildRatePayload,
   currentCard,
-  isDone,
   undo,
   rate,
   viewOrdinal,
@@ -118,12 +117,10 @@ export function useReviewRatings({
           ? () => record.commit(card, rating)
           : undefined;
       pendingRef.current = { owner, payload, score };
-      const done = isDone(state);
-      if (done) flushPending();
       if (state.pos !== session.pos) cancelAudio();
       setPhase({
         name: "review",
-        session: done ? { ...state, past: [] } : state,
+        session: state,
       });
     },
     [cancelAudio, checkOwner, lang, flushPending],

@@ -8,6 +8,55 @@ import {
 } from "./readerAssistant";
 
 describe("context for reading assistance", () => {
+  it("isolates translation caches while allowing token renewal", async () => {
+    const previous = api.token;
+    const translate = vi
+      .spyOn(api, "translate")
+      .mockResolvedValueOnce({ text: "First answer", provider: "fixture" })
+      .mockResolvedValueOnce({ text: "Second answer", provider: "fixture" });
+    const read = () =>
+      sentenceTranslation("shared-test", {
+        lang: "ja",
+        sentence: "雨です。",
+        context: "",
+      });
+    try {
+      api.setToken("dev:reader-one");
+      await expect(read()).resolves.toBe("First answer");
+      const subject = btoa(JSON.stringify({ sub: "reader-one" }));
+      api.setToken("fixture." + subject + ".renewed");
+      await expect(read()).resolves.toBe("First answer");
+      expect(translate).toHaveBeenCalledTimes(1);
+      api.setToken("dev:reader-two");
+      await expect(read()).resolves.toBe("Second answer");
+      expect(translate).toHaveBeenCalledTimes(2);
+    } finally {
+      translate.mockRestore();
+      api.setToken(previous ?? "");
+    }
+  });
+
+  it("does not retry translation after an account switch", async () => {
+    const previous = api.token;
+    const translate = vi.spyOn(api, "translate").mockImplementation(() => {
+      api.setToken("dev:reader-two");
+      throw new ApiError(503, "Offline", "fixture");
+    });
+    try {
+      api.setToken("dev:reader-one");
+      await expect(
+        sentenceTranslation("switch-test", {
+          lang: "ja",
+          sentence: "雨です。",
+          context: "Before\n[SELECTED LINE]\nAfter",
+        }),
+      ).rejects.toThrow("Account changed");
+      expect(translate).toHaveBeenCalledTimes(1);
+    } finally {
+      translate.mockRestore();
+      api.setToken(previous ?? "");
+    }
+  });
   it("translates the cue separately from neighbouring dialogue", async () => {
     const translate = vi.spyOn(api, "translate").mockResolvedValue({
       text: "What do you call it?",
@@ -230,6 +279,27 @@ describe("context for reading assistance", () => {
         question: "How is it read?",
       });
     } finally {
+      chat.mockRestore();
+    }
+  });
+  it("does not repeat a question at a different server", async () => {
+    const original = api.baseUrl;
+    const chat = vi.spyOn(api, "aiChat").mockImplementation(async () => {
+      api.setBaseUrl("https://other.example.test");
+      return { text: "", truncated: true, provider: "fixture", model: "test" };
+    });
+    try {
+      await expect(
+        readerAnswer(
+          "question",
+          { lang: "ja", sentence: "雨です。", context: "" },
+          [],
+          "What does this mean?",
+        ),
+      ).rejects.toThrow("Account changed");
+      expect(chat).toHaveBeenCalledTimes(1);
+    } finally {
+      api.setBaseUrl(original);
       chat.mockRestore();
     }
   });

@@ -36,12 +36,14 @@ export default function WordStudyDialog(props: StudyProps) {
     onSaved,
     contextReady = true,
   } = props;
-  const { index, token } = selection;
+  // The original transcript can add earlier cues after the sheet opens.
+  // Its array index locates context, but the captured cue stays the same.
+  const { index, sourceIndex = index, token } = selection;
   const scope = repository?.scope ?? readingAccountScope();
   const target = JSON.stringify([
     item.episodeId,
     item.lang,
-    index,
+    sourceIndex,
     token?.characterSelection,
     token?.text,
     token?.lemma,
@@ -228,9 +230,18 @@ export default function WordStudyDialog(props: StudyProps) {
             <button
               aria-busy={action === "save" || undefined}
               data-completed={status.saved || undefined}
-              disabled={checking || busy || status.saved}
+              aria-pressed={status.saved}
+              disabled={checking || busy}
               onClick={() =>
                 void run("save", async () => {
+                  if (status.saved) {
+                    await progress.write(
+                      { ...reviewItem, id: "" },
+                      "remove_bookmark",
+                    );
+                    saved("Removed from Saved.");
+                    return;
+                  }
                   await saveReadingTarget(
                     isRange
                       ? { ...reviewItem, reason: "Saved phrase" }
@@ -244,7 +255,7 @@ export default function WordStudyDialog(props: StudyProps) {
               {action === "save" ? (
                 <LoadingLabel>Saving…</LoadingLabel>
               ) : status.saved ? (
-                "Saved"
+                "Remove from Saved"
               ) : isRange ? (
                 "Save selection"
               ) : (
@@ -267,14 +278,19 @@ export default function WordStudyDialog(props: StudyProps) {
                 className="coast-sheet-done"
                 aria-pressed={!!props.bookmarked || savedPassage}
                 data-completed={savedPassage || undefined}
-                disabled={checking || busy || savedPassage}
+                disabled={checking || busy}
                 onClick={() =>
                   void run("save", async () => {
                     if (props.onBookmark) {
                       props.onBookmark();
+                    } else if (savedPassage) {
+                      await progress.write(
+                        { ...item, id: "" },
+                        "remove_bookmark",
+                      );
                     } else await saveReadingTarget(item, false);
                     saved(
-                      props.bookmarked
+                      props.bookmarked || savedPassage
                         ? "Removed from Saved."
                         : "Passage saved.",
                     );
@@ -286,7 +302,7 @@ export default function WordStudyDialog(props: StudyProps) {
                 ) : action === "save" ? (
                   <LoadingLabel>Saving…</LoadingLabel>
                 ) : savedPassage ? (
-                  "Passage saved"
+                  "Remove saved passage"
                 ) : props.bookmarked ? (
                   "Remove saved passage"
                 ) : (
@@ -410,7 +426,7 @@ export default function WordStudyDialog(props: StudyProps) {
           key={JSON.stringify([
             item.episodeId,
             item.lang,
-            index,
+            sourceIndex,
             token?.lemma,
             token?.text,
             token?.characterSelection,

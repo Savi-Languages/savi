@@ -8,7 +8,7 @@
 //                the bearer and hand back an object URL (episodes are ~10-15MB;
 //                WebKit range-serves blob URLs natively).
 
-import { daemonApi, drive } from "./instances";
+import { daemonApi, drive, episodeCache } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
 import {
   answerDriveTokenRequests,
@@ -74,6 +74,17 @@ export async function primeServiceWorkerToken(): Promise<boolean> {
   return true;
 }
 
+function originalAudio(ep: LibraryEpisode) {
+  const url = daemonApi.audioUrl(ep.id);
+  const param =
+    ep.playback === "original"
+      ? "original=1"
+      : ep.captureId
+        ? "capture=" + encodeURIComponent(ep.captureId)
+        : "";
+  return param ? url + (url.includes("?") ? "&" : "?") + param : url;
+}
+
 /** Resolve an audio source using the scoped proxy or an owned blob URL. */
 export async function resolveAudioUrl(
   episode: LibraryEpisode,
@@ -81,8 +92,20 @@ export async function resolveAudioUrl(
 ): Promise<ResolvedAudio> {
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   if (hostAudio) return hostAudio.audio(episode);
+  if (episode.playback === "saved") {
+    if (episode.source !== "daemon") throw Error("Download unavailable.");
+    const response = await episodeCache.saved(
+      episode.id,
+      "audio",
+      episode.captureId,
+    );
+    const blob = await response.blob();
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const url = URL.createObjectURL(blob);
+    return { url, revoke: () => URL.revokeObjectURL(url) };
+  }
   if (episode.source === "daemon") {
-    return { url: daemonApi.audioUrl(episode.id) };
+    return { url: originalAudio(episode) };
   }
   const fileId = episode.drive!.audioFileId;
   const proxyReady = await primeServiceWorkerToken();
@@ -111,7 +134,18 @@ export async function resolveSidecar(
   episode: LibraryEpisode,
 ): Promise<Sidecar> {
   if (hostAudio) return hostAudio.sidecar(episode);
-  if (episode.source === "daemon") return daemonApi.getSidecar(episode.id);
+  if (episode.playback === "saved") {
+    if (episode.source !== "daemon") throw Error("Download unavailable.");
+    return (
+      await episodeCache.saved(episode.id, "sidecar", episode.captureId)
+    ).json();
+  }
+  if (episode.source === "daemon")
+    return episode.playback === "original"
+      ? daemonApi.getSidecar(episode.id, true)
+      : episode.captureId
+        ? daemonApi.getSidecar(episode.id, false, episode.captureId)
+        : daemonApi.getSidecar(episode.id);
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);
   return (await res.json()) as Sidecar;
@@ -181,7 +215,7 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
           // re-listen player hid it: an `<audio src=…>` is a no-cors media
           // load, so the same file that "plays fine in the library" was
           // unreadable to the code that needs its bytes.
-          await daemonApi.fetchRaw(daemonApi.audioUrl(episode.id), {
+          await daemonApi.fetchRaw(originalAudio(episode), {
             headers: { Range: range },
             signal,
           })

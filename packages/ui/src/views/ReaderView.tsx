@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { readerOrigin, useRoute } from "../lib/navigation";
-import type { ReadingRecord } from "../lib/reading";
-import { ReadingRepository } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  type CachedReading,
+} from "../lib/readingRepository";
 import LoadingLabel from "./LoadingLabel";
 import { ReaderSession } from "./reader/ReaderSession";
 
@@ -31,7 +33,7 @@ export default function ReaderView({
           ? "Back to episodes"
           : "Back to reading library";
   const repository = useMemo(() => new ReadingRepository(), []),
-    [loaded, setLoaded] = useState<ReadingRecord | null>(null),
+    [loaded, setLoaded] = useState<CachedReading | null>(null),
     [attempt, setAttempt] = useState(0),
     [error, setError] = useState("");
   useEffect(() => {
@@ -40,8 +42,8 @@ export default function ReaderView({
     setError("");
     repository
       .open(id)
-      .then(({ record }) => {
-        if (alive) setLoaded(record);
+      .then((book) => {
+        if (alive) setLoaded(book);
       })
       .catch((e) => {
         if (alive)
@@ -51,7 +53,7 @@ export default function ReaderView({
       alive = false;
     };
   }, [id, repository, attempt]);
-  if (!loaded || loaded.document.id !== id)
+  if (!loaded || loaded.record.document.id !== id)
     return (
       <div className="reading-loading coast-opening">
         <button onClick={onBack}>{backLabel}</button>
@@ -65,8 +67,11 @@ export default function ReaderView({
     );
   return (
     <ReaderSession
-      key={loaded.document.id}
-      initial={loaded}
+      key={loaded.record.document.id}
+      initial={loaded.record}
+      pending={
+        loaded.roaming ? loaded.roaming.dirty.length > 0 : loaded.pending
+      }
       repository={repository}
       onBack={onBack}
       showBookmarks={!encounter && origin === "/stats/saved"}

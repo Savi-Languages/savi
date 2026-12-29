@@ -1,3 +1,5 @@
+import type { useCheckpointState } from "./playerCheckpoints";
+import { ListeningCaptions } from "../ListeningCaptions";
 import { formatDuration } from "../../lib/format";
 import { nextLineStart, prevLineStart } from "../../lib/sidecarSync";
 import FaultNotice from "../FaultNotice";
@@ -40,6 +42,7 @@ import type { PlayerViewProps } from "./playerViewTypes";
 import { createPortal } from "react-dom";
 
 interface PlayerLayoutOptions {
+  checkpoints: Pick<ReturnType<typeof useCheckpointState>, "seekCountRef">;
   minimized: boolean;
   withSidebar: boolean;
   competingAudio: boolean;
@@ -51,7 +54,11 @@ interface PlayerLayoutOptions {
   >;
   studyActions: Pick<
     ReturnType<typeof usePlayerStudyActions>,
-    "titleForView" | "showLabelForView" | "selectedCue"
+    | "titleForView"
+    | "showLabelForView"
+    | "lineToReplay"
+    | "captionTranslation"
+    | "displayAnnotations"
   >;
   time: Pick<ReturnType<typeof usePlayerTimeState>, "currentMs" | "durationMs">;
   onExpand: PlayerViewProps["onExpand"];
@@ -78,7 +85,7 @@ interface PlayerLayoutOptions {
   >;
   transcript: Pick<
     ReturnType<typeof usePlayerTranscript>,
-    "transportLines" | "sidecar"
+    "transportLines" | "sidecar" | "sidecarKey"
   >;
   seeking: Pick<
     ReturnType<typeof usePlayerSeeking>,
@@ -99,7 +106,7 @@ interface PlayerLayoutOptions {
   source: Pick<ReturnType<typeof usePlayerAudioSource>, "setAudioUrlNonce">;
   element: Pick<
     ReturnType<typeof usePlayerElement>,
-    "audioBlocked" | "sourceLang"
+    "audioBlocked" | "sourceLang" | "captionControl"
   >;
   artwork: Pick<ReturnType<typeof useEpisodeArtwork>, "artworkUrl">;
   transcriptPaper: Pick<
@@ -114,6 +121,7 @@ interface PlayerLayoutOptions {
 }
 
 export function renderPlayerLayout({
+  checkpoints,
   minimized,
   withSidebar,
   competingAudio,
@@ -147,7 +155,14 @@ export function renderPlayerLayout({
   speedState,
 }: PlayerLayoutOptions) {
   const { showPause, togglePlay } = transport;
-  const { titleForView, showLabelForView, selectedCue } = studyActions;
+  const {
+    titleForView,
+    showLabelForView,
+    lineToReplay,
+    captionTranslation,
+    displayAnnotations,
+  } = studyActions;
+  const { seekCountRef } = checkpoints;
   const { currentMs, durationMs } = time;
   const { engagement } = activity;
   const { persistBeforeClose } = seekState;
@@ -155,7 +170,7 @@ export function renderPlayerLayout({
   const { renderStudyDialogs } = dialogs;
   const { playButton, sleepTimer } = intent;
   const { previewBusy, audioSrc, playbackNotice } = session;
-  const { transportLines, sidecar } = transcript;
+  const { transportLines, sidecar, sidecarKey } = transcript;
   const { goPrev, goNext, seekBarPositionMs, range } = seeking;
   const {
     listen,
@@ -169,7 +184,7 @@ export function renderPlayerLayout({
   } = viewState;
   const { streamRef } = stream;
   const { setAudioUrlNonce } = source;
-  const { audioBlocked, sourceLang } = element;
+  const { audioBlocked, sourceLang, captionControl } = element;
   const { artworkUrl } = artwork;
   const { renderTranscriptPaper } = transcriptPaper;
   const { displayedDurationMs } = position;
@@ -216,8 +231,14 @@ export function renderPlayerLayout({
     );
   }
 
-  const { findDialog, momentDialog, settingsDialog, notice, definitionDialog } =
-    renderStudyDialogs();
+  const {
+    findDialog,
+    recallDialog,
+    momentDialog,
+    settingsDialog,
+    notice,
+    definitionDialog,
+  } = renderStudyDialogs();
   const action = {
     playing: showPause,
     onToggle: togglePlay,
@@ -312,14 +333,28 @@ export function renderPlayerLayout({
             action={{ ...action, disabled: audioBlocked }}
             cover={{ url: artworkUrl, title: episode.title ?? "" }}
           >
-            <button lang={sourceLang ?? "und"} onClick={() => setListen(false)}>
-              {selectedCue?.text ?? sidecar.lines[0]?.text}
-            </button>
+            {lineToReplay && (
+              <ListeningCaptions
+                key={JSON.stringify([
+                  sidecarKey,
+                  lineToReplay.index,
+                  seekCountRef.current,
+                ])}
+                now={currentMs}
+                control={captionControl}
+                line={lineToReplay}
+                tokens={displayAnnotations.get(lineToReplay.index)}
+                translation={captionTranslation}
+                lang={sourceLang}
+                read={() => setListen(false)}
+              />
+            )}
           </Listening>
         )}
         {renderTranscriptPaper()}
 
         {findDialog}
+        {recallDialog}
         {momentDialog}
         {settingsDialog}
         {notice}

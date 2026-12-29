@@ -1,14 +1,25 @@
+import { readingNote, uniqueReading } from "../lib/readerPronunciation";
+import { hiraganaReading } from "../lib/readingFurigana";
 import DictionaryMeanings from "./DictionaryMeanings";
 import KanjiBreakdown from "./KanjiBreakdown";
 import KanjiCard, { type KanjiData } from "./KanjiCard";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useId, useRef, useState } from "react";
+import { matchesLanguage } from "../lib/languageTag";
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import { segmentReadingText } from "../lib/readingStudy";
 import { studyApi } from "../lib/studyApi";
 import type { DictEntry } from "../lib/types";
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
-type Lookup = { entries: DictEntry[]; kanji: KanjiData[] };
+type Lookup = {
+  term: string;
+  entries: DictEntry[];
+  kanji: KanjiData[];
+  offline?: boolean;
+};
 async function request(path: string, body?: unknown) {
+  if (navigator.onLine === false) throw Error("Offline");
   const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -49,6 +60,14 @@ export default function ReviewSentence({
     setTokenError(false);
     cache.current.clear();
     request("tokenize", { lang, text })
+      .catch(async (error) => {
+        if (
+          !matchesLanguage(lang, "ja") ||
+          !(await offlineReadingDictionary.available())
+        )
+          throw error;
+        return { tokens: segmentReadingText(text, lang) };
+      })
       .then((result) => {
         if (
           !Array.isArray(result.tokens) ||
@@ -67,6 +86,16 @@ export default function ReviewSentence({
   }, [text, lang, attempt]);
   const token = active === null ? undefined : tokens[active];
   const term = token?.lemma || token?.text;
+  const note =
+    token && matchesLanguage(lang, "ja")
+      ? readingNote(
+          token.text,
+          token.reading ||
+            (lookup?.term === token.text && term === token.text
+              ? uniqueReading(token.text, lookup.entries)
+              : undefined),
+        )
+      : undefined;
   useEffect(() => {
     let current = true;
     setError("");
@@ -78,11 +107,30 @@ export default function ReviewSentence({
       return;
     }
     request(`dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`)
+      .catch(async (error) => {
+        const local = await offlineReadingDictionary.lookup(lang, term);
+        if (!local) throw error;
+        return { ...local, offline: true };
+      })
       .then((result) => {
-        if (!Array.isArray(result.entries)) throw Error();
+        if (
+          !Array.isArray(result.entries) ||
+          result.entries.some(
+            (e: DictEntry) =>
+              !Array.isArray(e?.readings) ||
+              e.readings.some((r) => typeof r !== "string") ||
+              (e.kanji != null && !Array.isArray(e.kanji)) ||
+              !Array.isArray(e.senses),
+          ) ||
+          (result.term && result.term !== term) ||
+          (result.lang && !matchesLanguage(result.lang, lang.split("-")[0]))
+        )
+          throw Error();
         if (current) {
           const found = {
+            term,
             entries: result.entries,
+            offline: result.offline === true,
             kanji: Array.isArray(result.kanji) ? result.kanji : [],
           };
           cache.current.set(term, found);
@@ -162,10 +210,12 @@ export default function ReviewSentence({
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <strong lang={lang}>{term}</strong>
+              <strong lang={lang}>{token.text}</strong>
               {token.reading && (
                 <span lang={lang} className="ml-2 text-accent">
-                  {token.reading}
+                  {lang.startsWith("ja")
+                    ? hiraganaReading(token.reading)
+                    : token.reading}
                 </span>
               )}
             </div>
@@ -178,6 +228,12 @@ export default function ReviewSentence({
               Close ×
             </button>
           </div>
+          {term !== token.text && (
+            <p>
+              Dictionary form <span lang={lang}>{term}</span>
+            </p>
+          )}
+          {note && <p>{note}</p>}
           <div aria-live="polite" className="mt-2 space-y-2">
             {error ? (
               <p>{error}</p>
@@ -194,7 +250,9 @@ export default function ReviewSentence({
             )}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Dictionary meanings · choose the sense that fits the sentence.
+            {lookup?.offline && <span>Offline dictionary</span>}
+            {lookup?.offline ? " · " : "Dictionary meanings · "}
+            Choose the sense that fits the sentence.
           </p>
           {!!lookup?.kanji.length && (
             <KanjiBreakdown title="Kanji breakdown">

@@ -1,0 +1,221 @@
+import type { ReadingSentence } from "./reading";
+import { hiraganaReading } from "./readingFurigana";
+import type { AnnotatedToken } from "./types";
+
+type Form =
+  | "Dictionary hint"
+  | "Text"
+  | "Reading"
+  | "Base form"
+  | "Translation"
+  | "Pattern";
+export type Passage = Pick<
+  ReadingSentence,
+  "text" | "sourceCue" | "startMs" | "endMs"
+> & {
+  index: number;
+  lang: string;
+  surface: string;
+  readings: string[];
+  translation?: string;
+  translated: string;
+  lemmas: string[];
+  baseForms: string[];
+};
+export type PassageMatch = Passage & { match: Form; hint?: string };
+
+export function searchKey(value: string) {
+  return hiraganaReading(value).toLowerCase().replace(/\s+/gu, " ").trim();
+}
+
+function pronunciation(
+  text: string,
+  guides: { word: string; reading: string }[],
+) {
+  let position = 0;
+  let value = "";
+  for (const { word, reading } of guides) {
+    const at = text.indexOf(word, position);
+    if (at < 0 || !word) continue;
+    value += text.slice(position, at) + reading;
+    position = at + word.length;
+  }
+  return value + text.slice(position);
+}
+
+export function indexPassage(
+  line: ReadingSentence,
+  index: number,
+  lang: string,
+  annotations?: readonly AnnotatedToken[],
+  translation?: string,
+): Passage {
+  const { text, startMs, endMs, sourceCue } = line;
+  const tokens =
+    annotations?.map((t) => t.text).join("") === text ? annotations : undefined;
+  // An analyzer can cover only part of an imported line's readings.
+  const readings = [tokens, line.words].map((row) =>
+    pronunciation(
+      text,
+      (row ?? []).flatMap((t) =>
+        t.reading ? [{ word: t.text, reading: t.reading }] : [],
+      ),
+    ),
+  );
+  if (line.furigana?.length) readings.push(pronunciation(text, line.furigana));
+  const surface = searchKey(text);
+  const lemmas = tokens
+    ? tokens.flatMap((t) =>
+        t.lemma && t.reportable !== false ? [t.lemma] : [],
+      )
+    : line.words?.length
+      ? line.words.map((w) => searchKey(w.text)).filter((w) => /\p{L}/u.test(w))
+      : Array.from(surface.matchAll(/[\p{L}\p{M}]+/gu), (m) => m[0]);
+  return {
+    text,
+    index,
+    lang,
+    startMs,
+    endMs,
+    sourceCue,
+    translation,
+    surface,
+    readings: [
+      ...new Set(
+        readings
+          .filter((reading) => reading !== text)
+          .map((reading) => searchKey(reading).replace(/\s/g, "")),
+      ),
+    ],
+    translated: searchKey(translation ?? ""),
+    lemmas: [...new Set(lemmas)],
+    baseForms: tokens ? lemmas.map(searchKey) : [],
+  };
+}
+
+// Imported text can lack analyzer tokens. Expand a dictionary-form query
+// conservatively without treating guessed stems as knowledge evidence.
+function conjugations(term: string) {
+  const forms = new Set<string>();
+  if (/^\p{L}{2,}(ar|er|ir)$/u.test(term)) {
+    const stem = term.slice(0, -2);
+    const endings = term.endsWith("ar")
+      ? "o as a amos áis an é aste ó aron aba abas ábamos aban ando ado"
+      : "o es e emos imos éis ís en í iste ió ieron ía ías íamos ían iendo ido";
+    for (const ending of endings.split(" ")) forms.add(stem + ending);
+  }
+  const polite = new Set<string>();
+  if (
+    /[\p{Script=Han}\p{Script=Hiragana}].+[うくぐすつぬぶむる]$/u.test(term) ||
+    /^\p{Script=Han}[うくぐすつぬぶむる]$/u.test(term)
+  ) {
+    const stem = term.slice(0, -1);
+    const last = term.slice(-1);
+    const bases = [
+      stem + "いきぎしちにびみり"["うくぐすつぬぶむる".indexOf(last)],
+    ];
+    if (last === "る") bases.push(stem);
+    for (const base of bases) {
+      for (const ending of ["ます", "ました", "ません", "ましょう"])
+        polite.add(base + ending);
+    }
+  }
+  return { forms, polite };
+}
+
+// A definition points to possible uses. It does not establish the sense
+// in the original sentence, so keep it distinct from a translation.
+export function definitionHints(
+  meanings: ReadonlyMap<string, string[]> | undefined,
+  query: string,
+) {
+  const hints = new Map<string, string>();
+  const words = (s: string) => searchKey(s).match(/[\p{L}\p{M}\p{N}]+/gu);
+  const parts = words(query);
+  if (!parts?.length || query.includes("…") || query.includes("..."))
+    return hints;
+  for (const [word, glosses] of meanings ?? []) {
+    const gloss = glosses.find((g) => {
+      const tokens = words(g);
+      return tokens && parts.every((w) => tokens.includes(w));
+    });
+    if (gloss) hints.set(searchKey(word), word + " · " + gloss);
+  }
+  return hints;
+}
+
+export function searchPassages(
+  lines: readonly Passage[],
+  query: string,
+  known?: Pick<ReadonlySet<string>, "has">,
+  hints?: ReadonlyMap<string, string>,
+): PassageMatch[] {
+  const needle = searchKey(query);
+  const kana = needle.replace(/\s/g, "");
+  const parts = needle.split(/…|\.{3}/u).map((s) => s.trim());
+  const pattern = parts.length > 1 && parts.every(Boolean);
+  const { forms, polite } = conjugations(needle);
+  function match(line: Passage): Form | undefined {
+    if (!needle || line.surface.includes(needle)) return "Text";
+    if (pattern) {
+      let cursor = 0;
+      for (const part of parts) {
+        const at = line.surface.indexOf(part, cursor);
+        if (at === -1) return;
+        cursor = at + part.length;
+      }
+      return "Pattern";
+    }
+    if (line.readings.some((reading) => reading.includes(kana)))
+      return "Reading";
+    if (line.baseForms.includes(needle)) return "Base form";
+    if (
+      !line.baseForms.length &&
+      forms.size &&
+      /^es(-|$)/i.test(line.lang) &&
+      line.lemmas.some((word) => forms.has(word))
+    )
+      return "Base form";
+    if (!line.baseForms.length && polite.size && /^ja(-|$)/i.test(line.lang)) {
+      for (const form of polite)
+        if (line.surface.includes(form)) return "Base form";
+    }
+    if (line.translated.includes(needle)) return "Translation";
+  }
+  const results: PassageMatch[] = [];
+  for (const line of lines) {
+    const form = match(line);
+    let hint: string | undefined;
+    if (!form && hints?.size) {
+      for (const word of line.lemmas) {
+        hint = hints.get(searchKey(word));
+        if (hint) break;
+      }
+      if (!hint && !line.baseForms.length && line.lang.startsWith("ja")) {
+        for (const [term, value] of hints) {
+          if (
+            term.length >= 2 &&
+            /\p{Script=Han}/u.test(term) &&
+            line.surface.includes(term)
+          ) {
+            hint = value;
+            break;
+          }
+        }
+      }
+    }
+    if (!form && !hint) continue;
+    if (
+      known &&
+      (!line.baseForms.length ||
+        line.lemmas.filter((word) => !known.has(word)).length !== 1)
+    )
+      continue;
+    results.push({
+      ...line,
+      match: form ?? "Dictionary hint",
+      ...(hint ? { hint } : {}),
+    });
+  }
+  return results;
+}

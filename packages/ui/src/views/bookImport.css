@@ -130,7 +130,7 @@ dialog.coast-dialog[open] .coast-transcript textarea {
   min-height: 80px;
   resize: vertical;
 }
-dialog.coast-dialog[open] .coast-transcript button {
+dialog.coast-dialog[open] .coast-transcript > div > button {
   width: 36px;
   min-width: 36px;
   height: 44px;

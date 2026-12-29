@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import type { ReadingEncounter } from "../../lib/navigation";
 import { useAudioSync } from "../../lib/audioSyncSettings";
 import {
   cacheEpisodeReadingAudio,
@@ -18,6 +19,7 @@ import {
 import type { ChangeProgress, ReaderRun } from "./readerActions";
 
 export function useReaderAudio({
+  encounter,
   doc,
   record,
   repository,
@@ -29,6 +31,7 @@ export function useReaderAudio({
   setError,
   setNotice,
 }: {
+  encounter?: ReadingEncounter;
   doc: ReadingDocument;
   record: ReadingRecord;
   repository: ReadingRepository;
@@ -50,6 +53,17 @@ export function useReaderAudio({
     let revoke: (() => void) | undefined;
     setAudioStatus(null);
     const resolve = async () => {
+      const copy = encounter?.download;
+      if (copy) {
+        if (
+          copy.scope !== readingAccountScope() ||
+          copy.id !== doc.id ||
+          copy.scope !== repository.scope
+        )
+          throw Error("Saved source changed. Reopen it.");
+        const url = URL.createObjectURL(copy.audio);
+        return { url, revoke: () => URL.revokeObjectURL(url) };
+      }
       if (doc.source) return resolveEpisodeReadingAudio(repository, record);
       const durable = await repository.audioSource(doc.id);
       if (readingAccountScope() !== repository.scope)
@@ -82,7 +96,7 @@ export function useReaderAudio({
       alive = false;
       revoke?.();
     };
-  }, [repository, doc.id, audioRevision]);
+  }, [repository, doc.id, audioRevision, encounter?.download]);
   async function removeLocalAudio() {
     if (doc.source || syncing || !audioUrl) return;
     setSyncing(true);
@@ -136,6 +150,7 @@ export function useReaderAudio({
       .finally(() => setSyncing(false));
   }
   return {
+    downloaded: !!encounter?.download,
     url: audioUrl,
     status: audioStatus,
     syncing,

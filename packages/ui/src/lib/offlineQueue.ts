@@ -105,6 +105,15 @@ export class OfflineQueue {
     return event;
   }
 
+  async pendingEpisodeGrades() {
+    const ids = new Set<string>();
+    for (const event of await this.store.getAll()) {
+      if (event.kind === "episodeGrade" && this.eligible(event))
+        ids.add(event.payload.itemId);
+    }
+    return ids;
+  }
+
   async pendingNetflixImports(account: string): Promise<Set<string>> {
     const pending = new Set<string>();
     for (const event of await this.store.getAll()) {

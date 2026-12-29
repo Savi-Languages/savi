@@ -1,3 +1,5 @@
+import ReadingDialog from "./ReadingDialog";
+import PersonalStats from "./PersonalStats";
 import MetricCard from "./MetricCard";
 import { languageLabel } from "./languageLabel";
 import StreakCalendar from "./StreakCalendar";
@@ -56,6 +58,13 @@ export default function EngagementStats({
   );
 
   const {
+    history,
+    dayKey,
+    todayStart,
+    toMs,
+    failed,
+    retryStreak,
+    streakLabel,
     report,
     error,
     loading,
@@ -269,20 +278,46 @@ export default function EngagementStats({
               language: languageLabel(lang),
               days: plot,
               day: Math.min(selected ?? plot.length - 1, plot.length - 1),
-              streak: streak + (streak === 1 ? " day" : " days"),
+              streak: streakLabel,
               total: windowTotal ? formatDuration(windowTotal) : "0 min",
               average: minutes(windowTotal / days.length) + " min / day",
             }}
             activity={activity}
-            week={week.length ? week : plot.slice(-7)}
+            personal={<PersonalStats lang={lang} from={todayStart} to={toMs} />}
+            week={week}
             secondary="Watching"
             period={rangeDays}
             table={showTable}
           />
         </CoastPage>
-        {calendar && (
+        {calendar && !history && (
+          <ReadingDialog
+            sheet
+            title="Streak calendar"
+            onClose={() => setCalendar(false)}
+          >
+            {failed === dayKey ? (
+              <>
+                <p role="alert">Streak history unavailable.</p>
+                <button
+                  className="coast-sheet-row"
+                  onClick={() => retryStreak((n) => n + 1)}
+                >
+                  Retry history
+                </button>
+              </>
+            ) : (
+              <p role="status">Loading history…</p>
+            )}
+          </ReadingDialog>
+        )}
+        {calendar && history && (
           <StreakCalendar
-            days={streakDays.length ? streakDays : days}
+            key={dayKey}
+            days={streakDays}
+            lowerBound={history.lowerBound}
+            stale={failed === dayKey}
+            retry={() => retryStreak((n) => n + 1)}
             streak={streak}
             close={() => setCalendar(false)}
           />
@@ -349,12 +384,7 @@ export default function EngagementStats({
               value={`${activeDays} / ${days.length}`}
             />
           )}
-          <MetricCard
-            label="Streak"
-            value={
-              streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`
-            }
-          />
+          <MetricCard label="Streak" value={streakLabel} />
         </div>
       )}
       {windowTotal + importedTotal === 0 ? (

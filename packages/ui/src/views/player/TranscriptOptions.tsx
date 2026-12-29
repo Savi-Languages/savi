@@ -1,3 +1,5 @@
+import { CaptionOptions, type useCaptionMode } from "../ListeningCaptions";
+import type { CaptionTrust } from "../../lib/types";
 import type { useDisplayPreferences } from "./useDisplayPreferences";
 import type { useTranscriptStudy } from "./useTranscriptStudy";
 import { TitleAndDescription } from "../TitleAndDescription";
@@ -32,12 +34,16 @@ function DisplayChoice({
   );
 }
 export function TranscriptOptions({
+  captionControl,
+  captionTrust,
   display,
   study,
   studyPreferences,
   episodeLang,
   translationTarget,
 }: {
+  captionControl: ReturnType<typeof useCaptionMode>;
+  captionTrust?: CaptionTrust;
   display: ReturnType<typeof useDisplayPreferences>;
   study: ReturnType<typeof useTranscriptStudy>;
   studyPreferences: ReturnType<typeof useReadingPreferences>;
@@ -62,6 +68,7 @@ export function TranscriptOptions({
         aria-label="Transcript display"
       >
         <SettingsGroup title="Transcript display" icon="captions">
+          <CaptionOptions control={captionControl} />
           <AnkiExportPreference
             prefs={studyPreferences.preferences}
             update={studyPreferences.update}
@@ -82,13 +89,24 @@ export function TranscriptOptions({
           >
             <span>Highlight listening targets</span>
           </PreferenceSwitch>
+          {captionTrust && (
+            <p className="text-sm text-muted">
+              {
+                {
+                  human: "Creator-provided captions",
+                  auto: "Auto-generated captions",
+                  autoTranslated: "Auto-translated captions",
+                }[captionTrust]
+              }
+            </p>
+          )}
           {translationTarget ? (
             <DisplayChoice
               label="Show translations"
               checked={showTranslations}
               onChange={setShowTranslations}
             >
-              Display an English translation below each subtitle thought.
+              Show an English machine translation of this transcript.
             </DisplayChoice>
           ) : (
             <p className="player-settings-note">

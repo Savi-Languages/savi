@@ -65,7 +65,10 @@ vi.mock("../lib/audioSource", () => ({
     ],
   })),
 }));
-vi.mock("../lib/watchReview", () => ({ watchReviewRequest: mocks.request }));
+vi.mock("../lib/watchReview", async (original) => ({
+  ...(await original<typeof import("../lib/watchReview")>()),
+  watchReviewRequest: mocks.request,
+}));
 import ImmersionStudio from "./ImmersionStudio";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { api } from "../lib/instances";
@@ -164,7 +167,11 @@ it(
     "bookmark creates no grade",
   async () => {
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    mocks.request.mockResolvedValue({ id: "moment" });
+    mocks.request.mockResolvedValue({
+      id: "moment",
+      kind: "bookmark",
+      bookmarked: true,
+    });
     const view = render(createElement(ImmersionStudio, { onBack: () => {} }));
     fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
     // The first render resolves the library, settings, and audio in separate
@@ -231,6 +238,215 @@ it(
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
+function situation(prompt: string, feedback = "") {
+  return {
+    answer: {
+      sourceIds: ["scene:0"],
+      explanation: "",
+      prompt,
+      feedback,
+      alternatives: [],
+    },
+    model: "test",
+  };
+}
+
+async function startReply() {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  mocks.request.mockResolvedValueOnce(situation("Ask for tea."));
+  render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
+  const prompt = await screen.findByRole("button", {
+    name: "Give me a situation",
+  });
+  fireEvent.click(prompt);
+  await screen.findByText("Ask for tea.");
+  const reply = screen.getByRole("textbox", {
+    name: "Your response",
+  }) as HTMLTextAreaElement;
+  fireEvent.change(reply, { target: { value: "Unsent draft" } });
+  return { prompt, reply };
+}
+
+it("never sends a reply from a previous server", async () => {
+  await startReply();
+  mocks.server = "different-server";
+  fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
+  await act(async () => {});
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+  expect(screen.queryByDisplayValue("Unsent draft")).toBeNull();
+});
+
+it("ignores feedback that cites an unavailable line", async () => {
+  await startReply();
+  const result = situation("", "Unverified advice.");
+  result.answer.sourceIds = ["scene:999"];
+  mocks.request.mockResolvedValueOnce(result);
+  fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
+  await act(async () => {});
+  expect(screen.queryByText("Unverified advice.")).toBeNull();
+  expect(screen.getByDisplayValue("Unsent draft")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("subtitle");
+});
+
+it("sends the current draft only for explicit feedback", async () => {
+  const { prompt, reply } = await startReply();
+  mocks.request.mockResolvedValueOnce(situation("Ask for directions."));
+  fireEvent.click(prompt);
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Replace draft" }));
+  await screen.findByText("Ask for directions.");
+  const request = mocks.request.mock.calls[1][2];
+  expect(request).toEqual(mocks.request.mock.calls[0][2]);
+  expect(request).not.toHaveProperty("response");
+  expect(request.intention).toContain("scene:0");
+  expect(reply.value).toBe("");
+  fireEvent.change(reply, { target: { value: "駅はどこですか？" } });
+  mocks.request.mockResolvedValueOnce(situation("", "A polite question."));
+  fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
+  await screen.findByText("A polite question.");
+  expect(mocks.request.mock.calls[2][2]).toMatchObject({
+    task: "feedback",
+    intention: "Ask for directions.",
+    response: "駅はどこですか？",
+    lines: request.lines,
+  });
+});
+
+it("keeps the draft when replacement is cancelled or fails", async () => {
+  const { prompt, reply } = await startReply();
+  fireEvent.click(prompt);
+  fireEvent.click(screen.getByRole("button", { name: "Keep writing" }));
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+  expect(reply.value).toBe("Unsent draft");
+  mocks.request.mockResolvedValueOnce(situation("  "));
+  fireEvent.click(prompt);
+  fireEvent.click(screen.getByRole("button", { name: "Replace draft" }));
+  await screen.findByRole("alert");
+  expect(screen.getByText("Ask for tea.")).toBeTruthy();
+  expect(reply.value).toBe("Unsent draft");
+  expect(reply.readOnly).toBe(false);
+});
+
+it("rejects a situation too large for a feedback request", async () => {
+  const { prompt, reply } = await startReply();
+  mocks.request.mockResolvedValueOnce(situation("あ".repeat(700)));
+  fireEvent.click(prompt);
+  fireEvent.click(screen.getByRole("button", { name: "Replace draft" }));
+  await act(async () => {});
+  expect(reply.value).toBe("Unsent draft");
+  expect(screen.getByText("Ask for tea.")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("too long");
+});
+
+it("keeps oversized replies local until they fit the byte limit", async () => {
+  const { reply } = await startReply();
+  const post = screen.getByRole("button", { name: "Get feedback" });
+  const limit = "あ".repeat(1333) + "!";
+  fireEvent.change(reply, { target: { value: limit + "!" } });
+  fireEvent.click(post);
+  expect(screen.getByRole("alert").textContent).toContain("too long");
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+  expect(reply.value).toBe(limit + "!");
+  fireEvent.change(reply, { target: { value: limit } });
+  mocks.request.mockResolvedValueOnce(situation("", "Feedback."));
+  fireEvent.click(post);
+  await screen.findByText("Feedback.");
+  expect(mocks.request.mock.calls[1][2].response).toBe(limit);
+});
+
+it("hides explanation-only feedback after editing a reply", async () => {
+  const { reply } = await startReply();
+  const guidance = situation("");
+  guidance.answer.explanation = "Advice for your first reply.";
+  mocks.request.mockResolvedValueOnce(guidance);
+  fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
+  await screen.findByText(guidance.answer.explanation);
+  fireEvent.change(reply, { target: { value: "My next attempt" } });
+  expect(screen.queryByText(guidance.answer.explanation)).toBeNull();
+  expect(screen.getByText("Ask for tea.")).toBeTruthy();
+});
+
+it("shows search examples only under the submitted intention", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  render(createElement(ImmersionStudio, { onBack: () => {} }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
+  await screen.findByRole("button", { name: "Reveal dialogue" });
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /How did they say it/ }));
+  fireEvent.click(screen.getByText("Order tea"));
+  let finish!: () => void;
+  mocks.request.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const result = situation("");
+    result.answer.sourceIds = ["0:0"];
+    result.answer.explanation = "A tea example.";
+    return result;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Find examples" }));
+  await waitFor(() => expect(mocks.request).toHaveBeenCalled());
+  const query = screen.getByLabelText("Intention") as HTMLInputElement;
+  const preset = screen.getByText("Ask for directions") as HTMLButtonElement;
+  expect(query.readOnly).toBe(true);
+  expect(preset.disabled).toBe(true);
+  await act(async () => finish());
+  expect(screen.getByText("A tea example.")).toBeTruthy();
+  fireEvent.click(preset);
+  expect(screen.queryByText("A tea example.")).toBeNull();
+  fireEvent.change(query, { target: { value: "あ".repeat(667) } });
+  fireEvent.click(screen.getByRole("button", { name: "Find examples" }));
+  expect(screen.getByRole("alert").textContent).toContain("too long");
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the reply when viewing preferences arrive late", async () => {
+  let finish!: () => void;
+  vi.mocked(api.getSettings).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return {
+      settings: {
+        saviImmersionMode: { value: "listen", version: 1, updatedAtMs: 1 },
+      },
+    };
+  });
+  const { reply } = await startReply();
+  await act(async () => finish());
+  expect(screen.getByText("Ask for tea.")).toBeTruthy();
+  expect(reply.value).toBe("Unsent draft");
+});
+
+it("ignores a late situation after selecting a new cue", async () => {
+  const { prompt, reply } = await startReply();
+  let finish!: (value: unknown) => void;
+  mocks.request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(prompt);
+  fireEvent.click(screen.getByRole("button", { name: "Replace draft" }));
+  expect(reply.readOnly).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /Listen to a moment/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Next moment" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Practice" }));
+  fireEvent.click(screen.getByRole("button", { name: /Try a reply/ }));
+  expect(screen.getByText("先に行って")).toBeTruthy();
+  const fresh = screen.getByRole("textbox", { name: "Your response" });
+  fireEvent.change(fresh, { target: { value: "Current draft" } });
+  await act(async () => finish(situation("Outdated situation")));
+  expect(screen.queryByText("Outdated situation")).toBeNull();
+  expect(screen.getByDisplayValue("Current draft")).toBeTruthy();
+  mocks.request.mockResolvedValueOnce(situation("", "Try again."));
+  fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
+  await screen.findByText("Try again.");
+  expect(mocks.request.mock.calls[2][2].intention).toContain("scene:1");
+});
+
 it(
   "ignores a late search result " + "after moving to speaking practice",
   async () => {

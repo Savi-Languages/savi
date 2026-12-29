@@ -1,4 +1,5 @@
-import LibrarySearch from "./LibrarySearch";
+import LibrarySearch, { librarySearchScope } from "./LibrarySearch";
+import { useSearchReturn } from "../lib/useSearchReturn";
 import ReadingDialog from "./ReadingDialog";
 import AddToSoak from "./AddToSoak";
 import ProgressSyncPanel from "./ProgressSyncPanel";
@@ -62,7 +63,13 @@ export default function AppShell({
     () => (panel === "Import" ? new ReadingRepository() : null),
     [panel],
   );
-  const close = () => setPanel("");
+  const dismiss = useSearchReturn(librarySearchScope(lang), visible =>
+    setPanel(visible ? "Search" : ""),
+  );
+  const close = () => {
+    if (panel === "Search") dismiss();
+    setPanel("");
+  };
   const practice =
     route.page === "review" &&
     (route.section === "immersion" ||

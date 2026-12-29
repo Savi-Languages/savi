@@ -118,6 +118,18 @@ describe(
 );
 
 describe("PlayerView Drive length", () => {
+  it("never starts a network stream for a saved copy", async () => {
+    playerMocks.state.stream.supported = true;
+    const selected = { ...episode, playback: "saved" as const };
+    const source = await import("../../lib/audioSource");
+    const audio = vi.spyOn(source, "resolveAudioUrl");
+    const transcript = vi.spyOn(source, "resolveSidecar");
+    await mount({ selected });
+    expect(playerMocks.state.stream.instances).toHaveLength(0);
+    expect(audio).toHaveBeenCalledWith(selected);
+    expect(transcript).toHaveBeenCalledWith(selected);
+  });
+
   it("extends a stale duration from the opened Drive sidecar", async () => {
     const selected = { ...episode, durationMs: 10_000 };
     const source = await import("../../lib/audioSource");

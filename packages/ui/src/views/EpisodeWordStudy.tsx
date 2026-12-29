@@ -93,7 +93,7 @@ export default function EpisodeWordStudy({
       item={item}
       sentence={studyGroup?.sentence ?? line}
       passages={lines}
-      selection={{ index, token }}
+      selection={{ index, sourceIndex: sourceLine.index, token }}
       tokens={tokens}
       onSelect={setToken}
       playClip={playClip}

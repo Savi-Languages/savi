@@ -1,10 +1,68 @@
 // @vitest-environment jsdom
-import { mount, mocks } from "./WordStudyDialog.testFixtures";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  mount,
+  mocks,
+  episode,
+  study,
+  lines,
+  fixture,
+} from "./WordStudyDialog.testFixtures";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import WordStudyDialog from "./WordStudyDialog";
+import EpisodeWordStudy from "./EpisodeWordStudy";
 import { api } from "../lib/instances";
 
+it("keeps the selected word mounted as the track loads", async () => {
+  const line = { ...lines[0], index: 1 };
+  const track = [{ text: "先に。", index: 0, startMs: 0, endMs: 1000 }, line];
+  let finish!: (cues: typeof track) => void;
+  const pending = new Promise<typeof track>((resolve) => {
+    finish = resolve;
+  });
+  const props = fixture();
+  render(
+    <EpisodeWordStudy
+      episode={episode}
+      sidecar={{
+        title: "QA",
+        source: "qa",
+        lang: "ja",
+        spans: [],
+        lines: [line],
+      }}
+      line={line}
+      initialToken={study.token}
+      tokens={study.tokens}
+      scope=""
+      loadTrack={() => pending}
+      preferences={props.preferences}
+      playClip={props.playClip}
+      onClose={props.onClose}
+      onSaved={props.onSaved}
+    />,
+  );
+  const dialog = await screen.findByRole("dialog");
+  const quote = dialog.querySelector(".reading-quote")!;
+  const word = quote.querySelector("button")!;
+  word.focus();
+  await act(async () => finish(track));
+  expect(dialog.querySelector(".reading-quote")).toBe(quote);
+  expect(document.activeElement).toBe(word);
+  fireEvent.click(screen.getByRole("button", { name: "Save word" }));
+  await waitFor(() =>
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({ context: ["先に。"] }),
+      false,
+    ),
+  );
+});
 it(
   "translates the entire sentence " + "independently of the transcript toggle",
   async () => {
@@ -114,6 +172,28 @@ it(
     expect(translate).not.toHaveBeenCalled();
   },
 );
+it("does not invent a reading when expanding a tapped word", async () => {
+  mocks.longest.mockResolvedValue({
+    lang: "ja",
+    term: "明日",
+    entries: ["アシタ", "アス"].map((r) => ({
+      kanji: ["明日"],
+      readings: [r],
+      senses: [],
+    })),
+  });
+  const token = { text: "明", lemma: "明", textOffset: 0 };
+  const { onSelect } = mount(false, undefined, {
+    selection: { index: 0, token },
+    sentence: { ...study.doc.sentences[0], text: "明日。" },
+    tokens: [token, { text: "日" }, { text: "。" }],
+  });
+  await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
+  const [selection] = onSelect.mock.calls[0];
+  expect(selection.text).toBe("明日");
+  expect(selection.reading).toBeUndefined();
+});
+
 it("blocks stale-account study actions", async () => {
   mount();
   await screen.findByText("rain");

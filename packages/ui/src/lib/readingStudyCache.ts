@@ -127,6 +127,29 @@ export class ReadingStudyCache {
   dictionary(lang: string, word: string) {
     return this.read<DictResponse>("dictionary", [lang, word]);
   }
+  async dictionaryMeanings(lang: string) {
+    this.checkAccount();
+    const rows = await this.repository.cache.get<Row[]>(this.key("dictionary"));
+    this.checkAccount();
+    const meanings = new Map<string, string[]>();
+    for (const row of rows ?? []) {
+      try {
+        const [source, term] = JSON.parse(row.key);
+        if (source !== lang || typeof term !== "string" || !term.trim())
+          continue;
+        const dict = row.value as DictResponse;
+        if (dict.lang !== lang) continue;
+        const glosses = dict.entries.flatMap((entry) =>
+          entry.senses.flatMap((s) => s.glosses),
+        );
+        if (glosses.length && glosses.every((g) => typeof g === "string"))
+          meanings.set(term, glosses);
+      } catch {
+        // A malformed cache entry must not block text search.
+      }
+    }
+    return meanings;
+  }
   async removeDictionary(lang: string, word: string) {
     this.checkAccount();
     const key = this.key("dictionary");
@@ -148,39 +171,47 @@ export class ReadingStudyCache {
   }
   // One bounded read even for a book with thousands of passages.
   async bookTranslations(doc: ReadingDocument) {
+    const translations = await this.translationIndex();
+    return translations(doc);
+  }
+
+  async translationIndex() {
     this.checkAccount();
     const rows = await this.repository.cache.get<Row[]>(
       this.key("translations"),
     );
     this.checkAccount();
-    const result = new Map<number, string>();
-    for (const row of rows ?? []) {
-      if (typeof row.value !== "string" || !row.value.trim()) continue;
-      try {
-        const [source, target, key] = JSON.parse(row.key);
-        if (source !== doc.lang || target !== "en") continue;
-        const [version, id, index, input] = JSON.parse(key);
-        if (
-          version !== "contextual-translation-v4" ||
-          !Number.isInteger(index) ||
-          id !== "reading:" + doc.id + ":" + index ||
-          input.lang !== doc.lang ||
-          !doc.sentences[index] ||
-          doc.sentences[index].text !== input.sentence
-        )
-          continue;
-        if (
-          [false, true].some(
-            (full) =>
-              readingContext(doc.sentences, index, full) === input.context,
+    return (doc: ReadingDocument) => {
+      this.checkAccount();
+      const result = new Map<number, string>();
+      for (const row of rows ?? []) {
+        if (typeof row.value !== "string" || !row.value.trim()) continue;
+        try {
+          const [source, target, key] = JSON.parse(row.key);
+          if (source !== doc.lang || target !== "en") continue;
+          const [version, id, index, input] = JSON.parse(key);
+          if (
+            version !== "contextual-translation-v4" ||
+            !Number.isInteger(index) ||
+            id !== "reading:" + doc.id + ":" + index ||
+            input.lang !== doc.lang ||
+            !doc.sentences[index] ||
+            doc.sentences[index].text !== input.sentence
           )
-        )
-          result.set(index, row.value);
-      } catch {
-        // Older versions also stored plain sentences without a book ID.
+            continue;
+          if (
+            [false, true].some(
+              (full) =>
+                readingContext(doc.sentences, index, full) === input.context,
+            )
+          )
+            result.set(index, row.value);
+        } catch {
+          // Older versions also stored plain sentences without a book ID.
+        }
       }
-    }
-    return result;
+      return result;
+    };
   }
 
   translation(source: string, target: string, sentence: string) {

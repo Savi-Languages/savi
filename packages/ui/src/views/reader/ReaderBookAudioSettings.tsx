@@ -13,6 +13,7 @@ export function ReaderBookAudioSettings({
   audioSource: ReaderAudio;
 }) {
   const {
+    downloaded,
     url: audioUrl,
     syncing,
     syncEnabled,
@@ -45,19 +46,23 @@ export function ReaderBookAudioSettings({
               ? "Captured transcript"
               : "Original subtitle transcript"}
             {" · "}
-            {source.audioCoverage === "partial"
-              ? "Audio for some passages"
-              : source.audioCoverage === "none"
-                ? "Text only"
-                : "Original episode audio"}
+            {downloaded
+              ? "On device"
+              : source.audioCoverage === "partial"
+                ? "Audio for some passages"
+                : source.audioCoverage === "none"
+                  ? "Text only"
+                  : "Original episode audio"}
           </p>
-          <button disabled={!audioUrl || syncing} onClick={cacheAudio}>
-            {syncing ? (
-              <LoadingLabel>Saving…</LoadingLabel>
-            ) : (
-              "Save episode audio offline"
-            )}
-          </button>
+          {!downloaded && (
+            <button disabled={!audioUrl || syncing} onClick={cacheAudio}>
+              {syncing ? (
+                <LoadingLabel>Saving…</LoadingLabel>
+              ) : (
+                "Save episode audio offline"
+              )}
+            </button>
+          )}
         </>
       )}
       {!source && !syncEnabled && (

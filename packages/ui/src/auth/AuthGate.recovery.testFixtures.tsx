@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
     user: { id: string };
   } | null,
   settings: vi.fn(),
+  startup: null as string | null,
+  pending: vi.fn(),
   delay: vi.fn(),
   reconnect: vi.fn(),
   audio: vi.fn(),
@@ -24,12 +26,20 @@ vi.mock("./useSession", () => ({
   useSession: () => ({
     session: mocks.session,
     ready: true,
-    error: null,
+    error: mocks.startup,
     retry: vi.fn(),
   }),
 }));
+vi.mock("../lib/accountProgress", () => ({
+  onProgressSync: () => () => {},
+  pendingProgress: mocks.pending,
+  syncAccountProgress: vi.fn(),
+}));
 vi.mock("../lib/instances", () => ({
   api: {
+    get token() {
+      return mocks.session ? "dev:" + mocks.session.user.id : "";
+    },
     getSettings: mocks.settings,
     setToken: mocks.setToken,
     settingsRetryDelay: mocks.delay,
@@ -83,6 +93,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
   mocks.session = { access_token: "first", user: { id: "alice" } };
+  mocks.startup = null;
+  mocks.pending.mockResolvedValue({
+    activity: 2,
+    reading: 1,
+    listening: 0,
+    deviceOnly: 0,
+  });
   mocks.settings.mockRejectedValue(new Error("offline"));
   mocks.delay.mockReturnValue(0);
   mocks.audio.mockResolvedValue("loaded");

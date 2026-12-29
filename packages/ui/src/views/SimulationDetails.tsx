@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { densifyBands } from "../lib/rankHistogram";
-import type { WpmThreshold } from "../lib/showSim";
+import { hasPace, type WpmThreshold } from "../lib/showSim";
 import type { ShowSimulationDetail } from "../lib/types";
 import { DefinitionRow } from "./DefinitionRow";
 import RankHistogram from "./RankHistogram";
@@ -58,7 +58,9 @@ export function SimulationDetails({
             labelClassName="text-muted"
             valueClassName={wpmClass(detail.wordsPerMinute, wpm)}
           >
-            {Math.round(detail.wordsPerMinute)} wpm
+            {hasPace(detail)
+              ? Math.round(detail.wordsPerMinute) + " wpm"
+              : "Unavailable"}
             <span className="block text-xs text-muted">
               red above {Math.round(wpm.thresholdWpm)} wpm —{" "}
               {wpm.basis === "measured"

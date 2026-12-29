@@ -2,6 +2,15 @@ import { makeClient } from "./api.testFixtures";
 import { describe, expect, it } from "vitest";
 import { ApiError, BASE_URL_KEY, TOKEN_KEY } from "./api";
 
+it("passes a capture hint only for ordinary sidecar reads", async () => {
+  const { client, calls } = makeClient();
+  await client.getSidecar("ep1", false, "one/a&b");
+  await client.getSidecar("ep1", true, "one/a&b");
+  expect(calls.map((c) => new URL(c.url).search)).toEqual([
+    "?capture=one%2Fa%26b",
+    "?original=1",
+  ]);
+});
 describe("audioUrl", () => {
   it(
     "appends the token as a query param (audio elements cannot send " +

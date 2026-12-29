@@ -1,5 +1,7 @@
 import { hiraganaReading } from "./readingFurigana";
 import { api } from "./instances";
+import { guardAccount } from "./accountSubject";
+import { studyAccountRevision } from "./studyAccountRevision";
 import { ApiError } from "./api";
 import { matchesLanguage } from "./languageTag";
 import { asRecord, asText, stripCodeFences } from "./llmJson";
@@ -98,6 +100,7 @@ export const passageRedirect =
 
 export interface ReaderInput {
   lang: string;
+  headword?: string;
   sentence: string;
   context: string;
   sentenceTranslation?: string;
@@ -374,31 +377,31 @@ async function readerReply(
       // An unstructured provider reply cannot establish passage relevance.
     }
   }
-  const session = api.token;
+  const check = guardAccount(api);
   let response;
   let partial: ReaderReply | undefined;
   try {
     response = await send(input.context);
-    if (api.token !== session) throw Error("Account changed.");
+    check();
     if (response.text?.trim() && !response.truncated) {
       const result = answer(response.text, input.context);
       if (result && !result.needsDetail) return result;
       partial = result;
     }
   } catch (error) {
+    check();
     if (
-      api.token !== session ||
       !(error instanceof ApiError) ||
       ![413, 502, 503, 504].includes(error.status)
     )
       throw error;
   }
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   const nearby = nearbyContext(input.context);
   try {
     response = await send(nearby, true);
   } catch (error) {
-    if (api.token !== session) throw Error("Account changed.");
+    check();
     if (
       partial &&
       !(error instanceof ApiError && [401, 403].includes(error.status))
@@ -406,7 +409,7 @@ async function readerReply(
       return partial;
     throw error;
   }
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   if (response.truncated || !response.text?.trim()) {
     if (partial) return partial;
     throw Error("Incomplete response");
@@ -479,7 +482,7 @@ function translationContext(context: string, sentence: string) {
 }
 
 async function translateLine(input: ReaderInput): Promise<string> {
-  const session = api.token;
+  const check = guardAccount(api);
   const translate = (context: string) =>
     api.translate(
       input.sentence,
@@ -494,15 +497,15 @@ async function translateLine(input: ReaderInput): Promise<string> {
   try {
     result = await translate(input.context);
   } catch (error) {
+    check();
     if (
-      api.token !== session ||
       !(error instanceof ApiError) ||
       ![413, 502, 503, 504].includes(error.status)
     )
       throw error;
     result = await translate(nearbyContext(input.context));
   }
-  if (api.token !== session) throw Error("Account changed.");
+  check();
   if (!result.text?.trim()) throw Error("Incomplete translation");
   return result.text.trim();
 }
@@ -511,6 +514,7 @@ async function translateLine(input: ReaderInput): Promise<string> {
 const translations = new Map<string, Promise<string>>();
 export function sentenceTranslation(scope: string, input: ReaderInput) {
   const key = JSON.stringify([
+    studyAccountRevision(),
     scope,
     input.lang,
     input.sentence,

@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 const getMedia = vi.fn();
+const saved = vi.fn();
+const getSidecar = vi.fn();
 const fetchRaw = vi.fn();
 vi.mock("./instances", () => ({
+  episodeCache: { saved: (...a: unknown[]) => saved(...a) },
   daemonApi: {
+    getSidecar: (...args: unknown[]) => getSidecar(...args),
     audioUrl: (id: string) => `http://127.0.0.1:4030/audio/${id}`,
     fetchRaw: (...a: unknown[]) => fetchRaw(...a),
   },
@@ -13,7 +17,11 @@ vi.mock("./instances", () => ({
     renewAccessToken: async () => "new",
   },
 }));
-import { episodeRangeFetcher, resolveAudioUrl } from "./audioSource";
+import {
+  episodeRangeFetcher,
+  resolveAudioUrl,
+  resolveSidecar,
+} from "./audioSource";
 import { driveAudioFileId } from "./driveAudioPath";
 import { DRIVE_AUDIO_SCOPE } from "./swDriveToken";
 import type { LibraryEpisode } from "./driveLibrary";
@@ -282,4 +290,40 @@ describe("episodeRangeFetcher", () => {
       expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
     },
   );
+});
+
+it("identifies the same capture for media, ranges and transcript", async () => {
+  const ep = { ...daemonEpisode, captureId: "A/日本&B" };
+  const { url } = await resolveAudioUrl(ep);
+  expect(new URL(url).searchParams.get("capture")).toBe(ep.captureId);
+  fetchRaw.mockResolvedValueOnce(
+    response(new Uint8Array([1, 2]), 206, "bytes 0-1/5"),
+  );
+  await episodeRangeFetcher(ep)(0, 1);
+  expect(fetchRaw.mock.lastCall?.[0]).toBe(url);
+  getSidecar.mockResolvedValueOnce({ lines: [] });
+  await resolveSidecar(ep);
+  expect(getSidecar).toHaveBeenCalledWith(ep.id, false, ep.captureId);
+});
+
+it("uses only the cached pair when On device is selected", async () => {
+  const ep = { ...daemonEpisode, captureId: "A", playback: "saved" as const };
+  saved
+    .mockResolvedValueOnce(new Response("audio"))
+    .mockResolvedValueOnce(Response.json({ lines: [] }));
+  const audio = await resolveAudioUrl(ep);
+  try {
+    expect(audio.url).toMatch(/^blob:/);
+    expect(await resolveSidecar(ep)).toEqual({ lines: [] });
+    expect(saved.mock.calls).toEqual([
+      [ep.id, "audio", "A"],
+      [ep.id, "sidecar", "A"],
+    ]);
+  } finally {
+    audio.revoke?.();
+  }
+  saved.mockRejectedValueOnce(Error("Unavailable"));
+  await expect(resolveAudioUrl(ep)).rejects.toThrow("Unavailable");
+  const original = await resolveAudioUrl({ ...ep, playback: "original" });
+  expect(original.url).toContain("?original=1");
 });

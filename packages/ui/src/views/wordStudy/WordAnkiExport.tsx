@@ -12,6 +12,7 @@ import { isReadingAccount, type StudyProps } from "./model";
 export function WordAnkiExport({
   study,
   dictionary,
+  reading,
   exportCard,
   exporting,
 }: {
@@ -28,6 +29,7 @@ export function WordAnkiExport({
     | "onPreferences"
   >;
   dictionary: DictResponse | null;
+  reading: string | undefined;
   exportCard: (task: () => Promise<string>) => void;
   exporting: boolean;
 }) {
@@ -114,7 +116,7 @@ export function WordAnkiExport({
               deck: preferences.ankiDeck,
               cardType: preferences.cardType,
               audioBase64,
-              reading: token.reading,
+              reading,
               dictionary,
               sourceTitle: item.episodeTitle || "Reading",
             });

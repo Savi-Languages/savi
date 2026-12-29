@@ -18,7 +18,7 @@ import { offlineReadingDictionary } from "../../lib/offlineReadingDictionary";
 import DictionaryCopyButton from "../DictionaryCopyButton";
 import DictionaryHeadword from "../DictionaryHeadword";
 import DictionaryMeanings from "../DictionaryMeanings";
-import { verifiedReading } from "../../lib/readerPronunciation";
+import { readingNote, verifiedReading } from "../../lib/readerPronunciation";
 import OfflineKanjiDetails from "../OfflineKanjiDetails";
 import { readingAccountScope } from "../../lib/readingRepository";
 import type { ReadingToken } from "../../lib/readingStudy";
@@ -215,11 +215,14 @@ export function WordDetails(
     shownDictionary?.entries.length === 1
       ? shownDictionary.entries[0]
       : undefined;
-  const studyReading =
-    token?.reading ||
-    (token?.characterSelection === "range" && entry?.readings.length === 1
-      ? entry.readings[0]
-      : undefined);
+  const studyReading = isJapanese
+    ? verifiedReading(token, shownDictionary ?? undefined)
+    : token?.reading ||
+      (token?.characterSelection === "range" && entry?.readings.length === 1
+        ? entry.readings[0]
+        : undefined);
+  const pronunciationNote =
+    token && isJapanese ? readingNote(token.text, studyReading) : undefined;
   useEffect(() => {
     if (shownDictionary?.entries.length) {
       const senses = new Set(
@@ -262,6 +265,11 @@ export function WordDetails(
           reading={studyReading}
           audio={wordAudio}
         />
+      )}
+      {/* Keep the word buttons in place while definitions and kanji load. */}
+      {passage}
+      {pronunciationNote && (
+        <p className="reading-small">{pronunciationNote}</p>
       )}
       {token?.lemma &&
         token.lemma !== token.text &&
@@ -355,7 +363,6 @@ export function WordDetails(
           mnemonics
         />
       )}
-      {passage}
       {selectedWords.length > 0 && !contextual && (
         <section
           className="coast-phrase-words"
@@ -434,6 +441,7 @@ export function WordDetails(
       <WordAnkiExport
         study={props}
         dictionary={shownDictionary}
+        reading={studyReading}
         exportCard={exportCard}
         exporting={exporting}
       />
@@ -441,15 +449,11 @@ export function WordDetails(
         key={`selection:${reviewTarget}`}
         sentenceOnly={!token}
         input={selectedInput}
-        reading={
-          isJapanese
-            ? verifiedReading(token, shownDictionary ?? undefined)
-            : undefined
-        }
+        reading={isJapanese ? studyReading : undefined}
         notes={[
           JSON.stringify({
             surface: token?.text,
-            surfaceReading: token?.reading,
+            surfaceReading: studyReading,
             headword: shownDictionary?.term,
             entries: shownDictionary?.entries.slice(0, 3).map((entry) => ({
               readings: entry.readings,

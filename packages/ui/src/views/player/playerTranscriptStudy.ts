@@ -10,7 +10,10 @@ import { useReadingPreferences } from "../../lib/readingPreferences";
 import { ReadingRepository } from "../../lib/readingRepository";
 import { readingTokens, type ReadingToken } from "../../lib/readingStudy";
 import { suspendDistantTranscriptRows } from "../../lib/studyTranscriptLayout";
-import { groupTranscriptLines } from "../../lib/transcriptGrouping";
+import {
+  groupTranscriptLines,
+  transcriptGroupText,
+} from "../../lib/transcriptGrouping";
 import type { AnnotatedToken, Sidecar, SidecarLine } from "../../lib/types";
 import type {
   usePlayerElement,
@@ -96,27 +99,46 @@ export function usePlayerStudyState({
 interface PlayerTranslationsOptions {
   episode: PlayerViewProps["episode"];
   element: Pick<ReturnType<typeof usePlayerElement>, "sourceLang">;
-  studyState: Pick<ReturnType<typeof usePlayerStudyState>, "studyRepository">;
+  studyState: Pick<
+    ReturnType<typeof usePlayerStudyState>,
+    "studyRepository" | "setDefinition" | "setStudyNotice"
+  >;
+  transcript: Pick<ReturnType<typeof usePlayerTranscript>, "sidecar">;
 }
 
 export function usePlayerTranslations({
+  transcript,
   episode,
   element,
   studyState,
 }: PlayerTranslationsOptions) {
   const { sourceLang } = element;
-  const { studyRepository } = studyState;
+  const { studyRepository, setDefinition, setStudyNotice } = studyState;
 
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
 
   const { translations, translationTarget, ensureTranslation } =
-    useTranscriptTranslations(episode.id, sourceLang, studyRepository);
+    useTranscriptTranslations(
+      episode.id,
+      sourceLang,
+      studyRepository,
+      transcript.sidecar,
+      setDefinition,
+      setStudyNotice,
+    );
   return { daemonBacked, translations, translationTarget, ensureTranslation };
 }
 
 interface PlayerStudyActionsOptions {
-  element: Pick<ReturnType<typeof usePlayerElement>, "audioRef" | "sourceLang">;
+  element: Pick<
+    ReturnType<typeof usePlayerElement>,
+    "audioRef" | "sourceLang" | "captionControl"
+  >;
+  translation: Pick<
+    ReturnType<typeof usePlayerTranslations>,
+    "translations" | "translationTarget"
+  >;
   session: Pick<
     ReturnType<typeof usePlaybackSession>,
     "subtitleBoundaryRef" | "sentencePreviewRef"
@@ -132,18 +154,24 @@ interface PlayerStudyActionsOptions {
   >;
   transcript: Pick<
     ReturnType<typeof usePlayerTranscript>,
-    "sidecar" | "dialogue" | "episodeLang"
+    "sidecar" | "dialogue" | "episodeLang" | "showTranslations"
   >;
   recovery: Pick<ReturnType<typeof usePlayerRecovery>, "pausePlayback">;
   episode: PlayerViewProps["episode"];
   viewState: Pick<
     ReturnType<typeof usePlayerControls>,
-    "setFlagGroup" | "activeIndex" | "saveMoment" | "setSessionFlags"
+    | "setFlagGroup"
+    | "activeIndex"
+    | "saveMoment"
+    | "setSessionFlags"
+    | "finding"
+    | "listen"
   >;
   transport: Pick<ReturnType<typeof usePlayerTransport>, "playSentencePreview">;
 }
 
 export function usePlayerStudyActions({
+  translation,
   element,
   session,
   studyState,
@@ -153,7 +181,10 @@ export function usePlayerStudyActions({
   viewState,
   transport,
 }: PlayerStudyActionsOptions) {
-  const { audioRef, sourceLang } = element;
+  const { audioRef, sourceLang, captionControl } = element;
+  const { translations, translationTarget } = translation;
+  const { finding, listen } = viewState;
+  const { showTranslations } = transcript;
   const { subtitleBoundaryRef, sentencePreviewRef } = session;
   const {
     setDefinition,
@@ -179,6 +210,16 @@ export function usePlayerStudyActions({
     () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
     [sidecar, dialogue],
   );
+  const searchTranslations = useMemo(() => {
+    const result = new Map<number, string>();
+    if (finding)
+      for (const group of transcriptGroups) {
+        const entry = translations.get(transcriptGroupText(group.lines));
+        if (entry?.status === "ready")
+          for (const line of group.lines) result.set(line.index, entry.text);
+      }
+    return result;
+  }, [finding, transcriptGroups, translations]);
   const openDefinition = useCallback(
     (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
       const audio = audioRef.current;
@@ -268,6 +309,29 @@ export function usePlayerStudyActions({
   const displayedIndex = dialogue?.[activeIndex] ?? activeIndex;
   const selectedCue = sidecar?.lines[displayedIndex];
   const lineToReplay = selectedCue ?? sidecar?.lines[0];
+  const captionTranslation = useMemo(() => {
+    if (
+      !listen ||
+      !showTranslations ||
+      !translationTarget ||
+      captionControl.mode === "full"
+    )
+      return;
+    const group = transcriptGroups.find((g) =>
+      g.positions.includes(displayedIndex),
+    );
+    if (!group || group.lines.length !== 1) return;
+    const entry = translations.get(transcriptGroupText(group.lines));
+    return entry?.status === "ready" ? entry.text : undefined;
+  }, [
+    listen,
+    showTranslations,
+    translationTarget,
+    captionControl.mode,
+    transcriptGroups,
+    displayedIndex,
+    translations,
+  ]);
   const closeMoment = () => {
     sentencePreviewRef.current?.cancel();
     saveMoment(undefined);
@@ -300,6 +364,8 @@ export function usePlayerStudyActions({
     [annotated, episode, flagLemmas],
   );
   return {
+    searchTranslations,
+    captionTranslation,
     closeDefinition,
     transcriptGroups,
     openDefinition,
@@ -320,7 +386,7 @@ interface TranscriptModalOptions {
   studyState: Pick<ReturnType<typeof usePlayerStudyState>, "definition">;
   viewState: Pick<
     ReturnType<typeof usePlayerControls>,
-    "playerSettingsOpen" | "moment" | "finding"
+    "playerSettingsOpen" | "moment" | "finding" | "attempt" | "availableRecall"
   >;
   viewport: Pick<ReturnType<typeof usePlayerViewport>, "transcriptRef">;
   transcript: Pick<ReturnType<typeof usePlayerTranscript>, "sidecar">;
@@ -333,6 +399,7 @@ export function useTranscriptModal({
   transcript,
 }: TranscriptModalOptions) {
   const { definition } = studyState;
+  const { attempt, availableRecall } = viewState;
   const { playerSettingsOpen, moment, finding } = viewState;
   const { transcriptRef } = viewport;
   const { sidecar } = transcript;
@@ -340,6 +407,7 @@ export function useTranscriptModal({
   const modalOpen =
     definition !== null ||
     playerSettingsOpen ||
+    (!!attempt && availableRecall === attempt) ||
     moment !== undefined ||
     finding;
   useLayoutEffect(() => {

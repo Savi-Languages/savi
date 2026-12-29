@@ -70,13 +70,25 @@ export function reconcileReadingProgress(
     if (before[field] !== current[field])
       Object.assign(merged, { [field]: current[field] });
   }
-  const old = new Set(before.bookmarks);
-  const now = new Set(current.bookmarks);
-  const bookmarks = new Set(cloud.bookmarks);
+  merged.bookmarks = mergeBookmarks(
+    cloud.bookmarks,
+    before.bookmarks,
+    current.bookmarks,
+  );
+  return merged;
+}
+
+export function mergeBookmarks(
+  cloud: number[],
+  before: number[],
+  current: number[],
+) {
+  const old = new Set(before);
+  const now = new Set(current);
+  const bookmarks = new Set(cloud);
   for (const index of old) if (!now.has(index)) bookmarks.delete(index);
   for (const index of now) if (!old.has(index)) bookmarks.add(index);
-  merged.bookmarks = [...bookmarks];
-  return merged;
+  return [...bookmarks];
 }
 
 export function canonical(value: unknown): string {
@@ -104,7 +116,16 @@ export interface CachedReading {
   // its own persistent outbox, including when transcripts stay private.
   roaming?: ReadingMarks;
   pending: boolean;
-  lastAttempt?: { version: number; progress: ReadingProgress };
+  // The last synced passage indices, for applying only this device's edits.
+  // Retain through an immediate repeat of a confirmed position choice.
+  bookmarkBase?: number[];
+  lastAttempt?: {
+    version: number;
+    progress: ReadingProgress;
+    // A choice can differ from both copies. Keep the original checkpoint
+    // until the server confirms the exact choice, even across a restart.
+    resolvingFrom?: ReadingProgress;
+  };
 }
 export type Cached = CachedReading;
 export interface ReadingCheckpoint {

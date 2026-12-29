@@ -33,23 +33,36 @@ function progress(book: ReadingSummary) {
 }
 export function sortShelf(books: ReadingSummary[], order: Order) {
   const title = (a: ReadingSummary, b: ReadingSummary) =>
-    a.title.localeCompare(b.title, undefined, { numeric: true });
+    a.title.localeCompare(b.title, undefined, { numeric: true }) ||
+    a.id.localeCompare(b.id);
   return books.sort((a, b) => {
     if (order === "Title") return title(a, b);
     if (order === "Level") return level(a) - level(b) || title(a, b);
-    if (order === "Progress") return progress(b) - progress(a) || title(a, b);
-    return (b.progress.lastReadAtMs ?? 0) - (a.progress.lastReadAtMs ?? 0);
+    if (order === "Progress")
+      return (
+        Number(b.progress.finished) - Number(a.progress.finished) ||
+        progress(b) - progress(a) ||
+        title(a, b)
+      );
+    return (
+      (b.progress.lastReadAtMs ?? 0) - (a.progress.lastReadAtMs ?? 0) ||
+      title(a, b)
+    );
   });
 }
 export default function BookDisplay({
   order,
   sort,
+  group,
+  setGroup,
   details,
   show,
   close,
 }: {
   order: Order;
   sort(value: Order): void;
+  group: boolean;
+  setGroup(value: boolean): void;
   details: boolean;
   show(v: boolean): void;
   close(): void;
@@ -87,6 +100,18 @@ export default function BookDisplay({
           </p>
         )}
         <h3>Display</h3>
+        <button
+          role="switch"
+          aria-label="Group by series"
+          aria-checked={group}
+          onClick={() => setGroup(!group)}
+        >
+          <span>
+            Group by series
+            <small>Keep episodes from each show together.</small>
+          </span>
+          <i />
+        </button>
 
         <button
           role="switch"

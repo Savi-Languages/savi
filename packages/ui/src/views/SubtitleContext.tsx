@@ -3,15 +3,20 @@ import { api } from "../lib/instances";
 import { speak } from "../lib/speech";
 import Icon from "./Icon";
 import "../coast/subtitles.css";
-export default function SubtitleContext({
-  line,
-  lang,
-  focus,
-}: {
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
+import { guardAccount } from "../lib/accountSubject";
+type Props = {
   line: string;
   lang: string;
   focus: string;
-}) {
+};
+export default function SubtitleContext(props: Props) {
+  const owner = useStudyAccountRevision();
+  const key = JSON.stringify([owner, props.lang, props.line]);
+  return <ContextLine key={key} {...props} />;
+}
+function ContextLine({ line, lang, focus }: Props) {
+  const [guard] = useState(() => guardAccount(api));
   const [english, setEnglish] = useState("");
   const [busy, wait] = useState(false);
   const [error, fail] = useState(false);
@@ -24,7 +29,9 @@ export default function SubtitleContext({
     wait(true);
     fail(false);
     try {
+      guard();
       const response = await api.translate(line, "en", lang, "", "sentence");
+      guard();
       if (!response.text?.trim()) throw Error();
       setEnglish(response.text);
       show(true);

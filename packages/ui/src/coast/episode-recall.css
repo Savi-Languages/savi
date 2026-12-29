@@ -1,0 +1,26 @@
+.coast-recall {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+  max-width: 42rem;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.coast-recall [lang] {
+  font-size: 1.35rem;
+  line-height: 1.6;
+}
+.coast-recall .coast-sheet-row {
+  white-space: normal;
+  text-align: start;
+  min-height: 44px;
+}
+
+/* Keep captions behind the listening prompt out of view, even on entry. */
+dialog.reading-dialog.coast-dialog[open]:has(.coast-recall)::backdrop {
+  background: var(--coast-canvas);
+}
+dialog.reading-dialog.coast-dialog[open]:has(.coast-recall) {
+  animation: none;
+}

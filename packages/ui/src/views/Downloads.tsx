@@ -1,4 +1,5 @@
 import { TitleAndDescription } from "./TitleAndDescription";
+import OfflineMix from "./OfflineMix";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import ShowArtwork from "./ShowArtwork";
 import BookCover from "./BookCover";
@@ -10,7 +11,9 @@ import {
   readingAccountScope,
   type ReadingRepository,
 } from "../lib/readingRepository";
-import { driveLibraryEpisode, type LibraryEpisode } from "../lib/driveLibrary";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import { downloadChoices } from "../lib/downloadChoices";
+import ChoiceGroup from "../coast/ChoiceGroup";
 import { nativeEpisodeDownloads } from "../lib/episodeDownloads";
 import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
 import type { ReadingSummary } from "../lib/reading";
@@ -32,41 +35,36 @@ type Entry = {
 };
 async function recordings(repo: ReadingRepository) {
   const native = nativeEpisodeDownloads();
-  const [catalog, local, saved] = await Promise.all([
+  const [catalog, local, saved, bytes, browser] = await Promise.all([
     loadReadingCatalog(repo),
     episodeCache.listDownloadedSummaries(),
     native?.list?.() ?? Promise.resolve([]),
+    native?.storageBytes?.().catch(() => undefined),
+    navigator.storage?.estimate?.().catch(() => undefined),
   ]);
-  const entries: Entry[] = [];
-  function add(ep: LibraryEpisode, copy: boolean, update?: LibraryEpisode) {
-    entries.push({
-      ep,
-      id: ep.source + ":" + (ep.captureId || ep.id),
-      title:
-        cleanTitle(ep.title).replace(/^S\d+E\d+\s*[-–—:·]\s*/i, "") ||
-        displayTitle(ep),
-      copy,
-      update,
-      open: () => navigate({ page: "relisten", episode: ep, view: "player" }),
-    });
-  }
-  for (const ep of local) add({ ...ep, source: "daemon" }, true);
-  const drive = new Map(catalog.remote.map((ep) => [ep.captureId, ep]));
-  for (const item of saved) {
-    const live = drive.get(item.captureId);
-    const newer =
-      live &&
-      ((live.audioRevision && live.audioRevision !== item.audioRevision) ||
-        (live.sidecarRevision &&
-          live.sidecarRevision !== item.sidecarRevision));
-    add(
-      driveLibraryEpisode(item),
-      true,
-      newer ? driveLibraryEpisode(live) : undefined,
-    );
-    drive.delete(item.captureId);
-  }
-  return { entries, warnings: catalog.warnings };
+  const entries: Entry[] = downloadChoices(
+    catalog.episodes,
+    catalog.remote,
+    local,
+    saved,
+  ).map((row) => ({
+    ...row,
+    title:
+      cleanTitle(row.ep.title).replace(/^S\d+E\d+\s*[-–—:·]\s*/i, "") ||
+      displayTitle(row.ep),
+    open: () => navigate({ page: "relisten", episode: row.ep, view: "player" }),
+  }));
+  const usage = bytes ?? browser?.usage;
+  return {
+    entries,
+    warnings: catalog.warnings,
+    size:
+      usage === undefined
+        ? undefined
+        : (usage / 1048576).toFixed(1) +
+          " MiB " +
+          (bytes === undefined ? "used by this site" : "in saved recordings"),
+  };
 }
 export default function Downloads({
   books,
@@ -86,7 +84,9 @@ export default function Downloads({
     Awaited<ReturnType<typeof recordings>> | undefined
   >("downloads", undefined);
   const [error, fail] = useState("");
+  const [mix, showMix] = useState(false);
   const [selected, select] = useState<Entry>();
+  const [filter, setFilter] = useState<"saved" | "updates" | "all">("saved");
   const [busy, lock] = useState("");
   const lang = useAppLang();
   const host = nativeEpisodeDownloads();
@@ -120,7 +120,9 @@ export default function Downloads({
     });
   }
   const count = entries.filter((e) => e.copy).length;
-  const shown = entries.filter((e) => e.copy);
+  const shown = entries.filter(
+    (e) => filter === "all" || (filter === "updates" ? !!e.update : e.copy),
+  );
   async function change(item: Entry, remove = false) {
     const ep = remove ? item.ep : (item.update ?? item.ep);
     if (!ep || busy) return;
@@ -133,8 +135,9 @@ export default function Downloads({
         if (!host) throw Error();
         if (remove) await host.remove(ep);
         else await host.download(ep);
-      } else if (remove) await episodeCache.removeDownload(ep.id);
-      else await episodeCache.downloadEpisode(ep.id);
+      } else if (remove) await episodeCache.removeDownload(ep.id, ep.captureId);
+      else
+        await episodeCache.downloadEpisode(ep.id, ep.captureId, ep.createdAtMs);
       bumpLibrary();
     } catch {
       fail(
@@ -156,6 +159,24 @@ export default function Downloads({
         <Icon name="back" />
       </button>
       <h1>Downloads</h1>
+      {list && (
+        <button
+          type="button"
+          className="coast-sheet-row"
+          onClick={() => showMix(true)}
+        >
+          Offline mix
+        </button>
+      )}
+      {mix && (
+        <OfflineMix
+          key={JSON.stringify([repository.scope, lang])}
+          episodes={entries.flatMap((e) => (e.copy && e.ep ? [e.ep] : []))}
+          owner={repository.scope}
+          lang={lang}
+          close={() => showMix(false)}
+        />
+      )}
       <div className="download-info">
         <strong>
           {pending
@@ -165,10 +186,24 @@ export default function Downloads({
               : count + " local copies"}
         </strong>
         <span>Audio</span>
+        {list?.size && <p>{list.size}</p>}
         <p>
           Removing a download keeps saved passages and the original recording.
         </p>
       </div>
+      <ChoiceGroup
+        label="Show downloads"
+        kind="filter"
+        value={filter}
+        onChange={setFilter}
+        options={
+          [
+            { value: "saved", label: "On device" },
+            { value: "updates", label: "Updates" },
+            { value: "all", label: "All" },
+          ] as const
+        }
+      />
       {list?.warnings.map((w) => (
         <p key={w} role="status">
           {w}
@@ -244,7 +279,11 @@ export default function Downloads({
       })}
       {!pending && !shown.length && !error && (
         <p role="status">
-          No downloads yet. Download audio from an episode to listen offline.
+          {filter === "updates"
+            ? "No updates found."
+            : filter === "all"
+              ? "No books or recordings in this language."
+              : "No downloads yet. Choose All to find a recording."}
         </p>
       )}
       {selected && (

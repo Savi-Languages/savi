@@ -1,5 +1,7 @@
 import { formatDuration } from "../../lib/format";
 import { daemonApi } from "../../lib/instances";
+import EpisodeRecall from "../EpisodeRecall";
+import type { usePlayerRecovery } from "./playerRecovery";
 import EpisodeFind from "../EpisodeFind";
 import EpisodeWordStudy from "../EpisodeWordStudy";
 import Icon from "../Icon";
@@ -28,8 +30,14 @@ import type { PlayerViewProps } from "./playerViewTypes";
 import { TranscriptOptions } from "./TranscriptOptions";
 
 interface StudyDialogsOptions {
+  recovery: Pick<ReturnType<typeof usePlayerRecovery>, "pausePlayback">;
   viewState: Pick<
     ReturnType<typeof usePlayerControls>,
+    | "findScope"
+    | "dismissFind"
+    | "attempt"
+    | "availableRecall"
+    | "showAttempt"
     | "finding"
     | "setFinding"
     | "setListen"
@@ -42,12 +50,16 @@ interface StudyDialogsOptions {
   >;
   transcript: Pick<
     ReturnType<typeof usePlayerTranscript>,
-    "sidecar" | "display" | "episodeLang" | "setTargetWords"
+    "sidecar" | "display" | "episodeLang" | "setTargetWords" | "sidecarKey"
   >;
   seeking: Pick<ReturnType<typeof usePlayerSeeking>, "seekToMs">;
-  element: Pick<ReturnType<typeof usePlayerElement>, "sourceLang" | "appLang">;
+  element: Pick<
+    ReturnType<typeof usePlayerElement>,
+    "sourceLang" | "appLang" | "captionControl"
+  >;
   studyActions: Pick<
     ReturnType<typeof usePlayerStudyActions>,
+    | "searchTranslations"
     | "selectedCue"
     | "closeMoment"
     | "replayLine"
@@ -87,6 +99,7 @@ interface StudyDialogsOptions {
 }
 
 export function createStudyDialogs({
+  recovery,
   viewState,
   transcript,
   seeking,
@@ -105,6 +118,11 @@ export function createStudyDialogs({
   session,
 }: StudyDialogsOptions) {
   const {
+    findScope,
+    dismissFind,
+    attempt,
+    availableRecall,
+    showAttempt,
     finding,
     setFinding,
     setListen,
@@ -115,10 +133,13 @@ export function createStudyDialogs({
     playing,
     saveMoment,
   } = viewState;
+  const { pausePlayback } = recovery;
+  const { sidecarKey } = transcript;
   const { sidecar, display, episodeLang, setTargetWords } = transcript;
   const { seekToMs } = seeking;
-  const { sourceLang, appLang } = element;
+  const { sourceLang, appLang, captionControl } = element;
   const {
+    searchTranslations,
     selectedCue,
     closeMoment,
     replayLine,
@@ -133,7 +154,7 @@ export function createStudyDialogs({
     studyPreferences,
     studyNotice,
     setStudyNotice,
-    definition,
+    definition: selectedDefinition,
     studyRepository,
     loadStudyTrack,
     setKnownLemmas,
@@ -145,14 +166,23 @@ export function createStudyDialogs({
   const { translationTarget, daemonBacked } = translation;
   const { audioSrc } = session;
 
+  const definition =
+    selectedDefinition && sidecar?.lines.includes(selectedDefinition.line)
+      ? selectedDefinition
+      : null;
   const renderStudyDialogs = () => ({
     findDialog: finding && sidecar && (
       <EpisodeFind
         lines={sidecar.lines}
-        close={() => setFinding(false)}
-        seek={(ms) => {
+        scope={findScope}
+        translations={searchTranslations}
+        close={() => {
+          dismissFind();
           setFinding(false);
+        }}
+        seek={(ms) => {
           setListen(false);
+          setFinding(false);
           seekToMs(ms);
         }}
         lang={sourceLang}
@@ -163,12 +193,27 @@ export function createStudyDialogs({
         annotations={annotated}
       />
     ),
+    recallDialog: attempt && availableRecall === attempt && sidecar && (
+      <EpisodeRecall
+        key={attempt.key}
+        session={attempt}
+        lang={episodeLang ?? sidecar.lang}
+        lines={sidecar.lines}
+        play={playSentencePreview}
+        stop={pausePlayback}
+        close={() => {
+          pausePlayback();
+          showAttempt(undefined);
+        }}
+      />
+    ),
     momentDialog: moment !== undefined && sidecar && (
       <MomentDialog
         sidecar={sidecar}
         moment={moment}
         sourceLang={sourceLang}
-        episodeId={episode.id}
+        episode={episode}
+        sidecarKey={sidecarKey}
         closeMoment={closeMoment}
         replayLine={replayLine}
         playFromLine={playFromLine}
@@ -187,6 +232,8 @@ export function createStudyDialogs({
         }
       >
         <TranscriptOptions
+          captionControl={captionControl}
+          captionTrust={sidecar?.captionTrust}
           study={study}
           display={display}
           studyPreferences={studyPreferences}
@@ -232,6 +279,19 @@ export function createStudyDialogs({
               <small>{formatDuration(lineToReplay?.startMs ?? 0)}</small>
             </span>
           </button>
+          {availableRecall && (
+            <button
+              className="coast-sheet-row"
+              type="button"
+              onClick={() => {
+                setPlayerSettingsOpen(false);
+                pausePlayback();
+                showAttempt(availableRecall);
+              }}
+            >
+              <Icon name="book" size={18} /> Episode recall
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

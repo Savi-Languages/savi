@@ -280,3 +280,40 @@ it("falls back to the dictionary on older servers", async () => {
     client.mockRestore();
   }
 });
+
+it("checks every entry before assigning a reading to a range", async () => {
+  const token = { text: "明日", lemma: "明日", textOffset: 0 };
+  const lookup = vi.fn().mockResolvedValue({
+    lang: "ja",
+    term: token.text,
+    entries: [
+      { readings: ["あす"], senses: [] },
+      { readings: ["あした"], senses: [] },
+    ],
+  });
+  expect((await rangeWords([token], token, lookup))[0].reading).toBeUndefined();
+  const spoken = { ...token, reading: "アシタ" };
+  expect((await rangeWords([spoken], token, lookup))[0].reading).toBe("あした");
+});
+
+it("normalizes equivalent spellings before counting readings", async () => {
+  const token = { text: "切符", lemma: "切符", textOffset: 0 };
+  const lookup = vi.fn().mockResolvedValue({
+    lang: "ja",
+    term: token.text,
+    entries: [{ readings: ["きっぷ", "キップ", "ｷｯﾌﾟ"], senses: [] }],
+  });
+  expect((await rangeWords([token], token, lookup))[0].reading).toBe("きっぷ");
+});
+
+it("keeps ambiguous readings open until a token disambiguates", async () => {
+  const lookup = vi.fn().mockResolvedValue({
+    entries: [{ readings: ["あす", "あした"], senses: [] }],
+  });
+  const token = { text: "明日", lemma: "明日", textOffset: 0 };
+  expect((await rangeWords([token], token, lookup))[0].reading).toBeUndefined();
+  expect(
+    (await rangeWords([{ ...token, reading: "アシタ" }], token, lookup))[0]
+      .reading,
+  ).toBe("あした");
+});

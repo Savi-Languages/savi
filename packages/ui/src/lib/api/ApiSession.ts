@@ -131,6 +131,7 @@ export abstract class ApiSession {
     }
     if (v) this.storage.setItem(this.baseUrlKey, v);
     else this.storage.removeItem(this.baseUrlKey);
+    if (changed) notifyKnowledgeChanged();
   }
 
   get token(): string | null {

@@ -10,6 +10,7 @@ import { useState } from "react";
 import { langName, useAppLang } from "../lib/appLang";
 import { matchesLanguage } from "../lib/languageTag";
 import { librarySearchKey } from "../lib/librarySearch";
+import { readingAccountScope } from "../lib/readingRepository";
 import { navigate } from "../lib/navigation";
 import CoastPage from "./CoastPage";
 import { Shows } from "./studio/Shows";
@@ -32,11 +33,19 @@ export {
   useReadingLibraryState,
 } from "./library/useReadingLibraryState";
 
-export default function ReadingPage({
+type ShelfProps = ReturnType<typeof useReadingLibraryState> & {
+  allowBookImport?: boolean;
+  downloads?: boolean;
+};
+export default function ReadingPage(props: ShelfProps) {
+  return <ReadingShelf key={readingAccountScope()} {...props} />;
+}
+function ReadingShelf({
   // The full shell also exposes import through the library toolbar.
   downloads = false,
   allowBookImport = false,
   group,
+  setGroup,
   order,
   sort,
   expandedShow,
@@ -48,10 +57,7 @@ export default function ReadingPage({
   returnTarget,
   details,
   setDetails,
-}: ReturnType<typeof useReadingLibraryState> & {
-  allowBookImport?: boolean;
-  downloads?: boolean;
-}) {
+}: ShelfProps) {
   const [display, openDisplay] = useState(false);
   const lang = useAppLang();
   const [adding, setAdding] = useState(false);
@@ -75,23 +81,18 @@ export default function ReadingPage({
   );
 
   const needle = librarySearchKey(query);
-  const matching = needle
-    ? books.filter((b) =>
-        librarySearchKey(
-          `${b.title} ${b.author} ${b.source?.showTitle ?? ""}`,
-        ).includes(needle),
-      )
-    : books;
-  const shelf = matching.filter(
-    (b) => matchesLanguage(b.lang, lang) || inProgress(b),
-  );
-  const visible = shelf.filter(
-    (b) =>
-      b.progress.archived === (filter === "archived") &&
-      (filter !== "reading" || !b.progress.finished) &&
-      (filter !== "finished" || b.progress.finished),
-  );
-  sortShelf(visible, order);
+  const matchesShelf = (b: ReadingSummary) =>
+    (matchesLanguage(b.lang, lang) || inProgress(b)) &&
+    (!needle ||
+      librarySearchKey(
+        `${b.title} ${b.author} ${b.source?.showTitle ?? ""}`,
+      ).includes(needle));
+  const matchesStatus = (b: ReadingSummary) =>
+    b.progress.archived === (filter === "archived") &&
+    (filter !== "reading" || !b.progress.finished) &&
+    (filter !== "finished" || b.progress.finished);
+  const shelf = books.filter(matchesShelf);
+  const visible = sortShelf(shelf.filter(matchesStatus), order);
   const titles = new Set<string>();
   const duplicateTitles = new Set<string>();
   for (const book of visible) {
@@ -218,30 +219,24 @@ export default function ReadingPage({
           <Icon name="forward" size={17} />
         </button>
         {expanded &&
-          [...episodes]
-            .sort((a, b) =>
-              a.title.localeCompare(b.title, undefined, { numeric: true }),
-            )
-            .map((book) =>
-              bookRow(
-                book,
-                book.title.startsWith(title + " ")
-                  ? book.title.slice(title.length + 1)
-                  : book.title,
-              ),
-            )}
+          episodes.map((book) =>
+            bookRow(
+              book,
+              book.title.startsWith(title + " ")
+                ? book.title.slice(title.length + 1)
+                : book.title,
+            ),
+          )}
       </section>
     );
   }
-  const shelfSize = shows.size + visible.filter((book) => !book.source).length;
+  const shelfSize = group
+    ? shows.size + visible.filter((book) => !book.source).length
+    : visible.length;
   const onlyArchived = filter === "all" && shelf.length > 0 && !visible.length;
-  const unavailable = onlineOnly.filter(
-    (b) =>
-      (matchesLanguage(b.lang, lang) || inProgress(b)) &&
-      b.progress.archived === (filter === "archived") &&
-      (filter !== "reading" || !b.progress.finished) &&
-      (filter !== "finished" || b.progress.finished) &&
-      (!needle || librarySearchKey(b.title + " " + b.author).includes(needle)),
+  const unavailable = sortShelf(
+    onlineOnly.filter(matchesShelf).filter(matchesStatus),
+    order,
   );
   const emptyShelf = onlyArchived
     ? "Your books are archived"
@@ -293,7 +288,8 @@ export default function ReadingPage({
             <BookDisplay
               order={order}
               sort={sort}
-
+              group={group}
+              setGroup={setGroup}
               details={details}
               show={setDetails}
               close={() => openDisplay(false)}
@@ -383,16 +379,16 @@ export default function ReadingPage({
             </h2>
           )}
           <div className="reading-grid">
-            {[...shows]
-              .filter(([key]) => !continuingShows.has(key))
-              .map(([key, episodes]) => showRow(key, episodes))}
-            {visible
-              .filter(
-                (book) =>
-                  (!group || !book.source) &&
-                  !continuing.some((c) => c.id === book.id),
-              )
-              .map((book) => bookRow(book))}
+            {visible.map((book) => {
+              if (group && book.source) {
+                const key = book.source.showKey;
+                const episodes = shows.get(key)!;
+                return episodes[0] === book && !continuingShows.has(key)
+                  ? showRow(key, episodes)
+                  : null;
+              }
+              return continuing.includes(book) ? null : bookRow(book);
+            })}
           </div>
           {unavailable.length > 0 && (
             <section aria-label="Online only" className="reading-continue">

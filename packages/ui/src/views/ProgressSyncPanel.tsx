@@ -6,6 +6,7 @@ import {
   syncAccountProgress,
 } from "../lib/accountProgress";
 import { describeQueueDrain } from "../lib/offlineQueue";
+import { readingAccountScope } from "../lib/readingRepository";
 import Icon from "./Icon";
 import "../coast/account.css";
 import LoadingLabel from "./LoadingLabel";
@@ -24,18 +25,34 @@ function summary(pending: Pending) {
   return "Waiting to sync · " + items.filter(Boolean).join(" · ");
 }
 
-export function usePendingProgress() {
-  const [pending, setPending] = useState<Pending | null>();
+function progressScope() {
+  try {
+    return readingAccountScope();
+  } catch {
+    return null;
+  }
+}
+
+export function usePendingProgress(enabled = true, refreshKey = "") {
+  const scope = progressScope();
+  const [snapshot, setSnapshot] = useState<{
+    scope: string;
+    pending: Pending | null;
+  }>();
   useEffect(() => {
+    if (!enabled || !scope) return;
     let revision = 0;
     const read = () => {
+      if (progressScope() !== scope) return;
       const request = ++revision;
       void pendingProgress().then(
-        (counts) => {
-          if (request === revision) setPending(counts);
+        (pending) => {
+          if (request === revision && progressScope() === scope)
+            setSnapshot({ scope, pending });
         },
         () => {
-          if (request === revision) setPending(null);
+          if (request === revision && progressScope() === scope)
+            setSnapshot({ scope, pending: null });
         },
       );
     };
@@ -45,12 +62,18 @@ export function usePendingProgress() {
       revision++;
       unsubscribe();
     };
-  }, []);
+  }, [enabled, refreshKey, scope]);
 
-  return pending;
+  if (!enabled) return undefined;
+  if (!scope) return null;
+  return snapshot?.scope === scope ? snapshot.pending : undefined;
 }
 
-export default function ProgressSyncPanel() {
+export default function ProgressSyncPanel(props: { reconnect?: () => void }) {
+  return <ScopedProgressSyncPanel key={progressScope()} {...props} />;
+}
+
+function ScopedProgressSyncPanel({ reconnect }: { reconnect?: () => void }) {
   const pending = usePendingProgress();
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState("");
@@ -103,10 +126,16 @@ export default function ProgressSyncPanel() {
           type="button"
           className="coast-sheet-done"
           disabled={busy}
-          onClick={() => void sync()}
+          onClick={reconnect ?? (() => void sync())}
         >
           <Icon name="refresh" size={17} />
-          {busy ? <LoadingLabel>Syncing…</LoadingLabel> : "Sync now"}
+          {busy ? (
+            <LoadingLabel>Syncing…</LoadingLabel>
+          ) : reconnect ? (
+            "Reconnect to sync"
+          ) : (
+            "Sync now"
+          )}
         </button>
       </div>
       <h3 className="coast-account-section">On this device</h3>

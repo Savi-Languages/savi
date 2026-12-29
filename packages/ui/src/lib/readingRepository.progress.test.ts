@@ -1,5 +1,6 @@
 import { Cache, doc, server } from "./readingRepository.testFixtures";
-import { expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "./instances";
 import { ApiError } from "./api";
 import {
   ReadingRepository,
@@ -285,4 +286,368 @@ it("rebases local playback saved during a delayed cloud choice", async () => {
   await repo.save(doc.id, view, undefined, "checkpoint");
   expect((await repo.sync(doc.id)).pending).toBe(false);
   expect(s.remote?.progress).toEqual({ ...expected, audioMs: 12 });
+});
+
+describe("choosing a reading position", () => {
+  afterEach(() => api.setToken(""));
+  async function setup() {
+    api.setToken("dev:alice");
+    const cloud = server();
+    const cache = new Cache();
+    const first = new ReadingRepository(undefined, cache, cloud.request);
+    const second = new ReadingRepository(undefined, new Cache(), cloud.request);
+    await first.add(doc);
+    await second.open(doc.id);
+    await first.save(
+      doc.id,
+      {
+        ...emptyReadingProgress(),
+        sentence: 1,
+        bookmarks: [1],
+        audioMs: 4400,
+        lastReadAtMs: 200,
+      },
+      true,
+    );
+    await second.save(doc.id, {
+      ...emptyReadingProgress(),
+      bookmarks: [0],
+      audioMs: 900,
+      lastReadAtMs: 300,
+    });
+    const local = (await cache.get<{ record: ReadingRecord }>(
+      "account:" + first.scope + ":book:" + doc.id,
+    ))!.record;
+    const remote = await first.previewProgress(doc.id);
+    return { cloud, cache, first, second, local, remote };
+  }
+  it.each(["device", "cloud"] as const)(
+    "reopens the selected %s place and merged bookmarks on both devices",
+    async (choice) => {
+      const { first, second, local, remote, cloud } = await setup();
+      const expected = {
+        ...(choice === "device" ? local : remote).progress,
+        bookmarks: [0, 1],
+      };
+      const result = await first.resolvePlace(local, remote, choice);
+      expect(result.progress).toEqual(expected);
+      expect((await second.open(doc.id)).record.progress).toEqual(expected);
+      expect((await first.open(doc.id)).record.progress).toEqual(expected);
+      expect(cloud.remote?.version).toBe(remote.version + 1);
+    },
+  );
+  async function editBookmarks(revert = false) {
+    api.setToken("dev:alice");
+    const cloud = server();
+    const cache = new Cache();
+    const first = new ReadingRepository(undefined, cache, cloud.request);
+    const second = new ReadingRepository(undefined, new Cache(), cloud.request);
+    await first.add({
+      ...doc,
+      sentences: Array.from({ length: 6 }, (_, i) => ({ text: String(i) })),
+    });
+    await first.save(doc.id, { ...emptyReadingProgress(), bookmarks: [0, 1] });
+    await second.open(doc.id);
+    await first.save(doc.id, (p) => ({ ...p, bookmarks: [1, 4] }), true);
+    const { record: local } = await first.save(
+      doc.id,
+      (p) => ({
+        ...p,
+        sentence: 3,
+        bookmarks: revert ? [0, 1] : [1, 2],
+      }),
+      true,
+    );
+    await second.save(doc.id, (p) => ({
+      ...p,
+      sentence: 2,
+      bookmarks: revert ? [1, 4] : [0, 3],
+    }));
+    const remote = await first.previewProgress(doc.id);
+    return { cloud, cache, first, second, local, remote };
+  }
+  it.each(["cloud", "device"] as const)(
+    "keeps independent bookmark edits after retrying a %s position choice",
+    async (choice) => {
+      const { cloud, cache, second, local, remote } = await editBookmarks();
+      const interrupted = new ReadingRepository(
+        undefined,
+        cache,
+        async <T>(path: string, method: string, body: unknown) => {
+          if (method === "PUT") throw new ApiError(0, "offline");
+          return cloud.request<T>(path, method, body);
+        },
+      );
+      await expect(
+        interrupted.resolvePlace(local, remote, choice),
+      ).rejects.toThrow();
+      const retry = new ReadingRepository(undefined, cache, cloud.request);
+      for (let n = 0; n < 2; n++) {
+        const result = await retry.resolvePlace(local, remote, choice);
+        expect(result.progress.bookmarks).toEqual([2, 3]);
+        expect(result.progress.sentence).toBe(choice === "cloud" ? 2 : 3);
+      }
+      expect(cloud.remote?.version).toBe(remote.version + 1);
+      for (const repo of [retry, second])
+        expect((await repo.open(doc.id)).record.progress.bookmarks).toEqual([
+          2, 3,
+        ]);
+    },
+  );
+  it("keeps remote deletions when an offline edit was reversed", async () => {
+    const { first, local, remote, cloud } = await editBookmarks(true);
+    const result = await first.resolvePlace(local, remote, "cloud");
+    expect(result.progress.bookmarks).toEqual([1, 4]);
+    expect(cloud.remote?.version).toBe(remote.version);
+  });
+  it("rebases edits made while a choice is being committed", async () => {
+    const { cloud, cache, first, local, remote } = await editBookmarks();
+    const resolving = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        if (method === "PUT")
+          await first.save(
+            doc.id,
+            (p) => ({
+              ...p,
+              audioMs: 999,
+              bookmarks: [...p.bookmarks, 5],
+            }),
+            true,
+          );
+        return cloud.request<T>(path, method, body);
+      },
+    );
+    await expect(
+      resolving.resolvePlace(local, remote, "cloud"),
+    ).rejects.toThrow();
+    await first.syncAll();
+    expect(cloud.remote?.progress).toMatchObject({
+      bookmarks: [2, 3, 5],
+      audioMs: 999,
+      sentence: 2,
+    });
+  });
+  it("rebases the latest checkpoint after a lost reply", async () => {
+    const { cloud, cache, local, remote, first } = await editBookmarks();
+    const interrupted = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        const result = await cloud.request<T>(path, method, body);
+        if (method === "PUT") throw new ApiError(0, "offline");
+        return result;
+      },
+    );
+    await expect(
+      interrupted.resolvePlace(local, remote, "cloud"),
+    ).rejects.toThrow();
+    await first.save(
+      doc.id,
+      (p) => ({ ...p, bookmarks: [...p.bookmarks, 5] }),
+      true,
+    );
+    const restarted = new ReadingRepository(undefined, cache, cloud.request);
+    await restarted.syncAll();
+    await restarted.syncAll();
+    expect(cloud.remote?.progress).toMatchObject({
+      bookmarks: [2, 3, 5],
+      sentence: 2,
+    });
+    expect(cloud.remote?.version).toBe(remote.version + 2);
+  });
+  it("preserves both bookmark sets in legacy pending caches", async () => {
+    const { first, local, remote, cache } = await editBookmarks();
+    const key = "account:" + first.scope + ":book:" + doc.id;
+    await cache.put(key, { record: local, pending: true });
+    const result = await first.resolvePlace(local, remote, "device");
+    expect(result.progress.bookmarks).toEqual([0, 1, 2, 3]);
+  });
+  it("rejects a different transcript before preview", async () => {
+    const { first, cloud } = await setup();
+    cloud.remote!.document = structuredClone(doc);
+    cloud.remote!.document.sentences[0].text = "Replacement";
+    await expect(first.previewProgress(doc.id)).rejects.toThrow(/changed/);
+  });
+  it("rechecks both copies after an edit in another tab", async () => {
+    const { first, local, remote, cloud } = await setup();
+    const moved = { ...local.progress, audioMs: 8300 };
+    await first.save(doc.id, moved, true);
+    cloud.calls.length = 0;
+    await expect(first.resolvePlace(local, remote, "device")).rejects.toThrow(
+      /changed/,
+    );
+    const fresh = await first.comparePlaces(local.document);
+    expect(fresh.local.progress).toEqual(moved);
+    expect(fresh.remote).toEqual(remote);
+    expect(cloud.calls.some((call) => call.startsWith("PUT"))).toBe(false);
+    await first.resolvePlace(fresh.local, fresh.remote, "device");
+    expect(cloud.remote?.progress.audioMs).toBe(8300);
+  });
+  it("repeats a cloud choice that needs no write", async () => {
+    const { first, local, remote, cloud } = await setup();
+    const clean = (
+      await first.save(
+        doc.id,
+        {
+          ...local.progress,
+          bookmarks: [],
+        },
+        true,
+      )
+    ).record;
+    cloud.calls.length = 0;
+    await Promise.all(
+      [1, 2].map(() => first.resolvePlace(clean, remote, "cloud")),
+    );
+    expect(cloud.calls.some((call) => call.startsWith("PUT"))).toBe(false);
+    expect((await first.open(doc.id)).record).toEqual(remote);
+  });
+  it("keeps the chosen recording and its offset together", async () => {
+    const { first, second, local, remote } = await setup();
+    const a = await first.save(
+      doc.id,
+      {
+        ...local.progress,
+        audioFileId: "audio-a",
+      },
+      true,
+    );
+    const b = await second.save(doc.id, {
+      ...remote.progress,
+      audioFileId: "audio-b",
+    });
+    await first.resolvePlace(a.record, b.record, "device");
+    expect((await second.open(doc.id)).record.progress).toMatchObject({
+      audioMs: 4400,
+      audioFileId: "audio-a",
+    });
+  });
+  it("rejects a preview and a choice after an account switch", async () => {
+    const { first, cloud, local, remote } = await setup();
+    api.setToken("dev:bob");
+    await expect(first.previewProgress(doc.id)).rejects.toThrow(/Account/);
+    await expect(first.resolvePlace(local, remote, "device")).rejects.toThrow(
+      /Account/,
+    );
+    expect(cloud.remote).toEqual(remote);
+  });
+  it("detects a newer edit before trying a write", async () => {
+    const { first, second, local, remote, cloud } = await setup();
+    await second.save(doc.id, { ...remote.progress, audioMs: 1400 });
+    cloud.calls.length = 0;
+    await expect(first.resolvePlace(local, remote, "device")).rejects.toThrow(
+      /changed/,
+    );
+    expect(cloud.calls.some((c) => c.startsWith("PUT"))).toBe(false);
+    expect(cloud.remote!.progress.audioMs).toBe(1400);
+  });
+  it("rejects a write racing the final revision check", async () => {
+    const { cache, cloud, local, remote } = await setup();
+    const racing = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        if (method === "PUT") {
+          await cloud.request(path, method, {
+            expectedVersion: remote.version,
+            progress: { ...remote.progress, audioMs: 7300 },
+          });
+        }
+        return cloud.request<T>(path, method, body);
+      },
+    );
+    await expect(
+      racing.resolvePlace(local, remote, "device"),
+    ).rejects.toMatchObject({ status: 409 });
+    const refreshed = await racing.comparePlaces(doc);
+    expect(refreshed.local).toEqual(local);
+    expect(refreshed.remote.progress.audioMs).toBe(7300);
+    expect(refreshed.remote.version).toBe(remote.version + 1);
+  });
+  it("drops an in-flight comparison on account change", async () => {
+    const { cache, cloud } = await setup();
+    const switching = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        const result = await cloud.request<T>(path, method, body);
+        api.setToken("dev:bob");
+        return result;
+      },
+    );
+    await expect(switching.comparePlaces(doc)).rejects.toThrow(/Account/);
+  });
+  it.each(["cloud", "device"] as const)(
+    "background sync preserves the %s choice after a lost reply",
+    async (choice) => {
+      const { cache, cloud, local, remote, second } = await setup();
+      const offline = new ReadingRepository(
+        undefined,
+        cache,
+        async <T>(path: string, method: string, body: unknown) => {
+          const result = await cloud.request<T>(path, method, body);
+          if (method === "PUT") throw new ApiError(0, "lost reply");
+          return result;
+        },
+      );
+      cloud.calls.length = 0;
+      await expect(
+        offline.resolvePlace(local, remote, choice),
+      ).rejects.toThrow();
+      const restarted = new ReadingRepository(undefined, cache, cloud.request);
+      await restarted.syncAll();
+      const expected = {
+        ...(choice === "cloud" ? remote : local).progress,
+        bookmarks: [0, 1],
+      };
+      expect((await second.open(doc.id)).record.progress).toEqual(expected);
+      expect((await restarted.open(doc.id)).record.progress).toEqual(expected);
+      expect(await restarted.pendingChanges()).toHaveLength(0);
+      expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toHaveLength(1);
+    },
+  );
+  it("keeps both copies when a choice never reached the server", async () => {
+    const { cache, cloud, local, remote, first } = await setup();
+    const interrupted = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        if (method === "PUT") throw new ApiError(503, "unavailable");
+        return cloud.request<T>(path, method, body);
+      },
+    );
+    cloud.calls.length = 0;
+    await expect(
+      interrupted.resolvePlace(local, remote, "cloud"),
+    ).rejects.toThrow();
+    await expect(first.syncAll()).rejects.toThrow(/another device/);
+    expect(cloud.remote).toEqual(remote);
+    expect((await first.open(doc.id)).record).toEqual(local);
+    expect(await first.pendingChanges()).toHaveLength(1);
+    expect(cloud.calls.some((c) => c.startsWith("PUT"))).toBe(false);
+    const selected = await first.resolvePlace(local, remote, "cloud");
+    expect(selected.progress.bookmarks).toEqual([0, 1]);
+    expect(selected.progress.audioMs).toBe(remote.progress.audioMs);
+  });
+  it("retries a lost reply without a second write", async () => {
+    const { cache, cloud, local, remote } = await setup();
+    const interrupted = new ReadingRepository(
+      undefined,
+      cache,
+      async <T>(path: string, method: string, body: unknown) => {
+        const result = await cloud.request<T>(path, method, body);
+        if (method === "PUT") throw new ApiError(0, "lost reply");
+        return result;
+      },
+    );
+    cloud.calls.length = 0;
+    await expect(
+      interrupted.resolvePlace(local, remote, "device"),
+    ).rejects.toThrow();
+    const saved = await interrupted.resolvePlace(local, remote, "device");
+    expect(saved.progress.audioMs).toBe(4400);
+    expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toHaveLength(1);
+  });
 });

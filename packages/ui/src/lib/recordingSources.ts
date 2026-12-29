@@ -14,6 +14,7 @@ export async function* recordingSources(
   episodeId: string,
   captureId?: string | null,
   lang?: string,
+  localOnly = false,
 ): AsyncGenerator<LibraryEpisode> {
   const check = guardAccount(api);
   const capture = captureId ?? episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
@@ -54,7 +55,7 @@ export async function* recordingSources(
   check();
   if (offline) yield offline;
   check();
-  if (!getAudioSync().enabled) return;
+  if (localOnly || !getAudioSync().enabled) return;
   const files = captureId
     ? await drive.listReviewEpisodeFiles(episodeId, captureId)
     : await drive.listReviewEpisodeFiles(episodeId);

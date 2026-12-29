@@ -17,12 +17,21 @@ export interface ReadingMarks {
   writer: string;
   clock: number;
   position?: Position;
+  // Revision of the last position this copy read or confirmed. Kept local.
+  seenPosition?: string;
+  // The last observed position clock, separate from bookmark timestamps.
+  seenAt?: number;
+  basedOn?: number;
+  choosing?: Position;
   marks: Mark[];
   dirty: number[];
 }
 
 const width = 512; // Worst case is under the 16 KiB setting limit.
 const resume = -1;
+export function positionRevision(state: ReadingMarks) {
+  return state.position && JSON.stringify([state.writer, ...state.position]);
+}
 const isTime = (x: number) => Number.isSafeInteger(x) && x > 0;
 export const capturedReading = (d: ReadingDocument) =>
   !!d.source || d.origin === "device-capture";
@@ -78,6 +87,8 @@ export function editMarks(
   return {
     ...state,
     position,
+    basedOn: position !== state.position ? (state.seenAt ?? 0) : state.basedOn,
+    choosing: undefined,
     clock: when,
     marks: [...marks],
     dirty: [...dirty],
@@ -110,7 +121,10 @@ export function markWrites(state: ReadingMarks) {
         (done !== 0 && done !== 1)
       )
         throw Error("Invalid position.");
-      return { key, value: JSON.stringify([at, sentence, ms, done]), at };
+      const base = state.basedOn ?? 0;
+      if (!Number.isSafeInteger(base) || base < 0 || base >= at)
+        throw Error("Invalid position revision.");
+      return { key, value: JSON.stringify([at, sentence, ms, done, base]), at };
     }
     const value = state.marks
       .filter(([i]) => Math.floor(i / width) === part)
@@ -139,8 +153,9 @@ export function mergeMarks(
       : record.sentenceCount;
   const valid = (i: number) => Number.isInteger(i) && i >= 0 && i < length;
   const marks = new Map(local.marks);
-  let position = local.position;
-  let writer = local.writer;
+  let incoming: Position | undefined;
+  let basedOn: number | undefined;
+  let writer = "";
   let clock = local.clock;
   for (const [key, row] of Object.entries(rows)) {
     if (!key.startsWith(local.prefix)) continue;
@@ -166,11 +181,16 @@ export function mergeMarks(
       )
         continue;
       if (
-        !position ||
-        at > position[0] ||
-        (at === position[0] && source > writer)
+        !incoming ||
+        at > incoming[0] ||
+        (at === incoming[0] && source > writer)
       ) {
-        position = [at, sentence, ms, done];
+        incoming = [at, sentence, ms, done];
+        const parent = value[4];
+        basedOn =
+          Number.isSafeInteger(parent) && parent >= 0 && parent < at
+            ? parent
+            : undefined;
         writer = source;
       }
       clock = Math.max(clock, at);
@@ -196,6 +216,41 @@ export function mergeMarks(
   }
 
   const progress = { ...record.progress };
+  const own = local.position;
+  const revision = incoming && JSON.stringify([writer, ...incoming]);
+  const confirmed = !!(
+    local.choosing &&
+    revision === positionRevision({ ...local, position: local.choosing })
+  );
+  // Both devices can read the same revision before either write arrives.
+  // The losing writer must keep its copy until the user chooses. Legacy
+  // rows without a parent keep the previous behavior for clean readers.
+  const concurrent = !!(
+    own &&
+    incoming &&
+    basedOn !== undefined &&
+    writer !== local.writer &&
+    local.seenPosition === positionRevision(local) &&
+    basedOn < own[0] &&
+    (incoming[0] > own[0] || (incoming[0] === own[0] && writer > local.writer))
+  );
+  const dirty = !confirmed && (local.dirty.includes(resume) || concurrent);
+  const conflict = !!(
+    dirty &&
+    incoming &&
+    own &&
+    revision !== local.seenPosition &&
+    (own[1] !== incoming[1] || own[2] !== incoming[2] || own[3] !== incoming[3])
+  );
+  const position =
+    (!local.dirty.includes(resume) || confirmed) &&
+    !conflict &&
+    incoming &&
+    (!own ||
+      incoming[0] > own[0] ||
+      (incoming[0] === own[0] && writer > local.writer))
+      ? incoming
+      : own;
   if (position) {
     const [at, sentence, ms, done] = position;
     progress.sentence = sentence;
@@ -210,5 +265,24 @@ export function mergeMarks(
     else bookmarks.delete(i);
   }
   progress.bookmarks = [...bookmarks].sort((a, b) => a - b);
-  return { state: { ...local, clock }, progress };
+  const state = { ...local, clock };
+  if (confirmed) {
+    state.position = incoming;
+    state.choosing = undefined;
+    state.dirty = [];
+  } else if (conflict && !local.dirty.includes(resume)) {
+    state.dirty = [...local.dirty, resume];
+  }
+  if (!conflict && (!local.dirty.includes(resume) || confirmed)) {
+    state.seenPosition = revision ?? local.seenPosition ?? "";
+    state.seenAt = incoming?.[0] ?? local.seenAt ?? 0;
+  }
+  const remote = incoming && {
+    ...progress,
+    sentence: incoming[1],
+    audioMs: incoming[2],
+    finished: !!incoming[3],
+    lastReadAtMs: incoming[0],
+  };
+  return { state, progress, conflict, remote, revision, confirmed };
 }

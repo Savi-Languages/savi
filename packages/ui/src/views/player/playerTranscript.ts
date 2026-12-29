@@ -1,3 +1,5 @@
+import { episodeKey } from "../../lib/driveLibrary";
+import { startRecall } from "../../lib/episodeRecall";
 import { resolveSidecar } from "../../lib/audioSource";
 import {
   captionDialoguePositions,
@@ -8,7 +10,7 @@ import {
   useCondensedPlayback,
 } from "../../lib/condensedPlayback";
 import { showKeyOf, showOf } from "../../lib/episodeDisplay";
-import { drainSoon, queue } from "../../lib/instances";
+import { drainSoon, positions, queue } from "../../lib/instances";
 import { matchesLanguage } from "../../lib/languageTag";
 import { learnerKey, observe } from "../../lib/localEvidence";
 import { ownsNativeHeard } from "../../lib/playbackElement";
@@ -157,7 +159,7 @@ export function usePlayerViewport({
 interface LoadPlayerTranscriptOptions {
   viewState: Pick<
     ReturnType<typeof usePlayerControls>,
-    "setError" | "reloadNonce"
+    "setError" | "reloadNonce" | "offerRecall"
   >;
   transcript: Pick<
     ReturnType<typeof usePlayerTranscript>,
@@ -184,7 +186,7 @@ export function useLoadPlayerTranscript({
   viewport,
   activity,
 }: LoadPlayerTranscriptOptions) {
-  const { setError, reloadNonce } = viewState;
+  const { setError, reloadNonce, offerRecall } = viewState;
   const { driveHint, setSidecar, sidecarKey } = transcript;
   const { audioRef } = element;
   const { streamRef } = stream;
@@ -206,6 +208,20 @@ export function useLoadPlayerTranscript({
       .then(async (s) => {
         if (cancelled) return;
         linesRef.current = s.lines;
+        const seen =
+          !!positions.loadLocal(episodeKey(episode), episode.id) ||
+          !!audioRef.current?.played?.length;
+        void startRecall(episode, s, seen)
+          .then((session) => {
+            if (cancelled || !session) return;
+            offerRecall({ session, source: s });
+            void session.sync().catch(() => {
+              /* Offline copy remains. */
+            });
+          })
+          .catch(() => {
+            /* Storage is optional for playback. */
+          });
         void prepareEpisodeVocabulary(episode, s).catch(() => {
           /* Durable retry occurs on next open; playback must not wait. */
         });

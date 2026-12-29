@@ -1,0 +1,24 @@
+.coast-mix {
+  margin: auto;
+  padding: 16px;
+  display: grid;
+  gap: 16px;
+  max-width: 42rem;
+  overflow-wrap: anywhere;
+}
+.coast-mix > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+}
+.coast-mix > div:last-child > button {
+  flex: 1;
+  min-height: 44px;
+  color: var(--coast-focus);
+}
+.coast-mix button:disabled {
+  opacity: 0.55;
+}
+.coast-mix input {
+  width: 100%;
+  min-height: 44px;
+}

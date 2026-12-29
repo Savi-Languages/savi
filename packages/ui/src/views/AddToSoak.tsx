@@ -14,6 +14,7 @@ import {
 } from "../lib/readingImportMedia";
 import SpeechModelChoices from "./SpeechModelChoices";
 import { navigate } from "../lib/navigation";
+import Inbox from "./ImmersionInbox";
 import ReadingImport from "./ReadingImport";
 import NetflixImportSection from "./NetflixImportSection";
 import ReadingDialog from "./ReadingDialog";
@@ -30,6 +31,8 @@ export default function AddToSoak(props: ComponentProps<typeof ReadingImport>) {
   const capture = useContext(DeviceCapture);
   const [panel, open] = useState("");
   const back = () => open("");
+  if (panel === "inbox")
+    return <Inbox {...props} onClose={back} key={props.repository.scope} />;
   if (panel === "models") return <DeviceModels back={back} />;
   if (panel === "book" || panel === "paste")
     return (
@@ -55,6 +58,12 @@ export default function AddToSoak(props: ComponentProps<typeof ReadingImport>) {
   return (
     <ReadingDialog title="Add to Soak" onClose={onClose}>
       <div className="coast-add">
+        {row(
+          "download",
+          "Immersion inbox",
+          "Review shared items before importing",
+          () => open("inbox"),
+        )}
         <h3>Reading</h3>
         {row("book", "Add a book", "Text, PDF, audiobook or subtitles", () =>
           open("book"),

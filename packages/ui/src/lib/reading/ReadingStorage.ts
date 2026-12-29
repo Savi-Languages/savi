@@ -1,9 +1,11 @@
+import { sampleLines } from "../recommendationSample";
 import { withRequestTimeout } from "../requestTimeout";
 import { api } from "../instances";
 import { ApiError } from "../api";
 import {
   emptyReadingProgress,
   type ReadingDocument,
+  type ReadingProgress,
   type ReadingRecord,
   type ReadingSummary,
 } from "../reading";
@@ -13,6 +15,7 @@ import {
   markWrites,
   mergeMarks,
   newMarks,
+  positionRevision,
   type ReadingMarks,
 } from "../readingMarks";
 import {
@@ -125,7 +128,10 @@ export abstract class ReadingStorage {
         return latest ?? cached;
       const merged = remote
         ? mergeMarks(state, record, remote.settings)
-        : { state, progress: record.progress };
+        : {
+            state: { ...state, seenPosition: state.seenPosition ?? "" },
+            progress: record.progress,
+          };
       const updated = { ...record, progress: merged.progress };
       const changed =
         canonical(record.progress) !== canonical(updated.progress);
@@ -134,10 +140,43 @@ export abstract class ReadingStorage {
       if (
         changed ||
         !latest.roaming ||
-        latest.roaming.clock !== merged.state.clock
+        latest.roaming.clock !== merged.state.clock ||
+        latest.roaming.seenPosition !== merged.state.seenPosition ||
+        latest.roaming.dirty.length !== merged.state.dirty.length
       )
         await this.putBook(record.document.id, result);
       return result;
+    });
+  }
+
+  protected async checkMarks(record: ReadingRecord, marks: ReadingMarks) {
+    if (!this.signedIn()) throw new ApiError(401, "Account changed.");
+    const { settings } = await withRequestTimeout(
+      () => api.getSettings("readingMarks", { fresh: true }),
+      4000,
+    );
+    if (!this.signedIn()) throw new ApiError(401, "Account changed.");
+    return mergeMarks(marks, record, settings);
+  }
+
+  protected async confirmMarks(
+    before: Cached,
+    roaming: ReadingMarks,
+    progress: ReadingProgress,
+  ) {
+    const id = before.record.document.id;
+    const key = this.key(id);
+    return withReadingLock(key + ":local", async () => {
+      const latest = await this.cache.get<Cached>(key);
+      if (!this.signedIn() || canonical(latest) !== canonical(before))
+        throw Error("Your place changed. Check the latest positions.");
+      const next = {
+        ...before,
+        record: { ...before.record, progress, updatedAtMs: roaming.clock },
+        roaming,
+      };
+      await this.putBook(id, next);
+      return next;
     });
   }
 
@@ -157,6 +196,21 @@ export abstract class ReadingStorage {
     });
     if (!saved?.roaming?.dirty.length) return saved ?? cached;
     const attempt = saved.roaming;
+    const moving = attempt.dirty.includes(-1);
+    if (moving) {
+      const checked = await this.checkMarks(saved.record, attempt).catch(
+        () => null,
+      );
+      // A failed read cannot authorize replacing another offline position.
+      if (!checked) return saved;
+      if (checked.confirmed)
+        return this.confirmMarks(saved, checked.state, checked.progress);
+      if (checked.conflict)
+        throw new ApiError(
+          409,
+          "Progress changed on another device. Check both positions.",
+        );
+    }
     try {
       for (const { key, value, at } of markWrites(attempt)) {
         if (!this.signedIn()) return saved;
@@ -177,7 +231,17 @@ export abstract class ReadingStorage {
         canonical(latest.roaming) !== canonical(attempt)
       )
         return latest ?? saved;
-      const clean = { ...latest, roaming: { ...attempt, dirty: [] } };
+      const clean = {
+        ...latest,
+        roaming: {
+          ...attempt,
+          dirty: [],
+          seenPosition: moving
+            ? positionRevision(attempt)
+            : attempt.seenPosition,
+          seenAt: moving ? attempt.position?.[0] : attempt.seenAt,
+        },
+      };
       await this.putBook(id, clean);
       return clean;
     });
@@ -189,28 +253,23 @@ export abstract class ReadingStorage {
     });
   }
 
+  async cachedDocument(id: string) {
+    if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
+    const saved = await this.cache.get<Cached>(this.key(id));
+    if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
+    const doc = saved?.record.document;
+    return doc?.id === id ? doc : undefined;
+  }
+
   async recommendationSample(id: string) {
-    const words = new Set<string>();
-    let count = 0,
-      ms = 0;
-    if (readingAccountScope() !== this.scope) return { words, speed: 0 };
+    const empty = { words: new Set<string>(), speed: 0 };
+    if (readingAccountScope() !== this.scope) return empty;
     const cached = await this.cache.get<Cached>(this.key(id));
-    const lines = cached?.record.document.sentences ?? [];
+    const doc = cached?.record.document;
+    if (!doc || doc.id !== id || readingAccountScope() !== this.scope)
+      return empty;
     const start = cached?.record.progress.sentence ?? 0;
-    for (const line of lines.slice(start, start + 20)) {
-      const tokens = line.words ?? [];
-      for (const word of tokens) words.add(word.text);
-      if (
-        line.startMs !== undefined &&
-        line.endMs !== undefined &&
-        line.endMs > line.startMs &&
-        tokens.length
-      ) {
-        count += tokens.length;
-        ms += line.endMs - line.startMs;
-      }
-    }
-    return { words, speed: ms ? (count * 60000) / ms : 0 };
+    return sampleLines(doc.sentences.slice(start, start + 20), doc.lang);
   }
 
   async cachedEpisodeTranscript(episodeKey: string, sidecarHash: string) {

@@ -80,7 +80,7 @@ export default function PlayerView({
   episodeNavigation,
 }: PlayerViewProps) {
   const transcript = usePlayerTranscript({ accountId, episode });
-  const viewState = usePlayerControls();
+  const viewState = usePlayerControls(transcript);
   const time = usePlayerTimeState({ preview, episode, transcript });
   const artwork = useEpisodeArtwork({ episode, showKey });
   const studyState = usePlayerStudyState({
@@ -105,7 +105,13 @@ export default function PlayerView({
   const viewport = usePlayerViewport({ viewState, minimized });
   const checkpoints = useCheckpointState({ episode });
   const seekState = useSeekState({ transcript });
-  const session = usePlaybackSession({ element, episode, preview, covered });
+  const session = usePlaybackSession({
+    element,
+    episode,
+    preview,
+    covered,
+    transcript,
+  });
   const stream = useStreamState({ episode, seekState, transcript });
   const intent = usePlaybackIntent({
     session,
@@ -166,7 +172,12 @@ export default function PlayerView({
     viewState,
   });
   const speedState = usePlayerSpeedAndPreview({ session, episode, element });
-  const translation = usePlayerTranslations({ episode, element, studyState });
+  const translation = usePlayerTranslations({
+    episode,
+    element,
+    studyState,
+    transcript,
+  });
   usePersistPlayerPosition({
     preview,
     element,
@@ -268,6 +279,7 @@ export default function PlayerView({
     position,
   });
   const studyActions = usePlayerStudyActions({
+    translation,
     element,
     session,
     studyState,
@@ -349,6 +361,7 @@ export default function PlayerView({
     translation,
   });
   const dialogs = createStudyDialogs({
+    recovery,
     viewState,
     transcript,
     seeking,
@@ -367,6 +380,7 @@ export default function PlayerView({
     session,
   });
   return renderPlayerLayout({
+    checkpoints,
     minimized,
     withSidebar,
     competingAudio,

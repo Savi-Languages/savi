@@ -102,6 +102,12 @@ export function japaneseWord(value: string) {
 }
 
 export function matureTargets(notes: EvidenceNote[], minimum = 21) {
+  return inspectTargets(notes, minimum).mature;
+}
+
+export function inspectTargets(notes: EvidenceNote[], minimum = 21) {
+  let eligible = 0,
+    occurrences = 0;
   const found = new Map<string, number>();
   for (const note of notes) {
     const days = note.cards.reduce(
@@ -120,12 +126,20 @@ export function matureTargets(notes: EvidenceNote[], minimum = 21) {
           : [];
       const targets = words.map(japaneseWord).filter(Boolean);
       if (!targets.length) continue;
+      eligible++;
+      occurrences += targets.length;
       for (const word of targets)
         found.set(word, Math.max(found.get(word) ?? 0, days));
       break;
     }
   }
-  return [...found].sort((a, b) => b[1] - a[1]).map(([word]) => word);
+  const mature = [...found].sort((a, b) => b[1] - a[1]).map(([word]) => word);
+  return {
+    mature,
+    duplicates: occurrences - found.size,
+    excluded: notes.length - eligible,
+    unit: "notes",
+  };
 }
 
 function fieldChoices(note: EvidenceNote) {

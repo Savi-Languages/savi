@@ -1,3 +1,4 @@
+import { evaluateSample } from "../lib/recommendationSample";
 import { matchesLanguage } from "../lib/languageTag";
 import { useEffect, useState } from "react";
 import {
@@ -111,12 +112,7 @@ export default function Recommendations({ done }: { done?: () => void }) {
     </div>
   );
 }
-type PickScore = {
-  score: number;
-  familiar?: number;
-  pace?: number;
-  learning: number;
-};
+type PickScore = ReturnType<typeof evaluateSample>;
 export function useScores(
   books: ReadingSummary[] | undefined,
   lang: string,
@@ -125,13 +121,21 @@ export function useScores(
   const [scores, set] = useState(new Map<string, PickScore>());
   useEffect(() => {
     let active = true;
+    set(new Map());
     const repo = new ReadingRepository();
     const prefs = preferences(lang);
     async function rank() {
       const index = await api
         .wordsBuckets(lang)
-        .then((r) => r.buckets)
-        .catch(() => ({}) as Record<string, string>);
+        .then(
+          (r) =>
+            new Map(
+              Object.entries(r.buckets).map(
+                ([w, b]) => [w.normalize("NFKC").toLowerCase(), b] as const,
+              ),
+            ),
+        )
+        .catch(() => undefined);
       const points = new Map<string, PickScore>();
       for (const b of books ?? []) {
         if (!active || repo.scope !== readingAccountScope()) return;
@@ -141,32 +145,11 @@ export function useScores(
           !matchesLanguage(b.lang, lang)
         )
           continue;
-        const sample = await repo.recommendationSample(b.id);
-        let score = 0,
-          seen = 0,
-          known = 0,
-          learning = 0;
-        for (const word of sample.words) {
-          if (index[word]) seen++;
-          if (index[word] === "known") known++;
-          if (index[word] === "word_box") learning++;
-        }
-        if (prefs.practice) score += Math.min(learning, 5);
-        if (seen && prefs.difficulty !== "Balanced")
-          score +=
-            (prefs.difficulty === "Comfortable" ? known : seen - known) / seen;
-        if (sample.speed && prefs.pace !== "Any speed")
-          score +=
-            (prefs.pace === "Faster" ? 1 : -1) *
-            Math.min(1, sample.speed / 240);
-        points.set(b.id, {
-          score,
-          learning,
-          familiar: seen
-            ? Math.round((known * 100) / sample.words.size)
-            : undefined,
-          pace: sample.speed ? Math.round(sample.speed) : undefined,
-        });
+        const sample = await repo.recommendationSample(b.id).catch(() => ({
+          words: new Set<string>(),
+          speed: 0,
+        }));
+        points.set(b.id, evaluateSample(sample, index, prefs));
       }
       if (active && repo.scope === readingAccountScope()) set(points);
     }
