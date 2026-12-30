@@ -10,7 +10,8 @@ Use the [workspace manager](../workspaces.md) before editing.
 
 | Command | Coverage |
 | --- | --- |
-| `pnpm verify --staged` | Staged file widths, whitespace, reference changes and new error handling |
+| `pnpm verify --staged` | Staged file sizes and widths, whitespace, reference changes and new error handling |
+| `pnpm lint:length` | [500 code lines per file](#file-size), including new files outside Git's ignore rules |
 | `pnpm verify` | Changes since the local main merge base, uncommitted files, shared checks and relevant test suites |
 | `pnpm verify --native` | Wire compatibility, offline outbox, duplicate events and disclosure |
 | `pnpm test` | Full [test suite](../../scripts/README.md) |
@@ -59,6 +60,53 @@ statements. Review payload semantics, generated routes, data migrations,
 indexes and handler-only changes separately. Check [cloud](../cloud-api/README.md),
 [daemon](../daemon-api/README.md) and [database](../database/README.md)
 references and their indexes.
+
+### File size
+
+Keep each source file at **500 code lines or fewer**. A nonblank line
+with code counts once, even if it also contains a comment. Blank lines
+and comment-only lines are free. Preserve useful explanations, readable
+formatting and the existing formatter for each workspace.
+
+Use `pnpm lint:length` while editing. The commit hook checks the staged
+content, including partially staged files. Verification checks each
+commit and the combined diff. CI also runs the full tracked-file check in
+`pnpm test:scripts`. A failure gives the file, count and a suggestion.
+
+The [language list](../../scripts/checks/code-lines.mjs) covers app and
+extension code, native code, tests, styles, migrations, scripts and
+workflows. Add a grammar and a test when introducing another language.
+Documentation, data, lockfiles, generated outputs and third-party bundles
+are outside the limit.
+
+#### How to split a feature
+
+1. **Find the part that changes independently.** Trace callers and start
+   with a test for the public behavior. Keep the existing route, import
+   or trait as the entry point. Name each new file for what it owns.
+2. **Separate decisions from effects.** Move calculations, validation
+   and transformations into pure functions. Give the platform adapter
+   ownership of I/O, errors, cancellation and cleanup. Pass only the
+   capabilities the caller needs across this boundary.
+3. **Keep a single owner for mutable state.** A page or session hook
+   owns the clock, queue and subscriptions. A control receives the
+   current values and callbacks. Reuse the shared control at its call
+   sites. Check that a second view cannot start a second timer, fetch
+   or subscription.
+4. **Group by feature first.** Keep helpers and behavior tests beside
+   the feature that uses them. Move a component to a shared folder when
+   multiple callers use the same behavior. Keep imports directed from
+   the entry point toward smaller modules to avoid cycles.
+5. **Verify the boundary.** Test pure decisions with small examples,
+   adapters with isolated fixtures and one complete path through the
+   entry point. Compare request counts and resource cleanup when
+   moving a cache, listener or expensive operation.
+
+For example, subtitle glossing keeps the controller in `gloss.ts`.
+Under `gloss/`, `segments.ts` splits text, `decisions.ts` chooses which
+words get labels, `client.ts` handles requests and caching, and
+`markup.ts` renders the result. A change in presentation can be tested
+without starting a second translation client.
 
 ### Finding a UI change
 
