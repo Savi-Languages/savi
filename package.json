@@ -39,6 +39,7 @@
     "lint:comments": "node scripts/checks/lint-comments.mjs",
     "lint:ui": "node scripts/lint-ui.mjs",
     "lint:width": "node scripts/line-width.mjs",
+    "lint:length": "node scripts/checks/lint-length.mjs",
     "lint:eol": "node scripts/checks/eol-check.mjs",
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh",
     "pr-review": "node scripts/pr-review.mjs setup",
@@ -49,6 +50,7 @@
   },
   "devDependencies": {
     "@types/node": "26.5.1",
-    "prettier": "^3.9.9"
+    "prettier": "^3.9.9",
+    "prismjs": "1.30.0"
   }
 }

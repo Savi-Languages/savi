@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isChecked, overLongLines } from "../line-width.mjs";
+import { language, violation } from "./code-lines.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 export function git(...args) {
@@ -58,9 +59,11 @@ export function changes(base, target) {
   const revision = target === "--cached" ? "" : target;
   const names = [];
   for (const [p, kind] of changed) {
-    if (!isChecked(p) && !p.endsWith(".sql")) continue;
-    if (kind !== "A" && /\.(tsx?|rs|sql)$/.test(p)) names.push(base + ":" + p);
-    if (target && kind !== "D") names.push(revision + ":" + p);
+    const review = isChecked(p) || p.endsWith(".sql");
+    if (review && kind !== "A" && /\.(tsx?|rs|sql)$/.test(p))
+      names.push(base + ":" + p);
+    if (target && kind !== "D" && (review || language(p)))
+      names.push(revision + ":" + p);
   }
   const content = blobs(names);
   const read = (path, old = false) => {
@@ -144,10 +147,14 @@ export function audit({ changed, read }, fast = false) {
   const errors = [],
     notices = [];
   for (const [p, kind] of changed) {
-    if (!isChecked(p)) continue;
+    const review = isChecked(p);
+    if (!review && (kind === "D" || !language(p))) continue;
+    const now = read(p);
+    const issue = kind !== "D" && violation(p, now);
+    if (issue) errors.push(issue);
+    if (!review) continue;
     const source = /^crates\/savi-(?:daemon|cloud|core)\/src\/.*\.rs$/;
     if (!fast && !source.test(p) && !/\.tsx?$/.test(p)) continue;
-    const now = read(p);
     if (fast && kind !== "D") {
       for (const { line } of overLongLines(now))
         errors.push(p + ":" + line + " exceeds 80 columns");
