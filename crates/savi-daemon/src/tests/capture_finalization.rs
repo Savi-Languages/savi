@@ -48,35 +48,31 @@ async fn a_finish_completes_even_if_the_client_goes_away() {
         let _ = tokio::time::timeout(std::time::Duration::ZERO, &mut fut).await;
     }
 
-    // The finish still has to land. Poll rather than sleep a fixed time.
+    // The stored event precedes complete_finish on the blocking pool.
+    // Give both outcomes the same deadline, even after a client disconnect.
+    let dir = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id);
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        if seen
+        let stored = seen
             .lock()
             .unwrap()
             .iter()
-            .any(|e| e.code.starts_with("capture_stored"))
-        {
+            .any(|e| e.code.starts_with("capture_stored"));
+        if stored && !dir.try_exists().expect("inspect capture directory") {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the finish was abandoned when the client went away: {:?}",
-            codes(&seen.lock().unwrap())
+            "capture finish incomplete after disconnect, events {:?}, \
+             directory {dir:?} exists: {:?}",
+            codes(&seen.lock().unwrap()),
+            dir.try_exists()
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-
-    // And the working dir must be reclaimed, or the next watch resumes a
-    // session that has already been stored.
-    let dir = capture::CaptureManager::global(&env.state.config.library_dir)
-        .root()
-        .join(&capture_id);
-    assert!(
-        !dir.exists(),
-        "the working directory was left behind: {dir:?}"
-    );
 }
 
 /// A transcript-only finish has to say WHETHER audio was wanted. Without it the
