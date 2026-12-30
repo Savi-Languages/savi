@@ -315,7 +315,7 @@ async fn live_engagement_grouping_preserves_totals() {
 
     // Totals survive the grouping: 60s + 30s + 15s all landed.
     assert_eq!(
-        report["totals"]["watch"], 105_000,
+        report["totals"]["watchMs"], 105_000,
         "SUM over the group must equal the raw total: {report}"
     );
 
@@ -448,7 +448,7 @@ async fn live_lemma_state_round_trips_through_postgres() {
         ]
     });
 
-    let (warm_app, _) = build();
+    let (warm_app, warm_state) = build();
     let (status, body) = send(
         &warm_app,
         Request::builder()
@@ -487,10 +487,16 @@ async fn live_lemma_state_round_trips_through_postgres() {
     let (status, cold) = read(cold_app, auth).await;
     assert_eq!(status, StatusCode::OK, "cold read failed: {cold}");
 
-    assert_eq!(
-        cold, warm,
-        "a restored projection must answer identically to the folded one"
-    );
+    // The HTTP handler scores each response at its own generatedAt. Compare
+    // the complete persisted inputs before checking the stable page fields.
+    let snapshot = |state: &AppState| {
+        let p = state.deck_cache.get_stale(&user, "es").unwrap();
+        let rows = savi_cloud::lemma_state::slice(&p.deck, &p.aggs);
+        assert_eq!(rows.len(), 2);
+        serde_json::to_value(rows).unwrap()
+    };
+    assert_eq!(snapshot(&cold_state), snapshot(&warm_state));
+    assert_eq!(stable_word_page(cold), stable_word_page(warm));
     assert_eq!(
         cold_state.deck_cache.full_folds(&user, "es"),
         0,
@@ -503,4 +509,32 @@ async fn live_lemma_state_round_trips_through_postgres() {
     // Only on success: a failing assert panics before this line, deliberately
     // leaving the rows behind for inspection.
     store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+fn stable_word_page(mut page: serde_json::Value) -> serde_json::Value {
+    let generated =
+        page.as_object_mut().unwrap().remove("generatedAt").unwrap();
+    assert!(generated.as_i64().unwrap() > 0);
+    for row in page["words"].as_array_mut().unwrap() {
+        let row = row.as_object_mut().unwrap();
+        let scored = row["stability"].is_number();
+        for field in [
+            "proficiency",
+            "retrievability",
+            "urgency",
+            "comprehensionGain",
+        ] {
+            let value = row.remove(field).unwrap();
+            if field != "proficiency" && !scored {
+                assert!(value.is_null(), "{field}");
+                continue;
+            }
+            let score = value.as_f64().unwrap();
+            assert!(score.is_finite(), "{field}");
+            if matches!(field, "proficiency" | "retrievability") {
+                assert!((0.0..=1.0).contains(&score), "{field}");
+            }
+        }
+    }
+    page
 }
