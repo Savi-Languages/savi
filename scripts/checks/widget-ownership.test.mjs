@@ -27,10 +27,22 @@ test("imports, composition and test doubles can use canonical names", () => {
   assert.deepEqual(check("class KanjiCard {}", ui + "Example.test.tsx"), []);
 });
 
+test("allow lazy imports and local fixtures", () => {
+  const lazy = 'const KanjiCard = React.lazy(() => import("./KanjiCard"))';
+  assert.deepEqual(check(lazy), []);
+  for (const fixture of [
+    "AuthGate.recovery.testFixtures.tsx",
+    "playerTestFixture.tsx",
+    "__fixtures__/Mock.tsx",
+  ])
+    assert.deepEqual(check("function Listening() {}", ui + fixture), []);
+});
+
 test("reject a second declaration, including wrapped components", () => {
   for (const code of [
     "export function KanjiCard() {}",
     "const KanjiCard = memo(() => null)",
+    "const KanjiCard = React.memo(React.forwardRef(() => null))",
     "const KanjiCard = () => null",
     "class KanjiCard extends Component {}",
   ]) {
@@ -60,6 +72,10 @@ test("keep separate semantics and design systems independent", () => {
   assert.deepEqual(check('<button role="checkbox" />'), []);
   assert.deepEqual(check('<input type="radio" />'), []);
   assert.deepEqual(check("<input type={checkbox} />"), []);
+  assert.deepEqual(
+    check('<input name="terms" type="checkbox" required />'),
+    [],
+  );
   assert.deepEqual(check("<p className={`reading-reader${suffix}`} />"), []);
   const path = extension + "SomeSettings.tsx";
   assert.deepEqual(check('<input type="checkbox" />', path), []);
@@ -92,6 +108,7 @@ test("only the designated owner satisfies the required implementation", () => {
   const missing = () => widgets.missing().some((m) => m.startsWith(path));
   imports(ui + "Other.tsx", code, widgets);
   imports(path, 'export { default } from "./Other";', widgets);
+  imports(path, "const KanjiCard = load()", widgets);
   assert.ok(missing());
   assert.deepEqual(imports(path, code, widgets), []);
   assert.ok(!missing());

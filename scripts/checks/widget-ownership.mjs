@@ -38,18 +38,31 @@ for (const name of [
 ])
   owners.set(name, controls + name + ".tsx");
 
+// Wrapping an inline implementation is different from loading an owner.
+function isImplementation(ts, value) {
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (!ts.isCallExpression(value)) return false;
+  const callee = value.expression;
+  const name = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : callee.text;
+  const [render] = value.arguments;
+  return (
+    (name === "memo" || name === "forwardRef") &&
+    render &&
+    isImplementation(ts, render)
+  );
+}
+
 function declaredName(ts, node) {
   if (ts.isFunctionDeclaration(node) && node.body) return node.name?.text;
   if (ts.isClassDeclaration(node)) return node.name?.text;
-  if (ts.isVariableDeclaration(node) && node.initializer) {
-    const value = node.initializer;
-    if (
-      ts.isArrowFunction(value) ||
-      ts.isFunctionExpression(value) ||
-      ts.isCallExpression(value)
-    )
-      return node.name.text;
-  }
+  if (
+    ts.isVariableDeclaration(node) &&
+    node.initializer &&
+    isImplementation(ts, node.initializer)
+  )
+    return node.name.text;
 }
 
 // Inspect exact tokens, including the arrays used to compose Coast classes.
@@ -91,10 +104,22 @@ function literal(ts, node, name) {
   return value && ts.isStringLiteralLike(value) ? value.text : undefined;
 }
 
+function isFormField(ts, node) {
+  return node.attributes.properties.some(
+    (p) =>
+      ts.isJsxAttribute(p) &&
+      ["name", "value", "required", "form"].includes(p.name.text),
+  );
+}
+
 function controlOwner(ts, node, file) {
   const tag = node.tagName.text;
   if (file.startsWith(ui + "views/")) {
-    if (tag === "input" && literal(ts, node, "type") === "checkbox")
+    if (
+      tag === "input" &&
+      literal(ts, node, "type") === "checkbox" &&
+      !isFormField(ts, node)
+    )
       return "PreferenceSwitch";
     if (tag === "button" && literal(ts, node, "role") === "switch")
       return "SwitchButton";
@@ -120,7 +145,8 @@ export function widgetCheck(ts) {
     const file = src.fileName;
     if (
       !/\.[jt]sx$/.test(file) ||
-      /(\.(test|spec)\.[jt]sx$|\/(__tests__|fixtures|qa)\/)/.test(file)
+      /(\.(test|spec)|testfixtures?)\.[jt]sx$/i.test(file) ||
+      /\/(__tests__|__fixtures__|fixtures|qa)\//.test(file)
     )
       return;
     const inExtension = file.startsWith(extension);
