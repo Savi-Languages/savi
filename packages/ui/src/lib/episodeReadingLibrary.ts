@@ -215,6 +215,7 @@ export async function prepareEpisodeReading(
   repository: ReadingRepository,
   ep: LibraryEpisode,
   requiredCue?: ReadingSentence,
+  savedSidecar?: Sidecar,
 ): Promise<ReadingRecord> {
   check(repository);
   const chosen = await chooseAudioSource(ep);
@@ -222,17 +223,24 @@ export async function prepareEpisodeReading(
   const before = chosen.revision;
   check(repository);
   let s: Sidecar;
+  let fromDownload = false;
   try {
     s = await resolveSidecar(ep);
   } catch (e) {
-    const previous = latestEpisodeReadings(
-      (await repository.list()).books,
-    ).find((b) => b.source?.episodeKey === readingEpisodeKey(ep));
-    if (previous) return (await repository.open(previous.id)).record;
-    throw e;
+    check(repository);
+    if (!savedSidecar) {
+      const previous = latestEpisodeReadings(
+        (await repository.list()).books,
+      ).find((b) => b.source?.episodeKey === readingEpisodeKey(ep));
+      if (previous) return (await repository.open(previous.id)).record;
+      throw e;
+    }
+    s = savedSidecar;
+    fromDownload = true;
   }
-  const raw = await subtitleTrack(ep);
-  const after = await audioRevision(ep).catch(() => null);
+  // Never associate an offline transcript with a live audio revision.
+  const raw = fromDownload ? null : await subtitleTrack(ep);
+  const after = fromDownload ? null : await audioRevision(ep).catch(() => null);
   check(repository);
   let document;
   try {

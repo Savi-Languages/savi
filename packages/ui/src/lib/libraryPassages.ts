@@ -20,7 +20,7 @@ import {
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
 import { ReadingStudyCache } from "./readingStudyCache";
 import { indexPassage, type Passage } from "./transcriptSearch";
-import type { AnnotatedToken } from "./types";
+import type { AnnotatedToken, Sidecar } from "./types";
 
 export interface PassageSource {
   id: string;
@@ -272,11 +272,8 @@ export async function passageDestination(
 ) {
   if (readingAccountScope() !== repository.scope)
     throw Error("Account changed. Reopen Search.");
-  let doc = source.episode
-    ? (await prepareEpisodeReading(repository, source.episode, line)).document
-    : await repository.cachedDocument(source.bookId!);
-  const openDownload = !doc && !!source.download;
-  let audio: Blob | undefined;
+  let saved: Sidecar | undefined;
+  let recording: Response | undefined;
   if (source.download) {
     const ep = source.download;
     const pair = await episodeCache
@@ -286,10 +283,17 @@ export async function passageDestination(
       const data = await pair.sidecar.json();
       if ((await episodeSidecarDigest(data)) !== source.sidecarHash)
         throw Error("This recording changed. Search again.");
-      if (!doc) doc = await buildEpisodeReading(ep, data, null, null);
-      audio = await pair.audio.blob().catch(() => undefined);
+      saved = data;
+      recording = pair.audio;
     }
   }
+  let doc = source.episode
+    ? (await prepareEpisodeReading(repository, source.episode, line, saved))
+        .document
+    : await repository.cachedDocument(source.bookId!);
+  const openDownload = !doc && !!source.download;
+  if (!doc && source.download && saved)
+    doc = await buildEpisodeReading(source.download, saved, null, null);
   if (
     !doc ||
     (!source.episode && doc.id !== source.bookId) ||
@@ -331,6 +335,9 @@ export async function passageDestination(
     if (readingAccountScope() !== repository.scope)
       throw Error("Account changed. Reopen Search.");
   }
+  const audio = await recording?.blob().catch(() => undefined);
+  if (readingAccountScope() !== repository.scope)
+    throw Error("Account changed. Reopen Search.");
   return {
     page: "reading" as const,
     bookId: doc.id,

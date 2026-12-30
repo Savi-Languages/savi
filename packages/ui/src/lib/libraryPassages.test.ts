@@ -525,7 +525,28 @@ it("pairs a live transcript only with its own download", async () => {
   }));
   const both = await load();
   expect(both).toHaveLength(1);
+  // The computer can go away after Search, before the first Reader open.
+  const offline = new ReadingRepository(undefined, new TestCache());
+  const liveRead = vi.mocked(daemonApi.getSidecar).mockClear();
+  vi.mocked(episodeCache.searchPair).mockResolvedValueOnce({
+    sidecar: Response.json({ ...data, lines: [] }),
+    audio: new Response(new Uint8Array([0])),
+  });
+  await expect(
+    passageDestination(offline, both[0], both[0].lines[0]),
+  ).rejects.toThrow(/changed/);
+  expect((await offline.listCached()).books).toHaveLength(0);
+  expect(liveRead).not.toHaveBeenCalled();
+  liveRead.mockRejectedValueOnce(Error("offline"));
+  const opened = await passageDestination(offline, both[0], both[0].lines[0]);
+  expect(liveRead).toHaveBeenCalledTimes(1);
+  expect(opened.encounter.download?.audio.size).toBe(3);
+  expect(opened.encounter.timing.sourceCue?.startMs).toBe(5000);
+  const cached = await offline.cachedDocument(opened.bookId);
+  expect(cached?.sentences[0].text).toBe("新しい文章");
+  expect(cached?.source?.audioMd5).toBeFalsy();
   const route = await passageDestination(repo, both[0], both[0].lines[0]);
+  expect(liveRead).toHaveBeenCalledTimes(2);
   expect(route.encounter.download?.audio.size).toBe(3);
   // The Reader now has a matching snapshot. An earlier browser download
   // must not displace this still-current, confirmed transcript.
