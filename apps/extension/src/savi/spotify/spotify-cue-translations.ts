@@ -50,7 +50,15 @@ export class SpotifyCueTranslations {
     private translationRunning = 0;
     private translationRetryAt = 0;
     private scope(s: SpotifyReadingSnapshot) {
-        return JSON.stringify([s.account, s.playback.identity?.id, s.sourceLang ?? s.lang, s.nativeLanguage]);
+        return JSON.stringify([
+            s.account,
+            s.playback.identity?.id,
+            s.lang,
+            s.sourceLang ?? s.lang,
+            s.nativeLanguage,
+            s.translationEnabled === true,
+            s.visible,
+        ]);
     }
     private translationKey(cue: SpotifyLine, s = this.snapshot()) {
         const index = s.lines.indexOf(cue);
@@ -58,8 +66,10 @@ export class SpotifyCueTranslations {
         return JSON.stringify([cue.text, s.lines[index - 1]?.text, s.lines[index + 1]?.text]);
     }
     translationFor(cue: SpotifyLine): string | undefined {
-        if (this.scope(this.snapshot()) !== this.translationScope) return undefined;
-        return this.translations.get(this.translationKey(cue))?.text;
+        const s = this.snapshot();
+        if (this.disposed() || !s.visible || !s.translationEnabled || this.scope(s) !== this.translationScope)
+            return undefined;
+        return this.translations.get(this.translationKey(cue, s))?.text;
     }
     updateEnglish(
         s: SpotifyReadingSnapshot,
@@ -109,7 +119,7 @@ export class SpotifyCueTranslations {
         const current = active ? s.lines.indexOf(active) : 0;
         const priority = Array.from(
             new Set([
-                active,
+                current >= 0 ? active : undefined,
                 ...Array.from(annotations)
                     .filter(([el]) => visible(el))
                     .map(([, info]) => info.cue),
@@ -132,24 +142,35 @@ export class SpotifyCueTranslations {
                           .join('\n')
                           .slice(0, 8000);
             const scope = this.translationScope;
-            this.translations.set(key, { state: 'pending' });
+            const pending: Translation = { state: 'pending' };
+            this.translations.set(key, pending);
+            // Opting back in or returning to a track can recreate the same scope.
+            // A response belongs only to the request that filled this slot.
+            const currentRequest = () => {
+                if (this.disposed() || this.translations.get(key) !== pending) return false;
+                const now = this.snapshot();
+                if (scope !== this.translationScope || scope !== this.scope(now)) return false;
+                // An import can replace the transcript without changing the item.
+                if (index < 0) return Array.from(annotations.values()).some((info) => info.cue === cue);
+                const line = now.lines[index];
+                return !!line && this.translationKey(line, now) === key;
+            };
             this.translationRunning++;
-            const persistentKey = TRANSLATION_CACHE_PREFIX + JSON.stringify([s.playback.identity.id, targetLang, key]);
-            void this._translateOrLoad(persistentKey, cue.text, sourceLang, targetLang, context)
+            const persistentKey = TRANSLATION_CACHE_PREFIX + JSON.stringify([scope, key]);
+            void this._translateOrLoad(persistentKey, cue.text, sourceLang, targetLang, context, currentRequest)
                 .then((text) => {
-                    if (this.disposed() || scope !== this.scope(this.snapshot()) || scope !== this.translationScope)
-                        return;
+                    if (!currentRequest()) return;
                     if (typeof text !== 'string' || !text.trim() || text.length > 12000)
                         throw Error('Translation unavailable');
                     this.translations.set(key, { state: 'ready', text: text.trim() });
                 })
                 .catch(() => {
-                    if (this.disposed() || scope !== this.scope(this.snapshot()) || scope !== this.translationScope)
-                        return;
+                    if (!currentRequest()) return;
                     this.translations.set(key, { state: 'failed' });
                     this.translationRetryAt = Date.now() + 30000;
                 })
                 .finally(() => {
+                    if (this.translations.get(key) === pending) this.translations.delete(key);
                     this.translationRunning--;
                     if (!this.disposed()) this.update();
                 });
@@ -160,7 +181,8 @@ export class SpotifyCueTranslations {
         text: string,
         sourceLang: string,
         targetLang: string,
-        context: string
+        context: string,
+        currentRequest: () => boolean
     ): Promise<string | undefined> {
         try {
             if (typeof browser !== 'undefined') {
@@ -174,7 +196,9 @@ export class SpotifyCueTranslations {
         } catch {
             // Storage is an optimization; translation can continue without it.
         }
+        if (!currentRequest()) return;
         const translated = await this.translate?.(text, sourceLang, targetLang, context);
+        if (!currentRequest()) return;
         if (typeof translated === 'string' && translated.trim() && translated.length <= 12000) {
             try {
                 if (typeof browser !== 'undefined') {

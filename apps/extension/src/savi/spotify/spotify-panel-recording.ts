@@ -31,12 +31,18 @@ export abstract class SpotifyPanelRecording {
     protected captureBusy = false;
     protected captureFinishing = false;
     protected autoCapture = false;
+    private captureEpoch = 0;
     protected autoRetryAt = 0;
     protected deliberatelyStopped = new Set<string>();
     private captureChain = Promise.resolve();
     private nextPlaybackBatch = 0;
     private invalidatedThroughBatch = 0;
     constructor(protected deps: SpotifyPanelDeps) {}
+    protected interruptCapture() {
+        // Also retire a start that has not returned its capture ID yet.
+        this.captureEpoch++;
+        void this.finishCapture();
+    }
     protected async toggleCapture() {
         if (this.captureBusy || this.captureFinishing) return;
         if (this.captureId) {
@@ -68,6 +74,7 @@ export abstract class SpotifyPanelRecording {
             return;
         }
         this.captureBusy = true;
+        const epoch = this.captureEpoch;
         this.autoRetryAt = performance.now() + 30000;
         try {
             const r = await this.deps.send({
@@ -98,6 +105,7 @@ export abstract class SpotifyPanelRecording {
                 );
             if (
                 this.disposed ||
+                this.captureEpoch !== epoch ||
                 this.state.identity?.id !== state.identity.id ||
                 (!manuallyRequested && !this.autoCapture)
             ) {

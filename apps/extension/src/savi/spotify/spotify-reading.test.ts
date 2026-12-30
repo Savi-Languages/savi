@@ -164,6 +164,162 @@ it('reuses persisted episode-and-line translations after the surface is recreate
         delete (globalThis as any).browser;
     }
 });
+it.each(['opt out', 'hide', 'stop', 'switch account', 'change item'])(
+    'stops a pending lookup before sending any transcript on %s',
+    async (change) => {
+        surface.stop();
+        let resume!: () => void;
+        const reading = new Promise<void>((resolve) => {
+            resume = resolve;
+        });
+        const get = jest.fn(async () => {
+            await reading;
+            return {};
+        });
+        const set = jest.fn();
+        const translate = jest.fn(async (text: string) => `Result ${text}`);
+        (globalThis as any).browser = { storage: { local: { get, set } } };
+        try {
+            let snap = translationSnapshot();
+            surface = new SpotifyReadingSurface(
+                () => snap,
+                () => {},
+                translate
+            );
+            surface.start();
+            surface.update();
+            expect(get).toHaveBeenCalledTimes(2);
+            if (change === 'stop') surface.stop();
+            if (change === 'opt out') snap = { ...snap, translationEnabled: false };
+            if (change === 'hide') snap = { ...snap, visible: false };
+            if (change === 'switch account') snap = { ...snap, account: 'other', lines: [] };
+            if (change === 'change item') {
+                const identity = spotifyIdentity('spotify:track:abcdefghijklmnopqrstuv');
+                snap = { ...snap, playback: { ...state, identity }, lines: [] };
+            }
+            surface.update();
+            resume();
+            await settleTranslations();
+            expect(translate).not.toHaveBeenCalled();
+            expect(set).not.toHaveBeenCalled();
+            expect(surface.translationFor(lines[0])).toBeUndefined();
+        } finally {
+            delete (globalThis as any).browser;
+        }
+    }
+);
+
+it('uses only the latest imported text when a cache lookup finishes late', async () => {
+    surface.stop();
+    let resume!: () => void;
+    const read = new Promise<void>((resolve) => {
+        resume = resolve;
+    });
+    const get = async () => {
+        await read;
+        return {};
+    };
+    const translate = jest.fn(async (text: string) => `Result ${text}`);
+    (globalThis as any).browser = { storage: { local: { get, set: jest.fn() } } };
+    try {
+        let snap = translationSnapshot();
+        surface = new SpotifyReadingSurface(
+            () => snap,
+            () => {},
+            translate
+        );
+        surface.start();
+        surface.update();
+        const replacement = { ...lines[0], text: '新しい文章です。' };
+        snap = { ...snap, lines: [replacement] };
+        surface.update();
+        resume();
+        await settleTranslations();
+        expect(translate.mock.calls.map(([text]) => text)).toEqual([replacement.text]);
+        expect(surface.translationFor(replacement)).toBe(`Result ${replacement.text}`);
+        snap = translationSnapshot();
+        surface.update();
+        await settleTranslations();
+        expect(surface.translationFor(lines[0])).toBe(`Result ${lines[0].text}`);
+    } finally {
+        delete (globalThis as any).browser;
+    }
+});
+
+it('drops replies after opt-out and supports a fresh opt-in', async () => {
+    surface.stop();
+    const pending: Array<(text: string) => void> = [];
+    const translate = jest.fn(() => new Promise<string>((resolve) => pending.push(resolve)));
+    const set = jest.fn();
+    (globalThis as any).browser = { storage: { local: { get: async () => ({}), set } } };
+    try {
+        let snap = translationSnapshot();
+        surface = new SpotifyReadingSurface(
+            () => snap,
+            () => {},
+            translate
+        );
+        surface.start();
+        surface.update();
+        await settleTranslations();
+        expect(pending).toHaveLength(2);
+        snap = { ...snap, translationEnabled: false };
+        surface.update();
+        snap = translationSnapshot();
+        surface.update();
+        pending[0]('Old first line');
+        pending[1]('Old second line');
+        await settleTranslations();
+        expect(set).not.toHaveBeenCalled();
+        expect(surface.translationFor(lines[0])).toBeUndefined();
+        expect(pending).toHaveLength(4);
+        pending[2]('New first line');
+        pending[3]('New second line');
+        await settleTranslations();
+        expect(surface.translationFor(lines[0])).toBe('New first line');
+        expect(set).toHaveBeenCalledTimes(2);
+        snap = { ...snap, translationEnabled: false };
+        surface.update();
+        expect(surface.translationFor(lines[0])).toBeUndefined();
+    } finally {
+        delete (globalThis as any).browser;
+    }
+});
+
+it('isolates stored translations by account and source language', async () => {
+    surface.stop();
+    const stored: Record<string, unknown> = {};
+    (globalThis as any).browser = {
+        storage: {
+            local: {
+                get: async (key: string) => ({ [key]: stored[key] }),
+                set: async (values: Record<string, unknown>) => Object.assign(stored, values),
+            },
+        },
+    };
+    try {
+        const open = async (account: string, sourceLang: string, result: string) => {
+            surface.stop();
+            const snap = { ...translationSnapshot(), account, sourceLang };
+            surface = new SpotifyReadingSurface(
+                () => snap,
+                () => {},
+                async () => result
+            );
+            surface.start();
+            surface.update();
+            await settleTranslations();
+            return surface.translationFor(lines[0]);
+        };
+        expect(await open('first', 'ja', 'Japanese A')).toBe('Japanese A');
+        expect(await open('second', 'ja', 'Japanese B')).toBe('Japanese B');
+        expect(await open('second', 'zh', 'Chinese B')).toBe('Chinese B');
+        expect(await open('first', 'ja', 'Unused')).toBe('Japanese A');
+    } finally {
+        delete (globalThis as any).browser;
+    }
+});
+
 it('discards an English result from a previous episode and limits translation concurrency', async () => {
     surface.stop();
     const pending: Array<(text: string) => void> = [];
@@ -190,6 +346,63 @@ it('discards an English result from a previous episode and limits translation co
     await settleTranslations();
     expect(document.querySelector('[data-savi-spotify-captions]')?.textContent).toContain('New episode translation');
 });
+it('waits for old lyric rows to change before attaching them to another track', async () => {
+    surface.stop();
+    const previous = spotifyIdentity('spotify:track:1234567890123456789012');
+    const next = spotifyIdentity('spotify:track:abcdefghijklmnopqrstuv');
+    const nextLine = { ...lines[0], text: '次の曲です。' };
+    state.identity = previous;
+    let cues = [lines[0]];
+    const translate = jest.fn(async (text: string) => `Result ${text}`);
+    surface = new SpotifyReadingSurface(
+        () => ({ ...translationSnapshot(), lines: cues }),
+        () => {},
+        translate
+    );
+    const row = document.createElement('p');
+    row.dataset.testid = 'lyrics-line';
+    row.textContent = lines[0].text;
+    document.body.append(row);
+    jest.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+        top: 10,
+        bottom: 50,
+        left: 10,
+        right: 400,
+        width: 390,
+        height: 40,
+    } as DOMRect);
+    surface.start();
+    surface.update();
+    await settleTranslations();
+    expect(row.dataset.saviCurrent).toBe('true');
+    translate.mockClear();
+    state.identity = next;
+    cues = [];
+    surface.update();
+    await settleTranslations();
+    expect(row.hasAttribute('data-savi-spotify-line')).toBe(false);
+    expect(translate).not.toHaveBeenCalled();
+    cues = [nextLine];
+    surface.update();
+    await settleTranslations();
+    const captions = document.querySelector<HTMLElement>('[data-savi-spotify-captions]')!;
+    expect(captions.hidden).toBe(false);
+    expect(captions.textContent).toContain(nextLine.text);
+    expect(translate.mock.calls.map(([text]) => text)).toEqual([nextLine.text]);
+    // Matching a later line does not identify the row at the current time.
+    cues = [nextLine, { ...lines[0], start: 3000, end: 5000 }];
+    surface.update();
+    expect(captions.hidden).toBe(false);
+    expect(row.hasAttribute('data-savi-spotify-line')).toBe(false);
+    row.textContent = nextLine.text;
+    surface.update();
+    expect(row.dataset.saviCurrent).toBe('true');
+    expect(captions.hidden).toBe(true);
+    state.identity = previous;
+    surface.update();
+    expect(row.dataset.saviCurrent).toBe('true');
+});
+
 it('translates a native paragraph that combines timed cues without inventing timing', async () => {
     surface.stop();
     const translate = jest.fn(async () => 'Today is a travel day. It is fun.');

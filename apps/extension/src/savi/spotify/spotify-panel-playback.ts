@@ -36,6 +36,7 @@ export abstract class SpotifyPanelPlayback extends SpotifyPanelRecording {
     protected selected?: SpotifyLine;
     protected followedPosition?: number;
     protected lang = '';
+    protected nativeLanguage = '';
     protected account = '';
     protected enabled = false;
     protected generation = 0;
@@ -136,17 +137,18 @@ export abstract class SpotifyPanelPlayback extends SpotifyPanelRecording {
         this.reading?.update();
         this.buttons.forEach((button, index) => {
             const text = this.reading?.translationFor(this.lines[index]);
-            let english = button.querySelector<HTMLElement>('[lang="en"]');
+            let english = button.querySelector<HTMLElement>('[data-savi-spotify-translation]');
             if (!text) {
                 english?.remove();
                 return;
             }
             if (!english) {
                 english = document.createElement('span');
-                english.lang = 'en';
+                english.dataset.saviSpotifyTranslation = '';
                 english.style.cssText = 'display:block;font-size:14px;color:#bacbd8;margin-top:4px';
                 button.append(english);
             }
+            if (english.lang !== this.nativeLanguage) english.lang = this.nativeLanguage;
             if (english.textContent !== text) english.textContent = text;
         });
         this.menuButton.textContent = this.captureId ? '● Savi · Recording' : 'Savi';

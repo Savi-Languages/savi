@@ -42,7 +42,6 @@ export class SpotifyPanel extends SpotifyPanelPlayback {
     protected reading?: SpotifyReadingSurface;
     private pauseOnHoverMode = PauseOnHoverMode.disabled;
     private translate = false;
-    private nativeLanguage = '';
     start() {
         this.host.dataset.saviSpotify = 'true';
         this.host.setAttribute('aria-label', 'Savi Spotify learning');
@@ -231,14 +230,60 @@ export class SpotifyPanel extends SpotifyPanelPlayback {
         clearTimeout(this.dwell);
         this.dwell = undefined;
     };
+    private mutedByEvent = false;
+    readonly onSettingsChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+        if (this.disposed || area !== 'local') return;
+        const relevant = Object.keys(changes).some(
+            (key) =>
+                [
+                    'saviAccount',
+                    'saviRoamingSettings',
+                    'saviMutedSites',
+                    'activeSettingsProfile',
+                    'settingsProfiles',
+                ].includes(key) ||
+                /^(?:_prof_.*_)?savi(?:SpotifyTranslations|AudioRecording|CaptureEnabled|EncounterRecording)$/.test(key)
+        );
+        if (!relevant) return;
+        if ('saviMutedSites' in changes) {
+            const list = changes.saviMutedSites.newValue;
+            this.mutedByEvent = Array.isArray(list) && list.includes(location.hostname);
+        }
+        if (this.mutedByEvent) {
+            // A slow or failed settings read must not undo an explicit mute.
+            this.configGeneration++;
+            this.muteSite();
+            return;
+        }
+        // Invalidate delayed work before the replacement settings arrive.
+        this.suspendAutomaticActions();
+        void this.configure();
+    };
+    private muteSite() {
+        this.host.hidden = true;
+        this.suspendAutomaticActions();
+        this.interruptCapture();
+    }
+    private suspendAutomaticActions() {
+        this.enabled = false;
+        this.autoCapture = false;
+        this.hoverEnabled = false;
+        this.cancelDwell();
+        this.translate = false;
+        this.reading?.update();
+    }
     private async configure() {
+        if (this.mutedByEvent) return;
         const gen = ++this.configGeneration;
         try {
-            const [settings, config] = await Promise.all([
-                this.deps.settings(),
-                this.deps.send({ command: 'savi-watch-interest-config' }),
-            ]);
+            const pendingConfig = this.deps.send({ command: 'savi-watch-interest-config' }).catch(() => undefined);
+            const settings = await this.deps.settings();
             if (this.disposed || gen !== this.configGeneration) return;
+            if (settings.muted) return this.muteSite();
+            this.host.hidden = false;
+            const config = await pendingConfig;
+            if (this.disposed || gen !== this.configGeneration) return;
+            if (!config) throw Error('Watch settings unavailable');
             if (this.account !== config.account || this.lang !== settings.lang) {
                 this.engaged = 0;
                 this.previous = undefined;
@@ -248,22 +293,20 @@ export class SpotifyPanel extends SpotifyPanelPlayback {
             }
             this.account = config.account ?? '';
             this.lang = settings.lang;
-            this.enabled = settings.enabled && Boolean(this.account) && Boolean(this.lang) && !settings.muted;
-            this.autoCapture =
-                settings.autoCapture === true && Boolean(this.account) && Boolean(this.lang) && !settings.muted;
+            this.enabled = settings.enabled && Boolean(this.account) && Boolean(this.lang);
+            this.autoCapture = settings.autoCapture === true && Boolean(this.account) && Boolean(this.lang);
             this.pauseOnHoverMode = settings.pauseOnHoverMode ?? PauseOnHoverMode.disabled;
             this.translate = settings.translate === true;
             this.nativeLanguage = settings.nativeLanguage?.trim() ?? '';
             this.hoverEnabled = config.enabled === true;
             this.mode = config.mode ?? 'watch';
             this.modeSelect.value = this.mode;
-            this.host.hidden = settings.muted;
             this.list.hidden = this.mode === 'listen';
             if (!this.account) this.notice('Sign in to the same Savi account in extension settings.');
             else if (!this.lang) this.notice('Choose your learning language in Savi settings.');
         } catch {
-            this.enabled = false;
-            this.autoCapture = false;
+            if (this.disposed || gen !== this.configGeneration) return;
+            this.suspendAutomaticActions();
             this.notice('Savi connection unavailable. Text remains readable; retry shortly.');
         }
     }

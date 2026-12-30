@@ -82,6 +82,117 @@ it('does not open an audio segment if playback pauses while capture startup is p
     );
     f.p.stop();
 });
+it.each([false, true])('stops a delayed manual start after a mute, slow local read %s', async (slowRead) => {
+    const options = { muted: false, autoCapture: false };
+    const f = await autoFixture(options);
+    let resolveStart!: (value: any) => void;
+    const originalSend = (f.p as any).deps.send;
+    (f.p as any).deps.send = (message: any) => {
+        if (message.command !== 'savi-start-capture') return originalSend(message);
+        sent.push(message);
+        return new Promise((resolve) => {
+            resolveStart = resolve;
+        });
+    };
+    try {
+        f.play();
+        await f.advance(12);
+        Array.from(f.root.querySelectorAll('button'))
+            .find((b) => b.textContent === 'Record audio')!
+            .click();
+        expect(sent.find((m) => m.command === 'savi-start-capture')?.manuallyRequested).toBe(true);
+        if (slowRead) {
+            const settings = (f.p as any).deps.settings;
+            (f.p as any).deps.settings = () => new Promise(() => {});
+            f.p.onSettingsChanged({ saviMutedSites: { newValue: ['open.spotify.com'] } }, 'local');
+            (f.p as any).deps.settings = settings;
+        } else {
+            options.muted = true;
+            f.p.onSettingsChanged({ saviMutedSites: {} }, 'local');
+            await f.advance(2);
+            expect((f.root.host as HTMLElement).hidden).toBe(true);
+            options.muted = false;
+            f.p.onSettingsChanged({ saviMutedSites: {} }, 'local');
+            await f.advance(2);
+        }
+        resolveStart({ started: true, generation: 'old', audio: { state: 'recording' } });
+        await f.advance(2);
+        expect(f.p.isCapturing()).toBe(false);
+        if (slowRead) {
+            f.p.onSettingsChanged({ saviRoamingSettings: {} }, 'local');
+            await f.advance(2);
+            expect((f.root.host as HTMLElement).hidden).toBe(true);
+            f.p.onSettingsChanged({ saviMutedSites: { newValue: [] } }, 'local');
+            await f.advance(2);
+            expect((f.root.host as HTMLElement).hidden).toBe(false);
+        }
+        expect(sent.filter((m) => m.command === 'savi-stop-capture')).toEqual([
+            expect.objectContaining({ generation: 'old' }),
+        ]);
+        expect(sent.filter((m) => m.command === 'savi-playback-state').flatMap((m) => m.ops)).not.toContainEqual(
+            expect.objectContaining({ op: 'segment-start' })
+        );
+    } finally {
+        f.p.stop();
+    }
+});
+
+it('honors site mute before a slow background reply and ignores a later stale error', async () => {
+    const options = { muted: false };
+    const f = await autoFixture(options);
+    f.play();
+    await f.advance(12);
+    expect(f.p.isCapturing()).toBe(true);
+    const originalSend = (f.p as any).deps.send;
+    let reject!: (e: Error) => void;
+    (f.p as any).deps.send = (message: any) => {
+        if (message.command !== 'savi-watch-interest-config') return originalSend(message);
+        return new Promise((_, fail) => {
+            reject = fail;
+        });
+    };
+    try {
+        options.muted = true;
+        f.p.onSettingsChanged({ saviMutedSites: {} }, 'local');
+        await f.advance(4);
+        expect(f.p.isCapturing()).toBe(false);
+        expect((f.root.host as HTMLElement).hidden).toBe(true);
+        expect(sent.filter((m) => m.command === 'savi-stop-capture')).toHaveLength(1);
+        (f.p as any).deps.send = originalSend;
+        options.muted = false;
+        f.p.onSettingsChanged({ saviMutedSites: {} }, 'local');
+        await f.advance(2);
+        reject(Error('old configuration'));
+        await f.advance(12);
+        expect((f.root.host as HTMLElement).hidden).toBe(false);
+        expect(f.p.isCapturing()).toBe(true);
+        expect(sent.filter((m) => m.command === 'savi-start-capture')).toHaveLength(2);
+    } finally {
+        f.p.stop();
+    }
+});
+
+it('uses changed recording preferences for the next item', async () => {
+    const options = { autoCapture: true };
+    const f = await autoFixture(options);
+    try {
+        f.play();
+        await f.advance(12);
+        options.autoCapture = false;
+        f.p.onSettingsChanged({ saviAudioRecording: {} }, 'local');
+        await f.advance(2);
+        expect(f.p.isCapturing()).toBe(true);
+        document.querySelector('a')!.href = '/episode/abcdefghijklmnopqrstuv';
+        await f.advance(1);
+        f.importLines();
+        await f.advance(12);
+        expect(sent.filter((m) => m.command === 'savi-stop-capture')).toHaveLength(1);
+        expect(sent.filter((m) => m.command === 'savi-start-capture')).toHaveLength(1);
+    } finally {
+        f.p.stop();
+    }
+});
+
 it('saves automatically when the media ends', async () => {
     const f = await autoFixture();
     f.play();

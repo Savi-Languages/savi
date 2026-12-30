@@ -49,6 +49,7 @@ export class SpotifyReadingSurface {
     private back = document.createElement('button');
     private style = document.createElement('style');
     private annotations = new Map<HTMLElement, Annotation>();
+    private lyricOwners = new WeakMap<HTMLElement, { id: string; text: string }>();
     private dictionary: SaviHoverDictionary;
     private id?: string;
     private active?: SpotifyLine;
@@ -230,11 +231,23 @@ export class SpotifyReadingSurface {
             this.dictionary.start();
             this.dictionaryStarted = true;
         }
+        const cue = s.lines.find(
+            (l) =>
+                l.timing === 'timed' &&
+                s.playback.positionMs !== undefined &&
+                l.start! <= s.playback.positionMs &&
+                s.playback.positionMs < l.end!
+        );
         const candidates = Array.from(document.querySelectorAll<HTMLElement>(nativeSelector)).filter((el) => {
             // Episode transcript belongs to the page. Lyrics belong to Now Playing.
-            return el.matches('[data-testid="lyrics-line"]')
-                ? s.playback.identity?.kind === 'track'
-                : spotifyIdentity(pageUrl)?.id === id;
+            if (!el.matches('[data-testid="lyrics-line"]')) return spotifyIdentity(pageUrl)?.id === id;
+            if (s.playback.identity?.kind !== 'track') return false;
+            // Now Playing can change before the old lyrics are replaced.
+            const text = cleanProviderText(el.textContent ?? '', s.lang);
+            const previous = this.lyricOwners.get(el);
+            if (previous?.text === text) return previous.id === id || cue?.text === text;
+            this.lyricOwners.set(el, { id, text });
+            return true;
         });
         for (const [el, info] of this.annotations) {
             if (
@@ -322,13 +335,6 @@ export class SpotifyReadingSurface {
                 Math.abs(this.paused.position - (s.playback.positionMs ?? this.paused.position)) > 1500)
         )
             this.paused = undefined;
-        const cue = s.lines.find(
-            (l) =>
-                l.timing === 'timed' &&
-                s.playback.positionMs !== undefined &&
-                l.start! <= s.playback.positionMs &&
-                s.playback.positionMs < l.end!
-        );
         const nativeVisible = Array.from(this.annotations.keys()).some((el) => this.visible(el));
         const moved = cue !== this.active || (nativeVisible && !this.nativeWasVisible);
         this.nativeWasVisible = nativeVisible;

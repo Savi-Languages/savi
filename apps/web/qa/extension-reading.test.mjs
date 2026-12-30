@@ -51,4 +51,23 @@ test("keeps one source across transcript changes", async (t) => {
   await expect(line).toBeVisible();
   await page.getByRole("button", { name: "Preview word hover" }).click();
   await expect(page.locator("#events")).toContainText("旅行");
+
+  // Now Playing can switch before the existing lyrics panel is repainted.
+  await page.locator('[data-testid="context-item-link"]').evaluate((link) => {
+    link.href = "https://open.spotify.com/track/abcdefghijklmnopqrstuv";
+    link.textContent = "Another synthetic track";
+  });
+  await expect(line).toHaveCount(0);
+  await expect(caption).toBeHidden();
+  const row = page.locator("#native-lyrics p").first();
+  await row.evaluate((el) => {
+    el.textContent = "次の曲です。";
+  });
+  await expect(line).toHaveText("次の曲です。");
+  await expect(
+    page.locator("#native-lyrics [data-savi-spotify-line]"),
+  ).toHaveCount(1);
+  await expect(
+    page.locator("#native-lyrics [data-savi-spotify-translation]"),
+  ).toHaveCount(0);
 });

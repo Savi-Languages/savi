@@ -2,6 +2,106 @@
 import { autoFixture, settle, sent, send, id } from './spotify-panel.testFixtures';
 import { SpotifyPanel } from './spotify-panel';
 
+async function translationFixture() {
+    const settings = { lang: 'ja', enabled: true, muted: false, translate: true, nativeLanguage: 'fr' };
+    let offline = false;
+    const reads = jest.fn(async () => ({ ...settings }));
+    const panel = new SpotifyPanel({
+        settings: reads,
+        send: async (message) => {
+            if (offline && message.command === 'savi-watch-interest-config') throw Error('offline');
+            if (message.command === 'savi-subtitle-translate') {
+                sent.push(message);
+                return { text: 'Bonjour' };
+            }
+            return send(message);
+        },
+    });
+    panel.start();
+    await settle();
+    await settle();
+    const host = document.querySelector<HTMLElement>('[data-savi-spotify]')!;
+    const root = host.shadowRoot!;
+    const attach = async (text: string) => {
+        root.querySelector('textarea')!.value = '00:00:00.000 --> 00:00:30.000\n' + text;
+        Array.from(root.querySelectorAll('button'))
+            .find((b) => b.textContent === 'Use this text')!
+            .click();
+        await jest.advanceTimersByTimeAsync(500);
+    };
+    const translations = () => sent.filter((m) => m.command === 'savi-subtitle-translate');
+    await attach('こんにちは');
+    expect(translations()).toHaveLength(1);
+    return {
+        panel,
+        settings,
+        host,
+        root,
+        attach,
+        reads,
+        translations,
+        disconnect: () => {
+            offline = true;
+        },
+    };
+}
+
+it('uses the requested subtitle language for the supplied text list', async () => {
+    const f = await translationFixture();
+    try {
+        expect(f.translations()[0].targetLang).toBe('fr');
+        const translation = f.root.querySelector<HTMLElement>('.lines button span')!;
+        expect(translation.textContent).toBe('Bonjour');
+        expect(translation.lang).toBe('fr');
+    } finally {
+        f.panel.stop();
+    }
+});
+
+it('applies a site mute even if refreshing the account fails', async () => {
+    const f = await translationFixture();
+    try {
+        f.settings.translate = false;
+        f.settings.muted = true;
+        f.disconnect();
+        jest.advanceTimersByTime(59500);
+        await settle();
+        await settle();
+        await f.attach('別の行');
+        expect(f.translations()).toHaveLength(1);
+        expect(f.host.hidden).toBe(true);
+        expect(f.root.querySelector('.lines button span')).toBeNull();
+    } finally {
+        f.panel.stop();
+    }
+});
+
+it('applies a profile opt-out without waiting for the next minute', async () => {
+    const f = await translationFixture();
+    try {
+        const notify = (key: string) => {
+            f.panel.onSettingsChanged({ [key]: {} }, 'local');
+        };
+        notify('saviSpotifyTranslation:cached-entry');
+        expect(f.reads).toHaveBeenCalledTimes(1);
+        f.settings.translate = false;
+        notify('_prof_learner_saviSpotifyTranslations');
+        await f.attach('新しい行');
+        expect(f.translations()).toHaveLength(1);
+        expect(f.reads).toHaveBeenCalledTimes(2);
+        expect(f.root.querySelector('.lines button span')).toBeNull();
+        f.settings.translate = true;
+        notify('activeSettingsProfile');
+        await jest.advanceTimersByTimeAsync(500);
+        expect(f.translations()).toHaveLength(2);
+        f.panel.stop();
+        notify('saviAccount');
+        expect(f.reads).toHaveBeenCalledTimes(3);
+    } finally {
+        f.panel.stop();
+    }
+});
+
 it('follows timed audio, scrolls the transcript on cue changes, and updates after seeks without saving interest', async () => {
     const f = await autoFixture({ autoCapture: false });
     f.root.querySelector('textarea')!.value =
