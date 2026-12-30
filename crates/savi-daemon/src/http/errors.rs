@@ -1,5 +1,24 @@
 use super::*;
 
+// ── Errors ───────────────────────────────────────────────────────────────
+//
+// The daemon's half of the repo-wide fault standard (CLAUDE.md → Errors): the
+// same `component`/`code` pair the cloud sends, so a webview showing a daemon
+// failure and one showing a cloud failure reach the learner identically.
+//
+// `code` is derived from the status when nobody sets one, which is what let
+// all 119 existing call sites join without being touched. `.at()` is how a
+// handler says something more useful than the status.
+
+#[derive(Debug, thiserror::Error)]
+#[error("{status}: {message}")]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub message: String,
+    pub component: Option<String>,
+    pub code: Option<String>,
+}
+
 impl ApiError {
     pub(super) fn of(status: StatusCode, m: impl Into<String>) -> Self {
         Self {

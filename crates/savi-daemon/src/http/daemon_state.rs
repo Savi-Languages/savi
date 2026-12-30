@@ -1,4 +1,108 @@
-use super::*;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
+
+use crate::condense::Sidecar;
+use crate::library_identity::valid_id;
+use crate::store::EventStore;
+use crate::{
+    auth_jwt, capture, capture_audio, language_packs, library_sources,
+    normalize_lang, outbox, tap, ApiError, CaptureEvent, CaptureFault,
+    CaptureWarning, EventSink, FaultSink, ServerConfig, WarnSink,
+};
+
+/// Builds the capture-audio source for a browser hint. Injected so route
+/// tests can substitute scripted sources for the real Core Audio tap.
+pub type TapFactory =
+    Box<dyn Fn(Option<&str>) -> Box<dyn tap::CaptureSource> + Send + Sync>;
+
+pub struct AppState {
+    pub store: Mutex<EventStore>,
+    pub outbox: outbox::OutboxSession,
+    /// Per-language analyzers (Level-2 lemmatization), built lazily on first
+    /// use so a non-Japanese user never loads the Japanese dictionary.
+    pub analyzers: AnalyzerRegistry,
+    pub config: ServerConfig,
+    /// Languages ambient capture may record, live.
+    ///
+    /// Seeded from `config.ambient_langs` and narrowed at runtime by
+    /// `POST /v2/config/ambient-langs`, which the desktop webview calls with
+    /// the language the user is actually studying. The daemon holds no cloud
+    /// credential, so it cannot look that up itself — the client has to push
+    /// it, exactly as it pushes JWKS to `POST /v2/auth/trust`.
+    ///
+    /// In-memory only, like trust: the daemon shares the app's process
+    /// lifetime and the webview re-pushes on every boot. If the push never
+    /// arrives (daemon running before sign-in, webview closed), the permissive
+    /// config default stands — keeping a language the user is not studying is
+    /// far cheaper than silently dropping the one they are.
+    pub ambient_langs: std::sync::RwLock<Vec<String>>,
+    /// Account-JWT trust (JWKS + pinned owner), provisioned by the desktop
+    /// webview via `POST /v2/auth/trust`. Empty until provisioned — the LAN
+    /// token is then the only accepted credential.
+    pub trust: auth_jwt::TrustState,
+    /// SV-18 daemon-side audio recording: slices the browser tap into
+    /// media-time wav segments during capture sessions.
+    pub audio_engine: capture_audio::AudioEngine,
+    pub tap_factory: TapFactory,
+    /// The single owner of system-audio taps: ambient per-process capture
+    /// normally, browser-focused during capture sessions.
+    pub tap_hub: Arc<tap::hub::TapHub>,
+    /// Epoch ms until which a browser is presumed to be actively watching, so
+    /// ambient capture must not also record it.
+    ///
+    /// Watched lines arrive steadily from the extension for as long as
+    /// somebody is watching, which makes them a heartbeat without needing a
+    /// new endpoint or a new message. See `note_browser_activity`.
+    pub browser_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Epoch ms until which SAVI ITSELF is presumed to be making sound, so
+    /// ambient must record nothing at all. Set by `POST /v2/ambient/self-audio`
+    /// — see `note_self_audio`.
+    pub self_audio_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Where a capture that CANNOT WRITE gets announced. Installed by the
+    /// desktop shell (see [`AppState::set_fault_sink`]); unset in tests and in
+    /// a headless daemon, where the message only reaches stderr.
+    pub(super) fault_sink: std::sync::OnceLock<FaultSink>,
+    /// Where suspicious-but-not-fatal capture diagnostics go (see
+    /// [`CaptureWarning`]). Installed by the desktop shell, which relays them
+    /// to the webview for a console.error + an analytics event; unset in tests
+    /// and headless, where stderr is the whole audience.
+    pub(super) warn_sink: std::sync::OnceLock<WarnSink>,
+    /// Capture ids already warned about recording nothing while the user asked
+    /// them to. `playback-state` is posted continuously while watching, and
+    /// [`AppState::report_warning`] is deliberately un-rate-limited (its other
+    /// callers fire once per finished capture), so without this one dead tap
+    /// would bury every other diagnostic under an episode's worth of noise.
+    pub(super) audio_off_warned: Mutex<std::collections::HashSet<String>>,
+    /// Where routine capture-lifecycle facts go (see [`CaptureEvent`]).
+    ///
+    /// An `Arc<OnceLock<_>>` rather than a plain field because the fault relay
+    /// captures it in a closure at `set_fault_sink` time and reads it later —
+    /// so the shell may install the two sinks in either order.
+    pub(super) event_sink: Arc<std::sync::OnceLock<EventSink>>,
+}
+
+/// A full disk fails EVERY write, and the tap delivers audio continuously — so
+/// the raw fault rate is tens per second. One alert per this window; the rest
+/// are the same news.
+const FAULT_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long one watched line vouches for the browser. Subtitle lines can be
+/// many seconds apart (a quiet scene, a pause to look a word up), so this is
+/// generous — over-suppressing ambient for a browser costs some Spotify-tab
+/// listening time, while under-suppressing double-counts a whole show.
+pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
+
+/// How long one "I am playing audio" report vouches for Savi itself.
+///
+/// Much tighter than [`BROWSER_BUSY_GRACE_MS`], because this hold suppresses
+/// EVERY process rather than one app. The webview sends an explicit release
+/// when the sound stops, so this deadline only matters when that release never
+/// arrives (a crash, a killed tab); the keepalive refreshes it every ~5 s, so
+/// the window tolerates a couple of missed pings without ever wedging ambient
+/// off for longer than this.
+pub const SELF_AUDIO_GRACE_MS: i64 = 15_000;
 
 impl AppState {
     /// Whether ambient capture may record `lang` (already normalized to its
@@ -35,13 +139,6 @@ impl AppState {
         );
     }
 
-    /// Report whether Savi itself is making sound (the reviewer speaking a
-    /// card, the re-listen player). `true` refreshes a short hold; `false`
-    /// drops it immediately rather than waiting the hold out, so ambient
-    /// resumes the moment the utterance ends.
-    ///
-    /// The webview has to tell us: Web Speech synthesis happens entirely
-    /// inside the page and never touches the daemon or the network.
     /// Install the user-facing alert channel. Idempotent; first call wins.
     ///
     /// Rate-limits here rather than in the shell, so every producer gets the
@@ -134,6 +231,13 @@ impl AppState {
         }
     }
 
+    /// Report whether Savi itself is making sound (the reviewer speaking a
+    /// card, the re-listen player). `true` refreshes a short hold; `false`
+    /// drops it immediately rather than waiting the hold out, so ambient
+    /// resumes the moment the utterance ends.
+    ///
+    /// The webview has to tell us: Web Speech synthesis happens entirely
+    /// inside the page and never touches the daemon or the network.
     pub fn note_self_audio(&self, playing: bool) {
         let until = if playing {
             savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS
@@ -343,79 +447,5 @@ impl AppState {
             .clone()
             .unwrap_or_else(|| self.config.default_lang.clone());
         normalize_lang(&raw)
-    }
-}
-
-/// Boot the ambient exposure pipeline when everything it needs exists: the
-/// `whisper` feature, a readable model file, and a platform with taps. Any
-/// missing piece disables it with one log line — capture recording is
-/// unaffected either way. The always-on hub also means the system-audio TCC
-/// prompt fires here, at daemon start, rather than at first capture.
-///
-/// A CONFIGURED-but-absent model is not a failure: the desktop shell fetches
-/// it in the background on first run, so this waits rather than deciding
-/// "off" forever at boot. The shell renames the finished file into place
-/// atomically, so seeing the path at all means the download completed.
-pub(super) fn start_ambient_if_configured(state: &Arc<AppState>) {
-    // Platforms with a real `tap` adapter. Elsewhere the hub is inert (its
-    // enumerator returns nothing), so starting the pipeline would spin a
-    // thread forever over an empty stream.
-    if !cfg!(any(target_os = "macos", target_os = "windows")) {
-        return;
-    }
-    let Some(model) = state.config.whisper_model.clone() else {
-        eprintln!("savi: ambient exposure off (no whisper model configured)");
-        return;
-    };
-
-    if model.exists() {
-        start_ambient_with_model(state, &model);
-        return;
-    }
-
-    eprintln!(
-        "savi: ambient exposure waiting for a model at {}",
-        model.display()
-    );
-    let state = state.clone();
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(MODEL_POLL_EVERY);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            if model.exists() {
-                start_ambient_with_model(&state, &model);
-                return;
-            }
-        }
-    });
-}
-
-/// Start the pipeline against a model that is present on disk.
-fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
-    #[cfg(feature = "whisper")]
-    {
-        let transcriber = match transcribe::WhisperTranscriber::new(model) {
-            Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
-            Err(e) => {
-                eprintln!("savi: ambient exposure off ({e})");
-                return;
-            }
-        };
-        let events = state.tap_hub.start_ambient();
-        // Leaked deliberately: the pipeline lives for the daemon's lifetime.
-        std::mem::forget(ambient::start_ambient_engine(
-            state.clone(),
-            transcriber,
-            events,
-        ));
-        eprintln!("savi: ambient exposure ON (model {})", model.display());
-    }
-    #[cfg(not(feature = "whisper"))]
-    {
-        let _ = (state, model);
-        eprintln!(
-            "savi: ambient exposure off (built without the whisper feature)"
-        );
     }
 }

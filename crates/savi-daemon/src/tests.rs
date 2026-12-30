@@ -8,6 +8,7 @@ use crate::store::EventStore;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
+use savi_core::analyzer::AnalyzerRegistry;
 use savi_core::analyzer::{AnalyzedToken, Analyzer};
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::vocab::{Bucket, EventLog};
