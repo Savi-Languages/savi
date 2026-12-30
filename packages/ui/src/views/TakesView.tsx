@@ -16,6 +16,7 @@ import { daemonApi as api } from "../lib/instances";
 import { type SaviError, toSaviError } from "../lib/saviError";
 import type { EpisodeSummary, TakeSummary, TakesResponse } from "../lib/types";
 import FaultNotice from "./FaultNotice";
+import PreferenceSwitch from "./PreferenceSwitch";
 import Icon from "./Icon";
 
 interface Props {
@@ -375,27 +376,25 @@ function CaptureSelection({
                     <Icon name="trash" size={18} />
                   </button>
 
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={take.enabled}
-                      disabled={!!busy}
-                      aria-label={`Use ${name.toLowerCase()}`}
-                      onChange={() => {
-                        edit();
-                        setFlags((prev) => {
-                          const next = { ...prev };
-                          if (
-                            saved.find((t) => t.takeId === id)?.enabled ===
-                            !take.enabled
-                          )
-                            delete next[id];
-                          else next[id] = !take.enabled;
-                          return next;
-                        });
-                      }}
-                    />
-                  </label>
+                  <PreferenceSwitch
+                    role="checkbox"
+                    checked={take.enabled}
+                    disabled={!!busy}
+                    label={`Use ${name.toLowerCase()}`}
+                    onChange={(enabled) => {
+                      edit();
+                      setFlags((prev) => {
+                        const next = { ...prev };
+                        if (
+                          saved.find((t) => t.takeId === id)?.enabled ===
+                          enabled
+                        )
+                          delete next[id];
+                        else next[id] = enabled;
+                        return next;
+                      });
+                    }}
+                  />
                 </div>
                 <CoverageBar
                   ranges={take.coveredRanges}

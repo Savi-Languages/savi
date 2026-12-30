@@ -5,7 +5,6 @@ import Checkbox from '@mui/material/Checkbox';
 import MenuItem from '@mui/material/MenuItem';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
-import Switch from '@mui/material/Switch';
 import {
     TokenReadingAnnotation,
     TokenFrequencyAnnotation,
@@ -13,7 +12,7 @@ import {
     TokenState,
     DictionaryTrack,
 } from '@/lib/settings';
-import SwitchLabelWithHoverEffect from '../SwitchLabelWithHoverEffect';
+import SettingsSwitch from '../SettingsSwitch';
 import SettingsTextField from '../SettingsTextField';
 import {
     legacyVideoHoverAnnotationKeys,
@@ -167,17 +166,12 @@ export function AnnotationTriggers({
                             updateTrack({ dictionaryTokenReadingAnnotation })
                         }
                     />
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={selectedDictionary.dictionaryDisplayIgnoredTokenReadings}
-                                onChange={(e) => {
-                                    updateTrack({ dictionaryDisplayIgnoredTokenReadings: e.target.checked });
-                                }}
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('settings.dictionaryDisplayIgnoredTokenReadings')}
-                        labelPlacement="start"
+                        checked={selectedDictionary.dictionaryDisplayIgnoredTokenReadings}
+                        onChange={(checked) => {
+                            updateTrack({ dictionaryDisplayIgnoredTokenReadings: checked });
+                        }}
                     />
                     <SettingsRadioGroup<DictionaryTrack['dictionaryTokenFrequencyAnnotation']>
                         labelComponent="legend"
@@ -205,26 +199,20 @@ export function AnnotationTriggers({
             )}
             {!supportsDictionaryTokenAnnotationConfig && (
                 <>
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={selectedDictionary.dictionaryColorizeOnHoverOnly}
-                                onChange={(e) => {
-                                    const onHoverEnabled = e.target.checked;
-                                    updateTrack({
-                                        dictionaryColorizeOnHoverOnly: onHoverEnabled,
-                                        dictionaryTokenAnnotationConfig: withTokenAnnotationsHoverEnabled(
-                                            selectedDictionary.dictionaryTokenAnnotationConfig,
-                                            'video',
-                                            legacyVideoHoverAnnotationKeys,
-                                            onHoverEnabled
-                                        ),
-                                    });
-                                }}
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('settings.dictionaryColorizeOnHoverOnly')}
-                        labelPlacement="start"
+                        checked={selectedDictionary.dictionaryColorizeOnHoverOnly}
+                        onChange={(onHoverEnabled) => {
+                            updateTrack({
+                                dictionaryColorizeOnHoverOnly: onHoverEnabled,
+                                dictionaryTokenAnnotationConfig: withTokenAnnotationsHoverEnabled(
+                                    selectedDictionary.dictionaryTokenAnnotationConfig,
+                                    'video',
+                                    legacyVideoHoverAnnotationKeys,
+                                    onHoverEnabled
+                                ),
+                            });
+                        }}
                     />
                     <HighlightOnHoverSwitch selectedDictionary={selectedDictionary} updateTrack={updateTrack} />
                 </>
@@ -236,17 +224,12 @@ export function AnnotationTriggers({
 export function HighlightOnHoverSwitch({ selectedDictionary, updateTrack }: TrackEditorProps) {
     const { t } = useTranslation();
     return (
-        <SwitchLabelWithHoverEffect
-            control={
-                <Switch
-                    checked={selectedDictionary.dictionaryHighlightOnHover}
-                    onChange={(e) => {
-                        updateTrack({ dictionaryHighlightOnHover: e.target.checked });
-                    }}
-                />
-            }
+        <SettingsSwitch
             label={t('settings.dictionaryHighlightOnHover')}
-            labelPlacement="start"
+            checked={selectedDictionary.dictionaryHighlightOnHover}
+            onChange={(checked) => {
+                updateTrack({ dictionaryHighlightOnHover: checked });
+            }}
         />
     );
 }

@@ -9,6 +9,7 @@
 // a <details> because most people should never need it and the two who do will
 // go looking.
 
+import PreferenceSwitch from "./PreferenceSwitch";
 import { SettingsCard } from "./SettingsCard";
 import { useEffect, useState } from "react";
 import { toSaviError } from "../lib/saviError";
@@ -164,21 +165,22 @@ function Toggle({
   onChange(v: boolean): void;
 }) {
   return (
-    <label className="flex items-start gap-3 text-sm">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 size-4 accent-[var(--color-accent)]"
-      />
+    <PreferenceSwitch
+      className="flex items-start gap-3 text-sm"
+      role="checkbox"
+      inputFirst
+      inputClassName="mt-0.5 size-4 accent-[var(--color-accent)]"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    >
       <span className="min-w-0 flex-1">
         <span className="block text-text">{label}</span>
         {hint !== undefined && (
           <span className="block text-xs text-muted">{hint}</span>
         )}
       </span>
-    </label>
+    </PreferenceSwitch>
   );
 }
 

@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import SettingsRadioGroup from '../SettingsRadioGroup';
-import Switch from '@mui/material/Switch';
 import { TokenMatchStrategy, TokenMatchStrategyPriority, DictionaryTrack } from '@/lib/settings';
-import SwitchLabelWithHoverEffect from '../SwitchLabelWithHoverEffect';
+import SettingsSwitch from '../SettingsSwitch';
 import SettingsSection from '../SettingsSection';
 import type { TrackEditorProps } from './types';
 
@@ -53,17 +52,12 @@ export function MatchSettings({
         selectedDictionary.dictionaryAnkiSentenceTokenMatchStrategy
     );
     const renderDictionaryMatchAcrossScripts = () => (
-        <SwitchLabelWithHoverEffect
-            control={
-                <Switch
-                    checked={selectedDictionary.dictionaryMatchAcrossScripts}
-                    onChange={(e) => {
-                        updateTrack({ dictionaryMatchAcrossScripts: e.target.checked });
-                    }}
-                />
-            }
+        <SettingsSwitch
             label={t('settings.dictionaryMatchAcrossScripts')}
-            labelPlacement="start"
+            checked={selectedDictionary.dictionaryMatchAcrossScripts}
+            onChange={(checked) => {
+                updateTrack({ dictionaryMatchAcrossScripts: checked });
+            }}
         />
     );
 

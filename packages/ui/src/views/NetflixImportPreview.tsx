@@ -1,4 +1,5 @@
 import Icon from "./Icon";
+import PreferenceSwitch from "./PreferenceSwitch";
 import "../coast/viewing.css";
 import { useMemo, useState } from "react";
 import NetflixAiReview, { type NetflixAiReviewProps } from "./NetflixAiReview";
@@ -97,14 +98,13 @@ export default function NetflixImportPreview({
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <label>
+        <PreferenceSwitch
+          role="checkbox"
+          checked={reviewOnly}
+          onChange={setReviewOnly}
+        >
           Needs review only
-          <input
-            type="checkbox"
-            checked={reviewOnly}
-            onChange={(e) => setReviewOnly(e.target.checked)}
-          />
-        </label>
+        </PreferenceSwitch>
       </div>
       {visible.length === 0 && (
         <p className="text-sm text-muted">No shows match this filter.</p>
@@ -308,45 +308,41 @@ export default function NetflixImportPreview({
                           {["needs-capture-match", "already-captured"].includes(
                             r.status,
                           ) && (
-                            <label
+                            <PreferenceSwitch
+                              role="checkbox"
+                              inputFirst
                               className={
                                 "flex min-h-11 items-center gap-2 text-xs " +
                                 "text-muted"
                               }
+                              disabled={busy}
+                              checked={!!r.overrideCapture}
+                              onChange={(checked) =>
+                                onOverrideCapture(index, checked)
+                              }
                             >
-                              <input
-                                type="checkbox"
-                                disabled={busy}
-                                checked={!!r.overrideCapture}
-                                onChange={(e) =>
-                                  onOverrideCapture(index, e.target.checked)
-                                }
-                              />
                               I checked my captured watches on this date and
                               this is a different watch.
-                            </label>
+                            </PreferenceSwitch>
                           )}
                           {![
                             "already-captured",
                             "already-imported",
                             "queued",
                           ].includes(r.status) && (
-                            <label
+                            <PreferenceSwitch
+                              role="checkbox"
+                              inputFirst
                               className={
                                 "flex min-h-11 items-center gap-2 text-xs " +
                                 "text-muted"
                               }
+                              disabled={busy}
+                              checked={!!r.skip}
+                              onChange={(checked) => onSkip(index, checked)}
                             >
-                              <input
-                                type="checkbox"
-                                disabled={busy}
-                                checked={!!r.skip}
-                                onChange={(e) =>
-                                  onSkip(index, e.target.checked)
-                                }
-                              />
                               Skip this record
-                            </label>
+                            </PreferenceSwitch>
                           )}
                         </td>
                       </tr>

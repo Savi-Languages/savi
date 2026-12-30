@@ -6,6 +6,7 @@ import {
   type CardSection,
 } from "../lib/reviewCard";
 import Icon from "./Icon";
+import PreferenceSwitch from "./PreferenceSwitch";
 import ReadingDialog from "./ReadingDialog";
 import "../coast/book-details.css";
 import "../coast/card-preferences.css";
@@ -32,28 +33,26 @@ function AudioPreference({
   const [enabled, setEnabled] = useState(initial);
   const [failed, setFailed] = useState(false);
   return (
-    <label>
+    <PreferenceSwitch
+      role="checkbox"
+      label={label}
+      checked={enabled}
+      onChange={(next) => {
+        try {
+          localStorage.setItem(storageKey, next ? "on" : "off");
+          setEnabled(next);
+          setFailed(false);
+        } catch {
+          setFailed(true);
+        }
+      }}
+    >
       <span>
         {label}
         {hint && <small>{hint}</small>}
         {failed && <small role="alert">Couldn’t save this preference.</small>}
       </span>
-      <input
-        type="checkbox"
-        aria-label={label}
-        checked={enabled}
-        onChange={(e) => {
-          const next = e.target.checked;
-          try {
-            localStorage.setItem(storageKey, next ? "on" : "off");
-            setEnabled(next);
-            setFailed(false);
-          } catch {
-            setFailed(true);
-          }
-        }}
-      />
-    </label>
+    </PreferenceSwitch>
   );
 }
 
@@ -72,14 +71,14 @@ export default function CardPreferences({
 }) {
   function row(key: CardSection) {
     return (
-      <label key={key}>
+      <PreferenceSwitch
+        key={key}
+        role="checkbox"
+        checked={value[key]}
+        onChange={(checked) => onChange({ ...value, [key]: checked })}
+      >
         <span>{key === "audio" ? "Original audio" : cardSections[key]}</span>
-        <input
-          type="checkbox"
-          checked={value[key]}
-          onChange={(e) => onChange({ ...value, [key]: e.target.checked })}
-        />
-      </label>
+      </PreferenceSwitch>
     );
   }
   return (

@@ -1,4 +1,5 @@
 import Icon from "./Icon";
+import PreferenceSwitch from "./PreferenceSwitch";
 import { SheetAction } from "./SheetAction";
 import "../coast/recording-words.css";
 import LoadingLabel from "./LoadingLabel";
@@ -246,33 +247,33 @@ export default function EpisodeDiscoveryPanel({
           hover picks. Resets at 00:00 UTC.
         </p>
       </div>
-      <label className="discovery-toggle">
-        <input
-          type="checkbox"
-          aria-label="Find extra words when I open episode review"
-          aria-describedby="discovery-privacy"
-          className="mt-1"
-          checked={status?.enabled ?? false}
-          disabled={busy || saving || !status}
-          onChange={async (e) => {
-            const value = e.target.checked;
-            const previous = status;
-            setSaving(true);
-            setStatus((s) => (s ? { ...s, enabled: value } : s));
-            setError("");
-            try {
-              await api.putSetting("saviEpisodeDiscoveries", value, Date.now());
-              await refresh();
-            } catch (cause) {
-              setStatus(previous);
-              setError(String(cause));
-            } finally {
-              setSaving(false);
-            }
-          }}
-        />
+      <PreferenceSwitch
+        className="discovery-toggle"
+        role="checkbox"
+        inputFirst
+        label="Find extra words when I open episode review"
+        describedBy="discovery-privacy"
+        inputClassName="mt-1"
+        checked={status?.enabled ?? false}
+        disabled={busy || saving || !status}
+        onChange={async (value) => {
+          const previous = status;
+          setSaving(true);
+          setStatus((s) => (s ? { ...s, enabled: value } : s));
+          setError("");
+          try {
+            await api.putSetting("saviEpisodeDiscoveries", value, Date.now());
+            await refresh();
+          } catch (cause) {
+            setStatus(previous);
+            setError(String(cause));
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
         <span>Find extra words on open</span>
-      </label>
+      </PreferenceSwitch>
       {status && (
         <div className="mt-4 space-y-3">
           {choices.length ? (

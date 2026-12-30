@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
+import { widgetCheck } from "./widget-ownership.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const ts = createRequire(
@@ -62,10 +63,12 @@ export function forbidden(file, spec) {
   );
 }
 
-export function imports(file, text) {
+export function imports(file, text, widgets) {
   const issues = [];
   const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const checkWidget = widgets?.forFile(src, issues);
   function visit(node) {
+    checkWidget?.(node);
     let arg;
     if (
       ts.isCallExpression(node) &&
@@ -120,6 +123,7 @@ export function scan() {
     ),
   );
   const issues = crateIssues(packages);
+  const widgets = widgetCheck(ts);
   const files = execFileSync(
     "git",
     [
@@ -166,10 +170,11 @@ export function scan() {
       }
     } else {
       checked++;
-      issues.push(...imports(file, text));
+      issues.push(...imports(file, text, widgets));
     }
   }
   if (!checked) throw Error("No workspace source files found");
+  issues.push(...widgets.missing());
   console.log("Checked", checked, "JS/TS files and", packages.length, "crates");
   return issues;
 }

@@ -10,7 +10,6 @@ import MenuItem from '@mui/material/MenuItem';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import Switch from '@mui/material/Switch';
 import MuiAlert from '@mui/material/Alert';
 import {
     DictionaryTrack,
@@ -22,7 +21,7 @@ import {
     Profile,
 } from '@/lib/settings';
 import { Yomitan } from '@/lib/yomitan/yomitan';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import SettingsTextField from './SettingsTextField';
 import { DictionaryLocalTokenInput, DictionaryProvider, DictionaryTokenRecord } from '@/lib/dictionary-db';
 import { ensureStoragePersisted, HAS_LETTER_REGEX, humanReadableTime, localizedDate } from '@/lib/util';
@@ -319,17 +318,10 @@ const DictionaryImport: React.FC<Props> = ({
                 {!isPreviewRequiredBeforeImport && (
                     <DialogContent sx={{ flexShrink: 0 }}>
                         <Stack spacing={1}>
-                            <SwitchLabelWithHoverEffect
-                                control={
-                                    <Switch
-                                        checked={importClipboardState === TokenState.IGNORED}
-                                        onChange={(e) =>
-                                            setImportClipboardState(e.target.checked ? TokenState.IGNORED : null)
-                                        }
-                                    />
-                                }
+                            <SettingsSwitch
                                 label={t('settings.dictionaryImportClipboardIgnored')}
-                                labelPlacement="start"
+                                checked={importClipboardState === TokenState.IGNORED}
+                                onChange={(checked) => setImportClipboardState(checked ? TokenState.IGNORED : null)}
                             />
                             <SettingsTextField
                                 select

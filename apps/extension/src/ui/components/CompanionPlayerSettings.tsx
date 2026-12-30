@@ -1,10 +1,9 @@
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { AsbplayerSettings, SubtitleListPreference } from '@/lib/settings';
 import SettingsTextField from './SettingsTextField';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 
 interface Props {
     settings: Pick<AsbplayerSettings, 'streamingAppUrl' | 'streamingSubtitleListPreference'>;
@@ -34,20 +33,15 @@ export default function CompanionPlayerSettings({ settings, onSettingChanged, in
                     Opens the separate asbplayer subtitle/player app. This is an optional upstream integration, separate
                     from your Savi account and Savi web app.
                 </Typography>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={autoOpen}
-                            onChange={() =>
-                                onSettingChanged(
-                                    'streamingSubtitleListPreference',
-                                    autoOpen ? SubtitleListPreference.noSubtitleList : SubtitleListPreference.app
-                                )
-                            }
-                        />
-                    }
+                <SettingsSwitch
                     label="Open the companion subtitle list when loading subtitles"
-                    labelPlacement="start"
+                    checked={autoOpen}
+                    onChange={() =>
+                        onSettingChanged(
+                            'streamingSubtitleListPreference',
+                            autoOpen ? SubtitleListPreference.noSubtitleList : SubtitleListPreference.app
+                        )
+                    }
                 />
                 {!insideApp && (
                     <SettingsTextField

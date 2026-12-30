@@ -14,8 +14,7 @@ import TextField from '@mui/material/TextField';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import makeStyles from '@mui/styles/makeStyles';
-import Switch from '@mui/material/Switch';
-import LabelWithHoverEffect from '@/ui/components/LabelWithHoverEffect';
+import SettingsSwitch from '@/ui/components/SettingsSwitch';
 import { ConfirmedVideoDataSubtitleTrack, VideoDataSubtitleTrack, VideoDataUiOpenReason } from '@/lib';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -310,16 +309,12 @@ export default function VideoDataSyncDialog({
                         {threeSubtitleTrackSelectors}
                         {!hideRememberTrackPreferenceToggle && (
                             <Grid item>
-                                <LabelWithHoverEffect
-                                    control={
-                                        <Switch
-                                            checked={shouldRememberTrackChoices}
-                                            onChange={handleRememberTrackChoices}
-                                            color="primary"
-                                        />
-                                    }
+                                <SettingsSwitch
+                                    variant="plain"
                                     label={t('extension.videoDataSync.rememberTrackPreference')}
-                                    labelPlacement="start"
+                                    checked={shouldRememberTrackChoices}
+                                    onChange={handleRememberTrackChoices}
+                                    color="primary"
                                     style={{
                                         display: 'flex',
                                         marginLeft: 'auto',

@@ -7,6 +7,7 @@ import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import { NUM_TOKEN_STATUSES, TokenStatus, DictionaryTrack } from '@/lib/settings';
 import { Anki } from '@/lib/anki';
+import SettingsNumberField from '../SettingsNumberField';
 import SettingsTextField from '../SettingsTextField';
 import SettingsSection from '../SettingsSection';
 import type { CacheSettingHelper, TrackEditorProps } from './types';
@@ -106,21 +107,19 @@ export function AnkiSettings({
                     )}
                 />
             ))}
-            <SettingsTextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.dictionaryAnkiMatureCutoff')}
                 value={selectedDictionary.dictionaryAnkiMatureCutoff}
                 helperText={getHelperTextForCacheSettingsDependencies(
                     t('settings.dictionaryAnkiMatureCutoff'),
                     'dictionaryAnkiMatureCutoff'
                 )}
-                color="primary"
-                onChange={(e) => {
-                    updateTrack({ dictionaryAnkiMatureCutoff: Number(e.target.value) });
+                onChange={(value) => {
+                    updateTrack({ dictionaryAnkiMatureCutoff: value });
                 }}
-                slotProps={{
-                    htmlInput: { min: 1, max: 36500, step: 1 },
-                }}
+                min={1}
+                max={36500}
+                step={1}
             />
             <SettingsRadioGroup<DictionaryTrack['dictionaryAnkiTreatSuspended']>
                 labelComponent="legend"

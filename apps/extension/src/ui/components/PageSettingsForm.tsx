@@ -7,9 +7,8 @@ import DialogActions from '@mui/material/DialogActions';
 import Button from '@mui/material/Button';
 import TextField from './SettingsTextField';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Alert from '@mui/material/Alert';
-import LabelWithHoverEffect from './LabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import { pageMetadata } from '@/lib/pages';
 import ListField from './ListField';
 import SettingsTextField from './SettingsTextField';
@@ -150,47 +149,31 @@ const DefaultPageSettingsForm = ({
                         onChange={(e) => handleOverrideFieldChanged('syncAllowedAtHash', e.target.value)}
                     />
                     {additionalControls}
-                    <LabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={
-                                    overrides?.searchShadowRootsForVideoElements ??
-                                    defaultPageConfig.searchShadowRootsForVideoElements ??
-                                    false
-                                }
-                                onChange={(e) =>
-                                    handleOverrideFieldChanged('searchShadowRootsForVideoElements', e.target.checked)
-                                }
-                            />
-                        }
+                    <SettingsSwitch
+                        variant="plain"
                         label={t('extension.settings.pages.searchShadowRootsForVideoElements')}
-                        labelPlacement="start"
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={
-                                    overrides?.allowVideoElementsWithBlankSrc ??
-                                    defaultPageConfig.allowVideoElementsWithBlankSrc ??
-                                    false
-                                }
-                                onChange={(e) =>
-                                    handleOverrideFieldChanged('allowVideoElementsWithBlankSrc', e.target.checked)
-                                }
-                            />
+                        checked={
+                            overrides?.searchShadowRootsForVideoElements ??
+                            defaultPageConfig.searchShadowRootsForVideoElements ??
+                            false
                         }
+                        onChange={(checked) => handleOverrideFieldChanged('searchShadowRootsForVideoElements', checked)}
+                    />
+                    <SettingsSwitch
+                        variant="plain"
                         label={t('extension.settings.pages.allowVideoElementsWithBlankSrc')}
-                        labelPlacement="start"
-                    />
-                    <LabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={overrides?.autoSyncEnabled ?? defaultPageConfig.autoSyncEnabled ?? false}
-                                onChange={(e) => handleOverrideFieldChanged('autoSyncEnabled', e.target.checked)}
-                            />
+                        checked={
+                            overrides?.allowVideoElementsWithBlankSrc ??
+                            defaultPageConfig.allowVideoElementsWithBlankSrc ??
+                            false
                         }
+                        onChange={(checked) => handleOverrideFieldChanged('allowVideoElementsWithBlankSrc', checked)}
+                    />
+                    <SettingsSwitch
+                        variant="plain"
                         label={t('extension.settings.pages.autoSyncEnabled')}
-                        labelPlacement="start"
+                        checked={overrides?.autoSyncEnabled ?? defaultPageConfig.autoSyncEnabled ?? false}
+                        onChange={(checked) => handleOverrideFieldChanged('autoSyncEnabled', checked)}
                     />
                 </Stack>
             </DialogContent>

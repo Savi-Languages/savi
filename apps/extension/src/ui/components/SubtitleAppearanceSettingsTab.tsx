@@ -20,15 +20,15 @@ import {
     CustomStyle,
 } from '@/lib/settings';
 import Typography from '@mui/material/Typography';
-import Switch from '@mui/material/Switch';
 import Tooltip from './Tooltip';
 import Slider from '@mui/material/Slider';
 import Button from '@mui/material/Button';
-import SubtitleAppearanceTrackSelector from './SubtitleAppearanceTrackSelector';
+import SubtitleTrackSelector from './SubtitleTrackSelector';
 import SubtitlePreview from './SubtitlePreview';
 import Stack from '@mui/material/Stack';
+import SettingsNumberField from './SettingsNumberField';
 import SettingsTextField from './SettingsTextField';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import SettingsSection from './SettingsSection';
 import { cssStyles, CustomStyleSetting, AddCustomStyle } from './subtitle-preferences/CustomStyle';
 
@@ -107,7 +107,9 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
         <Stack spacing={1}>
             {(!extensionInstalled || extensionSupportsTrackSpecificSettings) && (
                 <>
-                    <SubtitleAppearanceTrackSelector
+                    <SubtitleTrackSelector
+                        allowAll
+                        trackCount={3}
                         track={selectedSubtitleAppearanceTrack === undefined ? 'all' : selectedSubtitleAppearanceTrack}
                         onTrackSelected={(t) => setSelectedSubtitleAppearanceTrack(t === 'all' ? undefined : t)}
                     />
@@ -140,19 +142,13 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
                 />
             )}
             {subtitleSize !== undefined && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.subtitleSize')}
                     fullWidth
                     value={subtitleSize}
-                    color="primary"
-                    onChange={(event) => handleSubtitleTextSettingChanged('subtitleSize', Number(event.target.value))}
-                    slotProps={{
-                        htmlInput: {
-                            min: 1,
-                            step: 1,
-                        },
-                    }}
+                    onChange={(value) => handleSubtitleTextSettingChanged('subtitleSize', value)}
+                    min={1}
+                    step={1}
                 />
             )}
             {subtitleThickness !== undefined && (
@@ -185,22 +181,14 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
                 />
             )}
             {subtitleOutlineThickness !== undefined && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.subtitleOutlineThickness')}
                     helperText={t('settings.subtitleOutlineThicknessHelperText')}
                     fullWidth
                     value={subtitleOutlineThickness}
-                    onChange={(event) =>
-                        handleSubtitleTextSettingChanged('subtitleOutlineThickness', Number(event.target.value))
-                    }
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            step: 0.1,
-                        },
-                    }}
-                    color="primary"
+                    onChange={(value) => handleSubtitleTextSettingChanged('subtitleOutlineThickness', value)}
+                    min={0}
+                    step={0.1}
                 />
             )}
             {subtitleShadowColor !== undefined && (
@@ -214,21 +202,13 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
                 />
             )}
             {subtitleShadowThickness !== undefined && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.subtitleShadowThickness')}
                     fullWidth
                     value={subtitleShadowThickness}
-                    onChange={(event) =>
-                        handleSubtitleTextSettingChanged('subtitleShadowThickness', Number(event.target.value))
-                    }
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            step: 0.1,
-                        },
-                    }}
-                    color="primary"
+                    onChange={(value) => handleSubtitleTextSettingChanged('subtitleShadowThickness', value)}
+                    min={0}
+                    step={0.1}
                 />
             )}
             {subtitleBackgroundColor !== undefined && (
@@ -244,22 +224,14 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
                 />
             )}
             {subtitleBackgroundOpacity !== undefined && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.subtitleBackgroundOpacity')}
                     fullWidth
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            max: 1,
-                            step: 0.1,
-                        },
-                    }}
+                    min={0}
+                    max={1}
+                    step={0.1}
                     value={subtitleBackgroundOpacity}
-                    color="primary"
-                    onChange={(event) =>
-                        handleSubtitleTextSettingChanged('subtitleBackgroundOpacity', Number(event.target.value))
-                    }
+                    onChange={(value) => handleSubtitleTextSettingChanged('subtitleBackgroundOpacity', value)}
                 />
             )}
             {subtitleFontFamily !== undefined && (
@@ -338,37 +310,26 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
 
             {subtitleBlur !== undefined && (
                 <Tooltip placement="bottom-end" title={t('settings.subtitleBlurDescription')!}>
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={subtitleBlur}
-                                onChange={(e) => {
-                                    handleSubtitleTextSettingChanged('subtitleBlur', e.target.checked);
-                                }}
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('settings.subtitleBlur')}
-                        labelPlacement="start"
+                        checked={subtitleBlur}
+                        onChange={(checked) => {
+                            handleSubtitleTextSettingChanged('subtitleBlur', checked);
+                        }}
                     />
                 </Tooltip>
             )}
 
             {selectedSubtitleAppearanceTrack === undefined && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.imageBasedSubtitleScaleFactor')}
                     placeholder="Inherited"
                     fullWidth
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            max: 1,
-                            step: 0.1,
-                        },
-                    }}
+                    min={0}
+                    max={1}
+                    step={0.1}
                     value={imageBasedSubtitleScaleFactor}
-                    color="primary"
-                    onChange={(event) => onSettingChanged('imageBasedSubtitleScaleFactor', Number(event.target.value))}
+                    onChange={(value) => onSettingChanged('imageBasedSubtitleScaleFactor', value)}
                 />
             )}
 
@@ -389,34 +350,22 @@ const SubtitleAppearanceSettingsTab: React.FC<Props> = ({
 
             {selectedSubtitleAppearanceTrack === undefined && (
                 <>
-                    <SettingsTextField
-                        type="number"
-                        color="primary"
+                    <SettingsNumberField
                         fullWidth
                         label={t('settings.subtitlePositionOffset')}
                         helperText="On Netflix and YouTube, subtitles stay above the player controls. Lower values may be limited by that clearance."
                         value={subtitlePositionOffset}
-                        slotProps={{
-                            htmlInput: {
-                                min: 0,
-                                step: 1,
-                            },
-                        }}
-                        onChange={(e) => onSettingChanged('subtitlePositionOffset', Number(e.target.value))}
+                        min={0}
+                        step={1}
+                        onChange={(value) => onSettingChanged('subtitlePositionOffset', value)}
                     />
-                    <SettingsTextField
-                        type="number"
-                        color="primary"
+                    <SettingsNumberField
                         fullWidth
                         label={t('settings.topSubtitlePositionOffset')}
                         value={topSubtitlePositionOffset}
-                        slotProps={{
-                            htmlInput: {
-                                min: 0,
-                                step: 1,
-                            },
-                        }}
-                        onChange={(e) => onSettingChanged('topSubtitlePositionOffset', Number(e.target.value))}
+                        min={0}
+                        step={1}
+                        onChange={(value) => onSettingChanged('topSubtitlePositionOffset', value)}
                     />
                     {(!extensionInstalled || extensionSupportsSubtitlesWidthSetting) && (
                         <SettingsTextField

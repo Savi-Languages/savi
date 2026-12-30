@@ -1,3 +1,4 @@
+import PreferenceSwitch from "./PreferenceSwitch";
 import ReadingDialog from "./ReadingDialog";
 import { BookMeter, BookSummary } from "./BookSummary";
 import { useRef, useState } from "react";
@@ -128,7 +129,12 @@ export default function BookAudio({
         />
       )}
       <div className="reader-study-prefs">
-        <label>
+        <PreferenceSwitch
+          label="Store audio in Drive"
+          checked={saved}
+          disabled={!audio || busy || !enabled || saved}
+          onChange={() => void sync()}
+        >
           <span>
             Store audio in Drive
             <small>
@@ -143,15 +149,7 @@ export default function BookAudio({
                       : "Keep a copy in Drive."}
             </small>
           </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Store audio in Drive"
-            checked={saved}
-            disabled={!audio || busy || !enabled || saved}
-            onChange={() => void sync()}
-          />
-        </label>
+        </PreferenceSwitch>
       </div>
       <ToolRow
         icon="cloud"

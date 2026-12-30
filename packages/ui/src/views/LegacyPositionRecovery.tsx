@@ -1,6 +1,7 @@
 import { TitleAndDescription } from "./TitleAndDescription";
 import { EpisodeCover } from "./ShowArtwork";
 import type { episodeLabel } from "../lib/episodeDisplay";
+import SwitchButton from "./SwitchButton";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 import { useState } from "react";
@@ -109,15 +110,13 @@ export default function LegacyPositionRecovery({
           Another session stopped here on this device. Restore this position
           only if it was yours.
         </p>
-        <button
+        <SwitchButton
           className="position-owner"
-          role="switch"
-          aria-checked={mine}
-          onClick={() => confirm(!mine)}
+          checked={mine}
+          onChange={confirm}
         >
           That session was mine
-          <i aria-hidden="true" />
-        </button>
+        </SwitchButton>
         {error && <p role="alert">{error}</p>}
       </ReadingDialog>
     </>

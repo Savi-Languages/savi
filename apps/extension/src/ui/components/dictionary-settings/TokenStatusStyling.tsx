@@ -17,7 +17,7 @@ import {
     TokenAnnotationConfigTarget,
     tokenAnnotationStyleValues,
 } from '@/lib/settings';
-import SwitchLabelWithHoverEffect from '../SwitchLabelWithHoverEffect';
+import SettingsSwitch from '../SettingsSwitch';
 import SettingsTextField from '../SettingsTextField';
 import { computeStyles, hex2ToPercent, percentToHex2 } from '@/lib/util';
 import { computeRichText, getAnnotationsForRender, InternalToken } from '@/lib/subtitle-annotations';
@@ -261,27 +261,22 @@ export function TokenStatusStyling({
                 </Stack>
             ) : (
                 <>
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={selectedDictionary.dictionaryColorizeFullyKnownTokens}
-                                onChange={(e) => {
-                                    const fullyKnownStatus = getFullyKnownTokenStatus();
-                                    const newConfigs = [...selectedDictionary.dictionaryTokenStatusConfig];
-
-                                    newConfigs[fullyKnownStatus] = {
-                                        ...newConfigs[fullyKnownStatus],
-                                        display: e.target.checked,
-                                    };
-                                    updateTrack({
-                                        dictionaryColorizeFullyKnownTokens: e.target.checked,
-                                        dictionaryTokenStatusConfig: newConfigs,
-                                    });
-                                }}
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('settings.dictionaryColorizeFullyKnownTokens')}
-                        labelPlacement="start"
+                        checked={selectedDictionary.dictionaryColorizeFullyKnownTokens}
+                        onChange={(checked) => {
+                            const fullyKnownStatus = getFullyKnownTokenStatus();
+                            const newConfigs = [...selectedDictionary.dictionaryTokenStatusConfig];
+
+                            newConfigs[fullyKnownStatus] = {
+                                ...newConfigs[fullyKnownStatus],
+                                display: checked,
+                            };
+                            updateTrack({
+                                dictionaryColorizeFullyKnownTokens: checked,
+                                dictionaryTokenStatusConfig: newConfigs,
+                            });
+                        }}
                     />
                     {[...Array(NUM_TOKEN_STATUSES).keys()].map((i) => {
                         const tokenStatus: TokenStatus = NUM_TOKEN_STATUSES - 1 - i;

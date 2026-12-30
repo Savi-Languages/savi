@@ -1,13 +1,13 @@
 import SettingsRadioGroup from './SettingsRadioGroup';
+import SettingsNumberField from './SettingsNumberField';
 import TextField from './SettingsTextField';
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useScreenshotDelayInput } from './useScreenshotDelayInput';
 import { useTranslation } from 'react-i18next';
-import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import { isWebmMediaFragmentSupported, PostMineAction, PostMinePlayback } from '@/lib';
 import { AsbplayerSettings } from '@/lib/settings';
-import Switch from '@mui/material/Switch';
 import Stack from '@mui/material/Stack';
 import SettingsSection from './SettingsSection';
 
@@ -16,8 +16,6 @@ interface Props {
     onSettingChanged: <K extends keyof AsbplayerSettings>(key: K, value: AsbplayerSettings[K]) => Promise<void>;
     showWebmMediaFragmentSettings?: boolean;
 }
-
-const integerValueRegex = /^-?\d+$/;
 
 const MiningSettingsTab: React.FC<Props> = ({ settings, onSettingChanged, showWebmMediaFragmentSettings = true }) => {
     const { t } = useTranslation();
@@ -40,11 +38,9 @@ const MiningSettingsTab: React.FC<Props> = ({ settings, onSettingChanged, showWe
         preferMp3,
         copyToClipboardOnMine,
     } = settings;
-    const [screenshotDelayInput, setScreenshotDelayInput] = useState(String(streamingScreenshotDelay));
-
-    useEffect(() => {
-        setScreenshotDelayInput(String(streamingScreenshotDelay));
-    }, [streamingScreenshotDelay]);
+    const screenshotDelayInput = useScreenshotDelayInput(streamingScreenshotDelay, (value) =>
+        onSettingChanged('streamingScreenshotDelay', value)
+    );
 
     return (
         <Stack spacing={1}>
@@ -73,71 +69,40 @@ const MiningSettingsTab: React.FC<Props> = ({ settings, onSettingChanged, showWe
                     { value: PostMinePlayback.pause, label: t('postMinePlayback.pause') },
                 ]}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={copyToClipboardOnMine}
-                        onChange={(event) => onSettingChanged('copyToClipboardOnMine', event.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={t('settings.copyOnMine')}
-                labelPlacement="start"
+                checked={copyToClipboardOnMine}
+                onChange={(checked) => onSettingChanged('copyToClipboardOnMine', checked)}
             />
             <SettingsSection>{t('settings.audio')}</SettingsSection>
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={recordWithAudioPlayback}
-                        onChange={(event) => onSettingChanged('recordWithAudioPlayback', event.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={t('settings.recordWithAudioPlayback')}
-                labelPlacement="start"
+                checked={recordWithAudioPlayback}
+                onChange={(checked) => onSettingChanged('recordWithAudioPlayback', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={preferMp3}
-                        onChange={(event) => onSettingChanged('preferMp3', event.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={t('settings.mp3Preference')}
-                labelPlacement="start"
+                checked={preferMp3}
+                onChange={(checked) => onSettingChanged('preferMp3', checked)}
             />
 
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.audioPaddingStart')}
                 fullWidth
                 value={audioPaddingStart}
-                color="primary"
-                onChange={(event) => onSettingChanged('audioPaddingStart', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        min: 0,
-                        step: 1,
-                    },
-                    input: {
-                        endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('audioPaddingStart', value)}
+                min={0}
+                step={1}
+                unit="ms"
             />
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.audioPaddingEnd')}
                 fullWidth
                 value={audioPaddingEnd}
-                color="primary"
-                onChange={(event) => onSettingChanged('audioPaddingEnd', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        step: 1,
-                        min: 0,
-                    },
-                    input: {
-                        endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('audioPaddingEnd', value)}
+                step={1}
+                min={0}
+                unit="ms"
             />
             <SettingsSection>{t('settings.screenshots')}</SettingsSection>
             {showWebmMediaFragmentSettings && webmCaptureSupported && (
@@ -157,148 +122,77 @@ const MiningSettingsTab: React.FC<Props> = ({ settings, onSettingChanged, showWe
                     <MenuItem value="webm">{t('settings.mediaFragmentFormatVideoClip')}</MenuItem>
                 </TextField>
             )}
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.maxImageWidth')}
                 fullWidth
                 value={maxImageWidth}
-                color="primary"
-                onChange={(event) => onSettingChanged('maxImageWidth', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        min: 0,
-                        step: 1,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('maxImageWidth', value)}
+                min={0}
+                step={1}
             />
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.maxImageHeight')}
                 fullWidth
                 value={maxImageHeight}
-                color="primary"
-                onChange={(event) => onSettingChanged('maxImageHeight', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        min: 0,
-                        step: 1,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('maxImageHeight', value)}
+                min={0}
+                step={1}
             />
             {showWebmMediaFragmentSettings && mediaFragmentFormat === 'webm' && webmCaptureSupported && (
                 <>
-                    <TextField
-                        type="number"
+                    <SettingsNumberField
                         label={t('settings.mediaFragmentTrimStart')}
                         fullWidth
                         value={mediaFragmentTrimStart}
-                        color="primary"
-                        onChange={(event) => onSettingChanged('mediaFragmentTrimStart', Number(event.target.value))}
-                        slotProps={{
-                            htmlInput: {
-                                step: 100,
-                            },
-                            input: {
-                                endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                            },
-                        }}
+                        onChange={(value) => onSettingChanged('mediaFragmentTrimStart', value)}
+                        step={100}
+                        unit="ms"
                     />
-                    <TextField
-                        type="number"
+                    <SettingsNumberField
                         label={t('settings.mediaFragmentTrimEnd')}
                         fullWidth
                         value={mediaFragmentTrimEnd}
-                        color="primary"
-                        onChange={(event) => onSettingChanged('mediaFragmentTrimEnd', Number(event.target.value))}
-                        slotProps={{
-                            htmlInput: {
-                                step: 100,
-                            },
-                            input: {
-                                endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                            },
-                        }}
+                        onChange={(value) => onSettingChanged('mediaFragmentTrimEnd', value)}
+                        step={100}
+                        unit="ms"
                     />
-                    <TextField
-                        type="number"
+                    <SettingsNumberField
                         label={t('settings.mediaFragmentMaxClipLength')}
                         fullWidth
                         value={mediaFragmentMaxClipLength}
-                        color="primary"
-                        onChange={(event) => onSettingChanged('mediaFragmentMaxClipLength', Number(event.target.value))}
-                        slotProps={{
-                            htmlInput: {
-                                min: 0,
-                                step: 1000,
-                            },
-                            input: {
-                                endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                            },
-                        }}
+                        onChange={(value) => onSettingChanged('mediaFragmentMaxClipLength', value)}
+                        min={0}
+                        step={1000}
+                        unit="ms"
                     />
                 </>
             )}
             {(!showWebmMediaFragmentSettings || mediaFragmentFormat === 'jpeg') && (
-                <TextField
-                    type="number"
+                <SettingsNumberField
                     label={t('extension.settings.screenshotCaptureDelay')}
                     fullWidth
-                    value={screenshotDelayInput}
-                    color="primary"
-                    onChange={(event) => {
-                        const value = event.target.value;
-                        setScreenshotDelayInput(value);
-
-                        if (integerValueRegex.test(value)) {
-                            onSettingChanged('streamingScreenshotDelay', Number(value));
-                        }
-                    }}
-                    onBlur={() => {
-                        if (!integerValueRegex.test(screenshotDelayInput)) {
-                            setScreenshotDelayInput(String(streamingScreenshotDelay));
-                        }
-                    }}
-                    slotProps={{
-                        htmlInput: {
-                            step: 100,
-                        },
-                        input: {
-                            endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                        },
-                    }}
+                    {...screenshotDelayInput}
+                    step={100}
+                    unit="ms"
                 />
             )}
             <SettingsSection>{t('settings.exportDialog')}</SettingsSection>
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.surroundingSubtitlesCountRadius')}
                 fullWidth
                 value={surroundingSubtitlesCountRadius}
-                color="primary"
-                onChange={(event) => onSettingChanged('surroundingSubtitlesCountRadius', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        min: 1,
-                        step: 1,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('surroundingSubtitlesCountRadius', value)}
+                min={1}
+                step={1}
             />
-            <TextField
-                type="number"
+            <SettingsNumberField
                 label={t('settings.surroundingSubtitlesTimeRadius')}
                 fullWidth
                 value={surroundingSubtitlesTimeRadius}
-                color="primary"
-                onChange={(event) => onSettingChanged('surroundingSubtitlesTimeRadius', Number(event.target.value))}
-                slotProps={{
-                    htmlInput: {
-                        min: 0,
-                        step: 1,
-                    },
-                    input: {
-                        endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                    },
-                }}
+                onChange={(value) => onSettingChanged('surroundingSubtitlesTimeRadius', value)}
+                min={0}
+                step={1}
+                unit="ms"
             />
         </Stack>
     );
