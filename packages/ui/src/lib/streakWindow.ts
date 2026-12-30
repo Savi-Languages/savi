@@ -11,12 +11,37 @@ export type WindowResult = {
   days: LocalDay[];
   current: number;
   lowerBound: boolean;
+  olderUnavailable?: boolean;
+  cachedStreak?: boolean;
 };
+
+// The caller supplies a snapshot for this account, language and local day.
+// A fresh gap always beats a previously measured uninterrupted run.
+export function retainOlderHistory(
+  fresh: WindowResult,
+  previous?: WindowResult,
+): WindowResult {
+  if (
+    !fresh.olderUnavailable ||
+    !previous ||
+    previous.days.at(-1)?.day !== fresh.days.at(-1)?.day ||
+    previous.current < fresh.days.length ||
+    (previous.current === fresh.days.length && previous.lowerBound)
+  )
+    return fresh;
+  return {
+    ...fresh,
+    current: previous.current,
+    lowerBound: previous.lowerBound,
+    cachedStreak: true,
+  };
+}
+
 export async function streakWindow(
   start: number,
   zone: string,
   read: (from: number, to: number) => Promise<EngagementBucket[]>,
-) {
+): Promise<WindowResult> {
   const today = localDayOf(start, zone);
   const end = startOfLocalDay(start, zone, 1);
   const from = startOfLocalDay(start, zone, -89);
@@ -36,7 +61,7 @@ export async function streakWindow(
       current = currentStreak([...older, ...days], today);
       lowerBound = current === older.length + days.length;
     } catch {
-      /* Preserve the directly measured lower bound. */
+      return { days, current, lowerBound, olderUnavailable: true };
     }
   }
   return { days, current, lowerBound };

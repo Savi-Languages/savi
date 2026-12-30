@@ -10,7 +10,8 @@ test.beforeEach(async ({ page }) => {
 
 test("calendar paging and activity details keep independent controls", async ({
   page,
-}) => {
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.getByRole("button", { name: /View streak calendar/ }).click();
@@ -28,6 +29,47 @@ test("calendar paging and activity details keep independent controls", async ({
   await expect(
     dialog.getByRole("button", { name: "Earlier dates" }),
   ).toBeDisabled();
+  const grid = dialog.locator(".calendar-days");
+  await expect(grid.getByRole("button")).toHaveCount(6);
+  const aligned = await grid.evaluate((el) => {
+    const headings = [...el.querySelectorAll("small")];
+    return [...el.querySelectorAll("button")].map((button, i) => {
+      const label = headings[i].getBoundingClientRect();
+      const date = button.getBoundingClientRect();
+      return date.top >= label.bottom && Math.abs(date.left - label.left) < 1;
+    });
+  });
+  expect(aligned).toEqual(Array(6).fill(true));
+  const first = grid.getByRole("button").first();
+  await first.press("Enter");
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await expect(first).toBeFocused();
+  const focus = await first.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const width = parseFloat(style.outlineWidth);
+    return { width, overhang: width + parseFloat(style.outlineOffset) };
+  });
+  expect(focus.width).toBeGreaterThan(0);
+  expect(focus.overhang).toBeLessThanOrEqual(0);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    // The navigation buttons extend into the scroll container's padding.
+    const panel = dialog.locator(".reading-dialog-body");
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: info.outputPath("calendar-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  for (let i = 0; i < 3; i++) await click("Later dates");
+  await expect(grid.locator('[aria-current="date"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await page.keyboard.press("Escape");
   await click("Activity details");
   await click("Table");

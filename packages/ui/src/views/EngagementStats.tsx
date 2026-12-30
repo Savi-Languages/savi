@@ -64,6 +64,7 @@ export default function EngagementStats({
     toMs,
     failed,
     retryStreak,
+    checking,
     streakLabel,
     report,
     error,
@@ -77,6 +78,44 @@ export default function EngagementStats({
     importedByDay,
     importedTotal,
   } = useEngagementReport(lang, rangeDays);
+  const week = streakDays.slice(-7).map((d) => ({
+    active: d.totalMs > 0,
+    label: new Date(d.day + "T12:00:00").toLocaleDateString(undefined, {
+      weekday: "short",
+    }),
+  }));
+  const stale = failed === dayKey;
+  const cachedStreak = !!history && (stale || history.cachedStreak);
+  const closeCalendar = () => setCalendar(false);
+  const calendarView =
+    calendar &&
+    (history ? (
+      <StreakCalendar
+        key={dayKey}
+        days={streakDays}
+        lowerBound={history.lowerBound}
+        olderUnavailable={history.olderUnavailable}
+        cachedStreak={cachedStreak}
+        checking={checking}
+        stale={stale}
+        retry={retryStreak}
+        streak={streak}
+        close={closeCalendar}
+      />
+    ) : (
+      <ReadingDialog sheet title="Streak calendar" onClose={closeCalendar}>
+        {stale && !checking ? (
+          <>
+            <p role="alert">Streak history unavailable.</p>
+            <button className="coast-sheet-row" onClick={retryStreak}>
+              Retry history
+            </button>
+          </>
+        ) : (
+          <p role="status">Loading history…</p>
+        )}
+      </ReadingDialog>
+    ));
 
   const rangePicker = (
     <div className="flex flex-wrap items-center gap-2">
@@ -105,40 +144,46 @@ export default function EngagementStats({
       </div>
     </div>
   );
-  if (coast && !advanced && ((loading && !report) || (error && !report))) {
+  if (coast && !advanced && !report) {
     return (
-      <CoastPage
-        page="stats"
-        onCommand={(cmd) => {
-          if (cmd === "statsBack") showDetail(false);
-        }}
-      >
-        <TimeStats
-          data={{
-            language: languageLabel(lang),
-            days: [{ amount: [0, 0, 0, 0], label: "", height: 0 }],
-            day: 0,
-            streak: "",
-            total: "",
-            average: "",
+      <>
+        <CoastPage
+          page="stats"
+          onCommand={(cmd) => {
+            if (cmd === "statsBack") showDetail(false);
+            if (cmd === "go:streak") setCalendar(true);
           }}
-          activity={detail ? <span /> : null}
-          status={
-            error ? (
-              <>
-                <p role="alert">Your learning time could not be loaded.</p>
-                <button type="button" onClick={retryReport}>
-                  Retry
-                </button>
-              </>
-            ) : (
-              <p role="status">
-                <LoadingLabel>Loading learning time…</LoadingLabel>
-              </p>
-            )
-          }
-        />
-      </CoastPage>
+        >
+          <TimeStats
+            data={{
+              language: languageLabel(lang),
+              days: [{ amount: [0, 0, 0, 0], label: "", height: 0 }],
+              day: 0,
+              streak: streakLabel,
+              total: "",
+              average: "",
+            }}
+            activity={detail ? <span /> : null}
+            week={week}
+            cachedStreak={cachedStreak}
+            status={
+              error ? (
+                <>
+                  <p role="alert">Your learning time could not be loaded.</p>
+                  <button type="button" onClick={retryReport}>
+                    Retry
+                  </button>
+                </>
+              ) : (
+                <p role="status">
+                  <LoadingLabel>Loading learning time…</LoadingLabel>
+                </p>
+              )
+            }
+          />
+        </CoastPage>
+        {calendarView}
+      </>
     );
   }
   if ((loading && !report) || (error && !report)) {
@@ -250,12 +295,6 @@ export default function EngagementStats({
         </button>
       </section>
     ) : null;
-    const week = streakDays.slice(-7).map((d) => ({
-      ...point(d),
-      label: new Date(d.day + "T12:00:00").toLocaleDateString(undefined, {
-        weekday: "short",
-      }),
-    }));
     return (
       <div className={detail ? "coast-activity" : "contents"}>
         <CoastPage
@@ -285,43 +324,13 @@ export default function EngagementStats({
             activity={activity}
             personal={<PersonalStats lang={lang} from={todayStart} to={toMs} />}
             week={week}
+            cachedStreak={cachedStreak}
             secondary="Watching"
             period={rangeDays}
             table={showTable}
           />
         </CoastPage>
-        {calendar && !history && (
-          <ReadingDialog
-            sheet
-            title="Streak calendar"
-            onClose={() => setCalendar(false)}
-          >
-            {failed === dayKey ? (
-              <>
-                <p role="alert">Streak history unavailable.</p>
-                <button
-                  className="coast-sheet-row"
-                  onClick={() => retryStreak((n) => n + 1)}
-                >
-                  Retry history
-                </button>
-              </>
-            ) : (
-              <p role="status">Loading history…</p>
-            )}
-          </ReadingDialog>
-        )}
-        {calendar && history && (
-          <StreakCalendar
-            key={dayKey}
-            days={streakDays}
-            lowerBound={history.lowerBound}
-            stale={failed === dayKey}
-            retry={() => retryStreak((n) => n + 1)}
-            streak={streak}
-            close={() => setCalendar(false)}
-          />
-        )}
+        {calendarView}
       </div>
     );
   }

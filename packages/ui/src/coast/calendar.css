@@ -72,6 +72,10 @@ dialog.reading-dialog.coast-dialog .coast-calendar button {
   font-size: 12px;
   margin-bottom: 3px;
 }
+/* The oldest page can have fewer than seven weekday headings. */
+.calendar-days button:first-of-type {
+  grid-column-start: 1;
+}
 .calendar-days span {
   width: min(42px, 94%);
   aspect-ratio: 1;
@@ -156,8 +160,9 @@ dialog.reading-dialog.coast-dialog .coast-calendar button {
   outline: 2px solid var(--coast-focus);
   outline-offset: 1px;
 }
-.calendar-days button:focus-visible {
+dialog.reading-dialog.coast-dialog .calendar-days button:focus-visible {
   outline: 2px solid var(--coast-focus);
+  outline-offset: -2px;
 }
 .calendar-days [data-active="true"] span {
   text-decoration: underline;

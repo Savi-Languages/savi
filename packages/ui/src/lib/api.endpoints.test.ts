@@ -2,6 +2,20 @@ import { makeClient } from "./api.testFixtures";
 import { describe, expect, it } from "vitest";
 import { ApiError, BASE_URL_KEY, TOKEN_KEY } from "./api";
 
+it("passes the engagement signal only to the transport", async () => {
+  const { client, calls } = makeClient();
+  const { signal } = new AbortController();
+  const params = { lang: "ja-JP", fromMs: 0, toMs: 900000, bucketMs: 60000 };
+  await client.engagementStats(params);
+  await client.engagementStats({ ...params, signal });
+  const url =
+    "http://default.local/v2/stats/engagement?" +
+    "fromMs=0&toMs=900000&lang=ja-JP&bucketMs=60000";
+  expect(calls.map((c) => c.url)).toEqual([url, url]);
+  expect(calls[0].init?.signal).toBeUndefined();
+  expect(calls[1].init?.signal).toBe(signal);
+});
+
 it("passes a capture hint only for ordinary sidecar reads", async () => {
   const { client, calls } = makeClient();
   await client.getSidecar("ep1", false, "one/a&b");

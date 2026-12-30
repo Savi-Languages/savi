@@ -170,6 +170,49 @@ export function serveReadingCoast(
     });
   }
   if (fixtureOptions.has("library") && path === "/v2/stats/engagement") {
+    if (fixtureOptions.has("streakDays")) {
+      const from = Number(url.searchParams.get("fromMs"));
+      const to = Number(url.searchParams.get("toMs"));
+      const span = Math.round((to - from) / 86400000);
+      const outage =
+        span === 640
+          ? "olderOffline"
+          : span === 90
+            ? "recentOffline"
+            : "reportOffline";
+      if (fixtureOptions.has(outage)) {
+        fixtureOptions.delete(outage);
+        return respond({ error: "Synthetic history unavailable" }, 503);
+      }
+      if (span === 640 && fixtureOptions.has("olderOnRefresh")) {
+        fixtureOptions.delete("olderOnRefresh");
+        fixtureOptions.set("olderOffline", "");
+      }
+      const n = Math.min(731, Number(fixtureOptions.get("streakDays")));
+      const buckets = Array.from({ length: n }, (_, i) => {
+        const date = new Date();
+        date.setHours(0, 0, 0, 0);
+        date.setDate(date.getDate() - i);
+        return {
+          bucketStartMs: date.getTime(),
+          kind: "watch",
+          engagedMs: 1200,
+        };
+      }).filter((b) => b.bucketStartMs >= from && b.bucketStartMs < to);
+      return respond({
+        buckets,
+        bucketMs: 900000,
+        topSources: [],
+        totals: {
+          flashcardMs: 0,
+          chatMs: 0,
+          watchMs: buckets.length * 1200,
+          relistenMs: 0,
+          listenMs: 0,
+          ambientMs: 0,
+        },
+      });
+    }
     const buckets = [12, 25, 8, 31, 17, 20, 14]
       .flatMap((minutes, index) =>
         ["listen", "watch", "flashcard"].map((kind, slot) => ({

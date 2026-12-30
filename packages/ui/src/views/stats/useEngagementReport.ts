@@ -1,5 +1,10 @@
 import { guardAccount } from "../../lib/accountSubject";
-import { streakWindow, type WindowResult } from "../../lib/streakWindow";
+import {
+  retainOlderHistory,
+  streakWindow,
+  type WindowResult,
+} from "../../lib/streakWindow";
+import { withRequestTimeout } from "../../lib/requestTimeout";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/instances";
 import { usePageSnapshot } from "../../lib/usePageSnapshot";
@@ -40,28 +45,36 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     undefined,
   );
   const [failed, markFailed] = useState("");
-  const [request, retryStreak] = useState(0);
+  const [request, setRequest] = useState(0);
+  const [checking, setChecking] = useState(true);
+  function retryStreak() {
+    if (!checking) setRequest((n) => n + 1);
+  }
   const streakDays = history?.days ?? [];
   useEffect(() => {
     let active = true;
     const guard = guardAccount(api);
-    markFailed("");
+    setChecking(true);
     void streakWindow(todayStart, timeZone, async (fromMs, toMs) => {
       guard();
       if (!active) throw Error();
-      const result = await api.engagementStats({
-        lang: lang || undefined,
-        fromMs,
-        toMs,
-      });
+      const result = await withRequestTimeout((signal) =>
+        api.engagementStats({ lang: lang || undefined, fromMs, toMs, signal }),
+      );
       guard();
       return result.buckets;
     })
       .then((result) => {
-        if (active) saveHistory(result);
+        if (!active) return;
+        guard();
+        markFailed("");
+        saveHistory(retainOlderHistory(result, history));
       })
       .catch(() => {
         if (active) markFailed(dayKey);
+      })
+      .finally(() => {
+        if (active) setChecking(false);
       });
     return () => {
       active = false;
@@ -70,11 +83,14 @@ export function useEngagementReport(lang: string, rangeDays: number) {
 
   useEffect(() => {
     let cancelled = false;
+    const guard = guardAccount(api);
     setLoading(true);
     setError(null);
-    api
-      .engagementStats({ lang: lang || undefined, fromMs, toMs })
+    withRequestTimeout((signal) =>
+      api.engagementStats({ lang: lang || undefined, fromMs, toMs, signal }),
+    )
       .then((r) => {
+        guard();
         if (!cancelled) setReport(r);
       })
       .catch((e: unknown) => {
@@ -92,7 +108,7 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     return () => {
       cancelled = true;
     };
-  }, [lang, fromMs, toMs, retry]);
+  }, [lang, fromMs, toMs, retry, setReport]);
 
   const days = useMemo<LocalDay[]>(
     () =>
@@ -129,7 +145,7 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     ? streak +
       (history.lowerBound ? "+" : "") +
       (streak === 1 ? " day" : " days")
-    : failed === dayKey
+    : failed === dayKey && !checking
       ? "Unavailable"
       : "Loading…";
   return {
@@ -139,11 +155,15 @@ export function useEngagementReport(lang: string, rangeDays: number) {
     toMs,
     failed,
     retryStreak,
+    checking,
     streakLabel,
     report,
     error,
     loading,
-    retryReport: () => setRetry((n) => n + 1),
+    retryReport: () => {
+      setRetry((n) => n + 1);
+      if (failed === dayKey || history?.olderUnavailable) retryStreak();
+    },
     days,
     hours,
     streakDays,

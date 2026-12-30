@@ -15,6 +15,9 @@ export default function StreakCalendar({
   days,
   streak,
   lowerBound,
+  olderUnavailable,
+  cachedStreak,
+  checking,
   stale,
   retry,
   close,
@@ -22,6 +25,9 @@ export default function StreakCalendar({
   days: LocalDay[];
   streak: number;
   lowerBound?: boolean;
+  olderUnavailable?: boolean;
+  cachedStreak?: boolean;
+  checking?: boolean;
   stale?: boolean;
   retry?: () => void;
   close: () => void;
@@ -52,9 +58,13 @@ export default function StreakCalendar({
   return (
     <ReadingDialog sheet title="Streak calendar" onClose={close}>
       <div className="coast-calendar">
-        {stale && (
+        {(stale || olderUnavailable) && (
           <div role="status">
-            Last synced history. <button onClick={retry}>Retry history</button>
+            {stale ? "Last synced history." : "Older history unavailable."}
+            {!stale && cachedStreak && " Last synced streak."}
+            <button disabled={checking} onClick={retry}>
+              {checking ? "Checking history…" : "Retry history"}
+            </button>
           </div>
         )}
         <div className="calendar-summary">

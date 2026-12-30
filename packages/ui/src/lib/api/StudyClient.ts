@@ -80,6 +80,7 @@ export abstract class StudyClient extends ApiSession {
     fromMs: number;
     toMs: number;
     bucketMs?: number;
+    signal?: AbortSignal;
   }): Promise<EngagementReport> {
     const q = new URLSearchParams({
       fromMs: String(params.fromMs),
@@ -90,6 +91,7 @@ export abstract class StudyClient extends ApiSession {
       q.set("bucketMs", String(params.bucketMs));
     return this.getJson<EngagementReport>(
       `/v2/stats/engagement?${q.toString()}`,
+      params.signal,
     );
   }
 

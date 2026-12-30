@@ -20,6 +20,7 @@ export function TimeStats({
   status,
   active = "time",
   week,
+  cachedStreak,
   period = 7,
   table = false,
   activity,
@@ -28,7 +29,8 @@ export function TimeStats({
 }: {
   active?: "time" | "words" | "saved";
   status?: import("react").ReactNode;
-  week?: ScreenData["days"];
+  week?: { label: string; active: boolean }[];
+  cachedStreak?: boolean;
   period?: number;
   table?: boolean;
   personal?: import("react").ReactNode;
@@ -41,6 +43,12 @@ export function TimeStats({
 }) {
   const command = useContext(StudioCommand);
   const day = data.days[data.day];
+  const strip =
+    week ??
+    data.days.map((d) => ({
+      label: d.label,
+      active: d.amount[0] > 0,
+    }));
   return (
     <div
       key={activity ? "detail" : "stats"}
@@ -74,51 +82,51 @@ export function TimeStats({
             />
           </>
         )}
+        {!activity && data.streak && (
+          <button
+            type="button"
+            className="streakCard"
+            data-command="go:streak"
+            aria-label={
+              (cachedStreak ? "Last synced streak, " : "") +
+              data.streak +
+              " View streak calendar"
+            }
+          >
+            <div className="streakBanner">
+              <span className="art streakScene" data-art="0" aria-hidden="true">
+                <Glyph name="StreakArt" />
+              </span>
+              <span className="streakHeadline">
+                <div className="flex ">
+                  <Glyph name="Flame" />
+                  {cachedStreak ? "Last synced streak" : "Current streak"}
+                </div>
+                <strong>{data.streak}</strong>
+              </span>
+              <span className="streakArrow">
+                <Glyph name="Step" />
+              </span>
+            </div>
+            <div className="weekDays">
+              {strip.map((d, i) => (
+                <span
+                  key={i}
+                  className={
+                    "weekDay " +
+                    (i === strip.length - 1 ? "now " : "") +
+                    (d.active ? "studied" : "")
+                  }
+                >
+                  <small>{d.label}</small>
+                  <i>{d.active && <Glyph name="Check" />}</i>
+                </span>
+              ))}
+            </div>
+          </button>
+        )}
         {status ?? (
           <>
-            {!activity && (
-              <button
-                type="button"
-                className="streakCard"
-                data-command="go:streak"
-                aria-label={data.streak + " View streak calendar"}
-              >
-                <div className="streakBanner">
-                  <span
-                    className="art streakScene"
-                    data-art="0"
-                    aria-hidden="true"
-                  >
-                    <Glyph name="StreakArt" />
-                  </span>
-                  <span className="streakHeadline">
-                    <div className="flex ">
-                      <Glyph name="Flame" />
-                      Current streak
-                    </div>
-                    <strong>{data.streak}</strong>
-                  </span>
-                  <span className="streakArrow">
-                    <Glyph name="Step" />
-                  </span>
-                </div>
-                <div className="weekDays">
-                  {(week ?? data.days).map((d, i) => (
-                    <span
-                      key={i}
-                      className={
-                        "weekDay " +
-                        (i === (week ?? data.days).length - 1 ? "now " : "") +
-                        (d.amount[0] ? "studied" : "")
-                      }
-                    >
-                      <small>{d.label}</small>
-                      <i>{!!d.amount[0] && <Glyph name="Check" />}</i>
-                    </span>
-                  ))}
-                </div>
-              </button>
-            )}
             <section className="timeGraph">
               <div className="flex pair ">
                 {activity ? (

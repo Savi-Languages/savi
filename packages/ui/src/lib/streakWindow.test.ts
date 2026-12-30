@@ -10,6 +10,37 @@ const active = (ms: number) => ({
 });
 const rows = (n: number) =>
   Array.from({ length: n }, (_, i) => active(today - day * i));
+
+it.each([
+  [89, 89, false, 1],
+  [90, 90, false, 2],
+  [729, 729, false, 2],
+  [730, 730, true, 2],
+  [731, 730, true, 2],
+] as const)(
+  "reports the measured streak for %i active days",
+  async (n, current, lowerBound, requests) => {
+    const read = vi.fn(async () => rows(n));
+    const result = await streakWindow(today, "UTC", read);
+    expect(result).toMatchObject({ current, lowerBound });
+    expect(result.days).toHaveLength(90);
+    expect(result.days.at(-1)?.totalMs).toBe(1200);
+    expect(read).toHaveBeenCalledTimes(requests);
+    expect(result.olderUnavailable).toBeFalsy();
+  },
+);
+
+it("distinguishes failed older history from the 730-day cap", async () => {
+  const partial = await streakWindow(today, "UTC", async (from) => {
+    if (from < today - 89 * day) throw Error("offline");
+    return rows(90);
+  });
+  expect(partial).toMatchObject({
+    current: 90,
+    lowerBound: true,
+    olderUnavailable: true,
+  });
+});
 it("counts longer runs across the 90-day boundary exactly once", async () => {
   const read = vi.fn(async () => rows(103));
   const r = await streakWindow(today, "UTC", read);
