@@ -261,7 +261,13 @@ public class PlaybackService extends PlaybackServiceTransport {
     if(intent!=null) {
       String action=intent.getAction();
       if (action == null || "resume".equals(action)) ensureForeground();
-      if("pause".equals(action))pause();else if("play".equals(action))play();
+      if (PausedMediaCard.PLAY.equals(action)) {
+        // Even a stale card must satisfy Android's foreground start deadline.
+        if (!foreground) ensureForeground();
+        if (player == null && resumable() == null) stopPlayback(false);
+        else play();
+      } else if ("pause".equals(action)) pause();
+      else if ("play".equals(action)) play();
       else if(ready && player!=null && "rewind".equals(action))
         seek(player.getCurrentPosition()-10000);
       else if(ready && player!=null && "forward".equals(action))

@@ -88,6 +88,23 @@ public class PausedMediaCardTest extends PlaybackTestFixture {
         () -> controller.getPlaybackState().getPosition() > resumed + 300);
   }
 
+  @Test public void playButtonStartsForegroundPlayback() throws Exception {
+    long paused = retire();
+    android.app.PendingIntent play = card().actions[0].actionIntent;
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      assertTrue("Play must request foreground delivery",
+          play.isForegroundService());
+    }
+    play.send();
+    waitFor("The actual card action must play",
+        () -> controller.getPlaybackState().getState()
+            == PlaybackState.STATE_PLAYING);
+    long resumed = controller.getPlaybackState().getPosition();
+    assertTrue(resumed >= paused - 100 && resumed < paused + 1500);
+    waitFor("Resumed position must advance",
+        () -> controller.getPlaybackState().getPosition() > resumed + 300);
+  }
+
   @Test public void passiveBrowseKeepsDecodedDuration() throws Exception {
     long paused = retire(true);
     MediaController original = controller;
@@ -111,11 +128,14 @@ public class PausedMediaCardTest extends PlaybackTestFixture {
 
   @Test public void changingAccountRemovesTheIdleCard() throws Exception {
     retire();
+    android.app.PendingIntent stalePlay = card().actions[0].actionIntent;
     main(() -> PlaybackService.selectOwner(context, ""));
     waitFor("Clear the previous user's notification", () -> card() == null);
     assertTrue(destroyed.await(2, TimeUnit.SECONDS));
     controller.getTransportControls().play();
-    Thread.sleep(300);
-    assertNull(PlaybackService.instance);
+    stalePlay.send();
+    Thread.sleep(600);
+    waitFor("Signed-out Play must stop", () -> PlaybackService.instance == null);
+    assertNull(card());
   }
 }
