@@ -97,6 +97,12 @@ public abstract class PlaybackTestFixture {
   }
   @After public void cleanup() throws Exception {
     releaseService();
+    // A detached card can outlive the service and affect the next test.
+    if (context.getPackageName().endsWith(".qa")) {
+      main(() -> PlaybackService.selectOwner(context, ""));
+      context.getSystemService(android.app.NotificationManager.class)
+          .cancel(4031);
+    }
   }
 
   void releaseService() throws Exception {

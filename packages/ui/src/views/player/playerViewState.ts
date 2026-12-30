@@ -4,11 +4,13 @@ import { useSearchReturn } from "../../lib/useSearchReturn";
 import type { SaviError } from "../../lib/saviError";
 import type { Sidecar } from "../../lib/types";
 import type { useCaptionMode } from "../ListeningCaptions";
+import type { PlayerViewProps } from "./playerViewTypes";
 import { useState } from "react";
 
 export function usePlayerControls(
   { sidecar, sidecarKey }: { sidecar: Sidecar | null; sidecarKey: string },
   captions: ReturnType<typeof useCaptionMode>,
+  episodeMode?: PlayerViewProps["episodeMode"],
 ) {
   const [error, setError] = useState<SaviError | null>(null);
   // Kept apart from `error` (transcript/source resolution) so recovering the
@@ -16,7 +18,8 @@ export function usePlayerControls(
   const [audioError, setAudioError] = useState<SaviError | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [listen, setListen] = useState(false);
+  const localMode = useState(false);
+  const [listen, setListen] = episodeMode ?? localMode;
   const [finding, setFinding] = useState(false);
   const findScope = "episode:" + sidecarKey;
   const dismissFind = useSearchReturn(findScope, setFinding);

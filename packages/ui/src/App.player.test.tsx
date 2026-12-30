@@ -284,6 +284,31 @@ it("promotes a different capture without replacing its audio node", () => {
   expect(oldAudio.isConnected).toBe(false);
 });
 
+it("shares the chosen mode across episode previews and returns", async () => {
+  state.realPlayer = true;
+  const first = { ...state.ep, durationMs: 90000, lineCount: 1, takeCount: 1 };
+  const second = { ...first, id: "second" };
+  const route = { page: "relisten", episode: first, view: "player" };
+  state.route = route;
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const view = render(<App accountId="a" />);
+  const button = (name: string) => view.getByRole("button", { name });
+  const visit = async (episode: LibraryEpisode) => {
+    state.route = { ...route, episode };
+    await act(async () => view.rerender(<App accountId="a" />));
+  };
+  await waitFor(() => expect(button("Read")).toBeTruthy());
+  fireEvent.click(button("Listen"));
+  await visit(second);
+  expect(button("Listen").getAttribute("aria-pressed")).toBe("true");
+  expect(getNowPlaying("a")?.episode.id).toBe(first.id);
+  fireEvent.click(button("Read"));
+  await visit(first);
+  expect(button("Read").getAttribute("aria-pressed")).toBe("true");
+  expect(play).not.toHaveBeenCalled();
+});
+
 it("keeps the successor when the library arrives after the end", async () => {
   state.realPlayer = true;
   const episode: LibraryEpisode = {
@@ -303,6 +328,7 @@ it("keeps the successor when the library arrives after the end", async () => {
   const view = render(<App accountId="a" />);
   const audio = view.container.querySelector("audio")!;
   await waitFor(() => expect(audio.getAttribute("src")).toBeTruthy());
+  fireEvent.click(view.getByRole("button", { name: "Listen" }));
   Object.defineProperties(audio, {
     duration: { value: 90 },
     readyState: { value: 4 },
@@ -318,6 +344,10 @@ it("keeps the successor when the library arrives after the end", async () => {
     episode: next,
     autoPlay: true,
   });
+  state.route = { ...state.route, episode: next };
+  await act(async () => view.rerender(<App accountId="a" />));
+  const listen = view.getByRole("button", { name: "Listen" });
+  expect(listen.getAttribute("aria-pressed")).toBe("true");
 });
 
 it("keeps the known successor while the library is still loading", () => {

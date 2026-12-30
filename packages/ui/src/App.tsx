@@ -126,6 +126,9 @@ function AppContent({
 
   const routeEpisode = isEpisodeView(route) ? route : null;
   const [handoff] = useState(() => new PlaybackHandoff());
+  // The player and its preview remount per episode. Keep the listener's
+  // Read/Listen choice across both until this account session ends.
+  const episodeMode = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const playerRoute =
     routeEpisode && routeEpisode.view !== "takes" ? routeEpisode : null;
@@ -281,6 +284,7 @@ function AppContent({
   const player = owner !== null && (
     <PlayerView
       key={playerKey(ownerIdentity, takeRevision, owner.autoPlay === true)}
+      episodeMode={episodeMode}
       episode={owner.episode}
       showKey={ownerShowKey}
       accountId={accountId}
@@ -371,6 +375,7 @@ function AppContent({
   const previewPlayer = preview && (
     <PlayerView
       key={playerKey(routeIdentity)}
+      episodeMode={episodeMode}
       episode={preview.episode}
       showKey={preview.showKey}
       accountId={accountId}

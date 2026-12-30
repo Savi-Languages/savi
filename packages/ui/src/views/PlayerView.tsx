@@ -54,6 +54,7 @@ export { playPlayerSentence } from "./player/playerTransport";
 
 export default function PlayerView({
   episode,
+  episodeMode,
   showKey,
   accountId,
   autoPlay = false,
@@ -93,7 +94,11 @@ export default function PlayerView({
     hideCompactControls,
     transcript,
   });
-  const viewState = usePlayerControls(transcript, element.captionControl);
+  const viewState = usePlayerControls(
+    transcript,
+    element.captionControl,
+    episodeMode,
+  );
   const activity = usePlayerEngagement({
     episode,
     preview,

@@ -10,6 +10,8 @@ import {
   play,
 } from "./playerTestFixture";
 import PlayerView from "../PlayerView";
+import * as audioSource from "../../lib/audioSource";
+import { configurePlaybackElement } from "../../lib/playbackElement";
 import { PlaybackHandoff } from "../../lib/playbackHandoff";
 import { positions } from "../../lib/instances";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -80,7 +82,10 @@ it("hands playback to Review and waits for Play after leaving", async () => {
   expect(media.m.paused).toBe(false);
 });
 
-async function mountPreview(source: LibraryEpisode["source"] = "drive") {
+async function mountPreview(
+  source: LibraryEpisode["source"] = "drive",
+  nativeAudio?: HTMLAudioElement,
+) {
   playerMocks.state.lineCount = 12;
   const handoff = new PlaybackHandoff();
   const owner = document.createElement("audio");
@@ -95,7 +100,7 @@ async function mountPreview(source: LibraryEpisode["source"] = "drive") {
     handoff,
   };
   const view = render(<PlayerView {...props} preview />);
-  const audio = view.container.querySelector("audio")!;
+  const audio = nativeAudio ?? view.container.querySelector("audio")!;
   const media = fakeMedia(audio);
   await flush();
   return { ...view, audio, media, ownerMedia, props };
@@ -136,14 +141,65 @@ it("preserves the preview line position on local takeover", async () => {
   expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });
 
-it("waits for a fresh gesture after Drive audio becomes ready", async () => {
+it("plays a Drive preview from the original tap", async () => {
   const { audio, ownerMedia, props } = await mountPreview();
   play();
+  expect(ownerMedia.m.paused).toBe(false);
   await flush();
-  expect(screen.getByText("Audio is ready. Tap Play to listen.")).toBeTruthy();
+  expect(audio.getAttribute("src")).toBe("blob:episode");
+  expect(audio.play).toHaveBeenCalledOnce();
+  expect(props.onPlayRequest).toHaveBeenCalledOnce();
+  expect(ownerMedia.m.paused).toBe(true);
+});
+
+it("starts native audio once at the preview position", async () => {
+  const audio = document.createElement("audio");
+  const factory = vi.fn(() => audio);
+  configurePlaybackElement(factory);
+  try {
+    const { media, ownerMedia, props, rerender } = await mountPreview(
+      "drive",
+      audio,
+    );
+    fireEvent.change(screen.getByRole("slider", { name: "Seek" }), {
+      target: { value: "51000" },
+    });
+    play();
+    expect(factory).not.toHaveBeenCalled();
+    expect(ownerMedia.m.paused).toBe(false);
+    await flush();
+    expect(props.onPlayRequest).toHaveBeenCalledOnce();
+    expect(ownerMedia.m.paused).toBe(true);
+    expect(audio.play).not.toHaveBeenCalled();
+    rerender(<PlayerView {...props} />);
+    expect(audio.getAttribute("src")).toBe("blob:episode");
+    act(() => media.metadata());
+    await flush();
+    expect(audio.play).toHaveBeenCalledOnce();
+    expect(audio.currentTime).toBe(51);
+  } finally {
+    configurePlaybackElement(null);
+  }
+});
+
+it("discards late Drive audio when preparation is cancelled", async () => {
+  const { audio, ownerMedia, props } = await mountPreview();
+  const revoke = vi.fn();
+  vi.spyOn(audioSource, "resolveAudioUrl").mockResolvedValueOnce({
+    url: "blob:cancelled",
+    revoke,
+  });
+  play();
+  act(() => props.handoff.cancel());
+  await flush();
+  expect(revoke).toHaveBeenCalledOnce();
   expect(audio.play).not.toHaveBeenCalled();
   expect(ownerMedia.m.paused).toBe(false);
+  expect(props.onPlayRequest).not.toHaveBeenCalled();
+});
 
+it("allows a retry if the browser requires a fresh gesture", async () => {
+  const { audio, ownerMedia, props } = await mountPreview();
   vi.mocked(audio.play).mockRejectedValueOnce(
     new DOMException("Gesture required", "NotAllowedError"),
   );

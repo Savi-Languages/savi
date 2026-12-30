@@ -209,7 +209,8 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
     try {
       // Android 15+ grants audio focus only to a top app or a foreground
       // service. SystemUI cold Play must promote BEFORE requesting focus.
-      startForegroundService(new Intent(this, PlaybackService.class).setAction("resume"));
+      if (!foreground) startForegroundService(
+          new Intent(this, PlaybackService.class).setAction("resume"));
       ensureForeground(); session.setActive(true);
       if (getSystemService(AudioManager.class).requestAudioFocus(focus)
           == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true;
@@ -273,7 +274,8 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
     nm.createNotificationChannel(
         new NotificationChannel(
             "savi-playback", "Soak playback", NotificationManager.IMPORTANCE_LOW));
-    session = new MediaSession(this, "Soak");
+    PlaybackResume saved=resumable();
+    session = PausedMediaCard.acquire(this, saved);
     session.setCallback(
         new MediaSession.Callback() {
           @Override public void onSeekTo(long position){seek(position);}
@@ -316,10 +318,10 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
             .build();
     // SystemUI binds at boot to browse recents. This must neither autoplay nor
     // start a foreground service (background starts may be prohibited).
-    PlaybackResume saved=resumable();
     if (saved != null) {
       restoreMetadata(saved);
-      metadata();
+      // A retained card knows the decoded duration, even for an untagged file.
+      if (session.getController().getMetadata() == null) metadata();
       session.setPlaybackState(new PlaybackState.Builder()
           .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
           .setState(PlaybackState.STATE_PAUSED, pausedPosition(), 0).build());
@@ -328,13 +330,11 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
 
   Notification notification() {
     boolean playing=player!=null&&ready&&player.isPlaying();
-    PendingIntent toggle=command(0,playing?"pause":"play");
-    PendingIntent open =
-        PendingIntent.getActivity(
-            this,
-            1,
-            openPlayerIntent(),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    PendingIntent toggle = playing ? command(0, "pause")
+        : PausedMediaCard.playIntent(this);
+    PendingIntent open = PendingIntent.getActivity(
+        this, 1, openPlayerIntent(),
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     Notification.Builder note = new Notification.Builder(this, "savi-playback")
         .setContentTitle(title)
         // The show, not the generic "Episode playback" — this line is the only
@@ -345,6 +345,7 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
     if (cover != null) note.setLargeIcon(cover);
     return note
         .setContentIntent(open)
+        .setDeleteIntent(PausedMediaCard.deleteIntent(this))
         .setOngoing(player != null && ready && player.isPlaying())
         .addAction(
             new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing?"Pause":"Play", toggle)
