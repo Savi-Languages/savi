@@ -1,9 +1,11 @@
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { useEffect, useState } from "react";
+import { useLibraryRevision } from "./libraryRevision";
 import type { ReadingSummary } from "./reading";
 import { ReadingRepository } from "./readingRepository";
 
 export function useReadingSummaries() {
+  const revision = useLibraryRevision();
   const [books, setBooks] = usePageSnapshot<ReadingSummary[] | undefined>(
     "books",
     undefined,
@@ -18,7 +20,10 @@ export function useReadingSummaries() {
     }
     void readLibrary().then(
       (result) => {
-        if (active) setBooks(result.books);
+        if (active) {
+          setError(false);
+          setBooks(result.books);
+        }
       },
       () => {
         if (active) setError(true);
@@ -27,6 +32,6 @@ export function useReadingSummaries() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [revision]);
   return { books, error };
 }

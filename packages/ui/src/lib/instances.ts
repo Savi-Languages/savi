@@ -84,6 +84,22 @@ export const positions = new PlaybackPositions(undefined, {
  * dev), where downloads degrade to unavailable.
  */
 export const episodeCache = new EpisodeCache({
+  searchOwner: () => {
+    try {
+      // Store a device-local random label on the cached response. No
+      // account IDs or credentials are copied into response headers.
+      const key =
+        "savi.downloads:" +
+        JSON.stringify([api.baseUrl, accountSubject(api.token)]);
+      const current = localStorage.getItem(key);
+      if (current && /^[0-9a-f-]{36}$/.test(current)) return current;
+      const owner = crypto.randomUUID();
+      localStorage.setItem(key, owner);
+      return owner;
+    } catch {
+      return undefined;
+    }
+  },
   cacheStorage: () => (typeof caches !== "undefined" ? caches : null),
   fetchFn: (input, init) => fetch(input, init),
   getBaseUrl: () => daemonApi.baseUrl,

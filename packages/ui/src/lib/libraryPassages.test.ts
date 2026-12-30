@@ -328,3 +328,229 @@ it("searches local definitions without fetching", async () => {
   expect((await localPassages(bob, books, "ja", signal)).meanings.size).toBe(0);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("opens the right cue with compatible regional tags", async () => {
+  const repo = new ReadingRepository(undefined, new TestCache());
+  daemonApi.setBaseUrl("http://127.0.0.1:38000");
+  const ep = {
+    id: "regional",
+    title: "Regional",
+    lang: "ja",
+    captureId: "regional",
+    durationMs: 5200,
+    lineCount: 2,
+    takeCount: 1,
+  };
+  vi.spyOn(daemonApi, "getEpisodes").mockResolvedValue({ episodes: [ep] });
+  vi.spyOn(daemonApi, "getSidecar").mockResolvedValue({
+    title: ep.title,
+    lang: "ja-JP",
+    source: "fixture",
+    spans: [],
+    lines: [0, 4000].map((startMs, index) => ({
+      index,
+      text: "同じ言葉",
+      startMs,
+      endMs: startMs + 900,
+      sourceStartMs: startMs + 1000,
+    })),
+  });
+  vi.spyOn(daemonApi, "getAnnotated").mockRejectedValue(Error("offline"));
+  vi.spyOn(daemonApi, "fetchRaw").mockRejectedValue(Error("no media"));
+  vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));
+  const [source] = (await localPassages(repo, [], "ja", signal)).sources;
+  const second = searchPassages(source.lines, "同じ")[1];
+  expect(second.startMs).toBe(4000);
+  const result = await passageDestination(repo, source, second);
+  expect(result.encounter).toMatchObject({
+    index: 1,
+    text: "同じ言葉",
+    timing: { startMs: 4000 },
+  });
+  await expect(
+    passageDestination(repo, source, { ...second, lang: "es" }),
+  ).rejects.toThrow();
+});
+
+it("rechecks offline downloads when opening a late cue", async () => {
+  const { episodeCache } = await import("./instances");
+  const repo = new ReadingRepository(undefined, new TestCache());
+  const local = vi
+    .spyOn(daemonApi, "fetchRaw")
+    .mockRejectedValue(Error("offline"));
+  vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));
+  const episode = {
+    id: "downloaded",
+    title: "On device",
+    lang: "ja",
+    captureId: "qa-download",
+    lineCount: 320,
+    durationMs: 640000,
+    takeCount: 1,
+  };
+  const copies = vi
+    .spyOn(episodeCache, "listDownloadedSummaries")
+    .mockResolvedValue([episode]);
+  const sidecar = {
+    title: episode.title,
+    lang: "ja",
+    source: "fixture",
+    spans: [],
+    lines: Array.from({ length: 320 }, (_, index) => ({
+      text: index === 0 || index === 319 ? "同じ言葉" : "文字 " + index,
+      index,
+      startMs: index * 2000,
+      endMs: index * 2000 + 900,
+      sourceStartMs: 34000 + index * 2000,
+    })),
+  };
+  const saved = vi
+    .spyOn(episodeCache, "saved")
+    .mockImplementation(async (id, kind, captureId) => {
+      if (id !== episode.id || captureId !== episode.captureId)
+        throw Error("invalid download");
+      return kind === "sidecar"
+        ? Response.json(sidecar)
+        : new Response(new Uint8Array([1, 2, 3]));
+    });
+  const audioRead = vi.fn();
+  vi.spyOn(episodeCache, "searchPair").mockImplementation(
+    async (id, captureId) => {
+      const audio = new Response(new Uint8Array([1, 2, 3]));
+      const read = audio.blob.bind(audio);
+      vi.spyOn(audio, "blob").mockImplementation(() => {
+        audioRead();
+        return read();
+      });
+      return {
+        sidecar: await episodeCache.saved(id, "sidecar", captureId),
+        audio,
+      };
+    },
+  );
+  const load = async () =>
+    localPassages(repo, (await repo.listCached()).books, "ja", signal);
+  const { sources } = await load();
+  expect(sources).toHaveLength(1);
+  const hits = searchPassages(sources[0].lines, "同じ言葉");
+  expect(hits.map((x) => x.startMs)).toEqual([0, 638000]);
+  expect(saved.mock.calls.every(([, kind]) => kind === "sidecar")).toBe(true);
+  expect(audioRead).not.toHaveBeenCalled();
+  const route = await passageDestination(repo, sources[0], hits[1]);
+  expect(audioRead).toHaveBeenCalledTimes(1);
+  expect(route.encounter).toMatchObject({
+    index: 319,
+    timing: { startMs: 638000, sourceCue: { startMs: 672000 } },
+    download: { scope: repo.scope, id: route.bookId },
+  });
+  await repo.save(
+    route.bookId,
+    (old) => ({ ...old, bookmarks: [0], sentence: 1, audioMs: 2100 }),
+    true,
+  );
+  sidecar.lines[319].text = "編集";
+  await expect(passageDestination(repo, sources[0], hits[1])).rejects.toThrow();
+  const changed = (await load()).sources[0];
+  expect(searchPassages(changed.lines, "同じ言葉")).toHaveLength(1);
+  expect(searchPassages(changed.lines, "編集")[0].index).toBe(319);
+  const damaged = new Response();
+  vi.spyOn(damaged, "blob").mockRejectedValue(Error("unreadable media"));
+  vi.mocked(episodeCache.searchPair).mockResolvedValueOnce({
+    sidecar: Response.json(sidecar),
+    audio: damaged,
+  });
+  const textOnly = await passageDestination(repo, changed, changed.lines[319]);
+  expect(textOnly.encounter.download).toBeUndefined();
+  expect(
+    (await repo.cachedDocument(textOnly.bookId))?.sentences[319].text,
+  ).toBe("編集");
+  const revised = (await repo.listCached()).books.find(
+    (book) => book.id === textOnly.bookId,
+  );
+  expect(revised?.progress).toMatchObject({ bookmarks: [0], sentence: 1 });
+  copies.mockResolvedValue([]);
+  expect((await localPassages(repo, [], "ja", signal)).sources).toHaveLength(0);
+  expect(local).not.toHaveBeenCalled();
+});
+
+it("pairs a live transcript only with its own download", async () => {
+  const { episodeCache } = await import("./instances");
+  const repo = new ReadingRepository(undefined, new TestCache());
+  const ep = {
+    id: "same-id",
+    lang: "ja",
+    captureId: "current",
+    title: "Current",
+    lineCount: 1,
+    durationMs: 900,
+    takeCount: 1,
+  };
+  const data = {
+    title: ep.title,
+    lang: ep.lang,
+    source: "fixture",
+    spans: [],
+    lines: [
+      {
+        text: "新しい文章",
+        index: 0,
+        startMs: 0,
+        endMs: 900,
+        sourceStartMs: 5000,
+      },
+    ],
+  };
+  daemonApi.setBaseUrl("http://127.0.0.1:38000");
+  vi.spyOn(daemonApi, "getEpisodes").mockResolvedValue({ episodes: [ep] });
+  vi.spyOn(daemonApi, "getSidecar").mockImplementation(async (_id, original) =>
+    original
+      ? data
+      : { ...data, lines: [{ ...data.lines[0], text: "別の人" }] },
+  );
+  vi.spyOn(daemonApi, "getAnnotated").mockRejectedValue(Error("offline"));
+  vi.spyOn(daemonApi, "fetchRaw").mockRejectedValue(Error("no manifest"));
+  vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));
+  const downloads = vi
+    .spyOn(episodeCache, "listDownloadedSummaries")
+    .mockResolvedValue([]);
+  const load = async () =>
+    (await localPassages(repo, [], "ja", signal)).sources;
+  const [live] = await load();
+  expect(live.lines[0].text).toBe("新しい文章");
+  expect(live.download).toBeUndefined();
+  downloads.mockResolvedValue([ep]);
+  vi.spyOn(episodeCache, "searchPair").mockImplementation(async () => ({
+    sidecar: Response.json(data),
+    audio: new Response(new Uint8Array([1, 2, 3])),
+  }));
+  const both = await load();
+  expect(both).toHaveLength(1);
+  const route = await passageDestination(repo, both[0], both[0].lines[0]);
+  expect(route.encounter.download?.audio.size).toBe(3);
+  // The Reader now has a matching snapshot. An earlier browser download
+  // must not displace this still-current, confirmed transcript.
+  const stale = { ...data, lines: [{ ...data.lines[0], text: "古い文章" }] };
+  vi.mocked(episodeCache.searchPair).mockResolvedValueOnce({
+    sidecar: Response.json(stale),
+    audio: new Response(new Uint8Array([0])),
+  });
+  const books = (await repo.listCached()).books;
+  expect(books).toHaveLength(1);
+  const current = (await localPassages(repo, books, "ja", signal)).sources;
+  expect(current).toHaveLength(1);
+  expect(current[0].lines[0].text).toBe("新しい文章");
+  expect(current[0].download).toBeUndefined();
+});
+
+it("keeps offline text accessible without timing or audio", async () => {
+  const cache = new TestCache();
+  const repo = new ReadingRepository(undefined, cache);
+  const saved = structuredClone(record);
+  saved.document.sentences = [{ text: "文字のみ" }];
+  await storeReadingCopy(cache, repo.scope, { record: saved, pending: false });
+  const [source] = (await localPassages(repo, books, "ja", signal)).sources;
+  const [line] = searchPassages(source.lines, "文字");
+  expect(
+    (await passageDestination(repo, source, line)).encounter,
+  ).toMatchObject({ index: 0, text: "文字のみ", listen: false });
+});

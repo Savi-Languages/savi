@@ -727,3 +727,29 @@ describe("publishing a replacement recording", () => {
     }
   });
 });
+
+it("limits downloaded search results to their owner", async () => {
+  const storage = new FakeCacheStorage() as unknown as CacheStorage;
+  let owner: string | undefined = "a";
+  const { fetchFn } = stubFetch(happyRoutes("lesson"));
+  const cache = new EpisodeCache({
+    cacheStorage: () => storage,
+    getBaseUrl: () => BASE,
+    getToken: () => null,
+    fetchFn,
+    searchOwner: () => owner,
+  });
+  await cache.downloadEpisode("lesson", "original");
+  expect(await cache.listDownloadedSummaries(true)).toHaveLength(1);
+  await expect(cache.searchPair("lesson", "wrong")).rejects.toThrow();
+  owner = "b";
+  expect(await cache.listDownloadedSummaries(true)).toEqual([]);
+  await expect(cache.searchPair("lesson", "original")).rejects.toThrow();
+  owner = "a";
+  expect(await cache.listDownloadedSummaries(true)).toHaveLength(1);
+  owner = undefined;
+  await cache.downloadEpisode("lesson", "original");
+  owner = "a";
+  expect(await cache.listDownloadedSummaries(true)).toEqual([]);
+  expect(await cache.listDownloadedSummaries()).toHaveLength(1);
+});

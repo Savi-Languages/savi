@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { api } from "./instances";
+import { useLibraryPassages } from "./useLibraryPassages";
+import { useReadingSummaries } from "./useReadingSummaries";
+import { ReadingRepository } from "./readingRepository";
+import { bumpLibrary } from "./libraryRevision";
+import { notifyKnowledgeChanged } from "./knowledgeChanges";
+import { clearPageSnapshots } from "./usePageSnapshot";
+import { indexPassage } from "./transcriptSearch";
+import * as search from "./libraryPassages";
+import * as vocabulary from "./knownVocabulary";
+import type { ReadingSummary } from "./reading";
+
+afterEach(() => {
+  cleanup();
+  clearPageSnapshots();
+  vi.restoreAllMocks();
+  api.setToken("");
+});
+
+it("uses the active profile's vocabulary for filtering", async () => {
+  const books: ReadingSummary[] = [];
+  const line = indexPassage({ text: "雨と雪" }, 0, "ja", [
+    { text: "雨", lemma: "雨" },
+    { text: "と", reportable: false },
+    { text: "雪", lemma: "雪" },
+  ]);
+  vi.spyOn(search, "localPassages").mockResolvedValue({
+    sources: [
+      {
+        id: "qa",
+        title: "QA",
+        known: new Set(["雨"]),
+        lines: [line],
+      },
+    ],
+    incomplete: false,
+    meanings: new Map(),
+  });
+  vi.spyOn(vocabulary, "refreshKnownVocabulary").mockResolvedValue();
+  let entries: Record<string, "known" | "word_box"> | undefined = {
+    雨: "known",
+  };
+  vi.spyOn(vocabulary, "searchVocabulary").mockImplementation(() => entries);
+  const useResults = () =>
+    useLibraryPassages("ja", books, undefined, "雪", true, true);
+  api.setToken("dev:QA-A");
+  const first = renderHook(useResults);
+  await waitFor(() => expect(first.result.current.results).toHaveLength(1));
+  act(() => {
+    entries = { 雨: "known", 雪: "known" };
+    notifyKnowledgeChanged();
+  });
+  await waitFor(() => expect(first.result.current.pending).toBe(false));
+  expect(first.result.current.results).toHaveLength(0);
+  first.unmount();
+  api.setToken("dev:QA-B");
+  entries = {};
+  const second = renderHook(useResults);
+  await waitFor(() => expect(second.result.current.pending).toBe(false));
+  expect(second.result.current.results).toHaveLength(0);
+  act(() => {
+    entries = undefined;
+    notifyKnowledgeChanged();
+  });
+  await waitFor(() => expect(second.result.current.pending).toBe(false));
+  expect(second.result.current.classified).toBe(false);
+  expect(second.result.current.results).toHaveLength(0);
+  act(() => {
+    entries = { 雪: "known", 雨: "word_box" };
+    notifyKnowledgeChanged();
+  });
+  await waitFor(() => expect(second.result.current.results).toHaveLength(1));
+});
+
+it("refreshes the open catalog after an import and a deletion", async () => {
+  api.setToken("dev:QA-library");
+  let titles = ["original"];
+  vi.spyOn(ReadingRepository.prototype, "list").mockImplementation(
+    async () => ({
+      books: titles.map((id) => ({ id }) as ReadingSummary),
+      pending: 0,
+      candidates: [],
+      offline: true,
+    }),
+  );
+  const { result } = renderHook(useReadingSummaries);
+  await waitFor(() => expect(result.current.books?.[0].id).toBe("original"));
+  act(() => {
+    titles = ["edited", "new"];
+    bumpLibrary();
+  });
+  await waitFor(() =>
+    expect(result.current.books?.map((b) => b.id)).toEqual(titles),
+  );
+  act(() => {
+    titles = [];
+    bumpLibrary();
+  });
+  await waitFor(() => expect(result.current.books).toEqual([]));
+});

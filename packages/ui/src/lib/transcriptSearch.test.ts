@@ -112,3 +112,26 @@ it("keeps imported readings when analyzer coverage is partial", () => {
   expect(searchPassages([row], "カガミ")[0]?.match).toBe("Reading");
   expect(searchPassages([row], "ぎんいろ")[0]?.match).toBe("Reading");
 });
+
+it("respects language and explicit analysis for inflections", () => {
+  const row = (text: string, lang: string) => indexPassage({ text }, 1, lang);
+  for (const [lang, text, term] of [
+    ["es-ES", "Ayer cantasteis juntos.", "cantar"],
+    ["es", "Antes comíais juntos.", "comer"],
+    ["ja-JP", "お昼に食べた。", "食べる"],
+    ["ja", "駅へ行った。", "行く"],
+    ["ja", "話してくれた。", "話す"],
+    ["ja", "本を読んだ。", "読む"],
+  ]) {
+    const match = row(text, lang);
+    expect(searchPassages([match], term)).toMatchObject([
+      { match: "Base form" },
+    ]);
+    expect(searchPassages([row(text, "en")], term)).toEqual([]);
+    expect(searchPassages([match], term, new Set())).toEqual([]);
+  }
+  const analyzed = indexPassage({ text: "行った" }, 1, "ja", [
+    { text: "行った", lemma: "行う" },
+  ]);
+  expect(searchPassages([analyzed], "行く")).toEqual([]);
+});

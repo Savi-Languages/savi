@@ -134,6 +134,7 @@ export interface EpisodeCacheDeps {
   fetchFn: typeof fetch;
   getBaseUrl(): string;
   getToken(): string | null;
+  searchOwner?(): string | undefined;
 }
 
 export class EpisodeCache {
@@ -160,6 +161,7 @@ export class EpisodeCache {
     const cs = this.requireCaches();
     const base = this.deps.getBaseUrl();
     const token = this.deps.getToken();
+    const owner = this.deps.searchOwner?.();
     const headers: Record<string, string> = token
       ? { authorization: `Bearer ${token}` }
       : {};
@@ -169,7 +171,11 @@ export class EpisodeCache {
     const audioUrl = base + audioPath(episodeId);
 
     const check = () => {
-      if (base !== this.deps.getBaseUrl() || token !== this.deps.getToken())
+      if (
+        base !== this.deps.getBaseUrl() ||
+        token !== this.deps.getToken() ||
+        owner !== this.deps.searchOwner?.()
+      )
         throw Error("Connection changed during download. Try again.");
     };
     return writeEpisode(episodeId, async () => {
@@ -210,6 +216,8 @@ export class EpisodeCache {
         generation ? base + generationPath(episodeId, generation) : audioUrl,
       );
       const metadata = new Headers(sidecarRes.headers);
+      metadata.delete("x-savi-search-owner");
+      if (owner) metadata.set("x-savi-search-owner", owner);
       metadata.delete("x-savi-capture");
       metadata.delete("x-savi-revision");
       metadata.delete(generationHeader);
@@ -295,7 +303,22 @@ export class EpisodeCache {
    * unreachable. Mirrors the daemon's summary derivation (durationMs =
    * last line's endMs). Episodes with unreadable sidecars are skipped.
    */
-  async listDownloadedSummaries(): Promise<EpisodeSummary[]> {
+  // Only newly attributed downloads can enter account-scoped search.
+  // Existing anonymous copies remain playable through Downloads.
+  async searchPair(id: string, capture?: string | null) {
+    const owner = this.deps.searchOwner?.();
+    const storage = this.deps.cacheStorage();
+    const pair = owner && storage && (await savedPair(storage, id, capture));
+    if (
+      !pair ||
+      pair.sidecar.headers.get("x-savi-search-owner") !== owner ||
+      this.deps.searchOwner?.() !== owner
+    )
+      throw Error("Download unavailable for this profile.");
+    return pair;
+  }
+
+  async listDownloadedSummaries(searchOnly = false): Promise<EpisodeSummary[]> {
     const cs = this.deps.cacheStorage();
     if (!cs) return [];
     const summaries: EpisodeSummary[] = [];
@@ -303,7 +326,9 @@ export class EpisodeCache {
       const id = episodeIdFromCacheName(name);
       if (id === null) continue;
       try {
-        const res = (await savedPair(cs, id))?.sidecar;
+        const res = (
+          searchOnly ? await this.searchPair(id) : await savedPair(cs, id)
+        )?.sidecar;
         if (!res) continue;
         const sidecar = (await res.json()) as Sidecar;
         const stamp = Number(res.headers.get("x-savi-revision"));

@@ -1,12 +1,14 @@
 import { mergeLibrary, type LibraryEpisode } from "./driveLibrary";
 import { nativeEpisodeDownloads } from "./episodeDownloads";
 import {
+  buildEpisodeReading,
+  episodeRevisionProgress,
   episodeSidecarDigest,
   latestEpisodeReadings,
   readingEpisodeKey,
 } from "./episodeReading";
 import { prepareEpisodeReading } from "./episodeReadingLibrary";
-import { daemonApi } from "./instances";
+import { daemonApi, episodeCache } from "./instances";
 import { matchesLanguage, matchesTrackLanguage } from "./languageTag";
 import { computerLibrary } from "./libraryReads";
 import {
@@ -26,6 +28,8 @@ export interface PassageSource {
   bookId?: string;
   sidecarHash?: string;
   episode?: LibraryEpisode;
+  download?: LibraryEpisode;
+  previousBookId?: string;
   lines: Passage[];
   known?: ReadonlySet<string>;
 }
@@ -98,17 +102,19 @@ export async function localPassages(
   // Only enumerate device copies. A Drive listing would read unsaved
   // transcripts over the network simply because someone opened Search.
   check();
-  const [local, saved] = await Promise.allSettled([
+  const [local, saved, downloads] = await Promise.allSettled([
     daemonApi.hasBaseUrl
       ? computerLibrary()
       : Promise.resolve({ episodes: [] }),
     nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
+    episodeCache.listDownloadedSummaries(true),
   ]);
   incomplete ||= local.status === "rejected" || saved.status === "rejected";
   const episodes = mergeLibrary(
     local.status === "fulfilled" ? local.value.episodes : [],
     saved.status === "fulfilled" ? saved.value : [],
   );
+  const confirmed = new Set<string>();
   for (const episode of episodes) {
     check();
     const id = readingEpisodeKey(episode);
@@ -116,7 +122,7 @@ export async function localPassages(
     try {
       const data =
         episode.source === "daemon"
-          ? await daemonApi.getSidecar(episode.id)
+          ? await daemonApi.getSidecar(episode.id, true)
           : await nativeEpisodeDownloads()?.savedSidecar?.(episode);
       if (!data) {
         incomplete = true;
@@ -166,10 +172,9 @@ export async function localPassages(
         }
       }
       const cached = sources.get(id);
-      if (
-        cached?.sidecarHash &&
-        cached.sidecarHash === (await episodeSidecarDigest(data))
-      ) {
+      const sidecarHash = await episodeSidecarDigest(data);
+      confirmed.add(id);
+      if (cached?.sidecarHash === sidecarHash) {
         if (analyzed) {
           cached.known = known;
           cached.lines = cached.lines.map((line) => {
@@ -184,7 +189,13 @@ export async function localPassages(
       sources.set(id, {
         id,
         title: episode.title,
-        episode,
+        // The service worker also holds copies from other profiles under
+        // the same episode path. Only attach a saved pair after checking it.
+        episode:
+          episode.source === "daemon"
+            ? { ...episode, playback: "original" }
+            : episode,
+        sidecarHash,
         known: analyzed ? known : undefined,
         lines: data.lines.map((line, index) =>
           indexPassage(
@@ -209,6 +220,47 @@ export async function localPassages(
       incomplete = true;
     }
   }
+  // A saved browser recording can be the only local copy when the
+  // companion is offline. Search reads metadata, never audio bytes.
+  if (downloads.status === "rejected") incomplete = true;
+  for (const item of downloads.status === "fulfilled" ? downloads.value : []) {
+    check();
+    const episode: LibraryEpisode = {
+      ...item,
+      source: "daemon",
+      playback: "saved",
+    };
+    const id = readingEpisodeKey(episode);
+    const previous = sources.get(id);
+    if (!matchesLanguage(item.lang, lang) || archived.has(id)) continue;
+    try {
+      const pair = await episodeCache.searchPair(item.id, item.captureId);
+      const data = await pair.sidecar.json();
+      if (data.lang !== item.lang) continue;
+      const doc = await buildEpisodeReading(episode, data, null, null);
+      check();
+      if (previous && previous.sidecarHash === doc.source?.sidecarHash) {
+        previous.download = episode;
+        continue;
+      }
+      // A current companion or native transcript wins. A stale captured
+      // reading must not conceal a locally refreshed download.
+      if (confirmed.has(id)) continue;
+      if (
+        previous?.bookId &&
+        catalog.find((b) => b.id === previous.bookId)?.source
+          ?.transcriptScope === "raw-track"
+      )
+        continue;
+      const source = indexDocument(doc, translations(doc));
+      source.download = episode;
+      source.previousBookId = previous?.bookId;
+      sources.set(id, source);
+    } catch {
+      check();
+      incomplete = true;
+    }
+  }
   check();
   return { sources: [...sources.values()], incomplete, meanings };
 }
@@ -218,14 +270,35 @@ export async function passageDestination(
   source: PassageSource,
   line: Passage,
 ) {
-  const doc = source.episode
+  if (readingAccountScope() !== repository.scope)
+    throw Error("Account changed. Reopen Search.");
+  let doc = source.episode
     ? (await prepareEpisodeReading(repository, source.episode, line)).document
     : await repository.cachedDocument(source.bookId!);
+  const openDownload = !doc && !!source.download;
+  let audio: Blob | undefined;
+  if (source.download) {
+    const ep = source.download;
+    const pair = await episodeCache
+      .searchPair(ep.id, ep.captureId)
+      .catch(() => undefined);
+    if (pair) {
+      const data = await pair.sidecar.json();
+      if ((await episodeSidecarDigest(data)) !== source.sidecarHash)
+        throw Error("This recording changed. Search again.");
+      if (!doc) doc = await buildEpisodeReading(ep, data, null, null);
+      audio = await pair.audio.blob().catch(() => undefined);
+    }
+  }
   if (
     !doc ||
     (!source.episode && doc.id !== source.bookId) ||
     readingAccountScope() !== repository.scope ||
-    doc.lang !== line.lang
+    !line.lang ||
+    !doc.lang ||
+    (source.episode
+      ? !matchesTrackLanguage(doc.lang, line.lang)
+      : doc.lang !== line.lang)
   )
     throw Error("This source is no longer saved.");
   const index = source.episode
@@ -244,6 +317,20 @@ export async function passageDestination(
     sentence.endMs !== line.endMs
   )
     throw Error("This line has changed. Search again.");
+  if (openDownload) {
+    const prior = source.previousBookId
+      ? await repository.cachedRecord(source.previousBookId)
+      : undefined;
+    if (readingAccountScope() !== repository.scope)
+      throw Error("Account changed. Reopen Search.");
+    await repository.add(
+      doc,
+      undefined,
+      prior && episodeRevisionProgress(prior, doc),
+    );
+    if (readingAccountScope() !== repository.scope)
+      throw Error("Account changed. Reopen Search.");
+  }
   return {
     page: "reading" as const,
     bookId: doc.id,
@@ -251,6 +338,10 @@ export async function passageDestination(
       index,
       text: line.text,
       listen: hasAudioTiming(sentence),
+      download:
+        audio?.size && doc.source?.sidecarHash === source.sidecarHash
+          ? { id: doc.id, scope: repository.scope, audio }
+          : undefined,
       timing: {
         startMs: sentence.startMs,
         endMs: sentence.endMs,

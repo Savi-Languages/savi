@@ -100,11 +100,13 @@ function conjugations(term: string) {
   if (/^\p{L}{2,}(ar|er|ir)$/u.test(term)) {
     const stem = term.slice(0, -2);
     const endings = term.endsWith("ar")
-      ? "o as a amos áis an é aste ó aron aba abas ábamos aban ando ado"
-      : "o es e emos imos éis ís en í iste ió ieron ía ías íamos ían iendo ido";
+      ? "o as a amos áis an é aste ó asteis aron " +
+        "aba abas ábamos abais aban ando ado"
+      : "o es e emos imos éis ís en í iste ió isteis ieron " +
+        "ía ías íamos íais ían iendo ido";
     for (const ending of endings.split(" ")) forms.add(stem + ending);
   }
-  const polite = new Set<string>();
+  const japanese = new Set<string>();
   if (
     /[\p{Script=Han}\p{Script=Hiragana}].+[うくぐすつぬぶむる]$/u.test(term) ||
     /^\p{Script=Han}[うくぐすつぬぶむる]$/u.test(term)
@@ -117,10 +119,38 @@ function conjugations(term: string) {
     if (last === "る") bases.push(stem);
     for (const base of bases) {
       for (const ending of ["ます", "ました", "ません", "ましょう"])
-        polite.add(base + ending);
+        japanese.add(base + ending);
+      // Keep inflection guesses out of the learner's assessed vocabulary.
+      const past = term.endsWith("行く")
+        ? "った"
+        : (
+            {
+              く: "いた",
+              ぐ: "いだ",
+              す: "した",
+              む: "んだ",
+              ぶ: "んだ",
+              ぬ: "んだ",
+              う: "った",
+              つ: "った",
+              る: "った",
+            } as Record<string, string>
+          )[last];
+      const addPast = (suffix: string) => {
+        japanese.add(stem + suffix);
+        japanese.add(
+          stem + suffix.slice(0, -1) + (suffix.endsWith("だ") ? "で" : "て"),
+        );
+      };
+      addPast(past);
+      if (
+        last === "る" &&
+        /[いきしちにひみりぎじびぴえけせてねへめれげぜべぺ]$/u.test(stem)
+      )
+        addPast("た");
     }
   }
-  return { forms, polite };
+  return { forms, japanese };
 }
 
 // A definition points to possible uses. It does not establish the sense
@@ -154,7 +184,7 @@ export function searchPassages(
   const kana = needle.replace(/\s/g, "");
   const parts = needle.split(/…|\.{3}/u).map((s) => s.trim());
   const pattern = parts.length > 1 && parts.every(Boolean);
-  const { forms, polite } = conjugations(needle);
+  const { forms, japanese } = conjugations(needle);
   function match(line: Passage): Form | undefined {
     if (!needle || line.surface.includes(needle)) return "Text";
     if (pattern) {
@@ -176,8 +206,12 @@ export function searchPassages(
       line.lemmas.some((word) => forms.has(word))
     )
       return "Base form";
-    if (!line.baseForms.length && polite.size && /^ja(-|$)/i.test(line.lang)) {
-      for (const form of polite)
+    if (
+      !line.baseForms.length &&
+      japanese.size &&
+      /^ja(-|$)/i.test(line.lang)
+    ) {
+      for (const form of japanese)
         if (line.surface.includes(form)) return "Base form";
     }
     if (line.translated.includes(needle)) return "Translation";

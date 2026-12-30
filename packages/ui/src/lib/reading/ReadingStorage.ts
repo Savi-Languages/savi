@@ -253,12 +253,15 @@ export abstract class ReadingStorage {
     });
   }
 
-  async cachedDocument(id: string) {
+  async cachedRecord(id: string) {
     if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
     const saved = await this.cache.get<Cached>(this.key(id));
     if (!this.signedIn()) throw Error("Account changed. Reopen Search.");
-    const doc = saved?.record.document;
-    return doc?.id === id ? doc : undefined;
+    return saved?.record.document.id === id ? saved.record : undefined;
+  }
+
+  async cachedDocument(id: string) {
+    return (await this.cachedRecord(id))?.document;
   }
 
   async recommendationSample(id: string, sentence?: number) {
