@@ -1,5 +1,7 @@
 use super::*;
 
+const DEFAULT_RECAP_LIMIT: usize = 8;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RecapBody {

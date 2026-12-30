@@ -1,5 +1,24 @@
 use super::*;
 
+/// Episode ids are library-relative paths used as file stems. A valid id is
+/// either a flat single component (`ep1` — ingest/legacy) or a one-level
+/// subpath (`Show/Ep` — the per-show capture layout). Each component must be
+/// non-empty, not `.`/`..`, free of backslashes, and not start with a dot;
+/// at most one `/` is allowed (no `a/b/c`, no `/x`, no `x/`). This is the
+/// traversal guard for every `library_dir.join(id)` path build.
+pub(super) fn valid_id(id: &str) -> bool {
+    if id.is_empty() || id.contains('\\') {
+        return false;
+    }
+    let components: Vec<&str> = id.split('/').collect();
+    if components.is_empty() || components.len() > 2 {
+        return false;
+    }
+    components.iter().all(|c| {
+        !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.')
+    })
+}
+
 /// Read the episode's FULL transcript — every subtitle line, not just the
 /// watched/captured ones. The capture stored the whole track at
 /// `.episodes/<captureId>/subtitles.<fmt>` when recording started (the player

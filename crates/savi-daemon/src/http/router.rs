@@ -1,5 +1,15 @@
 use super::*;
 
+/// The desktop webview's own origins: `tauri://localhost` (macOS, Linux),
+/// `http(s)://tauri.localhost` (WebView2 on Windows), and the dev server
+/// (`devUrl` in tauri.conf.json).
+pub const WEBVIEW_ORIGINS: [&str; 4] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+];
+
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
