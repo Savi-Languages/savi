@@ -163,7 +163,7 @@ public class SaviPlayback extends Plugin {
                   }
                   prefs.edit().remove(PlaybackResume.TRACK)
                       .remove(PlaybackResume.NEXT).commit();
-                  getContext().getSystemService(android.app.NotificationManager.class).cancel(4031);
+                  PausedMediaCard.dismiss(getContext());
                 }
                 call.resolve();
               }

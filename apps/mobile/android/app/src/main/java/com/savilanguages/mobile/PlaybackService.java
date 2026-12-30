@@ -23,6 +23,7 @@ public class PlaybackService extends PlaybackServiceTransport {
     if (selected.equals(prefs.getString(PlaybackResume.OWNER, ""))) return;
     PlaybackService active=instance;
     if (active != null) active.stopPlayback(false, false);
+    else PausedMediaCard.dismiss(context);
     prefs.edit().putString(PlaybackResume.OWNER, selected)
         .remove(PlaybackResume.TRACK).remove(PlaybackResume.NEXT).commit();
     if (active != null) active.notifyChildrenChanged(PlaybackResume.ROOT);
@@ -275,7 +276,7 @@ public class PlaybackService extends PlaybackServiceTransport {
     unregisterReceiver(noisy);
     timer.removeCallbacks(tick);
     releasePlayer();
-    if (session != null) session.release();
+    PausedMediaCard.retire(this);
     getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
     instance = null;
     super.onDestroy();
