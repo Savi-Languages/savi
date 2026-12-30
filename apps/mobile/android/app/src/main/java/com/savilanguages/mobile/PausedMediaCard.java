@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat;
  * the service, player, audio focus or a timer. Use only on the main thread.
  */
 final class PausedMediaCard extends MediaSession.Callback {
+  static final String PLAY = "playFromCard";
   private static final String REMOVED = "com.savilanguages.mobile.CARD_REMOVED";
   private static PausedMediaCard current;
 
@@ -31,6 +32,17 @@ final class PausedMediaCard extends MediaSession.Callback {
       if (current == PausedMediaCard.this) release();
     }
   };
+
+  // Ask for foreground delivery at the first hop. By the time Play is
+  // pressed, the system may already have put the process in its empty list.
+  private static Intent playCommand(Context context) {
+    return new Intent(context, PlaybackService.class).setAction(PLAY);
+  }
+
+  static PendingIntent playIntent(Context context) {
+    return PendingIntent.getForegroundService(context, 0, playCommand(context),
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+  }
 
   static PendingIntent deleteIntent(Context context) {
     Intent intent = new Intent(REMOVED).setPackage(context.getPackageName());
@@ -116,8 +128,7 @@ final class PausedMediaCard extends MediaSession.Callback {
   @Override public void onPlay() {
     if (current != this) return;
     try {
-      app.startService(
-          new Intent(app, PlaybackService.class).setAction("play"));
+      app.startForegroundService(playCommand(app));
     } catch (IllegalStateException | SecurityException denied) {
       android.util.Log.w("SoakPlayback", "System playback restart denied");
     }

@@ -209,7 +209,8 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
     try {
       // Android 15+ grants audio focus only to a top app or a foreground
       // service. SystemUI cold Play must promote BEFORE requesting focus.
-      startForegroundService(new Intent(this, PlaybackService.class).setAction("resume"));
+      if (!foreground) startForegroundService(
+          new Intent(this, PlaybackService.class).setAction("resume"));
       ensureForeground(); session.setActive(true);
       if (getSystemService(AudioManager.class).requestAudioFocus(focus)
           == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true;
@@ -329,13 +330,11 @@ abstract class PlaybackServiceSystem extends MediaBrowserService {
 
   Notification notification() {
     boolean playing=player!=null&&ready&&player.isPlaying();
-    PendingIntent toggle=command(0,playing?"pause":"play");
-    PendingIntent open =
-        PendingIntent.getActivity(
-            this,
-            1,
-            openPlayerIntent(),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    PendingIntent toggle = playing ? command(0, "pause")
+        : PausedMediaCard.playIntent(this);
+    PendingIntent open = PendingIntent.getActivity(
+        this, 1, openPlayerIntent(),
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     Notification.Builder note = new Notification.Builder(this, "savi-playback")
         .setContentTitle(title)
         // The show, not the generic "Episode playback" — this line is the only
