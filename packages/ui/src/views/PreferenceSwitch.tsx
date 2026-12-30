@@ -1,5 +1,22 @@
 import type { ReactNode } from "react";
 
+type PreferenceSwitchProps = {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  className?: string;
+  hidden?: boolean;
+  disabled?: boolean;
+  ariaDisabled?: boolean;
+  role?: "checkbox" | "switch";
+  inputFirst?: boolean;
+  inputClassName?: string;
+  inputId?: string;
+  describedBy?: string;
+} & (
+  | { label: string; children?: ReactNode }
+  | { label?: string; children: ReactNode }
+);
+
 export default function PreferenceSwitch({
   checked,
   onChange,
@@ -14,21 +31,7 @@ export default function PreferenceSwitch({
   inputClassName,
   inputId,
   describedBy,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  children: ReactNode;
-  className?: string;
-  label?: string;
-  hidden?: boolean;
-  disabled?: boolean;
-  ariaDisabled?: boolean;
-  role?: "checkbox" | "switch";
-  inputFirst?: boolean;
-  inputClassName?: string;
-  inputId?: string;
-  describedBy?: string;
-}) {
+}: PreferenceSwitchProps) {
   const input = (
     <input
       type="checkbox"
@@ -44,7 +47,7 @@ export default function PreferenceSwitch({
     />
   );
   return (
-    <label className={className} hidden={hidden}>
+    <label className={className} hidden={hidden} htmlFor={inputId}>
       {inputFirst && input}
       {children}
       {!inputFirst && input}

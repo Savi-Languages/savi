@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
@@ -13,7 +12,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import { AsbplayerSettings } from '@/lib/settings';
 import SettingsSection from './SettingsSection';
 import SettingsTextField from './SettingsTextField';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import { languageLabel, languageOptions, resolveLanguageInput } from '@/lib/languages/languages';
 
 // A text field whose value is committed (roamed to the account) on blur rather
@@ -278,15 +277,10 @@ const SaviSettingsTab: React.FC<Props> = ({
                 />
             )}
 
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviLanguageHushButton}
-                        onChange={(e) => onSettingChanged('saviLanguageHushButton', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Show a "Don\u2019t use Savi on this site" button when Savi can\u2019t tell the spoken language'}
-                labelPlacement="start"
+                checked={saviLanguageHushButton}
+                onChange={(checked) => onSettingChanged('saviLanguageHushButton', checked)}
             />
             <FormHelperText>
                 {
@@ -346,47 +340,27 @@ const SaviSettingsTab: React.FC<Props> = ({
             )}
 
             <SettingsSection>{'Subtitles'}</SettingsSection>
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviAutoLoadSubtitles}
-                        onChange={(e) => onSettingChanged('saviAutoLoadSubtitles', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={
                     'Auto-load subtitles in your target language from the player (or OpenSubtitles — key managed in Savi Settings)'
                 }
-                labelPlacement="start"
+                checked={saviAutoLoadSubtitles}
+                onChange={(checked) => onSettingChanged('saviAutoLoadSubtitles', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviGlossing}
-                        onChange={(e) => onSettingChanged('saviGlossing', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Show translations above words you haven’t learned yet (requires sign-in)'}
-                labelPlacement="start"
+                checked={saviGlossing}
+                onChange={(checked) => onSettingChanged('saviGlossing', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviSpotifyTranslations}
-                        onChange={(e) => onSettingChanged('saviSpotifyTranslations', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Translate nearby Spotify transcript lines into your native language (requires sign-in)'}
-                labelPlacement="start"
+                checked={saviSpotifyTranslations}
+                onChange={(checked) => onSettingChanged('saviSpotifyTranslations', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviHoverGloss}
-                        onChange={(e) => onSettingChanged('saviHoverGloss', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Hover a word for its translation, and hold the line at its end while hovering'}
-                labelPlacement="start"
+                checked={saviHoverGloss}
+                onChange={(checked) => onSettingChanged('saviHoverGloss', checked)}
             />
             <CommitOnBlurTextField
                 label={'Hold subtitles past their cue end'}
@@ -405,15 +379,10 @@ const SaviSettingsTab: React.FC<Props> = ({
                 }
             />
             <SettingsSection>{'Study controls'}</SettingsSection>
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={settings.saviStudyToolbar}
-                        onChange={(e) => onSettingChanged('saviStudyToolbar', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Show floating study toolbar'}
-                labelPlacement="start"
+                checked={settings.saviStudyToolbar}
+                onChange={(checked) => onSettingChanged('saviStudyToolbar', checked)}
             />
             <FormHelperText>
                 {
@@ -422,65 +391,35 @@ const SaviSettingsTab: React.FC<Props> = ({
             </FormHelperText>
 
             <SettingsSection>{'Savi capture'}</SettingsSection>
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviCaptureEnabled}
-                        onChange={(e) => onSettingChanged('saviCaptureEnabled', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Auto-capture episodes to savi when subtitles load'}
-                labelPlacement="start"
+                checked={saviCaptureEnabled}
+                onChange={(checked) => onSettingChanged('saviCaptureEnabled', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviEncounterRecording}
-                        onChange={(e) => onSettingChanged('saviEncounterRecording', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Count words in displayed subtitles toward your listening stats'}
-                labelPlacement="start"
+                checked={saviEncounterRecording}
+                onChange={(checked) => onSettingChanged('saviEncounterRecording', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviAudioRecording}
-                        onChange={(e) => onSettingChanged('saviAudioRecording', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Record audio during captures (via the desktop app; applies to the next capture)'}
-                labelPlacement="start"
+                checked={saviAudioRecording}
+                onChange={(checked) => onSettingChanged('saviAudioRecording', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviHideNativeSubtitles}
-                        onChange={(e) => onSettingChanged('saviHideNativeSubtitles', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={"Hide the streaming site's own subtitles"}
-                labelPlacement="start"
+                checked={saviHideNativeSubtitles}
+                onChange={(checked) => onSettingChanged('saviHideNativeSubtitles', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviRecordingGuard}
-                        onChange={(e) => onSettingChanged('saviRecordingGuard', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'Warn me when recording stops (e.g. after a reload)'}
-                labelPlacement="start"
+                checked={saviRecordingGuard}
+                onChange={(checked) => onSettingChanged('saviRecordingGuard', checked)}
             />
-            <SwitchLabelWithHoverEffect
-                control={
-                    <Switch
-                        checked={saviAiSegmentation}
-                        onChange={(e) => onSettingChanged('saviAiSegmentation', e.target.checked)}
-                    />
-                }
+            <SettingsSwitch
                 label={'AI in-context definitions when you tap a word (requires sign-in)'}
-                labelPlacement="start"
+                checked={saviAiSegmentation}
+                onChange={(checked) => onSettingChanged('saviAiSegmentation', checked)}
             />
             <details style={{ borderTop: '1px solid currentColor', paddingTop: 16, marginTop: 24 }}>
                 <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Advanced connections</summary>

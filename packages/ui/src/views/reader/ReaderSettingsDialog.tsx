@@ -165,14 +165,14 @@ export function ReaderSettingsDialog({
         )}
         <SettingsGroup title="Listening" icon="headphones">
           <div className="reading-settings">
-            <label>
-              <input
-                type="checkbox"
-                checked={prefs.intensive}
-                onChange={(e) => preferences({ intensive: e.target.checked })}
-              />
+            <PreferenceSwitch
+              role="checkbox"
+              inputFirst
+              checked={prefs.intensive}
+              onChange={(intensive) => preferences({ intensive })}
+            >
               Pause after each sentence
-            </label>
+            </PreferenceSwitch>
             <label>
               Sleep timer
               <select

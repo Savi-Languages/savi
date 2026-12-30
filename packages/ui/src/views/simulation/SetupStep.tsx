@@ -1,4 +1,5 @@
 import LoadingLabel from "../LoadingLabel";
+import PreferenceSwitch from "../PreferenceSwitch";
 import { Fragment, type ReactNode } from "react";
 import { navigate } from "../../lib/navigation";
 import Icon from "../Icon";
@@ -195,17 +196,17 @@ export function SetupStep(props: {
             {props.reviewsEstimated && (
               <small>Estimated reviews. Adjust to your pace.</small>
             )}
-            <label className="simulation-gloss">
+            <PreferenceSwitch
+              className="simulation-gloss"
+              role="checkbox"
+              checked={props.watchGlossed}
+              onChange={props.setWatchGlossed}
+            >
               <span>
                 Watch with glossing
                 <small>Restudy unfamiliar words as they appear.</small>
               </span>
-              <input
-                type="checkbox"
-                checked={props.watchGlossed}
-                onChange={(e) => props.setWatchGlossed(e.target.checked)}
-              />
-            </label>
+            </PreferenceSwitch>
           </fieldset>
 
           {props.hasKeys === false && (

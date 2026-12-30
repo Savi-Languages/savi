@@ -4,13 +4,13 @@ import Button from '@mui/material/Button';
 import FormControl from '@mui/material/FormControl';
 import FormLabel from '@mui/material/FormLabel';
 import MenuItem from '@mui/material/MenuItem';
-import Switch from '@mui/material/Switch';
 import Stack from '@mui/material/Stack';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormGroup from '@mui/material/FormGroup';
 import Checkbox from '@mui/material/Checkbox';
+import SettingsNumberField from './SettingsNumberField';
 import SettingsTextField from './SettingsTextField';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import {
     AsbplayerSettings,
     exportSettings,
@@ -194,43 +194,28 @@ const MiscSettingTab: React.FC<Props> = ({
                         </MenuItem>
                     ))}
                 </SettingsTextField>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={videoSubtitleSplitBehavior === VideoSubtitleSplitBehavior.autoMaximizeVideo}
-                            onChange={(event) =>
-                                onSettingChanged(
-                                    'videoSubtitleSplitBehavior',
-                                    event.target.checked
-                                        ? VideoSubtitleSplitBehavior.autoMaximizeVideo
-                                        : VideoSubtitleSplitBehavior.rememberSplitPosition
-                                )
-                            }
-                        />
-                    }
+                <SettingsSwitch
                     label={t('videoSubtitleSplitBehavior.autoMaximizeVideo')}
-                    labelPlacement="start"
+                    checked={videoSubtitleSplitBehavior === VideoSubtitleSplitBehavior.autoMaximizeVideo}
+                    onChange={(checked) =>
+                        onSettingChanged(
+                            'videoSubtitleSplitBehavior',
+                            checked
+                                ? VideoSubtitleSplitBehavior.autoMaximizeVideo
+                                : VideoSubtitleSplitBehavior.rememberSplitPosition
+                        )
+                    }
                 />
                 <SettingsSection>{t('settings.subtitles')}</SettingsSection>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={rememberSubtitleOffset}
-                            onChange={(event) => onSettingChanged('rememberSubtitleOffset', event.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('settings.rememberSubtitleOffset')}
-                    labelPlacement="start"
+                    checked={rememberSubtitleOffset}
+                    onChange={(checked) => onSettingChanged('rememberSubtitleOffset', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={autoCopyCurrentSubtitle}
-                            onChange={(event) => onSettingChanged('autoCopyCurrentSubtitle', event.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('settings.autoCopy')}
-                    labelPlacement="start"
+                    checked={autoCopyCurrentSubtitle}
+                    onChange={(checked) => onSettingChanged('autoCopyCurrentSubtitle', checked)}
                 />
                 {(!extensionInstalled || extensionSupportsAutoCopyableTrackSetting) && (
                     <TrackChoices
@@ -258,28 +243,16 @@ const MiscSettingTab: React.FC<Props> = ({
                 )}
                 {insideApp && (
                     <>
-                        <SwitchLabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={thumbnailPreview}
-                                    onChange={(event) => onSettingChanged('thumbnailPreview', !thumbnailPreview)}
-                                />
-                            }
+                        <SettingsSwitch
                             label={t('settings.thumbnailPreview')}
-                            labelPlacement="start"
+                            checked={thumbnailPreview}
+                            onChange={() => onSettingChanged('thumbnailPreview', !thumbnailPreview)}
                         />
-                        <SwitchLabelWithHoverEffect
-                            control={
-                                <Switch
-                                    checked={subtitleAboveThumbnail}
-                                    onChange={(event) =>
-                                        onSettingChanged('subtitleAboveThumbnail', !subtitleAboveThumbnail)
-                                    }
-                                    disabled={!thumbnailPreview}
-                                />
-                            }
+                        <SettingsSwitch
                             label={t('settings.subtitleAboveThumbnail')}
-                            labelPlacement="start"
+                            checked={subtitleAboveThumbnail}
+                            onChange={() => onSettingChanged('subtitleAboveThumbnail', !subtitleAboveThumbnail)}
+                            disabled={!thumbnailPreview}
                         />
                     </>
                 )}
@@ -309,15 +282,10 @@ const MiscSettingTab: React.FC<Props> = ({
                         { value: SubtitleHtml.render, label: t('settings.subtitleHtmlRender') },
                     ]}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={convertNetflixRuby}
-                            onChange={(event) => onSettingChanged('convertNetflixRuby', event.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('settings.convertNetflixRuby')}
-                    labelPlacement="start"
+                    checked={convertNetflixRuby}
+                    onChange={(checked) => onSettingChanged('convertNetflixRuby', checked)}
                 />
                 {(!extensionInstalled || extensionSupportsPauseOnHover) && (
                     <SettingsRadioGroup
@@ -333,15 +301,10 @@ const MiscSettingTab: React.FC<Props> = ({
                     />
                 )}
                 <SettingsSection>{t('settings.webSocketInterface')}</SettingsSection>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={webSocketClientEnabled}
-                            onChange={(e) => onSettingChanged('webSocketClientEnabled', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('settings.webSocketClientEnabled')}
-                    labelPlacement="start"
+                    checked={webSocketClientEnabled}
+                    onChange={(checked) => onSettingChanged('webSocketClientEnabled', checked)}
                 />
                 <SettingsTextField
                     color="primary"
@@ -359,19 +322,13 @@ const MiscSettingTab: React.FC<Props> = ({
                     }}
                 />
                 <SettingsSection>{t('settings.mining')}</SettingsSection>
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.miningHistoryStorageLimit')}
                     fullWidth
                     value={miningHistoryStorageLimit}
-                    color="primary"
-                    onChange={(event) => onSettingChanged('miningHistoryStorageLimit', Number(event.target.value))}
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            step: 1,
-                        },
-                    }}
+                    onChange={(value) => onSettingChanged('miningHistoryStorageLimit', value)}
+                    min={0}
+                    step={1}
                 />
                 {insideApp && (
                     <SettingsTextField

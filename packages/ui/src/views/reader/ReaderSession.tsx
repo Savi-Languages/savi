@@ -24,6 +24,10 @@ import { formatReaderTime as time } from "./readerActions";
 import { useReaderAudio } from "./useReaderAudio";
 import { useReaderEvidence } from "./useReaderEvidence";
 import { useReaderExports } from "./useReaderExports";
+import {
+  useReaderNavigation,
+  type SavedEncounter,
+} from "./useReaderNavigation";
 import { useReaderPlayback } from "./useReaderPlayback";
 import { useReaderProgress } from "./useReaderProgress";
 import { useReaderTranslation } from "./useReaderTranslation";
@@ -43,7 +47,7 @@ export function ReaderSession({
   onBack: () => void;
   showOptions?: boolean;
   showBookmarks?: boolean;
-  encounter?: { index: number; text: string; listen: boolean };
+  encounter?: SavedEncounter;
   backLabel?: string;
 }) {
   const dock = useDock();
@@ -205,24 +209,18 @@ export function ReaderSession({
       !!tool ||
       playback.waiting,
   );
-  const openedEncounter = useRef(false);
-  useEffect(() => {
-    if (!encounter || openedEncounter.current) return;
-    const { index, text, listen: requested } = encounter;
-    const sentence = doc.sentences[index];
-    if (!sentence || sentence.text !== text) {
-      openedEncounter.current = true;
-      setNotice("The saved line has changed. Showing your last position.");
-      return;
-    }
-    if (requested && !audioUrl && !audioStatus) return;
-    openedEncounter.current = true;
-    const timed = requested && !!audioUrl && sentence.startMs !== undefined;
-    jump(index, timed, false);
-    setListen(timed);
-    if (requested && !timed)
-      setNotice("Audio unavailable. Showing the saved line.");
-  }, [encounter, doc, audioUrl, audioStatus]);
+  const choosePassage = useReaderNavigation({
+    doc,
+    encounter,
+    audioSource,
+    viewport,
+    listen,
+    setListen,
+    setNotice,
+  });
+  const selectedPassage =
+    listen && currentPassage >= 0 ? currentPassage : location;
+
   function archiveBook() {
     void run(async () => {
       changeProgress({ archived: true });
@@ -279,9 +277,7 @@ export function ReaderSession({
         }}
         studySentence={() => {
           setOptions(false);
-          openDictionary(
-            listen && currentPassage >= 0 ? currentPassage : location,
-          );
+          openDictionary(selectedPassage);
         }}
         openPlaybackTools={() => {
           setOptions(false);
@@ -445,14 +441,12 @@ export function ReaderSession({
           bookmarks={record.progress.bookmarks}
           bookmarkTab={showBookmarks}
           saved={record.progress.sentence}
-          current={listen && currentPassage >= 0 ? currentPassage : location}
+          current={selectedPassage}
           known={knownPercent}
           format={time}
           close={() => setContents(false)}
           choose={(index, resume) => {
-            const timed = doc.sentences[index]?.startMs !== undefined;
-            if (listen && (resume || !timed)) setListen(false);
-            jump(index, !resume && (listen || followingAudio) && timed);
+            choosePassage(index, resume);
             setContents(false);
           }}
         />

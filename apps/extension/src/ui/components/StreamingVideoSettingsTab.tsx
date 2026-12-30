@@ -1,15 +1,13 @@
-import SettingsTextField from './SettingsTextField';
+import SettingsNumberField from './SettingsNumberField';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import TableContainer from '@mui/material/TableContainer';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableRowWithHoverEffect from './TableRowWithHoverEffect';
 import TableCell from '@mui/material/TableCell';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
+import SettingsSwitch from './SettingsSwitch';
 import { useTranslation } from 'react-i18next';
 import { AsbplayerSettings, Page, PageSettings, YoutubePage } from '@/lib/settings';
-import InputAdornment from '@mui/material/InputAdornment';
 import Paper from '@mui/material/Paper';
 import { pageMetadata } from '@/lib/pages';
 import Badge from '@mui/material/Badge';
@@ -80,118 +78,63 @@ const StreamingVideoSettingsTab: React.FC<Props> = ({
             <Stack spacing={1}>
                 <SettingsSection>{t('settings.ui')}</SettingsSection>
                 {extensionSupportsOverlay && (
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={streamingEnableOverlay}
-                                onChange={(e) => onSettingChanged('streamingEnableOverlay', e.target.checked)}
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('extension.settings.enableOverlay')}
-                        labelPlacement="start"
+                        checked={streamingEnableOverlay}
+                        onChange={(checked) => onSettingChanged('streamingEnableOverlay', checked)}
                     />
                 )}
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingDisplaySubtitles}
-                            onChange={(e) => onSettingChanged('streamingDisplaySubtitles', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.displaySubtitles')}
-                    labelPlacement="start"
+                    checked={streamingDisplaySubtitles}
+                    onChange={(checked) => onSettingChanged('streamingDisplaySubtitles', checked)}
                 />
                 <SettingsSection>{t('settings.mining')}</SettingsSection>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingRecordMedia}
-                            onChange={(e) => onSettingChanged('streamingRecordMedia', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.recordAudio')}
-                    labelPlacement="start"
+                    checked={streamingRecordMedia}
+                    onChange={(checked) => onSettingChanged('streamingRecordMedia', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingTakeScreenshot}
-                            onChange={(e) => onSettingChanged('streamingTakeScreenshot', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.takeScreenshot')}
-                    labelPlacement="start"
+                    checked={streamingTakeScreenshot}
+                    onChange={(checked) => onSettingChanged('streamingTakeScreenshot', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingCleanScreenshot}
-                            onChange={(e) => onSettingChanged('streamingCleanScreenshot', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.cleanScreenshot')}
-                    labelPlacement="start"
+                    checked={streamingCleanScreenshot}
+                    onChange={(checked) => onSettingChanged('streamingCleanScreenshot', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingCropScreenshot}
-                            onChange={(e) => onSettingChanged('streamingCropScreenshot', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.cropScreenshot')}
-                    labelPlacement="start"
+                    checked={streamingCropScreenshot}
+                    onChange={(checked) => onSettingChanged('streamingCropScreenshot', checked)}
                 />
                 <SettingsSection>{t('settings.subtitles')}</SettingsSection>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingSubsDragAndDrop}
-                            onChange={(e) => onSettingChanged('streamingSubsDragAndDrop', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.dragAndDrop')}
-                    labelPlacement="start"
+                    checked={streamingSubsDragAndDrop}
+                    onChange={(checked) => onSettingChanged('streamingSubsDragAndDrop', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingAutoSync}
-                            onChange={(e) => onSettingChanged('streamingAutoSync', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.autoLoadDetectedSubs')}
-                    labelPlacement="start"
+                    checked={streamingAutoSync}
+                    onChange={(checked) => onSettingChanged('streamingAutoSync', checked)}
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={streamingAutoSyncPromptOnFailure}
-                            onChange={(e) => onSettingChanged('streamingAutoSyncPromptOnFailure', e.target.checked)}
-                        />
-                    }
+                <SettingsSwitch
                     label={t('extension.settings.autoLoadDetectedSubsFailure')}
-                    labelPlacement="start"
+                    checked={streamingAutoSyncPromptOnFailure}
+                    onChange={(checked) => onSettingChanged('streamingAutoSyncPromptOnFailure', checked)}
                 />
                 <SettingsSection>{t('settings.misc')}</SettingsSection>
-                <SettingsTextField
-                    type="number"
-                    color="primary"
+                <SettingsNumberField
                     fullWidth
                     label={t('extension.settings.condensedPlaybackMinSkipInterval')}
                     value={streamingCondensedPlaybackMinimumSkipIntervalMs}
-                    onChange={(e) =>
-                        onSettingChanged('streamingCondensedPlaybackMinimumSkipIntervalMs', Number(e.target.value))
-                    }
-                    slotProps={{
-                        htmlInput: {
-                            min: 0,
-                            step: 1,
-                        },
-                        input: {
-                            endAdornment: <InputAdornment position="end">ms</InputAdornment>,
-                        },
-                    }}
+                    onChange={(value) => onSettingChanged('streamingCondensedPlaybackMinimumSkipIntervalMs', value)}
+                    min={0}
+                    step={1}
+                    unit="ms"
                 />
                 {pageConfigs && (
                     <>

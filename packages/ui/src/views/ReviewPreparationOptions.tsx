@@ -3,6 +3,7 @@ import { guardAccount } from "../lib/accountSubject";
 import { useAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import { watchReviewRequest } from "../lib/watchReview";
+import PreferenceSwitch from "./PreferenceSwitch";
 
 interface Activity {
   backgroundEnabled?: boolean;
@@ -89,18 +90,19 @@ export default function ReviewPreparationOptions() {
 
   return (
     <>
-      <label className="flex items-start gap-3">
-        <input
-          className="mt-1"
-          type="checkbox"
-          checked={enabled}
-          disabled={busy || !supported || (!enabled && !activity?.workerReady)}
-          onChange={() =>
-            void change(() =>
-              api.putSetting("saviBackgroundReview", !enabled, Date.now()),
-            )
-          }
-        />
+      <PreferenceSwitch
+        className="flex items-start gap-3"
+        role="checkbox"
+        inputFirst
+        inputClassName="mt-1"
+        checked={enabled}
+        disabled={busy || !supported || (!enabled && !activity?.workerReady)}
+        onChange={(checked) =>
+          void change(() =>
+            api.putSetting("saviBackgroundReview", checked, Date.now()),
+          )
+        }
+      >
         <span>
           <strong className="block text-sm">
             Prepare vocabulary in the background
@@ -120,7 +122,7 @@ export default function ReviewPreparationOptions() {
             </span>
           )}
         </span>
-      </label>
+      </PreferenceSwitch>
       {activity?.dailyLimit !== undefined && (
         <label className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm">

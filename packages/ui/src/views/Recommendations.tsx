@@ -8,6 +8,7 @@ import { useAppLang } from "../lib/appLang";
 import { navigate } from "../lib/navigation";
 import { api } from "../lib/instances";
 import type { ReadingSummary } from "../lib/reading";
+import PreferenceSwitch from "./PreferenceSwitch";
 import "../coast/recommendations.css";
 const defaults = {
   format: "all",
@@ -76,18 +77,15 @@ export default function Recommendations({ done }: { done?: () => void }) {
           </select>
         </label>
       ))}
-      <label>
+      <PreferenceSwitch
+        checked={value.practice}
+        onChange={(practice) => change({ practice })}
+      >
         <span>
           Practice saved words
           <small>Favor titles that include words you’re learning.</small>
         </span>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={value.practice}
-          onChange={(e) => change({ practice: e.target.checked })}
-        />
-      </label>
+      </PreferenceSwitch>
       {issue && (
         <p role="alert">Could not save these preferences on this device.</p>
       )}

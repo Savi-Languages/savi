@@ -1,30 +1,22 @@
-import Icon from "./Icon";
-import ReviewDetailsSheet from "./ReviewDetailsSheet";
-import SubtitleContext from "./SubtitleContext";
-import { speak } from "../lib/speech";
+import { EpisodeCardDetails } from "./review/EpisodeCardDetails";
 import type { ReadingStudyCache } from "../lib/readingStudyCache";
 import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
-import {
-  loadWordExamples,
-  needsPassageExplanation,
-  type WordExamples,
-} from "../lib/wordExamples";
 import ReviewLoadingIndicator from "./ReviewLoadingIndicator";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
+import { useCardSections } from "./review/useCardSections";
 import {
   cardSections,
-  loadReviewCard,
-  MissingCloudCardRoute,
-  splitCardSections,
   type CardDisplay,
   type CardSection,
-  type RichReviewCard,
 } from "../lib/reviewCard";
-import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
-import { styles, safeCardNode } from "./review/cardMarkup";
+import type { WatchReviewItem } from "../lib/watchReview";
+import { ExplanationDisclosure, ReviewExamples } from "./review/ReviewExamples";
+import { ReviewSection } from "./review/ReviewSection";
+import { useReviewCard } from "./review/useReviewCard";
+import { useCardScreenshot } from "./review/useCardScreenshot";
 export { safeCardNode } from "./review/cardMarkup";
 export { CardDisplayOptions } from "./review/CardDisplayOptions";
 
@@ -50,199 +42,37 @@ export default function ReviewCardDetails({
   studyContext?: string;
 }) {
   const [detailId, showDetail] = useState<string | null>(null);
-  const [screenshot, setScreenshot] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    setScreenshot(null);
-    if (display.screenshot)
-      void watchReviewRequest<{ dataUrl?: string }>(
-        `/${encodeURIComponent(item.id)}/screenshot`,
-      )
-        .then((r) => {
-          if (
-            alive &&
-            typeof r.dataUrl === "string" &&
-            r.dataUrl.length <= 240000 &&
-            /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.dataUrl)
-          )
-            setScreenshot(r.dataUrl);
-        })
-        .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [item.id, display.screenshot]);
-  const [card, setCard] = useState<RichReviewCard | null>(null);
-  const [wordExamples, setWordExamples] = useState<WordExamples | null>(null);
-  const [chatFallback, setChatFallback] = useState(false);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [enriching, setEnriching] = useState(false);
+  const screenshot = useCardScreenshot(item.id, display.screenshot);
   const [editing, setEditing] = useState(false);
-  const [generationError, setGenerationError] = useState("");
-  const generation = useRef(0);
-  const generating = useRef(false);
-  const contextKey = JSON.stringify(item.context ?? []);
-  useEffect(() => {
-    let alive = true;
-    ++generation.current;
-    generating.current = false;
-    setCard(null);
-    setWordExamples(null);
-    setChatFallback(false);
-    setError("");
-    setEnriching(false);
-    setGenerationError("");
-    if (!matchesLanguage(item.lang, "ja")) {
-      setError("Rich card details are currently available for Japanese.");
-      return;
-    }
-    async function loadPassageDetails() {
-      setChatFallback(true);
-      try {
-        const key = JSON.stringify([
-          item.episodeId,
-          item.lang,
-          item.focus,
-          item.lineText,
-          studyContext || item.context,
-        ]);
-        const load = () => loadWordExamples(item, studyContext);
-        const result = studyCache
-          ? await studyCache.examples(key, load)
-          : await load();
-        if (alive) setWordExamples(result);
-      } catch {
-        if (alive) setError("Couldn’t load AI examples and explanation.");
-      }
-    }
-    loadReviewCard(item)
-      .then((r) => {
-        if (!alive) return;
-        setCard(r);
-        if (
-          r.source === "savi" &&
-          !r.instructions?.trim() &&
-          needsPassageExplanation(item, studyContext)
-        )
-          void loadPassageDetails();
-        else if (kanjiFirst && r.source === "savi" && !r.enriched)
-          void generateDetails();
-      })
-      .catch(async (failure) => {
-        if (!alive) return;
-        if (kanjiFirst && failure instanceof MissingCloudCardRoute) {
-          await loadPassageDetails();
-          return;
-        }
-        if (alive)
-          setError(
-            "Extra card details could not load. You can still rate this item.",
-          );
-      });
-    return () => {
-      alive = false;
-      ++generation.current;
-    };
-  }, [
-    item.id,
-    item.focus,
-    item.lineText,
-    item.episodeId,
-    item.lang,
-    contextKey,
-    studyCache,
-    studyContext,
-    kanjiFirst,
-    attempt,
-  ]);
-  async function generateDetails() {
-    if (generating.current) return;
-    const requestGeneration = generation.current;
-    generating.current = true;
-    setEnriching(true);
-    setGenerationError("");
-    try {
-      const result = await loadReviewCard(item, true);
-      if (requestGeneration !== generation.current) return;
-      if (!result.enriched) throw Error("No AI details returned");
-      setCard(result);
-    } catch {
-      if (requestGeneration === generation.current)
-        setGenerationError(
-          "AI could not generate these details. Your dictionary details are " +
-            "still available.",
-        );
-    } finally {
-      if (requestGeneration === generation.current) {
-        generating.current = false;
-        setEnriching(false);
-      }
-    }
-  }
-  const sections = useMemo(() => {
-    const parsed = card ? splitCardSections(card.html) : {};
-    // The word dialog already translates the source line with its transcript.
-    if (onStudyNotes)
-      for (const el of parsed.context ?? [])
-        el.querySelector(".ctx-translation")?.remove();
-    return parsed;
-  }, [card?.html, onStudyNotes]);
-  useEffect(() => {
-    if (!onStudyNotes) return;
-    const notes = [...(sections.context ?? []), ...(sections.examples ?? [])];
-    onStudyNotes(
-      wordExamples
-        ? JSON.stringify(wordExamples)
-        : chatFallback
-          ? ""
-          : notes.map((el) => el.textContent).join(" "),
-    );
-  }, [sections, wordExamples, onStudyNotes, chatFallback]);
+  const {
+    card,
+    wordExamples,
+    chatFallback,
+    error,
+    enriching,
+    generationError,
+    generateDetails,
+    retry,
+    accept,
+  } = useReviewCard(item, kanjiFirst, studyCache, studyContext);
+  const sections = useCardSections(
+    card?.html,
+    wordExamples,
+    chatFallback,
+    onStudyNotes,
+  );
+  const retryButton = (
+    <button className="text-accent" onClick={retry}>
+      Retry details
+    </button>
+  );
   const passageDetails =
     chatFallback &&
     (wordExamples ? (
-      <div className="space-y-3">
-        <section aria-label="In-context explanation">
-          <h3 className="font-medium">In-context explanation</h3>
-          <p>{wordExamples.explanation}</p>
-          {wordExamples.evidence && (
-            <details className="mt-2 text-sm text-muted">
-              <summary className="reader-source-line">Source line</summary>
-              <p lang="ja" className="border-l-2 border-border pl-3 text-text">
-                {wordExamples.evidence}
-              </p>
-            </details>
-          )}
-        </section>
-        <section aria-label="Example sentences" className="space-y-2">
-          <h3 className="font-medium">AI-generated example sentences</h3>
-          {wordExamples.examples.map((example, i) => (
-            <div className={styles.example} key={i}>
-              <div lang="ja" className={`${styles["example-jp"]} text-text`}>
-                {example.japanese}
-              </div>
-              {example.reading && (
-                <div lang="ja" className={styles["example-reading"]}>
-                  {example.reading}
-                </div>
-              )}
-              <div className={`${styles["example-en"]} text-text`}>
-                {example.english}
-              </div>
-            </div>
-          ))}
-        </section>
-      </div>
+      <ReviewExamples wordExamples={wordExamples} />
     ) : error ? (
       <p role="status">
-        {error}{" "}
-        <button
-          className="text-accent"
-          onClick={() => setAttempt((n) => n + 1)}
-        >
-          Retry details
-        </button>
+        {error} {retryButton}
       </p>
     ) : (
       <ReviewLoadingIndicator label={"Loading AI examples and explanation…"} />
@@ -250,10 +80,7 @@ export default function ReviewCardDetails({
   if (chatFallback && !card)
     return (
       <div className="space-y-4 border-t border-border pt-4">
-        <details open className="reading-study-disclosure">
-          <summary>Examples and AI explanation</summary>
-          {passageDetails}
-        </details>
+        <ExplanationDisclosure>{passageDetails}</ExplanationDisclosure>
         {display.kanji && <OfflineKanjiDetails term={item.focus} />}
       </div>
     );
@@ -267,12 +94,7 @@ export default function ReviewCardDetails({
           {kanjiFirst && matchesLanguage(item.lang, "ja")
             ? "Online card details are unavailable."
             : error}{" "}
-          <button
-            className="text-accent"
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            Retry details
-          </button>
+          {retryButton}
         </div>
       </>
     );
@@ -287,58 +109,15 @@ export default function ReviewCardDetails({
   );
   const renderSection = (key: CardSection) => {
     if (chatFallback && (key === "examples" || key === "context")) return null;
-    const elements = sections[key] ?? [];
-    if (key === "screenshot" && screenshot)
-      return (
-        <section key={key}>
-          <h3 className="mb-2 font-medium">Screenshot</h3>
-          <img
-            src={screenshot}
-            alt="Saved episode moment"
-            className="max-h-72 max-w-full rounded-xl object-contain"
-          />
-        </section>
-      );
-    if (key === "audio") {
-      const name = elements
-        .map((el) => el.textContent)
-        .join("")
-        .match(/\[sound:([^\]]+)\]/)?.[1];
-      const src = name ? card.media[name] : undefined;
-      return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? (
-        <section key={key}>
-          <h3 className="mb-2 font-medium">Original Anki audio</h3>
-          <audio controls src={src} className="w-full" />
-        </section>
-      ) : null;
-    }
-    if (key === "kanji" && !elements.length)
-      return <OfflineKanjiDetails key={key} term={item.focus} mnemonics />;
-    if (!elements.length) return null;
-    if (key === "context") {
-      if (card.source === "savi" && !card.enriched) return null;
-      const hasExplanation = elements.some((element) => {
-        const body = element.cloneNode(true) as Element;
-        body
-          .querySelectorAll(".section-title, .ctx-translation")
-          .forEach((node) => node.remove());
-        return body.textContent?.trim();
-      });
-      if (!hasExplanation) return null;
-    }
     return (
-      <section
+      <ReviewSection
         key={key}
-        data-card-section={key}
-        aria-label={cardSections[key]}
-        className={key === "kanji" ? "coast-kanji-grid" : "space-y-2"}
-      >
-        <h3 className="font-medium">
-          {cardSections[key]}
-          {key === "pitch" && card.source === "savi" ? " · AI suggestion" : ""}
-        </h3>
-        {elements.map((el, i) => safeCardNode(el, card.media, i))}
-      </section>
+        section={key}
+        card={card}
+        elements={sections[key] ?? []}
+        focus={item.focus}
+        screenshot={screenshot}
+      />
     );
   };
   const inline: CardSection[] = kanjiFirst
@@ -354,10 +133,7 @@ export default function ReviewCardDetails({
           key={item.id}
           item={item}
           card={card}
-          onRegenerated={(next) => {
-            setGenerationError("");
-            setCard(next);
-          }}
+          onRegenerated={accept}
           disabled={enriching}
           onBusyChange={setEditing}
         />
@@ -411,71 +187,26 @@ export default function ReviewCardDetails({
     >
       {inline.filter((key) => visibleSections.includes(key)).map(renderSection)}
       {kanjiFirst ? (
-        <details open className="reading-study-disclosure">
-          <summary>Examples and AI explanation</summary>
-          {extraDetails}
-        </details>
+        <ExplanationDisclosure>{extraDetails}</ExplanationDisclosure>
       ) : episodeCard ? (
-        <>
-          <button
-            className="episode-detail-trigger"
-            aria-haspopup="dialog"
-            onClick={() => showDetail(item.id)}
-          >
-            Card details
-          </button>
-          <ReviewDetailsSheet
-            key={JSON.stringify([
-              item.episodeId,
-              item.id,
-              item.lang,
-              item.focus,
-              item.lineText,
-            ])}
-            open={detailId === item.id}
-            episode
-            display={display}
-            onDisplayChange={onDisplayChange}
-            close={() => showDetail(null)}
-            lang={item.lang}
-            word={item.focus}
-            reading={reading}
-            source={item.episodeTitle || item.show}
-            sentence={item.lineText}
-            meaning={item.meaning ?? ""}
-          >
-            <div className="review-followup episode-detail-content">
-              <div className="recall-word">
-                <strong lang={item.lang}>{item.focus}</strong>
-                {display.reading && reading && (
-                  <span lang={item.lang}>{reading}</span>
-                )}
-                <button
-                  aria-label="Play word"
-                  onClick={() => speak(reading || item.focus, item.lang)}
-                >
-                  <Icon name="volume" size={18} />
-                </button>
-              </div>
-              {item.meaning && <p>{item.meaning}</p>}
-              {display.pitch && renderSection("pitch")}
-              <h3>{item.episodeTitle}</h3>
-              <SubtitleContext
-                line={item.lineText}
-                lang={item.lang}
-                focus={item.focus}
-              />
-              {extraDetails}
-            </div>
-          </ReviewDetailsSheet>
-        </>
+        <EpisodeCardDetails
+          item={item}
+          reading={reading}
+          display={display}
+          onDisplayChange={onDisplayChange}
+          open={detailId === item.id}
+          onOpen={() => showDetail(item.id)}
+          onClose={() => showDetail(null)}
+          pitch={display.pitch && renderSection("pitch")}
+        >
+          {extraDetails}
+        </EpisodeCardDetails>
       ) : insideSheet ? (
         extraDetails
       ) : (
-        <details open key={item.id} className="reading-study-disclosure">
-          <summary>Examples and AI explanation</summary>
+        <ExplanationDisclosure key={item.id}>
           {extraDetails}
-        </details>
+        </ExplanationDisclosure>
       )}
     </div>
   );

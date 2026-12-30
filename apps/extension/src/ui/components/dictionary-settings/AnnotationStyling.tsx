@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SettingsRadioGroup from '../SettingsRadioGroup';
-import InputAdornment from '@mui/material/InputAdornment';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { AsbplayerSettings, TokenStyling, TokenAnnotationConfigTarget } from '@/lib/settings';
-import SwitchLabelWithHoverEffect from '../SwitchLabelWithHoverEffect';
-import SettingsTextField from '../SettingsTextField';
+import SettingsSwitch from '../SettingsSwitch';
+import SettingsNumberField from '../SettingsNumberField';
 import SettingsSection from '../SettingsSection';
 import SettingsGroups from '../SettingsGroups';
 import {
@@ -105,24 +103,16 @@ export function AnnotationStyling({
                 )}
             </SettingsRadioGroup>
             {selectedDictionaryShowThickness && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.dictionaryTokenStylingThickness')}
                     fullWidth
                     value={selectedDictionary.dictionaryTokenStylingThickness}
-                    color="primary"
-                    onChange={(e) => {
-                        updateTrack({ dictionaryTokenStylingThickness: Number(e.target.value) });
+                    onChange={(value) => {
+                        updateTrack({ dictionaryTokenStylingThickness: value });
                     }}
-                    slotProps={{
-                        htmlInput: {
-                            min: 0.1,
-                            step: 0.1,
-                        },
-                        input: {
-                            endAdornment: <InputAdornment position="end">px</InputAdornment>,
-                        },
-                    }}
+                    min={0.1}
+                    step={0.1}
+                    unit="px"
                 />
             )}
             {supportsDictionaryTokenAnnotationConfig && (
@@ -134,26 +124,17 @@ export function AnnotationStyling({
                         onGroupSelected={(index) => setTokenAnnotationTarget(tokenAnnotationTargets[index].target)}
                     >
                         {tokenAnnotationHoverOptions.map(({ annotation, labelKey }) => (
-                            <SwitchLabelWithHoverEffect
+                            <SettingsSwitch
                                 key={annotation}
-                                control={
-                                    <Switch
-                                        checked={
-                                            selectedDictionary.dictionaryTokenAnnotationConfig[tokenAnnotationTarget][
-                                                annotation
-                                            ].onHoverEnabled
-                                        }
-                                        onChange={(e) =>
-                                            updateDictionaryTokenHoverAnnotation(
-                                                tokenAnnotationTarget,
-                                                annotation,
-                                                e.target.checked
-                                            )
-                                        }
-                                    />
-                                }
                                 label={t(labelKey)}
-                                labelPlacement="start"
+                                checked={
+                                    selectedDictionary.dictionaryTokenAnnotationConfig[tokenAnnotationTarget][
+                                        annotation
+                                    ].onHoverEnabled
+                                }
+                                onChange={(checked) =>
+                                    updateDictionaryTokenHoverAnnotation(tokenAnnotationTarget, annotation, checked)
+                                }
                             />
                         ))}
                         {tokenAnnotationSizeOptions.map(({ annotation, labelKey }) => (
@@ -170,30 +151,24 @@ export function AnnotationStyling({
                                 <Typography sx={{ minWidth: 'min(50%,110px)' }}>{t(labelKey)}</Typography>
                                 <div style={{ flexGrow: 1 }} />
                                 <div style={{ width: 'min(50%,110px)', flexShrink: 0 }}>
-                                    <SettingsTextField
-                                        type="number"
+                                    <SettingsNumberField
+                                        aria-label={t(labelKey)}
                                         size="small"
                                         value={
                                             selectedDictionary.dictionaryTokenAnnotationConfig[tokenAnnotationTarget][
                                                 annotation
                                             ].size
                                         }
-                                        onChange={(e) =>
+                                        onChange={(value) =>
                                             updateDictionaryTokenAnnotationSize(
                                                 tokenAnnotationTarget,
                                                 annotation,
-                                                Number(e.target.value)
+                                                value
                                             )
                                         }
-                                        slotProps={{
-                                            htmlInput: {
-                                                min: 0.1,
-                                                step: 0.1,
-                                            },
-                                            input: {
-                                                endAdornment: <InputAdornment position="end">em</InputAdornment>,
-                                            },
-                                        }}
+                                        min={0.1}
+                                        step={0.1}
+                                        unit="em"
                                     />
                                 </div>
                             </Stack>

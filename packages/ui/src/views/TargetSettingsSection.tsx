@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/instances";
 import { toSaviError } from "../lib/saviError";
 import type { SaviError } from "../lib/saviError";
+import PreferenceSwitch from "./PreferenceSwitch";
 import FaultNotice from "./FaultNotice";
 export default function TargetSettingsSection() {
   const [card, setCard] = useState(true),
@@ -60,17 +61,16 @@ export default function TargetSettingsSection() {
       aria-label="Target word settings"
     >
       <h2 className="font-medium">Target words</h2>
-      <label className="flex min-h-11 items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          checked={card}
-          disabled={busy}
-          onChange={(event) =>
-            void save("saviTargetsCard", event.target.checked)
-          }
-        />
+      <PreferenceSwitch
+        className="flex min-h-11 items-center gap-3 text-sm"
+        role="checkbox"
+        inputFirst
+        checked={card}
+        disabled={busy}
+        onChange={(checked) => void save("saviTargetsCard", checked)}
+      >
         Show the pre-watch card in the extension
-      </label>
+      </PreferenceSwitch>
       <p className="mt-1 text-sm text-muted">
         Heard targets enter Soak review automatically.
       </p>

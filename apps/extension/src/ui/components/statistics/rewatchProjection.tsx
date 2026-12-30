@@ -10,13 +10,12 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Popover from '@mui/material/Popover';
-import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import Stack from '@mui/material/Stack';
 import { WaniKani, type WaniKaniUser } from '@/lib/wanikani';
-import SwitchLabelWithHoverEffect from '../SwitchLabelWithHoverEffect';
+import SettingsSwitch from '../SettingsSwitch';
 import { StatRow } from './presentation';
 
 const maxWaniKaniLevelFallback = 60;
@@ -283,19 +282,14 @@ export function ProjectedProjectionControls({
                             ))}
                         </Stack>
                     )}
-                    <SwitchLabelWithHoverEffect
-                        control={
-                            <Switch
-                                checked={ankiLearningOrAboveIsMature}
-                                onChange={(event) =>
-                                    updateProjection({
-                                        ankiLearningOrAboveIsMature: event.target.checked,
-                                    })
-                                }
-                            />
-                        }
+                    <SettingsSwitch
                         label={t('statistics.anki.projectReviewedCards')}
-                        labelPlacement="start"
+                        checked={ankiLearningOrAboveIsMature}
+                        onChange={(checked) =>
+                            updateProjection({
+                                ankiLearningOrAboveIsMature: checked,
+                            })
+                        }
                         sx={{ width: '100%', mt: -0.25 }}
                     />
                 </Stack>

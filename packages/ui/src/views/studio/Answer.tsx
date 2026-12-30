@@ -1,4 +1,5 @@
 import KanjiCard from "../KanjiCard";
+import { KanjiSection } from "../KanjiBreakdown";
 import { Glyph } from "../../coast/studio/Glyph";
 import type { ScreenData } from "../../coast/studio/model";
 export function Answer({
@@ -98,15 +99,14 @@ export function Answer({
               {extra !== undefined ? (
                 extra
               ) : (
-                <section className="coast-kanji-grid">
-                  <h3>Kanji</h3>
+                <KanjiSection title="Kanji" variant="studio">
                   <KanjiCard
                     kanji={data.card.term}
                     on={data.card.on ? [data.card.on] : []}
                     kun={data.card.reading ? [data.card.reading] : []}
                     communityStory={data.card.hint}
                   />
-                </section>
+                </KanjiSection>
               )}
             </div>
           </div>

@@ -2,7 +2,7 @@ import { AsbplayerSettings, KeyBindName } from '@/lib/settings';
 import { useTranslation } from 'react-i18next';
 import Grid2 from '@mui/material/Grid2';
 import Switch from '@mui/material/Switch';
-import SettingsTextField from './SettingsTextField';
+import SettingsNumberField from './SettingsNumberField';
 import { isFirefox } from '@/lib/browser-detection';
 import React from 'react';
 import { useMemo, useCallback } from 'react';
@@ -107,21 +107,14 @@ const KeyboardShortcutsSettingsTab: React.FC<Props> = ({
                     <KeyBindRelatedSetting
                         label={t('settings.fastForwardModePlaybackRate')}
                         control={
-                            <SettingsTextField
-                                type="number"
+                            <SettingsNumberField
+                                aria-label={t('settings.fastForwardModePlaybackRate')}
                                 fullWidth
                                 value={fastForwardModePlaybackRate}
-                                color="primary"
-                                onChange={(event) =>
-                                    onSettingChanged('fastForwardModePlaybackRate', Number(event.target.value))
-                                }
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 0.1,
-                                        max: 5,
-                                        step: 0.1,
-                                    },
-                                }}
+                                onChange={(value) => onSettingChanged('fastForwardModePlaybackRate', value)}
+                                min={0.1}
+                                max={5}
+                                step={0.1}
                             />
                         }
                     />
@@ -164,20 +157,15 @@ const KeyboardShortcutsSettingsTab: React.FC<Props> = ({
                     <KeyBindRelatedSetting
                         label={t('settings.seekDuration')}
                         control={
-                            <SettingsTextField
-                                type="number"
+                            <SettingsNumberField
+                                aria-label={t('settings.seekDuration')}
                                 size="small"
                                 fullWidth
                                 value={seekDuration}
-                                color="primary"
-                                onChange={(event) => onSettingChanged('seekDuration', Number(event.target.value))}
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 1,
-                                        max: 60,
-                                        step: 1,
-                                    },
-                                }}
+                                onChange={(value) => onSettingChanged('seekDuration', value)}
+                                min={1}
+                                max={60}
+                                step={1}
                             />
                         }
                     />
@@ -221,19 +209,14 @@ const KeyboardShortcutsSettingsTab: React.FC<Props> = ({
                     <KeyBindRelatedSetting
                         label={t('settings.speedChangeStep')}
                         control={
-                            <SettingsTextField
-                                type="number"
+                            <SettingsNumberField
+                                aria-label={t('settings.speedChangeStep')}
                                 fullWidth
                                 value={speedChangeStep}
-                                color="primary"
-                                onChange={(event) => onSettingChanged('speedChangeStep', Number(event.target.value))}
-                                slotProps={{
-                                    htmlInput: {
-                                        min: 0.1,
-                                        max: 1,
-                                        step: 0.1,
-                                    },
-                                }}
+                                onChange={(value) => onSettingChanged('speedChangeStep', value)}
+                                min={0.1}
+                                max={1}
+                                step={0.1}
                             />
                         }
                     />

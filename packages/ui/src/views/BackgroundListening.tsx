@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { useConsentState } from "../lib/captureConsent";
 import Icon from "./Icon";
 import ReadingDialog from "./ReadingDialog";
+import PreferenceSwitch from "./PreferenceSwitch";
 import { PreferencePage } from "./SettingsGroup";
 
 export interface ListeningControl {
@@ -36,22 +37,20 @@ export default function BackgroundListening({
     );
   return (
     <div className="settings-group-body">
-      <label className="pref-toggle">
+      <PreferenceSwitch
+        className="pref-toggle"
+        label="Listen on this computer"
+        checked={control.enabled}
+        disabled={control.busy}
+        onChange={control.change}
+      >
         <span>
           <strong>Listen on this computer</strong>
           <small className="block text-muted">
             Transcribe speech locally while Soak is open.
           </small>
         </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="Listen on this computer"
-          checked={control.enabled}
-          disabled={control.busy}
-          onChange={(e) => control.change(e.currentTarget.checked)}
-        />
-      </label>
+      </PreferenceSwitch>
       {control.error && <p role="alert">{control.error}</p>}
       <p className="text-sm text-muted">
         Background audio is processed in memory. Word history and optional

@@ -1,4 +1,5 @@
 import Icon from "./Icon";
+import PreferenceSwitch from "./PreferenceSwitch";
 import ReadingDialog from "./ReadingDialog";
 import LoadingLabel from "./LoadingLabel";
 import { useEffect, useRef, useState } from "react";
@@ -265,55 +266,52 @@ export default function NetflixAiReview({
                         ))}
                       </div>
                       {s.numberingChanged && (
-                        <label>
+                        <PreferenceSwitch
+                          role="checkbox"
+                          disabled={busy || loading}
+                          checked={confirmed.has(s.index)}
+                          onChange={(checked) => {
+                            const next = new Set(confirmed);
+                            if (checked) next.add(s.index);
+                            else {
+                              next.delete(s.index);
+                              const keep = new Set(selected);
+                              keep.delete(s.index);
+                              setSelected(keep);
+                            }
+                            setConfirmed(next);
+                          }}
+                        >
                           This match covers the entire record.
-                          <input
-                            type="checkbox"
-                            disabled={busy || loading}
-                            checked={confirmed.has(s.index)}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              const next = new Set(confirmed);
-                              if (checked) next.add(s.index);
-                              else {
-                                next.delete(s.index);
-                                const keep = new Set(selected);
-                                keep.delete(s.index);
-                                setSelected(keep);
-                              }
-                              setConfirmed(next);
-                            }}
-                          />
-                        </label>
+                        </PreferenceSwitch>
                       )}
-                      <label>
+                      <PreferenceSwitch
+                        role="checkbox"
+                        label={
+                          "Use this match for " +
+                          group.entries.find((e) => e.index === s.index)?.value
+                            .row.title
+                        }
+                        disabled={
+                          busy ||
+                          loading ||
+                          (s.numberingChanged && !confirmed.has(s.index))
+                        }
+                        checked={selected.has(s.index)}
+                        onChange={(checked) =>
+                          setSelected((old) => {
+                            const next = new Set(old);
+                            if (checked) next.add(s.index);
+                            else next.delete(s.index);
+                            return next;
+                          })
+                        }
+                      >
                         <span>
                           Use this match
                           <small>Runtime is a catalog estimate.</small>
                         </span>
-                        <input
-                          type="checkbox"
-                          aria-label={
-                            "Use this match for " +
-                            group.entries.find((e) => e.index === s.index)
-                              ?.value.row.title
-                          }
-                          disabled={
-                            busy ||
-                            loading ||
-                            (s.numberingChanged && !confirmed.has(s.index))
-                          }
-                          checked={selected.has(s.index)}
-                          onChange={(e) =>
-                            setSelected((old) => {
-                              const next = new Set(old);
-                              if (e.target.checked) next.add(s.index);
-                              else next.delete(s.index);
-                              return next;
-                            })
-                          }
-                        />
-                      </label>
+                      </PreferenceSwitch>
                     </article>
                   ))}
                 </div>

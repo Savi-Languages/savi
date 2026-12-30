@@ -12,6 +12,7 @@ import {
 } from "./immersion/PracticeGuidance";
 import { TitleAndDescription } from "./TitleAndDescription";
 import LoadingLabel from "./LoadingLabel";
+import PreferenceSwitch from "./PreferenceSwitch";
 import PracticeHome from "./PracticeHome";
 import "../coast/practice.css";
 import Icon from "./Icon";
@@ -94,7 +95,11 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     speak: "Try a reply",
   };
   const autoplay = (
-    <label className="subtitle-pref practice-autoplay">
+    <PreferenceSwitch
+      className="subtitle-pref practice-autoplay"
+      checked={continueQueue}
+      onChange={setContinueQueue}
+    >
       {preferences ? (
         <TitleAndDescription
           title="Play the next episode"
@@ -103,13 +108,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
       ) : (
         <span>Autoplay next episode</span>
       )}
-      <input
-        type="checkbox"
-        role="switch"
-        checked={continueQueue}
-        onChange={(e) => setContinueQueue(e.target.checked)}
-      />
-    </label>
+    </PreferenceSwitch>
   );
   const choose = (id: string) => {
     setAutoplayId("");

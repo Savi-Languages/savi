@@ -1,5 +1,6 @@
 import type { ReadingSummary } from "../lib/reading";
 import Icon from "./Icon";
+import SwitchButton from "./SwitchButton";
 import ReadingDialog from "./ReadingDialog";
 import "../coast/book-display.css";
 const orders = ["Recently opened", "Title", "Level", "Progress"] as const;
@@ -88,18 +89,12 @@ export default function BookDisplay({
         )}
         <h3>Display</h3>
 
-        <button
-          role="switch"
-          aria-label="Show details"
-          aria-checked={details}
-          onClick={() => show(!details)}
-        >
+        <SwitchButton label="Show details" checked={details} onChange={show}>
           <span>
             Show details
             <small>See audio availability and your last passage.</small>
           </span>
-          <i />
-        </button>
+        </SwitchButton>
       </div>
     </ReadingDialog>
   );

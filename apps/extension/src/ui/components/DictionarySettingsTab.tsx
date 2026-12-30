@@ -1,13 +1,11 @@
 import React, { useCallback, useState, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import { AsbplayerSettings, NUM_DICTIONARY_TRACKS, compareDTField, Profile, DictionaryTrack } from '@/lib/settings';
 import { Anki } from '@/lib/anki';
-import SwitchLabelWithHoverEffect from './SwitchLabelWithHoverEffect';
-import SettingsTextField from './SettingsTextField';
+import SettingsSwitch from './SettingsSwitch';
+import SubtitleTrackSelector from './SubtitleTrackSelector';
 import SettingsSection from './SettingsSection';
 import { DictionaryProvider } from '@/lib/dictionary-db';
 import DictionaryImport from './DictionaryImport';
@@ -175,56 +173,33 @@ const DictionarySettingsTab: React.FC<Props> = ({
                     onViewAnkiSettings={handleAnkiHelperTextClicked}
                 />
                 <SettingsSection docs="docs/reference/settings#annotation">{t('settings.annotation')}</SettingsSection>
-                <SettingsTextField
-                    select
-                    fullWidth
-                    color="primary"
-                    variant="outlined"
-                    size="small"
-                    label={t('settings.subtitleTrack')!}
-                    value={selectedDictionaryTrack}
-                    onChange={(e) => {
-                        const track = Number(e.target.value);
+                <SubtitleTrackSelector
+                    trackCount={NUM_DICTIONARY_TRACKS}
+                    track={selectedDictionaryTrack}
+                    onTrackSelected={(track) => {
                         setSelectedDictionaryTrack(track);
                         setShowDictionaryWaniKaniApiToken(!dictionaryTracks[track].dictionaryWaniKaniApiToken);
                     }}
-                >
-                    {[...Array(NUM_DICTIONARY_TRACKS).keys()].map((i) => (
-                        <MenuItem key={i} value={i}>
-                            {t('settings.subtitleTrackChoice', { trackNumber: i + 1 })}
-                        </MenuItem>
-                    ))}
-                </SettingsTextField>
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={selectedDictionary.dictionaryTokenAnnotationConfig.colorizeEnabled}
-                            onChange={(e) => {
-                                const colorizeEnabled = e.target.checked;
-                                updateTrack({
-                                    dictionaryColorizeSubtitles: colorizeEnabled,
-                                    dictionaryTokenAnnotationConfig: {
-                                        ...selectedDictionary.dictionaryTokenAnnotationConfig,
-                                        colorizeEnabled,
-                                    },
-                                });
-                            }}
-                        />
-                    }
-                    label={t('settings.dictionaryColorizeSubtitles')}
-                    labelPlacement="start"
                 />
-                <SwitchLabelWithHoverEffect
-                    control={
-                        <Switch
-                            checked={selectedDictionary.dictionaryAutoGenerateStatistics}
-                            onChange={(e) => {
-                                updateTrack({ dictionaryAutoGenerateStatistics: e.target.checked });
-                            }}
-                        />
-                    }
+                <SettingsSwitch
+                    label={t('settings.dictionaryColorizeSubtitles')}
+                    checked={selectedDictionary.dictionaryTokenAnnotationConfig.colorizeEnabled}
+                    onChange={(colorizeEnabled) => {
+                        updateTrack({
+                            dictionaryColorizeSubtitles: colorizeEnabled,
+                            dictionaryTokenAnnotationConfig: {
+                                ...selectedDictionary.dictionaryTokenAnnotationConfig,
+                                colorizeEnabled,
+                            },
+                        });
+                    }}
+                />
+                <SettingsSwitch
                     label={t('settings.dictionaryAutoGenerateStatistics')}
-                    labelPlacement="start"
+                    checked={selectedDictionary.dictionaryAutoGenerateStatistics}
+                    onChange={(checked) => {
+                        updateTrack({ dictionaryAutoGenerateStatistics: checked });
+                    }}
                 />
                 <AnnotationTriggers
                     selectedDictionary={selectedDictionary}

@@ -5,6 +5,7 @@ import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import { DictionaryTrack } from '@/lib/settings';
 import { Yomitan } from '@/lib/yomitan/yomitan';
+import SettingsNumberField from '../SettingsNumberField';
 import SettingsTextField from '../SettingsTextField';
 import SettingsSection from '../SettingsSection';
 import { DictionaryAlert } from './DictionaryAlert';
@@ -150,21 +151,19 @@ export function YomitanSettings({
                 </SettingsTextField>
             )}
             {(selectedDictionary.dictionaryYomitanParser === 'scanning-parser' || !supportsDictionaryYomitanMecab) && (
-                <SettingsTextField
-                    type="number"
+                <SettingsNumberField
                     label={t('settings.dictionaryYomitanScanLength')}
                     value={selectedDictionary.dictionaryYomitanScanLength}
                     helperText={getHelperTextForCacheSettingsDependencies(
                         t('settings.dictionaryYomitanScanLength'),
                         'dictionaryYomitanScanLength'
                     )}
-                    color="primary"
-                    onChange={(e) => {
-                        updateTrack({ dictionaryYomitanScanLength: Number(e.target.value) });
+                    onChange={(value) => {
+                        updateTrack({ dictionaryYomitanScanLength: value });
                     }}
-                    slotProps={{
-                        htmlInput: { min: 1, max: 128, step: 1 },
-                    }}
+                    min={1}
+                    max={128}
+                    step={1}
                 />
             )}
         </>

@@ -5,6 +5,7 @@ import { DriveConfirmationActions } from "./DriveConfirmationActions";
 import { DefinitionList } from "./DefinitionRow";
 import type { ReactNode } from "react";
 import ReadingDialog from "./ReadingDialog";
+import PreferenceSwitch from "./PreferenceSwitch";
 import "../coast/drive.css";
 import LoadingLabel from "./LoadingLabel";
 // The "Sync audio to Google Drive" settings section. Drives the whole link
@@ -155,16 +156,16 @@ export default function DriveSyncSection({
           </button>
         </section>
       ) : (
-        <label className="settings-toggle" htmlFor="drive-sync-toggle">
+        <PreferenceSwitch
+          className="settings-toggle"
+          inputId="drive-sync-toggle"
+          role="checkbox"
+          checked={settings.enabled}
+          disabled={busy !== null || vaultUnknown || !connected}
+          onChange={onToggle}
+        >
           <span>Sync audio to Google Drive</span>
-          <input
-            id="drive-sync-toggle"
-            type="checkbox"
-            checked={settings.enabled}
-            disabled={busy !== null || vaultUnknown || !connected}
-            onChange={(e) => onToggle(e.target.checked)}
-          />
-        </label>
+        </PreferenceSwitch>
       )}
       <p className="drive-explain">
         <Icon name="cloud" size={18} />
@@ -321,15 +322,15 @@ export default function DriveSyncSection({
                     >
                       Check folder
                     </SheetAction>
-                    <label className="settings-toggle coast-vault-pause">
+                    <PreferenceSwitch
+                      className="settings-toggle coast-vault-pause"
+                      role="checkbox"
+                      checked={!settings.enabled}
+                      disabled={busy !== null}
+                      onChange={(paused) => onToggle(!paused)}
+                    >
                       <span>Pause sync while changing folders</span>
-                      <input
-                        type="checkbox"
-                        checked={!settings.enabled}
-                        disabled={busy !== null}
-                        onChange={(e) => onToggle(!e.target.checked)}
-                      />
-                    </label>
+                    </PreferenceSwitch>
                     {!settings.enabled && (
                       <p role="status">
                         Sync stays paused if you close without saving.

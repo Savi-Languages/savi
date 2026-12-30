@@ -12,6 +12,7 @@ Use the [workspace manager](../workspaces.md) before editing.
 | --- | --- |
 | `pnpm verify --staged` | Staged file sizes and widths, whitespace, reference changes and new error handling |
 | `pnpm lint:length` | [500 code lines per file](#file-size), including new files outside Git's ignore rules |
+| `pnpm lint:architecture` | Platform boundaries and [shared widget ownership](#widget-ownership) |
 | `pnpm verify` | Changes since the local main merge base, uncommitted files, shared checks and relevant test suites |
 | `pnpm verify --native` | Wire compatibility, offline outbox, duplicate events and disclosure |
 | `pnpm test` | Full [test suite](../../scripts/README.md) |
@@ -60,6 +61,51 @@ statements. Review payload semantics, generated routes, data migrations,
 indexes and handler-only changes separately. Check [cloud](../cloud-api/README.md),
 [daemon](../daemon-api/README.md) and [database](../database/README.md)
 references and their indexes.
+
+### Responsibilities and readability
+
+Give each file one reason to change. Describe it in one sentence in review.
+Keep small helpers beside their only caller when they maintain the same
+invariant. If a change in storage, navigation or rendering would involve
+unrelated decisions in that file, separate those decisions behind a small
+typed interface. Follow the [feature split](#how-to-split-a-feature) below.
+
+Use these prompts in review. Neither is a build failure.
+
+- **Aim for fewer than 40 lines per function.** At 40 physical body lines,
+  including whitespace and comments, check for a distinct operation with a
+  useful name, inputs and output. A cohesive JSX tree, data mapping or
+  linear sequence can stay together. Keep the tests and formatting readable.
+- **Aim for at most three nested control-flow levels.** Count decisions,
+  loops, exception handling and switch or match blocks within one function.
+  Count an else-if chain once. JSX tags do not add levels. Start over for
+  each callback and also review how the callbacks interact. At a fourth
+  level, try an early return, a named predicate or a separate decision
+  function. Start with code that crosses both thresholds.
+
+### Widget ownership
+
+Before adding a widget, search for its role, accessible label and CSS hooks
+in the host and shared library. Use one implementation for the same behavior
+within a design system. Pass data, callbacks and children to it. Put
+platform-specific behavior in the host. Check each caller's keyboard,
+focus, disabled state, layout and labels. Explain distinct behavior when
+two controls look similar.
+
+- Use `KanjiCard` for the character and `KanjiSection` for the heading and
+  grid. `KanjiBreakdown` adds the list and optional credits. Books and
+  episodes compose `ReadListenPage` and its controls.
+- In shared views use `PreferenceSwitch` for a labelled checkbox or switch,
+  `SwitchButton` for a button that toggles with Enter, and `ChoiceGroup`
+  for mutually exclusive choices. Keep selection chips distinct.
+- Extension settings use their own MUI controls in `ui/components`.
+  Reuse `SettingsSwitch`, `SettingsNumberField` and `SubtitleTrackSelector`.
+
+The [ownership check](../../scripts/checks/widget-ownership.mjs) protects
+registered declarations, distinctive class names and shared view controls.
+Update the registry and its tests when moving an owner. Review other cases
+by behavior, since renamed components with different markup can still
+duplicate an existing widget.
 
 ### File size
 
