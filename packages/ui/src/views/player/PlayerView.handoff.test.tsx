@@ -157,8 +157,10 @@ it("starts native audio once at the preview position", async () => {
   const factory = vi.fn(() => audio);
   configurePlaybackElement(factory);
   try {
-    const { media, ownerMedia, props, rerender } =
-      await mountPreview("drive", audio);
+    const { media, ownerMedia, props, rerender } = await mountPreview(
+      "drive",
+      audio,
+    );
     fireEvent.change(screen.getByRole("slider", { name: "Seek" }), {
       target: { value: "51000" },
     });
