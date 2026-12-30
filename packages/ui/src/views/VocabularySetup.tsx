@@ -3,15 +3,17 @@ import {
   refreshAnkiKnowledge,
   useAnkiKnowledgeStatus,
 } from "../lib/ankiKnowledge";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { guardAccount, optionalAccountSubject } from "../lib/accountSubject";
 import { api } from "../lib/instances";
+import { withRequestTimeout } from "../lib/requestTimeout";
 import {
   acceptsCollection,
   checkCandidates,
   importVocabulary,
   knownForImport,
   saveKnown,
+  VocabularyFileError,
 } from "../lib/vocabularySetup";
 import { Glyph } from "../coast/studio/Glyph";
 import ReadingDialog from "./ReadingDialog";
@@ -61,11 +63,17 @@ function ScopedSetup({ welcome = false }) {
   const [text, setText] = useState("");
   const [placing, setPlacing] = useState(false);
   const [note, setNote] = useState("");
-  const [list, setList] = useState<string[]>([]);
+  const [strongOnly, setStrongOnly] = useState(false);
   const [selected, setSelected] = useState(new Set<string>());
   const [page, setPage] = useState(0);
   const [all, setAll] = useState<string[]>([]);
   const [strong, setStrong] = useState<string[]>([]);
+  const list = strongOnly ? strong : all;
+  // Keep choices across filters, but save only the active maturity range.
+  const checked = useMemo(
+    () => list.filter((word) => selected.has(word)),
+    [list, selected],
+  );
   const [summary, setSummary] = useState("");
   const [failedFile, retryFile] = useState<File>();
   const task = useRef<AbortController | null>(null);
@@ -80,18 +88,21 @@ function ScopedSetup({ welcome = false }) {
     }
     setClosed(true);
   };
-  function show(words: string[], preselect = false) {
-    setList(words);
-    setSelected(new Set(preselect ? words : []));
+  function filterByMaturity(onlyStrong: boolean) {
+    setStrongOnly(onlyStrong);
     setPage(0);
+  }
+  function show(words: string[], preselect = false, durable: string[] = []) {
+    setAll(words);
+    setStrong(durable);
+    filterByMaturity(durable.length > 0);
+    setSelected(new Set(preselect ? words : []));
   }
   function cancel() {
     task.current?.abort();
     setBusy("");
     setOpen(false);
     setNote("");
-    setAll([]);
-    setStrong([]);
     setSummary("");
     setText("");
     setPaste(false);
@@ -107,8 +118,6 @@ function ScopedSetup({ welcome = false }) {
     const { signal } = (task.current = new AbortController());
     setBusy(file ? "Checking word list" : "Finding familiar words");
     setNote("");
-    setAll([]);
-    setStrong([]);
     show([]);
     try {
       if (file) {
@@ -140,28 +149,32 @@ function ScopedSetup({ welcome = false }) {
         const mature = result.mature.filter(pending);
         const durable = result.strong.filter(pending);
         describe(mature.length);
-        setAll(mature);
-        setStrong(durable);
-        show(durable.length ? durable : mature, true);
+        show(mature, true, durable);
         setNote(
           mature.length
             ? "Uncheck any words you’re still learning."
             : "All matching words are already known.",
         );
       } else {
-        const { words } = await api.wordsList("ja", {
-          bucket: "word_box",
-          limit: 100,
-          sort: "exposures",
-        });
+        const { words } = await withRequestTimeout(() =>
+          api.wordsList("ja", {
+            bucket: "word_box",
+            limit: 100,
+            sort: "exposures",
+          }),
+        );
         check();
         signal.throwIfAborted();
         const candidates = checkCandidates(words);
         show(candidates.length ? candidates : initial);
         setNote("Select only words you can understand without a hint.");
       }
-    } catch {
-      if (!signal.aborted) {
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof VocabularyFileError) {
+        setNote(error.message);
+        setPaste(true);
+      } else {
         retryFile(file);
         setNote("Couldn’t prepare your list. Check the file or connection.");
       }
@@ -171,34 +184,35 @@ function ScopedSetup({ welcome = false }) {
   }
   async function submit() {
     const { signal } = (task.current = new AbortController());
-    const pending = new Set(selected);
+    const pending = new Set(checked);
     let count = 0;
     setNote("");
     setBusy("Saving known words");
     try {
       checkOwner();
       await saveKnown(
-        [...selected],
+        checked,
         signal,
         (word) => {
           pending.delete(word);
-          setBusy("Saved " + ++count + " of " + selected.size);
+          setBusy("Saved " + ++count + " of " + checked.length);
         },
         eventIds.current,
       );
+      checkOwner();
+      signal.throwIfAborted();
       setSummary("");
       setNote(count + " marked known. Your other words haven’t changed.");
       show([]);
-      setStrong([]);
-      setAll([]);
     } catch {
       if (!signal.aborted) {
         show([...pending], true);
-        setStrong([]);
-        setAll([]);
         setSummary("");
         setNote(
-          count + " saved. Retry the remaining " + pending.size + " words.",
+          count +
+            " confirmed. Retry the remaining " +
+            pending.size +
+            (pending.size === 1 ? " word." : " words."),
         );
       }
     } finally {
@@ -386,8 +400,6 @@ function ScopedSetup({ welcome = false }) {
                         setText(e.target.value);
                         setSummary("");
                         retryFile(undefined);
-                        setAll([]);
-                        setStrong([]);
                         show([]);
                         setNote("");
                       }}
@@ -441,10 +453,18 @@ function ScopedSetup({ welcome = false }) {
               )}
               {strong.length > 0 && strong.length !== all.length && (
                 <div className="flex flex-wrap gap-2">
-                  <button className={link} onClick={() => show(strong, true)}>
+                  <button
+                    className={link}
+                    aria-pressed={strongOnly}
+                    onClick={() => filterByMaturity(true)}
+                  >
                     180+ days ({strong.length})
                   </button>
-                  <button className={link} onClick={() => show(all, true)}>
+                  <button
+                    className={link}
+                    aria-pressed={!strongOnly}
+                    onClick={() => filterByMaturity(false)}
+                  >
                     21+ days ({all.length})
                   </button>
                 </div>
@@ -501,37 +521,40 @@ function ScopedSetup({ welcome = false }) {
                       </button>
                     ))}
                   </div>
-                  {list.length > pageSize && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        className={link}
-                        disabled={!page}
-                        onClick={() => setPage(page - 1)}
-                      >
-                        Previous
-                      </button>
-                      {page + 1} / {Math.ceil(list.length / pageSize)}
-                      <button
-                        className={link}
-                        disabled={offset + pageSize >= list.length}
-                        onClick={() => setPage(page + 1)}
-                      >
-                        Next
-                      </button>
-                      <button
-                        className={link}
-                        onClick={() => setSelected(new Set())}
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {list.length > pageSize && (
+                      <>
+                        <button
+                          className={link}
+                          disabled={!page}
+                          onClick={() => setPage(page - 1)}
+                        >
+                          Previous
+                        </button>
+                        {page + 1} / {Math.ceil(list.length / pageSize)}
+                        <button
+                          className={link}
+                          disabled={offset + pageSize >= list.length}
+                          onClick={() => setPage(page + 1)}
+                        >
+                          Next
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className={link}
+                      disabled={!selected.size}
+                      onClick={() => setSelected(new Set())}
+                    >
+                      Clear all
+                    </button>
+                  </div>
                   <button
-                    disabled={!selected.size}
+                    disabled={!checked.length}
                     className="vocab-save"
                     onClick={submit}
                   >
-                    Mark {selected.size} known on my account
+                    Mark {checked.length} known on my account
                   </button>
                 </>
               )}

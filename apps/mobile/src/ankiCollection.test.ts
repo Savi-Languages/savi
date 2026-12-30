@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { unzipSync, zipSync } from "fflate";
 import initSqlJs from "sql.js";
 import { readAnkiCollection, boundedZstd } from "./ankiCollection";
+import { matureTargets } from "@ui/lib/ankiKnowledgeSnapshot";
 const modern = new Uint8Array(readFileSync("qa/fixtures/anki-modern.colpkg"));
 const legacy = new Uint8Array(readFileSync("qa/fixtures/anki-legacy.colpkg"));
 it(
@@ -14,19 +15,36 @@ it(
     const a = readAnkiCollection(modern, SQL),
       b = readAnkiCollection(legacy, SQL);
     expect(a.notes).toEqual(b.notes);
+    for (const { notes } of [a, b]) {
+      expect(matureTargets(notes)).toEqual(["雨"]);
+      expect(matureTargets(notes, 180)).toEqual([]);
+    }
     expect(a.notes).toEqual([
       {
         fields: {
           Front: "<b>雨</b>が止んだ。",
           Back: "Original Savi QA evidence fixture. Never a personal review.",
         },
-        cards: [{ intervalDays: 21, reps: 3, queue: 2 }],
+        cards: [{ ordinal: 0, intervalDays: 21, reps: 3, queue: 2 }],
       },
     ]);
     expect(a.observedAtMs).toBeGreaterThan(1700000000000);
     expect(modern).toEqual(copy);
   },
 );
+it("uses the stored cloze ordinal for a vocabulary preview", async () => {
+  const SQL = await initSqlJs();
+  const files = unzipSync(legacy);
+  const db = new SQL.Database(files["collection.anki21"]);
+  db.run("UPDATE notes SET flds = ?", ["{{c1::雨}}{{c2::学校}}\x1fword"]);
+  db.run("UPDATE cards SET ord = 1, ivl = 180");
+  files["collection.anki21"] = db.export();
+  db.close();
+  const { notes } = readAnkiCollection(zipSync(files), SQL);
+  expect(matureTargets(notes)).toEqual(["学校"]);
+  expect(matureTargets(notes, 180)).toEqual(["学校"]);
+});
+
 it(
   "rejects unknown format metadata rather than falling back to a dummy " +
     "collection",

@@ -251,12 +251,15 @@ export function readAnkiCollection(
         cards: [],
       });
     });
-    rows(db, "SELECT nid, ivl, reps, queue, mod FROM cards", (v) => {
+    rows(db, "SELECT nid, ivl, reps, queue, mod, ord FROM cards", (v) => {
       const note = notes.get(integer(v[0], "card note ID"));
       if (!note) throw Error("Anki scheduling references a missing note");
       const reps = integer(v[2], "card scheduling");
-      if (reps < 0) throw Error("Anki card scheduling is incomplete");
+      const ordinal = integer(v[5], "card ordinal");
+      if (reps < 0 || ordinal < 0)
+        throw Error("Anki card scheduling is incomplete");
       note.cards.push({
+        ordinal,
         intervalDays: integer(v[1], "card scheduling"),
         reps,
         queue: integer(v[3], "card scheduling"),

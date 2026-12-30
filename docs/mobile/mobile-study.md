@@ -24,8 +24,15 @@ review the proposed words before confirming.
 
 Anki [defines maturity](https://docs.ankiweb.net/manual/stats) at 21 days.
 The 180-day view offers a smaller selection. Both thresholds use the review
-interval in days. A review date six months in the future is a different
-measurement. Export after syncing Anki if you want the latest schedule.
+interval in days. For a note with multiple numbered clozes, each deletion
+uses the interval of its own card. A suspended or unreviewed sibling cannot
+become a target because another deletion is mature.
+
+Switching between 21 and 180 days keeps your choices. Confirming marks the
+checked words in the active range across all pages. **Clear all** unchecks
+both ranges. If a save is interrupted, retry the remaining words in the
+same preview. Closing the preview stops later batches. Words already sent
+may still be saved. Sync Anki before exporting for the latest schedule.
 
 To prepare the same two lists on a computer with a modern Anki profile,
 Python 3.10+ and Node 24, use the following from the repository root.

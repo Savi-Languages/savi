@@ -1,5 +1,59 @@
 import { expect, test } from "@playwright/test";
 
+test("keyboard selection survives paging in both themes", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/qa/?surface=menu");
+  await page.getByText("Starting vocabulary").click();
+  await page.getByText("Import known words").click();
+  const long = "長".repeat(32);
+  const words = Array.from({ length: 30 }, (_, i) =>
+    String.fromCharCode(0x4e00 + i),
+  );
+  await page.getByLabel("Import words").setInputFiles({
+    name: "multiple.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from([...words, long].join("\n")),
+  });
+  const dialog = page.getByRole("dialog", { name: "Starting vocabulary" });
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  const save = dialog.getByRole("button", { name: /known on my account/ });
+  await expect(save).toHaveText("Mark 31 known on my account");
+  await button("Clear all").press("Enter");
+  await button(words[0]).press("Enter");
+  await button("Next").press("Enter");
+  await button(long).press("Enter");
+  await expect(save).toHaveText("Mark 2 known on my account");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    await button(long).scrollIntoViewIfNeeded();
+    for (const element of [
+      button(long),
+      dialog.locator(".reading-dialog-body"),
+    ])
+      expect(
+        await element.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: info.outputPath("words-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await button("Previous").press("Enter");
+  await expect(button(words[0])).toHaveAttribute("aria-pressed", "true");
+  await button(words[0]).press("Enter");
+  await expect(save).toHaveText("Mark 1 known on my account");
+  await save.press("Enter");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-confirmed-word",
+    long,
+  );
+});
+
 test("preview deduplicates imports and only saves checked targets", async ({
   page,
 }) => {
@@ -13,7 +67,15 @@ test("preview deduplicates imports and only saves checked targets", async ({
   });
   const save = page.getByRole("button", { name: /known on my account/ });
   await expect(save).toHaveText("Mark 2 known on my account");
-  await page.getByRole("button", { name: "本望" }).click();
+  const aligned = await save.evaluate((button) => {
+    const fieldset = button.closest("fieldset")!.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return rect.left >= fieldset.left && rect.right <= fieldset.right;
+  });
+  expect(aligned).toBe(true);
+  await page.getByRole("button", { name: "Clear all" }).click();
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "試練" }).click();
   await expect(page.locator("body")).not.toHaveAttribute("data-confirmed-word");
   await expect(save).toHaveText("Mark 1 known on my account");
   await save.click();

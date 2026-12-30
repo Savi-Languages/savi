@@ -1,6 +1,7 @@
 /** Mirrors the desktop Anki evidence reducer. Reportability comes from the
  * shared cloud analyzer, never from a card's existence or guessed mastery. */
 export interface EvidenceCard {
+  ordinal?: number;
   intervalDays: number;
   reps: number;
   queue: number;
@@ -105,20 +106,45 @@ export function matureTargets(notes: EvidenceNote[], minimum = 21) {
   return inspectTargets(notes, minimum).mature;
 }
 
+// Cloze c1 is card ordinal 0. Siblings on the same note can have different
+// schedules. A bold span inside a cloze must follow that cloze's card too.
+function clozeTargets(raw: string, intervals: Map<number, number>) {
+  const words = new Map<string, number>();
+  for (const match of raw.matchAll(/\{\{c(\d+)::([^{}]*?)\}\}/gi)) {
+    const days = intervals.get(Number(match[1]) - 1);
+    if (!days) continue;
+    const word = japaneseWord(cleanAnkiField(match[2].split("::")[0]));
+    if (word) words.set(word, Math.max(words.get(word) ?? 0, days));
+  }
+  return words;
+}
+
 export function inspectTargets(notes: EvidenceNote[], minimum = 21) {
   let eligible = 0,
     occurrences = 0;
   const found = new Map<string, number>();
   for (const note of notes) {
-    const days = note.cards.reduce(
-      (max, card) =>
-        card.queue === 2 && card.reps > 0 && card.intervalDays >= minimum
-          ? Math.max(max, card.intervalDays)
-          : max,
-      0,
-    );
+    let days = 0;
+    const intervals = new Map<number, number>();
+    for (const card of note.cards) {
+      if (!(card.queue === 2 && card.reps > 0 && card.intervalDays >= minimum))
+        continue;
+      days = Math.max(days, card.intervalDays);
+      if (card.ordinal !== undefined)
+        intervals.set(card.ordinal, card.intervalDays);
+    }
     if (!days) continue;
     for (const field of fieldChoices(note)) {
+      if (/\{\{c\d*::/i.test(field.raw)) {
+        const targets = clozeTargets(field.raw, intervals);
+        if (targets.size) {
+          eligible++;
+          occurrences += targets.size;
+          for (const [word, interval] of targets)
+            found.set(word, Math.max(found.get(word) ?? 0, interval));
+        }
+        break;
+      }
       const words = field.highlighted.length
         ? field.highlighted
         : preferred.indexOf(field.name) < 5
@@ -164,7 +190,7 @@ function fieldChoices(note: EvidenceNote) {
     )
       return [];
     return [
-      { name, highlighted: highlighted(raw), whole: cleanAnkiField(raw) },
+      { name, raw, highlighted: highlighted(raw), whole: cleanAnkiField(raw) },
     ];
   });
 }

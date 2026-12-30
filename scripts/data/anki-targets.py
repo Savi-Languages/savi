@@ -24,18 +24,23 @@ if modified != synced or any(db.execute(
 fields = {}
 for mid, name in db.execute("SELECT ntid, name FROM fields ORDER BY ntid, ord"):
     fields.setdefault(mid, []).append(name)
-notes = []
-for mid, values, interval in db.execute(
-        "SELECT n.mid, n.flds, MAX(c.ivl) FROM notes n "
+notes = {}
+for nid, mid, values, ordinal, interval in db.execute(
+        "SELECT n.id, n.mid, n.flds, c.ord, c.ivl FROM notes n "
         "JOIN cards c ON n.id=c.nid WHERE c.queue=2 AND c.type=2 "
-        "AND c.ivl>=21 AND c.reps>0 GROUP BY n.id"):
-    notes.append({
-        "fields": dict(zip(fields[mid], values.split("\x1f"), strict=True)),
-        "cards": [{"reps": 1, "intervalDays": interval, "queue": 2}],
+        "AND c.ivl>=21 AND c.reps>0 ORDER BY n.id, c.ord"):
+    if nid not in notes:
+        parts = values.split("\x1f")
+        notes[nid] = {
+            "fields": dict(zip(fields[mid], parts, strict=True)),
+            "cards": [],
+        }
+    notes[nid]["cards"].append({
+        "ordinal": ordinal, "reps": 1, "intervalDays": interval, "queue": 2,
     })
 db.close()
 # Use the Android client's exact extraction rules. Never write note bodies.
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path(__file__).resolve().parents[2]
 result = subprocess.run([
     "node", "--experimental-strip-types", "--input-type=module", "-e",
     """import {matureTargets} from
@@ -43,7 +48,8 @@ result = subprocess.run([
        import {readFileSync} from 'node:fs';
        const notes=JSON.parse(readFileSync(0,'utf8'));
        console.log(JSON.stringify([21,180].map(n=>matureTargets(notes,n))));"""
-], input=json.dumps(notes).encode(), cwd=root, capture_output=True, check=True)
+], input=json.dumps(list(notes.values())).encode(), cwd=root,
+    capture_output=True, check=True)
 args.destination.mkdir(exist_ok=True, parents=True)
 for days, words in zip((21, 180), json.loads(result.stdout)):
     filename = args.destination / f"Anki-{days}d.txt"

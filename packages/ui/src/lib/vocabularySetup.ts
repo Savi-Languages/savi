@@ -6,6 +6,7 @@ import {
 } from "./ankiKnowledgeSnapshot";
 import { guardAccount } from "./accountSubject";
 import { api } from "./instances";
+import { withRequestTimeout } from "./requestTimeout";
 import type { WordListRow } from "./types";
 
 type ReadCollection = (
@@ -19,11 +20,15 @@ export function configureVocabularyImport(reader: ReadCollection) {
 }
 export const acceptsCollection = () => !!readCollection;
 
+export class VocabularyFileError extends Error {}
+
 export async function importVocabulary(file: File, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (file.name.toLowerCase().endsWith(".txt")) {
-    if (file.size > 1_000_000) throw Error("Use a word list under 1 MB.");
-    const lines = (await file.text())
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".txt")) {
+    if (file.size > 1_000_000)
+      throw new VocabularyFileError("Use a word list under 1 MB.");
+    const lines = (await withRequestTimeout(() => file.text()))
       .split(/\r?\n/)
       .filter((line) => line.trim());
     signal.throwIfAborted();
@@ -37,8 +42,22 @@ export async function importVocabulary(file: File, signal: AbortSignal) {
       unit: "lines",
     };
   }
-  if (!readCollection) throw Error("Use a .txt list, one word per line.");
-  const { notes } = await readCollection(file, signal);
+  if (!readCollection)
+    throw new VocabularyFileError("Use a .txt list, one word per line.");
+  if (!name.endsWith(".colpkg") && name !== "collection.apkg")
+    throw new VocabularyFileError(
+      "Choose a full Anki collection or a .txt list.",
+    );
+  let notes: EvidenceNote[];
+  try {
+    ({ notes } = await readCollection(file, signal));
+  } catch {
+    signal.throwIfAborted();
+    throw new VocabularyFileError(
+      "Export a full Anki collection without media, under 64 MB. " +
+        "Try compatibility mode for older Anki versions.",
+    );
+  }
   signal.throwIfAborted();
   return { ...inspectTargets(notes), strong: matureTargets(notes, 180) };
 }
@@ -62,8 +81,11 @@ export async function knownForImport(
   signal: AbortSignal,
   existing?: Record<string, WordListRow["bucket"]>,
 ) {
+  signal.throwIfAborted();
   const check = guardAccount(api);
-  const buckets = existing ?? (await api.wordsBuckets("ja")).buckets;
+  const buckets =
+    existing ??
+    (await withRequestTimeout(() => api.wordsBuckets("ja"))).buckets;
   check();
   const known = new Set(
     Object.keys(buckets).filter((word) => buckets[word] === "known"),
@@ -73,17 +95,20 @@ export async function knownForImport(
   do {
     check();
     signal.throwIfAborted();
-    const page = await api.wordsList("ja", {
-      bucket: "known",
-      sort: "alpha",
-      limit: 200,
-      offset,
-    });
+    const page = await withRequestTimeout(() =>
+      api.wordsList("ja", {
+        bucket: "known",
+        sort: "alpha",
+        limit: 200,
+        offset,
+      }),
+    );
     check();
     signal.throwIfAborted();
     if (
       page.offset !== offset ||
       !Number.isSafeInteger(page.total) ||
+      offset + page.words.length > page.total ||
       (total !== undefined && page.total !== total) ||
       (page.total > offset && !page.words.length)
     )
@@ -100,8 +125,9 @@ export async function knownForImport(
 
 /** Also covers servers whose /buckets only projects explicit actions. */
 export async function studyVocabulary(signal: AbortSignal) {
+  signal.throwIfAborted();
   const check = guardAccount(api);
-  const { buckets } = await api.wordsBuckets("ja");
+  const { buckets } = await withRequestTimeout(() => api.wordsBuckets("ja"));
   check();
   const known = await knownForImport(signal, buckets);
   check();
@@ -136,13 +162,23 @@ export async function saveKnown(
       occurredAtMs: now,
       createdAtMs: now,
     }));
-    const response = await api.postEvents({ actions });
+    const response = await withRequestTimeout(() =>
+      api.postEvents({ actions }),
+    );
     check();
     signal.throwIfAborted();
     if (response.stored !== actions.length) {
       const known = await knownForImport(signal);
-      if (batch.some((word) => !known.has(word)))
+      check();
+      signal.throwIfAborted();
+      let remaining = false;
+      for (const word of batch) {
+        if (known.has(word)) onSaved(word);
+        else remaining = true;
+      }
+      if (remaining)
         throw Error("Refresh known words to check the remaining entries.");
+      continue;
     }
     for (const action of actions) onSaved(action.lemma);
   }

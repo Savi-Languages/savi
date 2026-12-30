@@ -43,6 +43,47 @@ it("distinguishes targets, sentences, duplicate and suspended cards", () => {
   expect(japaneseWord("https://example.com")).toBe("");
 });
 
+it("keeps cloze targets tied to their own card schedules", () => {
+  const cards = [
+    { ordinal: 0, intervalDays: 180, queue: 2, reps: 4 },
+    { ordinal: 1, intervalDays: 21, queue: 2, reps: 2 },
+    { ordinal: 2, intervalDays: 300, queue: -1, reps: 9 },
+    { ordinal: 3, intervalDays: 180, queue: 2, reps: 0 },
+  ];
+  const Text =
+    "{{c1::雨::rain}}と{{c2::学校}}と{{c3::<b>仕事</b>}}" +
+    "{{c4::朝}}{{c1::時間}}{{c5::猫}}";
+  const notes = [{ fields: { Text }, cards }];
+  expect(matureTargets(notes, 180).sort()).toEqual(["時間", "雨"]);
+  expect(matureTargets(notes).sort()).toEqual(["学校", "時間", "雨"]);
+  expect(inspectTargets(notes)).toMatchObject({ duplicates: 0, excluded: 0 });
+  const missing = [{ fields: { Text: "{{c9::空}}" }, cards }];
+  expect(inspectTargets(missing)).toMatchObject({ mature: [], excluded: 1 });
+});
+
+it("requires complete known-list pages before offering a preview", async () => {
+  const words = [{ bucket: "known", lemma: "学校" } as WordListRow];
+  vi.spyOn(api, "wordsList").mockResolvedValue({
+    total: 0,
+    words,
+    limit: 200,
+    generatedAt: 1,
+    offset: 0,
+  });
+  const signal = new AbortController().signal;
+  await expect(knownForImport(signal, {})).rejects.toThrow("changed");
+});
+
+it("does not start a known-word lookup after cancellation", async () => {
+  const buckets = vi.spyOn(api, "wordsBuckets").mockResolvedValue({
+    buckets: {},
+  });
+  const controller = new AbortController();
+  controller.abort();
+  await expect(knownForImport(controller.signal)).rejects.toThrow();
+  expect(buckets).not.toHaveBeenCalled();
+});
+
 it("checks spaced recognition before same-day repetition", () => {
   const rows = [
     { lemma: "学校", bucket: "word_box", exposureDays: 1, exposures: 100 },
@@ -113,6 +154,36 @@ it("retries only the interrupted batch with the original IDs", async () => {
     expect.objectContaining({ id: ids.get("100") }),
   ]);
   expect(seen).toEqual(words);
+});
+
+it("acknowledges only confirmed words from a short batch", async () => {
+  api.setToken("dev:learner");
+  const known = vi.fn();
+  const push = vi.spyOn(api, "postEvents").mockResolvedValue({
+    stored: 1,
+    maxSeq: 1,
+  });
+  vi.spyOn(api, "wordsBuckets").mockResolvedValue({
+    buckets: { 仕事: "known" },
+  });
+  vi.spyOn(api, "wordsList").mockResolvedValue({
+    total: 0,
+    offset: 0,
+    limit: 200,
+    generatedAt: 1,
+    words: [],
+  });
+  const signal = new AbortController().signal;
+  const ids = new Map<string, string>();
+  await expect(saveKnown(["学校", "仕事"], signal, known, ids)).rejects.toThrow(
+    "remaining entries",
+  );
+  expect(known.mock.calls).toEqual([["仕事"]]);
+  await saveKnown(["学校"], signal, known, ids);
+  expect(known.mock.calls).toEqual([["仕事"], ["学校"]]);
+  expect(push.mock.calls[1][0].actions).toEqual([
+    expect.objectContaining({ id: ids.get("学校"), lemma: "学校" }),
+  ]);
 });
 
 it("counts rejects, normalized duplicates and cancelled reads", async () => {
