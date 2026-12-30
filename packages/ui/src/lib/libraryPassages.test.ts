@@ -128,6 +128,82 @@ it("rejects changed, deleted and foreign passages offline", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each(["missing", "rejected"])(
+  "searches the local text when the translation index is %s",
+  async (mode) => {
+    const cache = new TestCache();
+    const repo = new ReadingRepository(undefined, cache);
+    await storeReadingCopy(cache, repo.scope, { record, pending: false });
+    const key = `account:${repo.scope}:reading-study-v1:translations`;
+    if (mode === "rejected") {
+      const read = cache.get.bind(cache);
+      cache.get = async (name) => {
+        if (name === key) throw Error("Unavailable");
+        return read(name);
+      };
+    } else cache.data.set(key, { damaged: true });
+    const result = await localPassages(repo, books, "ja", signal);
+    expect(searchPassages(result.sources[0].lines, "雨")).toHaveLength(2);
+    if (mode === "rejected") expect(result.incomplete).toBe(true);
+  },
+);
+
+it("keeps search annotations with their language and exact line", async () => {
+  daemonApi.setBaseUrl("http://127.0.0.1:38000");
+  const repo = new ReadingRepository(undefined, new TestCache());
+  vi.spyOn(daemonApi, "getEpisodes").mockResolvedValue({
+    episodes: [
+      {
+        id: "one",
+        title: "Study",
+        lang: "ja",
+        captureId: "fixture",
+        lineCount: 1,
+        durationMs: 2000,
+        takeCount: 1,
+      },
+    ],
+  });
+  vi.spyOn(daemonApi, "getSidecar").mockResolvedValue({
+    title: "Study",
+    lang: "ja",
+    source: "fixture",
+    spans: [],
+    lines: [
+      { index: 7, text: "雨", startMs: 0, endMs: 1000, sourceStartMs: 0 },
+    ],
+  });
+  const annotated = vi.spyOn(daemonApi, "getAnnotated");
+  const load = async (lang: string, text: string, reading: string) => {
+    annotated.mockResolvedValue({
+      lang,
+      lines: [
+        { index: 7, tokens: [{ text, lemma: "雨", reading, bucket: "known" }] },
+        { index: 9, tokens: [{ text: "雪", lemma: "雪", bucket: "known" }] },
+      ],
+    });
+    return (await localPassages(repo, [], "ja", signal)).sources[0];
+  };
+  for (const tag of ["ja-JP", ""]) {
+    const ok = await load(tag, "雨", "あめ");
+    expect(searchPassages(ok.lines, "あめ")).toHaveLength(1);
+    expect(ok.known?.has("雨")).toBe(true);
+  }
+  const other = await load("zh", "雨", "yu");
+  expect(searchPassages(other.lines, "雨")).toHaveLength(1);
+  expect(searchPassages(other.lines, "yu")).toHaveLength(0);
+  expect(other.known?.has("雨")).toBeFalsy();
+  const invalid = await load(42 as never, "雨", "yu");
+  expect(invalid).toBeDefined();
+  expect(searchPassages(invalid.lines, "雨")).toHaveLength(1);
+  expect(searchPassages(invalid.lines, "yu")).toHaveLength(0);
+  expect(invalid.known).toBeUndefined();
+  const stale = await load("ja", "別", "べつ");
+  expect(stale.known?.has("雨")).toBeFalsy();
+  expect(stale.known?.has("雪")).toBeFalsy();
+  expect(searchPassages(stale.lines, "雨")).toHaveLength(1);
+});
+
 it("updates local lemmas after capture or deletion", async () => {
   daemonApi.setBaseUrl("http://127.0.0.1:38000");
   const repo = new ReadingRepository(undefined, new TestCache());
@@ -229,5 +305,26 @@ it("searches local definitions without fetching", async () => {
   expect(find("雨")[0].match).toBe("Text");
   await study.removeDictionary("ja", "雨");
   expect((await search()).meanings.size).toBe(0);
+  await study.saveDictionary("ja-JP", "雨", meaning);
+  await study.saveDictionary("zh", "雨", {
+    ...meaning,
+    lang: "zh",
+    entries: [
+      {
+        kanji: [],
+        readings: ["yu"],
+        senses: [{ glosses: ["other"], pos: [] }],
+      },
+    ],
+  });
+  const regional = await search();
+  expect(definitionHints(regional.meanings, "rain").get("雨")).toBe(
+    "雨 · rain shower",
+  );
+  expect(definitionHints(regional.meanings, "other").size).toBe(0);
+  api.setToken("dev:bob");
+  await expect(search()).rejects.toThrow("Account changed");
+  const bob = new ReadingRepository(undefined, cache);
+  expect((await localPassages(bob, books, "ja", signal)).meanings.size).toBe(0);
   expect(fetch).not.toHaveBeenCalled();
 });

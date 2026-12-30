@@ -7,7 +7,10 @@ import { registerPlugin } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import { api } from "@savi/ui";
-import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
+import {
+  accountSubject,
+  optionalAccountSubject,
+} from "../../../packages/ui/src/lib/accountSubject";
 import type { ReadingTranscriptionHost } from "@ui/lib/readingImportMedia";
 import { encodeReadingWav } from "@ui/lib/readingLocalTools";
 import {
@@ -53,7 +56,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
     if (file.size > 20 * 1024 * 1024)
       throw Error("Choose an audio file smaller than 20 MB.");
     const owner = accountSubject(api.token);
-    let hidden = false,
+    let hidden = document.visibilityState === "hidden",
       started = false;
     const check = () => {
       signal.throwIfAborted();
@@ -62,11 +65,19 @@ export const nativeTranscription: ReadingTranscriptionHost = {
           "Transcription paused when Savi left the foreground. Reopen the " +
             "import to retry.",
         );
-      if (accountSubject(api.token) !== owner)
+      if (optionalAccountSubject(api.token) !== owner)
         throw Error("Account changed. Reopen the import.");
     };
+    const report = (message: string) => {
+      check();
+      onProgress(message);
+      check();
+    };
     const cancel = () => {
-      if (started) void engine.cancel().catch(() => {});
+      if (started)
+        void engine.cancel().catch(() => {
+          // Even if the engine already finished, check() discards its result.
+        });
     };
     const visibility = () => {
       if (document.visibilityState === "hidden") {
@@ -74,19 +85,22 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         cancel();
       }
     };
+    check();
+    let transcript: ReturnType<typeof transcriptDocument>;
     const path = `transcription/${crypto.randomUUID()}.wav`;
     busy = true;
     signal.addEventListener("abort", cancel, { once: true });
     document.addEventListener("visibilitychange", visibility);
     try {
       await engine.ensureCapacity({ modelId: model, download: false });
+      report("Decoding audio on this device…");
+      const input = await file.arrayBuffer();
       check();
-      onProgress("Decoding audio on this device…");
       const decoded = await new OfflineAudioContext(
         1,
         1,
         16000,
-      ).decodeAudioData(await file.arrayBuffer());
+      ).decodeAudioData(input);
       check();
       const mono = prepareSamples(
         Array.from({ length: decoded.numberOfChannels }, (_, n) =>
@@ -99,12 +113,14 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         path: "models",
         directory: Directory.Data,
         recursive: true,
-      }).catch(() => {});
+      }).catch(() => {
+        // An existing directory is fine. The transfer reports write failures.
+      });
       const { uri: modelUrl } = await Filesystem.getUri({
         path: modelPath,
         directory: Directory.Data,
       });
-      onProgress("Checking the downloaded speech model…");
+      report("Checking the downloaded speech model…");
       if (!(await engine.verifyModel({ modelUrl, modelId: model })).valid) {
         check();
         await engine.ensureCapacity({ modelId: model, download: true });
@@ -114,8 +130,16 @@ export const nativeTranscription: ReadingTranscriptionHost = {
           path: partial,
           directory: Directory.Data,
         });
+        check();
+        let transferring = true;
         const listener = await FileTransfer.addListener("progress", (event) => {
-          if (!signal.aborted && !hidden && event.url === modelUrlRemote)
+          if (
+            transferring &&
+            !signal.aborted &&
+            !hidden &&
+            optionalAccountSubject(api.token) === owner &&
+            event.url === modelUrlRemote
+          )
             onProgress(
               `Downloading speech model · ` +
                 Math.min(
@@ -126,8 +150,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
             );
         });
         try {
-          onProgress(`Downloading ${selected.label}…`);
-          check();
+          report(`Downloading ${selected.label}…`);
           await FileTransfer.downloadFile({
             url: modelUrlRemote,
             path: partialUrl,
@@ -135,8 +158,8 @@ export const nativeTranscription: ReadingTranscriptionHost = {
             connectTimeout: 20000,
             readTimeout: 60000,
           });
-          check();
-          onProgress("Verifying speech model…");
+          transferring = false;
+          report("Verifying speech model…");
           if (
             !(
               await engine.verifyModel({ modelUrl: partialUrl, modelId: model })
@@ -150,7 +173,9 @@ export const nativeTranscription: ReadingTranscriptionHost = {
           await Filesystem.deleteFile({
             path: modelPath,
             directory: Directory.Data,
-          }).catch(() => {});
+          }).catch(() => {
+            // The first install has no old model. Rename must still succeed.
+          });
           check();
           await Filesystem.rename({
             from: partial,
@@ -158,13 +183,19 @@ export const nativeTranscription: ReadingTranscriptionHost = {
             directory: Directory.Data,
           });
         } finally {
-          await listener.remove().catch(() => {
-            // The partial download still needs cleanup if the bridge closed.
-          });
+          transferring = false;
+          try {
+            await listener.remove();
+          } catch {
+            // A retained listener ignores events once transferring is false.
+            // Continue removing the partial file even if the bridge closed.
+          }
           await Filesystem.deleteFile({
             path: partial,
             directory: Directory.Data,
-          }).catch(() => {});
+          }).catch(() => {
+            // A successful rename already consumed the partial file.
+          });
         }
       }
       check();
@@ -195,8 +226,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         path,
         directory: Directory.Cache,
       });
-      check();
-      onProgress("Transcribing on this device · keep Savi open…");
+      report("Transcribing on this device · keep Savi open…");
       started = true;
       const result = await engine.transcribe({
         audioUrl,
@@ -205,19 +235,26 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         lang,
       });
       check();
-      return transcriptDocument(
+      transcript = transcriptDocument(
         result.segments,
         file.name,
         lang,
         mono.length / 16,
       );
     } finally {
-      signal.removeEventListener("abort", cancel);
-      document.removeEventListener("visibilitychange", visibility);
-      await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(
-        () => {},
-      );
-      busy = false;
+      started = false;
+      try {
+        await Filesystem.deleteFile({ path, directory: Directory.Cache });
+      } catch {
+        // The temporary file may never have been created.
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        document.removeEventListener("visibilitychange", visibility);
+        busy = false;
+      }
     }
+    // The account or foreground state can change during native cleanup.
+    check();
+    return transcript;
   },
 };

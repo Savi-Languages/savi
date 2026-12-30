@@ -15,12 +15,9 @@ const m = vi.hoisted(() => ({
 vi.mock("@savi/ui", () => ({
   api: {
     get token() {
-      return m.owner;
+      return m.owner && "dev:" + m.owner;
     },
   },
-}));
-vi.mock("../../../packages/ui/src/lib/accountSubject", () => ({
-  accountSubject: (s: string) => s,
 }));
 vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({
@@ -44,7 +41,7 @@ vi.mock("@capacitor/filesystem", () => ({
 vi.mock("@capacitor/file-transfer", () => ({
   FileTransfer: {
     downloadFile: (...a: unknown[]) => m.download(...a),
-    addListener: () => m.listen(),
+    addListener: (...args: unknown[]) => m.listen(...args),
   },
 }));
 import { nativeTranscription } from "./nativeTranscription";
@@ -52,6 +49,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.owner = "alice";
   m.valid = true;
+  m.download.mockResolvedValue({});
   m.remove.mockResolvedValue(undefined);
   m.listen.mockResolvedValue({ remove: async () => {} });
   m.write.mockResolvedValue(undefined);
@@ -148,6 +146,174 @@ it("discards completion after account switch", async () => {
   ).rejects.toThrow(/Account changed/);
   expect(m.remove).toHaveBeenCalled();
 });
+it.each(["account", "cancel", "hide"])(
+  "discards a transcript after %s during WAV cleanup",
+  async (reason) => {
+    const controller = new AbortController();
+    m.remove.mockImplementationOnce(async () => {
+      if (reason === "account") m.owner = "bob";
+      if (reason === "cancel") controller.abort();
+      if (reason === "hide") {
+        const listener = vi.mocked(document.addEventListener).mock.calls[0][1];
+        Object.defineProperty(document, "visibilityState", { value: "hidden" });
+        if (typeof listener === "function")
+          listener.call(document, new Event("visibilitychange"));
+      }
+    });
+    await expect(
+      nativeTranscription.transcribe(
+        audio(),
+        "en",
+        "native-tiny",
+        () => {},
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(m.transcribe).toHaveBeenCalledOnce();
+    expect(m.cancel).not.toHaveBeenCalled();
+    expect(document.removeEventListener).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["Decoding", "Checking", "Verifying"])(
+  "checks cancellation before doing the work announced as %s",
+  async (stage) => {
+    const controller = new AbortController();
+    const input = audio();
+    const read = vi.spyOn(input, "arrayBuffer");
+    if (stage === "Verifying") m.verify.mockResolvedValueOnce({ valid: false });
+    await expect(
+      nativeTranscription.transcribe(
+        input,
+        "en",
+        "native-tiny",
+        (message) => {
+          if (message.startsWith(stage)) controller.abort();
+        },
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    if (stage === "Decoding") expect(read).not.toHaveBeenCalled();
+    expect(m.verify).toHaveBeenCalledTimes(stage === "Verifying" ? 1 : 0);
+    expect(m.rename).not.toHaveBeenCalled();
+    expect(m.transcribe).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["other account", "sign out", "finished", "transfer failed"])(
+  "ignores late download progress after %s",
+  async (stage) => {
+    const updates = vi.fn();
+    m.verify.mockResolvedValueOnce({ valid: false });
+    const remove = vi.fn().mockRejectedValue(Error("Bridge stopped"));
+    m.listen.mockResolvedValueOnce({ remove });
+    const emit = () =>
+      m.listen.mock.calls[0][1]({
+        url: m.download.mock.calls[0][0].url,
+        bytes: 12500,
+      });
+    m.download.mockImplementationOnce(async () => {
+      emit();
+      expect(updates).toHaveBeenLastCalledWith(
+        expect.stringContaining("Downloading speech model"),
+      );
+      updates.mockClear();
+      if (stage === "other account" || stage === "sign out") {
+        m.owner = stage === "sign out" ? "" : "bob";
+        expect(emit).not.toThrow();
+      }
+      if (stage === "transfer failed") throw Error("Interrupted");
+    });
+    const run = nativeTranscription.transcribe(
+      audio(),
+      "en",
+      "native-tiny",
+      updates,
+      new AbortController().signal,
+    );
+    if (stage === "finished") await run;
+    else await expect(run).rejects.toThrow(/Interrupted|Account changed/);
+    if (stage === "other account" || stage === "sign out")
+      expect(updates).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(m.remove).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: expect.stringMatching(/\.partial$/),
+      }),
+    );
+    updates.mockClear();
+    m.owner = "alice";
+    emit();
+    expect(updates).not.toHaveBeenCalled();
+  },
+);
+
+it("holds the import lock until WAV cleanup settles", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let cleaning!: () => void;
+  const started = new Promise<void>((resolve) => {
+    cleaning = resolve;
+  });
+  m.remove.mockImplementationOnce(async () => {
+    cleaning();
+    await pending;
+    throw Error("Unavailable");
+  });
+  const run = () =>
+    nativeTranscription.transcribe(
+      audio(),
+      "en",
+      "native-tiny",
+      () => {},
+      new AbortController().signal,
+    );
+  const first = run();
+  await started;
+  try {
+    await expect(run()).rejects.toThrow(/finishing/);
+  } finally {
+    finish();
+  }
+  await expect(first).resolves.toMatchObject({ lang: "en" });
+  await expect(run()).resolves.toMatchObject({ lang: "en" });
+  expect(m.transcribe).toHaveBeenCalledTimes(2);
+});
+
+it("skips inference if cancelled by the progress callback", async () => {
+  const controller = new AbortController();
+  await expect(
+    nativeTranscription.transcribe(
+      audio(),
+      "en",
+      "native-tiny",
+      (message) => {
+        if (message.startsWith("Transcribing")) controller.abort();
+      },
+      controller.signal,
+    ),
+  ).rejects.toThrow();
+  expect(m.transcribe).not.toHaveBeenCalled();
+  expect(m.remove).toHaveBeenCalledOnce();
+});
+
+it("does not start a local import in a hidden document", async () => {
+  Object.defineProperty(document, "visibilityState", { value: "hidden" });
+  await expect(
+    nativeTranscription.transcribe(
+      audio(),
+      "ja",
+      "native-tiny",
+      () => {},
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/foreground/);
+  expect(m.capacity).not.toHaveBeenCalled();
+  expect(m.transcribe).not.toHaveBeenCalled();
+});
+
 it("cancels native inference and discards its late completion", async () => {
   const controller = new AbortController();
   m.transcribe.mockImplementation(async () => {

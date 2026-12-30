@@ -1,4 +1,4 @@
-import { readingWavBytes } from "../readingWav";
+import { probeReadingWav, readingWavBytes } from "../readingWav";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 
 test("Home opens one reader and returns to Home", async ({ page }) => {
@@ -414,36 +414,7 @@ async function downloadOfflineMix(
   await expect(entry).toBeVisible();
   await expect(entry.getByText("Update available")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("downloads.png") });
-  // Some WebKit builds lack a media backend. Check the fixture separately
-  // so unsupported audio cannot hide a saved-file or playback regression.
-  const decoder = await page.evaluate(async (base64) => {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-    const audio = new Audio();
-    try {
-      return await new Promise<boolean>((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(Error("Audio probe timed out")),
-          20000,
-        );
-        audio.onloadedmetadata = () => {
-          clearTimeout(timer);
-          resolve(true);
-        };
-        audio.onerror = () => {
-          clearTimeout(timer);
-          if (audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
-            resolve(false);
-          else reject(Error(audio.error?.message || "Audio probe failed"));
-        };
-        audio.src = url;
-      });
-    } finally {
-      audio.removeAttribute("src");
-      audio.load();
-      URL.revokeObjectURL(url);
-    }
-  }, body.toString("base64"));
+  const decoder = await page.evaluate(probeReadingWav, body.toString("base64"));
   calls.length = 0;
   // WebKit's offline emulation can block local blob media. Deny every
   // HTTP request directly so local playback still has to use saved bytes.

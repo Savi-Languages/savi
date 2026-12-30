@@ -7,7 +7,7 @@ import {
 } from "./episodeReading";
 import { prepareEpisodeReading } from "./episodeReadingLibrary";
 import { daemonApi } from "./instances";
-import { matchesLanguage } from "./languageTag";
+import { matchesLanguage, matchesTrackLanguage } from "./languageTag";
 import { computerLibrary } from "./libraryReads";
 import {
   hasAudioTiming,
@@ -68,9 +68,16 @@ export async function localPassages(
   let incomplete = false;
   const cache = new ReadingStudyCache(repository);
   const [translations, meanings] = await Promise.all([
-    cache.translationIndex(),
-    cache.dictionaryMeanings(lang).catch(() => new Map<string, string[]>()),
+    cache.translationIndex().catch(() => {
+      incomplete = true;
+      return () => new Map<number, string>();
+    }),
+    cache.dictionaryMeanings(lang).catch(() => {
+      incomplete = true;
+      return new Map<string, string[]>();
+    }),
   ]);
+  check();
   const catalog = latestEpisodeReadings(
     books.filter((b) => matchesLanguage(b.lang, lang)),
   );
@@ -97,7 +104,7 @@ export async function localPassages(
       : Promise.resolve({ episodes: [] }),
     nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
   ]);
-  incomplete = local.status === "rejected" || saved.status === "rejected";
+  incomplete ||= local.status === "rejected" || saved.status === "rejected";
   const episodes = mergeLibrary(
     local.status === "fulfilled" ? local.value.episodes : [],
     saved.status === "fulfilled" ? saved.value : [],
@@ -117,16 +124,46 @@ export async function localPassages(
       }
       check();
       if (!matchesLanguage(data.lang, lang)) continue;
-      const analyzed =
+      const analysis =
         episode.source === "daemon"
           ? await daemonApi.getAnnotated(episode.id).catch(() => undefined)
           : undefined;
       check();
-      const tokens = new Map(analyzed?.lines.map((l) => [l.index, l.tokens]));
+      const analyzed =
+        analysis &&
+        Array.isArray(analysis.lines) &&
+        (analysis.lang == null || typeof analysis.lang === "string") &&
+        matchesTrackLanguage(analysis.lang, data.lang)
+          ? analysis
+          : undefined;
+      const tokens = new Map<number, AnnotatedToken[]>();
       const known = new Set<string>();
-      for (const row of tokens.values()) {
-        for (const token of row)
-          if (token.lemma && token.bucket === "known") known.add(token.lemma);
+      if (analyzed) {
+        const current = new Map(
+          data.lines.map((line) => [line.index, line.text]),
+        );
+        for (const row of analyzed.lines) {
+          if (
+            !Array.isArray(row?.tokens) ||
+            !row.tokens.every(
+              (token) =>
+                typeof token?.text === "string" &&
+                (token.reading == null || typeof token.reading === "string") &&
+                (token.lemma == null || typeof token.lemma === "string"),
+            ) ||
+            row.tokens.map((token) => token.text).join("") !==
+              current.get(row.index)
+          )
+            continue;
+          tokens.set(row.index, row.tokens);
+          for (const token of row.tokens)
+            if (
+              token.lemma &&
+              token.reportable !== false &&
+              token.bucket === "known"
+            )
+              known.add(token.lemma);
+        }
       }
       const cached = sources.get(id);
       if (

@@ -27,3 +27,34 @@ export function readingWavBytes() {
     );
   return buffer;
 }
+
+// Check an independent fixture outside Savi so a missing WebKit decoder
+// cannot hide a broken player. Only an explicit unsupported source counts.
+export async function probeReadingWav(base64: string) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  const audio = new Audio();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Error("Audio probe timed out")),
+        20000,
+      );
+      audio.onloadedmetadata = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      audio.onerror = () => {
+        clearTimeout(timer);
+        if (audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
+          resolve(false);
+        else reject(Error(audio.error?.message || "Audio probe failed"));
+      };
+      audio.src = url;
+    });
+  } finally {
+    audio.removeAttribute("src");
+    audio.load();
+    URL.revokeObjectURL(url);
+  }
+}

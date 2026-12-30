@@ -16,9 +16,12 @@ for (const appearance of ["light", "dark"]) {
           ? route.continue()
           : route.abort(),
       );
-      await page.goto("/qa/reading.html?shows&library&repeatCue", {
-        waitUntil: "commit",
-      });
+      await page.goto(
+        "/qa/reading.html?shows&library&repeatCue&regionalHints",
+        {
+          waitUntil: "commit",
+        },
+      );
       await page
         .getByRole("navigation", { name: "Main" })
         .getByRole("button", { name: "Home" })
@@ -36,9 +39,16 @@ for (const appearance of ["light", "dark"]) {
       });
       await expect(second).toBeVisible();
       await page.context().setOffline(true);
+      await field.fill("attic");
+      await expect(
+        dialog.getByText("No matches.", { exact: true }),
+      ).toBeVisible();
+      await expect(matches).toHaveCount(0);
       await field.fill("expression");
       await expect(second).toContainText("言葉 · expression");
       await expect(second).toContainText("Dictionary hint");
+      await second.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath("hints.png") });
       await field.fill("同じ言葉");
       await expect(second).not.toContainText("Dictionary hint");
       await page.context().setOffline(false);

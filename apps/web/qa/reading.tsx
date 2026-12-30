@@ -246,7 +246,9 @@ void repository
     }
     if (fixtureOptions.has("repeatCue")) {
       const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
-      await new ReadingStudyCache(repository).saveDictionary("ja", "言葉", {
+      const study = new ReadingStudyCache(repository);
+      const regional = fixtureOptions.has("regionalHints");
+      await study.saveDictionary(regional ? "ja-JP" : "ja", "言葉", {
         lang: "ja",
         term: "言葉",
         entries: [
@@ -257,6 +259,19 @@ void repository
           },
         ],
       });
+      // A stale response under the wrong key must never produce a hint.
+      if (regional)
+        await study.saveDictionary("ja", "同じ", {
+          lang: "ja",
+          term: "屋根裏",
+          entries: [
+            {
+              kanji: ["屋根裏"],
+              readings: ["やねうら"],
+              senses: [{ pos: [], glosses: ["attic"] }],
+            },
+          ],
+        });
     }
     if (fixtureOptions.has("restoreV3Translation")) {
       const key = `account:${repository.scope}:reading-study-v1:translations`;

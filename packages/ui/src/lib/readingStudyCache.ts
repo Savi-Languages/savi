@@ -1,5 +1,6 @@
 import type { ReadingDocument } from "./reading";
 import { readingContext } from "./readerAssistant";
+import { matchesTrackLanguage } from "./languageTag";
 import {
   readingAccountScope,
   withReadingLock,
@@ -15,6 +16,36 @@ type Row = {
   key: string;
   value: DictResponse | string | Selection | WordExamples;
 };
+function storedRows(rows: unknown): Row[] {
+  return Array.isArray(rows)
+    ? rows.filter((row) => typeof row?.key === "string")
+    : [];
+}
+
+function strings(values: unknown) {
+  return Array.isArray(values) && values.every((v) => typeof v === "string");
+}
+
+function validDictionary(dict: DictResponse, lang: string, term: string) {
+  // Earlier direct lookups did not always include echoed request fields.
+  return (
+    (dict?.term === undefined || dict.term === term) &&
+    (dict?.lang === undefined ||
+      (typeof dict.lang === "string" &&
+        !!dict.lang &&
+        matchesTrackLanguage(dict.lang, lang))) &&
+    Array.isArray(dict?.entries) &&
+    dict.entries.every(
+      (entry) =>
+        strings(entry?.readings) &&
+        (entry.kanji === undefined || strings(entry.kanji)) &&
+        Array.isArray(entry.senses) &&
+        entry.senses.every(
+          (sense) => strings(sense?.glosses) && strings(sense.pos),
+        ),
+    )
+  );
+}
 // Different repository wrappers can address the same IndexedDB account.
 const revisions = new Map<string, number>();
 type Snapshot = {
@@ -49,14 +80,13 @@ export class ReadingStudyCache {
       snapshot.revision !== revision ||
       (snapshot.settled && !snapshot.settled.some((row) => row.key === id))
     ) {
-      const pending = this.repository.cache.get<Row[]>(key).then(
-        (rows) => rows ?? [],
-        () => {
+      const pending = this.repository.cache
+        .get<Row[]>(key)
+        .then(storedRows, () => {
           if (this.snapshots.get(key)?.rows === pending)
             this.snapshots.delete(key);
           return [];
-        },
-      );
+        });
       snapshot = { revision, rows: pending };
       this.snapshots.set(key, snapshot);
     }
@@ -87,7 +117,7 @@ export class ReadingStudyCache {
       this.checkAccount();
       try {
         const id = JSON.stringify(parts);
-        const old = (await this.repository.cache.get<Row[]>(key)) ?? [];
+        const old = storedRows(await this.repository.cache.get<Row[]>(key));
         this.checkAccount();
         const rows = [
           ...old.filter((row) => row.key !== id),
@@ -124,26 +154,40 @@ export class ReadingStudyCache {
     if (value.examples.length) await this.save(kind, [key], value, 32);
     return value;
   }
-  dictionary(lang: string, word: string) {
-    return this.read<DictResponse>("dictionary", [lang, word]);
+  async dictionary(lang: string, word: string) {
+    const dict = await this.read<DictResponse>("dictionary", [lang, word]);
+    return dict && validDictionary(dict, lang, word) ? dict : undefined;
   }
   async dictionaryMeanings(lang: string) {
     this.checkAccount();
     const rows = await this.repository.cache.get<Row[]>(this.key("dictionary"));
     this.checkAccount();
     const meanings = new Map<string, string[]>();
-    for (const row of rows ?? []) {
+    for (const row of storedRows(rows)) {
       try {
-        const [source, term] = JSON.parse(row.key);
-        if (source !== lang || typeof term !== "string" || !term.trim())
+        const parts = JSON.parse(row.key);
+        if (!Array.isArray(parts) || parts.length !== 2) continue;
+        const [source, term] = parts;
+        if (
+          typeof source !== "string" ||
+          !source ||
+          !matchesTrackLanguage(source, lang) ||
+          typeof term !== "string" ||
+          !term.trim()
+        )
           continue;
         const dict = row.value as DictResponse;
-        if (dict.lang !== lang) continue;
+        if (
+          dict?.term !== term ||
+          !dict.lang ||
+          !validDictionary(dict, source, term) ||
+          !matchesTrackLanguage(dict.lang, lang)
+        )
+          continue;
         const glosses = dict.entries.flatMap((entry) =>
           entry.senses.flatMap((s) => s.glosses),
         );
-        if (glosses.length && glosses.every((g) => typeof g === "string"))
-          meanings.set(term, glosses);
+        if (glosses.length) meanings.set(term, glosses);
       } catch {
         // A malformed cache entry must not block text search.
       }
@@ -155,7 +199,7 @@ export class ReadingStudyCache {
     const key = this.key("dictionary");
     return withReadingLock(key, async () => {
       this.checkAccount();
-      const rows = (await this.repository.cache.get<Row[]>(key)) ?? [];
+      const rows = storedRows(await this.repository.cache.get<Row[]>(key));
       this.checkAccount();
       const id = JSON.stringify([lang, word]);
       const remaining = rows.filter((row) => row.key !== id);
@@ -177,14 +221,14 @@ export class ReadingStudyCache {
 
   async translationIndex() {
     this.checkAccount();
-    const rows = await this.repository.cache.get<Row[]>(
-      this.key("translations"),
+    const rows = storedRows(
+      await this.repository.cache.get<Row[]>(this.key("translations")),
     );
     this.checkAccount();
     return (doc: ReadingDocument) => {
       this.checkAccount();
       const result = new Map<number, string>();
-      for (const row of rows ?? []) {
+      for (const row of rows) {
         if (typeof row.value !== "string" || !row.value.trim()) continue;
         try {
           const [source, target, key] = JSON.parse(row.key);

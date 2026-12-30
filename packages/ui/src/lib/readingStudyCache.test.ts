@@ -192,6 +192,77 @@ it("reuses successful selections and never caches a failed retry", async () => {
   expect(load).toHaveBeenCalledTimes(4);
 });
 
+it("keeps valid entries when other cached meanings are malformed", async () => {
+  const cache = new Cache();
+  const repo = repository(cache);
+  const study = new ReadingStudyCache(repo);
+  const row = (
+    key: string,
+    term: string,
+    readings: unknown,
+    glosses: unknown,
+  ) => ({
+    key: JSON.stringify(["ja", key]),
+    value: {
+      lang: "ja",
+      term,
+      entries: [{ kanji: [term], readings, senses: [{ glosses, pos: [] }] }],
+    },
+  });
+  const damaged = row("空", "空", ["そら"], ["sky"]);
+  Reflect.deleteProperty(damaged.value.entries[0].senses[0], "pos");
+  cache.rows.set(`account:${repo.scope}:reading-study-v1:dictionary`, [
+    null,
+    damaged,
+    row("雨", "雪", ["ゆき"], ["snow"]),
+    row("月", "月", ["つき"], "moon"),
+    row("木", "木", [42], ["tree"]),
+    row("花", "花", ["はな"], ["flower"]),
+  ]);
+  expect(await study.dictionaryMeanings("ja")).toEqual(
+    new Map([["花", ["flower"]]]),
+  );
+  for (const word of ["雨", "月", "木", "空"])
+    expect(await study.dictionary("ja", word)).toBeUndefined();
+  expect(await study.dictionary("ja", "花")).toMatchObject({ term: "花" });
+  await study.removeDictionary("ja", "花");
+  expect(await study.dictionary("ja", "花")).toBeUndefined();
+});
+
+it("preserves valid translations alongside damaged cache rows", async () => {
+  const cache = new Cache();
+  const repo = repository(cache);
+  const study = new ReadingStudyCache(repo);
+  const doc = {
+    id: "chapter",
+    title: "Test",
+    author: "",
+    lang: "ja",
+    sentences: [{ text: "雨。" }],
+  };
+  const key = JSON.stringify([
+    "contextual-translation-v4",
+    "reading:chapter:0",
+    0,
+    {
+      lang: "ja",
+      sentence: "雨。",
+      context: readingContext(doc.sentences, 0, false),
+    },
+  ]);
+  const rows = [
+    null,
+    { key: "{", value: "broken" },
+    { key: JSON.stringify(["ja", "en", key]), value: "Rain." },
+  ];
+  cache.rows.set(`account:${repo.scope}:reading-study-v1:translations`, rows);
+  const index = await study.translationIndex();
+  expect(index(doc).get(0)).toBe("Rain.");
+  expect(await study.translation("ja", "en", key)).toBe("Rain.");
+  api.setToken("dev:bob");
+  expect(() => index(doc)).toThrow("Account changed");
+});
+
 it("matches saved English lines to the current book", async () => {
   const study = new ReadingStudyCache(repository(new Cache()));
   const doc = {

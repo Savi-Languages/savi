@@ -1,5 +1,5 @@
 import { rainLookup, roofLookup } from "../readingLookups";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 // Development serves the source name. Release builds add a content hash.
 // Vite also serves a script at the asset URL with ?import&url.
@@ -15,29 +15,83 @@ const manifest = JSON.parse(
   ),
 );
 
+async function installDictionary(page: Page) {
+  await page.goto("/qa/reading.html?expression=1");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Book options" }).click();
+  await page
+    .getByRole("button", { name: "Reader settings", exact: true })
+    .click();
+  await page.getByText("Offline Japanese dictionary", { exact: true }).click();
+  await page
+    .getByRole("button", {
+      name: "Download Japanese dictionary",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByText("Japanese dictionary available offline", { exact: true }),
+  ).toBeVisible({ timeout: 60000 });
+}
+
+test("Review reads the installed dictionary offline without grading", async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  await page.route(/^https?:/, (route) =>
+    new URL(route.request().url()).hostname === "127.0.0.1"
+      ? route.continue()
+      : route.abort(),
+  );
+  await installDictionary(page);
+  await page.route(packUrl, (route) => route.abort());
+  await page.goto("/qa/");
+  await page.getByRole("button", { name: "Antihero", exact: true }).click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  // Keep localhost available for Vite to boot the worker in this new page.
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "onLine", { value: false }),
+  );
+  await page.getByRole("button", { name: "Show answer" }).click();
+  const definition = page.getByRole("complementary", {
+    name: "Word definition",
+  });
+  const offline = definition.getByText("Offline dictionary", { exact: true });
+  await page.getByRole("button", { name: "Look up 秩序" }).click();
+  await expect(offline).toBeVisible({ timeout: 30000 });
+  await expect(definition).toContainText(/order/i);
+  await page.context().setOffline(true);
+  const credit = page.getByRole("button", { name: "Look up 信用" });
+  await credit.focus();
+  await expect(definition).toContainText(/trust|credit/i);
+  await expect(offline).toBeVisible();
+  await offline.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect
+    .poll(() =>
+      offline.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(x + width / 2, y + height / 2),
+        );
+      }),
+    )
+    .toBe(true);
+  await page.screenshot({ path: info.outputPath("review-offline.png") });
+  await page.keyboard.press("Escape");
+  await expect(definition).toBeHidden();
+  await expect(credit).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("Item 1 of 2", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Review again soon/ }),
+  ).toBeVisible();
+});
+
 test(
   "downloads a verified dictionary, resolves a new compound offline, and " +
     "removes the pack",
   async ({ page }) => {
     test.setTimeout(90000);
-    await page.goto("/qa/reading.html?expression=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page.getByRole("button", { name: "Book options" }).click();
-    await page
-      .getByRole("button", { name: "Reader settings", exact: true })
-      .click();
-    await page
-      .getByText("Offline Japanese dictionary", { exact: true })
-      .click();
-    await page
-      .getByRole("button", {
-        name: "Download Japanese dictionary",
-        exact: true,
-      })
-      .click();
-    await expect(
-      page.getByText("Japanese dictionary available offline", { exact: true }),
-    ).toBeVisible({ timeout: 60000 });
+    await installDictionary(page);
     // A new page/worker must read the installed pack; both dictionary service
     // and asset downloads are unavailable.
     await page.route(packUrl, (route) => route.abort());
