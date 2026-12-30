@@ -81,6 +81,43 @@ describe("createPushToTalk", () => {
     expect(second.stop).not.toHaveBeenCalled();
   });
 
+  it("never delivers a late opening from the previous press", async () => {
+    const ptt = createPushToTalk();
+    const d = deferred();
+    const previous = fakeRecording();
+    const current = fakeRecording();
+    ptt.press(d.start);
+    const first = ptt.release();
+    ptt.press(async () => current.rec);
+    d.open(previous.rec);
+    expect(await first).toEqual({ kind: "too_short" });
+    expect(previous.abort).toHaveBeenCalledOnce();
+    expect(previous.stop).not.toHaveBeenCalled();
+    expect(ptt.held()).toBe(true);
+    expect((await ptt.release()).kind).toBe("clip");
+    expect(current.stop).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a cancelled permission failure on a later press", async () => {
+    const ptt = createPushToTalk();
+    let deny!: (error: Error) => void;
+    ptt.press(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+    ptt.cancel();
+    const current = fakeRecording();
+    ptt.press(async () => current.rec);
+    await opened();
+    deny(Error("Cancelled permission"));
+    await opened();
+    expect(ptt.held()).toBe(true);
+    expect((await ptt.release()).kind).toBe("clip");
+    expect(current.stop).toHaveBeenCalledOnce();
+  });
+
   it("aborts a press released in the same tick it started", async () => {
     // Not reachable from a real button, but it is the same code path as a
     // release that beats the device open — and the safe outcome for a press

@@ -86,22 +86,23 @@ export function createPushToTalk(): PushToTalk {
       if (held) return;
       held = true;
       failure = null;
-      opening = start().then(
+      const pending: Promise<Recording | null> = start().then(
         (rec) => {
-          // Released while the device was still opening. Abort on arrival:
-          // nothing was captured, and the microphone must not stay lit.
-          if (!held) {
+          // A newer press may already be held when the old device opens.
+          if (opening !== pending) {
             rec.abort();
             return null;
           }
           return rec;
         },
         (e) => {
+          if (opening !== pending) return null;
           held = false;
           failure = e;
           return null;
         },
       );
+      opening = pending;
     },
 
     cancel() {
@@ -111,7 +112,7 @@ export function createPushToTalk(): PushToTalk {
       opening = null;
       // Opening or open, the microphone is released and the clip dropped. A
       // recording still opening is aborted on arrival by `press`, since
-      // `held` is now false.
+      // it no longer owns the open request.
       void pending?.then((rec) => rec?.abort());
     },
 

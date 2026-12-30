@@ -16,6 +16,151 @@ async function openPractice(page: Page) {
   }
 }
 
+test("a private spoken reply supports replay or a typed fallback", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // Route silence to the browser encoder. Never open a physical input.
+  await page.addInitScript(() => {
+    const streams: MediaStream[] = [];
+    const clocks: AudioContext[] = [];
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        syntheticReply: true,
+        async getUserMedia() {
+          const clock = new AudioContext();
+          clocks.push(clock);
+          const source = clock.createConstantSource();
+          source.offset.value = 0;
+          const output = clock.createMediaStreamDestination();
+          source.connect(output);
+          source.start();
+          await clock.resume();
+          streams.push(output.stream);
+          return output.stream;
+        },
+        status() {
+          return streams.map((stream, i) => ({
+            state: stream.getAudioTracks()[0].readyState,
+            seconds: clocks[i].currentTime,
+          }));
+        },
+      },
+    });
+    window.addEventListener("pagehide", () => {
+      for (const clock of clocks) void clock.close();
+    });
+  });
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH"].includes(request.method()))
+      sent.push(new URL(request.url()).pathname);
+  });
+  await page.goto(
+    "/qa/reading.html?shows&library&coastHome&practice&slowAudio",
+  );
+  expect(
+    await page.evaluate(() => "syntheticReply" in navigator.mediaDevices),
+  ).toBe(true);
+  const state = () =>
+    page.evaluate(() => {
+      const mic = navigator.mediaDevices as MediaDevices & {
+        status(): { state: string; seconds: number }[];
+      };
+      return mic.status();
+    });
+  await openPractice(page);
+  await page
+    .getByRole("button", { name: /Try a reply/ })
+    .first()
+    .click();
+  const section = page.getByRole("region", {
+    name: "Private speaking practice",
+  });
+  const act = (name: string) =>
+    section.getByRole("button", { name, exact: true }).press("Enter");
+  const audio = section.getByLabel("Replay your reply");
+  async function inspect() {
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.coast = value;
+      }, theme);
+      await section.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath("reply-" + theme + ".png"),
+        animations: "disabled",
+      });
+      expect(
+        await section.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    }
+    const skip = section.getByRole("button", { name: "Skip speaking" });
+    const overflow = await skip.evaluate((button) => {
+      const label = button.textContent;
+      try {
+        button.textContent = "Skip speaking and keep my written response";
+        const panel = button.closest("section")!;
+        return Math.max(
+          panel.scrollWidth - panel.clientWidth,
+          button.scrollWidth - button.clientWidth,
+          button.scrollHeight - button.clientHeight,
+        );
+      } finally {
+        button.textContent = label;
+      }
+    });
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
+  await expect(section).toBeVisible();
+  await page.getByLabel("Your response").fill("A draft to keep");
+  await act("Record reply");
+  // Windows WebKit lacks a recorder. Exercise the typed fallback there.
+  if (await page.evaluate(() => typeof MediaRecorder === "undefined")) {
+    expect(info.project.use.browserName).toBe("webkit");
+    await expect(section.getByRole("alert")).toHaveText(
+      "Microphone unavailable. You can type or skip.",
+    );
+    await expect(audio).toHaveCount(0);
+    expect(await state()).toEqual([]);
+    await inspect();
+    await act("Skip speaking");
+    await expect(section.getByText("Practice aloud")).toBeVisible();
+    await expect(page.getByLabel("Your response")).toHaveValue(
+      "A draft to keep",
+    );
+    expect(sent).toEqual([]);
+    return;
+  }
+  await expect(section.getByText("Recording…")).toBeVisible();
+  await expect
+    .poll(async () => (await state())[0].seconds)
+    .toBeGreaterThan(0.5);
+  expect((await state())[0].state).toBe("live");
+  await act("Stop recording");
+  await expect(audio).toHaveAttribute("src", /^blob:/);
+  expect((await state())[0].state).toBe("ended");
+  await audio.evaluate(async (el: HTMLAudioElement) => {
+    el.muted = true;
+    await el.play();
+  });
+  await inspect();
+  await act("Try again");
+  await expect(section.getByText("Recording…")).toBeVisible();
+  await expect(audio).toHaveCount(0);
+  await act("Discard");
+  expect((await state()).map((track) => track.state)).toEqual([
+    "ended",
+    "ended",
+  ]);
+  await expect(section.getByText("Record reply")).toBeVisible();
+  await act("Record reply");
+  await expect(section.getByText("Recording…")).toBeVisible();
+  await act("Skip speaking");
+  expect((await state())[2].state).toBe("ended");
+  await expect(page.getByLabel("Your response")).toHaveValue("A draft to keep");
+  expect(sent).toEqual([]);
+});
+
 test("Practice playback, search, feedback and consent", async ({ page: p }) => {
   // The daemon adds the capture ID to its media URL, so use the local
   // HTTP clip. A blob URL with an appended query cannot be played.

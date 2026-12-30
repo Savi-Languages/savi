@@ -37,6 +37,129 @@ function deps(over: Partial<RecorderDeps> = {}) {
   return { deps: d, stopped };
 }
 
+class DelayedRecorder extends FakeRecorder {
+  static active: DelayedRecorder;
+  onerror?: () => void;
+  start() {
+    DelayedRecorder.active = this;
+  }
+  stop() {
+    this.state = "inactive";
+  }
+  flush() {
+    super.stop();
+  }
+}
+
+function delayed() {
+  return deps({ Recorder: DelayedRecorder as unknown as typeof MediaRecorder });
+}
+
+describe("finishing a recording", () => {
+  it("releases tracks before async data and shares the result", async () => {
+    const { deps: d, stopped } = delayed();
+    const rec = await startRecording(d);
+    const first = rec.stop();
+    const second = rec.stop();
+    expect(stopped).toHaveLength(1);
+    DelayedRecorder.active.flush();
+    expect(await (await first).text()).toBe("chunk");
+    expect(await (await second).text()).toBe("chunk");
+    expect(stopped).toHaveLength(1);
+  });
+
+  it("keeps the last data arriving just after the hard cap", async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps: d, stopped } = delayed();
+      const rec = await startRecording({ ...d, maxMs: 30_000 });
+      vi.advanceTimersByTime(30_000);
+      expect(stopped).toHaveLength(1);
+      const result = rec.stop();
+      DelayedRecorder.active.flush();
+      expect(await (await result).text()).toBe("chunk");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails promptly when a recorder cannot stop", async () => {
+    class Broken extends FakeRecorder {
+      stop() {
+        throw Error("Encoder gone");
+      }
+    }
+    const { deps: d, stopped } = deps({
+      Recorder: Broken as unknown as typeof MediaRecorder,
+    });
+    const rec = await startRecording(d);
+    await expect(rec.stop()).rejects.toBeInstanceOf(MicError);
+    expect(stopped).toHaveLength(1);
+    expect(() => rec.abort()).not.toThrow();
+  });
+
+  it("discards delayed data after abort", async () => {
+    const { deps: d, stopped } = delayed();
+    const rec = await startRecording(d);
+    const rejected = expect(rec.stop()).rejects.toBeInstanceOf(MicError);
+    rec.abort();
+    DelayedRecorder.active.flush();
+    await rejected;
+    expect(stopped).toHaveLength(1);
+  });
+
+  it("can discard audio after the cap finished the recording", async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps: d, stopped } = deps();
+      const rec = await startRecording(d);
+      vi.advanceTimersByTime(DEFAULT_MAX_MS);
+      expect(stopped).toHaveLength(1);
+      rec.abort();
+      await expect(rec.stop()).rejects.toBeInstanceOf(MicError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forgets the final clip if cancelled before collection", async () => {
+    const { deps: d } = delayed();
+    const rec = await startRecording(d);
+    const result = rec.stop();
+    DelayedRecorder.active.flush();
+    rec.abort();
+    await expect(result).rejects.toBeInstanceOf(MicError);
+  });
+
+  it("recovers when the browser never sends the stop event", async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps: d, stopped } = delayed();
+      const rec = await startRecording(d);
+      const done = vi.fn();
+      void rec.stop().then(done, done);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(stopped).toHaveLength(1);
+      expect(done).toHaveBeenCalledWith(expect.any(MicError));
+      DelayedRecorder.active.flush();
+      expect(done).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops partial audio on an asynchronous recorder error", async () => {
+    const { deps: d, stopped } = delayed();
+    const rec = await startRecording(d);
+    DelayedRecorder.active.onerror?.();
+    expect(stopped).toHaveLength(1);
+    DelayedRecorder.active.flush();
+    await expect(rec.stop()).rejects.toBeInstanceOf(MicError);
+  });
+});
+
 describe("pickMimeType", () => {
   it("prefers opus in webm", () => {
     expect(pickMimeType((t) => t.startsWith("audio/webm"))).toBe(

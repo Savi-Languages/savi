@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { startRecording, type Recording } from "../lib/chat/mic";
 import { holdSelfAudio } from "../lib/selfAudio";
 import "../coast/local-reply.css";
@@ -12,7 +12,6 @@ export default function LocalReply({ pause }: { pause: () => void }) {
   const url = useRef("");
   const recording = useRef<Recording>(undefined);
   const ticket = useRef(0);
-  const timer = useRef<number>(undefined);
   const audio = useRef<HTMLAudioElement>(null);
   const release = useRef<() => void>(undefined);
   function quiet() {
@@ -21,7 +20,6 @@ export default function LocalReply({ pause }: { pause: () => void }) {
   }
   function dispose() {
     ticket.current++;
-    clearTimeout(timer.current);
     recording.current?.abort();
     recording.current = undefined;
     audio.current?.pause();
@@ -35,12 +33,18 @@ export default function LocalReply({ pause }: { pause: () => void }) {
     fail("");
     show(skip ? "skipped" : "ready");
   }
-  useEffect(() => {
-    function hidden() {
-      if (document.hidden) discard();
+  // Pause playback before React detaches the audio element on a scene change.
+  useLayoutEffect(() => {
+    function leave() {
+      discard();
     }
+    function hidden() {
+      if (document.hidden) leave();
+    }
+    window.addEventListener("pagehide", leave);
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      window.removeEventListener("pagehide", leave);
       document.removeEventListener("visibilitychange", hidden);
       dispose();
     };
@@ -49,7 +53,6 @@ export default function LocalReply({ pause }: { pause: () => void }) {
     const capture = recording.current;
     const id = ticket.current;
     if (!capture) return;
-    clearTimeout(timer.current);
     show("stopping");
     try {
       const blob = await capture.stop();
@@ -73,6 +76,10 @@ export default function LocalReply({ pause }: { pause: () => void }) {
     show("waiting");
     try {
       const take = await startRecording({
+        maxMs: 30000,
+        onEnded() {
+          if (id === ticket.current) void stop();
+        },
         Recorder: MediaRecorder,
         isTypeSupported: (type) => MediaRecorder.isTypeSupported(type),
         getUserMedia: async (constraints) => {
@@ -90,7 +97,6 @@ export default function LocalReply({ pause }: { pause: () => void }) {
       }
       recording.current = take;
       show("recording");
-      timer.current = window.setTimeout(() => void stop(), 30000);
     } catch {
       if (id !== ticket.current) return;
       show("ready");
@@ -112,6 +118,7 @@ export default function LocalReply({ pause }: { pause: () => void }) {
             <p role="status">Waiting for microphone access…</p>
           )}
           {status === "recording" && <p role="status">Recording…</p>}
+          {status === "stopping" && <p role="status">Finishing recording…</p>}
           {error && <p role="alert">{error}</p>}
           {clip && (
             <audio
@@ -126,6 +133,10 @@ export default function LocalReply({ pause }: { pause: () => void }) {
               }}
               onPause={quiet}
               onEnded={quiet}
+              onError={() => {
+                discard();
+                fail("Couldn’t play this reply. Try again or skip.");
+              }}
             />
           )}
           <div>

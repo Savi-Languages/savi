@@ -16,6 +16,8 @@ export interface RecorderDeps {
   isTypeSupported(type: string): boolean;
   /** Hard cap. A held button that is never released must not record forever. */
   maxMs?: number;
+  /** The duration cap or device ended capture before the caller did. */
+  onEnded?(): void;
   setTimeout?(fn: () => void, ms: number): number;
   clearTimeout?(handle: number): void;
 }
@@ -109,61 +111,85 @@ export async function startRecording(deps: RecorderDeps): Promise<Recording> {
     ((fn: () => void, ms: number) => window.setTimeout(fn, ms));
   const clearT = deps.clearTimeout ?? ((h: number) => window.clearTimeout(h));
 
-  let settled = false;
-  let onStopped: (() => void) | null = null;
-  recorder.onstop = () => {
-    onStopped?.();
-  };
+  // The encoder may deliver its final data well after the mic has stopped.
+  // One result covers the duration cap, the stop button and repeated releases.
+  let released = false;
+  let stopping = false;
+  let complete = false;
+  let collected = false;
+  let deadline: number | undefined;
+  let clip: Blob | null = null;
+  let resolve!: () => void;
+  const result = new Promise<void>((done) => {
+    resolve = done;
+  });
 
-  // Idempotent: the cap and the caller's `stop()` can both reach it, and
-  // stopping tracks twice would be harmless but stopping them zero times is
-  // the bug this whole mechanism exists to prevent.
-  const finish = () => {
-    if (settled) return;
-    settled = true;
+  function release() {
+    if (released) return;
+    released = true;
     clearT(cap);
     stopTracks();
-  };
+    if (!collected) deps.onEnded?.();
+  }
 
-  // The cap RELEASES the microphone, it does not merely stop the recorder.
-  // Halting the recorder alone would leave the indicator lit until the caller
-  // got round to collecting the clip — and if the caller never does (a held
-  // button, a crashed view), that is forever.
-  const cap = setT(() => {
-    if (recorder.state !== "inactive") recorder.stop();
-    finish();
-  }, deps.maxMs ?? DEFAULT_MAX_MS);
+  function finish(keep: boolean) {
+    if (complete) return;
+    complete = true;
+    if (deadline !== undefined) clearT(deadline);
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.onerror = null;
+    const type = recorder.mimeType || "audio/webm";
+    if (keep) clip = new Blob(chunks, { type });
+    chunks.length = 0;
+    resolve();
+    release();
+  }
 
+  function stopRecorder() {
+    if (stopping || complete) return;
+    stopping = true;
+    // A broken encoder may never send its final stop event.
+    deadline = setT(() => finish(false), 4000);
+    try {
+      if (recorder.state !== "inactive") recorder.stop();
+    } catch {
+      finish(false);
+    } finally {
+      release();
+    }
+  }
+
+  recorder.onstop = () => finish(true);
+  recorder.onerror = () => finish(false);
+  const cap = setT(stopRecorder, deps.maxMs ?? DEFAULT_MAX_MS);
   try {
     recorder.start();
   } catch (e) {
-    // The stream is open; a recorder that will not start must not leave it
-    // lit with nothing recording.
-    finish();
+    collected = true;
+    finish(false);
     throw new MicError(`Could not start recording: ${String(e)}`, "failed");
   }
 
   return {
-    stop() {
-      return new Promise<Blob>((resolve) => {
-        const done = () => {
-          finish();
-          resolve(
-            new Blob(chunks, { type: recorder.mimeType || "audio/webm" }),
-          );
-        };
-        if (recorder.state === "inactive") {
-          done();
-          return;
-        }
-        onStopped = done;
-        recorder.stop();
-      });
+    async stop() {
+      collected = true;
+      stopRecorder();
+      await result;
+      if (!clip) throw new MicError("Could not finish recording.", "failed");
+      return clip;
     },
     abort() {
-      finish();
-      if (recorder.state !== "inactive") recorder.stop();
-      chunks.length = 0;
+      // An automatic stop may already have produced an uncollected clip.
+      clip = null;
+      if (complete) return;
+      collected = true;
+      finish(false);
+      try {
+        if (!stopping && recorder.state !== "inactive") recorder.stop();
+      } catch {
+        // Tracks are already closed and delayed output cannot be collected.
+      }
     },
   };
 }
