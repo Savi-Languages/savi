@@ -180,12 +180,53 @@ function readSourceCue(cue: Record<string, unknown>): ReadingSourceCue {
   };
 }
 
-// Text exports can cross accounts. Preserve alignment, excluding the
-// original account's capture, book, and audio identifiers.
-export function portableReadingJson(doc: ReadingDocument): string {
+// Older imports can retain extra fields inside chapters and annotations.
+// Only carry the reading and its alignment into another account.
+function portableSentence(sentence: ReadingSentence) {
+  const { text, startMs, endMs, sourceCue, words, furigana } = sentence;
+  return {
+    text,
+    startMs,
+    endMs,
+    sourceCue: sourceCue && {
+      index: sourceCue.index,
+      startMs: sourceCue.startMs,
+      endMs: sourceCue.endMs,
+    },
+    words: words?.map(({ text, reading, startMs, endMs }) => ({
+      text,
+      reading,
+      startMs,
+      endMs,
+    })),
+    furigana: furigana?.map(({ word, reading }) => ({ word, reading })),
+  };
+}
+
+export function portableReadingJson(
+  doc: ReadingDocument,
+  options?: {
+    bookmarks?: number[];
+    translations?: ReadonlyMap<number, string>;
+  },
+): string {
   const { title, author, lang, chapters, sentences } = doc;
   const origin = doc.source ? "device-capture" : doc.origin;
-  return JSON.stringify({ title, author, lang, chapters, sentences, origin });
+  return JSON.stringify(
+    {
+      title,
+      author,
+      lang,
+      chapters: chapters?.map(({ title, sentence }) => ({ title, sentence })),
+      sentences: sentences.map(portableSentence),
+      origin,
+      bookmarks: options?.bookmarks,
+      englishTranslations:
+        options?.translations && Object.fromEntries(options.translations),
+    },
+    null,
+    options ? 2 : undefined,
+  );
 }
 
 export function parseReadingImport(

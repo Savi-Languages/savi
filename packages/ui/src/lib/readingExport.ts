@@ -1,4 +1,4 @@
-import type { ReadingRecord } from "./reading";
+import { portableReadingJson, type ReadingRecord } from "./reading";
 import type { FileExport } from "./fileExport";
 
 export function readingFile(
@@ -15,17 +15,10 @@ export function readingFile(
   const saved = new Set(bookmarks ? progress.bookmarks : []);
   const mime = json ? "application/json" : "text/plain;charset=utf-8";
   const text = json
-    ? JSON.stringify(
-        {
-          ...doc,
-          ...(bookmarks && { bookmarks: Array.from(saved) }),
-          ...(translations && {
-            englishTranslations: Object.fromEntries(translations),
-          }),
-        },
-        null,
-        2,
-      )
+    ? portableReadingJson(doc, {
+        bookmarks: bookmarks ? Array.from(saved) : undefined,
+        translations,
+      })
     : doc.sentences
         .map(({ text }, index) => {
           const line = (saved.has(index) ? "[Saved] " : "") + text;
