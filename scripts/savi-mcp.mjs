@@ -115,13 +115,17 @@ function analyze(text, offset) {
   };
 }
 
+// Missing timestamps are unknown. Only an actual numeric zero is the start.
+const timeMs = (value) =>
+  Number.isSafeInteger(value) && value >= 0 ? value : null;
+
 function project(name, value, offset) {
   const rows = value.rows.slice(0, 5).map((row) => {
     if (name === "word_history")
       return {
         activity: row.activity.slice(0, 120),
         rating: [1, 2, 3, 4].includes(row.rating) ? row.rating : undefined,
-        occurredAtMs: Number(row.occurredAtMs),
+        occurredAtMs: timeMs(row.occurredAtMs),
       };
     if (name === "review_summary")
       return {
@@ -136,8 +140,8 @@ function project(name, value, offset) {
         typeof row.hasAudioTiming === "boolean"
           ? row.hasAudioTiming
           : undefined,
-      startMs: row.startMs == null ? null : Number(row.startMs),
-      endMs: row.endMs == null ? null : Number(row.endMs),
+      startMs: timeMs(row.startMs),
+      endMs: timeMs(row.endMs),
       replay: "http://127.0.0.1:31791/moment/" + row.ref,
     };
   });

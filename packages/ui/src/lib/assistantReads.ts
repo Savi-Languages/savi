@@ -153,7 +153,13 @@ export function assistantSession(lang: string, allowed: Access) {
     for (const source of [...sources].sort((a, b) =>
       a.id.localeCompare(b.id),
     )) {
-      if (source.title === excludeTitle) continue;
+      const title = source.title.slice(0, 120);
+      // Filter on the title the learner can supply, before taking five rows.
+      if (
+        excludeTitle &&
+        (title === excludeTitle || source.title === excludeTitle)
+      )
+        continue;
       const matches = searchPassages(source.lines, query);
       for (const line of matches) {
         if (skip > 0) {
@@ -173,7 +179,7 @@ export function assistantSession(lang: string, allowed: Access) {
         });
         rows.push({
           ref,
-          title: source.title.slice(0, 120),
+          title,
           quote: excerpt(line.text, query),
           hasAudioTiming: hasAudioTiming(line),
           startMs: line.sourceCue?.startMs ?? line.startMs ?? null,

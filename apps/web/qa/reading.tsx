@@ -217,6 +217,15 @@ const repository = new ReadingRepository();
 void repository
   .setAudio(ID, sampleAudio(coastHome ? 42 : coastListen ? 37 : 12))
   .then(async () => {
+    if (fixtureOptions.has("assistantPilot") && fixtureOptions.has("plan")) {
+      const { historyCache } = await import("@ui/lib/wordHistory");
+      const history = historyCache(repository.cache, repository.scope, "ja");
+      const now = Date.now();
+      await history.save("同じ言葉", [
+        { id: "review", kind: "rating", at: now - 60000, rating: 1 },
+        { id: "lookup", kind: "lookup", at: now - 30000 },
+      ]);
+    }
     if (wordHistory) {
       const { recordLineCheck } = await import("@ui/lib/wordHistory");
       const word = { lang: "ja", focus: "同じ" };

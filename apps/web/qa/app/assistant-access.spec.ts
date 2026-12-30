@@ -1,13 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { once } from "node:events";
 import { appLink } from "../../../../scripts/savi-mcp-link.mjs";
 import { server } from "../../../../scripts/savi-mcp.mjs";
 
-test("assistant citation opens the correct repeated recording", async ({
-  page,
-  context,
-  baseURL,
-}) => {
+async function connect(
+  page: Page,
+  baseURL: string | undefined,
+  history = false,
+) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.name));
@@ -50,7 +50,8 @@ test("assistant citation opens the correct repeated recording", async ({
       body: await response.text(),
     });
   });
-  await page.goto("/qa/reading.html?shows&library&repeatCue&assistantPilot", {
+  const url = "/qa/reading.html?shows&library&repeatCue&assistantPilot";
+  await page.goto(history ? url + "&plan" : url, {
     waitUntil: "domcontentloaded",
     timeout: 110000,
   });
@@ -60,6 +61,8 @@ test("assistant citation opens the correct repeated recording", async ({
   await page
     .getByRole("checkbox", { name: /Transcript excerpts/ })
     .check({ timeout: 60000 });
+  if (history)
+    await page.getByRole("checkbox", { name: /Recent activities/ }).check();
   await button("Create connection code").click();
   const link = appLink(
     await page.getByLabel("Connection code").inputValue(),
@@ -75,10 +78,96 @@ test("assistant citation opens the correct repeated recording", async ({
     await send("initialize", { protocolVersion: "2025-06-18" });
     await button("Connect").click();
     await expect(page.getByRole("status")).toContainText("Connected");
+    return { link, errors, button, send, origin };
+  } catch (error) {
+    link.close();
+    throw error;
+  }
+}
+
+test("coaching uses only approved history and excerpts", async ({
+  page,
+  baseURL,
+}) => {
+  const { link, errors, button, send } = await connect(page, baseURL, true);
+  try {
+    const query = "同じ言葉";
+    const plan = async (goal: string, minutes: number, excludeTitle = "") => {
+      const response = await send("tools/call", {
+        name: "practice_plan",
+        arguments: { query, minutes, goal, excludeTitle },
+      });
+      expect(response.result.isError).toBe(false);
+      const result = JSON.parse(response.result.content[0].text);
+      const durations = result.activities.map(
+        (a: { seconds: number }) => a.seconds,
+      );
+      expect(durations).toEqual(
+        minutes === 5 ? [60, 150, 90] : [180, 450, 270],
+      );
+      return result;
+    };
+    const history = async () => {
+      const reply = await send("tools/call", {
+        name: "word_history",
+        arguments: { query },
+      });
+      return JSON.parse(reply.result.content[0].text);
+    };
+    const before = await history();
+    expect(before.rows).toHaveLength(2);
+    const listening = await plan("listening", 5);
+    expect(listening.evidence).toEqual({
+      rating: 1,
+      occurredAtMs: before.rows[1].occurredAtMs,
+    });
+    expect(listening.example).toMatchObject({
+      quote: "同じ言葉をもう一度。",
+      hasAudioTiming: true,
+    });
+    expect(listening.reason).not.toMatch(/repeat|failed to hear/i);
+    expect(listening.example.replay).toContain("/moment/");
+    const reading = await plan("reading", 15);
+    expect(reading.example.quote).toBe(listening.example.quote);
+    const changed = await plan("reading", 5, reading.example.title);
+    expect(changed.example?.title).not.toBe(reading.example.title);
+    expect(changed.example || changed.suggestion).toBeTruthy();
+    expect(await history()).toEqual(before);
+    const summary = await send("tools/call", {
+      name: "review_summary",
+      arguments: { query },
+    });
+    expect(summary.result.isError).toBe(true);
+    await expect(button("Open cited moment")).toHaveCount(0);
+    await expect(page.locator(".reading-reader")).toHaveCount(0);
+    await button("Revoke access").click();
+    await expect(page.getByRole("status")).toHaveText("Access off.");
+    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    link.close();
+  }
+});
+
+test("assistant citation opens the correct repeated recording", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const { link, errors, button, send, origin } = await connect(page, baseURL);
+  try {
     const ask = (name: string, offset = 0) =>
       send("tools/call", { name, arguments: { query: "同じ言葉", offset } });
     const denied = await ask("word_history");
     expect(denied.result.isError).toBe(true);
+    const general = await send("tools/call", {
+      name: "practice_plan",
+      arguments: { query: "同じ言葉", minutes: 5, goal: "listening" },
+    });
+    const fallback = JSON.parse(general.result.content[0].text);
+    expect(fallback.suggestion).toBeTruthy();
+    expect(fallback.evidence).toBeUndefined();
+    expect(fallback.example).toBeUndefined();
     const matches = async (offset: number) => {
       const response = await ask("search_library", offset);
       expect(response.result.isError).toBe(false);

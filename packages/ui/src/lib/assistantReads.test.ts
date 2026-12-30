@@ -86,6 +86,20 @@ it("keeps paging stable when recent sources change order", async () => {
   session.revoke();
 });
 
+it("excludes the displayed title before slicing search pages", async () => {
+  const displayed = "長".repeat(120);
+  const excluded = track("A", 30);
+  excluded.title = displayed + "い題名";
+  data.library.mockResolvedValue({ sources: [excluded, track("B")] });
+  const session = assistantSession("ja", { ...denied, search_library: true });
+  const initial = await session.read(query);
+  expect(initial?.rows[0]).toMatchObject({ title: displayed });
+  const next = await session.read({ ...query, excludeTitle: displayed });
+  expect(next?.more).toBe(false);
+  expect(next?.rows).toMatchObject([{ title: "B" }]);
+  session.revoke();
+});
+
 it("distinguishes raw subtitles from a captured range", async () => {
   data.library.mockResolvedValueOnce({ sources: [track("A", 2)] });
   const session = assistantSession("ja", { ...denied, search_library: true });

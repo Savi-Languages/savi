@@ -73,8 +73,9 @@ export async function practicePlan(args, read) {
       example = examples.rows.find(
         (e) =>
           e.title !== excludeTitle &&
+          e.quote.trim().length > 0 &&
           (goal === "reading" ||
-            (e.hasAudioTiming !== false &&
+            (e.hasAudioTiming === true &&
               Number.isSafeInteger(e.startMs) &&
               Number.isSafeInteger(e.endMs) &&
               e.startMs >= 0 &&

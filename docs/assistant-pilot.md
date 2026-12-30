@@ -78,8 +78,12 @@ credentials, raw audio, filesystem paths or general-purpose request tool.
   flashcard as a reason to practice. It looks at up to five grades in the
   latest 25 activities for the term. If grades disagree or the session
   changes, the learner gets a general plan without private examples.
-  It checks up to five pages for a suitable example. It cannot infer a
-  listening miss or a matching sense from a grade alone.
+  It checks up to five pages for a suitable example. The app filters out
+  the excluded title as displayed before counting matches. A listening
+  exercise requires a confirmed recording range of at most one minute.
+  Subtitle times alone can still support reading. Missing review times
+  cannot establish a miss. A grade alone cannot establish a listening
+  problem or a matching sense of the word.
 
 A citation opens a local confirmation page. Choose **Show this moment in
 Soak**, return to the connected app and choose **Open cited moment**.
