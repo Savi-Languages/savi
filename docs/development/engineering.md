@@ -97,7 +97,8 @@ two controls look similar.
   episodes compose `ReadListenPage` and its controls.
 - In shared views use `PreferenceSwitch` for a labelled checkbox or switch,
   `SwitchButton` for a button that toggles with Enter, and `ChoiceGroup`
-  for mutually exclusive choices. Keep selection chips distinct.
+  for mutually exclusive choices. Keep selection chips and native fields
+  with form submission or validation requirements distinct.
 - Extension settings use their own MUI controls in `ui/components`.
   Reuse `SettingsSwitch`, `SettingsNumberField` and `SubtitleTrackSelector`.
 
