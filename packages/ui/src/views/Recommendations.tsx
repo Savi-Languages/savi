@@ -1,5 +1,6 @@
 import { evaluateSample } from "../lib/recommendationSample";
-import { matchesLanguage } from "../lib/languageTag";
+import { normalizedBuckets } from "../lib/vocabularyBuckets";
+import { withRequestTimeout } from "../lib/requestTimeout";
 import { useEffect, useState } from "react";
 import {
   readingAccountScope,
@@ -35,7 +36,9 @@ export function preferences(lang: string) {
     for (const [name, , options] of fields)
       if (options.some((v) => v === value[name])) prefs[name] = value[name];
     if (typeof value.practice === "boolean") prefs.practice = value.practice;
-  } catch {}
+  } catch {
+    // Unreadable or missing device preferences leave the defaults in place.
+  }
   return prefs;
 }
 export default function Recommendations({ done }: { done?: () => void }) {
@@ -113,50 +116,64 @@ export default function Recommendations({ done }: { done?: () => void }) {
   );
 }
 type PickScore = ReturnType<typeof evaluateSample>;
+type Sample = Awaited<ReturnType<ReadingRepository["recommendationSample"]>>;
+type Ranked = {
+  books: ReadingSummary[];
+  revision: number;
+  lang: string;
+  scores: Map<string, PickScore>;
+  checking: boolean;
+};
 export function useScores(
-  books: ReadingSummary[] | undefined,
+  books: ReadingSummary[],
   lang: string,
   revision: number,
 ) {
-  const [scores, set] = useState(new Map<string, PickScore>());
+  const [ranked, set] = useState<Ranked>();
   useEffect(() => {
+    if (!books.length) return;
     let active = true;
-    set(new Map());
     const repo = new ReadingRepository();
     const prefs = preferences(lang);
     async function rank() {
-      const index = await api
-        .wordsBuckets(lang)
-        .then(
-          (r) =>
-            new Map(
-              Object.entries(r.buckets).map(
-                ([w, b]) => [w.normalize("NFKC").toLowerCase(), b] as const,
-              ),
-            ),
-        )
+      const knowledge = withRequestTimeout(() => api.wordsBuckets(lang))
+        .then((r) => normalizedBuckets(r, true))
         .catch(() => undefined);
-      const points = new Map<string, PickScore>();
-      for (const b of books ?? []) {
+      const samples = new Map<string, Sample>();
+      for (const b of books) {
         if (!active || repo.scope !== readingAccountScope()) return;
-        if (
-          b.progress.archived ||
-          b.progress.finished ||
-          !matchesLanguage(b.lang, lang)
-        )
-          continue;
-        const sample = await repo.recommendationSample(b.id).catch(() => ({
-          words: new Set<string>(),
-          speed: 0,
-        }));
-        points.set(b.id, evaluateSample(sample, index, prefs));
+        const sample = await repo
+          .recommendationSample(b.id, b.progress.sentence)
+          .catch(() => ({ words: new Set<string>(), speed: 0 }));
+        samples.set(b.id, sample);
       }
-      if (active && repo.scope === readingAccountScope()) set(points);
+      function publish(checking: boolean, index?: Map<string, string>) {
+        if (!active || repo.scope !== readingAccountScope()) return;
+        const scores = new Map<string, PickScore>();
+        for (const [id, sample] of samples)
+          scores.set(id, evaluateSample(sample, index, prefs));
+        set({ books, lang, revision, scores, checking });
+      }
+      // Local timing stays usable while the vocabulary service is pending.
+      publish(true);
+      publish(false, await knowledge);
     }
-    if (books?.length) void rank().catch(() => {});
+    void rank().catch(() => {
+      // Scope checks throw on sign-out. Discard that learner's results.
+    });
     return () => {
       active = false;
     };
   }, [books, lang, revision]);
-  return scores;
+  const current =
+    ranked?.books === books &&
+    ranked.lang === lang &&
+    ranked.revision === revision
+      ? ranked
+      : undefined;
+  return {
+    scores: current?.scores ?? new Map<string, PickScore>(),
+    sampling: books.length > 0 && !current,
+    checking: books.length > 0 && (current?.checking ?? true),
+  };
 }

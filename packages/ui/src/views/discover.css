@@ -65,6 +65,7 @@
 }
 .discover-page > article p,
 .pick-row small {
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--coast-muted);
 }

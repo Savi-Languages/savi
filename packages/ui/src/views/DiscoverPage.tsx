@@ -3,11 +3,11 @@ import { bookArt } from "./bookArt";
 import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 import Recommendations, { preferences, useScores } from "./Recommendations";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useReadingSummaries } from "../lib/useReadingSummaries";
 import { matchesLanguage } from "../lib/languageTag";
-import { latestEpisodeReadings } from "../lib/episodeReading";
+import { latestEpisodeReadings, readingTitleKey } from "../lib/episodeReading";
 import { navigate, goBack, type MediaTab } from "../lib/navigation";
 import { Glyph } from "../coast/studio/Glyph";
 import ChoiceGroup from "../coast/ChoiceGroup";
@@ -15,13 +15,18 @@ import MediaPage from "./MediaPage";
 import { inProgress, shelfProgress } from "./ReadingPage";
 import "./discover.css";
 
-export default function DiscoverPage({
-  picks,
-  tab,
-}: {
+type DiscoverProps = {
   picks?: boolean;
   tab?: MediaTab;
-}) {
+};
+
+export default function DiscoverPage(props: DiscoverProps) {
+  const lang = useAppLang();
+  const scope = JSON.stringify([readingAccountScope(), lang]);
+  return <Discover key={scope} {...props} />;
+}
+
+function Discover({ picks, tab }: DiscoverProps) {
   const lang = useAppLang();
   const [options, show] = useState(false);
   const [revision, refresh] = useState(0);
@@ -78,17 +83,17 @@ export default function DiscoverPage({
         }
       />
       {picks ? (
-        <Picks
-          key={JSON.stringify([readingAccountScope(), lang])}
-          revision={revision}
-          format={format}
-          choose={choose}
-        />
+        <Picks revision={revision} format={format} choose={choose} />
       ) : (
         <MediaPage tab={tab ?? "shows"} />
       )}
     </section>
   );
+}
+
+function estimate(value: number) {
+  if (value > 0 && value < 0.1) return "<0.1";
+  return String(Math.round(value * 10) / 10);
 }
 
 // Rank unfinished items locally using reading history.
@@ -111,42 +116,71 @@ function Picks({
   const [hidden, setHidden] = useState<string[]>(() => {
     try {
       const ids: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-      if (Array.isArray(ids)) return ids.filter((id) => typeof id === "string");
+      if (Array.isArray(ids))
+        return [...new Set(ids.filter((id) => typeof id === "string"))];
     } catch {
       /* Session only. */
     }
     return [];
   });
-  function hide(ids: string[]) {
-    setHidden(ids);
-    try {
-      localStorage.setItem(key, JSON.stringify(ids));
-    } catch {
-      /* Session only. */
-    }
-  }
+  const hide = useCallback(
+    (ids: string[]) => {
+      setHidden(ids);
+      try {
+        localStorage.setItem(key, JSON.stringify(ids));
+      } catch {
+        /* Session only. */
+      }
+    },
+    [key],
+  );
   const [topic, search] = useState("");
   const [minutes, limit] = useState("");
   const [speed, cap] = useState("");
   const [language, dialect] = useState("");
   const [minimum, requireFamiliar] = useState("");
-  const scores = useScores(books, lang, revision);
+  const candidates = useMemo(
+    () =>
+      latestEpisodeReadings(
+        (books ?? []).filter((b) => matchesLanguage(b.lang, lang)),
+      ).filter((b) => !b.progress.archived && !b.progress.finished),
+    [books, lang],
+  );
+  const { scores, sampling, checking } = useScores(candidates, lang, revision);
+  const omitted = useMemo(() => {
+    // Upgrade previous IDs while the original revision is still on the shelf.
+    const ids = new Set(hidden);
+    for (const b of books ?? []) {
+      if (ids.has(b.id) && matchesLanguage(b.lang, lang))
+        ids.add(readingTitleKey(b));
+    }
+    return ids;
+  }, [books, hidden, lang]);
+  useEffect(() => {
+    if (omitted.size > hidden.length) hide([...omitted]);
+  }, [omitted, hidden, hide]);
   if (error) return <p role="alert">Could not load your library.</p>;
   if (!books) return <p role="status">Finding titles…</p>;
-  const items = latestEpisodeReadings(books)
+  const regions = new Map<string, string>();
+  for (const b of candidates) {
+    const tag = b.lang.toLowerCase();
+    if (!regions.has(tag)) regions.set(tag, b.lang);
+  }
+  const region = regions.get(language.toLowerCase()) ?? "";
+  const pending = (speed && sampling) || (minimum && checking);
+  const items = candidates
     .filter(
       (b) =>
-        matchesLanguage(b.lang, lang) &&
-        !b.progress.archived &&
-        !b.progress.finished &&
-        !hidden.includes(b.id) &&
+        !omitted.has(readingTitleKey(b)) &&
         (!topic.trim() ||
           [b.title, b.author, b.source?.showTitle, b.preview].some((text) =>
             text?.toLowerCase().includes(topic.trim().toLowerCase()),
           )) &&
-        (!language || b.lang === language) &&
+        (!region || b.lang.toLowerCase() === region.toLowerCase()) &&
         (!minutes ||
-          (!!b.durationMs && b.durationMs <= Number(minutes) * 60000)) &&
+          (b.durationMs != null &&
+            b.durationMs > 0 &&
+            b.durationMs <= Number(minutes) * 60000)) &&
         (!speed || (scores.get(b.id)?.pace ?? Infinity) <= Number(speed)) &&
         (!minimum || (scores.get(b.id)?.familiar ?? -1) >= Number(minimum)) &&
         (format === "all" ||
@@ -165,12 +199,23 @@ function Picks({
     const details = [
       book.source?.showTitle || book.author,
       data?.familiar !== undefined
-        ? data.familiar + "% familiar among " + data.tracked + " assessed"
-        : "Familiarity unavailable",
+        ? estimate(data.familiar) +
+          "% familiar among " +
+          data.tracked +
+          (data.tracked === 1 ? " tracked word" : " tracked words")
+        : checking
+          ? "Checking familiarity…"
+          : "Familiarity unavailable",
       data?.unassessed ? data.unassessed + " unassessed" : "",
-      book.durationMs ? Math.ceil(book.durationMs / 60000) + " min" : "",
+      book.durationMs && book.durationMs > 0
+        ? Math.ceil(book.durationMs / 60000) + " min"
+        : "",
       book.lang.includes("-") ? book.lang : "",
-      data?.pace ? data.pace + " words/min" : "",
+      data?.pace
+        ? estimate(data.pace) + " words/min"
+        : sampling
+          ? "Checking pace…"
+          : "Pace unavailable",
     ];
     if (!data?.pace && data?.familiar === undefined)
       details.push(shelfProgress(book));
@@ -202,15 +247,9 @@ function Picks({
         </label>
         <label>
           Language tag
-          <select value={language} onChange={(e) => dialect(e.target.value)}>
+          <select value={region} onChange={(e) => dialect(e.target.value)}>
             <option value="">Any region</option>
-            {Array.from(
-              new Set(
-                books
-                  .map((b) => b.lang)
-                  .filter((l) => matchesLanguage(l, lang)),
-              ),
-            ).map((l) => (
+            {Array.from(regions.values()).map((l) => (
               <option key={l}>{l}</option>
             ))}
           </select>
@@ -252,9 +291,10 @@ function Picks({
           </select>
         </label>
         <p>
-          Estimates use up to 20 saved lines near your place. Filters exclude
-          titles missing that measurement. Language tags come from the source
-          and may not identify the speaker’s accent.
+          Estimates use up to 20 saved lines near your place. Familiarity counts
+          known words among distinct words in your vocabulary history. Filters
+          exclude titles missing that measurement. Language tags come from the
+          source and may not identify the speaker’s accent.
         </p>
         <button
           onClick={() => {
@@ -294,17 +334,23 @@ function Picks({
                 <Icon name="headphones" size={18} />
                 Open {first.source?.showTitle ? "episode" : "book"}
               </button>
-              <button onClick={() => hide([...hidden, first.id])}>Hide</button>
+              <button
+                onClick={() => hide([...omitted, readingTitleKey(first)])}
+              >
+                Hide
+              </button>
             </footer>
           </div>
         </article>
+      ) : pending ? (
+        <p role="status">Checking your picks…</p>
       ) : (
         <p>No more titles in this selection.</p>
       )}
       {hidden.length > 0 && (
         <button onClick={() => hide([])}>Show hidden titles</button>
       )}
-      {!first && (
+      {!first && !pending && (
         <button onClick={() => navigate({ page: "relisten" })}>
           Open Library
         </button>

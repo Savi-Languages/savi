@@ -261,14 +261,17 @@ export abstract class ReadingStorage {
     return doc?.id === id ? doc : undefined;
   }
 
-  async recommendationSample(id: string) {
+  async recommendationSample(id: string, sentence?: number) {
     const empty = { words: new Set<string>(), speed: 0 };
     if (readingAccountScope() !== this.scope) return empty;
     const cached = await this.cache.get<Cached>(this.key(id));
     const doc = cached?.record.document;
     if (!doc || doc.id !== id || readingAccountScope() !== this.scope)
       return empty;
-    const start = cached?.record.progress.sentence ?? 0;
+    // The shelf can have newer synced progress than the saved document.
+    const start = sentence ?? cached?.record.progress.sentence ?? 0;
+    if (!Number.isInteger(start) || start < 0 || start >= doc.sentences.length)
+      return empty;
     return sampleLines(doc.sentences.slice(start, start + 20), doc.lang);
   }
 

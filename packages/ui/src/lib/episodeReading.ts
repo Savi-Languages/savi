@@ -311,6 +311,10 @@ export function nextReadingEpisode(
       `${episodeLabel(next)}`,
   };
 }
+export function readingTitleKey(book: ReadingSummary) {
+  return book.source ? "episode:" + book.source.episodeKey : book.id;
+}
+
 export function latestEpisodeReadings(
   books: ReadingSummary[],
 ): ReadingSummary[] {
@@ -319,10 +323,11 @@ export function latestEpisodeReadings(
     .sort(
       (a, b) =>
         (b.progress.lastReadAtMs ?? b.updatedAtMs) -
-        (a.progress.lastReadAtMs ?? a.updatedAtMs),
+          (a.progress.lastReadAtMs ?? a.updatedAtMs) ||
+        b.updatedAtMs - a.updatedAtMs,
     )
     .filter((b) => {
-      const key = b.source?.episodeKey ?? b.id;
+      const key = readingTitleKey(b);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

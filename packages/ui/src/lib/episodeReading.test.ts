@@ -6,11 +6,12 @@ import {
   episodeRevisionProgress,
   parseEpisodeSubtitles,
   orderedReadingEpisodes,
+  latestEpisodeReadings,
   nextReadingEpisode,
   readingEpisodeKey,
 } from "./episodeReading";
 import type { LibraryEpisode } from "./driveLibrary";
-import { emptyReadingProgress } from "./reading";
+import { emptyReadingProgress, readingSummary } from "./reading";
 import type { Sidecar } from "./types";
 Object.defineProperty(globalThis, "crypto", { value: webcrypto });
 const ep = (title = "S01E02 Episode 2", id = "Show/two"): LibraryEpisode => ({
@@ -38,6 +39,20 @@ const sidecar: Sidecar = {
   ],
 };
 describe("episodes as readings", () => {
+  it("prefers the newer revision when reading time carries over", async () => {
+    const document = await buildEpisodeReading(ep(), sidecar, raw, null);
+    const old = readingSummary({
+      document,
+      progress: { ...emptyReadingProgress(), lastReadAtMs: 10 },
+      updatedAtMs: 20,
+      version: 1,
+    });
+    const next = { ...old, id: "replacement", updatedAtMs: 30 };
+    expect(latestEpisodeReadings([old, next])).toEqual([next]);
+    expect(latestEpisodeReadings([next, old])).toEqual([next]);
+    old.progress = { ...old.progress, lastReadAtMs: 40 };
+    expect(latestEpisodeReadings([next, old])).toEqual([old]);
+  });
   it("keeps ruby guides separate and preserves verified audio", async () => {
     const track =
       "WEBVTT\n\n00:05.000 --> 00:06.000\n" +

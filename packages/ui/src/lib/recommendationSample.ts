@@ -1,5 +1,6 @@
 import type { ReadingSentence } from "./reading";
-import { isSpokenCaption } from "./captionDialogue";
+import { hasAudioTiming } from "./reading/timing";
+import { spokenCaptionText } from "./captionDialogue";
 import { segmentReadingText } from "./readingStudy";
 
 export function sampleLines(lines: ReadingSentence[], lang: string) {
@@ -7,20 +8,19 @@ export function sampleLines(lines: ReadingSentence[], lang: string) {
   const span: Array<[number, number]> = [];
   let count = 0;
   for (const line of lines.slice(0, 20)) {
-    if (!isSpokenCaption(line.text, lang)) continue;
+    const text = spokenCaptionText(line.text, lang);
     // Episode readings often have cue timing and no aligned word array.
-    const tokens = segmentReadingText(line.text.slice(0, 2048), lang).flatMap(
-      (t) =>
-        t.lemma && t.reportable !== false && /\p{L}/u.test(t.lemma)
-          ? [t.lemma.normalize("NFKC").toLowerCase()]
-          : [],
+    const tokens = segmentReadingText(text, lang).flatMap((t) =>
+      t.lemma && t.reportable !== false && /\p{L}/u.test(t.lemma)
+        ? [t.lemma.normalize("NFKC").toLowerCase()]
+        : [],
     );
     for (const word of tokens) words.add(word);
     const { startMs: start, endMs: end } = line;
     if (
       start !== undefined &&
       end !== undefined &&
-      end > start &&
+      hasAudioTiming(line) &&
       tokens.length
     ) {
       span.push([start, end]);
@@ -46,12 +46,16 @@ export function evaluateSample(
     tracked = 0;
   for (const word of sample.words) {
     const bucket = index?.get(word);
-    if (!bucket) continue;
+    if (bucket !== "known" && bucket !== "word_box" && bucket !== "new")
+      continue;
     tracked++;
     if (bucket === "known") known++;
     if (bucket === "word_box") learning++;
   }
-  const pace = sample.speed ? Math.round(sample.speed) : undefined;
+  const pace =
+    sample.speed > 0 && Number.isFinite(sample.speed)
+      ? sample.speed
+      : undefined;
   const ratio = tracked ? known / tracked : undefined;
   const familiarity =
     ratio === undefined
@@ -75,7 +79,7 @@ export function evaluateSample(
     learning,
     tracked,
     pace,
-    familiar: ratio === undefined ? undefined : Math.round(100 * ratio),
+    familiar: tracked ? (100 * known) / tracked : undefined,
     unassessed: index ? sample.words.size - tracked : undefined,
   };
 }

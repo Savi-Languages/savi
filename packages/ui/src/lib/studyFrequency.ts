@@ -1,6 +1,7 @@
 import frequency from "../../../../crates/savi-core/data/frequency-ja.txt?raw";
 import { japaneseWord } from "./ankiKnowledgeSnapshot";
-import type { WordsBuckets } from "./types";
+import { normalizedBuckets } from "./vocabularyBuckets";
+export { normalizedBuckets };
 
 // Only compatibility variants are merged. Similar readings do not imply
 // identical meanings. Preserve the original rank for attribution and Stats.
@@ -27,21 +28,6 @@ export function frequencyIndex(text: string) {
 }
 
 export const { ranks, groups } = frequencyIndex(frequency);
-
-export function normalizedBuckets({ buckets }: WordsBuckets) {
-  const words = new Map<string, WordsBuckets["buckets"][string]>();
-  for (const [raw, state] of Object.entries(buckets)) {
-    const word = raw.normalize("NFKC").trim();
-    const previous = words.get(word);
-    if (
-      !previous ||
-      state === "known" ||
-      (state === "word_box" && previous === "new")
-    )
-      words.set(word, state);
-  }
-  return words;
-}
 
 export function studyCoverage(words: ReturnType<typeof normalizedBuckets>) {
   return groups.map((group, band) => {
