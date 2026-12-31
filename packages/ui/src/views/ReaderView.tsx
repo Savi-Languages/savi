@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { readerOrigin, useRoute } from "../lib/navigation";
+import { subscribeStudyAccount } from "../lib/studyAccountRevision";
 import {
+  readingAccountScope,
   ReadingRepository,
   type CachedReading,
 } from "../lib/readingRepository";
@@ -9,15 +11,36 @@ import { ReaderSession } from "./reader/ReaderSession";
 
 export { ReaderSession } from "./reader/ReaderSession";
 
-export default function ReaderView({
-  id,
-  onBack,
-  fromShow,
-}: {
+type ReaderProps = {
   id: string;
   onBack: () => void;
   fromShow?: boolean;
-}) {
+};
+
+function currentScope() {
+  try {
+    return readingAccountScope();
+  } catch {
+    return null;
+  }
+}
+
+export default function ReaderView(props: ReaderProps) {
+  const scope = useSyncExternalStore(subscribeStudyAccount, currentScope);
+  const [openedFor] = useState(scope);
+  // A different tab can switch profiles before the auth screen remounts.
+  // Never reopen a private route using the next learner's credentials.
+  if (!scope || scope !== openedFor)
+    return (
+      <div className="reading-loading coast-opening">
+        <p role="alert">Account changed. Reopen the book from your library.</p>
+        <button onClick={props.onBack}>Back</button>
+      </div>
+    );
+  return <ActiveReader {...props} />;
+}
+
+function ActiveReader({ id, onBack, fromShow }: ReaderProps) {
   const route = useRoute();
   const encounter =
     route.page === "reading" && route.bookId === id

@@ -19,7 +19,7 @@ export function studyAccountRevision() {
   check = guardAccount(api);
   return ++revision;
 }
-function subscribe(listener: () => void) {
+export function subscribeStudyAccount(listener: () => void) {
   const unsubscribe = subscribeKnowledge(listener);
   window.addEventListener("storage", listener);
   return () => {
@@ -29,7 +29,7 @@ function subscribe(listener: () => void) {
 }
 export function useStudyAccountRevision() {
   return useSyncExternalStore(
-    subscribe,
+    subscribeStudyAccount,
     studyAccountRevision,
     studyAccountRevision,
   );

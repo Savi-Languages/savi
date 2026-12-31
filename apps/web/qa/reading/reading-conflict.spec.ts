@@ -100,6 +100,10 @@ for (const choice of ["device", "cloud"]) {
       await expect(preview).toContainText("Passage 4");
       await cloud.check();
       await expect(preview).toContainText("Passage 8");
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      await expect(cloud).toBeChecked();
+      await expect(preview).toContainText("Passage 8");
+      expect(await snapshot(page)).toEqual(newer);
       await cloud.press("Escape");
       await expect(sheet).toBeHidden();
       expect(await snapshot(page)).toEqual(newer);

@@ -4,8 +4,16 @@ import {
   ReadingPlaybackError,
   type ReadingPlayer,
 } from "../../lib/readingPlayer";
-import type { ReadingRepository } from "../../lib/readingRepository";
+import {
+  type CachedReading,
+  type ReadingRepository,
+  reconcileReadingProgress,
+} from "../../lib/readingRepository";
 import type { ReaderRun } from "./readerActions";
+
+function hasPendingProgress(book: CachedReading) {
+  return book.roaming ? book.roaming.dirty.length > 0 : book.pending;
+}
 
 export function useReaderProgress({
   pending,
@@ -29,6 +37,7 @@ export function useReaderProgress({
     [hasCloudCopy, setHasCloudCopy] = useState(initial.version > 0),
     [error, setError] = useState("");
   const baseline = useRef(initial.progress);
+  const committing = useRef<Promise<void> | null>(null);
   const progress = useRef(initial.progress),
     saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     mounted = useRef(true),
@@ -45,6 +54,9 @@ export function useReaderProgress({
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
+    // Wait only for an accepted cache write, never for an idle network read.
+    if (committing.current) await committing.current;
+    const revision = progressRevision.current;
     const saved = await repository.save(
       doc.id,
       progress.current,
@@ -52,7 +64,7 @@ export function useReaderProgress({
       "checkpoint",
     );
     void repository
-      .sync(doc.id)
+      .sync(doc.id, "progress-only")
       .then((result) => {
         confirmedVersion.current = Math.max(
           confirmedVersion.current,
@@ -61,7 +73,8 @@ export function useReaderProgress({
         if (mounted.current && result.record.version > 0) setHasCloudCopy(true);
       })
       .catch((e) => {
-        if (mounted.current) setError(String(e));
+        if (mounted.current && progressRevision.current === revision)
+          setError(String(e));
       });
     if (mounted.current) {
       setRecord({ ...saved.record, progress: progress.current });
@@ -86,26 +99,25 @@ export function useReaderProgress({
       immediate ? 0 : 750,
     );
   }
+  function resumePending() {
+    // Do not present a stale comparison while a newer edit is still waiting
+    // for its local checkpoint. That checkpoint will run its own sync.
+    const revision = progressRevision.current;
+    const current = () =>
+      mounted.current && progressRevision.current === revision;
+    void repository.sync(doc.id, "progress-only").then(
+      (saved) => {
+        if (current() && !hasPendingProgress(saved))
+          applyCloudProgress(saved.record);
+      },
+      (e) => {
+        if (current()) setError(String(e));
+      },
+    );
+  }
   useEffect(() => {
-    if (pending) {
-      // Opening the chooser is not a new read. Keep the offline checkpoint's
-      // time and let a previously acknowledged choice restore its own place.
-      const revision = progressRevision.current;
-      void repository.sync(doc.id).then(
-        (saved) => {
-          if (
-            mounted.current &&
-            revision === progressRevision.current &&
-            !saved.pending
-          )
-            applyCloudProgress(saved.record);
-        },
-        (e) => {
-          if (mounted.current) setError(String(e));
-        },
-      );
-      return;
-    }
+    // Reopening a pending book must preserve the time of the offline read.
+    if (pending) return resumePending();
     changeProgress(
       {
         startedAtMs: progress.current.startedAtMs ?? Date.now(),
@@ -115,6 +127,7 @@ export function useReaderProgress({
     );
   }, [doc.id]);
   function applyCloudProgress(remote: ReadingRecord) {
+    progressRevision.current++;
     const moved =
       remote.progress.sentence !== progress.current.sentence ||
       remote.progress.audioMs !== progress.current.audioMs;
@@ -130,10 +143,23 @@ export function useReaderProgress({
   }
   useEffect(() => {
     mounted.current = true;
-    const save = () =>
+    const save = () => {
+      // A hidden page can fire both visibilitychange and pagehide. Leave an
+      // idle comparison open, but still checkpoint real scroll/audio edits.
+      if (document.querySelector("dialog[open]")) {
+        scrollCheckpoint.current?.();
+        const position = controller.current?.checkpointPositionMs;
+        if (
+          !saveTimer.current &&
+          baseline.current === progress.current &&
+          (position === undefined || position === progress.current.audioMs)
+        )
+          return;
+      }
       void flush().catch((e) => {
         if (mounted.current) setError(String(e));
       });
+    };
     const refresh = () => {
       controller.current?.tick();
       if (
@@ -150,20 +176,46 @@ export function useReaderProgress({
           progressRevision.current === revision &&
           !controller.current?.snapshot().playing &&
           !document.querySelector("dialog[open]");
-        if (idle())
-          void repository
-            .open(doc.id, (remote, progressOnly) => {
-              if (
-                !idle() ||
-                (!progressOnly && remote.version <= confirmedVersion.current)
-              )
-                return false;
-              applyCloudProgress(remote);
-              return true;
-            })
-            .catch((e) => {
-              if (mounted.current) setError(String(e));
-            });
+        if (!idle() || committing.current) return;
+        const before = baseline.current;
+        const refreshRecord = async () => {
+          const book = await repository.open(doc.id, (remote, progressOnly) => {
+            if (
+              !idle() ||
+              (!progressOnly && remote.version <= confirmedVersion.current)
+            )
+              return false;
+            committing.current = task;
+            return true;
+          });
+          if (committing.current === task) {
+            if (!idle()) {
+              // If a seek interrupted the write, the next checkpoint must
+              // start from the saved copy and retain the learner's edit.
+              if (baseline.current === before) {
+                baseline.current = book.record.progress;
+                progress.current = reconcileReadingProgress(
+                  book.record.progress,
+                  before,
+                  progress.current,
+                );
+                if (mounted.current)
+                  setRecord({ ...book.record, progress: progress.current });
+              }
+              return;
+            }
+            applyCloudProgress(book.record);
+          } else if (!idle()) return;
+          if (hasPendingProgress(book)) resumePending();
+        };
+        const task: Promise<void> = Promise.resolve()
+          .then(refreshRecord)
+          .catch((e) => {
+            if (idle()) setError(String(e));
+          })
+          .finally(() => {
+            if (committing.current === task) committing.current = null;
+          });
       }
     };
     // Two readers can remain visible at once. Refresh only an idle

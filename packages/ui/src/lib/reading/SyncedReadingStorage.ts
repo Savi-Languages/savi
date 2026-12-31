@@ -31,11 +31,15 @@ import { episodeStorage } from "./audioStorage";
 import { ReadingStorage } from "./ReadingStorage";
 
 export abstract class SyncedReadingStorage extends ReadingStorage {
-  async sync(id: string, capabilities?: string[]): Promise<Cached> {
+  async sync(id: string, mode?: string[] | "progress-only"): Promise<Cached> {
     return this.serial(id, async () => {
       const c = await this.cache.get<Cached>(this.key(id));
       if (!c) throw Error("Reading not found on this device.");
-      return this.flush(c, false, capabilities);
+      // Reader events can precede the account's consent refresh. Leave
+      // transcript uploads to the account sync, even with a cached opt-in.
+      if (mode === "progress-only" && capturedReading(c.record.document))
+        return this.signedIn() ? this.uploadMarks(c) : c;
+      return this.flush(c, false, Array.isArray(mode) ? mode : undefined);
     });
   }
   async syncAll(
