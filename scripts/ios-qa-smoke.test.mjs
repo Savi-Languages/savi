@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { runSmoke } from "./ios-qa-smoke.mjs";
+import { commandTimeout, runSmoke } from "./ios-qa-smoke.mjs";
+
+test("only the cold simulator boot gets a migration allowance", () => {
+  assert.equal(commandTimeout("xcrun", ["simctl", "bootstatus"]), 480_000);
+  for (const step of ["install", "launch", "io", "shutdown", "delete"])
+    assert.equal(commandTimeout("xcrun", ["simctl", step]), 180_000);
+  assert.equal(commandTimeout("xcrun", ["swiftc"]), 180_000);
+});
 
 const original = "00000000-0000-4000-8000-000000000001";
 const created = "00000000-0000-4000-8000-000000000002";

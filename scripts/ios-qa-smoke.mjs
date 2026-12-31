@@ -9,6 +9,14 @@ const app =
   ".test-runtime/native-qa/Build/Products/Debug-iphonesimulator/App.app";
 const bundle = "com.savilanguages.mobile.qa";
 
+// The first boot on a hosted Mac migrates the simulator's system databases.
+// Keep launch and UI assertions independent of that one-time cost.
+export function commandTimeout(tool, args) {
+  return tool === "xcrun" && args[0] === "simctl" && args[1] === "bootstatus"
+    ? 8 * 60_000
+    : 3 * 60_000;
+}
+
 export async function runSmoke(run, dir, wait = delay) {
   const actual = run(
     "plutil",
@@ -75,8 +83,14 @@ if (isMain(import.meta.url)) {
   const dir = mkdtempSync(join(tmpdir(), "savi-ios-"));
   try {
     await runSmoke(
-      (tool, ...args) =>
-        execFileSync(tool, args, { encoding: "utf8", timeout: 180_000 }),
+      (tool, ...args) => {
+        if (args[0] === "simctl" && args[1] !== "io")
+          console.log("Simulator step", args[1]);
+        return execFileSync(tool, args, {
+          encoding: "utf8",
+          timeout: commandTimeout(tool, args),
+        });
+      },
       dir,
     );
     console.log("The iOS simulator rendered the Savi QA toolbar.");

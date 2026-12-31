@@ -39,6 +39,34 @@ async function sites(page) {
   console.log("Decoded", icons.length, "site icons in Streaming Video");
 }
 
+async function expectImportedTheme(page, step) {
+  const panel = page.locator("#misc-settings-panel");
+  const light = panel.getByRole("radio", { name: "Light", exact: true });
+  await expect(panel).toBeVisible();
+  await expect(light).toBeChecked().catch(async (error) => {
+    // Keep the diagnostic limited to synthetic yes/no values.
+    const state = await page.evaluate(async () => {
+      const saved = await chrome.storage.local.get(["tabName", "themeType"]);
+      const radio = document.querySelector(
+        '#misc-settings-panel input[type="radio"][value="light"]',
+      );
+      return {
+        storedTheme: saved.themeType === "light",
+        storedName: saved.tabName === "My study tab",
+        checked: radio?.checked,
+        initiallyChecked: radio?.defaultChecked,
+      };
+    });
+    console.error("Theme check", step, state);
+    throw error;
+  });
+  const stored = await page.evaluate(() =>
+    chrome.storage.local.get(["tabName", "themeType"]),
+  );
+  assert.equal(stored.tabName, "My study tab");
+  assert.equal(stored.themeType, "light");
+}
+
 async function roundTrip(page) {
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export Settings" }).click();
@@ -64,8 +92,16 @@ async function roundTrip(page) {
       settings.tabName === "My study tab" && settings.themeType === "light"
     );
   });
+  await expectImportedTheme(page, "after import");
   await page.reload();
-  await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
+  await expectImportedTheme(page, "after reload");
+  const fresh = await page.context().newPage();
+  try {
+    await fresh.goto(page.url());
+    await expectImportedTheme(fresh, "reopened options");
+  } finally {
+    await fresh.close();
+  }
   console.log("Exported settings and imported a legacy file after editing");
 }
 
