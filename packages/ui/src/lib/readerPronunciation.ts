@@ -9,6 +9,39 @@ import type { DictResponse } from "./types";
 
 export { readingNote, uniqueReading };
 
+export type WordOccurrence = {
+  text: string;
+  reading?: string;
+  offset: number;
+};
+
+// Saved cards are keyed by headword. Only use their pronunciation and
+// teaching material if they also match the selection in the current line.
+export function matchesCardReading(
+  item: { lineText: string; focus: string },
+  selected: WordOccurrence,
+  readings: readonly Element[] = [],
+) {
+  const { text, reading, offset } = selected;
+  if (
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    !item.lineText.startsWith(text, offset)
+  )
+    return false;
+  // Inflected forms have a separate dictionary label. The reader hides
+  // headword pronunciation in that case, while retaining lemma examples.
+  if (text !== item.focus || !/\p{Script=Han}/u.test(text)) return true;
+  if (!reading?.trim()) return false;
+  const expected = hiraganaReading(reading.trim());
+  return (
+    readings.length > 0 &&
+    readings.every(
+      (el) => hiraganaReading(el.textContent?.trim() ?? "") === expected,
+    )
+  );
+}
+
 export function verifiedReading(
   token?: ReadingToken,
   dictionary?: DictResponse,

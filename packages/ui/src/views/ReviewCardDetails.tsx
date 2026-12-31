@@ -4,6 +4,10 @@ import type { ReadingStudyCache } from "../lib/readingStudyCache";
 import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
 import { matchesLanguage } from "../lib/languageTag";
+import {
+  matchesCardReading,
+  type WordOccurrence,
+} from "../lib/readerPronunciation";
 import OfflineKanjiDetails from "./OfflineKanjiDetails";
 import {
   loadWordExamples,
@@ -36,6 +40,7 @@ export default function ReviewCardDetails({
   onStudyNotes,
   studyCache,
   studyContext = "",
+  occurrence,
 }: {
   item: WatchReviewItem;
   display: CardDisplay;
@@ -46,6 +51,7 @@ export default function ReviewCardDetails({
   onStudyNotes?: (text: string) => void;
   studyCache?: ReadingStudyCache;
   studyContext?: string;
+  occurrence?: WordOccurrence;
 }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
@@ -103,8 +109,9 @@ export default function ReviewCardDetails({
           item.focus,
           item.lineText,
           studyContext || item.context,
+          occurrence,
         ]);
-        const load = () => loadWordExamples(item, studyContext);
+        const load = () => loadWordExamples(item, studyContext, occurrence);
         const result = studyCache
           ? await studyCache.examples(key, load)
           : await load();
@@ -117,6 +124,15 @@ export default function ReviewCardDetails({
       .then((r) => {
         if (!alive) return;
         setCard(r);
+        if (
+          occurrence &&
+          !matchesCardReading(
+            item,
+            occurrence,
+            splitCardSections(r.html).reading,
+          )
+        )
+          return;
         if (
           r.source === "savi" &&
           !r.instructions?.trim() &&
@@ -150,6 +166,7 @@ export default function ReviewCardDetails({
     contextKey,
     studyCache,
     studyContext,
+    occurrence,
     kanjiFirst,
     attempt,
   ]);
@@ -185,8 +202,17 @@ export default function ReviewCardDetails({
         el.querySelector(".ctx-translation")?.remove();
     return parsed;
   }, [card?.html, onStudyNotes]);
+  const unmatched = !!(
+    occurrence &&
+    card &&
+    !matchesCardReading(item, occurrence, sections.reading)
+  );
   useEffect(() => {
     if (!onStudyNotes) return;
+    if (unmatched) {
+      onStudyNotes("");
+      return;
+    }
     const notes = [...(sections.context ?? []), ...(sections.examples ?? [])];
     onStudyNotes(
       wordExamples
@@ -195,7 +221,13 @@ export default function ReviewCardDetails({
           ? ""
           : notes.map((el) => el.textContent).join(" "),
     );
-  }, [sections, wordExamples, onStudyNotes, chatFallback]);
+  }, [sections, wordExamples, onStudyNotes, chatFallback, unmatched]);
+  if (unmatched)
+    return (
+      <p className="reading-small">
+        Extra details do not match a confirmed reading here.
+      </p>
+    );
   const passageDetails =
     chatFallback &&
     (wordExamples ? (

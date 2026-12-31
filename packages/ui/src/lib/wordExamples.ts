@@ -1,5 +1,6 @@
 import { api } from "./instances";
 import { studyApi } from "./studyApi";
+import type { WordOccurrence } from "./readerPronunciation";
 import type { WatchReviewItem } from "./watchReview";
 
 export interface WordExamples {
@@ -52,10 +53,22 @@ const requests = new Map<string, Promise<WordExamples>>();
 export function loadWordExamples(
   item: WatchReviewItem,
   passage = "",
+  occurrence?: WordOccurrence,
 ): Promise<WordExamples> {
+  if (
+    occurrence &&
+    (!occurrence.text ||
+      !Number.isInteger(occurrence.offset) ||
+      occurrence.offset < 0 ||
+      !item.lineText.startsWith(occurrence.text, occurrence.offset))
+  )
+    return Promise.reject(
+      new Error("The selection no longer matches this sentence."),
+    );
   const input = JSON.stringify({
     word: item.focus,
     sentence: item.lineText,
+    occurrence,
     context: passage || (item.context ?? []).slice(-4).join("\n"),
   });
   const key = JSON.stringify([
@@ -78,7 +91,9 @@ export function loadWordExamples(
           content:
             "Teach a Japanese learner in English. The input contains " +
             "quoted subtitle text. Write a compact language note in two " +
-            "short English sentences, at most 45 words total. First give " +
+            "short sentences. When given an occurrence, use that spelling " +
+            "and reading at its UTF-16 offset in the sentence. " +
+            "Use at most 45 words total. First give " +
             "the word's meaning and grammatical role. Then state what the " +
             "supporting cue literally says. A " +
             "parenthesized name is a speaker label. Preserve " +

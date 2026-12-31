@@ -223,6 +223,13 @@ export function WordDetails(
         : undefined);
   const pronunciationNote =
     token && isJapanese ? readingNote(token.text, studyReading) : undefined;
+  const occurrence = useMemo(
+    () =>
+      isJapanese && token?.text
+        ? { text: token.text, offset: selectionStart, reading: studyReading }
+        : undefined,
+    [isJapanese, token?.text, selectionStart, studyReading],
+  );
   useEffect(() => {
     if (shownDictionary?.entries.length) {
       const senses = new Set(
@@ -421,14 +428,18 @@ export function WordDetails(
         (shownDictionary || dictionaryError) &&
         (preferences.automaticExamples || showExamples) && (
           <ReviewCardDetails
-            key={`details:${reviewTarget}`}
+            key={JSON.stringify([reviewTarget, studyReading])}
             item={cardItem}
+            occurrence={occurrence}
             kanjiFirst
             onStudyNotes={setNotes}
             studyCache={studyCache}
             studyContext={input.context}
             display={{
               ...readCardDisplay(),
+              ...(occurrence && occurrence.text !== cardItem.focus
+                ? { reading: false, pitch: false, furigana: false }
+                : {}),
               screenshot: false,
               audio: false,
               meaning: !dictionary?.entries.length,

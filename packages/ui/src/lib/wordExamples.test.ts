@@ -74,3 +74,22 @@ it("uses later lines and rejects an invented quote", async () => {
   const input = JSON.parse(cloud.aiChat.mock.lastCall![0].messages[1].content);
   expect(input.context).toBe(scene);
 });
+
+it("keys examples by reading and UTF-16 position", async () => {
+  const lineText = "🌅明日も明日";
+  const repeated = { ...item, lineText, focus: "明日" };
+  const answer = { truncated: false, text: JSON.stringify(details) };
+  const first = { text: "明日", reading: "あした", offset: 2 };
+  const other = { ...first, offset: 5 };
+  cloud.aiChat.mockClear().mockResolvedValue(answer);
+  await loadWordExamples(repeated, "", first);
+  await loadWordExamples(repeated, "", other);
+  const latest = { ...other, reading: "あす" };
+  await loadWordExamples(repeated, "", latest);
+  await loadWordExamples(repeated, "", latest);
+  expect(cloud.aiChat).toHaveBeenCalledTimes(3);
+  const sent = cloud.aiChat.mock.calls.map(
+    ([call]) => JSON.parse(call.messages[1].content).occurrence,
+  );
+  expect(sent).toEqual([first, other, latest]);
+});
