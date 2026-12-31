@@ -132,6 +132,59 @@ it("shows when a share was captured in the preview and list", async () => {
   expect(time()).toBe(new Date(capturedAt).toISOString());
 });
 
+it("keeps a failed file available to retry or remove", async () => {
+  const file = new File(["Synthetic"], "example.txt");
+  vi.spyOn(ImmersionInbox.prototype, "list").mockResolvedValue([]);
+  const add = vi
+    .spyOn(ImmersionInbox.prototype, "add")
+    .mockRejectedValueOnce(new DOMException("I/O", "NotReadableError"))
+    .mockRejectedValueOnce(Error("Storage full"))
+    .mockResolvedValue(item);
+  show();
+  const choose = screen.getByLabelText("Choose a file");
+  fireEvent.change(choose, { target: { files: [file] } });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("example.txt");
+  const retry = screen.getByRole("button", { name: "Retry example.txt" });
+  fireEvent.click(retry);
+  await screen.findByText(/Storage full/);
+  expect(add.mock.calls[1]).toEqual(add.mock.calls[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove example.txt" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(add).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a failed file across previews and clears it on switch", async () => {
+  const file = new File(["pending"], "unsaved.txt");
+  const props = (scope: string) => (
+    <Inbox
+      repository={new ReadingRepository(scope)}
+      lang="ja"
+      onClose={vi.fn()}
+      onAdded={vi.fn()}
+    />
+  );
+  const list = vi
+    .spyOn(ImmersionInbox.prototype, "list")
+    .mockResolvedValue([{ ...item, kind: "PDF", title: "First.pdf" }]);
+  vi.spyOn(ImmersionInbox.prototype, "add").mockRejectedValue(Error("Full"));
+  vi.spyOn(ImmersionInbox.prototype, "file").mockResolvedValue(
+    new File(["%PDF-1.6"], "First.pdf"),
+  );
+  const view = render(props("first"));
+  fireEvent.change(screen.getByLabelText("Choose a file"), {
+    target: { files: [file] },
+  });
+  await screen.findByRole("alert");
+  fireEvent.click(await screen.findByText("First.pdf"));
+  fireEvent.click(await screen.findByText("Keep in inbox"));
+  expect(screen.getByRole("alert").textContent).toContain("unsaved.txt");
+  list.mockResolvedValue([]);
+  view.rerender(props("second"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("First.pdf")).toBeNull();
+});
+
 it("keeps a share for retry after a storage error", async () => {
   const file = new File(["%PDF-1.6"], "retry.pdf");
   const share: IncomingShare = {

@@ -315,14 +315,14 @@ function QAShell() {
         >
           reading
         </button>
-          <button
-            aria-label="Open inbox QA library"
-            onClick={() => {
-              location.href = "/?readingQA=1&library&shows";
-            }}
-          >
-            inbox
-          </button>
+        <button
+          aria-label="Open inbox QA library"
+          onClick={() => {
+            location.href = "/?readingQA=1&library&shows";
+          }}
+        >
+          inbox
+        </button>
         {[
           "review",
           "native",

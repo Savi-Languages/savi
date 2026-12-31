@@ -13,6 +13,7 @@ import {
 } from "../lib/immersionInbox";
 import { readingAccountScope } from "../lib/readingRepository";
 import ReadingDialog from "./ReadingDialog";
+import InboxFilePicker, { type FailedFile } from "./InboxFilePicker";
 import ReadingImport from "./ReadingImport";
 import { RecordingPreview } from "./TranscriptClip";
 import "../coast/inbox.css";
@@ -44,6 +45,10 @@ function ImagePreview({ file }: { file: File }) {
 }
 
 export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
+  return <AccountInbox key={props.repository.scope} {...props} />;
+}
+
+function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   const { repository, onClose, onAdded } = props;
   const store = useMemo(
     () =>
@@ -57,6 +62,7 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
   const [pending, setPending] = useState<IncomingShare[]>([]);
   const [rows, setRows] = useState<InboxItem[]>([]);
   const [passage, type] = useState("");
+  const [failed, setFailed] = useState<FailedFile>();
   const [error, fail] = useState("");
   const [busy, lock] = useState(false);
   const [selection, select] = useState<Selection>();
@@ -108,11 +114,10 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
       window.removeEventListener("soak-inbox", refresh);
     };
   }, [store]);
-  function save(file: File, submitted?: string) {
+  function save(file: File, submitted: string) {
     void run(async () => {
       await store.add(file);
-      if (submitted !== undefined)
-        type((current) => (current === submitted ? "" : current));
+      type((current) => (current === submitted ? "" : current));
     });
   }
   if (selection && initial) {
@@ -266,22 +271,13 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
             >
               Save in inbox
             </button>
-            <label>
-              Choose a file
-              <input
-                type="file"
-                disabled={busy}
-                accept={
-                  ".txt,.srt,.vtt,.md,.pdf,.png,.jpg,.jpeg," +
-                  ".wav,.mp3,.m4a,.ogg,.flac"
-                }
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file) save(file);
-                }}
-              />
-            </label>
+            <InboxFilePicker
+              store={store}
+              busy={busy}
+              run={run}
+              failed={failed}
+              setFailed={setFailed}
+            />
             <p>
               Audio up to 32 MiB. Text, subtitles, PDFs and screenshots up to 16
               MiB.

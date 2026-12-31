@@ -58,6 +58,7 @@ test("inbox keeps links private until import", async ({ page }, info) => {
 test("light inbox shows long sources and dates offline", async ({
   page,
   context,
+  browserName,
 }, info) => {
   await page.addInitScript(() =>
     localStorage.setItem("soak.appearance", "light"),
@@ -66,7 +67,23 @@ test("light inbox shows long sources and dates offline", async ({
   await openInbox(page);
   await expect(page.locator("html")).toHaveAttribute("data-coast", "light");
   const name = "夕暮れ".repeat(27) + ".srt";
-  await context.setOffline(true);
+  // WebKit's offline switch also disables reads of in-memory File objects.
+  // Block HTTP directly, just as the offline library playback test does.
+  await page.route(/^https?:/, (route) => route.abort("internetdisconnected"));
+  if (browserName !== "webkit") await context.setOffline(true);
+  else
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { value: false });
+      window.dispatchEvent(new Event("offline"));
+    });
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  const blocked = await page.evaluate(() =>
+    fetch("/qa/inbox-offline-check").then(
+      () => false,
+      () => true,
+    ),
+  );
+  expect(blocked).toBe(true);
   await page.getByLabel("Choose a file").setInputFiles({
     name,
     mimeType: "application/x-subrip",
@@ -92,6 +109,39 @@ test("light inbox shows long sources and dates offline", async ({
     ),
   ).toBe(true);
   await page.screenshot({ path: info.outputPath("light-review.png") });
+});
+
+test("unreadable files can be retried or removed before saving", async ({
+  page,
+}) => {
+  await openInbox(page);
+  const interrupt = async (name: string) => {
+    await page.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function () {
+        File.prototype.arrayBuffer = read;
+        return Promise.reject(new DOMException("I/O", "NotReadableError"));
+      };
+    });
+    await page.getByLabel("Choose a file").setInputFiles({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from("Synthetic interrupted read"),
+    });
+    await expect(page.getByRole("alert")).toContainText(name);
+    await expect(page.getByText("Pending (0)")).toBeVisible();
+  };
+  await interrupt("Discard.txt");
+  await page.getByRole("button", { name: "Remove Discard.txt" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await interrupt("Keep.txt");
+  await page.getByRole("button", { name: "Retry Keep.txt" }).click();
+  await expect(page.getByText("Pending (1)")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await openInbox(page);
+  await expect(page.getByText("Pending (1)")).toBeVisible();
+  await page.getByRole("button", { name: /^Keep.txt/ }).click();
+  await expect(page.getByText("Synthetic interrupted read")).toBeVisible();
 });
 
 test("a failed delete rolls back in IndexedDB and can be retried", async ({
