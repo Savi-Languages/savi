@@ -13,9 +13,8 @@ pub(in crate::store) async fn watch_review_action(
         .bind(user)
         .execute(&mut *tx)
         .await?;
-    // Grading needs one item. Admission additionally needs matching
-    // focus and today's admission receipts, not the account's entire
-    // history.
+    // A queued grade can race a Known mark on a different cue. Fetch
+    // matching words for grades, and today's receipts only for admission.
     let admission = matches!(
         action.action.as_str(),
         "admit"
@@ -34,8 +33,9 @@ pub(in crate::store) async fn watch_review_action(
             lower(regexp_replace(\
             public.review_index_json(payload)->>'focus',\
             '[[:space:]]','','g')) FROM watch_review WHERE user_id=$1 \
-            AND id=$2) OR id IN (SELECT item_id FROM \
-            watch_review_actions WHERE user_id=$1 AND \
+            AND id=$2 AND btrim(public.review_index_json(payload) \
+            ->>'focus') <> '') OR id IN (SELECT item_id FROM \
+            watch_review_actions WHERE $5 AND user_id=$1 AND \
             (payload::jsonb->>'atMs')::bigint >= $4 AND \
             (payload::jsonb->>'atMs')::bigint < $4+86400000 AND \
             payload::jsonb->>'action' IN ('admit','episode_good',\
@@ -43,8 +43,9 @@ pub(in crate::store) async fn watch_review_action(
     )
     .bind(user)
     .bind(&action.item_id)
-    .bind(admission)
+    .bind(admission || crate::watch_review::is_grade(&action.action))
     .bind(day)
+    .bind(admission)
     .fetch_all(&mut *tx)
     .await?;
     let mut items: Vec<crate::watch_review::WatchItem> = rows

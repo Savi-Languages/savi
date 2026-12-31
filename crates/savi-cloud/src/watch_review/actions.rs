@@ -205,6 +205,13 @@ fn check_known(
     Ok(())
 }
 
+pub(crate) fn is_grade(action: &str) -> bool {
+    matches!(
+        action.strip_prefix("episode_").unwrap_or(action),
+        "again" | "hard" | "good" | "easy"
+    )
+}
+
 pub(crate) fn action_already_applied(
     item: &WatchItem,
     items: &[WatchItem],
@@ -216,6 +223,12 @@ pub(crate) fn action_already_applied(
         receipt.item_id != action.item_id || receipt.action != action.action
     }) {
         return Err("Action ID already used for a different action");
+    }
+    // A delayed offline grade cannot undo a newer Known decision. An
+    // accepted receipt is still valid and must never grade the item twice.
+    // Keep this check out of apply_action so old history replays unchanged.
+    if old.is_none() && is_grade(&action.action) {
+        check_known(item, items)?;
     }
     if action.action == "admit" && item.state == "scheduled" && !item.dismissed
     {

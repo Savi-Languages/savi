@@ -16,6 +16,12 @@ The server preserves the schedule and records no new admission. Saving
 the moment remains available. An explicit `undo_known` on the original
 confirmation removes that constraint.
 
+New scheduled and episode vocabulary grades also return HTTP 409 with
+code `watch_already_known` while that mark is active. An offline grade
+cannot clear the mark. Retrying a grade the server already accepted
+returns the current item without changing its schedule or feedback.
+Keep the original action ID for retries.
+
 `save_bookmark` sets `bookmarked` to true. `remove_bookmark` sets it to
 false, including for a retired source. Both preserve the schedule, due
 time, feedback, admission state and dismissal flag. The older `bookmark`

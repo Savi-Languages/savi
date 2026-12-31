@@ -136,6 +136,67 @@ async fn known_after_admission(app: &Router) {
     }
 }
 
+async fn offline_grades(app: &Router) {
+    let user = format!("Bearer dev:grades-{}", Uuid::new_v4());
+    let ok = StatusCode::OK;
+    let conflict = StatusCode::CONFLICT;
+    let scheduled = select(app, &user, 3000, "ja").await;
+    let receipt = Uuid::new_v4();
+    let miss = "episode_again";
+    let first = apply(app, &user, &scheduled, miss, receipt, ok).await;
+    let admitted = first["admittedAtMs"].as_i64().unwrap();
+    assert_eq!(first["dueAtMs"], admitted + 600_000);
+    assert!(first["schedule"].is_object());
+    let encounter = json!({"encounters":[{
+        "id":receipt, "lang":"ja", "surface":"手間取る",
+        "encounterContext":"bare", "source":"review:episode",
+        "occurredAtMs":admitted, "createdAtMs":admitted
+    }]});
+    for stored in [1, 0] {
+        let (status, result) =
+            req(app, &user, "POST", "/v2/events", encounter.clone()).await;
+        assert_eq!(status, ok, "{result}");
+        assert_eq!(result["stored"], stored);
+    }
+    let marked = select(app, &user, 7000, "ja").await;
+    let peer = select(app, &user, 18000, "ja").await;
+    let new_id = Uuid::new_v4;
+    apply(app, &user, &marked, "already_known", new_id(), ok).await;
+    let replay = apply(app, &user, &scheduled, miss, receipt, ok).await;
+    assert_eq!(replay, first);
+    let delayed = new_id();
+    for (id, grade, action) in [
+        (&scheduled, "good", delayed),
+        (&scheduled, "episode_easy", new_id()),
+        (&peer, "episode_hard", new_id()),
+        (&marked, "episode_again", new_id()),
+    ] {
+        let row = apply(app, &user, id, grade, action, conflict).await;
+        assert_eq!(row["code"], "watch_already_known");
+    }
+    let (_, rows) = req(
+        app,
+        &user,
+        "GET",
+        "/v2/watch-review?known=true",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(rows["items"][0]["id"], marked);
+    let es = select(app, &user, 3000, "es").await;
+    apply(app, &user, &es, "episode_easy", new_id(), ok).await;
+    apply(app, &user, &marked, "undo_known", new_id(), ok).await;
+    let corrected = apply(app, &user, &scheduled, "good", delayed, ok).await;
+    assert_ne!(corrected["schedule"], first["schedule"]);
+    let retried = apply(app, &user, &scheduled, "good", delayed, ok).await;
+    assert_eq!(retried, corrected);
+}
+
+#[tokio::test]
+async fn offline_grades_respect_known_and_preserve_receipts() {
+    offline_grades(&app()).await;
+}
+
 #[tokio::test]
 async fn missing_subtitle_put_does_not_start_practice() {
     interrupted(&app()).await;
@@ -229,6 +290,7 @@ async fn postgres_retries_and_known_subtitles_match_memory() {
     let store = std::sync::Arc::new(store);
     reopened_known(store.clone()).await;
     let app = app_with_store(store, None);
+    offline_grades(&app).await;
     interrupted(&app).await;
     known_at_another_cue(&app).await;
     known_after_admission(&app).await;
