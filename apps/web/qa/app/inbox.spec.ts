@@ -55,6 +55,45 @@ test("inbox keeps links private until import", async ({ page }, info) => {
   await expect(page.getByText("Pending (0)")).toBeVisible();
 });
 
+test("light inbox shows long sources and dates offline", async ({
+  page,
+  context,
+}, info) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("soak.appearance", "light"),
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openInbox(page);
+  await expect(page.locator("html")).toHaveAttribute("data-coast", "light");
+  const name = "夕暮れ".repeat(27) + ".srt";
+  await context.setOffline(true);
+  await page.getByLabel("Choose a file").setInputFiles({
+    name,
+    mimeType: "application/x-subrip",
+    buffer: Buffer.from("1\n00:00:00,000 --> 00:00:01,000\n夕暮れ"),
+  });
+  const row = page.getByRole("button", { name: /^夕暮れ/ });
+  await row.focus();
+  const time = row.locator("time");
+  await time.scrollIntoViewIfNeeded();
+  await expect(time).toBeInViewport();
+  await expect(row).toContainText("Subtitles");
+  await expect(
+    page.getByRole("button", { name: "Remove " + name }),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("light-list.png") });
+  await row.press("Enter");
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page.locator(".coast-inbox time")).toBeInViewport();
+  await expect(page.getByText(/00:00:01,000/)).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath("light-review.png") });
+});
+
 test("a failed delete rolls back in IndexedDB and can be retried", async ({
   page,
 }) => {

@@ -98,4 +98,31 @@ final class InboxStoreTests: XCTestCase {
     try save(Data([29]), "txt")
     XCTAssertEqual(try store.list(owner: "a").count, 30)
   }
+
+  func testFileOnlyProvidersAndPlainTextOnDisk() throws {
+    let store = try InboxStore(root: root)
+    try store.selectOwner("a")
+    let ticket = try store.session()
+    let directory = root.appendingPathComponent("provider")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    for name in ["Book.PDF", "Passage.txt", "Captions.srt", "Memo.m4a", "Photo.jpeg"] {
+      let url = directory.appendingPathComponent(name)
+      try Data(name.utf8).write(to: url)
+      try store.saveProviderFile(url, source: "", capturedAt: 1, session: ticket)
+      try FileManager.default.removeItem(at: url)
+    }
+    let entries = try store.list(owner: "a")
+    XCTAssertEqual(Set(entries.map { $0.url.pathExtension }), ["pdf", "txt", "srt", "m4a", "jpg"])
+    for entry in entries {
+      XCTAssertEqual(try Data(contentsOf: entry.url), Data(entry.source.utf8))
+    }
+    let movie = directory.appendingPathComponent("Video.mov")
+    try Data([1]).write(to: movie)
+    for url in [movie, URL(string: "https://example.test/book.pdf")!,
+                URL(string: "file://example.test/book.pdf")!] {
+      XCTAssertThrowsError(try store.saveProviderFile(url, source: "file.pdf",
+        capturedAt: 1, session: ticket))
+    }
+    XCTAssertEqual(try store.list(owner: "a").count, 5)
+  }
 }

@@ -133,6 +133,30 @@ public final class InboxStore {
     return trimmed
   }
 
+  /// Use only an attachment supplied by the provider, never a link decoded
+  /// from the shared passage. Copy it before the provider callback returns.
+  public func saveProviderFile(_ url: URL, source: String, capturedAt: Int64,
+    session: Session) throws {
+    guard url.isFileURL, (url.host ?? "").isEmpty || url.host == "localhost" else {
+      throw CaptureError.message("Choose a local file or share a web link as text.")
+    }
+    let ext = url.pathExtension.lowercased()
+    let suffix = ext == "jpeg" ? "jpg" : ext
+    guard Self.suffixes.contains(suffix) else {
+      throw CaptureError.message("Unsupported file. Share text, subtitles, a PDF, PNG, JPEG or audio.")
+    }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    let temporary = fm.temporaryDirectory.resolvingSymlinksInPath().path + "/"
+    let local = url.resolvingSymlinksInPath()
+    guard scoped || local.path.hasPrefix(temporary),
+      try local.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+      let stream = InputStream(url: local)
+    else { throw CaptureError.message("Cannot read this file. Share it again from Files.") }
+    try save(stream, suffix: suffix, source: source.isEmpty ? url.lastPathComponent : source,
+      capturedAt: capturedAt, session: session)
+  }
+
   public func save(_ stream: InputStream, suffix: String, source: String,
     capturedAt: Int64, session ticket: Session) throws {
     guard Self.suffixes.contains(suffix) else {

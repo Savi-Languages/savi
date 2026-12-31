@@ -10,7 +10,7 @@ final class ShareViewController: UIViewController {
   private var ticket: InboxStore.Session?
   private var store: InboxStore?
   private var provider: NSItemProvider?
-  private var title = ""
+  private var shareTitle = ""
   private var text = ""
 
   override func viewDidLoad() {
@@ -46,7 +46,7 @@ final class ShareViewController: UIViewController {
       ticket = try inbox.session()
       store = inbox
       provider = item.attachments?.first
-      title = item.attributedTitle?.string ?? ""
+      shareTitle = item.attributedTitle?.string ?? ""
       text = item.attributedContentText?.string ?? ""
       status.text = "Save privately on this device? Open Import → Immersion inbox in Soak to review. Nothing will be uploaded."
     } catch {
@@ -79,12 +79,18 @@ final class ShareViewController: UIViewController {
     cancel.isEnabled = false
     status.text = "Saving on this device…"
     let at = capturedAt
-    let label = provider?.suggestedName ?? title
+    let label = provider?.suggestedName ?? shareTitle
     let unsupported = CaptureError.message(
       "Share a link, text, SRT, VTT, PDF, PNG, JPEG, MP3, M4A, OGG, FLAC or WAV.")
     func write(_ stream: InputStream, _ suffix: String, _ name: String) {
       do {
         try store.save(stream, suffix: suffix, source: name, capturedAt: at, session: ticket)
+        self.finish()
+      } catch { self.finish(error) }
+    }
+    func attachment(_ url: URL) {
+      do {
+        try store.saveProviderFile(url, source: label, capturedAt: at, session: ticket)
         self.finish()
       } catch { self.finish(error) }
     }
@@ -130,9 +136,24 @@ final class ShareViewController: UIViewController {
       }
       return
     }
+    if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+      provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+        if let url = item as? URL {
+          attachment(url)
+        } else if let bytes = item as? Data,
+          let url = URL(dataRepresentation: bytes, relativeTo: nil) {
+          attachment(url)
+        } else {
+          self.finish(error ?? unsupported)
+        }
+      }
+      return
+    }
     if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
       provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, error in
-        if let value = item as? String {
+        if let url = item as? URL {
+          attachment(url)
+        } else if let value = item as? String {
           passage(value, label)
         } else if let bytes = item as? Data, let value = String(data: bytes, encoding: .utf8) {
           passage(value, label)
