@@ -485,6 +485,12 @@ export function EpisodeRows({
                     key={JSON.stringify([
                       downloadKey(ep),
                       savedRevisions.get(ep.id),
+                      ep.drive?.audioFileId,
+                      ep.drive?.audioRevision,
+                      ep.drive?.sidecarFileId,
+                      ep.drive?.sidecarRevision,
+                      ep.drive?.recapFileId,
+                      ep.drive?.recapRevision,
                       state,
                     ])}
                     recordingTitle={subtitle || title}

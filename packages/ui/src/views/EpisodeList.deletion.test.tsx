@@ -58,10 +58,12 @@ vi.mock("../lib/libraryRevision", async (original) => ({
   bumpLibrary: vi.fn(),
 }));
 import EpisodeList, { EpisodeRows } from "./EpisodeList";
-import type { LibraryEpisode } from "../lib/driveLibrary";
+import { driveLibraryEpisode, type LibraryEpisode } from "../lib/driveLibrary";
+import { configureEpisodeDownloads } from "../lib/episodeDownloads";
 import { drainVocabularyRetirements } from "../lib/reviewRetirement";
 afterEach(() => {
   cleanup();
+  configureEpisodeDownloads(null);
   vi.clearAllMocks();
   mocks.summaries.mockResolvedValue([]);
   localStorage.clear();
@@ -129,6 +131,57 @@ it("dismisses a removal when the saved revision changes", async () => {
   );
   expect(mocks.discard).not.toHaveBeenCalled();
   expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("closes a native removal if the saved Drive audio changes", async () => {
+  const remove = vi.fn();
+  configureEpisodeDownloads({
+    has: async () => true,
+    download: vi.fn(),
+    remove,
+  });
+  const row = (audioRevision: string) => {
+    const saved = {
+      episodeId: "saved",
+      title: "Offline episode",
+      lang: "ja",
+      captureId: "one",
+      show: null,
+      showId: null,
+      audioFileId: "audio",
+      sidecarFileId: "text",
+      recapFileId: null,
+      subtitlesFileId: null,
+      durationMs: 1000,
+      lineCount: 1,
+      audioRevision,
+    };
+    return (
+      <EpisodeRows
+        rows={[driveLibraryEpisode(saved)]}
+        label={(ep) => ep.title}
+        available={[saved]}
+        remote={[]}
+        onDeleted={vi.fn()}
+      />
+    );
+  };
+  const view = render(row("A"));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /Recording details for Offline episode/,
+    }),
+  );
+  await screen.findAllByRole("button", {
+    name: "Downloaded — Remove download",
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Delete / }));
+  await screen.findByText("Only remove the download");
+  view.rerender(row("A"));
+  expect(screen.queryByText("Only remove the download")).toBeTruthy();
+  view.rerender(row("B"));
+  expect(screen.queryByText("Only remove the download")).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
 });
 
 it.each(["current", undefined])(
