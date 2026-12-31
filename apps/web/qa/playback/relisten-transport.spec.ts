@@ -120,6 +120,11 @@ test("Episode search moves to the selected transcript time", async ({
     .first()
     .click();
   await expect(page.getByRole("slider", { name: "Seek" })).toHaveValue("2000");
+  await expect(btn("Listen")).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await expect(input).toHaveValue("雨");
+  await page.keyboard.press("Escape");
+  await btn("Read").click();
   await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
   await page
     .locator(".line-text")
@@ -129,6 +134,39 @@ test("Episode search moves to the selected transcript time", async ({
   await expect(
     page.getByRole("dialog", { name: "雨", exact: true }),
   ).toBeVisible();
+});
+
+test("Episode search restores repeated offline translation hits", async ({
+  page,
+}) => {
+  await page.goto(
+    "/qa/reading.html?wordDialog=episode&ankiFilePreview&longTranscript" +
+      "&findOffline",
+  );
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Player settings").click();
+  await btn("Find in episode").click();
+  const dialog = page.getByRole("dialog", { name: "Find in episode" });
+  const field = dialog.getByRole("searchbox");
+  await page.context().setOffline(true);
+  await field.fill("gato");
+  await expect(dialog.getByRole("status")).toHaveText("No matches");
+  await field.fill("downpour");
+  const matches = dialog.getByRole("button", { name: /Translation.*雨/ });
+  await expect(matches).toHaveCount(30);
+  await expect(dialog.getByRole("status")).toHaveText("61 lines");
+  const body = dialog.locator(".reading-dialog-body");
+  await body.evaluate((el) => (el.scrollTop = 75));
+  await matches.nth(1).focus();
+  const scroll = await body.evaluate((el) => el.scrollTop);
+  expect(scroll).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("slider", { name: "Seek" })).toHaveValue("8000");
+  await page.goBack();
+  await expect(field).toHaveValue("downpour");
+  await expect(matches).toHaveCount(30);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(scroll);
 });
 
 test("Episode search keeps flags and returns to the complete list", async ({

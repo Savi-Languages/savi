@@ -263,6 +263,26 @@ it("preserves valid translations alongside damaged cache rows", async () => {
   expect(() => index(doc)).toThrow("Account changed");
 });
 
+it("reads one learner's requested subtitles in one pass", async () => {
+  const cache = new Cache();
+  const study = new ReadingStudyCache(repository(cache));
+  await study.saveTranslation("ja", "en", "雨。", "Rain.");
+  await study.saveTranslation("ja", "en", "波。", "Waves.");
+  await study.saveTranslation("zh", "en", "雨。", "Wrong source.");
+  await study.saveTranslation("ja", "es", "雨。", "Lluvia.");
+  const read = vi.spyOn(cache, "get");
+  const lines = [" 雨。 ", ...Array<string>(400).fill("雪。"), "雨。"];
+  expect(await study.episodeTranslations("ja", "en", lines)).toEqual(
+    new Map([["雨。", "Rain."]]),
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  const pending = study.episodeTranslations("ja", "en", lines);
+  api.setToken("dev:bob");
+  await expect(pending).rejects.toThrow("Account changed");
+  const next = new ReadingStudyCache(repository(cache));
+  expect(await next.episodeTranslations("ja", "en", lines)).toEqual(new Map());
+});
+
 it("matches saved English lines to the current book", async () => {
   const study = new ReadingStudyCache(repository(new Cache()));
   const doc = {

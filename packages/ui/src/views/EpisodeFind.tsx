@@ -9,9 +9,12 @@ import ReadingDialog from "./ReadingDialog";
 import Icon from "./Icon";
 
 import { useSearchList } from "../lib/useSearchReturn";
+import type { ReadingRepository } from "../lib/readingRepository";
+import { useSearchReadings } from "../lib/useSearchReadings";
 import { indexPassage, searchPassages } from "../lib/transcriptSearch";
 
 export default function EpisodeFind({
+  repository,
   lines,
   close,
   seek,
@@ -22,6 +25,7 @@ export default function EpisodeFind({
   translations,
   scope = "episode",
 }: {
+  repository: ReadingRepository;
   lines: SidecarLine[];
   close: () => void;
   seek: (time: number) => void;
@@ -39,18 +43,19 @@ export default function EpisodeFind({
     saved?.filter === "flags" ? "flags" : "all",
   );
   const terms = query.trim();
+  const withReadings = useSearchReadings(repository, lang ?? "und");
   const rows = useMemo(
     () =>
       lines.map((line) =>
         indexPassage(
-          line,
+          withReadings(line, annotations.get(line.index)),
           line.index,
           lang ?? "und",
           annotations.get(line.index),
           translations?.get(line.index),
         ),
       ),
-    [lines, lang, annotations, translations],
+    [lines, lang, annotations, translations, withReadings],
   );
   const results = useMemo(
     () =>

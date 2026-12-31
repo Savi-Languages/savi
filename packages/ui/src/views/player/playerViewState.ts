@@ -9,6 +9,7 @@ import { useState } from "react";
 
 export function usePlayerControls(
   { sidecar, sidecarKey }: { sidecar: Sidecar | null; sidecarKey: string },
+  sourceLang: string,
   captions: ReturnType<typeof useCaptionMode>,
   episodeMode?: PlayerViewProps["episodeMode"],
 ) {
@@ -21,7 +22,7 @@ export function usePlayerControls(
   const localMode = useState(false);
   const [listen, setListen] = episodeMode ?? localMode;
   const [finding, setFinding] = useState(false);
-  const findScope = "episode:" + sidecarKey;
+  const findScope = "episode:" + JSON.stringify([sidecarKey, sourceLang]);
   const dismissFind = useSearchReturn(findScope, setFinding);
   const [moment, saveMoment] = useState<number>();
   const [flagGroup, setFlagGroup] = useState<number>();

@@ -244,6 +244,45 @@ void repository
         1,
       );
     }
+    if (fixtureOptions.has("findBookOffline")) {
+      const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
+      const { readingContext } = await import("@ui/lib/readerAssistant");
+      const cache = new ReadingStudyCache(repository);
+      await cache.saveDictionary("ja-JP", "鉛筆", {
+        lang: "ja",
+        term: "鉛筆",
+        entries: [
+          {
+            kanji: ["鉛筆"],
+            readings: ["えんぴつ"],
+            senses: [{ pos: [], glosses: ["pencil"] }],
+          },
+        ],
+      });
+      const doc = fixture.records[0].document;
+      const key = JSON.stringify([
+        "contextual-translation-v4",
+        "reading:" + doc.id + ":54",
+        54,
+        {
+          lang: doc.lang,
+          sentence: doc.sentences[54].text,
+          context: readingContext(doc.sentences, 54, false),
+        },
+      ]);
+      await cache.saveTranslation("ja", "en", key, "Hold a pencil.");
+    }
+    if (fixtureOptions.has("findOffline")) {
+      const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
+      const cache = new ReadingStudyCache(repository);
+      await cache.saveTranslation(
+        "ja",
+        "en",
+        "雨が止んだ。雨。",
+        "The downpour stopped.",
+      );
+      await cache.saveTranslation("ja", "es", "猫。", "El gato.");
+    }
     if (fixtureOptions.has("repeatCue")) {
       const { ReadingStudyCache } = await import("@ui/lib/readingStudyCache");
       const study = new ReadingStudyCache(repository);

@@ -120,6 +120,10 @@ export function createReadingQaFixture() {
       audioCoverage: "complete",
     };
   }
+  if (fixtureOptions.has("findBookOffline")) {
+    for (const index of [39, 54])
+      records[0].document.sentences[index] = { text: "鉛筆を持つ。" };
+  }
   if (fixtureOptions.has("coastReader")) {
     const first = records[0];
     first.progress = {

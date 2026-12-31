@@ -2,6 +2,76 @@
 import { expect, it, vi } from "vitest";
 import { render, fireEvent } from "@testing-library/react";
 import EpisodeFind from "./EpisodeFind";
+import { ReadingRepository } from "../lib/readingRepository";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+
+it("limits saved kana to unambiguous words in the active profile", async () => {
+  const lookup = vi
+    .spyOn(ReadingStudyCache.prototype, "dictionaryReadings")
+    .mockResolvedValueOnce(
+      new Map([
+        ["鉛筆", ["えんぴつ"]],
+        ["雨", ["あめ", "あま"]],
+      ]),
+    )
+    .mockResolvedValue(new Map());
+  const props = {
+    close: vi.fn(),
+    seek: vi.fn(),
+    annotations: new Map(),
+    lines: [
+      {
+        index: 7,
+        text: "赤い鉛筆。",
+        startMs: 0,
+        endMs: 1000,
+        sourceStartMs: 2000,
+      },
+      {
+        index: 9,
+        text: "雨。",
+        startMs: 1000,
+        endMs: 2000,
+        sourceStartMs: 3000,
+      },
+    ],
+  };
+  const first = new ReadingRepository("learner-a");
+  const view = render(<EpisodeFind {...props} repository={first} lang="ja" />);
+  try {
+    const input = view.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "エンピツ" } });
+    await view.findByRole("button", { name: /Reading.*鉛筆/ });
+    const partial = [
+      { text: "赤い", reading: "あかい" },
+      { text: "鉛筆" },
+      { text: "。" },
+    ];
+    view.rerender(
+      <EpisodeFind
+        {...props}
+        annotations={new Map([[7, partial]])}
+        repository={first}
+        lang="ja"
+      />,
+    );
+    expect(view.getByRole("status").textContent).toBe("1 line");
+    fireEvent.change(input, { target: { value: "あかいえんぴつ" } });
+    expect(view.getByRole("status").textContent).toBe("1 line");
+    fireEvent.change(input, { target: { value: "あま" } });
+    expect(view.getByRole("status").textContent).toBe("No matches");
+    fireEvent.change(input, { target: { value: "えんぴつ" } });
+    view.rerender(<EpisodeFind {...props} repository={first} lang="zh" />);
+    expect(view.getByRole("status").textContent).toBe("No matches");
+    const next = new ReadingRepository("learner-b");
+    view.rerender(<EpisodeFind {...props} repository={next} lang="ja" />);
+    expect(view.getByRole("status").textContent).toBe("No matches");
+    expect(lookup).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    lookup.mockRestore();
+  }
+});
 
 it(
   "searches readings across tokens, " + "filters by line id and seeks by time",
@@ -9,6 +79,7 @@ it(
     const seek = vi.fn();
     const view = render(
       <EpisodeFind
+        repository={new ReadingRepository("learner-a")}
         close={() => {}}
         seek={seek}
         lang="ja"

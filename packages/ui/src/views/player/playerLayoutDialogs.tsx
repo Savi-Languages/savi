@@ -40,7 +40,6 @@ interface StudyDialogsOptions {
     | "showAttempt"
     | "finding"
     | "setFinding"
-    | "setListen"
     | "sessionFlags"
     | "moment"
     | "playerSettingsOpen"
@@ -125,7 +124,6 @@ export function createStudyDialogs({
     showAttempt,
     finding,
     setFinding,
-    setListen,
     sessionFlags,
     moment,
     playerSettingsOpen,
@@ -173,6 +171,8 @@ export function createStudyDialogs({
   const renderStudyDialogs = () => ({
     findDialog: finding && sidecar && (
       <EpisodeFind
+        key={findScope}
+        repository={studyRepository}
         lines={sidecar.lines}
         scope={findScope}
         translations={searchTranslations}
@@ -181,7 +181,6 @@ export function createStudyDialogs({
           setFinding(false);
         }}
         seek={(ms) => {
-          setListen(false);
           setFinding(false);
           seekToMs(ms);
         }}

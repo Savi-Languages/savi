@@ -4,6 +4,7 @@ import type { ReadingDocument } from "../lib/reading";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import { useSearchList } from "../lib/useSearchReturn";
 import { indexPassage, searchPassages } from "../lib/transcriptSearch";
+import { useSearchReadings } from "../lib/useSearchReadings";
 import type { AnnotatedToken } from "../lib/types";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import type { ReadingRepository } from "../lib/readingRepository";
@@ -64,18 +65,19 @@ export default function FindBook({
       current = false;
     };
   }, [doc, repository]);
+  const withReadings = useSearchReadings(repository, doc.lang);
   const rows = useMemo(
     () =>
       doc.sentences.map((line, i) =>
         indexPassage(
-          line,
+          withReadings(line, annotations.get(i)),
           i,
           doc.lang,
           annotations.get(i),
           translations?.get(i),
         ),
       ),
-    [doc, annotations, translations],
+    [doc, annotations, translations, withReadings],
   );
   const ids = useMemo(() => {
     const selected = new Set(bookmarks);
@@ -85,7 +87,7 @@ export default function FindBook({
     );
   }, [rows, query, bookmarks, tab]);
   function go(index: number) {
-    if (query.trim()) open({ query, filter: tab, limit });
+    open({ query, filter: tab, limit });
     choose(index);
   }
   return (
@@ -100,8 +102,10 @@ export default function FindBook({
           onSubmit={(e) => {
             e.preventDefault();
             const n = Number(new FormData(e.currentTarget).get("passage"));
-            if (Number.isInteger(n) && n >= 1 && n <= doc.sentences.length)
-              choose(n - 1);
+            if (!Number.isInteger(n) || n < 1 || n > doc.sentences.length)
+              return;
+            if (query.trim() || tab === "bookmarks") go(n - 1);
+            else choose(n - 1);
           }}
         >
           <label>

@@ -458,6 +458,7 @@ export function ReaderSession({
       )}
       {contents && (
         <FindBook
+          key={findScope}
           scope={findScope}
           annotations={evidenceByIndex}
           repository={repository}

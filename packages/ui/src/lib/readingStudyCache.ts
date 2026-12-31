@@ -229,12 +229,35 @@ export class ReadingStudyCache {
     return translations(doc);
   }
 
-  async translationIndex() {
+  private async translationRows() {
     this.checkAccount();
     const rows = storedRows(
       await this.repository.cache.get<Row[]>(this.key("translations")),
     );
     this.checkAccount();
+    return rows;
+  }
+
+  // Search never warms the translation provider. Only exact subtitle keys
+  // are eligible, even if a contextual book entry contains the same text.
+  async episodeTranslations(source: string, target: string, texts: string[]) {
+    const keys = new Map<string, string>();
+    for (const text of texts) {
+      const value = text.trim();
+      if (value) keys.set(JSON.stringify([source, target, value]), value);
+    }
+    const result = new Map<string, string>();
+    for (const row of await this.translationRows()) {
+      const text = keys.get(row.key);
+      if (text && typeof row.value === "string" && row.value.trim())
+        result.set(text, row.value);
+    }
+    this.checkAccount();
+    return result;
+  }
+
+  async translationIndex() {
+    const rows = await this.translationRows();
     return (doc: ReadingDocument) => {
       this.checkAccount();
       const result = new Map<number, string>();

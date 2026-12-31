@@ -96,6 +96,7 @@ export default function PlayerView({
   });
   const viewState = usePlayerControls(
     transcript,
+    element.sourceLang,
     element.captionControl,
     episodeMode,
   );

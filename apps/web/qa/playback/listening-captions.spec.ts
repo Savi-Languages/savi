@@ -65,7 +65,7 @@ test("listening captions use an explicit mode and a keyboard reveal", async ({
   ).toBeVisible();
 });
 
-test("Read and search count once and reload keeps only the mode", async ({
+test("Only choosing Read counts and reload keeps only the mode", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html?wordDialog=episode&httpAudio=long");
@@ -101,10 +101,10 @@ test("Read and search count once and reload keeps only the mode", async ({
     .getByRole("button", { name: /雨/ })
     .first()
     .click();
-  await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
+  await expect(btn("Listen")).toHaveAttribute("aria-pressed", "true");
   await options();
   await expect(
-    page.getByText(/0 manual reveals.*2 switches to Read/),
+    page.getByText(/0 manual reveals.*1 switch.* to Read/),
   ).toBeVisible();
   await page.reload();
   await options();

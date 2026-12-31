@@ -8,6 +8,7 @@ import {
 import { flagEpisodeLine } from "../../lib/flagEpisodeLine";
 import { useReadingPreferences } from "../../lib/readingPreferences";
 import { ReadingRepository } from "../../lib/readingRepository";
+import { ReadingStudyCache } from "../../lib/readingStudyCache";
 import { readingTokens, type ReadingToken } from "../../lib/readingStudy";
 import { suspendDistantTranscriptRows } from "../../lib/studyTranscriptLayout";
 import {
@@ -32,7 +33,13 @@ import {
   useTranscriptTranslations,
   useVisibleTranslations,
 } from "./useTranscriptTranslations";
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 
 interface PlayerStudyStateOptions {
   episode: PlayerViewProps["episode"];
@@ -146,6 +153,7 @@ interface PlayerStudyActionsOptions {
   studyState: Pick<
     ReturnType<typeof usePlayerStudyState>,
     | "setDefinition"
+    | "studyRepository"
     | "annotated"
     | "setStudyNotice"
     | "localWords"
@@ -188,6 +196,7 @@ export function usePlayerStudyActions({
   const { subtitleBoundaryRef, sentencePreviewRef } = session;
   const {
     setDefinition,
+    studyRepository,
     annotated,
     setStudyNotice,
     localWords,
@@ -210,16 +219,53 @@ export function usePlayerStudyActions({
     () => groupTranscriptLines(sidecar?.lines ?? [], dialogue),
     [sidecar, dialogue],
   );
+  const search = useMemo(
+    () =>
+      finding && translationTarget && transcriptGroups.length
+        ? { studyRepository, sourceLang, translationTarget, transcriptGroups }
+        : undefined,
+    [finding, studyRepository, sourceLang, translationTarget, transcriptGroups],
+  );
+  const [cached, setCached] = useState<{
+    search: NonNullable<typeof search>;
+    values: Map<string, string>;
+  }>();
+  useEffect(() => {
+    if (!search) return;
+    let current = true;
+    void new ReadingStudyCache(search.studyRepository)
+      .episodeTranslations(
+        search.sourceLang,
+        search.translationTarget,
+        search.transcriptGroups.map((group) =>
+          transcriptGroupText(group.lines),
+        ),
+      )
+      .then((values) => {
+        if (current) setCached({ search, values });
+      })
+      .catch(() => {
+        // Unavailable local storage must not disable text or reading matches.
+      });
+    return () => {
+      current = false;
+    };
+  }, [search]);
   const searchTranslations = useMemo(() => {
     const result = new Map<number, string>();
-    if (finding)
-      for (const group of transcriptGroups) {
-        const entry = translations.get(transcriptGroupText(group.lines));
-        if (entry?.status === "ready")
-          for (const line of group.lines) result.set(line.index, entry.text);
+    if (search)
+      for (const group of search.transcriptGroups) {
+        const text = transcriptGroupText(group.lines).trim();
+        const entry = translations.get(text);
+        const match =
+          entry?.status === "ready"
+            ? entry.text
+            : cached?.search === search && cached.values.get(text);
+        if (match)
+          for (const line of group.lines) result.set(line.index, match);
       }
     return result;
-  }, [finding, transcriptGroups, translations]);
+  }, [search, cached, translations]);
   const openDefinition = useCallback(
     (line: SidecarLine, tokens: AnnotatedToken[], token: ReadingToken) => {
       const audio = audioRef.current;

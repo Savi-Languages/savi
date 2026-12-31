@@ -89,6 +89,72 @@ test(
   },
 );
 
+test("Find unvisited duplicate passages from offline readings", async ({
+  page,
+}) => {
+  await page.goto(
+    "/qa/reading.html?shows&library&coastReader&findBookOffline&studyOffline",
+  );
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Home" })
+    .click();
+  await page.locator(".continueHero strong").click();
+  await btn("Book options").click();
+  await btn("Book contents").click();
+  const dialog = page.getByRole("dialog");
+  const field = dialog.getByRole("searchbox");
+  const hits = dialog.locator(".coast-passage-match");
+  await page.context().setOffline(true);
+  await field.fill("鉛筆");
+  await expect(hits).toHaveCount(2);
+  await field.fill("pencil");
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText("Passage 55");
+  await field.fill("エンピツ");
+  await expect(hits).toHaveCount(2);
+  await expect(hits.first()).toContainText("Passage 40");
+  await hits.nth(1).click();
+  await expect(page.locator('[data-sentence="54"]')).toBeInViewport();
+  await expect(btn("Read")).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await expect(field).toHaveValue("エンピツ");
+  await expect(hits.nth(1)).toHaveAttribute("aria-current", "true");
+});
+
+test("Back restores saved results without a query in Listen", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html?shows&library&coastListen");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Home" })
+    .click();
+  await page.locator(".continueHero strong").click();
+  await btn("Listen").click();
+  await btn("Book options").click();
+  await btn("Book contents").click();
+  const dialog = page.getByRole("dialog");
+  const saved = dialog.getByRole("button", { name: "Saved", exact: true });
+  await saved.click();
+  const matches = dialog.locator(".coast-passage-match");
+  await expect(matches).toHaveCount(2);
+  await matches.nth(1).click();
+  await expect(btn("Listen")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".reader-timeline input")).toHaveValue("11000");
+  await page.goBack();
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
+  await expect(matches).toHaveCount(2);
+  await expect(dialog.getByRole("searchbox")).toHaveValue("");
+  await dialog.getByRole("spinbutton").fill("2");
+  await dialog.getByRole("button", { name: "Go", exact: true }).click();
+  await expect(page.locator(".reader-timeline input")).toHaveValue("4000");
+  await page.goBack();
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
+});
+
 test("translate, select a phrase and return to save a passage", async ({
   page,
 }) => {
