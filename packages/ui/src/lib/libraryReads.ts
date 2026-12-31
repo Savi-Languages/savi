@@ -1,11 +1,11 @@
 import { accountScope, guardAccount } from "./accountSubject";
 import { api, daemonApi, drive } from "./instances";
-import { loadDriveLibrary } from "./driveLibrary";
+import { loadDriveCatalog } from "./driveLibrary";
 import { getLibraryRevision } from "./libraryRevision";
 
 // Share catalog metadata only. Tokens, file contents, and mutations never
 // enter this cache. A capture, download, or deletion changes the revision.
-function recent<T>(read: () => Promise<T>) {
+function recent<T>(read: () => Promise<T>, reusable?: (value: T) => boolean) {
   let last: { key: string; expires: number; value: Promise<T> } | undefined;
   return () => {
     const key = JSON.stringify([
@@ -19,6 +19,8 @@ function recent<T>(read: () => Promise<T>) {
     const value = read()
       .then((result) => {
         check();
+        if (last?.value === value && reusable && !reusable(result))
+          last = undefined;
         return result;
       })
       .catch((error) => {
@@ -31,4 +33,8 @@ function recent<T>(read: () => Promise<T>) {
 }
 
 export const computerLibrary = recent(() => daemonApi.getEpisodes());
-export const driveLibrary = recent(() => loadDriveLibrary(drive));
+export const driveCatalog = recent(
+  () => loadDriveCatalog(drive),
+  (result) => !result.cached,
+);
+export const driveLibrary = async () => (await driveCatalog()).episodes;

@@ -404,6 +404,53 @@ async function openDownloads(page: Page, single = false) {
   return { body, button, calls, entry };
 }
 
+test("Saved playback still opens after host disconnect", async ({
+  page,
+}, info) => {
+  const { entry, calls } = await openDownloads(page);
+  await entry.getByRole("button", { name: "Download audio" }).click();
+  await expect(entry.getByText("Remove download")).toBeVisible();
+  calls.length = 0;
+  await page.goto("/qa/reading.html?shows&library&coastShelf&libraryOffline");
+  await page.getByRole("button", { name: "Show options" }).click();
+  await page.getByLabel("Show language").selectOption("all");
+  await page
+    .getByRole("button", { name: /海辺の手紙/ })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: /Recording details for S1E1/ })
+    .click();
+  await page.getByRole("button", { name: /Playback source/ }).click();
+  const source = page.getByRole("dialog", { name: "Playback source" });
+  const original = source.getByRole("button", { name: /^Original capture/ });
+  await expect(original).toBeDisabled();
+  await expect(original).toContainText("Reconnect to your computer");
+  const saved = source.getByRole("button", { name: /^On device/ });
+  await expect(saved).toBeEnabled();
+  if (info.project.name === "desktop") {
+    await page.setViewportSize({ width: 870, height: 740 });
+  }
+  await saved.focus();
+  await expect(saved).toBeFocused();
+  expect(await source.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    await page.screenshot({
+      path: info.outputPath("saved-source-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  await saved.press("Enter");
+  await expect(page.getByText("灯台の光").first()).toBeVisible();
+  await expect(page.locator("audio").first()).toHaveAttribute("src", /^blob:/);
+  expect(calls.filter((url) => url.includes("/audio"))).toEqual([]);
+});
+
 test("Downloads retries a full storage failure by keyboard", async ({
   page,
 }, info) => {

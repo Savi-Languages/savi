@@ -1,4 +1,4 @@
-import { computerLibrary, driveLibrary } from "./libraryReads";
+import { computerLibrary, driveCatalog } from "./libraryReads";
 import { recordingSources } from "./recordingSources";
 import { withRequestTimeout } from "./requestTimeout";
 import { ApiError } from "./api";
@@ -39,6 +39,7 @@ export async function loadCachedReadingCatalog(repository: ReadingRepository) {
     episodes,
     shows: buildShowLibrary(episodes).shows,
     warnings: [] as string[],
+    unavailable: { computer: true, drive: true },
     remote: [] as NonNullable<LibraryEpisode["drive"]>[],
   };
 }
@@ -48,7 +49,9 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
     daemonApi.hasBaseUrl
       ? computerLibrary().then((r) => r.episodes)
       : Promise.resolve([]),
-    getAudioSync().enabled ? driveLibrary() : Promise.resolve([]),
+    getAudioSync().enabled
+      ? driveCatalog()
+      : Promise.resolve({ episodes: [], cached: false }),
     nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
   ]);
   check(repository);
@@ -60,11 +63,15 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
       : cached.filter((e) => e.source === "daemon");
   const remote =
     results[1].status === "fulfilled"
-      ? results[1].value
+      ? results[1].value.episodes
       : cached.flatMap((e) => (e.drive ? [e.drive] : []));
-  if (results[0].status === "rejected")
+  const unavailable = {
+    computer: results[0].status === "rejected",
+    drive: results[1].status === "rejected" || results[1].value.cached,
+  };
+  if (unavailable.computer)
     warnings.push("Computer library unavailable. Showing saved entries.");
-  if (results[1].status === "rejected")
+  if (unavailable.drive)
     warnings.push("Drive library unavailable. Showing saved entries.");
   const saved = results[2].status === "fulfilled" ? results[2].value : [];
   if (results[2].status === "rejected")
@@ -77,13 +84,19 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
     }),
   );
   check(repository);
-  await repository.cache.put(cacheKey(repository), episodes);
+  try {
+    await repository.cache.put(cacheKey(repository), episodes);
+  } catch {
+    warnings.push("Could not save the updated catalog for offline use.");
+  }
+  check(repository);
   return {
     episodes,
     shows: buildShowLibrary(episodes).shows,
     warnings,
+    unavailable,
     // Only a live Drive listing can identify the current cloud revision.
-    remote: results[1].status === "fulfilled" ? results[1].value : [],
+    remote: unavailable.drive ? [] : remote,
   };
 }
 async function daemonResponse<T>(

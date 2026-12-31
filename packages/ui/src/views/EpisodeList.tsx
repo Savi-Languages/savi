@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useAppLang, langName } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
-  loadDriveLibrary,
+  loadDriveCatalog,
   mergeLibrary,
   type DriveEpisode,
 } from "../lib/driveLibrary";
@@ -65,6 +65,7 @@ export default function EpisodeList({
     [driveEps, saved],
   );
   const [offline, setOffline] = useState(false);
+  const [driveOffline, setDriveOffline] = useState(false);
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -137,29 +138,46 @@ export default function EpisodeList({
   // (not connected on this device, revoked) just leaves the Drive list empty.
   useEffect(() => {
     if (!audioSync.enabled) {
+      setDriveOffline(false);
       setDriveEps([]); // nothing to wait for
       return;
     }
     let alive = true;
     setDriveEps(showKey ? (cachedShow(showKey, lang) ?? null) : null);
-    const refreshDrive = () =>
-      void (showKey ? loadShow(showKey, lang) : loadDriveLibrary(drive))
-        .then((eps) => {
-          if (alive) setDriveEps(eps);
+    let latest = 0;
+    const refreshDrive = () => {
+      const request = ++latest;
+      void (
+        showKey
+          ? loadShow(showKey, lang).then((episodes) => ({
+              episodes,
+              cached: false,
+            }))
+          : loadDriveCatalog(drive)
+      )
+        .then(({ episodes, cached }) => {
+          if (!alive || request !== latest) return;
+          setDriveEps(episodes);
+          setDriveOffline(cached);
         })
         .catch(() => {
-          if (alive) setDriveEps((prev) => prev ?? []);
+          if (!alive || request !== latest) return;
+          setDriveOffline(true);
+          setDriveEps((prev) => prev ?? []);
         });
+    };
     refreshDrive();
     const wake = () => {
       if (!document.hidden) refreshDrive();
     };
     const timer = window.setInterval(wake, 20000);
+    window.addEventListener("online", wake);
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.removeEventListener("online", wake);
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
@@ -190,7 +208,10 @@ export default function EpisodeList({
     }
   }, [episodes, lang]);
 
+  // An offline read can still be in flight when the computer reconnects.
+  const generation = useRef(0);
   const load = useCallback(() => {
+    const request = ++generation.current;
     if (unwired) {
       setEpisodes([]);
       return;
@@ -201,7 +222,7 @@ export default function EpisodeList({
 
     computerLibrary()
       .then((r) => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || request !== generation.current) return;
         setEpisodes(r.episodes);
       })
       .catch(async (e: unknown) => {
@@ -209,7 +230,7 @@ export default function EpisodeList({
         const cached = await episodeCache
           .listDownloadedSummaries()
           .catch(() => []);
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || request !== generation.current) return;
         if (cached.length > 0) {
           setOffline(true);
           setEpisodes(cached);
@@ -239,13 +260,19 @@ export default function EpisodeList({
   // waiting.
   const refresh = useCallback(() => {
     if (unwired) return;
+    const request = generation.current;
     computerLibrary()
       .then((r) => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || request !== generation.current) return;
+        generation.current++;
+        setError(null);
         setEpisodes(r.episodes);
         setOffline(false);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (aliveRef.current && request === generation.current)
+          setOffline(true);
+      });
   }, [unwired]);
 
   useEffect(() => {
@@ -253,10 +280,12 @@ export default function EpisodeList({
       if (!document.hidden) refresh();
     };
     window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
     document.addEventListener("visibilitychange", onWake);
     const timer = window.setInterval(refresh, 20_000);
     return () => {
       window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
       document.removeEventListener("visibilitychange", onWake);
       window.clearInterval(timer);
     };
@@ -309,7 +338,7 @@ export default function EpisodeList({
         <>
           {offline && visibleEpisodes.length > 0 && (
             <p className="offline-hint">
-              Offline — showing downloaded episodes.{" "}
+              Computer unavailable. Saved downloads can still play.{" "}
               <button className="linklike inline" onClick={load}>
                 Retry
               </button>
@@ -323,6 +352,7 @@ export default function EpisodeList({
             ])}
             showKey={showKey}
             rows={visibleEpisodes}
+            unavailable={{ computer: offline, drive: driveOffline }}
             label={(ep) =>
               inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))
             }

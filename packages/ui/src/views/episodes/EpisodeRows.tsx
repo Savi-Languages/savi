@@ -43,6 +43,7 @@ export function EpisodeRows({
   label,
   available,
   remote,
+  unavailable,
   onDeleted,
   onOpen,
   onOpenTakes,
@@ -51,6 +52,7 @@ export function EpisodeRows({
   label(ep: LibraryEpisode): string;
   available: DriveEpisode[];
   remote: DriveEpisode[];
+  unavailable?: { computer: boolean; drive: boolean };
   onDeleted(ep: LibraryEpisode, captureId?: string): void;
 }) {
   const [detail, setDetail] = useState<string>();
@@ -400,6 +402,7 @@ export function EpisodeRows({
                     {progress ? "Continue" : "Open episode"}
                   </button>
                   <PlaybackSource
+                    unavailable={unavailable}
                     remote={remote.find(
                       (d) =>
                         d.captureId === (ep.captureId ?? "ingest:" + ep.id),

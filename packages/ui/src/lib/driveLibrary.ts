@@ -178,15 +178,22 @@ export function configureLibraryCache(cache: typeof hostCache): void {
 export async function loadDriveLibrary(
   drive: Pick<DriveClient, "listSaviFiles">,
 ): Promise<DriveEpisode[]> {
+  return (await loadDriveCatalog(drive)).episodes;
+}
+
+/** Saved metadata keeps the shelf usable even when playback is offline. */
+export async function loadDriveCatalog(
+  drive: Pick<DriveClient, "listSaviFiles">,
+) {
   const cache = hostCache;
   const scope = cache?.scope();
-  try {
-    const files = await drive.listSaviFiles();
-    if (cache && scope && cache.scope() !== scope)
+  const checkOwner = () => {
+    if (cache && cache.scope() !== scope)
       throw new Error("Account changed while loading the library");
-    const episodes = assembleDriveEpisodes(files);
-    if (cache && scope) await cache.write(episodes, scope);
-    return episodes;
+  };
+  let files: DriveFile[];
+  try {
+    files = await drive.listSaviFiles();
   } catch (error) {
     // Auth and permission failures must never reveal a previous account's
     // cache.
@@ -202,10 +209,22 @@ export async function loadDriveLibrary(
       )
     ) {
       const cached = await cache.read(scope);
-      if (cached.length) return cached;
+      checkOwner();
+      if (cached.length) return { episodes: cached, cached: true };
     }
     throw error;
   }
+  checkOwner();
+  const episodes = assembleDriveEpisodes(files);
+  if (cache && scope) {
+    try {
+      await cache.write(episodes, scope);
+    } catch {
+      // A full cache must not replace a fresh listing with stale metadata.
+    }
+    checkOwner();
+  }
+  return { episodes, cached: false };
 }
 
 /** A library item — an EpisodeSummary tagged with where its audio lives. The

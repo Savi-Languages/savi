@@ -289,12 +289,68 @@ it(
 );
 
 import { configureEpisodeDownloads } from "./episodeDownloads";
-import { driveLibraryEpisode } from "./driveLibrary";
+import { configureLibraryCache, driveLibraryEpisode } from "./driveLibrary";
+import { daemonApi, drive } from "./instances";
+import { bumpLibrary } from "./libraryRevision";
 import {
   loadCachedReadingCatalog,
   loadReadingCatalog,
 } from "./episodeReadingLibrary";
-afterEach(() => configureEpisodeDownloads(null));
+afterEach(() => {
+  configureEpisodeDownloads(null);
+  configureLibraryCache(null);
+  vi.restoreAllMocks();
+  bumpLibrary();
+});
+it("keeps cached shows without offering unreachable playback", async () => {
+  state.enabled = true;
+  cache.set("account:test:show-catalog", [ep]);
+  const saved = {
+    captureId: "offline",
+    episodeId: "other",
+    title: "Other",
+    lang: "ja",
+    show: "Other",
+    showId: null,
+    lineCount: 1,
+    durationMs: 1000,
+    audioFileId: "audio",
+    sidecarFileId: "text",
+    subtitlesFileId: null,
+    recapFileId: null,
+  };
+  configureLibraryCache({
+    scope: () => "test",
+    read: async () => [saved],
+    write: vi.fn(),
+  });
+  const list = vi
+    .spyOn(drive, "listSaviFiles")
+    .mockRejectedValueOnce(Error("Drive offline"));
+  vi.spyOn(daemonApi, "getEpisodes").mockRejectedValueOnce(Error("host"));
+  const offline = await loadReadingCatalog(repository);
+  expect(offline.episodes.map((e) => e.captureId).sort()).toEqual([
+    "cap",
+    "offline",
+  ]);
+  expect(offline.remote).toEqual([]);
+  expect(offline.unavailable).toEqual({ computer: true, drive: true });
+  expect(offline.warnings).toHaveLength(2);
+  const again = await loadReadingCatalog(repository);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(again.unavailable).toEqual({ computer: false, drive: false });
+  expect(again.warnings).toEqual([]);
+  await loadReadingCatalog(repository);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+it("keeps live episodes if saving the catalog fails", async () => {
+  vi.spyOn(repository.cache, "put").mockRejectedValueOnce(Error("ENOSPC"));
+  const result = await loadReadingCatalog(repository);
+  expect(result.episodes.map((e) => e.captureId)).toEqual(["cap"]);
+  expect(result.unavailable.computer).toBe(false);
+  expect(result.warnings.join(" ")).toMatch(/save.*catalog/i);
+});
+
 it("includes saved native shows with Drive disabled", async () => {
   const remote = {
     captureId: "saved",

@@ -58,12 +58,14 @@ vi.mock("../lib/libraryRevision", async (original) => ({
   bumpLibrary: vi.fn(),
 }));
 import EpisodeList, { EpisodeRows } from "./EpisodeList";
+import { daemonApi } from "../lib/instances";
 import { driveLibraryEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { configureEpisodeDownloads } from "../lib/episodeDownloads";
 import { drainVocabularyRetirements } from "../lib/reviewRetirement";
 afterEach(() => {
   cleanup();
   configureEpisodeDownloads(null);
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   mocks.summaries.mockResolvedValue([]);
   localStorage.clear();
@@ -79,6 +81,67 @@ async function showCopy(captureId?: string) {
   );
   return within(screen.getByRole("dialog", { name: "Recording details" }));
 }
+
+it("keeps saved playback available until the computer returns", async () => {
+  const { bumpLibrary } = await vi.importActual<
+    typeof import("../lib/libraryRevision")
+  >("../lib/libraryRevision");
+  bumpLibrary();
+  const saved = (await daemonApi.getEpisodes()).episodes;
+  mocks.summaries.mockResolvedValue(saved);
+  vi.spyOn(daemonApi, "getEpisodes").mockRejectedValueOnce(Error("offline"));
+  render(<EpisodeList />);
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /Recording details for Offline episode/,
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Playback source/ }),
+  );
+  const picker = within(
+    screen.getByRole("dialog", { name: "Playback source" }),
+  );
+  const option = (name: RegExp) =>
+    picker.getByRole<HTMLButtonElement>("button", { name });
+  expect(option(/^On device/).disabled).toBe(false);
+  expect(option(/^Transcript only/).disabled).toBe(false);
+  expect(option(/^Google Drive/).disabled).toBe(true);
+  expect(option(/^Original capture/).disabled).toBe(true);
+  expect(option(/^Original capture/).textContent).toMatch(/reconnect/i);
+  fireEvent(window, new Event("online"));
+  await waitFor(() => expect(option(/^Original capture/).disabled).toBe(false));
+  expect(option(/^On device/).disabled).toBe(false);
+  expect(mocks.discard).not.toHaveBeenCalled();
+});
+
+it("ignores a late offline fallback after a successful reconnect", async () => {
+  const { bumpLibrary } = await vi.importActual<
+    typeof import("../lib/libraryRevision")
+  >("../lib/libraryRevision");
+  bumpLibrary();
+  const [saved] = (await daemonApi.getEpisodes()).episodes;
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mocks.summaries.mockImplementation(async () => {
+    await wait;
+    return [{ ...saved, title: "Old copy" }];
+  });
+  vi.spyOn(daemonApi, "getEpisodes").mockRejectedValueOnce(Error("offline"));
+  await act(async () => {
+    render(<EpisodeList />);
+  });
+  expect(mocks.summaries).toHaveBeenCalled();
+  mocks.summaries.mockResolvedValue([]);
+  fireEvent(window, new Event("online"));
+  const live = { name: /Recording details for Offline episode/ };
+  await screen.findByRole("button", live);
+  await act(async () => release());
+  expect(screen.queryByRole("button", live)).toBeTruthy();
+  expect(screen.queryByText(/Computer unavailable/)).toBeNull();
+});
 
 it("does not offer to remove another capture at a reused path", async () => {
   const details = await showCopy("earlier");

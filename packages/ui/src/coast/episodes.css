@@ -190,7 +190,12 @@ dialog.coast-dialog[open] .source-choices button.coast-sheet-row::after {
   display: none;
 }
 .source-choices button:disabled {
-  opacity: 0.65;
+  opacity: 1;
+  color: var(--coast-muted);
+}
+.source-choices button:disabled > svg,
+.source-choices button:disabled > i {
+  opacity: 0.5;
 }
 .source-choices + .dl-btn {
   display: flex;

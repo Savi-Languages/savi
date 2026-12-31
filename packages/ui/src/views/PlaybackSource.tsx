@@ -13,6 +13,7 @@ export default function PlaybackSource({
   title,
   downloaded,
   remote,
+  unavailable,
   download,
   play,
   read,
@@ -20,14 +21,15 @@ export default function PlaybackSource({
   episode: LibraryEpisode;
   title: string;
   downloaded?: boolean;
+  unavailable?: { computer: boolean; drive: boolean };
   remote?: DriveEpisode;
   download?: ReactNode;
   play: (episode: LibraryEpisode) => void;
   read: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const local = ep.source === "daemon";
-  const drive = remote;
+  const local = ep.source === "daemon" && !unavailable?.computer;
+  const drive = unavailable?.drive ? undefined : remote;
   const label = episodeLabel(ep);
   const code = /^S\d+E\d+$/i.test(label) && title !== label ? label : "";
   function choose(e: LibraryEpisode) {
@@ -49,7 +51,9 @@ export default function PlaybackSource({
               ? "On device"
               : local
                 ? "Original capture"
-                : "Google Drive"}
+                : drive
+                  ? "Google Drive"
+                  : "Transcript only"}
           </small>
         </span>
       </button>
@@ -92,7 +96,9 @@ export default function PlaybackSource({
                 <small>
                   {local
                     ? "Play from the original recording"
-                    : "Original unavailable here"}
+                    : ep.source === "daemon"
+                      ? "Reconnect to your computer to play the original"
+                      : "Original unavailable here"}
                 </small>
               </span>
               <i aria-hidden="true" data-selected={!downloaded && local} />
@@ -109,7 +115,11 @@ export default function PlaybackSource({
               <span>
                 Google Drive
                 <small>
-                  {drive ? "Play the synced copy" : "No matching Drive copy"}
+                  {drive
+                    ? "Play the synced copy"
+                    : unavailable?.drive
+                      ? "Reconnect to Google Drive to check for a copy"
+                      : "No matching Drive copy"}
                 </small>
               </span>
               <i
@@ -128,7 +138,10 @@ export default function PlaybackSource({
               <span>
                 Transcript only<small>Open for reading</small>
               </span>
-              <i aria-hidden="true" />
+              <i
+                aria-hidden="true"
+                data-selected={!downloaded && !local && !drive}
+              />
             </button>
           </div>
           {download}

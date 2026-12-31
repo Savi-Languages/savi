@@ -91,6 +91,13 @@ export default function ReadingShowsPage({
     [catalog],
   );
   const warnings = catalog?.warnings ?? [];
+  const unavailable = catalog?.unavailable;
+  useEffect(() => {
+    if (!unavailable?.computer && !unavailable?.drive) return;
+    const reconnect = () => setRevision((v) => v + 1);
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [unavailable]);
   return (
     <section className={inShow ? "library-episodes" : "library-shows"}>
       {inShow ? (
@@ -140,6 +147,7 @@ export default function ReadingShowsPage({
         <EpisodeRows
           key={JSON.stringify([showKey, scope, lang])}
           rows={rows}
+          unavailable={unavailable}
           label={episodeLabel}
           showKey={showKey}
           remote={catalog?.remote ?? []}
