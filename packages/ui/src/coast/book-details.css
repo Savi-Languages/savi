@@ -302,6 +302,11 @@ dialog.coast-dialog[open] .book-audio .coast-tool-row {
 .reading-credits aside svg {
   flex: none;
 }
+.reading-credits details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
 .reading-credits summary {
   cursor: pointer;
   color: var(--coast-focus);

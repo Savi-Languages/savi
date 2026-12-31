@@ -1,4 +1,7 @@
 import Icon, { type IconName } from "./Icon";
+import notices from "../coast/studio/notices.txt?raw";
+import levels from
+  "../../../../crates/savi-study/src/data/KANJI-LEVELS-LICENSE.txt?raw";
 
 const resources: [IconName, string, string][] = [
   ["book", "JMdict", "Japanese–English dictionary · EDRDG"],
@@ -52,6 +55,11 @@ export default function ReadingCredits() {
             Kanji data license
           </a>
         </p>
+        <pre>{levels}</pre>
+      </details>
+      <details>
+        <summary>Font and icon licenses</summary>
+        <pre>{notices}</pre>
       </details>
     </section>
   );
