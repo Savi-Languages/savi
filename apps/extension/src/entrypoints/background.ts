@@ -16,6 +16,7 @@ import AsbplayerV2ToVideoCommandForwardingHandler from '@/handlers/asbplayerv2/a
 import AsbplayerHeartbeatHandler from '@/handlers/asbplayerv2/asbplayer-heartbeat-handler';
 import RefreshSettingsHandler from '@/handlers/popup/refresh-settings-handler';
 import { CommandHandler } from '@/handlers/command-handler';
+import UpdatePositionHandler, { updateExpiryAlarm } from '@/handlers/update-position-handler';
 import TakeScreenshotHandler from '@/handlers/video/take-screenshot-handler';
 import AudioRecorderService from '@/services/audio-recorder-service';
 import AudioBase64Handler from '@/handlers/offscreen-document/audio-base-64-handler';
@@ -49,7 +50,7 @@ import RequestModelHandler from '@/handlers/mobile-overlay/request-model-handler
 import CurrentTabHandler from '@/handlers/current-tab-handler';
 import UpdateMobileOverlayModelHandler from '@/handlers/video/update-mobile-overlay-model-handler';
 import { isMobile } from '@/lib/device-detection/mobile';
-import { enqueueUpdateAlert } from '@/services/update-alert';
+import { enqueueUpdateAlert, recordPendingUpdate } from '@/services/update-alert';
 import RequestSubtitlesHandler from '@/handlers/asbplayerv2/request-subtitles-handler';
 import RequestCurrentSubtitleHandler from '@/handlers/asbplayerv2/request-current-subtitle-handler';
 import MobileOverlayForwarderHandler from '@/handlers/mobile-overlay/mobile-overlay-forwarder-handler';
@@ -180,10 +181,19 @@ export default defineBackground(() => {
     };
 
     browser.runtime.onInstalled.addListener(installListener);
+    // Let the browser apply its pending update on reload. Never interrupt a video or capture to force it.
+    browser.runtime.onUpdateAvailable?.addListener(({ version }) => {
+        void recordPendingUpdate(version).catch(() => {});
+    });
     browser.runtime.onInstalled.addListener(updateListener);
     browser.runtime.onStartup.addListener(startListener);
 
     const tabRegistry = new TabRegistry(settings);
+    const updatePosition = new UpdatePositionHandler(tabRegistry);
+    browser.alarms.onAlarm.addListener(({ name }) => {
+        if (name === updateExpiryAlarm) void updatePosition.scheduleExpiry().catch(() => {});
+    });
+    void updatePosition.scheduleExpiry().catch(() => {});
     const audioRecorder = new AudioRecorderService(
         tabRegistry,
         isFirefoxBuild ? new CaptureStreamAudioRecorder() : new OffscreenAudioRecorder()
@@ -244,6 +254,7 @@ export default defineBackground(() => {
         new CurrentTabHandler(),
         new MobileOverlayForwarderHandler(),
         new StatisticsOverlayForwarderHandler(),
+        updatePosition,
         saviCommands,
     ];
 

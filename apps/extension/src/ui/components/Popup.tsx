@@ -1,6 +1,7 @@
 import PersonalStats from '@/savi/watch-review/PersonalStats';
 import SavedClips from '@/savi/capture/SavedClips';
 import PlayerHelp from '@/player/components/PlayerHelp';
+import UpdateNotice from './UpdateNotice';
 import type { Problem } from '@/player/services/player-recovery';
 import { dismissProblems, recentProblems } from '@/savi/player-problems';
 import { useCallback, useState } from 'react';
@@ -85,6 +86,7 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
                     </IconButton>
                 </Tooltip>
             </Stack>
+            <UpdateNotice />
             <Typography variant="overline" color="primary" sx={{ fontSize: 10, letterSpacing: '0.14em' }}>
                 {t('saviUi.makeItYours')}
             </Typography>

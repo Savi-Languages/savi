@@ -136,7 +136,14 @@ export default defineContentScript({
                         hasValidVideoSource(videoElement, page) &&
                         !page?.shouldIgnore(videoElement)
                     ) {
-                        const b = new Binding(videoElement, hasPageScript, frameInfoBroadcaster?.frameId);
+                        const b = new Binding(
+                            videoElement,
+                            hasPageScript,
+                            frameInfoBroadcaster?.frameId,
+                            (src) =>
+                                bindings.filter((item) => item.video.isConnected && item.registeredVideoSrc === src)
+                                    .length === 1
+                        );
                         b.bind();
                         bindings.push(b);
                     }

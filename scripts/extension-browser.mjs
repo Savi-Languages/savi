@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkWorkspace } from "./guard.mjs";
 import { captions, translationPreference } from "./extension-captions.mjs";
+import { recoveryAlerts, updateRecovery } from "./extension-recovery.mjs";
 
 checkWorkspace();
 const web = createRequire(resolve("apps/web/package.json"));
@@ -227,7 +228,7 @@ async function panel(page) {
   console.log("Checked signed-out stats and opened and closed clip history");
 }
 
-const context = await chromium.launchPersistentContext("", {
+const options = {
   channel: "chromium",
   headless: true,
   reducedMotion: "reduce",
@@ -238,7 +239,8 @@ const context = await chromium.launchPersistentContext("", {
     "--disable-background-networking",
     "--host-resolver-rules=MAP * ~NOTFOUND",
   ],
-});
+};
+const context = await chromium.launchPersistentContext("", options);
 try {
   context.setDefaultTimeout(30000);
   await context.route(/^https?:/, (route) => route.abort());
@@ -266,6 +268,7 @@ try {
   console.log("Verified the complete asbplayer notice in About");
   await open("popup-ui.html");
   await preferences(page);
+  await recoveryAlerts(page, expect);
   await open("sidepanel.html");
   await panel(page);
   for (const lang of ["en", "ja", "ko", "fi", "pl"]) {
@@ -287,6 +290,8 @@ try {
 } finally {
   await context.close();
 }
+
+await updateRecovery(chromium, options, expect);
 
 // The fixture supplies its own browser runtime and synthetic audio.
 const browser = await chromium.launch();

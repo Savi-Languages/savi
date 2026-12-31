@@ -30,6 +30,7 @@ import {
 import { sourceString } from '@/lib/util';
 import { TimedRecordingInProgressError } from '../audio-recorder';
 import type { VideoBinding } from './VideoBinding';
+import { updatePosition } from './update-position';
 import { RecordingState, startAudioRecordingErrorResponse } from './recording';
 import { notifyRequestingActiveTabPermission, captureStream, sendAudioBase64 } from './mining';
 
@@ -39,6 +40,13 @@ export function subscribeCommands(binding: VideoBinding) {
         sender: Browser.runtime.MessageSender,
         sendResponse: (response?: any) => void
     ) => {
+        if (request.sender === 'savi-extension-to-video' && request.message?.command === 'savi-update-position') {
+            if (sender.id !== browser.runtime.id || sender.tab || request.src !== binding._registeredVideoSrc) return;
+            updatePosition(binding, request.message.position, request.message.deadline)
+                .then(sendResponse)
+                .catch(() => sendResponse({ ok: false }));
+            return true;
+        }
         if (request.sender === 'savi-extension-to-video' && request.message?.command === 'savi-confirm-study') {
             const current = binding.saviWatchInterest.confirmStudy(request.message.actionId);
             if (current !== undefined) sendResponse(current);

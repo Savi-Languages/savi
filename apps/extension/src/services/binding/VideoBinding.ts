@@ -224,7 +224,12 @@ export class VideoBinding {
     private readonly frameId?: string;
     readonly _subtitleLanguageContext = new SubtitleLanguageContext();
 
-    constructor(video: HTMLMediaElement, hasPageScript: boolean, frameId?: string) {
+    constructor(
+        video: HTMLMediaElement,
+        hasPageScript: boolean,
+        frameId?: string,
+        readonly uniqueVideoSource: (src: string) => boolean = () => false
+    ) {
         this.video = video;
         this._registeredVideoSrc = video.src || this._fallbackVideoSrc;
         this.hasPageScript = hasPageScript;
