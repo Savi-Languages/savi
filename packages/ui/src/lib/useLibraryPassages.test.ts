@@ -5,6 +5,8 @@ import { api } from "./instances";
 import { useLibraryPassages } from "./useLibraryPassages";
 import { useReadingSummaries } from "./useReadingSummaries";
 import { ReadingRepository } from "./readingRepository";
+import { IndexedReadingCache } from "./reading/cache";
+import type { WatchReviewItem } from "./watchReview";
 import { bumpLibrary } from "./libraryRevision";
 import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { clearPageSnapshots } from "./usePageSnapshot";
@@ -128,6 +130,47 @@ it("keeps Spanish knowledge scoped offline across learners", async () => {
   const offline = renderHook(() => useResults());
   await waitFor(() => expect(offline.result.current.results).toHaveLength(1));
   expect(vocabulary.searchVocabulary("fr")).toBeUndefined();
+});
+
+it("matches kana in the active learner's saved Words offline", async () => {
+  api.setToken("dev:QA-kana");
+  const items = [{ focus: "雨" }] as WatchReviewItem[];
+  const rows = [
+    {
+      key: JSON.stringify(["ja-JP", "雨"]),
+      value: {
+        term: "雨",
+        lang: "ja",
+        entries: [{ readings: ["あめ"], senses: [] }],
+      },
+    },
+    {
+      key: JSON.stringify(["zh", "雨"]),
+      value: {
+        term: "雨",
+        lang: "zh",
+        entries: [{ readings: ["yu"], senses: [] }],
+      },
+    },
+  ];
+  const read = vi.spyOn(IndexedReadingCache.prototype, "get");
+  read.mockResolvedValue(rows);
+  const hook = renderHook(
+    (query: string) =>
+      useLibraryPassages("ja", undefined, items, query, false, false),
+    { initialProps: "アメ" },
+  );
+  await waitFor(() =>
+    expect(hook.result.current.matchesReading("雨")).toBe(true),
+  );
+  hook.rerender("yu");
+  expect(hook.result.current.matchesReading("雨")).toBe(false);
+  read.mockResolvedValue([]);
+  hook.rerender("アメ");
+  act(() => bumpLibrary());
+  await waitFor(() =>
+    expect(hook.result.current.matchesReading("雨")).toBe(false),
+  );
 });
 
 it("refreshes the open catalog after an import and a deletion", async () => {

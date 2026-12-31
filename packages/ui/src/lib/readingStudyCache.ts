@@ -158,11 +158,17 @@ export class ReadingStudyCache {
     const dict = await this.read<DictResponse>("dictionary", [lang, word]);
     return dict && validDictionary(dict, lang, word) ? dict : undefined;
   }
-  async dictionaryMeanings(lang: string) {
+  dictionaryMeanings(lang: string) {
+    return this.dictionaryIndex(lang, "meanings");
+  }
+  dictionaryReadings(lang: string) {
+    return this.dictionaryIndex(lang, "readings");
+  }
+  private async dictionaryIndex(lang: string, field: "meanings" | "readings") {
     this.checkAccount();
     const rows = await this.repository.cache.get<Row[]>(this.key("dictionary"));
     this.checkAccount();
-    const meanings = new Map<string, string[]>();
+    const index = new Map<string, string[]>();
     for (const row of storedRows(rows)) {
       try {
         const parts = JSON.parse(row.key);
@@ -177,22 +183,26 @@ export class ReadingStudyCache {
         )
           continue;
         const dict = row.value as DictResponse;
+        if (!validDictionary(dict, source, term)) continue;
+        // Earlier direct lookups can lack echoed fields. Only reuse their
+        // readings for the exact language under which they were saved.
         if (
-          dict?.term !== term ||
-          !dict.lang ||
-          !validDictionary(dict, source, term) ||
-          !matchesTrackLanguage(dict.lang, lang)
+          (!dict.term || !dict.lang) &&
+          (field !== "readings" || source !== lang)
         )
           continue;
-        const glosses = dict.entries.flatMap((entry) =>
-          entry.senses.flatMap((s) => s.glosses),
+        if (dict.lang && !matchesTrackLanguage(dict.lang, lang)) continue;
+        const values = dict.entries.flatMap((entry) =>
+          field === "readings"
+            ? entry.readings
+            : entry.senses.flatMap((s) => s.glosses),
         );
-        if (glosses.length) meanings.set(term, glosses);
+        if (values.length) index.set(term, values);
       } catch {
         // A malformed cache entry must not block text search.
       }
     }
-    return meanings;
+    return index;
   }
   async removeDictionary(lang: string, word: string) {
     this.checkAccount();

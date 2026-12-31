@@ -31,29 +31,29 @@ export function useLibraryPassages(
     meanings?: Map<string, string[]>;
     known?: ReturnType<typeof searchVocabulary>;
   }>();
-  const [readings, setReadings] = useState(new Map<string, string[]>());
+  const lookup = useMemo(() => ({ lang, items, revision }), [
+    lang, items, revision,
+  ]);
+  const [readings, setReadings] = useState<{
+    lookup: typeof lookup;
+    words: Map<string, string[]>;
+  }>();
   useEffect(() => {
-    if (!items?.length || !lang.startsWith("ja")) return;
+    if (!lookup.items?.length || !/^ja(-|$)/i.test(lookup.lang)) return;
     let current = true;
     const cache = new ReadingStudyCache(new ReadingRepository());
-    const terms = [...new Set(items.map((i) => i.focus).filter(Boolean))];
-    void Promise.all(
-      terms.map(async (term) => {
-        const dict = await cache.dictionary(lang, term);
-        return [term, dict?.entries.flatMap((e) => e.readings) ?? []] as const;
-      }),
-    ).then(
-      (rows) => {
-        if (current) setReadings(new Map(rows));
+    void cache.dictionaryReadings(lookup.lang).then(
+      (words) => {
+        if (current) setReadings({ lookup, words });
       },
       () => {
-        if (current) setReadings(new Map());
+        if (current) setReadings(undefined);
       },
     );
     return () => {
       current = false;
     };
-  }, [lang, items]);
+  }, [lookup]);
   useEffect(() => {
     if (!active || !books || index?.request === request) return;
     const controller = new AbortController();
@@ -120,7 +120,8 @@ export function useLibraryPassages(
   );
   const term = searchKey(query);
   function matchesReading(word: string) {
-    return readings
+    if (readings?.lookup !== lookup) return false;
+    return readings.words
       .get(word)
       ?.some((reading) => searchKey(reading).includes(term));
   }

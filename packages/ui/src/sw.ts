@@ -32,6 +32,7 @@ import {
   DRIVE_AUDIO_SCOPE,
   requestDriveToken,
   supportsScopedDriveAudio,
+  supportsWorkerCapability,
   type TokenClients,
 } from "./lib/swDriveToken";
 
@@ -67,6 +68,7 @@ const sw = self as unknown as SwGlobal;
 
 const SHELL_CACHE_PREFIX = "savi-shell-";
 const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
+const DOWNLOAD_SCOPE = "SAVI_PROFILE_DOWNLOADS";
 
 const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
 const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
@@ -82,9 +84,14 @@ sw.addEventListener("install", (event) => {
           (url) => new Request(url, { cache: "reload" }),
         ),
       );
-      // Replace controllers that can retain and share a Drive bearer.
+      // Replace older controllers that could share a recording or Drive
+      // session across learners. Ordinary updates still wait for idle tabs.
       const active = sw.registration.active;
-      if (active && !(await supportsScopedDriveAudio(active)))
+      if (
+        active &&
+        (!(await supportsScopedDriveAudio(active)) ||
+          !(await supportsWorkerCapability(active, DOWNLOAD_SCOPE)))
+      )
         await sw.skipWaiting();
     })(),
   );
@@ -109,8 +116,8 @@ sw.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
   const msg = data as { type?: unknown };
-  if (msg.type === DRIVE_AUDIO_SCOPE) {
-    event.ports[0]?.postMessage(DRIVE_AUDIO_SCOPE);
+  if (msg.type === DRIVE_AUDIO_SCOPE || msg.type === DOWNLOAD_SCOPE) {
+    event.ports[0]?.postMessage(msg.type);
   } else if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
   }
@@ -145,13 +152,14 @@ sw.addEventListener("fetch", (event) => {
         request,
         decodeURIComponent(audioMatch[1]),
         url.searchParams.get("capture"),
+        event.clientId,
       ),
     );
     return;
   }
 
   if (url.pathname.startsWith("/v2/")) {
-    event.respondWith(serveApi(request, url));
+    event.respondWith(serveApi(request, url, event.clientId));
     return;
   }
 
@@ -215,8 +223,13 @@ async function serveAudio(
   request: Request,
   episodeId: string,
   captureId: string | null,
+  clientId: string,
 ): Promise<Response> {
-  const cached = (await savedPair(sw.caches, episodeId, captureId))?.audio;
+  const cached = (
+    await savedPair(sw.caches, episodeId, captureId, () =>
+      downloadOwner(clientId),
+    )
+  )?.audio;
   if (cached) {
     // Cache.match returns a fresh copy each call, so consuming it is safe.
     const body = await cached.arrayBuffer();
@@ -234,8 +247,35 @@ async function serveAudio(
   return fetch(request);
 }
 
+// Ask only the requesting page. Never put the local label in a URL or
+// network header, or reuse a previous answer after an account switch.
+async function downloadOwner(clientId: string) {
+  if (!clientId) return;
+  const client = await sw.clients.get(clientId).catch(() => undefined);
+  if (!client) return;
+  return new Promise<string | undefined>((resolve) => {
+    const channel = new MessageChannel();
+    const finish = (owner?: string) => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(owner);
+    };
+    const timer = setTimeout(() => finish(), 1500);
+    channel.port1.onmessage = (e) => {
+      const owner = e.data?.owner;
+      finish(typeof owner === "string" ? owner : undefined);
+    };
+    try {
+      client.postMessage({ type: "SAVI_DOWNLOAD_OWNER" }, [channel.port2]);
+    } catch {
+      channel.port2.close();
+      finish();
+    }
+  });
+}
+
 /** A saved transcript belongs to the same revision as its audio. */
-async function serveApi(request: Request, url: URL): Promise<Response> {
+async function serveApi(request: Request, url: URL, clientId: string) {
   const match = SIDECAR_RE.exec(url.pathname);
   if (match) {
     const saved = (
@@ -243,6 +283,7 @@ async function serveApi(request: Request, url: URL): Promise<Response> {
         sw.caches,
         decodeURIComponent(match[1]),
         url.searchParams.get("capture"),
+        () => downloadOwner(clientId),
       )
     )?.sidecar;
     if (saved) return saved;

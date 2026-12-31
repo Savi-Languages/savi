@@ -83,23 +83,33 @@ export const positions = new PlaybackPositions(undefined, {
  * without a reload); `caches` is absent in non-secure contexts (plain-http LAN
  * dev), where downloads degrade to unavailable.
  */
+function downloadOwner() {
+  try {
+    // Only a device-local random label is shared with the worker.
+    const key =
+      "savi.downloads:" +
+      JSON.stringify([api.baseUrl, accountSubject(api.token)]);
+    const current = localStorage.getItem(key);
+    if (current && /^[0-9a-f-]{36}$/.test(current)) return current;
+    const owner = crypto.randomUUID();
+    localStorage.setItem(key, owner);
+    return owner;
+  } catch {
+    return undefined;
+  }
+}
+if (typeof navigator !== "undefined") {
+  navigator.serviceWorker?.addEventListener("message", (event) => {
+    if (
+      event.data?.type === "SAVI_DOWNLOAD_OWNER" &&
+      event.source &&
+      event.source === navigator.serviceWorker.controller
+    )
+      event.ports[0]?.postMessage({ owner: downloadOwner() });
+  });
+}
 export const episodeCache = new EpisodeCache({
-  searchOwner: () => {
-    try {
-      // Store a device-local random label on the cached response. No
-      // account IDs or credentials are copied into response headers.
-      const key =
-        "savi.downloads:" +
-        JSON.stringify([api.baseUrl, accountSubject(api.token)]);
-      const current = localStorage.getItem(key);
-      if (current && /^[0-9a-f-]{36}$/.test(current)) return current;
-      const owner = crypto.randomUUID();
-      localStorage.setItem(key, owner);
-      return owner;
-    } catch {
-      return undefined;
-    }
-  },
+  searchOwner: downloadOwner,
   cacheStorage: () => (typeof caches !== "undefined" ? caches : null),
   fetchFn: (input, init) => fetch(input, init),
   getBaseUrl: () => daemonApi.baseUrl,

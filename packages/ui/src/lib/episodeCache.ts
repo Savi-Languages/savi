@@ -71,6 +71,7 @@ export async function savedPair(
   storage: CacheStorage,
   id: string,
   captureId?: string | null,
+  owner?: () => string | undefined | Promise<string | undefined>,
 ) {
   const name = episodeCacheName(id);
   if (!(await storage.has(name))) return;
@@ -85,7 +86,11 @@ export async function savedPair(
       cache,
       generation ? generationPath(id, generation) : audioPath(id),
     );
-    if (audio?.status === 200) return { sidecar, audio };
+    if (audio?.status === 200) {
+      const tag = sidecar.headers.get("x-savi-search-owner");
+      if (tag && tag !== (await owner?.())) return;
+      return { sidecar, audio };
+    }
   }
 }
 
@@ -152,6 +157,25 @@ export class EpisodeCache {
     return cs;
   }
 
+  // Called inside the episode lock, including for removals without a
+  // capture id. A hidden copy must never look like an empty slot to a writer.
+  private async checkOwner(
+    storage: CacheStorage,
+    id: string,
+    owner: string | undefined,
+    capture?: string | null,
+  ) {
+    const name = episodeCacheName(id);
+    const saved = (await storage.has(name))
+      ? await matchByPathname(await storage.open(name), sidecarPath(id))
+      : undefined;
+    const tag = saved?.headers.get("x-savi-search-owner");
+    if ((tag && tag !== owner) || owner !== this.deps.searchOwner?.())
+      throw Error("Use the original profile to manage this download.");
+    if (saved && !matchesCapture(saved, capture))
+      throw Error("The download changed. Refresh before removing it.");
+  }
+
   /** Commit with a single metadata write after staging the complete audio. */
   async downloadEpisode(
     episodeId: string,
@@ -179,6 +203,7 @@ export class EpisodeCache {
         throw Error("Connection changed during download. Try again.");
     };
     return writeEpisode(episodeId, async () => {
+      await this.checkOwner(cs, episodeId, owner);
       check();
       const sidecarRes = await this.deps.fetchFn(sidecarUrl, {
         headers,
@@ -251,7 +276,9 @@ export class EpisodeCache {
   /** True only when BOTH the sidecar and the audio entry are present. */
   async isDownloaded(episodeId: string): Promise<boolean> {
     const cs = this.deps.cacheStorage();
-    return !!(cs && (await savedPair(cs, episodeId)));
+    const owner = this.deps.searchOwner?.();
+    const pair = cs && (await savedPair(cs, episodeId, null, () => owner));
+    return !!pair && this.deps.searchOwner?.() === owner;
   }
 
   async saved(
@@ -260,8 +287,10 @@ export class EpisodeCache {
     captureId?: string | null,
   ) {
     const cs = this.deps.cacheStorage();
-    const pair = cs && (await savedPair(cs, episodeId, captureId));
-    if (pair) return pair[kind];
+    const owner = this.deps.searchOwner?.();
+    const pair =
+      cs && (await savedPair(cs, episodeId, captureId, () => owner));
+    if (pair && this.deps.searchOwner?.() === owner) return pair[kind];
     throw Error("Saved recording unavailable. Retry the download.");
   }
 
@@ -271,30 +300,25 @@ export class EpisodeCache {
   ): Promise<boolean> {
     const cs = this.deps.cacheStorage();
     if (!cs) return false;
+    const owner = this.deps.searchOwner?.();
     return writeEpisode(episodeId, async () => {
-      const name = episodeCacheName(episodeId);
-      if (captureId && (await cs.has(name))) {
-        const sidecar = await matchByPathname(
-          await cs.open(name),
-          sidecarPath(episodeId),
-        );
-        if (sidecar && !matchesCapture(sidecar, captureId))
-          throw Error("The download changed. Refresh before removing it.");
-      }
-      return cs.delete(name);
+      await this.checkOwner(cs, episodeId, owner, captureId);
+      return cs.delete(episodeCacheName(episodeId));
     });
   }
 
   /** Ids of episodes with a COMPLETE download (partial caches are skipped). */
   async listDownloaded(): Promise<string[]> {
+    const owner = this.deps.searchOwner?.();
     const cs = this.deps.cacheStorage();
     if (!cs) return [];
     const ids: string[] = [];
     for (const name of await cs.keys()) {
       const id = episodeIdFromCacheName(name);
-      if (id !== null && (await this.isDownloaded(id))) ids.push(id);
+      if (id !== null && (await savedPair(cs, id, null, () => owner)))
+        ids.push(id);
     }
-    return ids.sort();
+    return owner === this.deps.searchOwner?.() ? ids.sort() : [];
   }
 
   /**
@@ -308,7 +332,10 @@ export class EpisodeCache {
   async searchPair(id: string, capture?: string | null) {
     const owner = this.deps.searchOwner?.();
     const storage = this.deps.cacheStorage();
-    const pair = owner && storage && (await savedPair(storage, id, capture));
+    const pair =
+      owner &&
+      storage &&
+      (await savedPair(storage, id, capture, this.deps.searchOwner));
     if (
       !pair ||
       pair.sidecar.headers.get("x-savi-search-owner") !== owner ||
@@ -319,6 +346,7 @@ export class EpisodeCache {
   }
 
   async listDownloadedSummaries(searchOnly = false): Promise<EpisodeSummary[]> {
+    const owner = this.deps.searchOwner?.();
     const cs = this.deps.cacheStorage();
     if (!cs) return [];
     const summaries: EpisodeSummary[] = [];
@@ -326,10 +354,13 @@ export class EpisodeCache {
       const id = episodeIdFromCacheName(name);
       if (id === null) continue;
       try {
-        const res = (
-          searchOnly ? await this.searchPair(id) : await savedPair(cs, id)
-        )?.sidecar;
+        const res = (await savedPair(cs, id, null, () => owner))?.sidecar;
         if (!res) continue;
+        if (
+          searchOnly &&
+          (!owner || res.headers.get("x-savi-search-owner") !== owner)
+        )
+          continue;
         const sidecar = (await res.json()) as Sidecar;
         const stamp = Number(res.headers.get("x-savi-revision"));
         const capture = res.headers.get("x-savi-capture");
@@ -352,6 +383,6 @@ export class EpisodeCache {
         // Corrupt entry — leave it out rather than break the whole list.
       }
     }
-    return summaries;
+    return owner === this.deps.searchOwner?.() ? summaries : [];
   }
 }

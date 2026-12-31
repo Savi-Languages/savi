@@ -8,6 +8,12 @@ export const DRIVE_AUDIO_SCOPE = "DRIVE_AUDIO_SCOPE";
 export function supportsScopedDriveAudio(
   worker: TokenClient,
 ): Promise<boolean> {
+  return supportsWorkerCapability(worker, DRIVE_AUDIO_SCOPE);
+}
+export function supportsWorkerCapability(
+  worker: TokenClient,
+  capability: string,
+): Promise<boolean> {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     const finish = (supported: boolean) => {
@@ -17,9 +23,9 @@ export function supportsScopedDriveAudio(
     };
     const timer = setTimeout(() => finish(false), 1_000);
     channel.port1.onmessage = (event) =>
-      finish(event.data === DRIVE_AUDIO_SCOPE);
+      finish(event.data === capability);
     try {
-      worker.postMessage({ type: DRIVE_AUDIO_SCOPE }, [channel.port2]);
+      worker.postMessage({ type: capability }, [channel.port2]);
     } catch {
       channel.port2.close();
       finish(false);

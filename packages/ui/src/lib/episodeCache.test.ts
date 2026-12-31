@@ -660,21 +660,33 @@ describe("publishing a replacement recording", () => {
     const { cs, cache } = await setup();
     type Event = {
       request: Request;
+      clientId: string;
       respondWith(value: Promise<Response>): void;
     };
     let handle!: (event: Event) => void;
     vi.stubGlobal("__SW_VERSION__", "synthetic");
     vi.stubGlobal("self", {
       caches: cs,
+      clients: {
+        async get(client: string) {
+          return {
+            postMessage(_msg: unknown, [port]: MessagePort[]) {
+              port.postMessage({ owner: client });
+              port.close();
+            },
+          };
+        },
+      },
       addEventListener(type: string, listener: typeof handle) {
         if (type === "fetch") handle = listener;
       },
     });
     const network = vi.fn(async () => new Response("network"));
     vi.stubGlobal("fetch", network);
-    const get = (path: string, init?: RequestInit) => {
+    const get = (path: string, init?: RequestInit, clientId = "") => {
       let result: Promise<Response> | undefined;
       handle({
+        clientId,
         request: new Request(BASE + path, init),
         respondWith(value) {
           result = value;
@@ -722,6 +734,20 @@ describe("publishing a replacement recording", () => {
       await cache.delete(BASE + sidecar);
       expect(await (await get(audio))?.text()).toBe("network");
       expect(network).toHaveBeenCalledTimes(4);
+      const tagged = new EpisodeCache({
+        cacheStorage: () => cs as unknown as CacheStorage,
+        getBaseUrl: () => BASE,
+        getToken: () => null,
+        fetchFn: stubFetch(next).fetchFn,
+        searchOwner: () => "owner-a",
+      });
+      await tagged.downloadEpisode(id, "B", 2);
+      for (const path of [sidecar, audio]) {
+        const request = (who: string) => get(path + "?capture=B", {}, who);
+        expect(await (await request("owner-b"))?.text()).toBe("network");
+        expect(await (await request(""))?.text()).toBe("network");
+        expect(await (await request("owner-a"))?.text()).not.toBe("network");
+      }
     } finally {
       vi.unstubAllGlobals();
     }
@@ -745,11 +771,119 @@ it("limits downloaded search results to their owner", async () => {
   owner = "b";
   expect(await cache.listDownloadedSummaries(true)).toEqual([]);
   await expect(cache.searchPair("lesson", "original")).rejects.toThrow();
+  await expect(cache.saved("lesson", "sidecar", "original")).rejects.toThrow();
+  await expect(cache.saved("lesson", "audio", "original")).rejects.toThrow();
+  expect(await cache.listDownloadedSummaries()).toEqual([]);
   owner = "a";
+  expect((await cache.saved("lesson", "sidecar", "original")).ok).toBe(true);
   expect(await cache.listDownloadedSummaries(true)).toHaveLength(1);
+  expect(await cache.removeDownload("lesson", "original")).toBe(true);
   owner = undefined;
   await cache.downloadEpisode("lesson", "original");
   owner = "a";
   expect(await cache.listDownloadedSummaries(true)).toEqual([]);
   expect(await cache.listDownloadedSummaries()).toHaveLength(1);
+});
+
+it("does not replace or remove another profile's download", async () => {
+  const storage = new FakeCacheStorage() as unknown as CacheStorage;
+  let owner = "a";
+  const cache = new EpisodeCache({
+    cacheStorage: () => storage,
+    getBaseUrl: () => BASE,
+    getToken: () => null,
+    fetchFn: stubFetch(happyRoutes("shared")).fetchFn,
+    searchOwner: () => owner,
+  });
+  await cache.downloadEpisode("shared", "capture");
+  owner = "b";
+  await expect(cache.downloadEpisode("shared", "other")).rejects.toThrow();
+  await expect(cache.removeDownload("shared", "capture")).rejects.toThrow();
+  await expect(cache.removeDownload("shared")).rejects.toThrow();
+  owner = "a";
+  expect(await cache.isDownloaded("shared")).toBe(true);
+  const read = vi.spyOn(Response.prototype, "json");
+  read.mockImplementationOnce(async () => {
+    owner = "b";
+    return { title: "Foreign", lines: [], lang: "ja" };
+  });
+  try {
+    expect(await cache.listDownloadedSummaries()).toEqual([]);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("pins listing to the starting owner through a switch back", async () => {
+  const storage = new FakeCacheStorage();
+  let owner = "b";
+  const cache = new EpisodeCache({
+    cacheStorage: () => storage as unknown as CacheStorage,
+    getBaseUrl: () => BASE,
+    getToken: () => null,
+    fetchFn: stubFetch({
+      ...happyRoutes("first"),
+      ...happyRoutes("second"),
+    }).fetchFn,
+    searchOwner: () => owner,
+  });
+  await cache.downloadEpisode("first");
+  owner = "a";
+  await cache.downloadEpisode("second");
+  const keys = storage.keys.bind(storage);
+  const has = storage.has.bind(storage);
+  storage.keys = async () => {
+    owner = "b";
+    return keys();
+  };
+  storage.has = async (name) => {
+    if (name === episodeCacheName("second")) owner = "a";
+    return has(name);
+  };
+  expect(await cache.listDownloaded()).toEqual(["second"]);
+  for (const search of [false, true]) {
+    owner = "a";
+    const rows = await cache.listDownloadedSummaries(search);
+    expect(rows.map((row) => row.id)).toEqual(["second"]);
+  }
+});
+
+it("replaces a worker that checks Drive but not download owners", async () => {
+  vi.resetModules();
+  const skipWaiting = vi.fn(async () => undefined);
+  let install!: (e: { waitUntil(job: Promise<void>): void }) => void;
+  let modern = false;
+  vi.stubGlobal("__SW_VERSION__", "synthetic");
+  vi.stubGlobal("__PRECACHE_MANIFEST__", []);
+  vi.stubGlobal("self", {
+    skipWaiting,
+    caches: { open: async () => ({ addAll: async () => undefined }) },
+    registration: {
+      active: {
+        postMessage({ type }: { type: string }, [port]: MessagePort[]) {
+          port.postMessage(modern || type === "DRIVE_AUDIO_SCOPE" ? type : "");
+          port.close();
+        },
+      },
+    },
+    addEventListener(type: string, handle: typeof install) {
+      if (type === "install") install = handle;
+    },
+  });
+  try {
+    await import("../sw");
+    const run = () => {
+      let done!: Promise<void>;
+      install({ waitUntil: (job) => (done = job) });
+      return done;
+    };
+    await run();
+    expect(skipWaiting).toHaveBeenCalledOnce();
+    modern = true;
+    await run();
+    expect(skipWaiting).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
 });
