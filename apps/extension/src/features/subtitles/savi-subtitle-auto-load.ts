@@ -39,7 +39,7 @@ interface AutoLoadPorts {
     context: Binding;
     settings: SettingsProvider;
     syncedData(): VideoData | undefined;
-    lastLanguage(): string | undefined;
+    lastLanguage(slot: number): string | undefined;
     localVideo(): ParsedVideoName | undefined;
     syncData(tracks: VideoDataSubtitleTrack[], language?: string): Promise<boolean>;
     loadOpenSubtitles(options: OpenSubtitlesLoadOptions): Promise<boolean>;
@@ -158,7 +158,7 @@ export class SaviSubtitleAutoLoad {
             const track = selectTrackForLanguage(
                 this.ports.syncedData()?.subtitles,
                 targetLanguage,
-                this.ports.lastLanguage()
+                this.ports.lastLanguage(0)
             );
 
             if (track !== undefined) {
@@ -166,12 +166,19 @@ export class SaviSubtitleAutoLoad {
                 // has it. Target stays FIRST: asbplayer renders in array order and
                 // treats track 0 as the mining source, so flipping these would mine
                 // the translation instead of the language being learned.
-                const nativeTrack = selectNativeTrack(
+                const candidate = selectNativeTrack(
                     this.ports.syncedData()?.subtitles,
                     nativeLanguage,
                     targetLanguage,
                     track
                 );
+                // A native language preference alone does not opt the learner
+                // into YouTube machine translation. Respect a saved choice.
+                const nativeTrack =
+                    candidate?.translationOf &&
+                    candidate.language?.toLowerCase() !== this.ports.lastLanguage(1)?.toLowerCase()
+                        ? undefined
+                        : candidate;
 
                 if (nativeTrack !== undefined) {
                     console.info(
@@ -252,7 +259,7 @@ export class SaviSubtitleAutoLoad {
                 return;
             }
 
-            const saved = this.ports.lastLanguage();
+            const saved = this.ports.lastLanguage(0);
             const lang = captionLanguage(saved);
             // A successful auto-load must not erase the learner's source and
             // translation choices, even when this video only has a fallback.

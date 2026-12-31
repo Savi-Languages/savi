@@ -65,6 +65,7 @@ const makeController = () =>
     new VideoDataSyncController(
         {
             loadSubtitles: fixture.loadSubtitles,
+            subtitleController: {},
             settings: { set: fixture.settingsSet },
             applySaviLanguageGate: fixture.applySaviLanguageGate,
         } as any,

@@ -392,6 +392,10 @@ export const settingsSchema = {
         saviHoldSubtitleMs: {
             type: 'number',
         },
+        saviTranslationDisplay: {
+            type: 'string',
+            enum: ['always', 'paused', 'off'],
+        },
         saviHoverGloss: {
             type: 'boolean',
         },

@@ -346,6 +346,24 @@ const SaviSettingsTab: React.FC<Props> = ({
             )}
 
             <SettingsSection>{'Subtitles'}</SettingsSection>
+            <SettingsTextField
+                select
+                fullWidth
+                label="Show translations"
+                slotProps={{ select: { native: true } }}
+                value={settings.saviTranslationDisplay ?? 'paused'}
+                onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === 'always' || value === 'paused' || value === 'off') {
+                        void onSettingChanged('saviTranslationDisplay', value);
+                    }
+                }}
+                helperText="Off hides the translation and keeps your language choice. Your study captions stay visible."
+            >
+                <option value="always">Always</option>
+                <option value="paused">On pause</option>
+                <option value="off">Off</option>
+            </SettingsTextField>
             <SwitchLabelWithHoverEffect
                 control={
                     <Switch

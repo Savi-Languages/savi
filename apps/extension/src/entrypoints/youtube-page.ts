@@ -48,6 +48,15 @@ const captionUrl = (track: any): URL | undefined => {
     }
 };
 
+// The player can report the new video ID before it replaces all caption
+// rows. Check explicit IDs before testing readiness or inferring speech.
+const tracksForVideo = (tracks: any[], videoId: string) =>
+    tracks.filter((track) =>
+        captionUrl(track)
+            ?.searchParams.getAll('v')
+            .every((id) => id === videoId)
+    );
+
 const trackToSubtitleTrack = (track: any): VideoDataSubtitleTrack | undefined => {
     const url = captionUrl(track);
     const language = typeof track?.languageCode === 'string' ? track.languageCode.trim() : '';
@@ -79,9 +88,10 @@ const tracksFromPlayerAudioTrack = async (videoId: string) => {
     const ready = await poll(() => {
         const player = document.querySelector('#movie_player') as any;
         const playerVideoId = player?.getVideoData?.()?.video_id;
-        const tracks = player?.getAudioTrack?.()?.captionTracks;
+        const rows = player?.getAudioTrack?.()?.captionTracks;
 
-        if ((playerVideoId === undefined || playerVideoId === videoId) && Array.isArray(tracks) && tracks.length > 0) {
+        if ((playerVideoId === undefined || playerVideoId === videoId) && Array.isArray(rows)) {
+            const tracks = tracksForVideo(rows, videoId);
             if (!tracks.some((t) => captionUrl(t)?.searchParams.has('pot'))) {
                 return false;
             }
@@ -142,8 +152,9 @@ const androidInnerTubeTracks = async (videoId: string) => {
         return { basename };
     }
 
-    const tracks = payload.captions.playerCaptionsTracklistRenderer.captionTracks;
+    const tracks = tracksForVideo(payload.captions.playerCaptionsTracklistRenderer.captionTracks, videoId);
     const subtitles: VideoDataSubtitleTrack[] = tracksToSubtitleTracks(tracks);
+    if (!subtitles.length) return { basename };
     return { basename, subtitles, spokenLanguage: spokenLanguageFromTracks(tracks) };
 };
 
@@ -156,8 +167,9 @@ const timedTextTracksUsingPot = async (videoId: string) => {
 
     const playerContext = await fetchPlayerContextForPage();
     if (playerContext?.videoDetails?.videoId && playerContext.videoDetails.videoId !== videoId) return;
-    const tracks = playerContext?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-    if (!Array.isArray(tracks)) return;
+    const rows = playerContext?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    if (!Array.isArray(rows)) return;
+    const tracks = tracksForVideo(rows, videoId);
     const tracksWithPot = tracks.flatMap((track: any) => {
         const url = captionUrl(track);
         if (!url) return [];

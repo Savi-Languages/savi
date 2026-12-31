@@ -270,6 +270,7 @@ export class VideoDataPickerPlayback {
     }
 
     hideAndResume() {
+        const samePage = this._openedLocation === window.location.href;
         this._cleanupPlayBlocker();
         this._openedLocation = undefined;
         this.context.keyBindings.bind(this.context);
@@ -292,7 +293,7 @@ export class VideoDataPickerPlayback {
             window.focus();
         }
 
-        if (!this._wasPaused) {
+        if (samePage && this._wasPaused === false) {
             this.context.play(true);
         }
 

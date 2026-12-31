@@ -48,6 +48,7 @@ export const videoDataMatchesEpisode = (
 interface DownloadPorts {
     syncedData(): VideoData | undefined;
     downloadGuard(): () => boolean;
+    setTranslationTracks(tracks: Set<number>): void;
     subtitlesForUrl: typeof subtitlesForUrl extends (ports: infer _Ports, ...args: infer Args) => infer Result
         ? (...args: Args) => Result
         : never;
@@ -72,12 +73,13 @@ export async function syncSubtitleTracks(
 
     try {
         const subtitles: SerializedSubtitleFile[] = [];
+        const translations = new Set<number>();
         let realTrackLoaded = false;
 
         for (const track of data) {
-            const { name, language, extension, url, localFile } = track;
+            const { name, extension, url, localFile } = track;
             const subtitleFiles = await ports
-                .subtitlesForUrl(name, language, extension, url, localFile, episodeId, sourceUrl)
+                .subtitlesForUrl(name, track.language, extension, url, localFile, episodeId, sourceUrl)
                 .catch((error) => {
                     if (!isCurrent() || !realTrackLoaded || error instanceof StaleSubtitleResponse) throw error;
                     console.warn('[savi subtitle sync] optional subtitle track failed', (error as Error).message);
@@ -89,20 +91,30 @@ export async function syncSubtitleTracks(
                 if (!realTrackLoaded) return false;
                 continue;
             }
+            // A failed optional download can shift subsequent file indices.
+            // Tag actual translated files, never a manual file in the same slot.
+            if (realTrackLoaded && !localFile && url !== '-' && subtitleFiles.length === 1) {
+                const nativeLine =
+                    track === data[1] && track.language !== data[0].language && (data[0].captionSource || language);
+                if (track.translationOf || nativeLine) translations.add(subtitles.length);
+            }
             subtitles.push(...subtitleFiles);
             if (url !== '-' && subtitleFiles.length > 0) realTrackLoaded = true;
         }
 
         if (!isCurrent()) return false;
 
+        const flatten = data.some((track) => typeof track.url === 'object');
         const loaded = await ports.syncSubtitles(
             subtitles,
-            data.some((track) => typeof track.url === 'object'),
+            flatten,
             syncWithAsbplayerId,
             language ?? data.find((track) => track.language && track.language !== '-')?.language,
             isCurrent
         );
-        return loaded && isCurrent();
+        if (!loaded || !isCurrent()) return false;
+        ports.setTranslationTracks(flatten ? new Set() : translations);
+        return true;
     } catch (error) {
         if (!isCurrent() || error instanceof StaleSubtitleResponse) return false;
         if (error instanceof Error) {

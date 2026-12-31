@@ -213,6 +213,8 @@ export function updateSubtitles(binding: VideoBinding, subtitles: IndexedSubtitl
     // Commit language alongside the parsed files, so an in-flight load
     // cannot replace the metadata belonging to subtitles still on screen.
     binding._subtitleLanguageContext.commit(subtitleFileNames);
+    // A drag-and-drop or standalone file load replaces any translated lines.
+    binding.subtitleController.translationTracks = new Set();
     binding.subtitleController.subtitles = subtitles;
     binding.subtitleController.subtitleFileNames = subtitleFileNames;
     binding.subtitleController.cacheHtml();

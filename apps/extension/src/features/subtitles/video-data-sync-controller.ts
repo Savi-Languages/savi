@@ -95,7 +95,7 @@ export default class VideoDataSyncController {
             context,
             settings,
             syncedData: () => this._syncedData,
-            lastLanguage: () => this.lastLanguagesSynced[0],
+            lastLanguage: (slot) => this.lastLanguagesSynced[slot],
             localVideo: () => this._localVideo,
             syncData: (tracks, language) => this._syncData(tracks, language),
             loadOpenSubtitles: (options) => this.fetchAndLoadOpenSubtitles(options),
@@ -514,6 +514,10 @@ export default class VideoDataSyncController {
                 downloadGuard: () => isCurrent,
                 subtitlesForUrl: (...args) => this._subtitlesForUrl(...args),
                 syncSubtitles: (...args) => this._syncSubtitles(...args),
+                setTranslationTracks: (tracks) => {
+                    this._context.subtitleController.translationTracks = tracks;
+                    this._context.subtitleController.refreshCurrentSubtitle = true;
+                },
                 reportError: async (error) => {
                     await this._reportError(error);
                 },

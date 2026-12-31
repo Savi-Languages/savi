@@ -2,6 +2,7 @@ import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import VideoDataSyncDialog from './VideoDataSyncDialog';
+import { alignTranslations } from '@/savi/subtitles/caption-source';
 import Bridge from '../bridge';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -101,6 +102,11 @@ export default function VideoDataSyncUi({ bridge }: Props) {
         { id: '-', language: '-', url: '-', label: t('extension.videoDataSync.emptySubtitleTrack'), extension: 'srt' },
     ]);
     const [selectedSubtitleTrackIds, setSelectedSubtitleTrackIds] = useState<string[]>(initialTrackIds);
+    // The picker and both file import paths must edit the same selection.
+    const selection = useMemo(
+        () => alignTranslations(subtitles, selectedSubtitleTrackIds),
+        [subtitles, selectedSubtitleTrackIds]
+    );
     const [defaultCheckboxState, setDefaultCheckboxState] = useState<boolean>(false);
     const [openReason, setOpenReason] = useState<VideoDataUiOpenReason>(VideoDataUiOpenReason.userRequested);
     const [openedFromAsbplayerId, setOpenedFromAsbplayerId] = useState<string>('');
@@ -147,7 +153,7 @@ export default function VideoDataSyncUi({ bridge }: Props) {
     );
 
     useEffect(() => {
-        bridge.addClientMessageListener((message: Message) => {
+        return bridge.addClientMessageListener((message: Message) => {
             if (message.command !== 'updateState') {
                 return;
             }
@@ -181,17 +187,7 @@ export default function VideoDataSyncUi({ bridge }: Props) {
                     },
                     ...model.subtitles,
                 ];
-                setSelectedSubtitleTrackIds((currentSelectedTrackIds) => {
-                    return currentSelectedTrackIds.map((currentSelectedTrackId) => {
-                        const stillSelected = newSubtitles.find((t) => t.id === currentSelectedTrackId);
-
-                        if (stillSelected) {
-                            return currentSelectedTrackId;
-                        }
-
-                        return '-';
-                    });
-                });
+                setSelectedSubtitleTrackIds((ids) => alignTranslations(newSubtitles, ids));
                 setSubtitles(newSubtitles);
             }
 
@@ -469,7 +465,8 @@ export default function VideoDataSyncUi({ bridge }: Props) {
                     suggestedName={suggestedName}
                     showSubSelect={showSubSelect}
                     subtitleTracks={subtitles}
-                    selectedSubtitleTrackIds={selectedSubtitleTrackIds}
+                    selectedSubtitleTrackIds={selection}
+                    onSelectionChange={setSelectedSubtitleTrackIds}
                     defaultCheckboxState={defaultCheckboxState}
                     openReason={openReason}
                     error={error}

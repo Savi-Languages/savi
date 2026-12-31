@@ -63,6 +63,7 @@ interface Props {
     showSubSelect: boolean;
     subtitleTracks: VideoDataSubtitleTrack[];
     selectedSubtitleTrackIds: string[];
+    onSelectionChange: (ids: string[]) => void;
     defaultCheckboxState: boolean;
     error: string;
     openReason: VideoDataUiOpenReason;
@@ -87,6 +88,7 @@ export default function VideoDataSyncDialog({
     showSubSelect,
     subtitleTracks,
     selectedSubtitleTrackIds,
+    onSelectionChange,
     defaultCheckboxState,
     error,
     openReason,
@@ -103,19 +105,14 @@ export default function VideoDataSyncDialog({
     onDismissFtue,
 }: Props) {
     const { t } = useTranslation();
-    const [userSelectedSubtitleTrackIds, setUserSelectedSubtitleTrackIds] = useState(['-', '-', '-']);
     const [name, setName] = useState('');
     const [shouldRememberTrackChoices, setShouldRememberTrackChoices] = useState(false);
     const trimmedName = name.trim();
     const classes = createClasses();
 
     useEffect(() => {
-        if (open) {
-            setUserSelectedSubtitleTrackIds(alignTranslations(subtitleTracks, selectedSubtitleTrackIds));
-        } else if (!open) {
-            setName('');
-        }
-    }, [open, selectedSubtitleTrackIds, subtitleTracks]);
+        if (!open) setName('');
+    }, [open]);
 
     useEffect(() => {
         if (open) {
@@ -141,7 +138,7 @@ export default function VideoDataSyncDialog({
                         track.url !== '-' && name === calculateVideoName(suggestedName, track.label, track.localFile)
                 )
             ) {
-                const selectedTrack = subtitleTracks.find((track) => track.id === userSelectedSubtitleTrackIds[0]);
+                const selectedTrack = subtitleTracks.find((track) => track.id === selectedSubtitleTrackIds[0]);
 
                 if (selectedTrack === undefined || selectedTrack.url === '-') {
                     return suggestedName;
@@ -153,7 +150,7 @@ export default function VideoDataSyncDialog({
             // Otherwise, let the name be whatever the user set it to
             return name;
         });
-    }, [suggestedName, userSelectedSubtitleTrackIds, subtitleTracks]);
+    }, [suggestedName, selectedSubtitleTrackIds, subtitleTracks]);
 
     function handleOkButtonClick() {
         const selectedSubtitleTracks: ConfirmedVideoDataSubtitleTrack[] = allSelectedSubtitleTracks();
@@ -165,10 +162,7 @@ export default function VideoDataSyncDialog({
     }
 
     function allSelectedSubtitleTracks() {
-        const selectedSubtitleTracks: ConfirmedVideoDataSubtitleTrack[] = alignTranslations(
-            subtitleTracks,
-            userSelectedSubtitleTrackIds
-        )
+        const selectedSubtitleTracks: ConfirmedVideoDataSubtitleTrack[] = selectedSubtitleTrackIds
             .map((selected): ConfirmedVideoDataSubtitleTrack | undefined => {
                 const subtitle = subtitleTracks.find((subtitle) => subtitle.id === selected);
                 if (subtitle) {
@@ -204,23 +198,20 @@ export default function VideoDataSyncDialog({
                             variant="outlined"
                             label={`${t('extension.videoDataSync.subtitleTrack')} ${i + 1}`}
                             helperText={error || ''}
-                            value={
-                                subtitleTracks.find((track) => track.id === userSelectedSubtitleTrackIds[i])?.id ?? '-'
-                            }
+                            value={selectedSubtitleTrackIds[i] ?? '-'}
                             disabled={isLoading || disabled}
-                            onChange={(e) =>
-                                setUserSelectedSubtitleTrackIds((prevSelectedSubtitles) => {
-                                    const newSelectedSubtitles = [...prevSelectedSubtitles];
-                                    newSelectedSubtitles[i] = e.target.value;
-                                    return alignTranslations(subtitleTracks, newSelectedSubtitles);
-                                })
-                            }
+                            onChange={(e) => {
+                                // File/search actions have no value. Opening or cancelling one preserves the draft.
+                                if (e.target.value === undefined) return;
+                                const next = [...selectedSubtitleTrackIds];
+                                next[i] = e.target.value;
+                                onSelectionChange(alignTranslations(subtitleTracks, next));
+                            }}
                         >
                             {subtitleTracks
                                 .filter(
                                     (s) =>
-                                        !s.translationOf ||
-                                        (i > 0 && s.translationOf === userSelectedSubtitleTrackIds[0])
+                                        !s.translationOf || (i > 0 && s.translationOf === selectedSubtitleTrackIds[0])
                                 )
                                 .map((subtitle) => (
                                     <MenuItem value={subtitle.id} key={subtitle.id}>

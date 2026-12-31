@@ -1,5 +1,6 @@
 /** @jest-environment-options {"url":"https://player.test/watch?v=fixture"} */
 import type { VideoData } from '@/lib';
+import { decodePoToken, fetchPlayerContextForPage } from '@/services/youtube';
 
 let runScript: () => void;
 (globalThis as any).defineUnlistedScript = (run: () => void) => {
@@ -102,6 +103,68 @@ test('a malformed entry cannot hide valid captions in the same player response',
     await jest.advanceTimersByTimeAsync(0);
     expect(responses[0].subtitles?.map((t) => t.language)).toEqual(['ja', 'en_from_ja']);
     expect(responses[0].error).toBe('');
+});
+
+const stale = { ...audio, url: audio.url + '&v=previous' };
+const fresh = { ...manual, url: manual.url + '&v=fixture' };
+const mixed = [stale, fresh, { ...manual, languageCode: 'fr', displayName: 'French' }];
+
+function expectCurrentTracks() {
+    expect(responses).toHaveLength(1);
+    const { subtitles, spokenLanguage, error } = responses[0];
+    expect(error).toBe('');
+    expect(subtitles?.map((t) => t.language)).toEqual(['ja', 'en_from_ja', 'fr', 'en_from_fr']);
+    expect(subtitles?.some((t) => String(t.url).includes('previous'))).toBe(false);
+    expect(spokenLanguage).toBeUndefined();
+}
+
+test('a current player can still contain captions from the preceding video', async () => {
+    tracks = mixed;
+    request('mixed');
+    await jest.advanceTimersByTimeAsync(0);
+    expectCurrentTracks();
+});
+
+test('a stale caption cannot make an uninitialized player ready', async () => {
+    tracks = [stale, { ...manual, url: '/captions?v=fixture' }];
+    request('pending');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(responses[0].subtitles).toEqual([]);
+    expect(responses[0].spokenLanguage).toBeUndefined();
+});
+
+test.each(['android', 'context', 'stale android'])('filters mixed captions from the %s fallback', async (source) => {
+    tracks = [];
+    const payload = {
+        videoDetails: { videoId: 'fixture', title: 'Synthetic' },
+        captions: { playerCaptionsTracklistRenderer: { captionTracks: mixed } },
+    };
+    const previousConfig = window.ytcfg;
+    const android =
+        source === 'android'
+            ? payload
+            : {
+                  ...payload,
+                  captions: { playerCaptionsTracklistRenderer: { captionTracks: [stale] } },
+              };
+    const fetchFixture = jest.fn(async () => ({ status: 200, json: async () => android }) as Response);
+    try {
+        if (source !== 'context') {
+            window.ytcfg = { get: () => 'fixture' };
+            globalThis.fetch = fetchFixture;
+        }
+        if (source !== 'android') {
+            jest.mocked(decodePoToken).mockReturnValueOnce({ poToken: 'fixture', expires: new Date() });
+            jest.mocked(fetchPlayerContextForPage).mockResolvedValueOnce(payload);
+        }
+        request(source);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(fetchFixture).toHaveBeenCalledTimes(source === 'context' ? 0 : 1);
+        expectCurrentTracks();
+    } finally {
+        window.ytcfg = previousConfig;
+        globalThis.fetch = network;
+    }
 });
 
 test('discards a result after the player moves to another video', async () => {

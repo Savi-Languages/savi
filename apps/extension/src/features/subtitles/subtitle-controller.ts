@@ -14,6 +14,7 @@ import {
 } from '@/lib';
 import {
     AutoCopyableTracks,
+    type AsbplayerSettings,
     DictionaryTrack,
     SeekableTracks,
     SettingsProvider,
@@ -47,6 +48,9 @@ export default class SubtitleController {
      *  Pushed from settings by the binding; defaulted so the render loop is
      *  never reading undefined before the first settings refresh. */
     saviHoldSubtitleMs: number = DEFAULT_HOLD_MS;
+    saviTranslationDisplay: AsbplayerSettings['saviTranslationDisplay'] = 'paused';
+    translationTracks = new Set<number>();
+    private showingTranslations?: boolean;
     private readonly cueSelector = new DisplayCueSelector();
     private readonly presentation: SubtitleOverlayPresentation;
     subtitleAnnotations: SubtitleAnnotations;
@@ -171,6 +175,7 @@ export default class SubtitleController {
     }
 
     reset() {
+        this.translationTracks.clear();
         this.subtitles = [];
         this.subtitleFileNames = undefined;
         this.cacheHtml();
@@ -291,11 +296,27 @@ export default class SubtitleController {
             const shouldRenderOffset =
                 (showOffset && offset !== this.showingOffset) || (!showOffset && this.showingOffset !== undefined);
 
+            // Pause can change within a cue. Keep capture, timing and clipboard
+            // work tied to the original cues, and redraw only the overlay.
+            const showTranslations =
+                this.translationTracks.size === 0 ||
+                this.saviTranslationDisplay === 'always' ||
+                (this.saviTranslationDisplay === 'paused' && this.context.video.paused);
             if ((!showOffset && !this._displaySubtitles) || this._forceHideSubtitles || this.immersionHideSubtitles) {
                 this.presentation.hideSubtitles();
-            } else if (subtitlesAreNew || shouldRenderOffset || this.refreshCurrentSubtitle) {
+            } else if (
+                subtitlesAreNew ||
+                shouldRenderOffset ||
+                this.refreshCurrentSubtitle ||
+                this.showingTranslations !== showTranslations
+            ) {
                 if (this.refreshCurrentSubtitle) this.refreshCurrentSubtitle = false;
-                this.presentation.renderSubtitles(showingSubtitles);
+                this.showingTranslations = showTranslations;
+                this.presentation.renderSubtitles(
+                    showTranslations
+                        ? showingSubtitles
+                        : showingSubtitles.filter((s) => !this.translationTracks.has(s.track))
+                );
 
                 if (showOffset) {
                     this.presentation.showOffset(offset);

@@ -137,6 +137,7 @@ export async function refreshSettings(binding: VideoBinding) {
     binding.subtitleController.subtitleHtml = currentSettings.subtitleHtml;
 
     binding.subtitleController.saviHoldSubtitleMs = currentSettings.saviHoldSubtitleMs;
+    binding.subtitleController.saviTranslationDisplay = currentSettings.saviTranslationDisplay ?? 'paused';
     binding.subtitleController.subtitleAnnotations.settingsUpdated(currentSettings);
     binding.subtitleController.setSubtitleSettings(currentSettings);
     // Re-arm with the current toggle + target language (both may change).

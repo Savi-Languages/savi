@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkWorkspace } from "./guard.mjs";
+import { captions, translationPreference } from "./extension-captions.mjs";
 
 checkWorkspace();
 const web = createRequire(resolve("apps/web/package.json"));
@@ -43,23 +44,25 @@ async function expectImportedTheme(page, step) {
   const panel = page.locator("#misc-settings-panel");
   const light = panel.getByRole("radio", { name: "Light", exact: true });
   await expect(panel).toBeVisible();
-  await expect(light).toBeChecked().catch(async (error) => {
-    // Keep the diagnostic limited to synthetic yes/no values.
-    const state = await page.evaluate(async () => {
-      const saved = await chrome.storage.local.get(["tabName", "themeType"]);
-      const radio = document.querySelector(
-        '#misc-settings-panel input[type="radio"][value="light"]',
-      );
-      return {
-        storedTheme: saved.themeType === "light",
-        storedName: saved.tabName === "My study tab",
-        checked: radio?.checked,
-        initiallyChecked: radio?.defaultChecked,
-      };
+  await expect(light)
+    .toBeChecked()
+    .catch(async (error) => {
+      // Keep the diagnostic limited to synthetic yes/no values.
+      const state = await page.evaluate(async () => {
+        const saved = await chrome.storage.local.get(["tabName", "themeType"]);
+        const radio = document.querySelector(
+          '#misc-settings-panel input[type="radio"][value="light"]',
+        );
+        return {
+          storedTheme: saved.themeType === "light",
+          storedName: saved.tabName === "My study tab",
+          checked: radio?.checked,
+          initiallyChecked: radio?.defaultChecked,
+        };
+      });
+      console.error("Theme check", step, state);
+      throw error;
     });
-    console.error("Theme check", step, state);
-    throw error;
-  });
   const stored = await page.evaluate(() =>
     chrome.storage.local.get(["tabName", "themeType"]),
   );
@@ -251,6 +254,8 @@ try {
   await sites(page);
   await open("options.html#misc-settings");
   await roundTrip(page);
+  await open("options.html#savi-settings");
+  await translationPreference(page, expect);
   await open("options.html#about");
   const credits = page.locator("#about-panel details");
   await credits.locator("summary").click();
@@ -267,6 +272,16 @@ try {
     if (lang === "fi") await page.setViewportSize({ width: 390, height: 844 });
     await open("ftue-ui.html?lang=" + lang);
     await tutorial(page, lang);
+  }
+  assert.deepEqual(errors, []);
+  for (const theme of ["dark", "light"]) {
+    const fixture = await context.newPage();
+    fixture.on("pageerror", (error) => errors.push(error.message));
+    if (theme === "light") {
+      await fixture.setViewportSize({ width: 390, height: 844 });
+    }
+    await captions(fixture, build, expect, theme);
+    await fixture.close();
   }
   assert.deepEqual(errors, []);
 } finally {

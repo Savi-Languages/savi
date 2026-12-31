@@ -277,6 +277,7 @@ export const defaultSettings: AsbplayerSettings = {
     saviGlossing: true,
     saviSpotifyTranslations: false,
     saviHoldSubtitleMs: 2000,
+    saviTranslationDisplay: 'paused',
     saviHoverGloss: true,
     saviCloudUrl: 'https://savi.tianxiaocao.com',
     saviEncounterRecording: true,

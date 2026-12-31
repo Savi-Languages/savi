@@ -262,6 +262,7 @@ export interface SaviSettings {
      *  cue hasn't started. -1 (default) holds until the next cue; 0 disables;
      *  a positive value caps it in ms. See savi/hold-subtitle.ts. */
     readonly saviHoldSubtitleMs: number;
+    readonly saviTranslationDisplay: 'always' | 'paused' | 'off';
     // On-demand hover glossing: hover a subtitle word to reveal its translation
     // above it (any word, incl. known ones), and hold the line (pause) at its end
     // while the cursor is on the subtitle, resuming on mouse-out. Glossable
