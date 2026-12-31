@@ -52,9 +52,8 @@ export async function practicePlan(args, read) {
     }
     if (!grades.length)
       return fallback("No recent graded evidence for this word.");
-    const missed = grades.filter((g) => g.rating === 1);
-    if (!missed.length)
-      return fallback("No recent missed review for this word.");
+    const missed = grades.find((g) => g.rating === 1);
+    if (!missed) return fallback("No recent missed review for this word.");
     if (grades.some((g) => g.rating > 1))
       return fallback("Recent ratings differ. Check the intended meaning.");
     let example;
@@ -73,6 +72,8 @@ export async function practicePlan(args, read) {
       example = examples.rows.find(
         (e) =>
           e.title !== excludeTitle &&
+          // A translated homonym need not occur in the original passage.
+          e.matchedBy !== "Translation" &&
           e.quote.trim().length > 0 &&
           (goal === "reading" ||
             (e.hasAudioTiming === true &&
@@ -86,13 +87,26 @@ export async function practicePlan(args, read) {
       offset = examples.nextOffset;
     }
     if (!example)
-      return fallback("No suitable example in the matches checked.");
+      return fallback("No suitable source-language example was found.");
+    // Only claim repetition when a second distinct review backs it up.
+    // Keep retrieved instructions in the example, out of the activities.
+    const previous = grades.find((g) => g.occurredAtMs < missed.occurredAtMs);
+    const evidence = (grade) => ({
+      occurredAtMs: grade.occurredAtMs,
+      rating: grade.rating,
+    });
     return {
       goal,
       minutes,
-      activities,
-      reason: "Review this term in context after a missed flashcard.",
-      evidence: { occurredAtMs: missed[0].occurredAtMs, rating: 1 },
+      activities: [
+        { ...activities[0], replay: example.replay },
+        ...activities.slice(1),
+      ],
+      reason: previous
+        ? "At least two flashcard reviews showed a miss. Try it in context."
+        : "Review this term in context after a missed flashcard.",
+      evidence: evidence(missed),
+      ...(previous && { previousEvidence: evidence(previous) }),
       example,
       note: "This example may use a different sense of the word.",
     };

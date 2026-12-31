@@ -101,6 +101,12 @@ credentials, raw audio, filesystem paths or general-purpose request tool.
   flashcard as a reason to practice. It looks at up to five grades in the
   latest 25 activities for the term. If grades disagree or the session
   changes, the learner gets a general plan without private examples.
+  A second missed review at a different time can support a repeat
+  suggestion. In that case `previousEvidence` cites that review alongside
+  the latest `evidence`. Each includes only a timestamp and grade.
+  The first activity links to the selected example for learner approval.
+  A match found only in a translation stays available in search. The
+  planner skips it because the original line may lack the target word.
   It checks up to five pages for a suitable example. The app filters out
   the excluded title as displayed before counting matches. A listening
   exercise requires a confirmed recording range of at most one minute.

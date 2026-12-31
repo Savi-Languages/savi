@@ -127,10 +127,15 @@ test("coaching uses only approved history and excerpts", async ({
     });
     expect(listening.reason).not.toMatch(/repeat|failed to hear/i);
     expect(listening.example.replay).toContain("/moment/");
+    expect(listening.activities[0].replay).toBe(listening.example.replay);
+    expect(listening.previousEvidence).toBeUndefined();
     const reading = await plan("reading", 15);
     expect(reading.example.quote).toBe(listening.example.quote);
+    expect(reading.activities[0].replay).toBe(reading.example.replay);
+    expect(reading.activities[0].task).not.toBe(listening.activities[0].task);
     const changed = await plan("reading", 5, reading.example.title);
     expect(changed.example?.title).not.toBe(reading.example.title);
+    expect(changed.activities[0].replay).toBe(changed.example?.replay);
     expect(changed.example || changed.suggestion).toBeTruthy();
     expect(await history()).toEqual(before);
     const summary = await send("tools/call", {
@@ -149,9 +154,61 @@ test("coaching uses only approved history and excerpts", async ({
   }
 });
 
+async function confirmMoment(
+  page: Page,
+  origin: string,
+  link: string,
+  quote: string,
+) {
+  const replay = new URL(link);
+  expect(replay.origin).toBe("http://127.0.0.1:31791");
+  expect(replay.pathname).not.toContain("同じ");
+  const open = page.getByRole("button", { name: "Open cited moment" });
+  await expect(open).toHaveCount(0);
+  const confirmation = await page.context().newPage();
+  await confirmation.goto(origin + replay.pathname);
+  await expect(confirmation.locator("body")).not.toContainText(quote);
+  await confirmation
+    .getByRole("button", { name: "Show this moment in Soak" })
+    .click();
+  await expect(confirmation.locator("body")).toContainText("Return to");
+  await confirmation.close();
+  await expect(page.locator(".reading-reader")).toHaveCount(0);
+  await open.press("Enter");
+}
+
+test("a fifteen-minute listening plan opens its first activity", async ({
+  page,
+  baseURL,
+}) => {
+  const { link, errors, send, origin } = await connect(page, baseURL, true);
+  try {
+    const result = await send("tools/call", {
+      name: "practice_plan",
+      arguments: { query: "同じ言葉", minutes: 15, goal: "listening" },
+    });
+    expect(result.result.isError).toBe(false);
+    const { example, activities } = JSON.parse(result.result.content[0].text);
+    expect(example.startMs).toBe(10000);
+    expect(activities[0].replay).toBe(example.replay);
+    await confirmMoment(page, origin, activities[0].replay, example.quote);
+    await expect(page.locator(".reading-reader")).toHaveAttribute(
+      "data-mode",
+      "listen",
+      { timeout: 20000 },
+    );
+    await expect(page.locator(".reader-timeline input")).toHaveValue("0");
+    await expect(page.locator(".coast-listen-copy")).toContainText(
+      example.quote,
+    );
+    expect(errors).toEqual([]);
+  } finally {
+    link.close();
+  }
+});
+
 test("assistant citation opens the correct repeated recording", async ({
   page,
-  context,
   baseURL,
 }) => {
   const { link, errors, button, send, origin } = await connect(page, baseURL);
@@ -185,19 +242,7 @@ test("assistant citation opens the correct repeated recording", async ({
       matchedBy: "Text",
       hasAudioTiming: true,
     });
-    const replay = new URL(hit.replay);
-    expect(replay.origin).toBe("http://127.0.0.1:31791");
-    expect(replay.pathname).not.toContain("同じ");
-    await expect(button("Open cited moment")).toHaveCount(0);
-    const confirmation = await context.newPage();
-    await confirmation.goto(origin + replay.pathname);
-    await expect(confirmation.locator("body")).not.toContainText(hit.quote);
-    await confirmation
-      .getByRole("button", { name: "Show this moment in Soak" })
-      .click();
-    await expect(confirmation.locator("body")).toContainText("Return to");
-    await confirmation.close();
-    await button("Open cited moment").press("Enter");
+    await confirmMoment(page, origin, hit.replay, hit.quote);
     await expect(page.locator(".reading-reader")).toHaveAttribute(
       "data-mode",
       "listen",
