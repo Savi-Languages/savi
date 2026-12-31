@@ -74,6 +74,9 @@ export async function recoveryAlerts(page, expect) {
     );
     await button(dialog, "Copy report").click();
     await expect(dialog).toContainText("Clipboard unavailable");
+    await expect(dialog.getByText(/Clipboard unavailable/)).toBeInViewport({
+      ratio: 1,
+    });
     await expect(preview).toContainText("subtitles");
     await button(dialog, "Dismiss subtitles").click();
     await expect(preview).not.toContainText("subtitles");
@@ -236,6 +239,7 @@ export async function updateRecovery(chromium, options, expect) {
             }),
           );
           await button(page, "Later").click();
+          await expect(button(page, "Show deferred update")).toBeVisible();
           await page.reload();
           await button(page, "Show deferred update").click();
           await button(page, "Save position for update").click();

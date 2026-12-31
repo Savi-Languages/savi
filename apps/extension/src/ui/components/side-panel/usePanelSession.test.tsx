@@ -32,6 +32,8 @@ const response = (text = 'test') => ({
 const openPanel = async () => {
     const callbacks = new Set<(tabs: VideoTabModel[]) => void>();
     const extension = {
+        id: 'self',
+        asbplayers: [] as { id: string; tabId: number; sidePanel: boolean; videoPlayer: boolean }[],
         subscribeTabs(cb: (tabs: VideoTabModel[]) => void) {
             callbacks.add(cb);
             return () => {
@@ -68,6 +70,7 @@ const openPanel = async () => {
             return state;
         },
         sendMessage,
+        extension,
         set,
         render,
         notify: async (...tabs: VideoTabModel[]) => {
@@ -80,6 +83,25 @@ const openPanel = async () => {
         },
     };
 };
+
+test('opening the study panel in the active tab does not mistake itself for the companion', async () => {
+    const panel = await openPanel();
+    try {
+        const current = { id: 'self', tabId: 7, sidePanel: true, videoPlayer: false };
+        panel.extension.asbplayers = [current, { ...current, id: 'another-panel' }];
+        await panel.notify();
+        expect(panel.state.initializing).toBe(false);
+        expect(panel.state.viewingAsbplayer).toBeUndefined();
+        panel.extension.asbplayers = [
+            { ...current, sidePanel: false },
+            { ...current, id: 'companion', sidePanel: false },
+        ];
+        await panel.notify();
+        expect(panel.state.viewingAsbplayer?.id).toBe('companion');
+    } finally {
+        await panel.close();
+    }
+});
 
 test('opens the most recently synced track, with no playback command or duplicate request', async () => {
     const panel = await openPanel();

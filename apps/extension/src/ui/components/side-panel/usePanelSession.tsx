@@ -196,7 +196,9 @@ export function usePanelSession({ settings, extension }: Props) {
         }
 
         return extension.subscribeTabs(() => {
-            const asbplayer = extension.asbplayers?.find((a) => a.tabId === currentTabId && !a.videoPlayer);
+            const asbplayer = extension.asbplayers?.find(
+                (a) => a.tabId === currentTabId && a.id !== extension.id && !a.sidePanel && !a.videoPlayer
+            );
             if (asbplayer === undefined) {
                 setViewingAsbplayer(undefined);
                 return;

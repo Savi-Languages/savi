@@ -24,6 +24,10 @@ export default function PlayerHelp({ open, problems, dismiss, version, onClose, 
     const action = useRef<symbol | null>(null);
     const preview = report(version, problems);
     const copy = useRef<symbol | null>(null);
+    const copyFeedback = useRef<HTMLParagraphElement>(null);
+    useEffect(() => {
+        if (status) copyFeedback.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [status]);
     useEffect(() => {
         setStatus('');
         setFeedback(undefined);
@@ -105,7 +109,9 @@ export default function PlayerHelp({ open, problems, dismiss, version, onClose, 
                     >
                         Copy report
                     </Button>
-                    <Typography role="status">{status}</Typography>
+                    <Typography ref={copyFeedback} role="status" sx={{ scrollMarginBottom: 8 }}>
+                        {status}
+                    </Typography>
                 </Stack>
             </DialogContent>
             <DialogActions>
