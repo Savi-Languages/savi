@@ -174,6 +174,38 @@ export function definitionHints(
   return hints;
 }
 
+// A search index offset isn't a source-text offset. Folding kana and
+// whitespace can change the length of the entire prefix. Resolve an anchor
+// only for the few long quotes being returned, never for the full library.
+export function passageAnchor(line: PassageMatch, query: string) {
+  const needle = searchKey(query);
+  let at = line.surface.indexOf(needle);
+  if (line.match === "Pattern") {
+    at = line.surface.indexOf(needle.split("...")[0].trim());
+  } else if (line.match === "Base form" && at < 0) {
+    const { forms, japanese } = conjugations(needle);
+    const variants = /^es(-|$)/i.test(line.lang)
+      ? line.lemmas.filter((word) => forms.has(word))
+      : /^ja(-|$)/i.test(line.lang)
+        ? japanese
+        : [];
+    for (const form of variants) {
+      const hit = line.surface.indexOf(form);
+      if (hit >= 0 && (at < 0 || hit < at)) at = hit;
+    }
+  }
+  // Translations and readings may have no aligned span in the source.
+  if (at < 0) return 0;
+  let low = 0;
+  let high = line.text.length;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (searchKey(line.text.slice(0, mid)).length <= at) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
 export function searchPassages(
   lines: readonly Passage[],
   query: string,

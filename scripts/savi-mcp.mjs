@@ -119,6 +119,14 @@ function analyze(text, offset) {
 const timeMs = (value) =>
   Number.isSafeInteger(value) && value >= 0 ? value : null;
 
+const citationMatches = new Set([
+  "Text",
+  "Pattern",
+  "Base form",
+  "Reading",
+  "Translation",
+]);
+
 function project(name, value, offset) {
   const rows = value.rows.slice(0, 5).map((row) => {
     if (name === "word_history")
@@ -136,6 +144,7 @@ function project(name, value, offset) {
     return {
       title: row.title.slice(0, 120),
       quote: row.quote.slice(0, 360),
+      matchedBy: citationMatches.has(row.matchedBy) ? row.matchedBy : undefined,
       hasAudioTiming:
         typeof row.hasAudioTiming === "boolean"
           ? row.hasAudioTiming

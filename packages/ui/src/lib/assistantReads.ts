@@ -4,7 +4,11 @@ import { subscribeKnowledge } from "./knowledgeChanges";
 import { hasAudioTiming } from "./reading";
 import { localPassages, passageDestination } from "./libraryPassages";
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
-import { searchPassages } from "./transcriptSearch";
+import {
+  passageAnchor,
+  searchPassages,
+  type PassageMatch,
+} from "./transcriptSearch";
 import { historyCache, timeline } from "./wordHistory";
 
 export const categories = {
@@ -41,9 +45,10 @@ export function recoveryFor(name: Category, error: unknown) {
   return "summary";
 }
 
-function excerpt(text: string, query: string) {
+function excerpt(line: PassageMatch, query: string) {
+  const { text } = line;
   if (text.length <= 360) return text;
-  const at = text.indexOf(query);
+  const at = passageAnchor(line, query);
   let start = Math.max(0, Math.min(text.length - 360, at - 100));
   if (/[\uDC00-\uDFFF]/u.test(text[start])) start++;
   const end = start + 360;
@@ -180,7 +185,8 @@ export function assistantSession(lang: string, allowed: Access) {
         rows.push({
           ref,
           title,
-          quote: excerpt(line.text, query),
+          quote: excerpt(line, query),
+          matchedBy: line.match,
           hasAudioTiming: hasAudioTiming(line),
           startMs: line.sourceCue?.startMs ?? line.startMs ?? null,
           endMs: line.sourceCue?.endMs ?? line.endMs ?? null,

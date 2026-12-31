@@ -127,6 +127,50 @@ it("keeps the matched word visible even late in a long line", async () => {
   session.revoke();
 });
 
+it.each([
+  ["ねこ", "朝".repeat(450), "ネコ", "Text", "ja"],
+  ["猫", "　".repeat(450), "猫", "Text", "ja"],
+  ["カフェ", "㍻".repeat(310), "ｶﾌｪ", "Text", "ja"],
+  ["ベンチ", "ﾍﾞ".repeat(380), "ﾍﾞﾝﾁ", "Text", "ja"],
+  ["a café", "x   ".repeat(300), "Ａ   Cafe\u0301", "Text", "en"],
+  ["春…秋", "🌷".repeat(240), "春と夏と秋", "Pattern", "ja"],
+  ["食べる", "朝".repeat(470), "食べた", "Base form", "ja"],
+  ["hablar", "ayer ".repeat(100), "hablamos", "Base form", "es"],
+])(
+  "quotes the original match for %s in a long cue",
+  async (term, prefix, expected, matchedBy, lang) => {
+    const source = track("Long");
+    const text = prefix + expected + "🌿".repeat(225);
+    const line = indexPassage(
+      {
+        text,
+        sourceCue: { index: 12, startMs: 18000, endMs: 19000 },
+        startMs: 4000,
+        endMs: 5000,
+      },
+      2,
+      lang,
+    );
+    source.lines = [line];
+    data.library.mockResolvedValueOnce({ sources: [source] });
+    const session = assistantSession(lang, { ...denied, search_library: true });
+    const answer = await session.read({ ...query, query: term });
+    const row = answer!.rows[0] as { quote: string; ref: string };
+    expect(row.quote).toContain(expected);
+    expect(text).toContain(row.quote);
+    expect(row.quote.length).toBeLessThanOrEqual(360);
+    expect(row.quote).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/u);
+    expect(row).toMatchObject({ matchedBy, startMs: 18000, endMs: 19000 });
+    await session.citation(row.ref)!();
+    expect(data.open).toHaveBeenCalledWith(
+      expect.anything(),
+      source,
+      expect.objectContaining({ index: 2, startMs: 4000, text }),
+    );
+    session.revoke();
+  },
+);
+
 it("revokes references even if the first learner signs back in", async () => {
   data.library.mockResolvedValue({ sources: [track("Night")] });
   const session = assistantSession("ja", { ...denied, search_library: true });

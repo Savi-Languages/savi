@@ -160,6 +160,7 @@ test("search returns up to five citations and a next offset", async () => {
     ref: randomUUID(),
     title: "Show",
     quote: "猫",
+    matchedBy: i === 0 ? "Reading" : "private",
     startMs: 4000 * i,
     endMs: 4000 * i + 500,
     hasAudioTiming: i !== 0,
@@ -179,6 +180,8 @@ test("search returns up to five citations and a next offset", async () => {
   assert.equal(second.rows.length, 2);
   assert.equal(second.nextOffset, null);
   assert.equal(first.rows[0].hasAudioTiming, false);
+  assert.equal(first.rows[0].matchedBy, "Reading");
+  assert.equal(first.rows[1].matchedBy, undefined);
   assert.equal(first.rows[1].hasAudioTiming, true);
   assert.equal(second.rows[0].startMs, 20000);
   assert.ok(second.rows[0].replay.endsWith(rows[5].ref));

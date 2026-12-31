@@ -18,6 +18,23 @@ For [Codex](https://developers.openai.com/codex/mcp/) run
 codex mcp add soak -- node C:/path/to/savi/scripts/savi-mcp.mjs
 ```
 
+To use private reads with Codex, add the following line under
+`[mcp_servers.soak]` in your personal Codex configuration. Start Codex
+with the temporary variable set in its environment. Only the variable
+name belongs in the configuration.
+
+```toml
+env_vars = ["SAVI_MCP_PAIR"]
+```
+
+For Claude Code, register the server in the current local project and
+check that it connects.
+
+```powershell
+claude mcp add --scope local soak -- node C:/path/to/savi/scripts/savi-mcp.mjs
+claude mcp list
+```
+
 For [Claude Desktop](https://modelcontextprotocol.io/quickstart/user)
 merge the following entry into the local MCP server settings and restart
 the client.
@@ -49,7 +66,9 @@ already delivered to a client.
 2. Give the local adapter process the code in its `SAVI_MCP_PAIR`
    environment variable using the client's private environment settings.
    Keep this value out of chats, source control, logs and shared settings.
-   Restart the adapter, choose **Connect**, and keep the page open.
+   Restart the adapter. Wait for the client to list the Soak tools,
+   choose **Connect** and keep the page open. Wait for the connected
+   status in Soak before asking for private results.
 3. Choose **Revoke access** to stop. Leaving the page or changing accounts
    also ends access. Remove the temporary environment value afterwards.
 
@@ -60,6 +79,10 @@ credentials, raw audio, filesystem paths or general-purpose request tool.
 
 - Library search returns at most five local matches at a time. Each has a
   title, up to 360 characters of quoted text and a temporary replay link.
+  `matchedBy` explains whether the search used text, a pattern, a base
+  form, a reading or a translation. Long quotes keep the original
+  spelling near a matched surface. A reading or translation can match
+  a line without the literal query appearing in the quotation.
   Times are in milliseconds on the original recording or book timeline.
   A subtitle may have a timestamp even if its audio was never captured.
   `hasAudioTiming` tells you whether the reader has a timed audio range.
@@ -108,9 +131,13 @@ Run the UI suite with
 `pnpm --filter @savi/ui exec vitest run assistantReads AssistantAccess`.
 From `apps/web`, run the loopback check with
 `pnpm exec playwright test app/assistant-access.spec.ts --project=desktop`.
-It uses synthetic recordings and a temporary local adapter. These tests
-exercise the transport and app logic. Native client onboarding still
-needs verification on installed clients with disposable profiles.
+It uses synthetic recordings and a temporary local adapter. To check a
+client end to end, use a disposable profile and at least seven synthetic
+lines with the same word. Enable only transcript excerpts and search
+for the word. Expect five hits, then two with `offset: 5`. Check that
+the last link opens the right line only after both confirmations.
+Verify that an absent word has no hits, history and summary stay denied,
+and dictionary lookup still works after revoking access.
 
 ## Voluntary coach trial
 

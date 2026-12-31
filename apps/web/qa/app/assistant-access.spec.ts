@@ -182,6 +182,7 @@ test("assistant citation opens the correct repeated recording", async ({
     expect(hit).toMatchObject({
       startMs: 18000,
       quote: "同じ言葉をもう一度。",
+      matchedBy: "Text",
       hasAudioTiming: true,
     });
     const replay = new URL(hit.replay);
