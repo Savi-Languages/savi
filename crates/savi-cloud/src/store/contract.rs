@@ -177,6 +177,10 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<crate::watch_shelf::Page> {
         Ok(query.in_memory(self.watch_review_list(user).await?, now))
     }
+    async fn known_review_items(
+        &self,
+        user: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>>;
     async fn saved_review_items(
         &self,
         user: &str,

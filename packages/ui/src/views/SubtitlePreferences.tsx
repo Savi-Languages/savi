@@ -7,6 +7,7 @@ import {
 } from "../lib/useSubtitleReviewPreferences";
 import { SheetAction } from "./SheetAction";
 import SubtitleDecisions from "./SubtitleDecisions";
+import SubtitleKnown from "./SubtitleKnown";
 import "../coast/subtitles.css";
 
 export default function SubtitlePreferences({
@@ -18,7 +19,7 @@ export default function SubtitlePreferences({
 }) {
   const preferences = useSubtitleReviewPreferences();
   const { values, disabled, error, reload, save } = preferences;
-  const [panel, setPanel] = useState<"activity" | "">("");
+  const [panel, setPanel] = useState<"activity" | "known" | "">("");
   const toggle = (
     setting: SubtitleReviewToggle,
     title: string,
@@ -75,6 +76,9 @@ export default function SubtitlePreferences({
       <SheetAction icon="clock" onClick={() => setPanel("activity")}>
         AI activity and decisions
       </SheetAction>
+      <SheetAction icon="check" onClick={() => setPanel("known")}>
+        Words marked known
+      </SheetAction>
       {downloadReviews && (
         <>
           <h3>Offline access</h3>
@@ -82,6 +86,9 @@ export default function SubtitlePreferences({
             Download saved reviews
           </SheetAction>
         </>
+      )}
+      {panel === "known" && (
+        <SubtitleKnown lang={lang} close={() => setPanel("")} />
       )}
       {panel === "activity" && (
         <SubtitleDecisions

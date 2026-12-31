@@ -156,6 +156,20 @@ export function serveReviewStudy(
       ({ id }) => path === `/v2/watch-review/${encodeURIComponent(id)}`,
     );
     if (old) {
+      if (body.rating === "undo_known" && old.feedback === "already_known") {
+        const restored: WatchReviewItem = {
+          ...old,
+          feedback: null,
+          state: old.admittedAtMs == null ? "candidate" : "scheduled",
+        };
+        fixture.items = fixture.items.map((item) =>
+          item.id === old.id ? restored : item,
+        );
+        if (new URLSearchParams(location.search).has("knownSubtitle")) {
+          sessionStorage.setItem("qa.undo-known", old.id);
+        }
+        return respond(restored);
+      }
       if (replayGrade) {
         // A lost response after the synthetic server committed the rating.
         // Keep the receipt across a reload to detect a second action ID.

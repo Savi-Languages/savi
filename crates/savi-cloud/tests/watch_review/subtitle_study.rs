@@ -148,6 +148,76 @@ async fn known_subtitle_cannot_return_to_review_from_a_different_cue() {
     known_after_admission(&app).await;
 }
 
+async fn reopened_known(store: std::sync::Arc<dyn savi_cloud::store::Store>) {
+    use super::fixtures::app_with_store;
+    let owner = format!("sv90-{}", Uuid::new_v4());
+    let user = format!("Bearer dev:{owner}");
+    let other = format!("Bearer dev:sv90-{}", Uuid::new_v4());
+    let path = format!("{ROOT}?known=true");
+    let id = Uuid::new_v4().to_string();
+    let mut point = item();
+    point["id"] = json!(id);
+    point["createdAtMs"] = json!(1);
+    point["dueAtMs"] = json!(2);
+    point["lineEndMs"] = json!(3500);
+    point["dismissed"] = json!(false);
+    point["state"] = json!("scheduled");
+    point["admittedAtMs"] = json!(1);
+    point["bookmarked"] = json!(false);
+    point["learningPoint"] = json!({
+        "id":"sv90-point", "term":"手間取る",
+        "meaning":"Took longer than expected", "forms":["手間取る","手間取った"]
+    });
+    store
+        .watch_review_save(&owner, serde_json::from_value(point).unwrap())
+        .await
+        .unwrap();
+    let app = app_with_store(store.clone(), None);
+    let ok = StatusCode::OK;
+    let (status, rows) = req(&app, &user, "GET", &path, Value::Null).await;
+    assert_eq!(status, ok);
+    assert_eq!(rows["items"], json!([]));
+    // The extension reuses the admitted target at the exact source cue.
+    assert_eq!(select(&app, &user, 2000, "ja").await, id);
+    apply(&app, &user, &id, "already_known", Uuid::new_v4(), ok).await;
+    drop(app);
+    let app = app_with_store(store, None);
+    for hidden in [
+        ROOT,
+        "/v2/watch-review?saved=true",
+        "/v2/watch-review?saved=true&known=true",
+    ] {
+        let (status, rows) = req(&app, &user, "GET", hidden, Value::Null).await;
+        assert_eq!(status, ok);
+        assert_eq!(rows["items"], json!([]));
+    }
+    let (status, rows) = req(&app, &user, "GET", &path, Value::Null).await;
+    assert_eq!(status, ok);
+    assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["items"][0]["id"], id);
+    assert_eq!(rows["items"][0]["feedback"], "already_known");
+    let (_, rows) = req(&app, &other, "GET", &path, Value::Null).await;
+    assert_eq!(rows["items"], json!([]));
+    let receipt = Uuid::new_v4();
+    for _ in 0..2 {
+        let row = apply(&app, &user, &id, "undo_known", receipt, ok).await;
+        assert_eq!(row["state"], "scheduled");
+        assert_eq!(row["admittedAtMs"], 1);
+        assert_eq!(row["bookmarked"], false);
+        assert!(row["feedback"].is_null());
+    }
+    let (_, rows) = req(&app, &user, "GET", &path, Value::Null).await;
+    assert_eq!(rows["items"], json!([]));
+    let (_, rows) = req(&app, &user, "GET", ROOT, Value::Null).await;
+    assert_eq!(rows["items"][0]["id"], id);
+}
+
+#[tokio::test]
+async fn undo_known_after_reopening_without_a_bookmark() {
+    use savi_cloud::store::InMemoryStore;
+    reopened_known(std::sync::Arc::new(InMemoryStore::default())).await;
+}
+
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_retries_and_known_subtitles_match_memory() {
@@ -156,7 +226,9 @@ async fn postgres_retries_and_known_subtitles_match_memory() {
     let Some((_, store)) = migrated_test_store().await else {
         return;
     };
-    let app = app_with_store(std::sync::Arc::new(store), None);
+    let store = std::sync::Arc::new(store);
+    reopened_known(store.clone()).await;
+    let app = app_with_store(store, None);
     interrupted(&app).await;
     known_at_another_cue(&app).await;
     known_after_admission(&app).await;

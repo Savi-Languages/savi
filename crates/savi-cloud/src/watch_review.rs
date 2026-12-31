@@ -68,6 +68,53 @@ pub struct WatchItem {
     pub feedback: Option<String>,
 }
 
+pub(crate) enum ReviewSelection {
+    Saved,
+    Known,
+}
+
+impl ReviewSelection {
+    pub(crate) fn includes(&self, item: &mut WatchItem, retired: bool) -> bool {
+        match self {
+            Self::Saved => !retired && is_saved(item),
+            Self::Known => {
+                if item.learning_kind != "vocabulary"
+                    || item.feedback.as_deref() != Some("already_known")
+                    || item.focus.trim().is_empty()
+                {
+                    return false;
+                }
+                if retired {
+                    hide_retired_source(item);
+                }
+                true
+            }
+        }
+    }
+}
+
+// A mark outlives its source and still blocks admission at another cue.
+// Keep it correctable without returning a retired transcript or schedule.
+// Only apply to the response copy, after folding or persisting actions.
+pub(crate) fn hide_retired_source(item: &mut WatchItem) {
+    item.episode_id.clear();
+    item.show.clear();
+    item.episode_title.clear();
+    item.line_text.clear();
+    item.context.clear();
+    item.meaning.clear();
+    item.reason.clear();
+    item.line_start_ms = 0;
+    item.line_end_ms = 0;
+    item.text_timing = "untimed".into();
+    item.bookmarked = Some(false);
+    item.learning_point = None;
+    item.schedule = None;
+    item.admitted_at_ms = None;
+    item.due_at_ms = 0;
+    item.dismissed = true;
+}
+
 pub(crate) fn is_saved(item: &WatchItem) -> bool {
     item.bookmarked.unwrap_or_else(|| {
         !item.dismissed
@@ -197,6 +244,7 @@ impl ReviewScope<'_> {
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
     pub saved: Option<bool>,
+    pub known: Option<bool>,
     pub previous: Option<String>,
 }
 
@@ -205,6 +253,15 @@ pub async fn list(
     AuthUser(user): AuthUser,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // A confirmed learning point is hidden from normal practice. Keep an
+    // explicit way to correct the decision even without a bookmark.
+    if query.known == Some(true) {
+        let mut items = s.store.known_review_items(&user).await?;
+        if query.saved == Some(true) {
+            items.retain(is_saved);
+        }
+        return Ok(Json(serde_json::json!({"items": items})));
+    }
     if query.saved == Some(true) {
         let items = s.store.saved_review_items(&user).await?;
         return Ok(Json(serde_json::json!({"items": items})));

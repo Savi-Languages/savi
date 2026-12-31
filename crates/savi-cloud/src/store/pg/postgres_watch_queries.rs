@@ -152,11 +152,29 @@ pub(in crate::store) async fn saved_review_items(
     store: &PgStore,
     user: &str,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    selected_items(store, user, crate::watch_review::ReviewSelection::Saved)
+        .await
+}
+
+pub(in crate::store) async fn known_review_items(
+    store: &PgStore,
+    user: &str,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    selected_items(store, user, crate::watch_review::ReviewSelection::Known)
+        .await
+}
+
+async fn selected_items(
+    store: &PgStore,
+    user: &str,
+    select: crate::watch_review::ReviewSelection,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
     let mut items = review_rows(store, user).await?;
     let retired =
         retired_ids(&mut *store.pool.acquire().await?, user, None).await?;
-    items.retain(|item| {
-        !retired.contains(&item.id) && crate::watch_review::is_saved(item)
+    items.retain_mut(|item| {
+        let hidden = retired.contains(&item.id);
+        select.includes(item, hidden)
     });
     Ok(items)
 }

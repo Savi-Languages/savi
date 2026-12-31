@@ -83,16 +83,46 @@ pub(in crate::store) async fn watch_review_action(
     )
     .map_err(anyhow::Error::msg)?
     {
+        if action.action == "undo_known"
+            && source_retired(&mut tx, user, &items[index]).await?
+        {
+            crate::watch_review::hide_retired_source(&mut items[index]);
+        }
         return Ok(Some(items[index].clone()));
     }
+    let hidden = source_retired(&mut tx, user, &items[index]).await?;
     anyhow::ensure!(
-        !source_retired(&mut tx, user, &items[index]).await?
+        !hidden
             || matches!(
                 action.action.as_str(),
                 "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
             ),
         "The source transcript changed; sync reviews before continuing"
     );
+    // Ignore retired schedules only for the duplicate practice check.
+    // The daily limit and explicit Known decisions still apply.
+    if action.action == "admit" {
+        let ids: Vec<_> = items
+            .iter()
+            .filter(|i| {
+                i.id != action.item_id
+                    && !i.dismissed
+                    && i.state == "scheduled"
+                    && i.lang == items[index].lang
+                    && i.learning_kind == items[index].learning_kind
+                    && i.meaning.trim() == items[index].meaning.trim()
+            })
+            .map(|i| i.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            let retired = retired_ids(&mut tx, user, Some(&ids)).await?;
+            for other in &mut items {
+                if retired.contains(&other.id) {
+                    other.dismissed = true;
+                }
+            }
+        }
+    }
     crate::watch_review::check_admission(
         &items,
         &actions,
@@ -167,6 +197,9 @@ pub(in crate::store) async fn watch_review_action(
         }
     }
     tx.commit().await?;
+    if hidden && action.action == "undo_known" {
+        crate::watch_review::hide_retired_source(&mut items[index]);
+    }
     Ok(Some(items[index].clone()))
 }
 

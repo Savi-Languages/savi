@@ -358,6 +358,44 @@ long English text wrapping inside a narrow review card.</p></div></div>`;
   const identityKey = (await identitySettingKey("sample-targets")).split(
     ".",
   )[1];
+  if (new URLSearchParams(location.search).has("knownSubtitle")) {
+    const known: WatchReviewItem = {
+      ...base,
+      id: "known-first",
+      kind: "bookmark",
+      feedback: "already_known",
+      state: "bookmark",
+      focus: "海",
+      meaning: "sea",
+      show: "A walk",
+      episodeTitle: "A walk along the coast in the early morning",
+      lineText: "海だ。",
+      lineStartMs: 18000,
+      lineEndMs: 20000,
+      bookmarked: false,
+    };
+    items = [
+      known,
+      {
+        ...known,
+        id: "known-second",
+        lineStartMs: 30000,
+        lineEndMs: 32000,
+        admittedAtMs: 100,
+        bookmarked: true,
+      },
+      {
+        ...known,
+        id: "known-phrase",
+        focus: "海辺を散歩する",
+        meaning: "walk by the sea",
+        reason: "Saved phrase",
+        lineText: "海辺を散歩する。",
+        lineStartMs: 42000,
+        lineEndMs: 45000,
+      },
+    ].filter((row) => row.id !== sessionStorage.getItem("qa.undo-known"));
+  }
   const pipelineQa = new URLSearchParams(location.search).has("pipeline");
   const nativeFetch = globalThis.fetch.bind(globalThis);
   const morningReview = new Date().setHours(8, 0, 0, 0);

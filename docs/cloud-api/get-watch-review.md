@@ -29,6 +29,23 @@ it is not dismissed and either its `kind` is `bookmark` or its `state`
 is `bookmark` or `scheduled`. Use the [bookmark actions](./put-watch-review-id.md)
 to change the flag independently of the review schedule.
 
+## Explicit Known decisions
+
+`GET /v2/watch-review?known=true` returns `items` for the signed-in account
+across languages, including unbookmarked vocabulary confirmations that
+normal practice hides. It ignores `previous`. Combining it with `saved=true`
+returns the intersection. Filter by the active language before displaying.
+
+Each occurrence has its own ID. Send `undo_known` to that ID to correct it.
+Other occurrences can still keep the same word marked known. This preserves
+the bookmark and resumes any previous admission. A word without a previous
+admission returns to candidate status.
+
+A retired source can still have a blocking decision. In the Known list and
+the corresponding undo response, an empty `episodeId` indicates that only
+the decision remains available. Source, context and scheduling details are
+withheld. Never turn this entry into a bookmark or a practice card.
+
 ## Conditional polling
 
 Optional `previous` carries the last account/backend-scoped revision. If unchanged, items and aiDecisions are omitted; compact job progress and worker status remain. Clients retain their acknowledged item list. A knowledge or item/action/source change invalidates the revision.

@@ -52,6 +52,7 @@ class StudyProgress {
   private synced = 0;
   private loading?: Promise<void>;
   private changes = new Map<string, WatchReviewItem>();
+  private corrections = new Set<string>();
   private listeners = new Set<() => void>();
   private ongoing = new Map<string, Promise<WatchReviewItem>>();
   private attempts = new Map<string, string>();
@@ -115,6 +116,14 @@ class StudyProgress {
     if (this.loading) this.changes.set(row.id, row);
     this.publish();
   }
+  // Unlike a bookmark toggle, explicit feedback can restore an admission
+  // that the previous review read hid as already covered.
+  confirmDecision(row: WatchReviewItem) {
+    this.check();
+    this.savedOnly.delete(row.id);
+    if (this.loading) this.corrections.add(row.id);
+    this.confirm(row);
+  }
   get checking() {
     return !this.synced && !!this.loading;
   }
@@ -161,12 +170,16 @@ class StudyProgress {
         }
         // A delayed read cannot undo a local save acknowledged during that
         // request.
-        for (const row of this.changes.values()) this.index(row);
+        for (const row of this.changes.values()) {
+          if (this.corrections.has(row.id)) this.savedOnly.delete(row.id);
+          this.index(row);
+        }
         this.synced = Date.now();
       })
       .finally(() => {
         this.loading = undefined;
         this.changes.clear();
+        this.corrections.clear();
         this.publish();
       });
     if (this.checking) this.publish();

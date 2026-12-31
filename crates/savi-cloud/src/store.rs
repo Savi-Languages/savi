@@ -297,7 +297,7 @@ impl InMemoryStore {
 impl InMemoryStore {
     fn watch_review_snapshot(
         &self,
-        saved_only: bool,
+        select: Option<crate::watch_review::ReviewSelection>,
         user: &str,
         scope: Option<crate::watch_review::ReviewScope<'_>>,
     ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
@@ -319,13 +319,15 @@ impl InMemoryStore {
                 .unwrap_or(&[]),
         );
         let retired = memory_retired(&inner, user);
-        rows.retain(|item| {
-            !retired.contains(
+        rows.retain_mut(|item| {
+            let hidden = retired.contains(
                 &crate::review_pipeline::content::item_source_key(item),
-            )
+            );
+            select
+                .as_ref()
+                .map_or(!hidden, |s| s.includes(item, hidden))
         });
-        if saved_only {
-            rows.retain(crate::watch_review::is_saved);
+        if select.is_some() {
             return Ok(rows);
         }
         let known = memory_knowledge(&inner, user, &[]);

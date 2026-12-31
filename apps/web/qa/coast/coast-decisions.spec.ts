@@ -2,6 +2,44 @@ import { expect, test } from "@playwright/test";
 
 const url = "/qa/?surface=menu&flashcardLibrary&decisions";
 
+test("undo one subtitle mark from a fresh session", async ({ page }, info) => {
+  await page.addInitScript(
+    (dark) => localStorage.setItem("soak.appearance", dark ? "dark" : "light"),
+    info.project.name === "desktop",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/qa/?surface=menu&flashcardLibrary&knownSubtitle");
+  const open = async () => {
+    for (const name of [
+      "Review options",
+      "Words from subtitles",
+      "Words marked known",
+    ])
+      await page.getByRole("button", { name, exact: true }).click();
+    return page.getByRole("dialog", { name: "Words marked known" });
+  };
+  const list = await open();
+  const marks = list.getByRole("article");
+  await expect(marks).toHaveCount(3);
+  await page.screenshot({ path: info.outputPath("known-list.png") });
+  await list.getByRole("searchbox").fill("sea");
+  await expect(marks).toHaveCount(3);
+  await list.getByRole("searchbox").fill("散歩");
+  await expect(marks).toHaveCount(1);
+  await list.getByRole("searchbox").clear();
+  await marks
+    .filter({ hasText: "0:18" })
+    .getByRole("button", { name: "Undo Known" })
+    .press("Enter");
+  await expect(list.getByRole("status")).toContainText("Another occurrence");
+  await expect(marks).toHaveCount(2);
+  await page.reload();
+  const reopened = await open();
+  await expect(reopened.getByRole("article")).toHaveCount(2);
+  await expect(reopened).not.toContainText("0:18");
+  await expect(reopened).toContainText("0:30");
+});
+
 test("subtitle options persist writes and undo failed changes", async ({
   page,
 }) => {

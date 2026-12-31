@@ -169,6 +169,7 @@ impl_store_backends! {
             ) -> Result<HashSet<String>>;
             watch_context_recent(user: &str) -> Result<Vec<String>>;
             saved_review_items(user: &str) -> Result<Vec<watch::WatchItem>>;
+            known_review_items(user: &str) -> Result<Vec<watch::WatchItem>>;
             watch_review_list(user: &str) -> Result<Vec<watch::WatchItem>>;
             watch_review_scoped(
                 user: &str,

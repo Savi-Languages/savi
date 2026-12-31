@@ -173,6 +173,80 @@ async fn content_revision_contract(s: &dyn Store, user: &str) {
         .unwrap();
     s.review_publish(user, &upgraded.id, 112).await.unwrap();
     assert_eq!(s.watch_review_list(user).await.unwrap().len(), 1);
+    let current = s.watch_review_list(user).await.unwrap().remove(0);
+    let deleted = ContentCommit {
+        expected_revision: 4,
+        ..deleted
+    };
+    s.review_commit_content(user, &deleted)
+        .await
+        .unwrap()
+        .unwrap();
+    retired_known(s, user, current).await;
+}
+
+async fn retired_known(
+    s: &dyn Store,
+    user: &str,
+    current: savi_cloud::watch_review::WatchItem,
+) {
+    use savi_cloud::watch_review::WatchAction;
+    let action = |name: &str| WatchAction {
+        id: uuid::Uuid::new_v4(),
+        item_id: current.id.clone(),
+        action: name.into(),
+        at_ms: 113,
+    };
+    s.watch_review_action(user, action("already_known"), 20)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(s.watch_review_list(user).await.unwrap().is_empty());
+    assert!(s.saved_review_items(user).await.unwrap().is_empty());
+    let marks = s.known_review_items(user).await.unwrap();
+    assert_eq!(marks.len(), 1);
+    let mark = &marks[0];
+    assert_eq!(mark.id, current.id);
+    assert_eq!(mark.focus, current.focus);
+    assert!(mark.line_text.is_empty() && mark.context.is_empty());
+    assert!(mark.episode_id.is_empty() && mark.meaning.is_empty());
+    assert!(mark.learning_point.is_none() && mark.schedule.is_none());
+    let mut other = current.clone();
+    other.id = uuid::Uuid::new_v4().to_string();
+    other.episode_id = "next-episode".into();
+    other.learning_point = None;
+    other.kind = "bookmark".into();
+    other.state = "candidate".into();
+    other.admitted_at_ms = None;
+    other.schedule = None;
+    let admit = WatchAction {
+        item_id: other.id.clone(),
+        ..action("admit")
+    };
+    s.watch_review_save(user, other).await.unwrap();
+    let blocked = s
+        .watch_review_action(user, admit.clone(), 20)
+        .await
+        .err()
+        .expect("the retired mark must still block this word");
+    assert!(blocked.to_string().contains("already marked known"));
+    let undo = action("undo_known");
+    for _ in 0..2 {
+        let row = s
+            .watch_review_action(user, undo.clone(), 20)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.line_text.is_empty() && row.context.is_empty());
+        assert!(row.feedback.is_none());
+    }
+    assert!(s.known_review_items(user).await.unwrap().is_empty());
+    let added = s
+        .watch_review_action(user, admit, 20)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(added.state, "scheduled");
 }
 
 #[tokio::test]

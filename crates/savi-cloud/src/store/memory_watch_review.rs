@@ -88,20 +88,34 @@ pub(super) async fn watch_review_list(
     store
         .review_snapshot_reads
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    store.watch_review_snapshot(false, user, None)
+    store.watch_review_snapshot(None, user, None)
 }
 pub(super) async fn saved_review_items(
     store: &InMemoryStore,
     user: &str,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    store.watch_review_snapshot(true, user, None)
+    store.watch_review_snapshot(
+        Some(crate::watch_review::ReviewSelection::Saved),
+        user,
+        None,
+    )
+}
+pub(super) async fn known_review_items(
+    store: &InMemoryStore,
+    user: &str,
+) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    store.watch_review_snapshot(
+        Some(crate::watch_review::ReviewSelection::Known),
+        user,
+        None,
+    )
 }
 pub(super) async fn watch_review_scoped(
     store: &InMemoryStore,
     user: &str,
     scope: crate::watch_review::ReviewScope<'_>,
 ) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
-    store.watch_review_snapshot(false, user, Some(scope))
+    store.watch_review_snapshot(None, user, Some(scope))
 }
 pub(super) async fn watch_review_is_bookmark(
     store: &InMemoryStore,
@@ -173,6 +187,10 @@ pub(super) async fn watch_review_action(
     let Some(index) = rows.iter().position(|i| i.id == action.item_id) else {
         return Ok(None);
     };
+    let hidden = retired.contains(
+        &crate::review_pipeline::content::item_source_key(&rows[index]),
+    );
+    let hide = hidden && action.action == "undo_known";
     if crate::watch_review::action_already_applied(
         &rows[index],
         &rows,
@@ -181,17 +199,33 @@ pub(super) async fn watch_review_action(
     )
     .map_err(anyhow::Error::msg)?
     {
+        if hide {
+            crate::watch_review::hide_retired_source(&mut rows[index]);
+        }
         return Ok(Some(rows[index].clone()));
     }
     anyhow::ensure!(
-        !retired.contains(&crate::review_pipeline::content::item_source_key(
-            &rows[index]
-        )) || matches!(
-            action.action.as_str(),
-            "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
-        ),
+        !hidden
+            || matches!(
+                action.action.as_str(),
+                "dismiss" | "already_known" | "undo_known" | "remove_bookmark"
+            ),
         "The source transcript changed; sync reviews before continuing"
     );
+    // A retired schedule is not active practice. Keep its receipts in
+    // this snapshot for the daily limit and preserve any Known decision.
+    if action.action == "admit" && !retired.is_empty() {
+        for other in &mut rows {
+            if other.id != action.item_id
+                && other.state == "scheduled"
+                && retired.contains(
+                    &crate::review_pipeline::content::item_source_key(other),
+                )
+            {
+                other.dismissed = true;
+            }
+        }
+    }
     crate::watch_review::check_admission(&rows, actions, &action, daily_limit)
         .map_err(anyhow::Error::msg)?;
     crate::watch_review::apply_action(&mut rows[index], &action)
@@ -220,6 +254,9 @@ pub(super) async fn watch_review_action(
         inner
             .review_knowledge
             .insert((user.into(), k.id.clone()), k);
+    }
+    if hide {
+        crate::watch_review::hide_retired_source(&mut rows[index]);
     }
     Ok(Some(rows[index].clone()))
 }
