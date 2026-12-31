@@ -2,7 +2,13 @@ name: PR checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - edited
+      - converted_to_draft
+      - ready_for_review
 
 permissions:
   contents: read
@@ -94,3 +100,15 @@ jobs:
         with:
           key: native-contracts
       - run: node scripts/verify.mjs --native
+
+  require-success:
+    name: Soak preflight
+    needs: checks
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/soak-success.yml
+    with:
+      job: Soak preflight
+      result: ${{ needs.checks.result }}

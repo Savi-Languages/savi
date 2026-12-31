@@ -2,7 +2,13 @@ name: PR verification
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - edited
+      - converted_to_draft
+      - ready_for_review
   pull_request_review:
     types: [submitted, edited, dismissed]
 
@@ -87,3 +93,15 @@ jobs:
         run: |
           node scripts/pr-evidence.mjs "$RUNNER_TEMP/pr.json" \
             "$RUNNER_TEMP/reviews.json" "$HEAD_SHA"
+
+  require-success:
+    name: Soak evidence and approval
+    needs: evidence
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/soak-success.yml
+    with:
+      job: Soak evidence and approval
+      result: ${{ needs.evidence.result }}

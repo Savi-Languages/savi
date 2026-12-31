@@ -1,0 +1,57 @@
+name: Check Soak result
+
+on:
+  workflow_call:
+    inputs:
+      job:
+        type: string
+        required: true
+      result:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    name: Require success
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read all attempts of this workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api --paginate --slurp "$run/jobs?filter=all&per_page=100" \
+            > "$RUNNER_TEMP/jobs.json"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/soak-success.mjs
+            /scripts/is-main.mjs
+      - name: Bootstrap the pinned verifier only on the pre-install main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file=scripts/soak-success.mjs
+          if test -f "$file"; then exit 0; fi
+          test "$GITHUB_REPOSITORY" = Savi-Languages/savi
+          test "$(git rev-parse HEAD)" = \
+            ae966eb121a274178c7e11698b18c4920a92c0f1
+          blob=1d3be3ab40583a5e51408122a2ebdbeb5fbbce19
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content |
+            base64 --decode > "$file"
+          test "$(git hash-object "$file")" = "$blob"
+      - name: Require a completed, successful job on this revision
+        env:
+          SOAK_JOB: ${{ inputs.job }}
+          SOAK_RESULT: ${{ inputs.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/soak-success.mjs "$RUNNER_TEMP/jobs.json"

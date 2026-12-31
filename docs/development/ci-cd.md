@@ -121,6 +121,32 @@ push.
 
 ### PR checks
 
+The **Soak PR checks** ruleset on main requires four GitHub Actions
+contexts. Keep both original jobs required alongside their guards.
+
+| Required job | Required guard |
+| --- | --- |
+| Soak preflight | Soak preflight / Require success |
+| Soak evidence and approval | Soak evidence and approval / Require success |
+
+GitHub normally [accepts skipped and neutral checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+Each caller runs its guard even if the job was skipped. A draft therefore
+shows failing guards. Marking it ready reruns both workflows on the same
+commit. A review event reruns the evidence pair independently.
+
+The [shared workflow](../../.github/workflows/soak-success.yml) requires
+literal success from both the dependency and the completed Actions job
+on the PR head. It reads every attempt of that run. Rerunning failed jobs
+can reuse a successful prerequisite, but an older success cannot mask a
+later failure. Missing or ambiguous results and API errors block merging.
+Rerun the affected workflow if GitHub could not supply its results.
+Optional jobs and individual conditional steps are outside these rules.
+When changing job names, update the matching guard and ruleset together.
+The guard loads its verifier from protected main. Only the original
+installation base can load a pinned verifier blob before that file exists.
+Changes to the script take effect after merge. Review the calling workflows
+and shared workflow independently because a PR can still edit them.
+
 The script suite runs the [hygiene rules](../README.md#the-docs) on tracked
 paths, including unchanged references to deleted files. Check the meaning
 of comments, ownership and historical evidence during review.
