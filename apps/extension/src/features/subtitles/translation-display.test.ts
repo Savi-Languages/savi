@@ -35,7 +35,7 @@ test('a genuine second language stays available without a machine translation pr
     };
     expect(await fixture.controller._trySaviAutoLoad()).toBe(true);
     expect(fixture.loadSubtitles.mock.calls[0][0]).toHaveLength(2);
-    expect(fixture.controller._context.subtitleController.translationTracks).toEqual(new Set([1]));
+    expect(fixture.loadSubtitles.mock.calls[0][5]).toEqual(new Set([1]));
 });
 
 test('a profile without a saved translation display choice starts on pause', () => {
@@ -143,12 +143,12 @@ test('translation display follows successful downloads and leaves local files al
     controller._syncedData = { basename: 'Practice', subtitles };
     controller._subtitlesForUrl = jest.fn().mockResolvedValue([{ name: 'Practice.vtt', base64: '' }]);
     expect(await controller._syncData(subtitles)).toBe(true);
-    expect(controller._context.subtitleController.translationTracks).toEqual(new Set([1]));
+    expect(fixture.loadSubtitles.mock.calls[0][5]).toEqual(new Set([1]));
     controller._subtitlesForUrl
         .mockResolvedValueOnce([{ name: 'Japanese.vtt', base64: '' }])
         .mockResolvedValueOnce(undefined);
     expect(await controller._syncData(subtitles)).toBe(true);
-    expect(controller._context.subtitleController.translationTracks).toEqual(new Set());
+    expect(fixture.loadSubtitles.mock.calls[1][5]).toEqual(new Set());
     expect(await controller._syncData([subtitles[2]])).toBe(true);
-    expect(controller._context.subtitleController.translationTracks).toEqual(new Set());
+    expect(fixture.loadSubtitles.mock.calls[2][5]).toEqual(new Set());
 });

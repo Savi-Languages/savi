@@ -48,7 +48,6 @@ export const videoDataMatchesEpisode = (
 interface DownloadPorts {
     syncedData(): VideoData | undefined;
     downloadGuard(): () => boolean;
-    setTranslationTracks(tracks: Set<number>): void;
     subtitlesForUrl: typeof subtitlesForUrl extends (ports: infer _Ports, ...args: infer Args) => infer Result
         ? (...args: Args) => Result
         : never;
@@ -57,7 +56,8 @@ interface DownloadPorts {
         flatten: boolean,
         syncWithAsbplayerId?: string,
         language?: string,
-        isCurrent?: () => boolean
+        isCurrent?: () => boolean,
+        translationTracks?: ReadonlySet<number>
     ): Promise<boolean>;
     reportError(error: string): Promise<unknown>;
 }
@@ -110,11 +110,10 @@ export async function syncSubtitleTracks(
             flatten,
             syncWithAsbplayerId,
             language ?? data.find((track) => track.language && track.language !== '-')?.language,
-            isCurrent
+            isCurrent,
+            flatten ? undefined : translations
         );
-        if (!loaded || !isCurrent()) return false;
-        ports.setTranslationTracks(flatten ? new Set() : translations);
-        return true;
+        return loaded && isCurrent();
     } catch (error) {
         if (!isCurrent() || error instanceof StaleSubtitleResponse) return false;
         if (error instanceof Error) {

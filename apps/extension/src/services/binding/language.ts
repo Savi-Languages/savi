@@ -113,12 +113,19 @@ export async function loadSubtitles(
     flatten: boolean,
     syncWithAsbplayerId?: string,
     language?: string,
-    isCurrent: () => boolean = () => true
+    isCurrent: () => boolean = () => true,
+    translationTracks?: ReadonlySet<number>
 ): Promise<boolean> {
     if (!isCurrent()) return false;
     const subtitleFileNames = flatten && files.length > 0 ? [files[0].name] : files.map((file) => file.name);
     const beginSubtitleLanguage = () =>
-        binding._subtitleLanguageContext.begin(language, subtitleFileNames, window.location.href, document.title);
+        binding._subtitleLanguageContext.begin(
+            language,
+            subtitleFileNames,
+            window.location.href,
+            document.title,
+            translationTracks
+        );
 
     const {
         streamingSubtitleListPreference,
@@ -213,8 +220,12 @@ export function updateSubtitles(binding: VideoBinding, subtitles: IndexedSubtitl
     // Commit language alongside the parsed files, so an in-flight load
     // cannot replace the metadata belonging to subtitles still on screen.
     binding._subtitleLanguageContext.commit(subtitleFileNames);
-    // A drag-and-drop or standalone file load replaces any translated lines.
-    binding.subtitleController.translationTracks = new Set();
+    binding.subtitleController.translationTracks = binding._subtitleLanguageContext.translations(
+        subtitleFileNames,
+        window.location.href,
+        document.title
+    );
+    binding.subtitleController.refreshCurrentSubtitle = true;
     binding.subtitleController.subtitles = subtitles;
     binding.subtitleController.subtitleFileNames = subtitleFileNames;
     binding.subtitleController.cacheHtml();

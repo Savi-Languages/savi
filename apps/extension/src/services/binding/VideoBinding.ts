@@ -555,9 +555,10 @@ export class VideoBinding {
         flatten: boolean,
         syncWithAsbplayerId?: string,
         language?: string,
-        isCurrent: () => boolean = () => true
+        isCurrent: () => boolean = () => true,
+        translationTracks?: ReadonlySet<number>
     ): Promise<boolean> {
-        return loadSubtitles(this, files, flatten, syncWithAsbplayerId, language, isCurrent);
+        return loadSubtitles(this, files, flatten, syncWithAsbplayerId, language, isCurrent, translationTracks);
     }
 
     _updateSubtitles(subtitles: IndexedSubtitleModel[], subtitleFileNames: string[]) {

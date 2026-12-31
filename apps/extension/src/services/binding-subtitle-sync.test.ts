@@ -1,5 +1,6 @@
 jest.mock('./i18n', () => ({ i18nInit: jest.fn() }));
 jest.mock('./pages', () => ({ currentPageDelegate: jest.fn() }));
+jest.mock('./update-alert', () => ({ shouldShowUpdateAlert: async () => false }));
 jest.mock('./build-flags', () => ({ isFirefoxBuild: false }));
 jest.mock('../savi/account', () => ({ daemonCredentials: jest.fn() }));
 jest.mock('@/lib/subtitle-reader', () => ({ SubtitleReader: jest.fn() }));
@@ -10,6 +11,8 @@ jest.mock('@/lib/subtitle-reader', () => ({ SubtitleReader: jest.fn() }));
 };
 
 import Binding from './binding';
+import { updateSubtitles } from './binding/language';
+import { SubtitleLanguageContext } from '@/savi/subtitles/subtitle-language-context';
 import { SubtitleListPreference } from '@/lib/settings';
 import { SubtitleReader } from '@/lib/subtitle-reader';
 
@@ -25,6 +28,33 @@ const makeBinding = (streamingSubtitleListPreference: SubtitleListPreference) =>
 
 beforeEach(() => {
     jest.clearAllMocks();
+});
+
+it('attaches translations only to matching companion replies, including repeated replies', async () => {
+    const binding = makeBinding(SubtitleListPreference.app);
+    Object.assign(binding, {
+        video: { paused: false },
+        _playModes: new Set(),
+        togglePlayMode: jest.fn(),
+        _subtitleLanguageContext: new SubtitleLanguageContext(),
+        mobileVideoOverlayController: { updateModel: jest.fn() },
+        subtitleController: { translationTracks: new Set([2]), cacheHtml: jest.fn(), showLoadedMessage: jest.fn() },
+    });
+    const names = ['Spanish.vtt', 'English.vtt'];
+    const files = names.map((name) =>
+        Object.assign(new File([], name), { arrayBuffer: async () => new ArrayBuffer(0) })
+    );
+    expect(await binding.loadSubtitles(files, false, undefined, 'es', () => true, new Set([1]))).toBe(true);
+    expect(binding.subtitleController.translationTracks).toEqual(new Set([2]));
+    const reply = (files: string[]) => {
+        updateSubtitles(binding, [], files);
+        return binding.subtitleController.translationTracks;
+    };
+    expect(reply([...names].reverse())).toEqual(new Set());
+    expect(reply(names)).toEqual(new Set([1]));
+    expect(reply([...names])).toEqual(new Set([1]));
+    expect(reply(['manual.srt'])).toEqual(new Set());
+    expect(reply(names)).toEqual(new Set());
 });
 
 it('discards parsed subtitles if the source changed during local parsing', async () => {

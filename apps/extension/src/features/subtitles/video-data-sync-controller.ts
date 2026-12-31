@@ -514,10 +514,6 @@ export default class VideoDataSyncController {
                 downloadGuard: () => isCurrent,
                 subtitlesForUrl: (...args) => this._subtitlesForUrl(...args),
                 syncSubtitles: (...args) => this._syncSubtitles(...args),
-                setTranslationTracks: (tracks) => {
-                    this._context.subtitleController.translationTracks = tracks;
-                    this._context.subtitleController.refreshCurrentSubtitle = true;
-                },
                 reportError: async (error) => {
                     await this._reportError(error);
                 },
@@ -533,10 +529,11 @@ export default class VideoDataSyncController {
         flatten: boolean,
         syncWithAsbplayerId?: string,
         language?: string,
-        isCurrent?: () => boolean
+        isCurrent?: () => boolean,
+        translationTracks?: ReadonlySet<number>
     ) {
         const files = serializedFiles.map((f) => new File([base64ToBlob(f.base64, 'text/plain')], f.name));
-        return this._context.loadSubtitles(files, flatten, syncWithAsbplayerId, language, isCurrent);
+        return this._context.loadSubtitles(files, flatten, syncWithAsbplayerId, language, isCurrent, translationTracks);
     }
 
     private async _subtitlesForUrl(
