@@ -1,4 +1,7 @@
-import { reviewPreferences } from "../../lib/reviewPreferences";
+import {
+  reviewPreferences,
+  roamingReviewSize,
+} from "../../lib/reviewPreferences";
 import { episodeRating } from "../../lib/episodeRating";
 import * as subtitles from "../../lib/useSubtitleReviewPreferences";
 import { studyProgress } from "../../lib/studyProgress";
@@ -62,12 +65,34 @@ export function useWatchingReviewSession(
       return { mode: "comprehension" as const, size: undefined };
     }
   };
-  const [episodeSize, setEpisodeSize] = useState(() => defaults().size ?? 10);
+  const [chosenSize, setEpisodeSize] = useState(() => defaults().size);
+  const episodeSize = chosenSize ?? 10;
   const [direction, setDirection] = useState(() => defaults().mode);
   useEffect(() => {
     const settings = defaults();
-    setEpisodeSize(settings.size ?? 10);
+    setEpisodeSize(settings.size);
     setDirection(settings.mode);
+    if (settings.size !== undefined) return;
+    // Allow browsing immediately. Bound the wait to start a set as in mixed
+    // review, without overriding a local selection made while loading.
+    let active = true;
+    const check = guardAccount(api);
+    const settle = (size = 10) => {
+      if (active) setEpisodeSize((local) => local ?? size);
+    };
+    const timeout = window.setTimeout(settle, 1800);
+    void api
+      .getSettings("flashcards")
+      .then(({ settings }) => {
+        check();
+        settle(roamingReviewSize(settings.review?.value));
+      })
+      .catch(() => settle())
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
   }, [lang]);
   const speaking = useRef(false);
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
@@ -535,6 +560,7 @@ export function useWatchingReviewSession(
   return {
     lang,
     episodeSize,
+    loadingSize: chosenSize === undefined,
     setEpisodeSize,
     items,
     show,

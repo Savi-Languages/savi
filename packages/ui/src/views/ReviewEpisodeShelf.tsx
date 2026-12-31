@@ -24,6 +24,7 @@ const refreshIntervalMs = 60_000;
 
 interface Props {
   size?: number;
+  loadingSize?: boolean;
   onAdded?(): void;
   lang: string;
   active: boolean;
@@ -42,6 +43,7 @@ interface Props {
 
 export default function ReviewEpisodeShelf({
   size = 10,
+  loadingSize = false,
   onAdded,
   lang,
   active,
@@ -431,7 +433,7 @@ export default function ReviewEpisodeShelf({
         <ShelfEpisodeRows
           show={show}
           rows={rows.slice(0, visible)}
-          opening={opening}
+          opening={loadingSize ? "settings" : opening}
           sources={sources}
           onEpisode={(e, button) => {
             const episode = sources.get(e.key);

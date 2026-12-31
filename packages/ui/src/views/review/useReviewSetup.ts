@@ -1,6 +1,7 @@
 import { readingAccountScope } from "../../lib/readingRepository";
 import {
   reviewPreferences,
+  roamingReviewSize,
   saveReviewPreferences,
 } from "../../lib/reviewPreferences";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -91,11 +92,11 @@ export function useReviewSetup(lang: string) {
       .then((res) => {
         if (cancelled) return;
         const value = res.settings?.["review"]?.value as
-          { sessionSize?: unknown; showRecallEstimates?: unknown } | undefined;
+          { showRecallEstimates?: unknown } | undefined;
         check();
         adopt(readPlacement(res.settings?.[placementKey]?.value));
-        if (!sizeTouched.current && value?.sessionSize !== undefined) {
-          const current = clampSessionSize(value.sessionSize);
+        const current = roamingReviewSize(value);
+        if (!sizeTouched.current && current !== undefined) {
           rememberSize(check, current);
           setSize((old) => old ?? current);
         }

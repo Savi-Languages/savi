@@ -10,6 +10,15 @@ function keys(account: string, lang: string) {
   };
 }
 
+/** A roaming size is a fallback for a device without a local choice. */
+export function roamingReviewSize(value: unknown) {
+  if (!value || typeof value !== "object" || !("sessionSize" in value))
+    return undefined;
+  return value.sessionSize === undefined
+    ? undefined
+    : clampSessionSize(value.sessionSize);
+}
+
 export function reviewPreferences(account: string, lang: string) {
   const key = keys(account, lang);
   let mode: ReviewDirection = "comprehension";

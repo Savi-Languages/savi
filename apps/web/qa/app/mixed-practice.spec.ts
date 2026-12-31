@@ -131,6 +131,11 @@ test("pending settings never flash a download hint or wrong size", async ({
     page.getByRole("button", { name: "Start review", exact: true }),
   ).toBeEnabled();
   await expect(page.locator("body")).not.toHaveAttribute("data-flashed");
+  await page.goto("/qa/?singleCard&slowSetup");
+  await page.getByText("Review preferences", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "12", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 test("saves both grades and returns to the show", async ({ page }) => {

@@ -35,6 +35,7 @@ export default function WatchingReview({
   const {
     lang,
     episodeSize,
+    loadingSize,
     setEpisodeSize,
     items,
     show,
@@ -189,6 +190,7 @@ export default function WatchingReview({
 
       <ReviewEpisodeShelf
         size={episodeSize}
+        loadingSize={loadingSize}
         onAdded={refreshAfterAdding}
         lang={lang}
         active={!session}
@@ -391,7 +393,7 @@ export default function WatchingReview({
           <ChoiceGroup
             kind="filter"
             label="Cards per episode set"
-            value={String(episodeSize)}
+            value={loadingSize ? "" : String(episodeSize)}
             options={Array.from(new Set([5, 10, 15, 20, 24, episodeSize]))
               .sort((a, b) => a - b)
               .map((n) => ({
