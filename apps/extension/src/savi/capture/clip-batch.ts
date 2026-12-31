@@ -6,7 +6,10 @@ export type Entry = {
     saved?: boolean;
     failed?: boolean;
     asNew?: boolean;
+    target?: string;
 };
+
+export const needsTarget = (row: Entry) => (row.offer?.matches?.length ?? 0) > 1 && !row.asNew && !row.target;
 type Send = (command: Command) => Promise<Change | true>;
 
 export async function advanceClips(
@@ -20,10 +23,16 @@ export async function advanceClips(
         if (paused()) break;
         if (row.saved) continue;
         if (action === 'save') {
-            if (!row.offer) continue;
+            if (!row.offer || needsTarget(row)) continue;
             let saved = false;
             try {
-                saved = (await send({ op: 'write', ticket: row.offer.ticket, asNew: !!row.asNew })) === true;
+                saved =
+                    (await send({
+                        op: 'write',
+                        ticket: row.offer.ticket,
+                        asNew: !!row.asNew,
+                        ...(row.target && { target: row.target }),
+                    })) === true;
             } catch {
                 // Keep the original ticket in case the response was lost after the write.
             }

@@ -233,6 +233,45 @@ it('rechecks the account after the editor has finished loading', async () => {
     expect(binding.subtitleController.notification).toHaveBeenCalled();
 });
 
+it.each(['bob', undefined])(
+    'closes a visible clip on account change to %s and forgets the old editor',
+    async (next) => {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, 'browser');
+        let changed: (changes: Record<string, unknown>, area: string) => void = () => {};
+        const onChanged = {
+            addListener: jest.fn((fn: typeof changed) => {
+                changed = fn;
+            }),
+            removeListener: jest.fn(),
+        };
+        Object.defineProperty(globalThis, 'browser', { configurable: true, value: { storage: { onChanged } } });
+        try {
+            await controller.show(binding, message);
+            expect(controller.showing).toBe(true);
+            changed({ saviAccount: { newValue: { userId: 'alice' } } }, 'local');
+            changed({ saviAccount: { newValue: { userId: 'bob' } } }, 'sync');
+            changed({ other: {} }, 'local');
+            expect(controller.showing).toBe(true);
+            const oldMessage = mockReceive;
+            const noteSession = state().noteSession;
+            mockOwner = next;
+            changed({ saviAccount: { newValue: next ? { userId: next } : undefined } }, 'local');
+            expect(controller.showing).toBe(false);
+            expect(binding.subtitleController.forceHideSubtitles).toBe(false);
+            expect(binding.mobileVideoOverlayController.forceHide).toBe(false);
+            expect(binding.keyBindings.bind).toHaveBeenCalledWith(binding);
+            expect(onChanged.removeListener).toHaveBeenCalledWith(changed);
+            mockOwner = 'alice';
+            await oldMessage({ command: 'soak-clip', noteSession, messageId: 'late', operation: { op: 'preview' } });
+            expect(mockClient.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: 'late' }));
+        } finally {
+            controller.unbind();
+            if (previous) Object.defineProperty(globalThis, 'browser', previous);
+            else Reflect.deleteProperty(globalThis, 'browser');
+        }
+    }
+);
+
 it('routes the reviewed cue through the writer only for the current editor, video and account', async () => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'browser');
     const rows = new Map<string, Stored>();

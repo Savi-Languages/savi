@@ -94,28 +94,33 @@ function validate(note: ClipNote) {
     )
         throw Error('Check the clip timing and text.');
 }
-export type Stored = { note: ClipNote; source: string; revision: string };
-export type Change = { ticket: string; duplicate: boolean; changes: string[]; id: string };
+export type Stored = { note: ClipNote; source: string; revision: string; copyId?: string };
+export type Match = { id: string; note: ClipNote; revision: string };
+export type Change = { ticket: string; duplicate: boolean; changes: string[]; id: string; matches?: Match[] };
 export type Command =
     | { op: 'preview'; note: ClipNote; replace?: string }
-    | { op: 'write'; ticket: string; asNew: boolean };
+    | { op: 'write'; ticket: string; asNew: boolean; target?: string };
 export interface LocalStore {
     get: (key: string) => Promise<Stored | undefined>;
     put: (key: string, value: Stored) => Promise<void>;
 }
 
-type Write = { owner: string; next: Stored; separate: boolean; expected?: string };
+type Write = { owner: string; next: Stored; separate: boolean; expected?: string; copyId?: string };
+const validCopy = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
 const clipKey = (owner: string, source: string, note: ClipNote) =>
     'soak.clip.' + JSON.stringify([owner, source, note.collection, note.start, note.end, note.track]);
 
 export function isStoredClip(owner: string, key: string, value: unknown): value is Stored {
     if (!value || typeof value !== 'object') return false;
-    const { source, revision, note } = value as Stored;
+    const { source, revision, note, copyId } = value as Stored;
     if (typeof revision !== 'string' || !revision || typeof source !== 'string' || !source) return false;
     try {
         validate(note);
         const primary = clipKey(owner, source, note);
-        return key === primary || key === primary + '.' + revision;
+        if (key === primary) return copyId === undefined;
+        // Older copies were stored under the first revision.
+        const id = copyId ?? revision;
+        return typeof id === 'string' && validCopy(id) && key === primary + '.' + id;
     } catch {
         return false;
     }
@@ -131,17 +136,27 @@ async function readClip(store: Pick<LocalStore, 'get'>, owner: string, key: stri
 // inside the queue and derive storage keys here, never from the message.
 export function clipWriter(account: () => Promise<string | undefined>, store: LocalStore) {
     let tail: Promise<void> = Promise.resolve();
-    return ({ owner, next, separate, expected }: Write) => {
+    return ({ owner, next, separate, expected, copyId }: Write) => {
         const write = tail.then(async () => {
             validate(next.note);
             if (!owner || !next.source || !next.revision || (await account()) !== owner)
                 throw Error('Reopen the clip.');
-            const key = clipKey(owner, next.source, next.note) + (separate ? '.' + next.revision : '');
+            if (copyId !== undefined && (separate || !expected || !validCopy(copyId))) throw Error('Preview again.');
+            const id = separate ? next.revision : copyId;
+            if (id !== undefined && !validCopy(id)) throw Error('Preview again.');
+            const key = clipKey(owner, next.source, next.note) + (id ? '.' + id : '');
             const current = await readClip(store, owner, key);
             if (current?.revision === next.revision) return;
             if (current?.revision !== (separate ? undefined : expected)) throw Error('Preview changed.');
             if ((await account()) !== owner) throw Error('Reopen the clip.');
-            await store.put(key, next);
+            // Retain any local study metadata. A new copy starts without it.
+            await store.put(key, {
+                ...current,
+                source: next.source,
+                revision: next.revision,
+                note: next.note,
+                ...(id && { copyId: id }),
+            });
         });
         tail = write.catch(() => {});
         return write;
@@ -153,9 +168,9 @@ export function clipSession(
     owner: string,
     source: string,
     check: () => Promise<boolean>,
-    store: Pick<LocalStore, 'get'> & { write: (change: Write) => Promise<void> }
+    store: Pick<LocalStore, 'get'> & { keys?: () => Promise<string[]>; write: (change: Write) => Promise<void> }
 ) {
-    const tickets = new Map<string, { expected?: string; next: Stored; separate?: boolean }>();
+    const tickets = new Map<string, { targets: Map<string, string>; next: Stored; decision?: string }>();
     const guard = async () => {
         if (!owner || !source || !(await check())) throw Error('Reopen the clip.');
     };
@@ -172,29 +187,49 @@ export function clipSession(
             const key = clipKey(owner, source, note);
             const original = await readClip(store, owner, key);
             await guard();
+            const matches: Match[] = [];
+            if (original) matches.push({ id: 'primary', note: original.note, revision: original.revision });
+            const prefix = key + '.';
+            const copies = ((await store.keys?.()) ?? []).filter((k) => k.startsWith(prefix)).sort();
+            await guard();
+            for (const candidate of copies) {
+                const id = candidate.slice(prefix.length);
+                if (!validCopy(id)) continue;
+                const copy = await readClip(store, owner, candidate);
+                await guard();
+                if (copy) matches.push({ id, note: copy.note, revision: copy.revision });
+            }
             const ticket = uuidv4();
             const next = { note, source, revision: ticket };
             if (command.replace) tickets.delete(command.replace);
             if (tickets.size >= 100) tickets.delete(tickets.keys().next().value!);
-            tickets.set(ticket, { expected: original?.revision, next });
+            tickets.set(ticket, { targets: new Map(matches.map((m) => [m.id, m.revision])), next });
+            const first = matches[0];
             const changes = (Object.keys(note) as (keyof ClipNote)[]).filter(
-                (k) => JSON.stringify(original?.note?.[k]) !== JSON.stringify(note[k])
+                (k) => JSON.stringify(first?.note?.[k]) !== JSON.stringify(note[k])
             );
-            return { ticket, duplicate: !!original, changes, id: original?.revision.slice(0, 8) ?? 'New' };
+            return { ticket, duplicate: !!first, changes, id: first?.revision.slice(0, 8) ?? 'New', matches };
         }
         await guard();
         const offer = tickets.get(command.ticket);
         if (!offer || command.op !== 'write') throw Error('Preview again.');
         // An interrupted response can hide a successful write. Retrying a different
         // decision would let a single ticket both create a copy and replace the original.
-        const separate = !!(command.asNew && offer.expected);
-        if (offer.separate !== undefined && offer.separate !== separate) throw Error('Preview again.');
-        offer.separate = separate;
+        const separate = !!(command.asNew && offer.targets.size);
+        const target = separate
+            ? undefined
+            : (command.target ?? (offer.targets.size === 1 ? offer.targets.keys().next().value : undefined));
+        if ((!separate && offer.targets.size && !target) || (target !== undefined && !offer.targets.has(target)))
+            throw Error('Select a saved note to update.');
+        const decision = separate ? 'new' : (target ?? 'primary');
+        if (offer.decision !== undefined && offer.decision !== decision) throw Error('Preview again.');
+        offer.decision = decision;
         await store.write({
             owner,
             next: offer.next,
             separate,
-            expected: offer.expected,
+            expected: target ? offer.targets.get(target) : undefined,
+            copyId: target && target !== 'primary' ? target : undefined,
         });
         await guard();
         return true;

@@ -3,6 +3,7 @@ import ClipNoteDetails from './ClipNoteDetails';
 import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography } from '@mui/material';
 import { storedAccount } from '../account';
 import { isStoredClip, type Stored } from './clip-notes';
+import { clipStorageKeys } from './clip-profile';
 
 export default function SavedClips({ open, toggle }: { open: boolean; toggle: (open: boolean) => void }) {
     const [items, setItems] = useState<Stored[]>([]);
@@ -23,8 +24,7 @@ export default function SavedClips({ open, toggle }: { open: boolean; toggle: (o
                 }
                 const prefix = 'soak.clip.[' + JSON.stringify(owner) + ',';
                 const local = browser.storage.local;
-                const withKeys = local as typeof local & { getKeys?: () => Promise<string[]> };
-                const keys = withKeys.getKeys ? await withKeys.getKeys() : Object.keys(await local.get(null));
+                const keys = await clipStorageKeys();
                 const rows = await local.get(keys.filter((k) => k.startsWith(prefix)));
                 if ((await storedAccount())?.userId !== owner || query !== version) return;
                 const notes: Stored[] = [];

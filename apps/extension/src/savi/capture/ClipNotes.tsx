@@ -15,7 +15,8 @@ import {
 } from '@mui/material';
 import type { AnkiDialogState } from '@/ui/components/AnkiDialog';
 import { mapClips, type Layout, type Change, type Command } from './clip-notes';
-import { advanceClips, type Entry } from './clip-batch';
+import { advanceClips, needsTarget, type Entry } from './clip-batch';
+import ClipMatchChoice from './ClipMatchChoice';
 
 export default function ClipNotes({
     draft,
@@ -95,7 +96,7 @@ export default function ClipNotes({
     }
     const done = rows.filter((r) => r.saved).length;
     const pending = rows.some((r) => !r.offer);
-    const ready = rows.some((r) => r.offer && !r.saved);
+    const ready = rows.some((r) => r.offer && !r.saved && !needsTarget(r));
     return (
         <Dialog
             open
@@ -183,33 +184,15 @@ export default function ClipNotes({
                                     {saved ? (
                                         <Typography>Saved</Typography>
                                     ) : (
-                                        offer?.duplicate && (
-                                            <>
-                                                <Typography variant="body2">
-                                                    Match {offer.id} · {offer.changes.join(', ') || 'unchanged'}
-                                                </Typography>
-                                                <TextField
-                                                    select
-                                                    size="small"
-                                                    id={'match-' + offer.ticket}
-                                                    label="Duplicate action"
-                                                    value={asNew ? 'new' : 'update'}
-                                                    disabled={busy || failed}
-                                                    onChange={(e) =>
-                                                        setRows((old) =>
-                                                            old.map((row) =>
-                                                                row.offer?.ticket === offer.ticket
-                                                                    ? { ...row, asNew: e.target.value === 'new' }
-                                                                    : row
-                                                            )
-                                                        )
-                                                    }
-                                                >
-                                                    <MenuItem value="update">Update existing note</MenuItem>
-                                                    <MenuItem value="new">Create a separate note</MenuItem>
-                                                </TextField>
-                                            </>
-                                        )
+                                        <ClipMatchChoice
+                                            row={rows[index]}
+                                            busy={busy}
+                                            choose={(target, asNew) =>
+                                                setRows((old) =>
+                                                    old.map((row, i) => (i === index ? { ...row, target, asNew } : row))
+                                                )
+                                            }
+                                        />
                                     )}
                                     {!offer ? (
                                         <Typography role={failed ? 'alert' : 'status'}>
@@ -264,7 +247,7 @@ export default function ClipNotes({
                         )}
                         {ready && (
                             <Button onClick={() => void run(() => advance(rows, 'save'))}>
-                                {pending
+                                {pending || rows.some(needsTarget)
                                     ? 'Save previewed notes'
                                     : done || rows.some((r) => r.failed)
                                       ? 'Resume and retry'

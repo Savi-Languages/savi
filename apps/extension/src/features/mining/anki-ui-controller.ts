@@ -1,4 +1,5 @@
 import { storedAccount } from '@/savi/account';
+import { clipStorageKeys, watchClipOwner } from '@/savi/capture/clip-profile';
 import { deriveEpisodeId } from '@/savi/watch-review/episode';
 import { clipSession, type Command as ClipCommand, type Stored } from '@/savi/capture/clip-notes';
 import { v4 as uuidv4 } from 'uuid';
@@ -42,6 +43,7 @@ const currentEpisode = () => deriveEpisodeId(window.location.href, document.titl
 export default class AnkiUiController {
     private _notes?: ReturnType<typeof clipSession>;
     private _noteSession?: string;
+    private _stopWatching?: () => void;
     private _editor?: EditorScope;
     private _opening = 0;
     private _lifetime = 0;
@@ -489,7 +491,19 @@ export default class AnkiUiController {
         const noteSession = notes && source && owner ? uuidv4() : undefined;
         this._noteSession = noteSession;
         this._notes = undefined;
+        this._stopWatching?.();
+        this._stopWatching = undefined;
         if (noteSession && owner && source) {
+            this._stopWatching = watchClipOwner(owner, () => {
+                if (this._noteSession !== noteSession) return;
+                if (!this.frame.hidden) {
+                    context.keyBindings.bind(context);
+                    context.subtitleController.forceHideSubtitles = false;
+                    context.mobileVideoOverlayController.forceHide = false;
+                }
+                context.ankiUiSavedState = undefined;
+                this.unbind();
+            });
             this._notes = clipSession(
                 owner,
                 source,
@@ -501,6 +515,7 @@ export default class AnkiUiController {
                     source === currentEpisode(),
                 {
                     get: async (key) => (await browser.storage.local.get(key))[key] as Stored | undefined,
+                    keys: clipStorageKeys,
                     write: async (change) => {
                         const result = await browser.runtime.sendMessage({
                             sender: 'savi-video',
@@ -525,6 +540,8 @@ export default class AnkiUiController {
     }
 
     unbind() {
+        this._stopWatching?.();
+        this._stopWatching = undefined;
         this._opening++;
         this._lifetime++;
         this._editor = undefined;
