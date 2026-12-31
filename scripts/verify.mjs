@@ -4,6 +4,7 @@ import { needsShell, quoteForCmd, resolveTool } from "./spawn-tool.mjs";
 import { isMain } from "./is-main.mjs";
 import { checkWorkspace } from "./guard.mjs";
 import { audit, changes, git } from "./checks/changes.mjs";
+import { checkHistory, reviewStructure } from "./checks/structure-review.mjs";
 import { scanPlatform } from "./checks/platform.mjs";
 
 const privacy = [
@@ -62,22 +63,12 @@ function native() {
   cargo("cloud", "--test", "chat", "consent_version");
 }
 
-function check(change, fast = false) {
-  const { errors, notices } = audit(change, fast);
+function check({ errors, notices }) {
   notices.forEach((message) => console.warn(message));
   if (errors.length) throw Error(errors.join("\n"));
 }
 
-function main(mode) {
-  checkWorkspace();
-  if (mode === "--staged") {
-    check(changes("HEAD", "--cached"), true);
-    run("git", "diff", "--cached", "--check");
-    return;
-  }
-  if (mode === "--native") return native();
-  const ci = mode === "--ci";
-  if (mode && !ci) throw Error("Use verify [--staged|--ci|--native]");
+function auditBranch(ci) {
   const base = ci ? process.env.SAVI_VERIFY_BASE : localBase();
   if (!base) throw Error("Missing pull request base");
   const head = ci ? process.env.SAVI_VERIFY_HEAD : "HEAD";
@@ -98,16 +89,45 @@ function main(mode) {
         .split("\n")
         .filter(Boolean)
     : [];
+  const change = changes(base, ci ? "HEAD" : undefined);
   for (const sha of commits) {
     try {
-      check(changes(sha + "^", sha));
+      // Enforce each commit. Report readability once for the resulting diff.
+      const snapshot = changes(sha + "^", sha);
+      check(audit(snapshot, false, false));
+      checkHistory(snapshot, change);
     } catch (error) {
       throw Error(sha.slice(0, 10) + ": " + error.message);
     }
   }
-  const change = changes(base, ci ? "HEAD" : undefined);
-  check(change);
-  const scope = affected([...change.changed.keys()]);
+  check(audit(change));
+  return { count: commits.length, paths: [...change.changed.keys()] };
+}
+
+function privacyTests() {
+  const files = privacy.map((name) => "src/lib/" + name + ".test.ts");
+  for (const file of files)
+    if (!existsSync("packages/ui/" + file)) throw Error("Missing " + file);
+  const vitest = (pkg, ...args) =>
+    run(
+      "pnpm",
+      "--filter",
+      "@savi/" + pkg,
+      "exec",
+      "vitest",
+      "run",
+      "--maxWorkers=1",
+      "--minWorkers=1",
+      ...args,
+    );
+  vitest("ui", ...files);
+  vitest("desktop", "src/shellSync.test.ts", "src/driveSync.test.ts");
+  vitest("mobile", "src/nativeCapture.test.ts", "src/heardSync.test.ts");
+}
+
+function verify(ci) {
+  const { count, paths } = auditBranch(ci);
+  const scope = affected(paths);
   const errors = scanPlatform();
   if (errors.length) throw Error(errors.join("\n"));
   if (!ci) {
@@ -121,39 +141,29 @@ function main(mode) {
     ])
       run("pnpm", task);
   }
-  if (scope.privacy) {
-    const files = privacy.map((name) => "src/lib/" + name + ".test.ts");
-    for (const file of files)
-      if (!existsSync("packages/ui/" + file)) throw Error("Missing " + file);
-    const vitest = (pkg, ...args) =>
-      run(
-        "pnpm",
-        "--filter",
-        "@savi/" + pkg,
-        "exec",
-        "vitest",
-        "run",
-        "--maxWorkers=1",
-        "--minWorkers=1",
-        ...args,
-      );
-    vitest("ui", ...files);
-    vitest("desktop", "src/shellSync.test.ts", "src/driveSync.test.ts");
-    vitest("mobile", "src/nativeCapture.test.ts", "src/heardSync.test.ts");
-  }
+  if (scope.privacy) privacyTests();
   if (!ci && scope.rust) native();
   if (!ci && scope.ui) {
     run("pnpm", "--filter", "@savi/ui", "exec", "vitest", "run", "src/coast");
     process.env.SAVI_REQUIRED_VISUAL = "1";
     run("pnpm", "test:visual", "--project=small-phone", "--project=desktop");
   }
-  console.log(
-    "Verified",
-    commits.length,
-    "commits and",
-    change.changed.size,
-    "changed paths",
-  );
+  console.log("Verified", count, "commits and", paths.length, "changed paths");
+}
+
+function main(mode) {
+  checkWorkspace();
+  if (mode === "--staged") {
+    check(audit(changes("HEAD", "--cached"), true));
+    run("git", "diff", "--cached", "--check");
+    return;
+  }
+  if (mode === "--native") return native();
+  if (mode === "--structure")
+    return check(reviewStructure(changes(localBase())));
+  if (mode && mode !== "--ci")
+    throw Error("Use verify [--staged|--ci|--native|--structure]");
+  verify(mode === "--ci");
 }
 
 function localBase() {

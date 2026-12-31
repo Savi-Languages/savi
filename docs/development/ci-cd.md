@@ -150,6 +150,25 @@ A link alone cannot establish content or privacy. The check matches approval
 IDs against GitHub's writer reviews. It fails closed if the writer list is
 missing or exceeds the 100-review snapshot.
 
+For a new or changed [size request](engineering.md#reviewed-exceptions),
+review the exact source, reason for keeping it together and test evidence.
+One independent reviewer with write access must include a separate line
+for **every** new or changed request in one current approval. For example,
+for a 526-line file the plain review line would be
+`Approve size exception: src/engine.ts (526 lines)`. Use the exact path
+and count. The job lists the required lines. Submit an approving review
+after the final push or description edit to rerun the check. Pasting a line
+into the PR description or leaving a comment does not grant an exception.
+The administrator waiver below never covers these requests.
+
+The evidence job compares PR head requests with the list on protected main.
+If the branch inherited an outdated request, refresh it from main before
+asking for approval. Avoid approving superseded requests.
+Unchanged requests and removals need no additional line. The repository
+checks validate the count and source fingerprint separately. Keep both
+checks required. The reviewer must judge whether the category fits, the
+tests cover the risk, and a split would obscure a single responsibility.
+
 The evidence job runs the validator and its imports from protected main,
 including for stacked PRs. Changes to the validator take effect only once
 merged. The first installation (#103) fetches a pinned validator blob

@@ -5,6 +5,9 @@ verification and review process. Start at [the docs index](docs/README.md)
 and [the engineering guide](docs/development/engineering.md). Check current
 code before relying on historical plans. Keep the Claude permission settings
 intact. Use dedicated tools and allowed command forms. Respect prompts.
+Apply the structure rules in AGENTS.md to all edits and delegated work.
+Run `pnpm review:structure` and report retained risks and requests for
+independent review. Use the same checks and limits as other contributors.
 
 ## Product decisions
 

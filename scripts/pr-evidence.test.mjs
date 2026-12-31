@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { evidence, reviewed } from "./pr-evidence.mjs";
+import { evidence, reviewed, sizeReviewLines } from "./pr-evidence.mjs";
+import { policyPath } from "./checks/size-policy.mjs";
 
 const head = "a".repeat(40);
 const old = "b".repeat(40);
 const pr = {
   author: { login: "Author" },
+  headRepository: { sizeExceptions: { text: "[]", isTruncated: false } },
   headRefOid: head,
   lastEditedAt: null,
   writers: {
@@ -128,6 +130,13 @@ test("verification reads the policy from protected main", () => {
   assert.match(verify, /lastEditedAt/);
   assert.match(verify, /latestOpinionatedReviews\([^)]*writersOnly: true/);
   assert.doesNotMatch(verify, /ref: .*pull_request\.(head|base)/);
+  const sha = "HEAD_SHA: ${{ github.event.pull_request.head.sha }}";
+  assert.ok(verify.includes(sha));
+  assert.ok(verify.includes('manifest="${HEAD_SHA}:' + policyPath + '"'));
+  assert.match(verify, /headRepository\s*\{\s*databaseId\s*sizeExceptions:/);
+  assert.match(verify, /object\(expression: \$manifest\)/);
+  assert.match(verify, /on Blob \{ text isTruncated \}/);
+  assert.match(verify, /reviews\.json" "\$HEAD_SHA"/);
 });
 
 test("check live PR and paginated reviews at the triggering head", (t) => {
@@ -153,13 +162,24 @@ test("check live PR and paginated reviews at the triggering head", (t) => {
   writeFileSync(details, JSON.stringify({ ...pr, body }));
   writeFileSync(reviews, "[[]]");
   assert.match(run(head).stderr, /get approval/);
+  const headRepository = { sizeExceptions: manifest([request]) };
+  writeFileSync(details, JSON.stringify({ ...pr, body, headRepository }));
+  writeFileSync(reviews, JSON.stringify([[approval]]));
+  const generic = run(head);
+  assert.equal(generic.status, 1);
+  assert.ok(generic.stderr.includes(approvalLine));
+  const explicit = { ...approval, body: approvalLine };
+  writeFileSync(reviews, JSON.stringify([[explicit]]));
+  assert.equal(run(head).status, 0);
+  writeFileSync(details, JSON.stringify({ ...pr, body, headRepository: {} }));
+  assert.match(run(head).stderr, /Cannot verify size exceptions/);
 });
 
 const windowPR = {
   ...pr,
   author: { login: "Gentle-mann", databaseId: 66851229 },
   number: 103,
-  headRepository: { databaseId: 1264800895 },
+  headRepository: { databaseId: 1264800895, sizeExceptions: null },
   baseRepository: { databaseId: 1264800895 },
   baseRefName: "main",
   state: "OPEN",
@@ -169,6 +189,81 @@ const windowPR = {
 };
 const start = Date.parse("2026-12-24T17:45:00Z");
 const end = Date.parse("2026-12-31T17:45:00Z");
+
+const request = {
+  path: "scripts/example.mjs",
+  lines: 517,
+  category: "state-machine",
+  reason: "The transitions share a single state invariant.",
+  verification: "Run the transition table tests.",
+  sha256: "1".repeat(64),
+};
+const approvalLine = "Approve size exception: scripts/example.mjs (517 lines)";
+const manifest = (entries) => ({
+  text: JSON.stringify(entries),
+  isTruncated: false,
+});
+
+test("only new or changed size requests need explicit review", () => {
+  const base = manifest([request]).text;
+  const lines = (entries) => sizeReviewLines(base, manifest(entries));
+  assert.deepEqual(sizeReviewLines("[]", manifest([request])), [approvalLine]);
+  assert.deepEqual(lines([request]), []);
+  assert.deepEqual(lines([]), []);
+  assert.deepEqual(sizeReviewLines(base, null), []);
+  for (const change of [
+    { reason: "A revised justification." },
+    { verification: "A new verification plan." },
+    { sha256: "2".repeat(64) },
+    { category: "fixture" },
+  ])
+    assert.deepEqual(lines([{ ...request, ...change }]), [approvalLine]);
+  assert.deepEqual(lines([{ ...request, lines: 518 }]), [
+    approvalLine.replace("517", "518"),
+  ]);
+  for (const blob of [
+    undefined,
+    {},
+    { text: "[]" },
+    { text: "[]", isTruncated: true },
+    { text: null, isTruncated: false },
+    { text: "{", isTruncated: false },
+    manifest([{ ...request, approved: true }]),
+  ])
+    assert.throws(() => sizeReviewLines(base, blob));
+  assert.throws(() => sizeReviewLines("broken", null));
+});
+
+test("the waiver cannot replace one writer approving every request", () => {
+  const other = { ...request, path: "scripts/other.mjs" };
+  const required = sizeReviewLines("[]", manifest([request, other]));
+  const options = { now: start, required };
+  const candidate = { ...windowPR, writers: pr.writers };
+  const vote = { ...approval, body: required.join("\r\n") };
+  const check = (...votes) => reviewed(candidate, votes, options);
+  assert.ok(check(vote));
+  assert.ok(!check());
+  for (const change of [
+    { body: undefined },
+    { body: "Looks good!" },
+    { body: approvalLine },
+    { body: vote.body.replace("517", "518") },
+    { body: "> " + vote.body },
+    { body: "<!--\n" + vote.body + "\n-->" },
+    { state: "COMMENTED" },
+    { state: "DISMISSED" },
+    { user: { ...vote.user, id: windowPR.author.databaseId } },
+    { user: { ...vote.user, login: windowPR.author.login } },
+    { user: { ...vote.user, type: "Bot" } },
+    { id: 17 },
+    { commit_id: old },
+  ])
+    assert.ok(!check({ ...vote, ...change }));
+  assert.ok(!check(approval, { ...vote, state: "COMMENTED" }));
+  assert.ok(!check(vote, { ...vote, state: "DISMISSED" }));
+  const edited = { ...candidate, lastEditedAt: vote.submitted_at };
+  assert.ok(!reviewed(edited, [vote], options));
+});
 
 test("temporary review window is closed outside the seven days", () => {
   assert.equal(end - start, 7 * 86400000);
@@ -264,6 +359,13 @@ test("installed CLI checks evidence and the event head during relief", (t) => {
   }
   const ok = run();
   assert.equal(ok.status, 0, ok.stderr);
+  const headRepository = {
+    ...windowPR.headRepository,
+    sizeExceptions: manifest([request]),
+  };
+  const blocked = run({ change: { headRepository } });
+  assert.equal(blocked.status, 1);
+  assert.ok(blocked.stderr.includes(approvalLine));
   assert.match(run({ now: end }).stderr, /get approval/);
   assert.match(run({ event: old }).stderr, /head changed/);
   assert.match(run({ change: { number: 104 } }).stderr, /get approval/);
@@ -277,19 +379,9 @@ test("the installer remains pinned to the approved repository and blob", () => {
   assert.ok(verify.includes('test "$PR" = 103'));
   assert.ok(verify.includes("1455ab71d29a2aec7e9cebdf720a18cb6f890d78"));
   assert.ok(verify.includes("Savi-Languages/savi"));
-  assert.match(verify, /headRepository \{ databaseId \}/);
   assert.match(verify, /baseRepository \{ databaseId \}/);
-  const policy = readFileSync(
-    new URL("./pr-evidence.mjs", import.meta.url),
-    "utf8",
-  );
-  const hash = spawnSync("git", ["hash-object", "--stdin"], {
-    input: policy.replaceAll("\r\n", "\n"),
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  assert.equal(hash.status, 0);
-  assert.ok(verify.includes("blob=" + hash.stdout.trim()));
+  // Keep #103 tied to the original approved validator as main evolves.
+  assert.ok(verify.includes("blob=9b42628ebf3fe9a38e65154d795ccb9fb5d21627"));
   assert.match(verify, /git hash-object/);
   assert.ok(verify.includes("SAVI_INSTALL_POLICY=1"));
 });

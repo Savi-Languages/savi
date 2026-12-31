@@ -1,0 +1,55 @@
+{
+  "dictionary-db/": [
+    ["anki/cards.ts", "index.ts"],
+    ["anki/tokens.ts", "anki/cards.ts"],
+    ["anki/tokens.ts", "index.ts"],
+    ["dictionary-db-anki.ts", "anki/cards.ts"],
+    ["dictionary-db-anki.ts", "anki/tokens.ts"],
+    ["dictionary-db-anki.ts", "index.ts"],
+    ["dictionary-db-wanikani.ts", "index.ts"],
+    ["dictionary-db-wanikani.ts", "wanikani/resources.ts"],
+    ["dictionary-db-wanikani.ts", "wanikani/tracks.ts"],
+    ["dictionary-db.ts", "index.ts"],
+    ["index.ts", "dictionary-db-anki.ts"],
+    ["index.ts", "dictionary-db-wanikani.ts"],
+    ["index.ts", "dictionary-db.ts"],
+    ["wanikani/resources.ts", "index.ts"],
+    ["wanikani/tracks.ts", "index.ts"],
+    ["wanikani/tracks.ts", "wanikani/resources.ts"]
+  ],
+  "dictionary-statistics/": [
+    ["dictionary-statistics-view.ts", "snapshots/counts.ts"],
+    ["dictionary-statistics-view.ts", "snapshots/frequency.ts"],
+    ["dictionary-statistics-view.ts", "snapshots/projection.ts"],
+    ["dictionary-statistics-view.ts", "snapshots/sentences.ts"],
+    ["index.ts", "dictionary-statistics-view.ts"],
+    ["snapshots/counts.ts", "index.ts"],
+    ["snapshots/frequency.ts", "snapshots/counts.ts"],
+    ["snapshots/projection.ts", "snapshots/counts.ts"],
+    ["snapshots/projection.ts", "snapshots/sentences.ts"],
+    ["snapshots/sentences.ts", "snapshots/counts.ts"]
+  ],
+  "settings/": [
+    ["index.ts", "settings-import-export.ts"],
+    ["index.ts", "settings-provider.ts"],
+    ["preferences/consistency.ts", "index.ts"],
+    ["preferences/consistency.ts", "preferences/defaults.ts"],
+    ["preferences/defaults.ts", "index.ts"],
+    ["preferences/fields.ts", "index.ts"],
+    ["preferences/fields.ts", "preferences/consistency.ts"],
+    ["settings-import-export.ts", "settings-provider.ts"],
+    ["settings-provider.ts", "preferences/consistency.ts"],
+    ["settings-provider.ts", "preferences/defaults.ts"],
+    ["settings-provider.ts", "preferences/fields.ts"]
+  ],
+  "": [
+    ["jpeg-file-media-fragment-data.ts", "media-fragment.ts"],
+    ["media-fragment.ts", "jpeg-file-media-fragment-data.ts"],
+    ["media-fragment.ts", "webm-file-media-fragment-data.ts"],
+    ["webm-file-media-fragment-data.ts", "media-fragment.ts"],
+    ["webm-file-media-fragment-data.ts", "webm/WebmRecorder.ts"],
+    ["webm-file-media-fragment-data.ts", "webm/capture.ts"],
+    ["webm/WebmRecorder.ts", "webm/capture.ts"],
+    ["webm/capture.ts", "media-fragment.ts"]
+  ]
+}
