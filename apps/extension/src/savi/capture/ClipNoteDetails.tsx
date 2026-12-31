@@ -1,5 +1,6 @@
 import { Stack, Typography } from '@mui/material';
 import type { ClipNote } from './clip-notes';
+import { ClipMediaPreview } from './ClipAttachments';
 
 export default function ClipNoteDetails({
     note,
@@ -46,6 +47,7 @@ export default function ClipNoteDetails({
                     Tags · {note.tags.join(', ')}
                 </Typography>
             )}
+            {!!note.media?.length && <ClipMediaPreview media={note.media} />}
         </Stack>
     );
 }

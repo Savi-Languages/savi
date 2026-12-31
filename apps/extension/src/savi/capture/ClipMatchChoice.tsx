@@ -64,6 +64,12 @@ export default function ClipMatchChoice({
             ) : selected ? (
                 <>
                     <Typography variant="body2">Saved · {selected.note.text}</Typography>
+                    {selected.attachments?.map((slot) => (
+                        <Typography key={slot} variant="body2">
+                            {slot === 'audio' ? 'Saved audio' : 'Saved image or video'}
+                            {note.media?.some((file) => file.slot === slot) ? ' will be replaced.' : ' will be kept.'}
+                        </Typography>
+                    ))}
                     {!changes.length && <Typography variant="body2">No field changes.</Typography>}
                     {changes.map(({ label, before, after }) => (
                         <Stack key={label} spacing={0.25} sx={{ borderLeft: 2, borderColor: 'divider', pl: 1.5 }}>

@@ -1,4 +1,5 @@
 import ClipNotes from '@/savi/capture/ClipNotes';
+import { capturedSources } from '@/savi/capture/clip-media';
 import ExtensionTheme from './ExtensionTheme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -411,6 +412,7 @@ export default function AnkiUi({ bridge }: Props) {
                 {open && noteSession && draft && (
                     <ClipNotes
                         draft={draft}
+                        sources={capturedSources({ audio: serializedAudio, image: serializedImage })}
                         close={() => setDraft(undefined)}
                         send={async (operation) => {
                             const msg = { command: 'soak-clip', messageId: uuidv4(), noteSession, operation };

@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { SubtitleModel } from '@/lib';
+import { validateMedia, updatedMedia, prepareMedia, type ClipMedia, type Slot, type ClipSources } from './clip-media';
 
 export type Layout = 'Sentence' | 'Vocabulary';
 export interface ClipNote {
@@ -11,6 +12,7 @@ export interface ClipNote {
     tracks: string[];
     tags: string[];
     fields: Record<string, string>;
+    media?: ClipMedia[];
     start: number;
     end: number;
     track: number;
@@ -90,15 +92,22 @@ function validate(note: ClipNote) {
         ![note.word, note.definition, ...note.tracks, ...note.tags, ...Object.values(note.fields)].every(
             (x) => typeof x === 'string'
         ) ||
-        JSON.stringify(note).length > 64000
+        JSON.stringify({ ...note, media: undefined }).length > 64000
     )
         throw Error('Check the clip timing and text.');
+    validateMedia(note.media);
 }
 export type Stored = { note: ClipNote; source: string; revision: string; copyId?: string };
-export type Match = { id: string; note: ClipNote; revision: string };
+export type Match = { id: string; note: ClipNote; revision: string; attachments?: Slot[] };
+
+function match(id: string, stored: Stored): Match {
+    const { media, ...note } = stored.note;
+    return { id, note, revision: stored.revision, attachments: media?.map((file) => file.slot) };
+}
 export type Change = { ticket: string; duplicate: boolean; changes: string[]; id: string; matches?: Match[] };
 export type Command =
-    | { op: 'preview'; note: ClipNote; replace?: string }
+    | { op: 'discard' }
+    | { op: 'preview'; note: ClipNote; replace?: string; attachments?: Slot[] }
     | { op: 'write'; ticket: string; asNew: boolean; target?: string };
 export interface LocalStore {
     get: (key: string) => Promise<Stored | undefined>;
@@ -154,7 +163,7 @@ export function clipWriter(account: () => Promise<string | undefined>, store: Lo
                 ...current,
                 source: next.source,
                 revision: next.revision,
-                note: next.note,
+                note: { ...next.note, ...updatedMedia(current?.note.media, next.note.media) },
                 ...(id && { copyId: id }),
             });
         });
@@ -168,27 +177,40 @@ export function clipSession(
     owner: string,
     source: string,
     check: () => Promise<boolean>,
-    store: Pick<LocalStore, 'get'> & { keys?: () => Promise<string[]>; write: (change: Write) => Promise<void> }
+    store: Pick<LocalStore, 'get'> & { keys?: () => Promise<string[]>; write: (change: Write) => Promise<void> },
+    sources: ClipSources = {}
 ) {
     const tickets = new Map<string, { targets: Map<string, string>; next: Stored; decision?: string }>();
-    const guard = async () => {
-        if (!owner || !source || !(await check())) throw Error('Reopen the clip.');
-    };
+    let generation = 0;
     return async (command: Command): Promise<Change | true> => {
+        if (command.op === 'discard') {
+            generation++;
+            tickets.clear();
+            return true;
+        }
+        const review = generation;
+        const guard = async () => {
+            if (!owner || !source || !(await check()) || review !== generation) throw Error('Reopen the clip.');
+        };
         if (command.op === 'preview') {
+            if (command.note.media !== undefined) throw Error('Use an editor capture.');
             validate(command.note);
-            const note = {
+            const note: ClipNote = {
                 ...command.note,
                 fields: { ...command.note.fields },
                 tracks: [...command.note.tracks],
                 tags: [...command.note.tags],
             };
             await guard();
+            if (command.attachments) {
+                note.media = await prepareMedia(sources, command.attachments, 1);
+                await guard();
+            }
             const key = clipKey(owner, source, note);
             const original = await readClip(store, owner, key);
             await guard();
             const matches: Match[] = [];
-            if (original) matches.push({ id: 'primary', note: original.note, revision: original.revision });
+            if (original) matches.push(match('primary', original));
             const prefix = key + '.';
             const copies = ((await store.keys?.()) ?? []).filter((k) => k.startsWith(prefix)).sort();
             await guard();
@@ -197,7 +219,7 @@ export function clipSession(
                 if (!validCopy(id)) continue;
                 const copy = await readClip(store, owner, candidate);
                 await guard();
-                if (copy) matches.push({ id, note: copy.note, revision: copy.revision });
+                if (copy) matches.push(match(id, copy));
             }
             const ticket = uuidv4();
             const next = { note, source, revision: ticket };

@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { checkWorkspace } from "./guard.mjs";
 import { captions, translationPreference } from "./extension-captions.mjs";
 import { recoveryAlerts, updateRecovery } from "./extension-recovery.mjs";
+import { clipEditor, savedClipProfile } from "./extension-clips.mjs";
 
 checkWorkspace();
 const web = createRequire(resolve("apps/web/package.json"));
@@ -286,6 +287,8 @@ try {
     await captions(fixture, build, expect, theme);
     await fixture.close();
   }
+  await open("popup-ui.html");
+  await savedClipProfile(page, expect);
   assert.deepEqual(errors, []);
 } finally {
   await context.close();
@@ -299,6 +302,7 @@ try {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   await page.route(/^https?:/, (route) => route.abort());
   await spotifyReading(page);
+  for (const width of [390, 1280]) await clipEditor(browser, expect, width);
 } finally {
   await browser.close();
 }

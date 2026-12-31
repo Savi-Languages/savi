@@ -1,5 +1,6 @@
 import { storedAccount } from '@/savi/account';
 import { clipStorageKeys, watchClipOwner } from '@/savi/capture/clip-profile';
+import { capturedSources, type Captures } from '@/savi/capture/clip-media';
 import { deriveEpisodeId } from '@/savi/watch-review/episode';
 import { clipSession, type Command as ClipCommand, type Stored } from '@/savi/capture/clip-notes';
 import { v4 as uuidv4 } from 'uuid';
@@ -94,7 +95,7 @@ export default class AnkiUiController {
             throw new Error('Unable to show Anki UI because settings are missing.');
         }
 
-        const editor = await this._open(context);
+        const editor = await this._open(context, undefined, false, { audio, image });
         if (!editor) return;
         const url = context.url(subtitle.start, subtitle.end);
 
@@ -137,7 +138,7 @@ export default class AnkiUiController {
             throw new Error('Unable to show card select UI because settings are missing.');
         }
 
-        const editor = await this._open(context);
+        const editor = await this._open(context, undefined, false, { audio, image });
         if (!editor) return;
         const state: AnkiUiInitialState = {
             type: 'initial',
@@ -445,7 +446,7 @@ export default class AnkiUiController {
         return !state.editorScopeId || this._matches(context, state.editorScopeId, await activeOwner());
     }
 
-    private async _open(context: Binding, saved?: EditorDraft, interrupted = false) {
+    private async _open(context: Binding, saved?: EditorDraft, interrupted = false, captures: Captures = saved ?? {}) {
         const attempt = ++this._opening;
         const media = context.registeredVideoSrc;
         const source = currentEpisode();
@@ -523,7 +524,8 @@ export default class AnkiUiController {
                         });
                         if (result?.ok !== true) throw Error('Preview again.');
                     },
-                }
+                },
+                capturedSources(captures)
             );
         }
         this._prepareShow(context);

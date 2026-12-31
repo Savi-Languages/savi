@@ -56,6 +56,13 @@ function fixture() {
     };
 }
 
+it('never previews a remote link disguised as a captured image', async () => {
+    const f = fixture();
+    const submitted = { ...note, media: [{ slot: 'image', mime: 'image/png', base64: 'https://example.test/image' }] };
+    await expect(f.preview(submitted as ClipNote)).rejects.toThrow();
+    expect(f.data.size).toBe(0);
+});
+
 it('shows previous, changed and removed values independently of field order', () => {
     expect(
         clipDiff(note, {

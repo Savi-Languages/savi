@@ -17,13 +17,17 @@ import type { AnkiDialogState } from '@/ui/components/AnkiDialog';
 import { mapClips, type Layout, type Change, type Command } from './clip-notes';
 import { advanceClips, needsTarget, type Entry } from './clip-batch';
 import ClipMatchChoice from './ClipMatchChoice';
+import { ClipAttachments } from './ClipAttachments';
+import { prepareMedia, type Slot, type ClipSources } from './clip-media';
 
 export default function ClipNotes({
     draft,
+    sources = {},
     send,
     close,
 }: {
     draft: AnkiDialogState;
+    sources?: ClipSources;
     send: (command: Command) => Promise<Change | true>;
     close: () => void;
 }) {
@@ -32,11 +36,20 @@ export default function ClipNotes({
     const [front, setFront] = useState<'Text' | 'Word'>('Text');
     const [back, setBack] = useState<'Text' | 'Meaning'>('Meaning');
     const [separate, split] = useState(false);
+    const [selected, select] = useState<Slot[]>([]);
     const [rows, setRows] = useState<Entry[]>([]);
     const [error, fail] = useState('');
     const [busy, lock] = useState(false);
     const stop = useRef(false);
     const running = useRef(false);
+    function dismiss() {
+        if (busy || running.current) return;
+        // Closing a review discards the choices, never any saved notes.
+        void send({ op: 'discard' }).catch(() => {
+            // The parent may have already dropped the entire session.
+        });
+        close();
+    }
     useEffect(
         () => () => {
             stop.current = true;
@@ -78,7 +91,9 @@ export default function ClipNotes({
                 front,
                 back
             );
-            const entries = notes.map((note) => ({ note }));
+            const media = await prepareMedia(sources, selected, notes.length);
+            if (stop.current) return;
+            const entries = notes.map((note) => ({ note: media.length ? { ...note, media } : note }));
             setRows(entries);
             await advance(entries, 'preview');
         });
@@ -98,20 +113,13 @@ export default function ClipNotes({
     const pending = rows.some((r) => !r.offer);
     const ready = rows.some((r) => r.offer && !r.saved && !needsTarget(r));
     return (
-        <Dialog
-            open
-            fullWidth
-            maxWidth="sm"
-            onClose={() => {
-                if (!busy) close();
-            }}
-        >
+        <Dialog open fullWidth maxWidth="sm" onClose={dismiss}>
             <DialogTitle>Soak clip notes</DialogTitle>
             <DialogContent sx={{ overflowWrap: 'anywhere' }}>
                 <Stack spacing={2} sx={{ pt: 1 }}>
                     <Typography>
-                        Saved on this device in the signed-in Soak profile. Text and cue times only. No media, Anki
-                        export or review changes.
+                        Saved on this device in the signed-in Soak profile. Nothing is sent to Anki. Updating a note
+                        keeps its review history.
                     </Typography>
                     {!rows.length ? (
                         <>
@@ -167,6 +175,13 @@ export default function ClipNotes({
                             <FormControlLabel
                                 label="One note per selected subtitle"
                                 control={<Checkbox disabled={busy} checked={separate} onChange={(_, v) => split(v)} />}
+                            />
+                            <ClipAttachments
+                                sources={sources}
+                                selected={selected}
+                                select={select}
+                                busy={busy}
+                                split={separate}
                             />
                         </>
                     ) : (
@@ -227,7 +242,7 @@ export default function ClipNotes({
                 </Stack>
             </DialogContent>
             <DialogActions sx={{ flexWrap: 'wrap' }}>
-                <Button onClick={close} disabled={busy}>
+                <Button onClick={dismiss} disabled={busy}>
                     {done ? 'Close' : 'Cancel'}
                 </Button>
                 {busy ? (

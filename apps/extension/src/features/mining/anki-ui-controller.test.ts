@@ -272,64 +272,79 @@ it.each(['bob', undefined])(
     }
 );
 
-it('routes the reviewed cue through the writer only for the current editor, video and account', async () => {
-    const previous = Object.getOwnPropertyDescriptor(globalThis, 'browser');
-    const rows = new Map<string, Stored>();
-    const write = clipWriter(async () => mockOwner, {
-        get: async (key) => rows.get(key),
-        put: async (key, value) => {
-            rows.set(key, value);
-        },
-    });
-    const sendMessage = jest.fn(async ({ message }: { message: { change: Parameters<typeof write>[0] } }) => {
-        await write(message.change);
-        return { ok: true };
-    });
-    const local = { get: async (key: string) => ({ [key]: rows.get(key) }) };
-    Object.defineProperty(globalThis, 'browser', {
-        configurable: true,
-        value: { storage: { local }, runtime: { sendMessage } },
-    });
-    try {
-        await controller.show(binding, message);
-        const noteSession = state().noteSession;
-        async function send(operation: Command) {
-            await mockReceive({ command: 'soak-clip', noteSession, messageId: 'clip', operation });
-            return mockClient.sendMessage.mock.calls.at(-1)![0].answer;
-        }
-        const preview: Command = {
-            op: 'preview',
-            note: {
-                ...cue,
-                collection: 'QA',
-                format: 'Sentence',
-                word: '',
-                definition: 'Example',
-                tracks: ['A synthetic cue'],
-                tags: [],
-                fields: { Front: cue.text, Back: 'Example' },
+it.each([false, true])(
+    'routes a reviewed cue only for the current editor, video and account (image %s)',
+    async (attach) => {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, 'browser');
+        const rows = new Map<string, Stored>();
+        const write = clipWriter(async () => mockOwner, {
+            get: async (key) => rows.get(key),
+            put: async (key, value) => {
+                rows.set(key, value);
             },
-        };
-        const first = await send(preview);
-        expect(first).toMatchObject({ duplicate: false });
-        expect(sendMessage).not.toHaveBeenCalled();
-        expect(await send({ op: 'write', ticket: first.ticket, asNew: false })).toBe(true);
-        expect(rows.size).toBe(1);
-        const second = await send(preview);
-        expect(second).toMatchObject({ duplicate: true, changes: [] });
-        const copy: Command = { op: 'write', ticket: second.ticket, asNew: true };
-        mockOwner = 'bob';
-        expect(await send(copy)).toBe(false);
-        mockOwner = 'alice';
-        document.title = 'Sample B';
-        expect(await send(copy)).toBe(false);
-        document.title = 'Sample A';
-        await mockReceive({ command: 'rewind', uiState: editor });
-        expect(await send(copy)).toBe(false);
-        expect(sendMessage).toHaveBeenCalledTimes(1);
-        expect(rows.size).toBe(1);
-    } finally {
-        if (previous) Object.defineProperty(globalThis, 'browser', previous);
-        else Reflect.deleteProperty(globalThis, 'browser');
+        });
+        const sendMessage = jest.fn(async ({ message }: { message: { change: Parameters<typeof write>[0] } }) => {
+            await write(message.change);
+            return { ok: true };
+        });
+        const local = { get: async (key: string) => ({ [key]: rows.get(key) }) };
+        Object.defineProperty(globalThis, 'browser', {
+            configurable: true,
+            value: { storage: { local }, runtime: { sendMessage } },
+        });
+        try {
+            const base64 = btoa('\xff\xd8\xffsynthetic');
+            await controller.show(binding, attach ? { ...message, image: { base64, extension: 'jpeg' } } : message);
+            const noteSession = state().noteSession;
+            async function send(operation: Command) {
+                await mockReceive({ command: 'soak-clip', noteSession, messageId: 'clip', operation });
+                return mockClient.sendMessage.mock.calls.at(-1)![0].answer;
+            }
+            const preview: Command = {
+                op: 'preview',
+                attachments: attach ? ['image'] : undefined,
+                note: {
+                    ...cue,
+                    collection: 'QA',
+                    format: 'Sentence',
+                    word: '',
+                    definition: 'Example',
+                    tracks: ['A synthetic cue'],
+                    tags: [],
+                    fields: { Front: cue.text, Back: 'Example' },
+                },
+            };
+            const cancelled = await send(preview);
+            expect(await send({ op: 'discard' })).toBe(true);
+            expect(await send({ op: 'write', ticket: cancelled.ticket, asNew: false })).toBe(false);
+            const first = await send(preview);
+            expect(first).toMatchObject({ duplicate: false });
+            expect(JSON.stringify(first)).not.toContain(base64);
+            expect(sendMessage).not.toHaveBeenCalled();
+            expect(await send({ op: 'write', ticket: first.ticket, asNew: false })).toBe(true);
+            expect(rows.size).toBe(1);
+            expect([...rows.values()][0].note.media).toEqual(
+                attach ? [{ slot: 'image', mime: 'image/jpeg', base64 }] : undefined
+            );
+            const second = await send(preview);
+            expect(second).toMatchObject({ duplicate: true });
+            expect(JSON.stringify(second)).not.toContain(base64);
+            if (attach) expect(second.matches[0].attachments).toEqual(['image']);
+            else expect(second.changes).toEqual([]);
+            const copy: Command = { op: 'write', ticket: second.ticket, asNew: true };
+            mockOwner = 'bob';
+            expect(await send(copy)).toBe(false);
+            mockOwner = 'alice';
+            document.title = 'Sample B';
+            expect(await send(copy)).toBe(false);
+            document.title = 'Sample A';
+            await mockReceive({ command: 'rewind', uiState: editor });
+            expect(await send(copy)).toBe(false);
+            expect(sendMessage).toHaveBeenCalledTimes(1);
+            expect(rows.size).toBe(1);
+        } finally {
+            if (previous) Object.defineProperty(globalThis, 'browser', previous);
+            else Reflect.deleteProperty(globalThis, 'browser');
+        }
     }
-});
+);

@@ -43,7 +43,15 @@ export async function advanceClips(
         // Copies are stored under the ticket ID. A fresh ticket could create a second copy.
         if (action === 'refresh' && (!row.failed || !row.offer || row.asNew)) continue;
         try {
-            const offer = await send({ op: 'preview', note: row.note, replace: row.offer?.ticket });
+            // Only the choice crosses the page-facing bridge. The original
+            // capture is already held by the controller for this session.
+            const { media, ...note } = row.note;
+            const offer = await send({
+                op: 'preview',
+                note,
+                replace: row.offer?.ticket,
+                ...(media?.length && { attachments: media.map((item) => item.slot) }),
+            });
             if (!offer || offer === true) throw Error('Preview unavailable.');
             update(row, { note: row.note, offer });
         } catch {
