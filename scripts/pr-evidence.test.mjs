@@ -121,7 +121,7 @@ function workflow(name) {
 test("retargeting a ready PR checks the new proposed merge", () => {
   const checks = workflow("preflight");
   assert.match(checks, /if: github\.event\.pull_request\.draft == false/);
-  assert.match(checks, /pull_request:\s+types: \[.*\bedited\b/);
+  assert.match(checks, /pull_request:\s+types:\s+(?:- \w+\s+)*- edited\b/);
 });
 
 test("verification reads the policy from protected main", () => {
