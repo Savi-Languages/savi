@@ -8,6 +8,7 @@ import {
 } from "./WatchingReview.testFixtures";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import * as history from "../lib/wordHistory";
 
 it("cancels pending playback when leaving the episode", async () => {
   let resolve!: (v: unknown) => void;
@@ -156,33 +157,122 @@ it(
   },
 );
 
+function stubEpisodeAudio() {
+  const audios: Array<{ currentTime: number; pause: () => void }> = [];
+  class FakeAudio extends EventTarget {
+    currentTime = 0;
+    constructor() {
+      super();
+      audios.push(this);
+    }
+    load() {
+      this.dispatchEvent(new Event("loadedmetadata"));
+    }
+    play() {
+      this.dispatchEvent(new Event("playing"));
+      return Promise.resolve();
+    }
+    pause() {
+      this.dispatchEvent(new Event("pause"));
+    }
+  }
+  vi.stubGlobal("Audio", FakeAudio);
+  mocks.reviewAudio.mockResolvedValue({
+    url: "clip",
+    startMs: 4000,
+    endMs: 6000,
+  });
+  return audios;
+}
+
+it.each([
+  ["heard", true, false],
+  ["heard and corrected", true, true],
+  ["skipped and corrected", false, true],
+] as const)(
+  "records one final grade for a %s prompt",
+  async (_, heard, undo) => {
+    const record = vi.spyOn(history, "recordLineCheck").mockResolvedValue();
+    stubEpisodeAudio();
+    const card = { ...first, learningKind: "listening" };
+    setup([card]);
+    await enter();
+    const key = (key: string) => fireEvent.keyDown(window, { key });
+    if (heard) {
+      key("s");
+      await screen.findByRole("button", { name: "Pause audio" });
+    }
+    key("Enter");
+    await screen.findByRole("button", { name: /I remembered it/ });
+    if (undo) {
+      key("1");
+      await screen.findByRole("heading", { name: "Session complete" });
+      key("ArrowLeft");
+      await screen.findByRole("button", { name: /I remembered it/ });
+      expect(record).not.toHaveBeenCalled();
+      // Hearing an answer cannot turn a skipped prompt into a listening check.
+      if (!heard) {
+        key("s");
+        await screen.findByRole("button", { name: "Pause audio" });
+      }
+    }
+    key("3");
+    await screen.findByRole("heading", { name: "Session complete" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+    await screen.findByRole("button", { name: "Back to shows" });
+    const puts = mocks.request.mock.calls.filter((call) => call[1] === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(puts[0][2].rating).toBe("good");
+    expect(record).toHaveBeenCalledTimes(heard ? 1 : 0);
+    if (heard) {
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({ id: card.id }),
+        puts[0][2].actionId,
+        expect.any(Number),
+        "listening",
+        3,
+      );
+    }
+  },
+);
+
+it("keeps prompt history on its own card after mid-set undo", async () => {
+  const record = vi.spyOn(history, "recordLineCheck").mockResolvedValue();
+  stubEpisodeAudio();
+  setup([first, second].map((row) => ({ ...row, learningKind: "listening" })));
+  await enter();
+  const key = (key: string) => fireEvent.keyDown(window, { key });
+  const see = (text: string) => screen.findByText(text);
+  key("s");
+  await screen.findByRole("button", { name: "Pause audio" });
+  key("Enter");
+  key("3");
+  await see("Item 2 of 2");
+  fireEvent.click(screen.getByRole("button", { name: "Undo last rating" }));
+  await screen.findByRole("button", { name: /I remembered it/ });
+  expect(record).not.toHaveBeenCalled();
+  key("1");
+  await see("Item 2 of 2");
+  key("Enter");
+  key("3");
+  await screen.findByRole("heading", { name: "Session complete" });
+  fireEvent.click(screen.getByRole("button", { name: "Back to episodes" }));
+  await screen.findByRole("button", { name: "Back to shows" });
+  const puts = mocks.request.mock.calls.filter((call) => call[1] === "PUT");
+  expect(puts.map((call) => call[2].rating)).toEqual(["again", "good"]);
+  expect(record).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: first.id }),
+    puts[0][2].actionId,
+    expect.any(Number),
+    "listening",
+    1,
+  );
+});
+
 it(
   "S replays current card audio from " + "its start even while playing",
   async () => {
-    const audios: Array<{ currentTime: number; pause: () => void }> = [];
-    class FakeAudio extends EventTarget {
-      currentTime = 0;
-      constructor() {
-        super();
-        audios.push(this);
-      }
-      load() {
-        this.dispatchEvent(new Event("loadedmetadata"));
-      }
-      play() {
-        this.dispatchEvent(new Event("playing"));
-        return Promise.resolve();
-      }
-      pause() {
-        this.dispatchEvent(new Event("pause"));
-      }
-    }
-    vi.stubGlobal("Audio", FakeAudio);
-    mocks.reviewAudio.mockResolvedValue({
-      url: "clip",
-      startMs: 4000,
-      endMs: 6000,
-    });
+    const audios = stubEpisodeAudio();
     setup([first]);
     await enter();
     fireEvent.keyDown(window, { key: "s" });

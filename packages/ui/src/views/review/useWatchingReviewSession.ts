@@ -273,7 +273,9 @@ export function useWatchingReviewSession(
   }
   const held = useRef<ReturnType<typeof episodeRating> | null>(null);
   const [gradeAction, setGradeAction] = useState<"undo" | "retry">();
-  const showingAnswer = useRef<string | undefined>(undefined);
+  const showingAnswer = useRef<{ id: string; heard: boolean } | undefined>(
+    undefined,
+  );
   const commit = useCallback(async () => {
     const pending = held.current;
     if (!pending) return;
@@ -320,7 +322,7 @@ export function useWatchingReviewSession(
     if (!pending?.current() || !pending.canUndo() || busyRef.current) return;
     held.current = null;
     setGradeAction(undefined);
-    showingAnswer.current = pending.target.id;
+    showingAnswer.current = { id: pending.target.id, heard: pending.heard };
     setCompleted((ids) => ids.filter((id) => id !== pending.target.id));
     setSessionReviewed((n) => n - 1);
     if (pending.grade === 1) setSessionAgain((n) => n - 1);
@@ -377,9 +379,18 @@ export function useWatchingReviewSession(
     playGeneration.current++;
     if (speaking.current) stopSpeaking();
     speaking.current = false;
-    setRevealed(!!item && showingAnswer.current === item.id);
-    promptAudio.current =
-      item && showingAnswer.current === item.id ? "skipped" : "waiting";
+    const restored =
+      item && showingAnswer.current?.id === item.id
+        ? showingAnswer.current
+        : undefined;
+    setRevealed(!!restored);
+    // A correction belongs to the original prompt. Replaying the answer
+    // must not count as hearing a prompt that was skipped.
+    promptAudio.current = restored
+      ? restored.heard
+        ? "played"
+        : "skipped"
+      : "waiting";
     showingAnswer.current = undefined;
     setTranslation(null);
     setAudioMessage("");

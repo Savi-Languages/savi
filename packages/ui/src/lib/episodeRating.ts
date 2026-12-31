@@ -95,6 +95,7 @@ export function episodeRating(
   return {
     target,
     grade,
+    heard: prompt.heard === true,
     current,
     canUndo: () => canUndo && !sending,
     save(leaving = false) {
