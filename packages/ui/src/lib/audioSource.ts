@@ -76,6 +76,9 @@ export async function primeServiceWorkerToken(): Promise<boolean> {
 
 function originalAudio(ep: LibraryEpisode) {
   const url = daemonApi.audioUrl(ep.id);
+  // A blob URL already identifies one recording. Adding a daemon query
+  // would change the object key and make it unplayable.
+  if (url.startsWith("blob:")) return url;
   const param =
     ep.playback === "original"
       ? "original=1"

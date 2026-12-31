@@ -24,6 +24,7 @@ import {
 } from "./audioSource";
 import { driveAudioFileId } from "./driveAudioPath";
 import { DRIVE_AUDIO_SCOPE } from "./swDriveToken";
+import { daemonApi } from "./instances";
 import type { LibraryEpisode } from "./driveLibrary";
 
 function acknowledgeScope(_: unknown, [port]: [MessagePort]) {
@@ -290,6 +291,22 @@ describe("episodeRangeFetcher", () => {
       expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5", undefined);
     },
   );
+});
+
+it("preserves object URLs for a local recording", async () => {
+  const url = URL.createObjectURL(new Blob(["synthetic"]));
+  const source = vi.spyOn(daemonApi, "audioUrl").mockReturnValue(url);
+  try {
+    const ep = { ...daemonEpisode, captureId: "qa-2" };
+    const local = await resolveAudioUrl(ep);
+    const original = await resolveAudioUrl({ ...ep, playback: "original" });
+    expect(local.url).toBe(url);
+    expect(original.url).toBe(url);
+    expect(await (await fetch(local.url)).text()).toBe("synthetic");
+  } finally {
+    source.mockRestore();
+    URL.revokeObjectURL(url);
+  }
 });
 
 it("identifies the same capture for media, ranges and transcript", async () => {

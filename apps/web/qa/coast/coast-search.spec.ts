@@ -70,6 +70,34 @@ for (const appearance of ["light", "dark"]) {
       await expect(page.locator(".coast-listen-copy")).toContainText(
         "同じ言葉",
       );
+      // The displayed slider can move even if the decoder starts at zero.
+      // Read the start from the media element before the next round trip.
+      const audio = page.locator("audio");
+      await audio.evaluate((a: HTMLAudioElement) => {
+        a.addEventListener(
+          "play",
+          () => {
+            a.dataset.cueStart = String(a.currentTime);
+          },
+          { once: true },
+        );
+      });
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      await expect(audio).toHaveAttribute("data-cue-start", /\d/, {
+        timeout: 20000,
+      });
+      expect(Number(await audio.getAttribute("data-cue-start"))).toBeCloseTo(
+        4,
+        1,
+      );
+      await expect
+        .poll(
+          () => audio.evaluate((a: HTMLAudioElement) => a.currentTime),
+          { timeout: 20000 },
+        )
+        .toBeGreaterThan(4.05);
+      expect(await audio.evaluate((a: HTMLAudioElement) => a.error)).toBeNull();
+      await audio.evaluate((a: HTMLAudioElement) => a.pause());
       expect(page.url()).not.toContain(encodeURIComponent("同じ言葉"));
       await page.locator(".reading-reader-head > button").first().click();
       await expect(field).toHaveValue("同じ言葉");
