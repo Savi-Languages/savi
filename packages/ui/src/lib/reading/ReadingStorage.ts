@@ -105,6 +105,18 @@ export abstract class ReadingStorage {
     );
   }
 
+  private async liveMarks(fresh: true | "after-pending") {
+    const result = await withRequestTimeout(
+      () => api.getSettings("readingMarks", { fresh }),
+      4000,
+    );
+    // Native storage can supply an offline snapshot even for a fresh GET.
+    // It cannot confirm a choice or authorize overwriting another position.
+    if (result.offline)
+      throw new ApiError(0, "Reconnect to check both positions.");
+    return result.settings;
+  }
+
   // Never keep a network lock across a local checkpoint. Commit the new
   // state only if the reader has not moved while we were waiting.
   protected async readMarks(
@@ -114,10 +126,7 @@ export abstract class ReadingStorage {
     const { record } = cached;
     const key = this.key(record.document.id);
     const state = await this.tracked(cached);
-    const remote = await withRequestTimeout(
-      () => api.getSettings("readingMarks", { fresh: true }),
-      4000,
-    ).catch(() => null);
+    const remote = await this.liveMarks(true).catch(() => null);
     return withReadingLock(key + ":local", async () => {
       if (!this.signedIn()) throw new ApiError(401, "Account changed.");
       const latest = await this.cache.get<Cached>(key);
@@ -127,7 +136,7 @@ export abstract class ReadingStorage {
       )
         return latest ?? cached;
       const merged = remote
-        ? mergeMarks(state, record, remote.settings)
+        ? mergeMarks(state, record, remote)
         : {
             state: { ...state, seenPosition: state.seenPosition ?? "" },
             progress: record.progress,
@@ -151,10 +160,7 @@ export abstract class ReadingStorage {
 
   protected async checkMarks(record: ReadingRecord, marks: ReadingMarks) {
     if (!this.signedIn()) throw new ApiError(401, "Account changed.");
-    const { settings } = await withRequestTimeout(
-      () => api.getSettings("readingMarks", { fresh: true }),
-      4000,
-    );
+    const settings = await this.liveMarks("after-pending");
     if (!this.signedIn()) throw new ApiError(401, "Account changed.");
     return mergeMarks(marks, record, settings);
   }

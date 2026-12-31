@@ -49,6 +49,41 @@ it(
     expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
+it("shares a new read across decisions after an earlier request", async () => {
+  const { api, fetch } = setup();
+  const first = api.getSettings();
+  fetch.mockResolvedValueOnce(
+    response(200, { settings: { answer: { value: 2 } } }),
+  );
+  const fresh = () =>
+    api.getSettings("readingMarks", { fresh: "after-pending" });
+  const decisions = Promise.all([fresh(), fresh()]);
+  const normal = api.getSettings("other", { fresh: true });
+  expect((await first).settings.answer.value).toBe(1);
+  expect((await normal).settings.answer.value).toBe(1);
+  expect((await decisions).map((r) => r.settings.answer.value)).toEqual([2, 2]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("never follows an earlier settings read into a new account", async () => {
+  const { api, fetch } = setup();
+  const first = api.getSettings();
+  const next = api.getSettings("readingMarks", { fresh: "after-pending" });
+  api.setToken("second");
+  await Promise.all(
+    [first, next].map((p) => expect(p).rejects.toThrow(/changed/)),
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps backoff after a failed earlier settings read", async () => {
+  const { api, fetch } = setup(async () => response(503));
+  const first = api.getSettings();
+  const next = api.getSettings("readingMarks", { fresh: "after-pending" });
+  await Promise.all([first, next].map((p) => expect(p).rejects.toThrow()));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it(
   "bounds sequential failures, " + "honors Retry-After, then recovers",
   async () => {

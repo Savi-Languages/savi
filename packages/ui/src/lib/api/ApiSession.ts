@@ -353,7 +353,10 @@ export abstract class ApiSession {
    */
   getSettings(
     reason = "unspecified",
-    options: { retry?: "immediate" | "wait"; fresh?: boolean } = {},
+    options: {
+      retry?: "immediate" | "wait";
+      fresh?: boolean | "after-pending";
+    } = {},
   ): Promise<SettingsResponse> {
     // Call sites supply static module names, never account/content values.
     const caller =
@@ -397,6 +400,16 @@ export abstract class ApiSession {
       throw error;
     };
     if (this.settingsPending) {
+      // A write decision cannot rely on a read started before the decision.
+      // Concurrent waiters can all share the next request in the same scope.
+      if (options.fresh === "after-pending") {
+        const readAgain = () => {
+          if (scope !== this.settingsIdentity())
+            throw new Error("Settings request superseded or account changed");
+          return this.getSettings(reason, { ...options, fresh: true });
+        };
+        return this.settingsPending.then(readAgain, readAgain);
+      }
       this.settingsCounters.shared++;
       return this.settingsPending.then(copy).catch(recoverSuperseded);
     }
