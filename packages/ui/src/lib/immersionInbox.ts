@@ -63,7 +63,7 @@ export class ImmersionInbox {
     this.guard();
     return rows.sort((a, b) => b.at - a.at);
   }
-  async add(file: File): Promise<InboxItem> {
+  async add(file: File, capturedAt = Date.now()): Promise<InboxItem> {
     this.guard();
     const mb = /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 32 : 16;
     if (file.size > mb * 1048576) throw Error("File exceeds " + mb + " MiB.");
@@ -99,11 +99,11 @@ export class ImmersionInbox {
     const item: InboxItem = {
       id,
       kind,
-      title: file.name,
+      title: existing?.kind === kind ? existing.title : file.name,
       size: file.size,
-      at: existing?.at ?? Date.now(),
+      at: existing?.at ?? capturedAt,
     };
-    const data: InboxFile = { bytes, type: file.type, name: file.name };
+    const data: InboxFile = { bytes, type: file.type, name: item.title };
     if (!this.cache.putMany) throw Error("Local storage is unavailable.");
     await this.cache.putMany([
       [dataKey, data],
@@ -142,6 +142,7 @@ export class ImmersionInbox {
 export interface IncomingShare {
   id: string;
   label: string;
+  capturedAt?: number;
   read(): Promise<File>;
   discard(): Promise<void>;
 }

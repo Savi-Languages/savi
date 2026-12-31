@@ -14,6 +14,53 @@ import static org.junit.Assert.*;
 public class InboxStageTest {
   @Rule public TemporaryFolder folder = new TemporaryFolder();
 
+  @Test public void keepsFirstSourceAndCaptureAcrossRestartAndRemovesBoth()
+      throws Exception {
+    File root = folder.getRoot();
+    InboxStage a = new InboxStage(root, "a");
+    byte[] content = "Synthetic".getBytes("UTF-8");
+    a.stage(new ByteArrayInputStream(content), "text/plain",
+        new InboxSource("朝の話.txt", 1700000000123L));
+    InboxStage reopened = new InboxStage(root, "a");
+    reopened.stage(new ByteArrayInputStream(content), "text/plain",
+        new InboxSource("Different.txt", 1700000000900L));
+    assertEquals(1, reopened.list().length);
+    File saved = reopened.list()[0];
+    assertEquals("朝の話.txt", InboxSource.read(saved).name);
+    assertEquals(1700000000123L, InboxSource.read(saved).capturedAt);
+    assertEquals(0, new InboxStage(root, "b").list().length);
+    reopened.remove(saved.getName());
+    reopened.remove(saved.getName());
+    assertEquals(0, saved.getParentFile().listFiles().length);
+  }
+
+  @Test public void limitsLabelsAndNeverStoresRawPathsOrQueries() {
+    assertEquals("clip.mp3", new InboxSource("  clip.mp3 ", 1).name);
+    assertEquals("example.test",
+        new InboxSource("https://example.test/p?secret=1#foo", 1).name);
+    for (String label : new String[] {null, "", "content://private/123",
+        "../secret.txt", "path\\to\\secret", "a\u202eb", "bad\nvalue",
+        "a".repeat(241)}) {
+      assertEquals("", new InboxSource(label, 1).name);
+    }
+  }
+
+  @Test public void toleratesLegacyRowsAndReapsOrphanedMetadata()
+      throws Exception {
+    File root = folder.getRoot();
+    InboxStage a = new InboxStage(root, "a");
+    byte[] bytes = "sample".getBytes("UTF-8");
+    a.stage(new ByteArrayInputStream(bytes), "text/plain");
+    File saved = a.list()[0];
+    assertNull(InboxSource.read(saved));
+    File metadata = new File(saved.getPath() + ".source");
+    Files.write(metadata.toPath(), new byte[] {1, 2});
+    assertNull(InboxSource.read(saved));
+    assertTrue(saved.delete());
+    assertEquals(0, new InboxStage(root, "a").list().length);
+    assertFalse(metadata.exists());
+  }
+
   @Test public void isolatesAndDeduplicatesAcrossRestarts() throws Exception {
     InboxStage a = new InboxStage(folder.getRoot(), "a");
     byte[] content = "An example".getBytes("UTF-8");

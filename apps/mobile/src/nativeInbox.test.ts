@@ -27,9 +27,15 @@ const mock = vi.hoisted(() => ({
   ),
   selectOwner: vi.fn(async () => {}),
   addListener: vi.fn(async () => ({ remove: vi.fn() })),
-  list: vi.fn(async ({ owner }: { owner: string }) => ({
-    items: [{ id, uri: uri(await directory(owner)) }],
-  })),
+  list: vi.fn(async ({ owner }: { owner: string }) => {
+    const items: {
+      id: string;
+      uri: string;
+      source?: string;
+      capturedAt?: number;
+    }[] = [{ id, uri: uri(await directory(owner)) }];
+    return { items };
+  }),
   remove: vi.fn(async () => {}),
 }));
 vi.mock("@capacitor/core", () => ({
@@ -72,6 +78,51 @@ it("only reads an explicit share and fences actions at sign-out", async () => {
   }
 });
 
+it("keeps the source and time with a trusted suffix", async () => {
+  const close = listenForShares("alice");
+  const capturedAt = 1700000000123;
+  vi.stubGlobal("fetch", async () => new Response("selected words"));
+  try {
+    const row = { id, uri: uri(await directory("alice")), capturedAt };
+    mock.list.mockResolvedValueOnce({
+      items: [
+        { ...row, source: "話の続き" },
+        { ...row, source: "story.pdf" },
+        { ...row, source: "Notes.TXT" },
+      ],
+    });
+    const [passage, disguised, notes] = await incomingShares();
+    expect(passage.label).toBe("話の続き.txt");
+    expect(passage.capturedAt).toBe(capturedAt);
+    expect((await passage.read()).name).toBe(passage.label);
+    expect(disguised.label).toBe("story.pdf.txt");
+    expect(notes.label).toBe("Notes.txt");
+  } finally {
+    close();
+  }
+});
+
+it("retains legacy shares and drops invalid display metadata", async () => {
+  const close = listenForShares("alice");
+  try {
+    const row = { id, uri: uri(await directory("alice")) };
+    mock.list.mockResolvedValueOnce({
+      items: [
+        row,
+        { ...row, source: "../bad.txt", capturedAt: -1 },
+        { ...row, source: "a\u202eb.txt", capturedAt: Infinity },
+        { ...row, source: "https://example.test/?private=1" },
+      ],
+    });
+    (await incomingShares()).forEach((share, index) => {
+      expect(share.label).toBe("Shared file " + (index + 1) + ".txt");
+      expect(share.capturedAt).toBeUndefined();
+    });
+  } finally {
+    close();
+  }
+});
+
 it("leaves a missing share removable without any import", async () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
   const close = listenForShares("bob");
@@ -100,8 +151,61 @@ it("revokes the owner and open reviews on a signed-out launch", async () => {
   expect(mock.selectOwner).toHaveBeenCalledTimes(3);
 });
 
-it("does not select an Android inbox for an unsupported platform", async () => {
+it("reads iOS app group files on demand and fences stale reads", async () => {
   mock.platform.mockReturnValue("ios");
+  const fetcher = vi.fn(async () => new Response("0000ftyp", { status: 206 }));
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("location", new URL("capacitor://localhost/"));
+  mock.convert.mockImplementation((url) =>
+    url.replace("file://", "capacitor://localhost/_capacitor_file_"),
+  );
+  const close = listenForShares("alice");
+  try {
+    const clip = "c".repeat(64) + ".m4a";
+    const path = (folder: string) =>
+      "file:///private/var/mobile/AppGroup/fixture/files/inbox/" +
+      folder +
+      "/" +
+      clip +
+      "/" +
+      clip;
+    const row = {
+      id: clip,
+      uri: path(await directory("alice")),
+      source: "Memo",
+    };
+    mock.list.mockResolvedValueOnce({ items: [row] });
+    const [share] = await incomingShares();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(share.label).toBe("Memo.m4a");
+    expect(await (await share.read()).text()).toBe("0000ftyp");
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.stringContaining("capacitor://localhost/_capacitor_file_"),
+      { redirect: "error", headers: { Range: "bytes=0-" } },
+    );
+    for (const uri of [
+      path(await directory("bob")),
+      row.uri.replace(clip, "other"),
+      row.uri + "?extra",
+      row.uri.replace("file://", "https://example.test"),
+    ]) {
+      mock.list.mockResolvedValueOnce({ items: [{ ...row, uri }] });
+      const [entry] = await incomingShares();
+      await expect(entry.read()).rejects.toThrow(/missing/);
+    }
+    expect(fetcher).toHaveBeenCalledOnce();
+    await clearShareOwner();
+    await expect(share.discard()).rejects.toThrow(/Account/);
+    expect(mock.selectOwner).toHaveBeenLastCalledWith({ owner: "" });
+  } finally {
+    close();
+    mock.convert.mockReset();
+    mock.platform.mockReturnValue("android");
+  }
+});
+
+it("does not select an inbox for an unsupported platform", async () => {
+  mock.platform.mockReturnValue("web");
   try {
     const close = listenForShares("alice");
     expect(await incomingShares()).toEqual([]);

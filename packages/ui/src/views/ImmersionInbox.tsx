@@ -18,6 +18,21 @@ import { RecordingPreview } from "./TranscriptClip";
 import "../coast/inbox.css";
 
 type Selection = { item: InboxItem; file: File; text?: string };
+
+function Captured({ at }: { at: number }) {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return null;
+  return (
+    <time dateTime={date.toISOString()}>
+      Saved{" "}
+      {date.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })}
+    </time>
+  );
+}
+
 function ImagePreview({ file }: { file: File }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
@@ -135,6 +150,9 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
         {selection ? (
           <>
             <h3>{selection.item.title}</h3>
+            <small>
+              <Captured at={selection.item.at} />
+            </small>
             {selection.text && <p>{selection.text}</p>}
             {selection.item.kind === "Audio" && (
               <RecordingPreview file={selection.file} />
@@ -187,7 +205,10 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
-                      const item = await store.add(await share.read());
+                      const item = await store.add(
+                        await share.read(),
+                        share.capturedAt,
+                      );
                       const file = await store.file(item.id);
                       await share.discard();
                       setPending((items) =>
@@ -288,6 +309,8 @@ export default function Inbox(props: ComponentProps<typeof ReadingImport>) {
                     {item.title}
                     <small>
                       {item.kind} · {Math.ceil(item.size / 1024)} KiB
+                      <br />
+                      <Captured at={item.at} />
                     </small>
                   </span>
                 </button>

@@ -33,8 +33,8 @@ function patch(text, entries) {
   return { text, errors };
 }
 
-// Both target configuration lists have two entries. The broadcast target
-// stores everything on one line, so match assignments between semicolons.
+// Each target has Debug and Release configurations. Extension targets
+// store everything on one line, so match assignments between semicolons.
 export function iosVersions(project, version) {
   const src = maskComments(project);
   const conditionalVersion = new RegExp(
@@ -59,8 +59,8 @@ export function iosVersions(project, version) {
   );
   const lists = [...src.matchAll(listPattern)];
   const entries = [];
-  for (const target of ["App", "Broadcast"]) {
-    const name = target === "App" ? target : "SaviBroadcast";
+  for (const target of ["App", "Broadcast", "Share"]) {
+    const name = target === "App" ? target : "Savi" + target;
     const found = targets.filter(([, body]) =>
       body.includes("name = " + name + ";"),
     );

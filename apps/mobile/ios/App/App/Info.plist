@@ -83,5 +83,7 @@
 	<true/>
 	<key>SaviCaptureGroup</key>
 	<string>$(SAVI_CAPTURE_GROUP)</string>
+	<key>SaviInboxGroup</key>
+	<string>$(SAVI_INBOX_GROUP)</string>
 </dict>
 </plist>

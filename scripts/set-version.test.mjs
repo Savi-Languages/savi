@@ -77,18 +77,20 @@ function fixture(t) {
   return { ok, read, reject, write, run };
 }
 
-test("version check includes every App and Broadcast setting", (t) => {
+test("version check includes the App and both extensions", (t) => {
   const { ok, read, reject } = fixture(t);
   ok();
   const text = read(ios);
   for (const key of ["CURRENT_PROJECT_VERSION", "MARKETING_VERSION"]) {
     const fields = [...text.matchAll(new RegExp(key + " = [^;]+;", "g"))];
-    assert.equal(fields.length, 4);
+    assert.equal(fields.length, 6);
     const labels = [
       "App Debug",
       "App Release",
       "Broadcast Debug",
       "Broadcast Release",
+      "Share Debug",
+      "Share Release",
     ];
     for (const [index, match] of fields.entries()) {
       const before = text.slice(0, match.index);
@@ -123,8 +125,8 @@ test("prereleases retain their name and share the numeric build", (t) => {
   ok("1.2.3-rc.1");
   ok();
   const project = read(ios);
-  assert.equal(project.split("CURRENT_PROJECT_VERSION = 1002003;").length, 5);
-  assert.equal(project.split("MARKETING_VERSION = 1.2.3-rc.1;").length, 5);
+  assert.equal(project.split("CURRENT_PROJECT_VERSION = 1002003;").length, 7);
+  assert.equal(project.split("MARKETING_VERSION = 1.2.3-rc.1;").length, 7);
   assert.match(read(android), /versionCode 1002003\b/);
   assert.match(read(android), /versionName "1\.2\.3-rc\.1"/);
 });

@@ -7,8 +7,10 @@
 	objects = {
 
 AE0000000000000000000021 = {isa = PBXContainerItemProxy; containerPortal = 504EC2FC1FED79650016851F; proxyType = 1; remoteGlobalIDString = AE0000000000000000000017; remoteInfo = SaviBroadcast;};
+AF0000000000000000000021 = {isa = PBXContainerItemProxy; containerPortal = 504EC2FC1FED79650016851F; proxyType = 1; remoteGlobalIDString = AF0000000000000000000017; remoteInfo = SaviShare;};
 AE0000000000000000000022 = {isa = PBXTargetDependency; target = AE0000000000000000000017; targetProxy = AE0000000000000000000021;};
-AE0000000000000000000023 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (AE0000000000000000000009,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;};
+AF0000000000000000000022 = {isa = PBXTargetDependency; target = AF0000000000000000000017; targetProxy = AF0000000000000000000021;};
+AE0000000000000000000023 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (AE0000000000000000000009,AF0000000000000000000009,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;};
 /* Begin PBXBuildFile section */
 AC1111111111111111111111 /* SaviTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = AC2222222222222222222222; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -28,11 +30,16 @@ EF420431CBC657DBCEC81FB8 /* SaviMedia.swift in Sources */ = {isa = PBXBuildFile;
 ECFBB3BB16E8B3819EFDB807 /* SaviSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CFAF589C36A1651C380E35D; };
 AB3333333333333333333333 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AB4444444444444444444444; };
 AE0000000000000000000001 = {isa = PBXBuildFile; fileRef = AE0000000000000000000002;};
+AF0000000000000000000001 = {isa = PBXBuildFile; fileRef = AF0000000000000000000002;};
 AE0000000000000000000003 = {isa = PBXBuildFile; fileRef = AE0000000000000000000004;};
+AF0000000000000000000003 = {isa = PBXBuildFile; fileRef = AF0000000000000000000004;};
 AE0000000000000000000005 = {isa = PBXBuildFile; productRef = AE0000000000000000000006;};
 AE0000000000000000000007 = {isa = PBXBuildFile; productRef = AE0000000000000000000008;};
+AF0000000000000000000007 = {isa = PBXBuildFile; productRef = AF0000000000000000000008;};
 AE0000000000000000000009 = {isa = PBXBuildFile; fileRef = AE0000000000000000000010; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, );};};
+AF0000000000000000000009 = {isa = PBXBuildFile; fileRef = AF0000000000000000000010; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, );};};
 AE0000000000000000000029 = {isa = PBXBuildFile; fileRef = AB4444444444444444444444;};
+AF0000000000000000000029 = {isa = PBXBuildFile; fileRef = AB4444444444444444444444;};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,10 +62,15 @@ AA2BDABF54E36B451281659A /* SaviMedia.swift */ = {isa = PBXFileReference; lastKn
 1CFAF589C36A1651C380E35D /* SaviSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviSpeech.swift; sourceTree = "<group>"; };
 AB4444444444444444444444 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 AE0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviCapture.swift; sourceTree = "<group>";};
+AF0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaviInbox.swift; sourceTree = "<group>";};
 AE0000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>";};
+AF0000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>";};
 AE0000000000000000000010 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = SaviBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR;};
+AF0000000000000000000010 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = SaviShare.appex; sourceTree = BUILT_PRODUCTS_DIR;};
 AE0000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
+AF0000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
 AE0000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Broadcast.entitlements; sourceTree = "<group>";};
+AF0000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>";};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -73,6 +85,7 @@ AE0000000000000000000005,
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 AE0000000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (AE0000000000000000000007,); runOnlyForDeploymentPostprocessing = 0;};
+AF0000000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (AF0000000000000000000007,); runOnlyForDeploymentPostprocessing = 0;};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -82,6 +95,7 @@ AE0000000000000000000013 = {isa = PBXFrameworksBuildPhase; buildActionMask = 214
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 AE0000000000000000000014,
+AF0000000000000000000014,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -91,6 +105,7 @@ AE0000000000000000000014,
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 AE0000000000000000000010,
+AF0000000000000000000010,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,6 +123,7 @@ B2614B9D9F0E6911A8EA54DE /* SaviCredentials.swift */,
 AA2BDABF54E36B451281659A /* SaviMedia.swift */,
 1CFAF589C36A1651C380E35D /* SaviSpeech.swift */,
 AE0000000000000000000002,
+AF0000000000000000000002,
 AB4444444444444444444444 /* PrivacyInfo.xcprivacy */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -120,6 +136,7 @@ AB4444444444444444444444 /* PrivacyInfo.xcprivacy */,
 			sourceTree = "<group>";
 		};
 AE0000000000000000000014 = {isa = PBXGroup; children = (AE0000000000000000000004,AE0000000000000000000011,AE0000000000000000000012,); path = Broadcast; sourceTree = "<group>";};
+AF0000000000000000000014 = {isa = PBXGroup; children = (AF0000000000000000000004,AF0000000000000000000011,AF0000000000000000000012,); path = Share; sourceTree = "<group>";};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -137,6 +154,7 @@ AE0000000000000000000023,
 			);
 			dependencies = (
 AE0000000000000000000022,
+AF0000000000000000000022,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -149,6 +167,7 @@ AE0000000000000000000006,
 			productType = "com.apple.product-type.application";
 		};
 AE0000000000000000000017 = {isa = PBXNativeTarget; buildConfigurationList = AE0000000000000000000018; buildPhases = (AE0000000000000000000015,AE0000000000000000000013,AE0000000000000000000030,); buildRules = (); dependencies = (); name = SaviBroadcast; packageProductDependencies = (AE0000000000000000000008,); productName = SaviBroadcast; productReference = AE0000000000000000000010; productType = "com.apple.product-type.app-extension";};
+AF0000000000000000000017 = {isa = PBXNativeTarget; buildConfigurationList = AF0000000000000000000018; buildPhases = (AF0000000000000000000015,AF0000000000000000000013,AF0000000000000000000030,); buildRules = (); dependencies = (); name = SaviShare; packageProductDependencies = (AF0000000000000000000008,); productName = SaviShare; productReference = AF0000000000000000000010; productType = "com.apple.product-type.app-extension";};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -185,6 +204,7 @@ AE0000000000000000000016,
 			targets = (
 				504EC3031FED79650016851F /* App */,
 AE0000000000000000000017,
+AF0000000000000000000017,
 			);
 		};
 /* End PBXProject section */
@@ -205,6 +225,7 @@ AB3333333333333333333333 /* PrivacyInfo.xcprivacy in Resources */,
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 AE0000000000000000000030 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AE0000000000000000000029,); runOnlyForDeploymentPostprocessing = 0;};
+AF0000000000000000000030 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AF0000000000000000000029,); runOnlyForDeploymentPostprocessing = 0;};
 /* End PBXResourcesBuildPhase section */
 
 
@@ -236,11 +257,13 @@ F7CC00D06519102DF9ED61BF /* SaviPlayback.swift in Sources */,
 EF420431CBC657DBCEC81FB8 /* SaviMedia.swift in Sources */,
 ECFBB3BB16E8B3819EFDB807 /* SaviSpeech.swift in Sources */,
 AE0000000000000000000001,
+AF0000000000000000000001,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 AE0000000000000000000015 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AE0000000000000000000003,); runOnlyForDeploymentPostprocessing = 0;};
+AF0000000000000000000015 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AF0000000000000000000003,); runOnlyForDeploymentPostprocessing = 0;};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXVariantGroup section */
@@ -269,6 +292,7 @@ AE0000000000000000000015 = {isa = PBXSourcesBuildPhase; buildActionMask = 214748
 			buildSettings = {
 				SAVI_BUNDLE_ID = com.savilanguages.mobile;
                 SAVI_CAPTURE_GROUP = "group.$(SAVI_BUNDLE_ID).capture";
+                SAVI_INBOX_GROUP = "group.$(SAVI_BUNDLE_ID).inbox";
                 ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -328,6 +352,7 @@ AE0000000000000000000015 = {isa = PBXSourcesBuildPhase; buildActionMask = 214748
 			buildSettings = {
 				SAVI_BUNDLE_ID = com.savilanguages.mobile;
                 SAVI_CAPTURE_GROUP = "group.$(SAVI_BUNDLE_ID).capture";
+                SAVI_INBOX_GROUP = "group.$(SAVI_BUNDLE_ID).inbox";
                 ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -428,6 +453,8 @@ CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 		};
 AE0000000000000000000019 = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = Broadcast/Broadcast.entitlements; CURRENT_PROJECT_VERSION = 87000; INFOPLIST_FILE = Broadcast/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.4; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 0.87.0; PRODUCT_BUNDLE_IDENTIFIER = "$(SAVI_BUNDLE_ID).broadcast"; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug;};
 AE0000000000000000000020 = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = Broadcast/Broadcast.entitlements; CURRENT_PROJECT_VERSION = 87000; INFOPLIST_FILE = Broadcast/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.4; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 0.87.0; PRODUCT_BUNDLE_IDENTIFIER = "$(SAVI_BUNDLE_ID).broadcast"; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release;};
+AF0000000000000000000019 = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements; CURRENT_PROJECT_VERSION = 87000; INFOPLIST_FILE = Share/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.4; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 0.87.0; PRODUCT_BUNDLE_IDENTIFIER = "$(SAVI_BUNDLE_ID).share"; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug;};
+AF0000000000000000000020 = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements; CURRENT_PROJECT_VERSION = 87000; INFOPLIST_FILE = Share/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.4; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 0.87.0; PRODUCT_BUNDLE_IDENTIFIER = "$(SAVI_BUNDLE_ID).share"; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release;};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -450,6 +477,7 @@ AE0000000000000000000020 = {isa = XCBuildConfiguration; buildSettings = { APPLIC
 			defaultConfigurationName = Release;
 		};
 AE0000000000000000000018 = {isa = XCConfigurationList; buildConfigurations = (AE0000000000000000000019,AE0000000000000000000020,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+AF0000000000000000000018 = {isa = XCConfigurationList; buildConfigurations = (AF0000000000000000000019,AF0000000000000000000020,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -470,6 +498,7 @@ AC2222222222222222222222 = {isa = XCSwiftPackageProductDependency; package = AC3
 		};
 AE0000000000000000000006 = {isa = XCSwiftPackageProductDependency; package = AE0000000000000000000016; productName = SaviCaptureKit;};
 AE0000000000000000000008 = {isa = XCSwiftPackageProductDependency; package = AE0000000000000000000016; productName = SaviCaptureKit;};
+AF0000000000000000000008 = {isa = XCSwiftPackageProductDependency; package = AE0000000000000000000016; productName = SaviCaptureKit;};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 504EC2FC1FED79650016851F /* Project object */;

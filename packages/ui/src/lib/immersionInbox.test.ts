@@ -45,6 +45,21 @@ it("deduplicates inert links and removes drafts", async () => {
   await inbox().remove(first.id);
   expect(rows.size).toBe(0);
 });
+it("keeps the capture time and title on retry and repair", async () => {
+  const { inbox, rows } = fixture();
+  const captured = 1700000000123;
+  const file = new File(["夕暮れ"], "Original.txt");
+  const retry = new File(["夕暮れ"], "Later.txt");
+  const item = await inbox().add(file, captured);
+  expect(item.at).toBe(captured);
+  expect(await inbox().add(retry, captured + 5000)).toEqual(item);
+  rows.delete("account:a:inbox:data:" + item.id);
+  expect(await inbox().add(retry)).toEqual(item);
+  expect((await inbox().file(item.id)).name).toBe("Original.txt");
+  const other = await inbox().add(new File(["Other"], "Other.txt"));
+  expect(await inbox().list()).toEqual([other, item]);
+});
+
 it("separates owners and rejects late reads", async () => {
   const { inbox, switchAccount } = fixture();
   const file = new File(["一日"], "Shared.txt");

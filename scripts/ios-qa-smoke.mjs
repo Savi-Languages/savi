@@ -31,6 +31,19 @@ export async function runSmoke(run, dir, wait = delay) {
     app + "/Info.plist",
   );
   if (actual.trim() !== bundle) throw Error("Expected the isolated QA bundle");
+  const extension = app + "/PlugIns/SaviShare.appex/Info.plist";
+  function value(path, key) {
+    return run("plutil", "-extract", key, "raw", "-o", "-", path).trim();
+  }
+  const group = "group." + bundle + ".inbox";
+  if (
+    value(extension, "CFBundleIdentifier") !== bundle + ".share" ||
+    value(extension, "NSExtension.NSExtensionPointIdentifier") !==
+      "com.apple.share-services" ||
+    value(extension, "SaviInboxGroup") !== group ||
+    value(app + "/Info.plist", "SaviInboxGroup") !== group
+  )
+    throw Error("Expected an isolated QA inbox and Share extension");
   const sim = (...args) => run("xcrun", "simctl", ...args).trim();
   const { devices } = JSON.parse(sim("list", "devices", "--json"));
   const prior = new Set();

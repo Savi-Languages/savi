@@ -9,6 +9,7 @@ class SaviBridge: CAPBridgeViewController {
     bridge?.registerPluginInstance(SaviSpeech())
     bridge?.registerPluginInstance(SaviLocalTranscription())
     bridge?.registerPluginInstance(SaviCapture())
+    bridge?.registerPluginInstance(SaviInbox())
     // Native AVPlayer owns audio in the foreground and background.
     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     try? AVAudioSession.sharedInstance().setActive(true)

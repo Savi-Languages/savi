@@ -3,7 +3,9 @@ package com.savilanguages.mobile;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.widget.Toast;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -38,16 +40,42 @@ public class SaviInbox extends Plugin {
   protected void handleOnNewIntent(Intent intent) {
     if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
     Intent share = new Intent(intent);
+    long capturedAt = System.currentTimeMillis();
     intent.setAction(null);
     if (!session.receive(prefs().getString("owner", ""),
-        account -> save(share, account))) retryShare();
+        account -> save(share, account, capturedAt))) retryShare();
   }
 
   private void retryShare() {
     notice("Open Soak, check your account, then share again.");
   }
 
-  private void save(Intent share, InboxSession.Owner account) {
+  private InboxSource source(Intent share, Uri uri, long at) {
+    if (uri != null) {
+      String name = OpenableColumns.DISPLAY_NAME;
+      try (Cursor cursor = getContext().getContentResolver()
+          .query(uri, new String[] {name}, null, null, null)) {
+        if (cursor != null && cursor.moveToFirst()) {
+          int index = cursor.getColumnIndex(name);
+          if (index >= 0) {
+            InboxSource source = new InboxSource(cursor.getString(index), at);
+            if (!source.name.isEmpty()) return source;
+          }
+        }
+      } catch (RuntimeException unavailable) {
+        // Some providers grant stream access but no metadata query.
+      }
+    }
+    for (String key : new String[] {Intent.EXTRA_TITLE, Intent.EXTRA_SUBJECT}) {
+      CharSequence title = share.getCharSequenceExtra(key);
+      if (title == null) continue;
+      InboxSource source = new InboxSource(title.toString(), at);
+      if (!source.name.isEmpty()) return source;
+    }
+    return new InboxSource(null, at);
+  }
+
+  private void save(Intent share, InboxSession.Owner account, long at) {
     worker.execute(() -> {
       try {
         InboxStage store = new InboxStage(getContext().getFilesDir(), account);
@@ -63,14 +91,15 @@ public class SaviInbox extends Plugin {
           try (InputStream in = getContext().getContentResolver()
               .openInputStream(uri)) {
             if (in == null) throw new IOException();
-            store.stage(in, type);
+            store.stage(in, type, source(share, uri, at));
           }
         } else {
           CharSequence text = share.getCharSequenceExtra(Intent.EXTRA_TEXT);
           if (!"text/plain".equals(type) || text == null ||
               text.length() > 1000000) throw new IOException();
           byte[] bytes = text.toString().getBytes(StandardCharsets.UTF_8);
-          store.stage(new ByteArrayInputStream(bytes), type);
+          store.stage(new ByteArrayInputStream(bytes), type,
+              source(share, null, at));
         }
         account.check();
         notifyListeners("pending", new JSObject());
@@ -110,6 +139,11 @@ public class SaviInbox extends Plugin {
         JSObject row = new JSObject();
         row.put("id", file.getName());
         row.put("uri", Uri.fromFile(file).toString());
+        InboxSource source = InboxSource.read(file);
+        if (source != null) {
+          row.put("source", source.name);
+          row.put("capturedAt", source.capturedAt);
+        }
         items.put(row);
       }
       JSObject result = new JSObject();
@@ -123,8 +157,7 @@ public class SaviInbox extends Plugin {
 
   @PluginMethod public void remove(PluginCall call) {
     try {
-      File file = checked(call).resolve(call.getString("id", ""));
-      if (file.exists() && !file.delete()) throw new IOException();
+      checked(call).remove(call.getString("id", ""));
       call.resolve();
     } catch (Exception error) {
       call.reject("Cannot remove this share. Retry.");

@@ -104,6 +104,34 @@ it("ignores stale inbox results after a new share", async () => {
   expect(share.discard).not.toHaveBeenCalled();
 });
 
+it("shows when a share was captured in the preview and list", async () => {
+  const capturedAt = 1700000000123;
+  const entry = { ...item, at: capturedAt };
+  const file = new File(["text"], item.title);
+  const share = {
+    label: item.title,
+    id: item.id,
+    capturedAt,
+    read: vi.fn(async () => file),
+    discard: vi.fn(async () => {}),
+  };
+  configureIncomingShares(async () => [share]);
+  vi.spyOn(ImmersionInbox.prototype, "list").mockResolvedValue([entry]);
+  const add = vi
+    .spyOn(ImmersionInbox.prototype, "add")
+    .mockResolvedValue(entry);
+  vi.spyOn(ImmersionInbox.prototype, "file").mockResolvedValue(file);
+  Object.assign(file, { slice: () => ({ text: async () => "text" }) });
+  show();
+  fireEvent.click(await screen.findByText("Review new.txt"));
+  await screen.findByText("Review import");
+  expect(add).toHaveBeenCalledWith(file, capturedAt);
+  const time = () => document.querySelector("time")?.dateTime;
+  expect(time()).toBe(new Date(capturedAt).toISOString());
+  fireEvent.click(screen.getByText("Keep in inbox"));
+  expect(time()).toBe(new Date(capturedAt).toISOString());
+});
+
 it("keeps a share for retry after a storage error", async () => {
   const file = new File(["%PDF-1.6"], "retry.pdf");
   const share: IncomingShare = {

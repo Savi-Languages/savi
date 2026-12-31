@@ -40,6 +40,15 @@ final class InboxStage {
           if (!writing.contains(file)) file.delete();
         }
       }
+      File[] sources = directory.listFiles((dir, name) ->
+          name.endsWith(".source") && valid(name.substring(0, name.length() - 7)));
+      if (sources != null) {
+        for (File source : sources) {
+          String path = source.getPath();
+          if (!new File(path.substring(0, path.length() - 7)).exists())
+            source.delete();
+        }
+      }
     }
   }
 
@@ -69,7 +78,12 @@ final class InboxStage {
     }
   }
 
-  synchronized void stage(InputStream stream, String type) throws Exception {
+  void stage(InputStream stream, String type) throws Exception {
+    stage(stream, type, null);
+  }
+
+  void stage(InputStream stream, String type, InboxSource source)
+      throws Exception {
     owner.check();
     String suffix = extension(type);
     int limit = type.startsWith("audio/") ? 32 * MIB : 16 * MIB;
@@ -98,12 +112,35 @@ final class InboxStage {
       // Revoke and publication are mutually exclusive, including a switch A → B → A.
       synchronized (owner) {
         owner.check();
-        if (!result.exists() && !temp.renameTo(result)) throw new IOException();
+        synchronized (writing) {
+          if (result.exists()) return;
+          // The payload's rename is the commit point. Reopening the directory
+          // reaps any orphaned metadata if the process dies before this point.
+          try {
+            if (source != null) source.write(result);
+            if (!temp.renameTo(result)) throw new IOException();
+          } catch (IOException error) {
+            InboxSource.metadata(result).delete();
+            throw error;
+          }
+        }
       }
     } finally {
       synchronized (writing) {
         writing.remove(temp);
         if (temp.exists()) temp.delete();
+      }
+    }
+  }
+
+  void remove(String id) throws IOException {
+    File file = resolve(id);
+    synchronized (owner) {
+      owner.check();
+      synchronized (writing) {
+        File source = InboxSource.metadata(file);
+        if (source.exists() && !source.delete()) throw new IOException();
+        if (file.exists() && !file.delete()) throw new IOException();
       }
     }
   }

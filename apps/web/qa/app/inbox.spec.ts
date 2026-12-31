@@ -24,9 +24,17 @@ test("inbox keeps links private until import", async ({ page }, info) => {
     await expect(page.getByText("Pending (1)")).toBeVisible();
   };
   await add();
+  const saved = page.locator(".coast-inbox time");
+  await expect(saved).toContainText("Saved");
+  const capturedAt = await saved.getAttribute("datetime");
+  expect(Date.parse(capturedAt!)).toBeGreaterThan(0);
   await open();
   await add();
-  await page.getByRole("button", { name: /^Link.txt/ }).click();
+  const pending = page.getByRole("button", { name: /^Link.txt/ });
+  await expect(saved).toHaveAttribute("datetime", capturedAt!);
+  await pending.focus();
+  await pending.press("Enter");
+  await expect(saved).toHaveAttribute("datetime", capturedAt!);
   await expect(page.getByText(link)).toBeVisible();
   await page.screenshot({ path: info.outputPath("inbox.png") });
   await page.getByRole("button", { name: "Keep in inbox" }).click();
@@ -133,6 +141,9 @@ test("screenshot import needs a transcript and approval", async ({
     );
   await page.screenshot({ path: info.outputPath("list.png") });
   await expect.poll(fits).toBe(true);
+  await expect(row.locator("time")).toBeVisible();
+  await row.locator("time").scrollIntoViewIfNeeded();
+  await expect(row.locator("time")).toBeInViewport();
   const remove = page.getByRole("button", { name: /^Remove Screenshot_/ });
   expect(
     await remove.evaluate((button) => {

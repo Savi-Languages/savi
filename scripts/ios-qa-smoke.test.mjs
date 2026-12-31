@@ -35,8 +35,16 @@ function harness(options = {}) {
   const calls = [];
   const execute = (command, ...args) => {
     calls.push([command, ...args]);
-    if (command === "plutil")
+    if (command === "plutil") {
+      if (args[1] === "SaviInboxGroup")
+        return options.group ?? "group.com.savilanguages.mobile.qa.inbox";
+      if (args.at(-1).includes("SaviShare.appex")) {
+        if (args[1] === "CFBundleIdentifier")
+          return options.share ?? "com.savilanguages.mobile.qa.share";
+        return "com.apple.share-services";
+      }
       return options.bundle ?? "com.savilanguages.mobile.qa";
+    }
     if (args[1] === "list") return JSON.stringify(options.list ?? catalog);
     if (args[1] === "create") return options.id ?? created;
     if (
@@ -56,6 +64,17 @@ function harness(options = {}) {
     steps: () => calls.filter(([, cmd]) => cmd === "simctl"),
   };
 }
+
+test("rejects a mismatched Share target or app group before boot", async () => {
+  for (const options of [
+    { share: "com.savilanguages.mobile.share" },
+    { group: "group.com.savilanguages.mobile.qa.capture" },
+  ]) {
+    const h = harness(options);
+    await assert.rejects(h.run, /QA inbox/);
+    assert.deepEqual(h.steps(), []);
+  }
+});
 
 test("checks the visible QA shell on a disposable iPhone", async () => {
   const h = harness();
