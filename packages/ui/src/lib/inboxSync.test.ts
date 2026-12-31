@@ -156,6 +156,49 @@ it("restores one original on another device after a lost reply", async () => {
   expect(await f.drive.listSaviFiles()).toEqual([]);
 });
 
+it.each([
+  ["Article.txt", "https://example.test/story", "Link", "text/plain"],
+  ["Selected.txt", "夕暮れ", "Text", "text/plain"],
+  ["Notes.md", "# Test", "Text", "text/markdown"],
+  ["Train.vtt", "WEBVTT", "Subtitles", "text/vtt"],
+  [
+    "Train.srt",
+    "1\n00:00:01,000 --> 00:00:02,000\nTest",
+    "Subtitles",
+    "application/x-subrip",
+  ],
+  ["Page.pdf", "%PDF-1.4", "PDF", "application/pdf"],
+  ["Photo.JPG", "\xff\xd8\xff", "Screenshot", "image/jpeg"],
+  ["Screen.png", "\x89PNG\r\n\x1a\n", "Screenshot", "image/png"],
+  ["Voice.M4A", "0000ftypM4A ", "Audio", "audio/mp4"],
+  ["Podcast.mp3", "ID3", "Audio", "audio/mpeg"],
+  ["Memo.wav", "RIFF0000WAVE", "Audio", "audio/wav"],
+  ["Recording.ogg", "OggS", "Audio", "audio/ogg"],
+  ["Sound.flac", "fLaC", "Audio", "audio/flac"],
+])(
+  "restores the file type for %s on a second device",
+  async (name, sample, kind, type) => {
+    const f = fixture();
+    const a = f.device("phone");
+    const b = f.device("tablet");
+    const payload =
+      kind === "Screenshot"
+        ? Uint8Array.from(sample, (s) => s.charCodeAt(0))
+        : new TextEncoder().encode(sample);
+    const item = await a.store.add(new File([payload], name, { type }), 100);
+    await a.sync.enable(await a.sync.destination());
+    await a.sync.queue(item.id);
+    await a.sync.refresh();
+    await b.sync.enable(await b.sync.destination());
+    const [copy] = await b.sync.refresh();
+    const saved = await b.sync.receive(copy);
+    expect(saved).toMatchObject({ title: name, kind, at: 100 });
+    const file = await b.store.file(saved.id);
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(payload);
+    expect(file.type).toBe(type);
+  },
+);
+
 it("rejects wrong owners, changed bytes and unexpected size", async () => {
   const f = fixture();
   const a = f.device("a");

@@ -29,12 +29,35 @@ export async function inboxKey(scope: string, hash: Uint8Array) {
   return fingerprint((await inboxOwner(scope)) + ":" + hash.join("."));
 }
 
+// Drive stores opaque bytes. Restore a type only for an inbox format that
+// passes the local content checks, including items saved before this fix.
+const types = new Map([
+  ["txt", "text/plain"],
+  ["md", "text/markdown"],
+  ["srt", "application/x-subrip"],
+  ["vtt", "text/vtt"],
+  ["pdf", "application/pdf"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["mp3", "audio/mpeg"],
+  ["m4a", "audio/mp4"],
+  ["wav", "audio/wav"],
+  ["ogg", "audio/ogg"],
+  ["flac", "audio/flac"],
+]);
+
+export function inboxType(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? undefined : types.get(name.slice(dot + 1).toLowerCase());
+}
+
 function validTitle(title: unknown): title is string {
   return (
     typeof title === "string" &&
     title.length <= 255 &&
     !/[/\\\p{Cc}\p{Cf}]/u.test(title) &&
-    /\.(txt|md|srt|vtt|pdf|png|jpe?g|mp3|wav|m4a|ogg|flac)$/i.test(title)
+    !!inboxType(title)
   );
 }
 

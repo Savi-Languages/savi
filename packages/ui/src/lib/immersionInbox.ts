@@ -1,5 +1,5 @@
 import type { ReadingCache } from "./readingRepository";
-import { inboxKey } from "./inboxMetadata";
+import { inboxKey, inboxType } from "./inboxMetadata";
 
 type Kind = "Text" | "Subtitles" | "PDF" | "Audio" | "Screenshot" | "Link";
 export interface InboxItem {
@@ -162,7 +162,11 @@ export class ImmersionInbox {
     const file = await this.cache.get<InboxFile>(this.prefix + "data:" + id);
     this.guard();
     if (!file) throw Error("File missing. Share it again or remove it.");
-    return new File([file.bytes], file.name, { type: file.type });
+    const type =
+      !file.type || file.type === "application/octet-stream"
+        ? (inboxType(file.name) ?? file.type)
+        : file.type;
+    return new File([file.bytes], file.name, { type });
   }
   async remove(id: string) {
     this.guard();

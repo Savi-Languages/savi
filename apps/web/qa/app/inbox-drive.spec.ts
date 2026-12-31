@@ -67,7 +67,16 @@ test("two inboxes transfer one approved item after reconnect", async ({
 }, info) => {
   const drive = syntheticDrive();
   const passage = "Synthetic only · 夕暮れ";
+  const light = info.project.name === "small-phone";
+  if (light) {
+    await page.addInitScript(() =>
+      localStorage.setItem("soak.appearance", "light"),
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
   await drive.open(page);
+  if (light)
+    await expect(page.locator("html")).toHaveAttribute("data-coast", "light");
   await page.getByLabel("Link or text").fill(passage);
   await button(page, "Save in inbox").click();
   await expect(page.getByText("Pending (1)")).toBeVisible();
@@ -79,6 +88,15 @@ test("two inboxes transfer one approved item after reconnect", async ({
     .locator(".coast-inbox time")
     .getAttribute("datetime");
   await expect(page.getByText(/Sync the entire original text/)).toBeVisible();
+  expect(
+    await page
+      .locator(".coast-inbox")
+      .evaluate(
+        (inbox) =>
+          inbox.scrollWidth <= inbox.clientWidth &&
+          document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+  ).toBe(true);
   await page.screenshot({ path: info.outputPath("sync-preview.png") });
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", {
@@ -87,7 +105,7 @@ test("two inboxes transfer one approved item after reconnect", async ({
     });
     window.dispatchEvent(new Event("offline"));
   });
-  await button(page, "Upload when online").click();
+  await button(page, "Upload when online").press("Enter");
   await expect(button(page, "Cancel upload")).toBeEnabled();
   expect(drive.uploads()).toBe(0);
   await button(page, "Cancel upload").click();
