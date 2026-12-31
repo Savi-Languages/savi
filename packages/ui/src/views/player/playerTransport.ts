@@ -81,7 +81,7 @@ interface PlayerTransportOptions {
   >;
   checkpoints: Pick<
     ReturnType<typeof useCheckpointState>,
-    "userSeekedRef" | "restoredRef" | "restoreAnchorRef"
+    "userSeekedRef" | "restoredRef" | "restoreAnchorRef" | "posKey"
   >;
   position: Pick<ReturnType<typeof usePlayerPosition>, "reachable">;
   seeking: Pick<ReturnType<typeof usePlayerSeeking>, "seekToMs">;
@@ -132,7 +132,7 @@ export function usePlayerTransport({
   const { currentMsRef, setCurrentMs } = time;
   const { getDeclaredDriveDuration } = stream;
   const { holdSeek, heldRestoreRef, pendingSeekRef } = seekState;
-  const { userSeekedRef, restoredRef, restoreAnchorRef } = checkpoints;
+  const { userSeekedRef, restoredRef, restoreAnchorRef, posKey } = checkpoints;
   const { reachable } = position;
   const { seekToMs } = seeking;
   const { linesRef, scrollToLine } = viewport;
@@ -187,7 +187,10 @@ export function usePlayerTransport({
     }
     const audio = audioRef.current;
     setPlaybackNotice(null);
-    if (!audioSrc && (!audio || episode.source !== "daemon")) {
+    if (
+      !audioSrc &&
+      (!audio || episode.source !== "daemon" || episode.playback)
+    ) {
       const controller = new AbortController();
       const cancel = () => {
         controller.abort();
@@ -222,10 +225,13 @@ export function usePlayerTransport({
       return;
     }
 
-    const ms = Math.min(
-      currentMsRef.current,
-      getDeclaredDriveDuration() ?? currentMsRef.current,
-    );
+    // A different source of this recording can still be playing. Follow it
+    // until takeover unless the listener picked a position in the preview.
+    const ownerTime = () =>
+      userSeekedRef.current ? undefined : handoff.positionFor(posKey);
+    const limit = (at: number) =>
+      Math.min(at, getDeclaredDriveDuration() ?? at);
+    const ms = limit(ownerTime() ?? currentMsRef.current);
     holdSeek(ms);
     heldRestoreRef.current = null;
     handoff.playEpisode();
@@ -252,12 +258,17 @@ export function usePlayerTransport({
     cancelPreview.current = () => {
       if (finish()) cancel();
     };
-    if (reachable(audio, ms)) {
-      audio.currentTime = ms / 1000;
+    const align = (at: number) => {
+      if (!reachable(audio, at)) {
+        holdSeek(at);
+        return;
+      }
+      audio.currentTime = at / 1000;
       pendingSeekRef.current = null;
       restoredRef.current = true;
-      restoreAnchorRef.current = ms;
-    }
+      restoreAnchorRef.current = at;
+    };
+    align(ms);
     // Ready sources play in the gesture. If a browser blocks a delayed
     // start, reportPlayFailure lets the learner retry on this same element.
     void audio.play().then(
@@ -266,6 +277,8 @@ export function usePlayerTransport({
         cancelPreview.current = null;
         setPreviewBusy(false);
         if (audio.paused || audio.ended) return;
+        const latest = ownerTime();
+        if (latest !== undefined && latest !== ms) align(limit(latest));
         userSeekedRef.current = true;
         handoff.pauseOwner();
         onPlayRequest?.();
@@ -286,6 +299,7 @@ export function usePlayerTransport({
     holdSeek,
     native,
     onPlayRequest,
+    posKey,
     reportPlayFailure,
   ]);
 

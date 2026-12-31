@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -56,7 +57,8 @@ vi.mock("../lib/libraryRevision", async (original) => ({
   ...(await original<typeof import("../lib/libraryRevision")>()),
   bumpLibrary: vi.fn(),
 }));
-import EpisodeList from "./EpisodeList";
+import EpisodeList, { EpisodeRows } from "./EpisodeList";
+import type { LibraryEpisode } from "../lib/driveLibrary";
 import { drainVocabularyRetirements } from "../lib/reviewRetirement";
 afterEach(() => {
   cleanup();
@@ -82,6 +84,53 @@ it("does not offer to remove another capture at a reused path", async () => {
   expect(details.getByText("Download for offline")).toBeDefined();
 });
 
+it("dismisses a removal when the saved revision changes", async () => {
+  const episode = {
+    id: "offline-episode",
+    captureId: "current",
+    title: "Offline episode",
+    source: "daemon",
+    lang: "ja",
+    durationMs: 1000,
+    lineCount: 1,
+    createdAtMs: 5,
+    takeCount: 1,
+  } satisfies LibraryEpisode;
+  mocks.summaries.mockResolvedValue([{ ...episode, createdAtMs: 4 }]);
+  render(
+    <EpisodeRows
+      rows={[episode]}
+      label={(ep) => ep.title}
+      available={[]}
+      remote={[]}
+      onDeleted={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /Recording details for Offline episode/,
+    }),
+  );
+  const details = within(
+    screen.getByRole("dialog", { name: "Recording details" }),
+  );
+  await details.findByText("Refresh local copy");
+  fireEvent.click(details.getByRole("button", { name: /^Delete / }));
+  await screen.findByText("Only remove the download");
+  const { bumpLibrary } = await vi.importActual<
+    typeof import("../lib/libraryRevision")
+  >("../lib/libraryRevision");
+  mocks.summaries.mockResolvedValue([
+    { id: "offline-episode", captureId: "current", createdAtMs: 5 },
+  ]);
+  act(bumpLibrary);
+  await waitFor(() =>
+    expect(screen.queryByText("Only remove the download")).toBeNull(),
+  );
+  expect(mocks.discard).not.toHaveBeenCalled();
+  expect(mocks.remove).not.toHaveBeenCalled();
+});
+
 it.each(["current", undefined])(
   "removes a matching or legacy copy using the selected identity (%s)",
   async (captureId) => {
@@ -96,7 +145,11 @@ it.each(["current", undefined])(
     } finally {
       confirm.mockRestore();
     }
-    expect(mocks.discard).toHaveBeenCalledWith("offline-episode", "current");
+    expect(mocks.discard).toHaveBeenCalledWith(
+      "offline-episode",
+      "current",
+      null,
+    );
     await details.findByText("Download for offline");
   },
 );

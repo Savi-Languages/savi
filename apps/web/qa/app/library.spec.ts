@@ -363,12 +363,7 @@ test("remove only a download without losing the episode", async ({ page }) => {
   await expect(remove).toContainText("夕暮れの灯台");
 });
 
-async function downloadOfflineMix(
-  page: Page,
-  browserName: string,
-  info: TestInfo,
-  single = false,
-) {
+async function openDownloads(page: Page, single = false) {
   const body = Buffer.from(readingWavBytes());
   await page.emulateMedia({ reducedMotion: "reduce" });
   const calls: string[] = [];
@@ -406,6 +401,62 @@ async function downloadOfflineMix(
       hasText: "夕暮れの灯台",
     })
     .first();
+  return { body, button, calls, entry };
+}
+
+test("Downloads retries a full storage failure by keyboard", async ({
+  page,
+}, info) => {
+  const { entry, button, calls } = await openDownloads(page);
+  await page.evaluate(() => {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = async function () {
+      Cache.prototype.put = put;
+      throw new DOMException("Synthetic quota", "QuotaExceededError");
+    };
+  });
+  const download = entry.getByRole("button", { name: "Download audio" });
+  await download.click();
+  const warning = page.locator(".download-page").getByRole("alert");
+  await expect(warning).toContainText("Storage is full");
+  await expect(warning).toContainText("夕暮れの灯台");
+  await expect(download).toBeEnabled();
+  const retry = button("Retry download");
+  await button("All").focus();
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.coast = value;
+    }, theme);
+    await page.screenshot({
+      path: info.outputPath("download-retry-" + theme + ".png"),
+      animations: "disabled",
+    });
+  }
+  const fits = await warning.evaluate((el) => {
+    const node = document.createTextNode("LongRecordingTitle".repeat(8));
+    el.prepend(node);
+    const fits = el.scrollWidth <= el.clientWidth;
+    node.remove();
+    return fits;
+  });
+  expect(fits).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(entry.getByText("Remove download")).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  expect(calls.filter((url) => url.endsWith("/audio"))).toHaveLength(2);
+  await button("On device").click();
+  await expect(entry).toBeVisible();
+});
+
+async function downloadOfflineMix(
+  page: Page,
+  browserName: string,
+  info: TestInfo,
+  single = false,
+) {
+  const { body, button, calls, entry } = await openDownloads(page, single);
   await entry.getByRole("button", { name: "Download audio" }).click();
   await expect(entry.getByText("Remove download")).toBeVisible({
     timeout: 30000,

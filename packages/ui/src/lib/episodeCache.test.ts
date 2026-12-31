@@ -647,13 +647,30 @@ describe("publishing a replacement recording", () => {
     expect(await cache.keys()).toHaveLength(2);
   });
 
+  it("checks the selected revision after waiting for a refresh", async () => {
+    const { cs } = await setup();
+    const ec = makeEpisodeCache({ cs, fetchFn: stubFetch(next).fetchFn });
+    const otherTab = makeEpisodeCache({ cs });
+    const results = await Promise.allSettled([
+      ec.downloadEpisode(id, "A", 2),
+      otherTab.removeDownload(id, "A", 1),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    await expect(otherTab.removeDownload(id, "A", null)).rejects.toThrow(
+      /changed/,
+    );
+    expect(await saved(cs)).toEqual(["A", 2, "New", [9, 8]]);
+    expect(await otherTab.removeDownload(id, "A", 2)).toBe(true);
+    expect(await ec.listDownloaded()).toEqual([]);
+  });
+
   it("reads earlier copies without a capture header", async () => {
     const cs = new FakeCacheStorage();
     const { fetchFn } = stubFetch(happyRoutes(id));
     const ec = makeEpisodeCache({ cs, fetchFn });
     await ec.downloadEpisode(id);
     expect((await ec.saved(id, "audio", "A")).status).toBe(200);
-    expect(await ec.removeDownload(id, "A")).toBe(true);
+    expect(await ec.removeDownload(id, "A", null)).toBe(true);
   });
 
   it("serves only committed, matching pairs through the worker", async () => {

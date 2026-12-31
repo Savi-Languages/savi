@@ -1,6 +1,9 @@
+type OwnerClock = { key: string; read(): number | undefined };
+
 /** Coordinates the persistent player, a preview, and the Synthesis recap. */
 export class PlaybackHandoff {
   private stopOwner?: () => void;
+  private clock?: OwnerClock;
   recap: HTMLAudioElement | null = null;
   private pending?: { cancel(): void };
 
@@ -25,11 +28,18 @@ export class PlaybackHandoff {
     request?.cancel();
   }
 
-  registerOwner(stop: () => void): () => void {
+  registerOwner(stop: () => void, clock?: OwnerClock): () => void {
     this.stopOwner = stop;
+    this.clock = clock;
     return () => {
-      if (this.stopOwner === stop) this.stopOwner = undefined;
+      if (this.stopOwner !== stop) return;
+      this.stopOwner = undefined;
+      this.clock = undefined;
     };
+  }
+
+  positionFor(key: string) {
+    return this.clock?.key === key ? this.clock.read() : undefined;
   }
 
   playRecap() {

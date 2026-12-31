@@ -33,6 +33,15 @@ type Entry = {
   ep?: LibraryEpisode;
   update?: LibraryEpisode;
 };
+function saveFailure(error: unknown) {
+  const e = error as { name?: string; code?: string; message?: string };
+  const detail = [e?.name, e?.code, e?.message].join(" ");
+  const full =
+    /QuotaExceededError|ENOSPC|no space left|disk full|storage (is )?full/i;
+  return full.test(detail)
+    ? "Storage is full. Free up space, then retry this download."
+    : "Could not save this recording. Check the connection and retry.";
+}
 async function recordings(repo: ReadingRepository) {
   const native = nativeEpisodeDownloads();
   const [catalog, local, saved, bytes, browser] = await Promise.all([
@@ -84,6 +93,14 @@ export default function Downloads({
     Awaited<ReturnType<typeof recordings>> | undefined
   >("downloads", undefined);
   const [error, fail] = useState("");
+  // A cached page is playable immediately. Wait for the current account's
+  // fresh listing before replacing or removing any copy.
+  const [checked, markChecked] = useState<number>();
+  const [failedSave, setFailedSave] = useState<{
+    item: Entry;
+    revision: number;
+    message: string;
+  }>();
   const [mix, showMix] = useState(false);
   const [selected, select] = useState<Entry>();
   const [filter, setFilter] = useState<"saved" | "updates" | "all">("saved");
@@ -93,10 +110,15 @@ export default function Downloads({
   useEffect(() => {
     let active = true;
 
+    markChecked(undefined);
     fail("");
+    setFailedSave(undefined);
+    select(undefined);
     void recordings(repository).then(
       (result) => {
-        if (active) setList(result);
+        if (!active) return;
+        setList(result);
+        markChecked(revision);
       },
       () => {
         if (active) fail("Could not check saved recordings.");
@@ -120,14 +142,20 @@ export default function Downloads({
     });
   }
   const count = entries.filter((e) => e.copy).length;
+  const retry =
+    failedSave?.revision === revision && entries.includes(failedSave.item)
+      ? failedSave
+      : undefined;
   const shown = entries.filter(
     (e) => filter === "all" || (filter === "updates" ? !!e.update : e.copy),
   );
+  const updating = !!busy || checked !== revision;
   async function change(item: Entry, remove = false) {
     const ep = remove ? item.ep : (item.update ?? item.ep);
-    if (!ep || busy) return;
+    if (!ep || updating || !list?.entries.includes(item)) return;
     lock(item.id);
     fail("");
+    setFailedSave(undefined);
     select(undefined);
     try {
       if (readingAccountScope() !== repository.scope) throw Error();
@@ -135,16 +163,19 @@ export default function Downloads({
         if (!host) throw Error();
         if (remove) await host.remove(ep);
         else await host.download(ep);
-      } else if (remove) await episodeCache.removeDownload(ep.id, ep.captureId);
+      } else if (remove)
+        await episodeCache.removeDownload(
+          ep.id,
+          ep.captureId,
+          ep.createdAtMs || null,
+        );
       else
         await episodeCache.downloadEpisode(ep.id, ep.captureId, ep.createdAtMs);
       bumpLibrary();
-    } catch {
-      fail(
-        remove
-          ? "Could not remove this download."
-          : "Could not save this recording. Check the connection and retry.",
-      );
+    } catch (cause) {
+      if (remove)
+        fail("Could not remove this download. Refresh the list and retry.");
+      else setFailedSave({ item, revision, message: saveFailure(cause) });
     } finally {
       lock("");
     }
@@ -214,7 +245,17 @@ export default function Downloads({
       {(problem || error || local === "error") && (
         <p role="alert">
           {problem || error || "Could not check book audio."}
-          <button onClick={bumpLibrary}>Retry recordings</button>
+          <button onClick={bumpLibrary}>Refresh list</button>
+        </p>
+      )}
+      {retry && (
+        <p role="alert">
+          <strong>{retry.item.title}</strong>
+          {retry.message}{" "}
+          {retry.item.copy && "You can still play the saved copy. "}
+          <button disabled={updating} onClick={() => void change(retry.item)}>
+            Retry download
+          </button>
         </p>
       )}
       {shown.map((item) => {
@@ -255,7 +296,7 @@ export default function Downloads({
               <Glyph name="Step" />
             </button>
             {canSave && (!item.copy || item.update) && (
-              <button disabled={!!busy} onClick={() => void change(item)}>
+              <button disabled={updating} onClick={() => void change(item)}>
                 {busy === item.id
                   ? "Saving…"
                   : item.update
@@ -266,7 +307,7 @@ export default function Downloads({
             {item.copy && canSave && (
               <button
                 className="download-remove"
-                disabled={!!busy}
+                disabled={updating}
                 onClick={() => select(item)}
               >
                 <Glyph name="Download" />
@@ -288,7 +329,7 @@ export default function Downloads({
               : "No downloads yet. Choose All to find a recording."}
         </p>
       )}
-      {selected && (
+      {selected && list?.entries.includes(selected) && (
         <ReadingDialog
           title="Remove download?"
           onClose={() => select(undefined)}

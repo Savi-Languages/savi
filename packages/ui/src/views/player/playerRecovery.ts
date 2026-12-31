@@ -24,6 +24,8 @@ interface PlayerRecoveryOptions {
   seekState: Pick<
     ReturnType<typeof useSeekState>,
     | "recoveringRef"
+    | "pendingSeekRef"
+    | "nativeAdvancedAwayRef"
     | "holdSeek"
     | "heldRestoreRef"
     | "showSeekTarget"
@@ -40,7 +42,7 @@ interface PlayerRecoveryOptions {
   source: Pick<ReturnType<typeof usePlayerAudioSource>, "sourceGenRef">;
   checkpoints: Pick<
     ReturnType<typeof useCheckpointState>,
-    "lastGoodRef" | "mountedRef"
+    "lastGoodRef" | "mountedRef" | "posKey" | "restoredRef"
   >;
   time: Pick<ReturnType<typeof usePlayerTimeState>, "currentMsRef">;
   stream: Pick<ReturnType<typeof useStreamState>, "streamRef">;
@@ -74,6 +76,8 @@ export function usePlayerRecovery({
   const { audioRef, competing, audioBlocked } = element;
   const {
     recoveringRef,
+    pendingSeekRef,
+    nativeAdvancedAwayRef,
     holdSeek,
     heldRestoreRef,
     showSeekTarget,
@@ -82,7 +86,7 @@ export function usePlayerRecovery({
   const { wantPlayRef, sentencePreviewRef, autoStartedRef } = session;
   const { setPlaying, setAudioError } = viewState;
   const { sourceGenRef } = source;
-  const { lastGoodRef, mountedRef } = checkpoints;
+  const { lastGoodRef, mountedRef, posKey, restoredRef } = checkpoints;
   const { currentMsRef } = time;
   const { streamRef } = stream;
   const { expireSleepTimer, stopPendingPlayback } = intent;
@@ -175,12 +179,23 @@ export function usePlayerRecovery({
       pausePlayback();
     };
     const unregister = registerRelistenStop(stop);
-    const unregisterOwner = handoff?.registerOwner(stop);
+    const unregisterOwner = handoff?.registerOwner(stop, {
+      key: posKey,
+      read() {
+        if (nativeAdvancedAwayRef.current) return;
+        if (pendingSeekRef.current) return pendingSeekRef.current.ms;
+        const audio = audioRef.current;
+        if (audio?.ended) return 0;
+        if (!restoredRef.current || !audio || audio.error || !audio.readyState)
+          return lastGoodRef.current?.posMs;
+        return audio.currentTime * 1000;
+      },
+    });
     return () => {
       unregister();
       unregisterOwner?.();
     };
-  }, [handoff, pausePlayback, preview]);
+  }, [handoff, pausePlayback, posKey, preview]);
 
   useLayoutEffect(() => {
     competing.current = audioBlocked;

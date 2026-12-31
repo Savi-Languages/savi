@@ -53,6 +53,24 @@
   padding: 4px;
   margin: 18px 0 10px;
 }
+.download-page > [role="alert"] {
+  overflow-wrap: anywhere;
+  padding: 14px 16px 6px;
+  background: var(--coast-wash);
+  border-radius: 16px;
+}
+.download-page > [role="alert"] strong {
+  display: block;
+  color: var(--coast-ink);
+}
+.download-page > [role="alert"] button {
+  display: block;
+}
+.download-page > [role="alert"] button:focus-visible {
+  outline: 2px solid var(--coast-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 .download-page [aria-pressed] {
   flex: 1;
   color: var(--coast-muted);

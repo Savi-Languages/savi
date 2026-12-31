@@ -164,6 +164,7 @@ export class EpisodeCache {
     id: string,
     owner: string | undefined,
     capture?: string | null,
+    revision?: number | null,
   ) {
     const name = episodeCacheName(id);
     const saved = (await storage.has(name))
@@ -172,7 +173,14 @@ export class EpisodeCache {
     const tag = saved?.headers.get("x-savi-search-owner");
     if ((tag && tag !== owner) || owner !== this.deps.searchOwner?.())
       throw Error("Use the original profile to manage this download.");
-    if (saved && !matchesCapture(saved, capture))
+    // A refresh can finish while the removal confirmation is open. A null
+    // revision identifies an old unversioned copy. Omitted means unchecked.
+    const stamp = Number(saved?.headers.get("x-savi-revision")) || null;
+    if (
+      saved &&
+      (!matchesCapture(saved, capture) ||
+        (revision !== undefined && stamp !== revision))
+    )
       throw Error("The download changed. Refresh before removing it.");
   }
 
@@ -288,8 +296,7 @@ export class EpisodeCache {
   ) {
     const cs = this.deps.cacheStorage();
     const owner = this.deps.searchOwner?.();
-    const pair =
-      cs && (await savedPair(cs, episodeId, captureId, () => owner));
+    const pair = cs && (await savedPair(cs, episodeId, captureId, () => owner));
     if (pair && this.deps.searchOwner?.() === owner) return pair[kind];
     throw Error("Saved recording unavailable. Retry the download.");
   }
@@ -297,12 +304,13 @@ export class EpisodeCache {
   async removeDownload(
     episodeId: string,
     captureId?: string | null,
+    revision?: number | null,
   ): Promise<boolean> {
     const cs = this.deps.cacheStorage();
     if (!cs) return false;
     const owner = this.deps.searchOwner?.();
     return writeEpisode(episodeId, async () => {
-      await this.checkOwner(cs, episodeId, owner, captureId);
+      await this.checkOwner(cs, episodeId, owner, captureId, revision);
       return cs.delete(episodeCacheName(episodeId));
     });
   }

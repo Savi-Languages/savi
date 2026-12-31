@@ -97,6 +97,7 @@ vi.mock("@capacitor/filesystem", () => ({
   },
 }));
 import { mobileAudio, mobileDownloads, libraryCache } from "./mediaCache";
+import { episodeFiles, pathFor } from "./media/storage";
 import { preserveDriveEpisodes } from "@ui/lib/episodeDownloads";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 const ep = {
@@ -576,6 +577,114 @@ it("keeps the saved pair playable if an optional recap is lost", async () => {
   expect((await mobileDownloads.savedSidecar(saved)).lines).toEqual([]);
   await expect(mobileDownloads.verify(saved)).rejects.toThrow();
   expect(m.download).not.toHaveBeenCalled();
+});
+
+it("removes staged audio from an interrupted change of file ID", async () => {
+  const other = {
+    ...ep,
+    drive: { ...ep.drive!, captureId: "other", sidecarFileId: "sidecar-2" },
+  };
+  await mobileDownloads.download(other);
+  const usage = await mobileDownloads.storageBytes();
+  await mobileDownloads.download(ep);
+  const next = {
+    ...ep,
+    drive: { ...ep.drive!, audioFileId: "new-audio", sidecarRevision: "s2" },
+  };
+  const transfer = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(transfer).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(next)).rejects.toThrow();
+  expect(m.files.size).toBe(4);
+  expect(await mobileDownloads.has(ep)).toBe(true);
+  await mobileDownloads.remove(ep);
+  expect(await mobileDownloads.storageBytes()).toBe(usage);
+  expect(m.files.size).toBe(2);
+  expect(await mobileDownloads.has(other)).toBe(true);
+  await mobileDownloads.remove(other);
+  expect(m.files.size).toBe(0);
+});
+
+it("keeps a different interrupted download ready for retry", async () => {
+  await mobileDownloads.download(ep);
+  const other = {
+    ...ep,
+    drive: {
+      ...ep.drive!,
+      captureId: "other",
+      audioRevision: "v3",
+      sidecarFileId: "other-sidecar",
+    },
+  };
+  const transfer = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(transfer).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(other)).rejects.toThrow();
+  expect(m.files.size).toBe(3);
+  await mobileDownloads.remove(ep);
+  expect(m.files.size).toBe(1);
+  expect(await mobileDownloads.storageBytes()).toBe("valid recording".length);
+  m.download.mockClear();
+  await mobileDownloads.download(other);
+  expect(m.download).toHaveBeenCalledTimes(1);
+  expect(await mobileDownloads.has(other)).toBe(true);
+});
+
+it("keeps other interrupted transfers after a save", async () => {
+  const other = {
+    ...ep,
+    drive: {
+      ...ep.drive!,
+      captureId: "other",
+      audioFileId: "other-audio",
+      sidecarFileId: "other-sidecar",
+    },
+  };
+  const transfer = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(transfer).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(other)).rejects.toThrow();
+  await mobileDownloads.download(ep);
+  expect(m.files.size).toBe(3);
+  m.download.mockClear();
+  await mobileDownloads.download(other);
+  expect(m.download).toHaveBeenCalledTimes(1);
+  expect(await mobileDownloads.has(ep)).toBe(true);
+  expect(await mobileDownloads.has(other)).toBe(true);
+});
+
+it("tracks separate retries that use the same unfinished pair", async () => {
+  const shared = (captureId: string) => ({
+    ...ep,
+    drive: {
+      ...ep.drive!,
+      captureId,
+      audioFileId: "shared-audio",
+      sidecarFileId: "shared-sidecar",
+    },
+  });
+  const transfer = m.download.getMockImplementation()!;
+  m.download.mockImplementationOnce(transfer).mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(shared("A"))).rejects.toThrow();
+  m.download.mockRejectedValueOnce(Error());
+  await expect(mobileDownloads.download(shared("B"))).rejects.toThrow();
+  await mobileDownloads.download(ep);
+  await mobileDownloads.download({
+    ...ep,
+    drive: { ...ep.drive!, captureId: "A" },
+  });
+  m.download.mockClear();
+  await mobileDownloads.download(shared("B"));
+  expect(m.download).toHaveBeenCalledTimes(1);
+  expect(await mobileDownloads.has(shared("B"))).toBe(true);
+});
+
+it("removes a saved pair referenced by an older transfer list", async () => {
+  await mobileDownloads.download(ep);
+  const key = await pathFor("saved-transfers-v1");
+  m.preferences.set(key, JSON.stringify(episodeFiles(ep)));
+  expect(await mobileDownloads.storageBytes()).toBeGreaterThan(0);
+  await mobileDownloads.remove(ep);
+  expect(m.files.size).toBe(0);
+  expect(await mobileDownloads.storageBytes()).toBe(0);
+  expect(m.preferences.has(key)).toBe(false);
 });
 
 it("keeps shared assets when removing only one recording", async () => {

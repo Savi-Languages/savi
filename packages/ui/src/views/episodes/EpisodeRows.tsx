@@ -61,6 +61,9 @@ export function EpisodeRows({
     ReadonlyMap<string, DownloadState>
   >(new Map());
   const aliveRef = useRef(true);
+  const [savedRevisions, setSavedRevisions] = useState(
+    new Map<string, number | null>(),
+  );
 
   useEffect(() => {
     aliveRef.current = true;
@@ -88,6 +91,9 @@ export function EpisodeRows({
       .then((saved) => {
         if (!active) return;
         const copies = new Map(saved.map((ep) => [ep.id, ep.captureId]));
+        setSavedRevisions(
+          new Map(saved.map((ep) => [ep.id, ep.createdAtMs || null])),
+        );
         setDownloads((prev) => {
           const next = new Map(prev);
           for (const ep of rows) {
@@ -150,6 +156,10 @@ export function EpisodeRows({
       : episodeCache.downloadEpisode(ep.id, ep.captureId, ep.createdAtMs)
     )
       .then(() => {
+        if (ep.source === "daemon")
+          setSavedRevisions((prev) =>
+            new Map(prev).set(ep.id, ep.createdAtMs || null),
+          );
         setDownload(key, "downloaded");
         bumpLibrary();
       })
@@ -163,7 +173,12 @@ export function EpisodeRows({
     setDownloadError(null);
     if (nativeDownloads && ep.source === "drive")
       await nativeDownloads.remove(ep);
-    else await episodeCache.removeDownload(ep.id, ep.captureId);
+    else
+      await episodeCache.removeDownload(
+        ep.id,
+        ep.captureId,
+        savedRevisions.get(ep.id) ?? null,
+      );
     setDownload(downloadKey(ep), null);
     bumpLibrary();
   };
@@ -467,6 +482,11 @@ export function EpisodeRows({
                     <span>Study report</span>
                   </button>
                   <DeleteEpisodeButton
+                    key={JSON.stringify([
+                      downloadKey(ep),
+                      savedRevisions.get(ep.id),
+                      state,
+                    ])}
                     recordingTitle={subtitle || title}
                     removeOffline={
                       state === "downloaded" &&

@@ -14,7 +14,7 @@ import * as audioSource from "../../lib/audioSource";
 import { configurePlaybackElement } from "../../lib/playbackElement";
 import { PlaybackHandoff } from "../../lib/playbackHandoff";
 import { positions } from "../../lib/instances";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LibraryEpisode } from "../../lib/driveLibrary";
 
@@ -85,6 +85,7 @@ it("hands playback to Review and waits for Play after leaving", async () => {
 async function mountPreview(
   source: LibraryEpisode["source"] = "drive",
   nativeAudio?: HTMLAudioElement,
+  playback?: LibraryEpisode["playback"],
 ) {
   playerMocks.state.lineCount = 12;
   const handoff = new PlaybackHandoff();
@@ -93,7 +94,7 @@ async function mountPreview(
   ownerMedia.m.paused = false;
   handoff.registerOwner(() => owner.pause());
   const props = {
-    episode: { ...episode, source },
+    episode: { ...episode, source, playback },
     onBack: () => {},
     onSynthesis: () => {},
     onPlayRequest: vi.fn(),
@@ -105,6 +106,129 @@ async function mountPreview(
   await flush();
   return { ...view, audio, media, ownerMedia, props };
 }
+
+it.each(["saved", "original"] as const)(
+  "resolves the selected %s audio for a daemon preview",
+  async (choice) => {
+    const { audio, props } = await mountPreview("daemon", undefined, choice);
+    const url = choice === "saved" ? "blob:saved" : "/audio?original=1";
+    const resolve = vi.spyOn(audioSource, "resolveAudioUrl");
+    resolve.mockResolvedValueOnce({ url });
+    play();
+    await flush();
+    expect(resolve).toHaveBeenCalledWith(props.episode, expect.anything());
+    expect(audio.getAttribute("src")).toBe(url);
+    expect(props.onPlayRequest).toHaveBeenCalledOnce();
+  },
+);
+
+it("keeps playing the owner if the saved copy disappeared", async () => {
+  const view = await mountPreview("daemon", undefined, "saved");
+  vi.spyOn(audioSource, "resolveAudioUrl").mockRejectedValueOnce(Error());
+  play();
+  await flush();
+  expect(view.audio.play).not.toHaveBeenCalled();
+  expect(view.ownerMedia.m.paused).toBe(false);
+  expect(view.props.onPlayRequest).not.toHaveBeenCalled();
+});
+
+it.each([
+  { same: true, seek: false, expected: 71 },
+  { same: true, seek: false, expected: 0 },
+  { same: true, seek: true, expected: 61 },
+  { same: false, seek: false, expected: 51 },
+])(
+  "hands off the right cue and position ($expected s)",
+  async ({ same, seek, expected }) => {
+    playerMocks.state.lineCount = 12;
+    const handoff = new PlaybackHandoff();
+    const selected: LibraryEpisode = {
+      ...episode,
+      source: "daemon",
+      playback: "saved",
+      captureId: same ? "cap-1" : "other",
+    };
+    const owner = await mount({ handoff, selected });
+    act(() => owner.media.metadata());
+    play();
+    act(() => owner.media.at(51));
+    owner.rerender(
+      <PlayerView
+        episode={selected}
+        handoff={handoff}
+        minimized
+        onBack={() => {}}
+        onSynthesis={() => {}}
+      />,
+    );
+    positions.save("cap-1", 51000, 1200000, { localOnly: true });
+    const props = {
+      episode,
+      handoff,
+      onBack: () => {},
+      onSynthesis: () => {},
+      onPlayRequest: vi.fn(),
+    };
+    const view = render(<PlayerView {...props} preview />);
+    const audio = view.container.querySelector("audio")!;
+    const media = fakeMedia(audio);
+    await flush();
+    if (seek)
+      fireEvent.click(screen.getByRole("button", { name: "Next line" }));
+    play();
+    expect(owner.media.m.paused).toBe(false);
+    act(() => (expected ? owner.media.at(71) : owner.media.end()));
+    await flush();
+    if (!expected) {
+      // The ended event pauses the outgoing element, cancelling the first tap.
+      expect(props.onPlayRequest).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(view.container).getByRole("button", { name: "Play" }),
+      );
+      await flush();
+    }
+    expect(props.onPlayRequest).toHaveBeenCalledOnce();
+    expect(owner.media.m.paused).toBe(true);
+    owner.unmount();
+    view.rerender(<PlayerView {...props} />);
+    act(() => media.metadata());
+    await flush();
+    expect(audio.currentTime).toBe(expected);
+    const cue = view.container.querySelector('[aria-current="true"]');
+    if (expected)
+      expect(cue?.textContent).toContain("line " + Math.floor(expected / 10));
+    else expect(cue).toBeNull();
+  },
+);
+
+it("follows a playing recording while the new audio buffers", async () => {
+  const view = await mountPreview();
+  let elapsed = 71000;
+  view.props.handoff.registerOwner(
+    () => {
+      view.ownerMedia.m.paused = true;
+    },
+    { key: "cap-1", read: () => elapsed },
+  );
+  let started!: () => void;
+  vi.mocked(view.audio.play).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        started = resolve;
+      }),
+  );
+  play();
+  await flush();
+  act(() => view.media.metadata());
+  expect(view.audio.currentTime).toBe(71);
+  expect(view.ownerMedia.m.paused).toBe(false);
+  elapsed = 81000;
+  view.media.m.paused = false;
+  started();
+  await flush();
+  expect(view.audio.currentTime).toBe(81);
+  expect(view.ownerMedia.m.paused).toBe(true);
+});
 
 it("resumes an untouched preview without seeking first", async () => {
   positions.save("cap-1", 750_000, 1_200_000, { localOnly: true });

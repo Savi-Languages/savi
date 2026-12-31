@@ -1,5 +1,5 @@
-import { Preferences } from "@capacitor/preferences";
-import { sameFiles, type SavedEpisode } from "./media/saved";
+import { sameFiles } from "./media/saved";
+import { trackedFiles } from "./media/transfers";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import { Capacitor } from "@capacitor/core";
@@ -237,29 +237,6 @@ function serial<T>(
     .catch(() => {});
   return job;
 }
-type Asset = ReturnType<typeof episodeFiles>[number];
-function uniqueFiles(entries: SavedEpisode[]) {
-  const files = new Map<string, Asset>();
-  for (const { episode } of entries) {
-    for (const file of episodeFiles(driveLibraryEpisode(episode))) {
-      files.set(JSON.stringify(file), file);
-    }
-  }
-  return files;
-}
-
-// Interrupted batches can be retried offline. Track these files separately
-// so they count toward disk usage without appearing as playable recordings.
-async function trackedFiles(entries: SavedEpisode[], owner: string) {
-  const key = await pathFor("saved-transfers-v1", owner);
-  const { value } = await Preferences.get({ key });
-  const files = uniqueFiles(entries);
-  if (value) {
-    for (const file of JSON.parse(value) as Asset[])
-      files.set(JSON.stringify(file), file);
-  }
-  return { key, files };
-}
 
 export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
   function saveBatch(
@@ -277,15 +254,8 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
       const entries = await readSaved(owner);
       const staged = new Map(entries.map((e) => [e.episode.captureId, e]));
       const tracked = await trackedFiles(entries, owner);
-      for (const ep of episodes) {
-        for (const file of episodeFiles(ep))
-          tracked.files.set(JSON.stringify(file), file);
-      }
       check();
-      await Preferences.set({
-        key: tracked.key,
-        value: JSON.stringify([...tracked.files.values()]),
-      });
+      await tracked.start(episodes);
       check();
       for (const [index, ep] of episodes.entries()) {
         check();
@@ -313,7 +283,7 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
       check();
       // Only after the index commits can a superseded revision be retired.
       // Two different recordings can still refer to the same Drive file.
-      const retained = uniqueFiles(committed);
+      const retained = tracked.completed(episodes, committed);
       let clean = true;
       for (const [key, [id, ext, rev]] of tracked.files) {
         if (retained.has(key)) continue;
@@ -327,7 +297,7 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
       }
       check();
       if (clean)
-        await Preferences.remove({ key: tracked.key }).catch(() => {
+        await tracked.finishSave().catch(() => {
           // A later save can retry this cleanup using the retained file index.
         });
       check();
@@ -460,9 +430,12 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
         if (!sameFiles(ep, selected.episode))
           throw Error("The download changed. Refresh before removing it.");
         const keep = entries.filter((e) => e !== selected);
-        const retained = uniqueFiles(keep);
+        const tracked = await trackedFiles(entries, owner);
+        const { removed, retained } = tracked.detach(
+          selected.episode.captureId,
+        );
         const sharedIds = new Set([...retained.values()].map(([id]) => id));
-        for (const file of episodeFiles(ep)) {
+        for (const file of removed.values()) {
           const [id, ext, rev] = file;
           if (retained.has(JSON.stringify(file))) continue;
           for (const directory of [Directory.Data, Directory.Cache]) {
@@ -486,6 +459,8 @@ export function createMobileDownloads(transfer: Transfer = transferFromDrive) {
         }
         check();
         await writeSaved(keep, owner);
+        check();
+        await tracked.finishRemoval();
         check();
       });
     },
