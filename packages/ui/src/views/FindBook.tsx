@@ -167,7 +167,7 @@ export default function FindBook({
           <details>
             <summary>Chapters</summary>
             {doc.chapters.map((ch) => (
-              <button key={ch.sentence} onClick={() => go(ch.sentence)}>
+              <button key={ch.sentence} onClick={() => choose(ch.sentence)}>
                 {ch.title}
               </button>
             ))}

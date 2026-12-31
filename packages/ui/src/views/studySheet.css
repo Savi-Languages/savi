@@ -53,6 +53,19 @@ dialog.coast-dialog[open] .study-context .reading-quote {
   font-size: 21px;
   line-height: 1.8;
 }
+/* Keep the replay button beside the source. A translation control in the
+   same row can squeeze Japanese text down to a single character per line. */
+dialog.coast-dialog[open] .study-context .reading-quote-card {
+  flex-wrap: wrap;
+}
+dialog.coast-dialog[open] .study-context .coast-translate {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+}
 dialog.coast-dialog[open] .study-context .reading-quote-play {
   background: var(--coast-surface);
 }

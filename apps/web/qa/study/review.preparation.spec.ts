@@ -73,7 +73,9 @@ test("AI generation and regeneration show a visible loading indicator", async ({
   page,
 }, info) => {
   await page.clock.install();
-  await page.goto("/qa/?surface=savedDetails&ai=slow");
+  // The saved occurrence needs the original episode and the exact grouped
+  // caption before the learner can open its card.
+  await page.goto("/qa/?surface=savedDetails&ai=slow&discover&grouped");
   await activate(page.getByRole("button", { name: /^著しい/ }).first(), info);
   await activate(page.getByRole("button", { name: "Card details" }), info);
   const progress = page

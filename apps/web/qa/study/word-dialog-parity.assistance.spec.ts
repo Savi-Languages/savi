@@ -169,6 +169,18 @@ for (const mode of ["reading", "episode"]) {
     const quote = await sheet.locator(".reading-quote").elementHandle();
     await expect(sheet.getByLabel("Kanji and mnemonics")).toContainText("雨");
     await expect(sheet.locator(".reading-quote")).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        sheet.locator(".reading-quote-card").evaluate((card) => {
+          const source = card.querySelector(".reading-quote")!;
+          const toggle = card.querySelector(".coast-translate")!;
+          return (
+            source.getBoundingClientRect().bottom <=
+            toggle.getBoundingClientRect().top
+          );
+        }),
+      )
+      .toBe(true);
     await sheet.getByRole("button", rainInPassage).first().click();
     expect(await native!.evaluate((el) => el.isConnected)).toBe(true);
     expect(await quote!.evaluate((el) => el.isConnected)).toBe(true);

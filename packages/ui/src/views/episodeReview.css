@@ -379,3 +379,23 @@
 .due-finish button.primary-btn {
   margin-top: 0;
 }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .watching-review .due-finish {
+    margin-top: 0;
+  }
+  .watching-review .due-finish [data-coast-art] {
+    display: none;
+  }
+  .watching-review .due-finish h2 {
+    margin: 0 0 4px;
+    font-size: 23px;
+  }
+  .watching-review .due-finish dl {
+    margin: 10px 0;
+    padding-block: 6px;
+  }
+  .watching-review .due-finish dd {
+    font-size: 22px;
+  }
+}
