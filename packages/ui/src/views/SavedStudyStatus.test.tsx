@@ -167,6 +167,7 @@ it.each([
 it("filters each status and restores all bookmarks", async () => {
   open([saved("林"), saved("鳥", studying), saved("船", known)]);
   await filter("Saved");
+  expect(screen.getByText("1 word")).toBeTruthy();
   expect(screen.getByText("林")).toBeTruthy();
   expect(screen.queryByText("鳥")).toBeNull();
   expect(screen.queryByText("船")).toBeNull();
@@ -174,8 +175,18 @@ it("filters each status and restores all bookmarks", async () => {
   expect(screen.getByText("船")).toBeTruthy();
   expect(screen.queryByText("林")).toBeNull();
   await filter("All statuses");
+  expect(screen.getByText("3 words")).toBeTruthy();
   for (const word of ["林", "鳥", "船"])
     expect(screen.getByText(word)).toBeTruthy();
+});
+
+it("counts one phrase and one moment across Saved tabs", async () => {
+  open([saved("雨 の 日"), saved("", { id: "moment", lineText: "朝" })]);
+  await screen.findByText("0 words");
+  fireEvent.click(screen.getByRole("button", { name: "Phrases" }));
+  expect(screen.getByText("1 phrase")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Moments" }));
+  expect(screen.getByText("1 moment")).toBeTruthy();
 });
 
 function differentLists(

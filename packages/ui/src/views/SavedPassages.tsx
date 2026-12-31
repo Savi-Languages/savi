@@ -295,7 +295,10 @@ function SavedLibrary({ lang }: { lang: string }) {
           {tab !== "Passages" && (
             <div className="saved-count">
               <span>
-                {rows.length} {tab.toLowerCase()}
+                {rows.length}{" "}
+                {rows.length === 1
+                  ? tab.slice(0, -1).toLowerCase()
+                  : tab.toLowerCase()}
               </span>
               <Picker
                 label="Saved status"

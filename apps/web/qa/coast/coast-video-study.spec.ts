@@ -51,8 +51,13 @@ test("video saves retain the exact cue and study state offline", async ({
   ]) {
     await page.getByRole("button", { name: /^Saved status,/ }).click();
     const chooser = page.getByRole("dialog", { name: "Saved status" });
-    await chooser.getByRole("button", { name: state, exact: true }).click();
+    const option = chooser.getByRole("button", { name: state, exact: true });
+    if (state === "Known") await option.press("Enter");
+    else await option.click();
     await expect(saved).toHaveCount(word ? 1 : 3);
+    await expect(page.locator(".saved-count span").first()).toHaveText(
+      word ? "1 word" : "3 words",
+    );
     if (word) await expect(saved).toContainText(word);
     if (state === "Known")
       await page.screenshot({ path: info.outputPath("filtered-known.png") });
