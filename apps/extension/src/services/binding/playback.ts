@@ -203,6 +203,7 @@ function enablePlayMode(binding: VideoBinding, mode: PlayMode) {
 }
 
 export function seek(binding: VideoBinding, timestamp: number) {
+    binding.cancelPendingPlay?.();
     if (netflix) {
         document.dispatchEvent(
             new CustomEvent('asbplayer-netflix-seek', {
@@ -219,41 +220,77 @@ export function replaySaviLine(binding: VideoBinding, startMs: number) {
     return replayFrom(binding.video, startMs, (seconds) => binding.seek(seconds), netflix);
 }
 
-export async function play(binding: VideoBinding, internal = false) {
+export async function play(binding: VideoBinding, internal = false): Promise<boolean> {
+    binding.cancelPendingPlay?.();
     if (internal) binding.saviTargetController?.skipPrewatchCard();
     if (netflix) {
         await binding._playNetflix();
-        return;
+        return true;
     }
 
-    try {
-        await binding.video.play();
-    } catch (ex) {
-        // Ignore exception
-
-        if (binding.video.readyState !== 4) {
-            // Deal with Amazon Prime player pausing in the middle of play, without loss of generality
-            return new Promise((resolve, reject) => {
-                const listener = async (evt: Event) => {
-                    let retries = 3;
-
-                    for (let i = 0; i < retries; ++i) {
-                        try {
-                            await binding.video.play();
-                            break;
-                        } catch (ex2) {
-                            console.error(ex2);
-                        }
-                    }
-
-                    resolve(undefined);
-                    binding.video.removeEventListener('canplay', listener);
-                };
-
-                binding.video.addEventListener('canplay', listener);
-            });
+    const { video } = binding;
+    return new Promise<boolean>((resolve) => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const finish = (started: boolean) => {
+            if (signal.aborted) return;
+            controller.abort();
+            clearTimeout(timeout);
+            binding.cancelPendingPlay = undefined;
+            resolve(started);
+        };
+        const cancel = () => finish(false);
+        const timeout = setTimeout(cancel, 10000);
+        binding.cancelPendingPlay = cancel;
+        for (const event of ['emptied', 'error', 'ended']) {
+            video.addEventListener(event, cancel, { signal });
         }
-    }
+        // A pause queued by the previous clip may arrive after this play started.
+        video.addEventListener(
+            'pause',
+            () => {
+                if (video.paused) cancel();
+            },
+            { signal }
+        );
+
+        // A clip seeks just before calling play. Its own seeking event can arrive later.
+        let requestedSeek = video.seeking ? video.currentTime : undefined;
+        video.addEventListener('seeked', () => (requestedSeek = undefined), { signal });
+        video.addEventListener(
+            'seeking',
+            () => {
+                if (requestedSeek !== video.currentTime) cancel();
+            },
+            { signal }
+        );
+
+        // Some players interrupt play during buffering. Only the most recent
+        // request may retry, and a missing readiness event must not hold a clip forever.
+        const retry = async () => {
+            video.removeEventListener('play', cancel);
+            for (let i = 0; i < 3 && !signal.aborted; ++i) {
+                try {
+                    await video.play();
+                    finish(true);
+                    return;
+                } catch {
+                    // Keep the existing three attempts for transient player failures.
+                }
+            }
+            cancel();
+        };
+        const interrupted = () => {
+            if (signal.aborted || video.readyState === 4) return cancel();
+            video.addEventListener('play', cancel, { signal });
+            video.addEventListener('canplay', retry, { signal, once: true });
+        };
+        try {
+            void video.play().then(() => finish(true), interrupted);
+        } catch {
+            interrupted();
+        }
+    });
 }
 
 export function playNetflix(binding: VideoBinding) {
@@ -271,6 +308,7 @@ export function playNetflix(binding: VideoBinding) {
 }
 
 export function pause(binding: VideoBinding) {
+    binding.cancelPendingPlay?.();
     if (netflix) {
         document.dispatchEvent(new CustomEvent('asbplayer-netflix-pause'));
         return;

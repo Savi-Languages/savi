@@ -16,6 +16,25 @@ import { extractText, subtitleTimestampWithDelay, surroundingSubtitlesAroundInte
 import type { VideoBinding } from './VideoBinding';
 import { RecordingState } from './recording';
 
+function restoreControls(binding: VideoBinding) {
+    binding.subtitleController.forceHideSubtitles = false;
+    binding.mobileVideoOverlayController.forceHide = false;
+    binding.controlsController.show();
+}
+
+async function startRecordingPlayback(binding: VideoBinding) {
+    if (await binding.play(true)) return true;
+    if (binding.recordingState === RecordingState.requested) {
+        binding.recordingState = RecordingState.notRecording;
+        binding.recordingMediaStartedTimestamp = undefined;
+        binding.recordingPostMineAction = undefined;
+        binding.wasPlayingBeforeRecordingMedia = undefined;
+        if (binding.recordingMediaWithScreenshot && binding.cleanScreenshot) restoreControls(binding);
+        binding.recordingMediaWithScreenshot = false;
+    }
+    return false;
+}
+
 export async function takeScreenshot(binding: VideoBinding) {
     if (!binding.takeScreenshot) {
         return;
@@ -27,11 +46,7 @@ export async function takeScreenshot(binding: VideoBinding) {
     const allowed = !saved || (await binding.ankiUiController.canRetake(binding, saved));
     if (!allowed || binding.ankiUiSavedState !== saved || media !== binding._registeredVideoSrc) {
         if (binding.ankiUiSavedState === saved) binding.ankiUiSavedState = undefined;
-        if (binding.cleanScreenshot) {
-            binding.subtitleController.forceHideSubtitles = false;
-            binding.mobileVideoOverlayController.forceHide = false;
-            binding.controlsController.show();
-        }
+        if (binding.cleanScreenshot) restoreControls(binding);
         binding.subtitleController.notification('info.error', {
             message: 'Account or video changed. Open the clip again.',
         });
@@ -68,11 +83,11 @@ export async function copySubtitle(
     }: CopySubtitleMessage
 ) {
     if (!subtitle || !surroundingSubtitles) {
-        return;
+        return false;
     }
 
     if (binding.recordMedia && binding.recordingMedia) {
-        return;
+        return false;
     }
 
     if (binding.copyToClipboardOnMine) {
@@ -87,7 +102,7 @@ export async function copySubtitle(
 
     if (binding.recordMedia && binding.recordingMedia) {
         // In case recording state changed during the await above
-        return;
+        return false;
     }
 
     if (binding.recordMedia) {
@@ -98,7 +113,7 @@ export async function copySubtitle(
         binding.recordingMediaWithScreenshot = binding.takeScreenshot;
         const start = Math.max(0, subtitle.start - binding.audioPaddingStart);
         binding.seek(start / 1000);
-        await binding.play(true);
+        if (!(await startRecordingPlayback(binding))) return false;
     }
 
     if (!text || subtitle.text.includes(text.trim())) {
@@ -134,10 +149,11 @@ export async function copySubtitle(
     };
 
     browser.runtime.sendMessage(command);
+    return true;
 }
 
 export async function copySubtitleForBulk(binding: VideoBinding, message: CopySubtitleMessage) {
-    await binding._copySubtitle(message);
+    return binding._copySubtitle(message);
 }
 
 export async function toggleRecordingMedia(binding: VideoBinding, postMineAction: PostMineAction) {
@@ -182,9 +198,7 @@ export async function toggleRecordingMedia(binding: VideoBinding, postMineAction
             binding.recordingMediaWithScreenshot = binding.takeScreenshot;
             binding.recordingPostMineAction = postMineAction;
 
-            if (binding.video.paused) {
-                await binding.play(true);
-            }
+            if (binding.video.paused && !(await startRecordingPlayback(binding))) return;
         }
 
         const command: VideoToExtensionCommand<StartRecordingMediaMessage> = {
@@ -228,7 +242,7 @@ export async function prepareScreenshot(binding: VideoBinding) {
 
 export async function rerecord(binding: VideoBinding, start: number, end: number, uiState: AnkiUiSavedState) {
     if (binding.recordingMedia) {
-        return;
+        return false;
     }
 
     const noSubtitles = binding.subtitleController.subtitles.length === 0;
@@ -236,8 +250,9 @@ export async function rerecord(binding: VideoBinding, start: number, end: number
     const audioPaddingEnd = noSubtitles ? 0 : binding.audioPaddingEnd;
     binding.recordingState = RecordingState.requested;
     binding.recordingMediaStartedTimestamp = binding.video.currentTime * 1000;
+    binding.recordingMediaWithScreenshot = false;
     binding.seek(Math.max(0, start - audioPaddingStart) / 1000);
-    await binding.play(true);
+    if (!(await startRecordingPlayback(binding))) return false;
 
     const command: VideoToExtensionCommand<RerecordMediaMessage> = {
         sender: 'asbplayer-video',
@@ -255,6 +270,7 @@ export async function rerecord(binding: VideoBinding, start: number, end: number
     };
 
     browser.runtime.sendMessage(command);
+    return true;
 }
 
 export function captureStream(binding: VideoBinding): Promise<MediaStream> {

@@ -130,6 +130,64 @@ it.each(['account', 'signed out', 'episode', 'media', 'unbind'])(
     }
 );
 
+it('recovers the edited draft from an interrupted retake on a paused video without a second pause', async () => {
+    Object.assign(binding.video, { paused: true });
+    await controller.show(binding, message);
+    const first = state().noteSession;
+    (binding.rerecord as jest.Mock).mockResolvedValue(false);
+    await mockReceive({ command: 'rerecord', uiState: editor, recordStart: 100, recordEnd: 700 });
+    expect(controller.showing).toBe(true);
+    expect(binding.pause).toHaveBeenCalledTimes(1);
+    expect(state().type).toBe('resume');
+    expect(state().text).toBe(editor.text);
+    expect(state().noteSession).not.toBe(first);
+});
+
+it.each(['playing', 'seeking', 'another recording', 'playing during setup'])(
+    'keeps a cancelled retake in the current editor state without interrupting %s',
+    async (action) => {
+        await controller.show(binding, message);
+        Object.assign(binding.video, { paused: action !== 'playing', seeking: action === 'seeking' });
+        Object.assign(binding, { recordingMedia: action === 'another recording' });
+        if (action === 'playing during setup') {
+            Object.assign(binding.settings, {
+                profiles: async () => {
+                    Object.assign(binding.video, { paused: false });
+                    return [];
+                },
+            });
+        }
+        (binding.rerecord as jest.Mock).mockResolvedValue(false);
+        await mockReceive({ command: 'rerecord', uiState: editor, recordStart: 100, recordEnd: 700 });
+        expect(controller.showing).toBe(false);
+        expect(binding.pause).toHaveBeenCalledTimes(1);
+        expect(binding.ankiUiSavedState?.text).toBe(editor.text);
+        expect(await controller.canRetake(binding, binding.ankiUiSavedState!)).toBe(true);
+        mockOwner = 'bob';
+        expect(await controller.canRetake(binding, binding.ankiUiSavedState!)).toBe(false);
+    }
+);
+
+it.each(['account', 'media', 'unbind', 'another editor'])(
+    'does not recover an interrupted draft after a change of %s',
+    async (change) => {
+        await controller.show(binding, message);
+        Object.assign(binding.video, { paused: true });
+        (binding.rerecord as jest.Mock).mockImplementation(async () => {
+            if (change === 'account') mockOwner = 'bob';
+            if (change === 'media') Object.assign(binding, { registeredVideoSrc: 'next-file' });
+            if (change === 'unbind') controller.unbind();
+            if (change === 'another editor') await controller.show(binding, message);
+            return false;
+        });
+        await mockReceive({ command: 'rerecord', uiState: editor, recordStart: 100, recordEnd: 700 });
+        expect(binding.ankiUiSavedState).toBeUndefined();
+        expect(controller.showing).toBe(change === 'another editor');
+        expect(state().type).toBe('initial');
+        expect(binding.pause).toHaveBeenCalledTimes(change === 'another editor' ? 2 : 1);
+    }
+);
+
 it('does not expose an old draft if the account changes while rerecording', async () => {
     await controller.show(binding, message);
     await mockReceive({ command: 'rerecord', uiState: editor, recordStart: 100, recordEnd: 700 });

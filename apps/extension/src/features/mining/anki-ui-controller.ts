@@ -160,12 +160,12 @@ export default class AnkiUiController {
         editor.client.updateState(state);
     }
 
-    async showAfterRerecord(context: Binding, uiState: AnkiUiSavedState) {
+    async showAfterRerecord(context: Binding, uiState: AnkiUiSavedState, interrupted = false) {
         if (!this._settings) {
             throw new Error('Unable to show Anki UI after rerecording because anki settings are undefined');
         }
 
-        const editor = await this._open(context, uiState);
+        const editor = await this._open(context, uiState, interrupted);
         if (!editor) return;
         const state: AnkiUiResumeState = {
             ...uiState,
@@ -404,11 +404,16 @@ export default class AnkiUiController {
                         break;
                     case 'rerecord':
                         const rerecordMessage = message as AnkiUiBridgeRerecordMessage;
-                        context.rerecord(
+                        const draft = this._remember(rerecordMessage.uiState);
+                        const opening = this._opening;
+                        const sent = await context.rerecord(
                             rerecordMessage.recordStart,
                             rerecordMessage.recordEnd,
-                            this._remember(rerecordMessage.uiState)
+                            draft
                         );
+                        if (sent === false && draft.editorScopeId && opening === this._opening) {
+                            await this.showAfterRerecord(context, draft, true);
+                        }
                         break;
                     default:
                         console.error('Unknown message received from bridge: ' + message.command);
@@ -438,7 +443,7 @@ export default class AnkiUiController {
         return !state.editorScopeId || this._matches(context, state.editorScopeId, await activeOwner());
     }
 
-    private async _open(context: Binding, saved?: EditorDraft) {
+    private async _open(context: Binding, saved?: EditorDraft, interrupted = false) {
         const attempt = ++this._opening;
         const media = context.registeredVideoSrc;
         const source = currentEpisode();
@@ -452,7 +457,16 @@ export default class AnkiUiController {
         }
         // An older Anki snapshot can still reopen, but has no verified Soak owner.
         const notes = !saved || !!(saved.editorScopeId && this._editor?.notes);
-        context.pause();
+        // A failed retake can recover the draft while still paused. If playback
+        // has moved on, keep it in the same scoped state as an ordinary rewind.
+        const deferRecovery = () => {
+            if (!interrupted || !saved) return false;
+            if (context.video.paused && !context.video.seeking && !context.recordingMedia) return false;
+            context.ankiUiSavedState = saved;
+            return true;
+        };
+        if (deferRecovery()) return;
+        if (!interrupted) context.pause();
         const [client, profiles, activeProfile, globalState] = await Promise.all([
             this._client(context),
             context.settings.profiles(),
@@ -470,6 +484,7 @@ export default class AnkiUiController {
             return;
         }
 
+        if (deferRecovery()) return;
         this._editor = { id: uuidv4(), source, media, owner, notes };
         const noteSession = notes && source && owner ? uuidv4() : undefined;
         this._noteSession = noteSession;

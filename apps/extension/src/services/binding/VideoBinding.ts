@@ -207,6 +207,7 @@ export class VideoBinding {
     playbackRateListener?: EventListener;
     videoChangeListener?: EventListener;
     canPlayListener?: EventListener;
+    cancelPendingPlay?: () => void;
     listener?: (message: any, sender: Browser.runtime.MessageSender, sendResponse: (response?: any) => void) => void;
     heartbeatInterval?: NodeJS.Timeout;
     _registeredVideoSrc: string;

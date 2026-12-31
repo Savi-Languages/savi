@@ -135,7 +135,7 @@ export default class BulkExportController {
         this._sendNext();
     }
 
-    async cancel() {
+    async cancel(pause = true) {
         if (!this._exporting || this._cancelled) {
             return;
         }
@@ -146,8 +146,8 @@ export default class BulkExportController {
         this._currentIndex = 0;
         this._inFlight = false;
 
-        // Pause video to stop any ongoing recording
-        this._context.pause();
+        // A recording that never started must not override a newer playback choice.
+        if (pause) this._context.pause();
 
         const cancelledMessage = {
             sender: 'asbplayerv2',
@@ -197,10 +197,15 @@ export default class BulkExportController {
         };
 
         this._inFlight = true;
-        // Use Binding public wrapper to trigger the record-and-forward flow
-        this._context.copySubtitleForBulk(copyMsg).catch(() => {
-            this._inFlight = false;
-        });
+        // No card-exported event follows a cancelled recording. A previous
+        // queue can still settle after the learner has started another run.
+        const queue = this._queue;
+        const stop = () => {
+            if (this._queue === queue) void this.cancel(false);
+        };
+        this._context.copySubtitleForBulk(copyMsg).then((sent) => {
+            if (!sent) stop();
+        }, stop);
     }
 
     private async _complete() {

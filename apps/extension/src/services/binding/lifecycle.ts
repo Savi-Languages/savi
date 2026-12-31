@@ -189,6 +189,7 @@ export async function refreshSettings(binding: VideoBinding) {
 }
 
 export function unbind(binding: VideoBinding) {
+    binding.cancelPendingPlay?.();
     if (binding.canPlayListener) {
         binding.video.removeEventListener('canplay', binding.canPlayListener);
         binding.canPlayListener = undefined;
