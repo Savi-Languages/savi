@@ -5,6 +5,8 @@ on:
     paths:
       - "apps/mobile/**"
       - "docs/mobile/licenses/**"
+      - "crates/savi-study/src/data/KANJI-LEVELS-LICENSE.txt"
+      - "scripts/client-notices.mjs"
       - "scripts/mobile-notices.mjs"
       - "apps/web/qa/reading.tsx"
       - "apps/web/qa/readingWav.ts"

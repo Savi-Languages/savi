@@ -1,6 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { waitForAudioProgress } from "../audioProgress";
 
+// WebKit can report the pause before it lands the correction seek. Check the
+// final boundary before starting the next preview on the same audio element.
+function stoppedAt(e: HTMLAudioElement, end: number) {
+  return (
+    e.paused &&
+    !e.seeking &&
+    e.readyState >= 2 &&
+    Math.abs(e.currentTime - end) < 0.3
+  );
+}
+
 test("plays the sampled audio before revealing the reading cue", async ({
   page,
 }) => {
@@ -16,36 +27,50 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await dialog.getByText("Start recall check").click();
   const yes = dialog.getByRole("button", { name: "Yes" });
   await expect(yes).toBeDisabled();
-  await dialog.getByText("Play original audio").click();
   const audio = page.locator("audio").first();
-  await waitForAudioProgress(audio);
+  const events: string[] = [];
+  page.on("console", (message) => {
+    const text = message.text();
+    if (text.startsWith("Recall audio: ")) events.push(text);
+  });
+  await audio.evaluate((node: HTMLAudioElement) => {
+    const log = ({ type }: Event) => {
+      const { currentTime, paused, seeking, readyState, duration } = node;
+      const state = {
+        type, currentTime, paused, seeking, readyState, duration,
+        error: node.error?.code,
+      };
+      console.debug("Recall audio: " + JSON.stringify(state));
+    };
+    for (const name of [
+      "play", "playing", "seeking", "seeked", "pause", "error", "waiting",
+      "ended",
+    ])
+      node.addEventListener(name, log);
+  });
+  const playCue = async (start: number) => {
+    await dialog.getByText("Play original audio").click();
+    try {
+      await waitForAudioProgress(audio, start);
+    } catch (error) {
+      console.error(events.slice(-30).join("\n"));
+      throw error;
+    }
+  };
+  await playCue(0);
   await expect(yes).toBeEnabled();
   await expect(dialog.locator("[lang]")).toHaveCount(0);
-  await expect
-    .poll(() =>
-      audio.evaluate(
-        (e: HTMLAudioElement) => e.paused && Math.abs(e.currentTime - 1) < 0.3,
-      ),
-    )
-    .toBe(true);
+  await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
   await dialog.getByText("Not yet", { exact: true }).click();
   await expect(dialog.getByText("Line 1 · reading")).toBeVisible();
   await expect(dialog.locator("[lang]")).toContainText("猫");
   await yes.click();
   await expect(dialog.getByText("Line 2 · listening")).toBeVisible();
   await expect(yes).toBeDisabled();
-  await dialog.getByText("Play original audio").click();
-  await waitForAudioProgress(audio, 2);
+  await playCue(2);
   await expect(yes).toBeEnabled();
   await expect(dialog.locator("[lang]")).toHaveCount(0);
-  await expect
-    .poll(() =>
-      audio.evaluate(
-        (e: HTMLAudioElement) =>
-          e.paused && Math.abs(e.currentTime - 3.5) < 0.3,
-      ),
-    )
-    .toBe(true);
+  await expect.poll(() => audio.evaluate(stoppedAt, 3.5)).toBe(true);
   await yes.click();
   await expect(dialog.getByText("Line 2 · reading")).toBeVisible();
   await expect(dialog.locator("[lang]")).toContainText("雨");
@@ -53,13 +78,7 @@ test("plays the sampled audio before revealing the reading cue", async ({
   await expect(dialog.getByText(/listening · 1 of 2/)).toBeVisible();
   await expect(dialog.getByText(/reading · 2 of 2/)).toBeVisible();
   await dialog.getByText(/Replay line 1/).click();
-  await expect
-    .poll(() =>
-      audio.evaluate(
-        (e: HTMLAudioElement) => e.paused && Math.abs(e.currentTime - 1) < 0.3,
-      ),
-    )
-    .toBe(true);
+  await expect.poll(() => audio.evaluate(stoppedAt, 1)).toBe(true);
 });
 
 test("recall hides the cue and resumes a skipped stage", async ({

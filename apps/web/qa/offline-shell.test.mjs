@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { checkSharedNotices } from "../../../scripts/client-notices.mjs";
 import test from "node:test";
 import { chromium } from "@playwright/test";
 import { preview } from "vite";
+
+test("the web build includes the font, icon and kanji licenses", () => {
+  const path = new URL("../dist/THIRD_PARTY_NOTICES.txt", import.meta.url);
+  checkSharedNotices(readFileSync(path, "utf8"));
+});
 
 test("the first online visit saves the shell for offline use", async (t) => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });

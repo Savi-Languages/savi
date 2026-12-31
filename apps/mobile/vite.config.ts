@@ -4,6 +4,7 @@ import { mobileApiOrigin, validateMobileBuildConfig } from "./src/buildConfig";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
+import { clientNotices } from "../../scripts/client-notices.mjs";
 export default defineConfig(({ command, mode }) => {
   const qa = process.env.VITE_SAVI_MOBILE_QA === "1";
   const env: Record<string, string | undefined> = {
@@ -25,36 +26,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      {
-        name: "native-third-party-notices",
-        generateBundle() {
-          const source = [
-            "whisper.cpp-LICENSE.txt",
-            "whisper-model-LICENSE.txt",
-            "fzstd-LICENSE.txt",
-            "fflate-LICENSE.txt",
-            "sql.js-LICENSE.txt",
-          ]
-            .map(
-              (name) =>
-                name +
-                "\n\n" +
-                readFileSync(
-                  new URL(
-                    "../../docs/mobile/licenses/" + name,
-                    import.meta.url,
-                  ),
-                  "utf8",
-                ),
-            )
-            .join("\n\n");
-          this.emitFile({
-            type: "asset",
-            fileName: "THIRD_PARTY_NOTICES.txt",
-            source,
-          });
-        },
-      },
+      clientNotices({ native: true }),
     ],
     envDir: "../",
     define: {

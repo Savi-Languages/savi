@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isMain } from "./is-main.mjs";
+import { checkSharedNotices } from "./client-notices.mjs";
 
 const id = "dev.leoncao.savi.smoke";
 const port = 25871;
@@ -78,6 +79,8 @@ async function run() {
     { flag: "wx" },
   );
   const dist = resolve("apps/desktop/dist");
+  const notices = join(dist, "THIRD_PARTY_NOTICES.txt");
+  checkSharedNotices(readFileSync(notices, "utf8"));
   const callback = "/" + randomUUID();
   const html = readFileSync(join(dist, "index.html"), "utf8");
   const page = watchScreen(html, callback);

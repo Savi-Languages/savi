@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 import { readingDictionaryPlugin } from "./qa/reading-dictionary-plugin";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { clientNotices } from "../../scripts/client-notices.mjs";
 
 // The deploy an event came from. Same reasoning as the desktop host's config:
 // without it, "which build broke this?" has no answer. Only the version here —
@@ -35,6 +36,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    clientNotices(),
     ...(localDictionary ? [readingDictionaryPlugin()] : []),
   ],
   build: { manifest: true },
