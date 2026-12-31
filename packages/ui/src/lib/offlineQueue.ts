@@ -207,7 +207,7 @@ export class OfflineQueue {
   /**
    * Post queued events oldest-first. Stops on transient/network failures,
    * leaving the failed event and everything after it queued for the next drain.
-   * Heard-ID conflicts are retained and reported without blocking later events.
+   * Conflicts stay queued without blocking unrelated events.
    * Single-flight: concurrent calls return without posting.
    */
   async drain(
@@ -237,6 +237,7 @@ export class OfflineQueue {
       const deliver = async () => {
         let posted = 0;
         let conflicts = 0;
+        const blockedCards = new Set<string>();
         let expired = 0;
         let waitingForServer = 0;
         let interrupted = false;
@@ -263,6 +264,12 @@ export class OfflineQueue {
                 continue;
               }
             }
+            // Later ratings must never overtake a rejected one on this card.
+            if (
+              event.kind === "episodeGrade" &&
+              blockedCards.has(event.payload.itemId)
+            )
+              continue;
             const playback = event.kind === "heard" || event.kind === "flag";
             if (playback) {
               // Once a playback row waits, later rows must not overtake it.
@@ -320,6 +327,18 @@ export class OfflineQueue {
               }
             } catch (error) {
               if (
+                event.kind === "episodeGrade" &&
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                (error.status === 404 || error.status === 409)
+              ) {
+                // Another client can remove a source or dismiss the card.
+                // Keep the original payload and ID for a later retry.
+                blockedCards.add(event.payload.itemId);
+                continue;
+              }
+              if (
                 playback &&
                 token &&
                 error &&
@@ -373,6 +392,9 @@ export class OfflineQueue {
             return {
               posted,
               remaining,
+              ...(blockedCards.size
+                ? { gradeConflicts: blockedCards.size }
+                : {}),
               ...(conflicts ? { conflicts } : {}),
               ...(expired ? { expired } : {}),
               ...(waitingForServer ? { waitingForServer } : {}),

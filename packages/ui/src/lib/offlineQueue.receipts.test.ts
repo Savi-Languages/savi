@@ -312,6 +312,88 @@ it(
   },
 );
 
+it.each([404, 409, 403, 429, 503])(
+  "preserves episode grade order on HTTP %i",
+  async (status) => {
+    const queue = new OfflineQueue(new MemoryQueueStore(), () => "alice");
+    const { poster, posted } = stubPoster();
+    const event = {
+      id: "a",
+      lang: "ja",
+      source: "review:episode",
+      surface: "海",
+      encounterContext: "bare" as const,
+      occurredAtMs: 1,
+      createdAtMs: 1,
+    };
+    const grades = ["removed", "removed", "other"].map((itemId, i) => ({
+      itemId,
+      rating: "episode_good",
+      actionId: ["a", "b", "c"][i],
+    }));
+    for (const [i, grade] of grades.entries())
+      await queue.enqueue("episodeGrade", grade, {
+        id: "episodeGrade:" + grade.actionId,
+        ts: i + 1,
+      });
+    await queue.enqueue(
+      "vocabulary",
+      { account: "alice", encounters: [event] },
+      { id: "a", ts: 4 },
+    );
+    let reject = true;
+    const sent: typeof grades = [];
+    const cloud = {
+      ...poster,
+      token: "dev:alice",
+      postEpisodeGrade: async (payload: (typeof grades)[number]) => {
+        if (reject && payload.actionId === "a") throw { status };
+        sent.push(payload);
+      },
+    };
+    const first = await queue.drain(cloud, cloud);
+    const conflict = status === 404 || status === 409;
+    if (conflict) {
+      expect(first).toEqual({ posted: 2, remaining: 2, gradeConflicts: 1 });
+      expect(sent).toEqual([grades[2]]);
+      expect(posted).toHaveLength(1);
+      expect(await queue.pendingEpisodeGrades()).toEqual(new Set(["removed"]));
+      expect(await queue.drain(cloud, cloud)).toEqual({
+        posted: 0,
+        remaining: 2,
+        gradeConflicts: 1,
+      });
+    } else {
+      expect(first).toEqual({ posted: 0, remaining: 4 });
+      expect(sent).toEqual([]);
+      expect(posted).toEqual([]);
+    }
+    reject = false;
+    await queue.drain(cloud, cloud);
+    const expected = conflict ? [grades[2], grades[0], grades[1]] : grades;
+    expect(sent).toEqual(expected);
+    expect(posted).toEqual([
+      { kind: "session", payload: { encounters: [event] } },
+    ]);
+    expect(await queue.drain(cloud, cloud)).toEqual({
+      posted: 0,
+      remaining: 0,
+    });
+  },
+);
+
+it("reports episode and listening problems together", () => {
+  const text = describeQueueDrain({
+    posted: 3,
+    remaining: 3,
+    gradeConflicts: 2,
+    conflicts: 1,
+  });
+  expect(text).toContain("2 episode ratings");
+  expect(text).toContain("1 listening event");
+  expect(text).not.toContain("unreachable");
+});
+
 it("replays a pending episode grade once for its owner", async () => {
   let account = "alice";
   const queue = new OfflineQueue(

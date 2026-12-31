@@ -157,6 +157,20 @@ it("reports listening events that need repair", async () => {
   expect(await screen.findByText(/needs sync repair/)).toBeTruthy();
 });
 
+it("reports a retained episode rating after other work syncs", async () => {
+  vi.mocked(queue.drain).mockResolvedValue({
+    posted: 2,
+    remaining: 1,
+    gradeConflicts: 1,
+  });
+  vi.mocked(queue.count).mockResolvedValue(1);
+  render(<ProgressSyncPanel />);
+  fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
+  const message = await screen.findByText(/1 episode rating/);
+  expect(message.textContent).toContain("on this device");
+  expect(message.textContent).not.toContain("unreachable");
+});
+
 it("hides pending books after switching accounts offline", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   vi.spyOn(api, "fetchRaw").mockRejectedValue(Error("offline"));

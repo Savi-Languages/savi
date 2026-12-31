@@ -84,7 +84,12 @@ function ScopedProgressSyncPanel({ reconnect }: { reconnect?: () => void }) {
     setDetails("");
     try {
       const result = await syncAccountProgress();
-      if (result.expired || result.conflicts || result.waitingForServer)
+      if (
+        result.expired ||
+        result.conflicts ||
+        result.gradeConflicts ||
+        result.waitingForServer
+      )
         setDetails(describeQueueDrain(result));
     } catch {
       setError("Sync couldn’t finish. Check your connection or open Reading.");
