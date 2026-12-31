@@ -432,6 +432,20 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.desktop_shell
         run: pnpm test:desktop-shell
 
+      - name: Launch an isolated Windows desktop with the built UI
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.desktop_shell &&
+          runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm --filter @savi/desktop build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:TAURI_CONFIG = node scripts/windows-qa-smoke.mjs --config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked -p savi --bin savi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/windows-qa-smoke.mjs
+
   typescript:
     if: >-
       ${{ !inputs.browser_probe &&

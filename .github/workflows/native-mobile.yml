@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - "apps/mobile/**"
+      - "docs/mobile/licenses/**"
+      - "scripts/mobile-notices.mjs"
       - "apps/web/qa/reading.tsx"
       - "apps/web/qa/readingWav.ts"
       - "apps/web/src/index.css"
@@ -65,6 +67,8 @@ jobs:
           test "$("$analyzer" manifest application-id "$apk")" = \
             com.savilanguages.mobile.qa
           unzip -p "$apk" assets/public/index.html > /dev/null
+          unzip -p "$apk" assets/public/THIRD_PARTY_NOTICES.txt |
+            node ../../../scripts/mobile-notices.mjs
           for abi in armeabi-v7a arm64-v8a x86_64; do
             unzip -p "$apk" "lib/$abi/libsavi_transcription.so" > /dev/null
           done
@@ -83,6 +87,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node apps/mobile/scripts/build.mjs ios --qa
+      - name: Verify native notices in the iOS QA bundle
+        run: |
+          dir=.test-runtime/native-qa/Build/Products
+          assets="$dir/Debug-iphonesimulator/App.app/public"
+          node scripts/mobile-notices.mjs < "$assets/THIRD_PARTY_NOTICES.txt"
       - name: Launch the bundled QA screen in a temporary iPhone simulator
         if: github.event_name == 'workflow_dispatch'
         run: node scripts/ios-qa-smoke.mjs

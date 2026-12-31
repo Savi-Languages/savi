@@ -251,6 +251,14 @@ try {
   await sites(page);
   await open("options.html#misc-settings");
   await roundTrip(page);
+  await open("options.html#about");
+  const credits = page.locator("#about-panel details");
+  await credits.locator("summary").click();
+  await expect(credits).toContainText(
+    readFileSync("apps/extension/LICENSE.md", "utf8").trim(),
+    { useInnerText: true },
+  );
+  console.log("Verified the complete asbplayer notice in About");
   await open("popup-ui.html");
   await preferences(page);
   await open("sidepanel.html");
