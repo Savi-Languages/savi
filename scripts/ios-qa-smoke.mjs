@@ -10,11 +10,14 @@ const app =
 const bundle = "com.savilanguages.mobile.qa";
 
 // The first boot on a hosted Mac migrates the simulator's system databases.
-// Keep launch and UI assertions independent of that one-time cost.
+// The first install on the Intel runner also hit the three-minute cutoff.
+// Leave time for launch, screen checks and cleanup within the 20-minute job.
 export function commandTimeout(tool, args) {
-  return tool === "xcrun" && args[0] === "simctl" && args[1] === "bootstatus"
-    ? 8 * 60_000
-    : 3 * 60_000;
+  if (tool === "xcrun" && args[0] === "simctl") {
+    if (args[1] === "bootstatus") return 8 * 60_000;
+    if (args[1] === "install") return 210_000;
+  }
+  return 3 * 60_000;
 }
 
 export async function runSmoke(run, dir, wait = delay) {
@@ -82,17 +85,20 @@ if (isMain(import.meta.url)) {
   if (process.platform !== "darwin") throw Error("Requires macOS and Xcode");
   const dir = mkdtempSync(join(tmpdir(), "savi-ios-"));
   try {
-    await runSmoke(
-      (tool, ...args) => {
-        if (args[0] === "simctl" && args[1] !== "io")
-          console.log("Simulator step", args[1]);
-        return execFileSync(tool, args, {
-          encoding: "utf8",
-          timeout: commandTimeout(tool, args),
-        });
-      },
-      dir,
-    );
+    await runSmoke((tool, ...args) => {
+      const step = args[0] === "simctl" && args[1] !== "io" && args[1];
+      const timeout = commandTimeout(tool, args);
+      if (step) console.log("Simulator step", step, "limit (ms)", timeout);
+      const start = performance.now();
+      try {
+        return execFileSync(tool, args, { encoding: "utf8", timeout });
+      } finally {
+        if (step) {
+          const elapsed = Math.round(performance.now() - start);
+          console.log("Simulator elapsed (ms)", step, elapsed);
+        }
+      }
+    }, dir);
     console.log("The iOS simulator rendered the Savi QA toolbar.");
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { commandTimeout, runSmoke } from "./ios-qa-smoke.mjs";
 
-test("only the cold simulator boot gets a migration allowance", () => {
+test("allow for cold boot and first install without relaxing launch", () => {
   assert.equal(commandTimeout("xcrun", ["simctl", "bootstatus"]), 480_000);
-  for (const step of ["install", "launch", "io", "shutdown", "delete"])
+  assert.equal(commandTimeout("xcrun", ["simctl", "install"]), 210_000);
+  for (const step of ["launch", "io", "shutdown", "delete"])
     assert.equal(commandTimeout("xcrun", ["simctl", step]), 180_000);
   assert.equal(commandTimeout("xcrun", ["swiftc"]), 180_000);
+  assert.equal(commandTimeout("xcrun", ["other", "install"]), 180_000);
+  assert.equal(commandTimeout("other", ["simctl", "install"]), 180_000);
 });
 
 const original = "00000000-0000-4000-8000-000000000001";
@@ -36,6 +39,11 @@ function harness(options = {}) {
       return options.bundle ?? "com.savilanguages.mobile.qa";
     if (args[1] === "list") return JSON.stringify(options.list ?? catalog);
     if (args[1] === "create") return options.id ?? created;
+    if (
+      args[1] === "install" &&
+      options.installMs > commandTimeout(command, args)
+    )
+      throw Object.assign(Error("Install timed out"), { code: "ETIMEDOUT" });
     if (args[1] === "launch" && options.fail) throw Error("Launch failed");
     if (args[1] === "io" && options.captureError)
       throw Error("Screenshot failed");
@@ -70,6 +78,31 @@ test("checks the visible QA shell on a disposable iPhone", async () => {
   assert.ok(steps.slice(2).every((a) => a.includes(created)));
   assert.ok(steps.every((a) => !a.includes(original)));
   assert.equal(steps[4].at(-1), "com.savilanguages.mobile.qa");
+});
+
+test("a slow install still requires a visible QA screen", async () => {
+  const h = harness({ installMs: 195_000 });
+  await h.run();
+  assert.ok(h.steps().some((a) => a[2] === "launch"));
+  assert.ok(h.steps().some((a) => a[2] === "io"));
+  const blank = harness({ installMs: 195_000, text: "" });
+  await assert.rejects(blank.run, /QA screen/);
+});
+
+test("an install timeout cleans up without launching", async () => {
+  const h = harness({ installMs: 210_001 });
+  await assert.rejects(h.run, { code: "ETIMEDOUT" });
+  assert.deepEqual(
+    h
+      .steps()
+      .slice(3)
+      .map((a) => a.slice(2, 4)),
+    [
+      ["install", created],
+      ["shutdown", created],
+      ["delete", created],
+    ],
+  );
 });
 
 test("selects the newest compatible runtime in any order", async () => {
