@@ -1,5 +1,15 @@
 import type { ReadingSentence } from "./reading";
 
+export const normalizeCueText = (text: string) =>
+  text.replace(/\s+/g, " ").trim();
+
+// Older captures stripped tags while retaining ruby readings and entities.
+export function legacyCueText(markup: string) {
+  return normalizeCueText(
+    markup.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>/g, ""),
+  );
+}
+
 const escapes: Record<string, string> = {
   amp: "&",
   lt: "<",

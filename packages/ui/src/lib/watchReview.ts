@@ -3,6 +3,11 @@ import { notifyKnowledgeChanged } from "./knowledgeChanges";
 import { hasReviewTiming } from "./spotifySource";
 import { api } from "./instances";
 import { recordingSources } from "./recordingSources";
+import {
+  legacyCueText,
+  normalizeCueText,
+  readingSubtitleText,
+} from "./readingSubtitleText";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
@@ -96,14 +101,38 @@ export function locateReviewAudio(
   sourceStartMs: number,
   text?: string,
 ): { startMs: number; endMs: number } | null {
+  if (!Number.isFinite(sourceStartMs) || sourceStartMs < 0) return null;
+  // Older records only identify the time. When text is present, even a
+  // unique timestamp can point at a replaced track or a different caption.
+  const spellings =
+    text === undefined
+      ? undefined
+      : new Set([
+          normalizeCueText(text),
+          normalizeCueText(readingSubtitleText(text).text),
+          legacyCueText(text),
+          // SRT capture removes tags (even <br>) and ASS overrides.
+          // Keep literal spaces between words, as in savi-core.
+          normalizeCueText(text.replace(/<[^>]*>|\{[^}]*\}/g, "")),
+        ]);
+  spellings?.delete("");
   const matches = sidecar.lines.filter(
-    (l) => l.sourceStartMs === sourceStartMs,
+    (line) =>
+      line.sourceStartMs === sourceStartMs &&
+      (!spellings ||
+        (typeof line.text === "string" &&
+          spellings.has(normalizeCueText(line.text)))),
   );
-  const line =
-    matches.length === 1
-      ? matches[0]
-      : matches.find((l) => text && l.text === text);
-  return line ? { startMs: line.startMs, endMs: line.endMs } : null;
+  if (matches.length !== 1) return null;
+  const { startMs, endMs } = matches[0];
+  if (
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    startMs < 0 ||
+    endMs <= startMs
+  )
+    return null;
+  return { startMs, endMs };
 }
 export async function reviewAudio(item: WatchReviewItem): Promise<{
   url: string;
@@ -148,11 +177,9 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
     item.lang,
   )) {
     try {
-      const span = locateReviewAudio(
-        await resolveSidecar(episode),
-        item.lineStartMs,
-        item.lineText,
-      );
+      const sidecar = await resolveSidecar(episode);
+      if (item.lang && sidecar.lang !== item.lang) continue;
+      const span = locateReviewAudio(sidecar, item.lineStartMs, item.lineText);
       if (span) return { ...(await resolveAudioUrl(episode)), ...span };
     } catch {
       // A pruned local take can still have a playable native or Drive copy.

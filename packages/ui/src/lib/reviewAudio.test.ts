@@ -39,6 +39,58 @@ it("plays a local matching recording without waiting for Drive", async () => {
   expect(mocks.files).not.toHaveBeenCalled();
 });
 
+it.each(["wrong language", "stale text", "ambiguous time"])(
+  "skips a recording with %s before loading its audio",
+  async (reason) => {
+    vi.clearAllMocks();
+    const cue = {
+      episodeId: "synthetic",
+      lang: "ja",
+      lineText: "雨",
+      lineStartMs: 500,
+      lineEndMs: 900,
+    } as WatchReviewItem;
+    const line = { text: "雨", sourceStartMs: 500, startMs: 100, endMs: 500 };
+    mocks.episodes.mockResolvedValue({ episodes: [{ id: cue.episodeId }] });
+    mocks.saved.mockResolvedValue([]);
+    mocks.files.mockResolvedValue(
+      ["audio", "sidecar"].map((saviType) => ({
+        id: saviType,
+        appProperties: { saviCaptureId: cue.episodeId, saviType },
+      })),
+    );
+    mocks.sidecar.mockImplementation(async ({ source }) =>
+      source === "daemon"
+        ? {
+            lang: reason === "wrong language" ? "zh" : "ja",
+            lines:
+              reason === "ambiguous time"
+                ? [line, line]
+                : [
+                    {
+                      ...line,
+                      text: reason === "stale text" ? "雪" : line.text,
+                    },
+                  ],
+          }
+        : {
+            lang: "ja",
+            lines: [{ ...line, startMs: 600, endMs: 1000 }],
+          },
+    );
+    mocks.audio.mockResolvedValue({ url: "fixture" });
+    expect(await reviewAudio(cue)).toEqual({
+      url: "fixture",
+      startMs: 600,
+      endMs: 1000,
+    });
+    expect(mocks.audio).toHaveBeenCalledTimes(1);
+    expect(mocks.audio).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "drive" }),
+    );
+  },
+);
+
 it(
   "requests only the selected episode " +
     "when there is no downloaded " +

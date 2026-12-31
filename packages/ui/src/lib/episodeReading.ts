@@ -14,14 +14,17 @@ import type {
   ReadingSummary,
 } from "./reading";
 import { validateReadingDocument } from "./reading";
-import { readingSubtitleText } from "./readingSubtitleText";
+import {
+  legacyCueText,
+  normalizeCueText as normalize,
+  readingSubtitleText,
+} from "./readingSubtitleText";
 import type { Sidecar, SidecarLine } from "./types";
 export interface SubtitleCue extends ReadingSourceCue {
   text: string;
   furigana?: ReadingSentence["furigana"];
   legacyText?: string;
 }
-const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
 export function matchesCapturedCue(line: SidecarLine, cue: SubtitleCue) {
   if (cue.index !== line.index || cue.startMs !== line.sourceStartMs)
     return false;
@@ -99,9 +102,7 @@ export function parseEpisodeSubtitles(raw: string): SubtitleCue[] {
       if (!value || endMs <= startMs) continue;
       // Older capture sidecars flattened ruby into the surrounding text.
       // Match that exact historical spelling only at the same cue and time.
-      const legacy = normalize(
-        markup.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>/g, ""),
-      );
+      const legacy = legacyCueText(markup);
       cues.push({
         text: value,
         startMs,

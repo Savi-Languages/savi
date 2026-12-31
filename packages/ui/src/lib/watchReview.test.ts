@@ -133,6 +133,80 @@ describe("watching review", () => {
       expect(locateReviewAudio(sidecar, 500, "丙")).toBeNull();
     },
   );
+  describe("recorded subtitle replay", () => {
+    const line = {
+      index: 1,
+      sourceStartMs: 4000,
+      text: "雨 & 雪。",
+      startMs: 600,
+      endMs: 1200,
+    };
+    const ruby = "<ruby>雨<rt>あめ</rt></ruby> &amp; 雪。";
+    const legacy = "雨あめ &amp; 雪。";
+    const span = { startMs: 600, endMs: 1200 };
+    const find = (lines: (typeof line)[], text?: string) =>
+      locateReviewAudio({ lines } as Sidecar, 4000, text);
+
+    it("rejects a changed cue at the saved time", () => {
+      expect(find([line], "雪。")).toBeNull();
+    });
+    it("never guesses between two exact copies at the same time", () => {
+      const copy = { ...line, index: 2, startMs: 1300, endMs: 1700 };
+      expect(find([line, copy], line.text)).toBeNull();
+      expect(find([copy, line], line.text)).toBeNull();
+      expect(find([line, copy])).toBeNull();
+    });
+    it("matches the right occurrence of a repeated sentence", () => {
+      const first = { ...line, sourceStartMs: 0, startMs: 0, endMs: 400 };
+      expect(find([first, line], line.text)).toEqual(span);
+      expect(find([first], line.text)).toBeNull();
+    });
+    it.each([line.text, legacy, ruby, "  雨   & 雪。 "])(
+      "keeps a verified spelling when a second cue shares the time (%s)",
+      (text) => {
+        expect(
+          find(
+            [
+              { ...line, text: "別" },
+              { ...line, text },
+            ],
+            ruby,
+          ),
+        ).toEqual(span);
+      },
+    );
+    it("rejects two possible spellings at the same time", () => {
+      expect(find([line, { ...line, text: legacy }], ruby)).toBeNull();
+    });
+    it.each(["猫<br>行く", "{\\an8}猫行く", "猫<br/>行く"])(
+      "matches the recorded spelling of %s",
+      (source) => {
+        expect(find([{ ...line, text: "猫行く" }], source)).toEqual(span);
+      },
+    );
+    it("keeps spaces distinct and rejects ambiguous breaks", () => {
+      const compact = { ...line, text: "猫行く" };
+      const spaced = { ...line, text: "猫 行く" };
+      expect(find([compact], "猫 行く")).toBeNull();
+      expect(find([spaced], "猫<br>行く")).toEqual(span);
+      expect(find([spaced, compact], "猫<br>行く")).toBeNull();
+    });
+    it("never matches empty text or an invalid source timestamp", () => {
+      expect(find([line], "")).toBeNull();
+      expect(find([line], " ")).toBeNull();
+      const lines = [{ ...line, sourceStartMs: -2 }];
+      expect(locateReviewAudio({ lines } as Sidecar, -2, line.text)).toBeNull();
+    });
+    it.each([
+      [0, 0],
+      [-1, 30],
+      [200, 100],
+      [0, Infinity],
+      [NaN, 300],
+    ])("skips invalid recording bounds from %s to %s", (startMs, endMs) => {
+      expect(find([{ ...line, startMs, endMs }], line.text)).toBeNull();
+    });
+  });
   it(
     "keeps later, " + "dismissed and other-language items out of today's queue",
     () => {
