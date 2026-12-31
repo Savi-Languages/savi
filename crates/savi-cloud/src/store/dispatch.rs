@@ -187,10 +187,11 @@ impl_store_backends! {
             ) -> Result<watch::WatchItem>;
         }
         memory_watch_review, postgres_watch_actions {
-            watch_review_action(
+            watch_review_action_with_history(
                 user: &str,
                 action: watch::WatchAction,
                 daily_limit: usize,
+                history: Option<watch::HistoryPrompt>,
             ) -> Result<Option<watch::WatchItem>>;
         }
         memory_targets, postgres_watch_actions {
@@ -210,12 +211,34 @@ impl_store_backends! {
         memory_events, postgres_ingest {
             ingest(user_id: &str, batch: EventBatch) -> Result<PushResponse>;
         }
-        memory_events, postgres_stream_queries {
+        memory_history, postgres_history {
+            history_checks(
+                user: &str,
+                lang: &str,
+                term: &str,
+            ) -> Result<Vec<watch::LineCheck>>;
+            pending_history_forms(
+                user: &str,
+                lang: &str,
+            ) -> Result<Vec<String>>;
+            index_history_forms(
+                user: &str,
+                lang: &str,
+                forms: Vec<(String, Option<String>)>,
+            ) -> Result<()>;
+            history_cutoff(
+                user: &str,
+                lang: &str,
+                term: &str,
+                clear: Option<i64>,
+            ) -> Result<Option<i64>>;
             word_history(
                 user: &str,
                 lang: &str,
                 term: &str,
             ) -> Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)>;
+        }
+        memory_events, postgres_stream_queries {
             streams(user_id: &str, lang: &str) -> Result<Streams>;
             streams_since(
                 user_id: &str,

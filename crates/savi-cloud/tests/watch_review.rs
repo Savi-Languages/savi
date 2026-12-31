@@ -29,6 +29,8 @@ mod discovery;
 mod evidence;
 #[path = "watch_review/fixtures.rs"]
 mod fixtures;
+#[path = "watch_review/history_sync.rs"]
+mod history_sync;
 #[path = "watch_review/hover.rs"]
 mod hover;
 #[path = "watch_review/learning_evidence.rs"]

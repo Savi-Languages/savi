@@ -83,6 +83,7 @@ it("queues on pagehide without waiting for a stalled save", async () => {
         itemId: target.id,
         rating: "good",
         actionId: doubles.request.mock.calls[0][2].actionId,
+        history: { direction: "reading", at: expect.any(Number) },
       },
     }),
   );
@@ -139,6 +140,9 @@ it("keeps a grade without crediting unheard audio", async () => {
   ]);
   expect(doubles.check).not.toHaveBeenCalled();
   expect(doubles.observe).not.toHaveBeenCalled();
+  expect(
+    (await store.getAll()).find((row) => row.kind === "episodeGrade")!.payload,
+  ).not.toHaveProperty("history");
 });
 
 it("reuses the grade ID after pagehide and a slow reply", async () => {
@@ -162,7 +166,12 @@ it("reuses the grade ID after pagehide and a slow reply", async () => {
   expect(events).toHaveLength(2);
   expect(
     events.find((event) => event.kind === "episodeGrade")?.payload,
-  ).toEqual({ itemId: target.id, rating: "easy", actionId });
+  ).toEqual({
+    itemId: target.id,
+    rating: "easy",
+    actionId,
+    history: doubles.request.mock.calls[0][2].history,
+  });
   expect(doubles.observe).toHaveBeenCalledTimes(1);
   expect(doubles.confirm).toHaveBeenCalledWith(saved);
 });
@@ -187,6 +196,7 @@ it.each([true, false])(
       itemId: "first",
       rating: "hard",
       actionId: expect.any(String),
+      history: { direction: "reading", at: expect.any(Number) },
     });
     expect(doubles.request).toHaveBeenCalledTimes(leaving ? 0 : 1);
     if (!leaving)
@@ -216,6 +226,7 @@ it.each([true, false])(
           id: grade.actionId,
           surface: target.focus,
           source: "review:episode",
+          occurredAtMs: grade.history!.at,
         }),
       ],
     });

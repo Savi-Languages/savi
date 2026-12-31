@@ -219,6 +219,16 @@ pub trait Store: Send + Sync {
         user: &str,
         action: crate::watch_review::WatchAction,
         daily_limit: usize,
+    ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
+        self.watch_review_action_with_history(user, action, daily_limit, None)
+            .await
+    }
+    async fn watch_review_action_with_history(
+        &self,
+        user: &str,
+        action: crate::watch_review::WatchAction,
+        daily_limit: usize,
+        history: Option<crate::watch_review::HistoryPrompt>,
     ) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
 
     /// Rebuildable public-provider profile and per-account target snapshot
@@ -263,13 +273,38 @@ pub trait Store: Send + Sync {
         batch: EventBatch,
     ) -> anyhow::Result<PushResponse>;
 
-    /// Exact hits plus a bounded set of recent surfaces for analysis.
+    /// Index distinct forms in batches. Clear only the timeline, never scores.
+    async fn pending_history_forms(
+        &self,
+        user: &str,
+        lang: &str,
+    ) -> anyhow::Result<Vec<String>>;
+    async fn index_history_forms(
+        &self,
+        user: &str,
+        lang: &str,
+        forms: Vec<(String, Option<String>)>,
+    ) -> anyhow::Result<()>;
+    async fn history_cutoff(
+        &self,
+        user: &str,
+        lang: &str,
+        term: &str,
+        clear: Option<i64>,
+    ) -> anyhow::Result<Option<i64>>;
+    /// Select exact and verified inflected forms before limiting the result.
     async fn word_history(
         &self,
         user: &str,
         lang: &str,
         term: &str,
     ) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)>;
+    async fn history_checks(
+        &self,
+        user: &str,
+        lang: &str,
+        term: &str,
+    ) -> anyhow::Result<Vec<crate::watch_review::LineCheck>>;
 
     /// Raw encounter + action streams for one user + language.
     async fn streams(

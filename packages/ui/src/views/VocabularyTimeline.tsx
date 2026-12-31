@@ -4,7 +4,7 @@ import { historyTimeline } from "../lib/historyTimeline";
 import { api } from "../lib/instances";
 import { ReadingRepository } from "../lib/readingRepository";
 import type { WatchReviewItem } from "../lib/watchReview";
-import { historyCache, type Evidence } from "../lib/wordHistory";
+import { historyCache, historyTime, type Evidence } from "../lib/wordHistory";
 
 export default function VocabularyTimeline({
   selected,
@@ -27,48 +27,129 @@ export default function VocabularyTimeline({
   const [message, setMessage] = useState("");
   const [cleared, setCleared] = useState(false);
   const clearing = useRef(false);
+  const [ready, setReady] = useState(false);
+  const [through, setThrough] = useState<number>();
+  const [firstAt, setFirstAt] = useState<number>();
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [indexing, setIndexing] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [asOf, setAsOf] = useState<number>();
+  const check = useMemo(() => guardAccount(api), []);
+  const path = "/v2/words/" + encodeURIComponent(lang) + "/history";
   useEffect(() => {
-    const check = guardAccount(api);
     let active = true;
     async function load() {
       const previous = await cache.load(term).catch(() => undefined);
+      let boundary = await cache.cutoff(term).catch(() => undefined);
       check();
       if (!active || clearing.current) return;
+      setThrough(boundary);
       setEvents(previous ?? []);
+      setReady(true);
       try {
-        const { events: remote } = await api.postJson<{ events: Evidence[] }>(
-          "/v2/words/" + encodeURIComponent(lang) + "/history",
-          { term },
-        );
-        check();
-        if (!active || clearing.current) return;
-        if (!Array.isArray(remote)) throw Error("History unavailable");
-        const merged = await cache
-          .save(term, remote)
-          .catch(() => [
-            ...(previous ?? []).filter((event) => event.kind === "check"),
-            ...remote.filter((event) => event?.kind !== "check"),
-          ]);
-        check();
-        if (!active || clearing.current) return;
-        setEvents(merged);
-        setMode("online");
+        // A cold account may have thousands of distinct forms. Only ask
+        // for the next page while this particular word is still open.
+        for (let page = 0; page < 8; page++) {
+          check();
+          const response = await api.postJson<{
+            events: Evidence[];
+            clearedThrough?: number | null;
+            firstAt?: number | null;
+            asOf?: number;
+            indexing?: boolean;
+          }>(path, { term });
+          check();
+          if (!active || clearing.current) return;
+          const { events: remote, clearedThrough, firstAt } = response;
+          if (!Array.isArray(remote)) throw Error("History unavailable");
+          if (historyTime(clearedThrough))
+            boundary = Math.max(boundary ?? 0, clearedThrough);
+          const merged = await cache
+            .save(term, remote, boundary)
+            .catch(() => [
+              ...(previous ?? []).filter((e) => e.kind === "check"),
+              ...remote,
+            ]);
+          const latestBoundary = await cache
+            .cutoff(term)
+            .catch(() => undefined);
+          check();
+          if (!active || clearing.current) return;
+          if (latestBoundary !== undefined)
+            boundary = Math.max(boundary ?? 0, latestBoundary);
+          setThrough(boundary);
+          setAsOf(historyTime(response.asOf) ? response.asOf : undefined);
+          setFirstAt(
+            historyTime(firstAt) &&
+              (boundary === undefined || firstAt > boundary)
+              ? firstAt
+              : undefined,
+          );
+          setEvents(merged);
+          setIndexing(response.indexing === true);
+          setMode(response.indexing && page < 7 ? "loading" : "online");
+          if (!response.indexing) return;
+        }
       } catch {
         check();
         if (active && !clearing.current) setMode("offline");
       }
     }
     void load().catch(() => {
-      // A changed account can invalidate both the cache and the live request.
       if (active && !clearing.current) {
         setEvents([]);
-        setMode("offline");
+        setReady(false);
+        setMessage("Account changed. Reopen the word.");
       }
     });
     return () => {
       active = false;
     };
-  }, [term, lang, cache]);
+  }, [term, path, cache, attempt, check]);
+
+  async function clearAccount() {
+    if (clearing.current || asOf === undefined) return;
+    clearing.current = true;
+    setSaving(true);
+    setMessage("");
+    try {
+      check();
+      const result = await api.postJson<{ clearedThrough: number }>(
+        path + "/clear",
+        { term, through: asOf },
+      );
+      check();
+      const at = result.clearedThrough;
+      if (!historyTime(at) || at <= 0) throw Error("No clear receipt");
+      setThrough(at);
+      setFirstAt(undefined);
+      setEvents([]);
+      setConfirming(false);
+      setCleared(true);
+      try {
+        const kept = await cache.save(term, [], at);
+        check();
+        setEvents(kept);
+        setMessage(
+          "Timeline cleared. Other devices update when you reopen this " +
+            "word online.",
+        );
+      } catch {
+        setMessage(
+          "Account timeline cleared. This device couldn’t update its " +
+            "offline copy. Reopen the word online.",
+        );
+      }
+    } catch {
+      clearing.current = false;
+      setMessage(
+        "Couldn’t confirm the change. Reopen the word online and try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function clearCache() {
     if (clearing.current) return;
@@ -87,17 +168,39 @@ export default function VocabularyTimeline({
     }
   }
 
-  const { rows, skills } = historyTimeline(selected, lines, items, events);
+  const { rows, skills } = historyTimeline(
+    selected,
+    lines,
+    items,
+    events,
+    through,
+  );
   const first = rows.at(-1);
   const latest = rows[0];
   const weak = skills.find((s) => s.latest?.rating === 1);
+  if (!ready)
+    return (
+      <section className="coast-word-timeline" aria-label="Vocabulary timeline">
+        <p role="status">{message || "Checking history…"}</p>
+      </section>
+    );
   return (
     <section className="coast-word-timeline" aria-label="Vocabulary timeline">
       {!cleared && mode === "loading" && <p role="status">Checking history…</p>}
       {!cleared && mode === "offline" && (
         <p>Offline · Showing this device’s history</p>
       )}
-      <h3>Recent line checks on this device</h3>
+      {!cleared && indexing && mode === "online" && (
+        <button
+          onClick={() => {
+            setMode("loading");
+            setAttempt((value) => value + 1);
+          }}
+        >
+          Continue finding earlier word forms
+        </button>
+      )}
+      <h3>Recent line checks</h3>
       <dl>
         {skills.map(({ direction, count, result }) => (
           <div key={direction}>
@@ -126,7 +229,10 @@ export default function VocabularyTimeline({
         <>
           <h3>Recorded encounters</h3>
           <p>
-            First shown {date(first.at)} · Latest {date(latest.at)}
+            {firstAt !== undefined && firstAt < first.at
+              ? "First recorded " + date(firstAt)
+              : "First shown " + date(first.at)}{" "}
+            · Latest {date(latest.at)}
           </p>
         </>
       )}
@@ -144,16 +250,45 @@ export default function VocabularyTimeline({
           </li>
         ))}
       </ol>
-      {!cleared && events.length > 0 && (
+      {!cleared && !confirming && events.length > 0 && (
         <>
           <button onClick={() => void clearCache()}>
             Remove offline timeline
           </button>
           <small>
-            Removes local checks and cached events for this word. Account events
-            can return when you reopen the timeline.
+            Removes checks and cached events on this device. Account events can
+            return when you reopen the timeline.
           </small>
         </>
+      )}
+      {!cleared &&
+        mode === "online" &&
+        asOf !== undefined &&
+        rows.length > 0 && (
+          <div className="timeline-clear">
+            {confirming ? (
+              <>
+                <p>
+                  Clear this word’s timeline across your account? This hides
+                  earlier activity on all devices when they reconnect. Saved
+                  items, scores and their study records stay in place.
+                </p>
+                <button disabled={saving} onClick={() => setConfirming(false)}>
+                  Cancel
+                </button>
+                <button disabled={saving} onClick={() => void clearAccount()}>
+                  {saving ? "Clearing…" : "Confirm clear"}
+                </button>
+              </>
+            ) : (
+              <button onClick={() => setConfirming(true)}>
+                Clear account timeline
+              </button>
+            )}
+          </div>
+        )}
+      {!rows.length && through !== undefined && !message && (
+        <p>No activity since this timeline was cleared.</p>
       )}
       {message && <p role="status">{message}</p>}
     </section>

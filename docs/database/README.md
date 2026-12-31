@@ -17,6 +17,9 @@ Settings and profile updates use last-write-wins. Reading progress uses a versio
 | [`schema_migrations`](./schema_migrations.md) | cloud Postgres only | active | Ledger of successfully applied cloud migrations. |
 | [`episode_profiles`](./episode_profiles.md) | cloud Postgres only | active | Rebuildable episode vocabulary cache. |
 | [`episode_recall`](./episode_recall.md) | cloud Postgres only | active | First view and first answers for each account and transcript revision. |
+| [`word_history_forms`](./word_history_forms.md) | cloud Postgres only | active | Derived dictionary forms for personal timelines. |
+| [`word_history_checks`](./word_history_checks.md) | cloud Postgres only | active | Dated prompts linked to accepted grades. |
+| [`word_history_clears`](./word_history_clears.md) | cloud Postgres only | active | Per-word timeline removal boundaries. |
 | [`episode_targets`](./episode_targets.md) | cloud Postgres only | active | Learner attention lists. |
 | [`watch_review_actions`](./watch-review-actions.md) | cloud Postgres only | active | Append-only sentence review actions. |
 | [`token_encounters`](./token_encounters.md) | both (SQLite + Postgres) | active | Passive exposures: raw words in their **surface** form as heard/read (Level 1). The high-volume synced stream. |

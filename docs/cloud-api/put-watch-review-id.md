@@ -8,6 +8,16 @@ Body: `{ "rating": "good", "actionId": "<client UUID>" }`. New clients must pres
 
 ## Bookmarks and grades
 
+Grades can include `"history":{"direction":"reading","at":1735689600000}`.
+Send the original attempt time in Unix milliseconds and reuse the same
+payload for a queued retry. Send `listening` only for an audio target
+heard before reveal, and `reading` or `production` for other prompts.
+Omit history for unheard audio. The server uses the accepted grade,
+authenticated item and original attempt time capped at receipt time to
+write a [line check](../database/word_history_checks.md) in the same
+transaction. Missing or mismatched channels add no check. This metadata
+does not affect scheduling. Replayed action IDs add no new history.
+
 For vocabulary, `admit` returns HTTP 409 with code `watch_already_known`
 if this account marked the same focus known in the same language, even
 at a different cue. Matching trims leading and trailing whitespace.

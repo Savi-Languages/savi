@@ -153,6 +153,10 @@ struct Inner {
     review_analysis_starts: Vec<(String, String, i64)>,
     watch_context: HashMap<(String, String), (String, i64)>,
     watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
+    history_forms: HashMap<(String, String), HashMap<String, Option<String>>>,
+    history_clears: HashMap<(String, String, String), i64>,
+    history_checks:
+        HashMap<(String, String, String), Vec<crate::watch_review::LineCheck>>,
     watch_review: HashMap<(String, String), crate::watch_review::WatchItem>,
     target_profiles: HashMap<String, String>,
     target_picks: HashMap<(String, String), String>,
@@ -342,6 +346,7 @@ impl InMemoryStore {
 mod memory_accounts;
 mod memory_chat;
 mod memory_events;
+mod memory_history;
 mod memory_media;
 mod memory_reading;
 mod memory_review_content;

@@ -207,6 +207,9 @@ impl PgStore {
         let mut tx = self.pool.begin().await?;
         for table in [
             "token_encounters",
+            "word_history_forms",
+            "word_history_clears",
+            "word_history_checks",
             "learning_actions",
             "review_events",
             "engagement_sessions",

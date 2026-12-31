@@ -113,6 +113,17 @@ dialog.coast-dialog[open] .encounter > button {
 .coast-word-timeline > small {
   margin-top: 10px;
 }
+.coast-word-timeline .timeline-clear {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--coast-line);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+.coast-word-timeline .timeline-clear p {
+  flex-basis: 100%;
+}
 .coast-word-timeline li {
   display: grid;
   justify-items: start;
@@ -129,6 +140,9 @@ dialog.coast-dialog[open] .encounter > button {
 }
 dialog.coast-dialog[open] .coast-word-timeline button {
   min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 0 12px;
   background: var(--coast-wash);
   color: var(--coast-focus);

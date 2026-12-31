@@ -265,6 +265,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
         .route("/v2/words/{lang}/history", post(word_history::history))
+        .route("/v2/words/{lang}/history/clear", post(word_history::clear))
         // The per-line glossing decision (SV-40): lemmatize server-side, then
         // decide + translate in one round trip. Replaces the extension's
         // surface-keyed local filter, which could never match a conjugation

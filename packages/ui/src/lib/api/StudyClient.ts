@@ -330,17 +330,15 @@ export abstract class StudyClient extends ApiSession {
     itemId,
     actionId,
     rating,
-  }: {
-    itemId: string;
-    actionId: string;
-    rating: string;
-  }) {
+    history,
+  }: import("../queue/events").QueuePayloadMap["episodeGrade"]) {
     await this.request(
       "PUT",
       "/v2/watch-review/" + encodeURIComponent(itemId),
       {
         actionId,
         rating,
+        history,
       },
     );
   }

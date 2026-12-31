@@ -16,40 +16,45 @@ export function historyTimeline(
   lines: WatchReviewItem[],
   items: WatchReviewItem[],
   events: Evidence[],
+  clearedThrough?: number,
 ) {
   const byId = new Map(
     items
       .filter((i) => i.lang === selected.lang && i.focus === selected.focus)
       .map((i) => [i.id, i]),
   );
-  const graded = timeline(events).map((event) => {
-    const id = event.kind === "check" ? event.itemId : undefined;
-    // The server gives a listening child its parent's ID plus this suffix.
-    // It deliberately excludes unsaved children from the Saved response.
-    const parent =
-      event.direction === "listening" && id?.endsWith(":listening")
-        ? byId.get(id.slice(0, -":listening".length))
-        : undefined;
-    const original = parent ?? (id ? byId.get(id) : undefined);
-    // A listening child and a bookmark may share the same displayed cue.
-    // Never infer a source from the word, a timestamp or the gloss alone.
-    const index = original
-      ? lines.findIndex(
-          (line) =>
-            historySense(original) === historySense(line) &&
-            sameHistoryLine(original, line),
-        )
-      : -1;
-    return {
-      ...event,
-      key: event.kind + ":" + event.id,
-      index,
-      meaning: original
-        ? meaning(original)
-        : event.meaning || "Meaning unconfirmed",
-    };
-  });
+  const graded = timeline(events)
+    .filter((e) => clearedThrough === undefined || e.at > clearedThrough)
+    .map((event) => {
+      const id = event.kind === "check" ? event.itemId : undefined;
+      // The server gives a listening child its parent's ID plus this suffix.
+      // It deliberately excludes unsaved children from the Saved response.
+      const parent =
+        event.direction === "listening" && id?.endsWith(":listening")
+          ? byId.get(id.slice(0, -":listening".length))
+          : undefined;
+      const original = parent ?? (id ? byId.get(id) : undefined);
+      // A listening child and a bookmark may share the same displayed cue.
+      // Never infer a source from the word, a timestamp or the gloss alone.
+      const index = original
+        ? lines.findIndex(
+            (line) =>
+              historySense(original) === historySense(line) &&
+              sameHistoryLine(original, line),
+          )
+        : -1;
+      return {
+        ...event,
+        key: event.kind + ":" + event.id,
+        index,
+        meaning: original
+          ? meaning(original)
+          : event.meaning || "Meaning unconfirmed",
+      };
+    });
   const saved = lines.flatMap((line, index) => {
+    if (clearedThrough !== undefined && line.createdAtMs <= clearedThrough)
+      return [];
     if (!Number.isFinite(new Date(line.createdAtMs).getTime())) return [];
     return [
       {

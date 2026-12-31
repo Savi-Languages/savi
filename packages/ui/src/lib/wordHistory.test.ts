@@ -34,6 +34,45 @@ const item = {
 } as WatchReviewItem;
 
 describe("word history", () => {
+  it("keeps only newer checks after a clear and stale sync", async () => {
+    const data = new Map();
+    const store = {
+      get: async (key: string) => data.get(key),
+      put: async (key: string, value: unknown) => {
+        data.set(key, value);
+      },
+    } as ReadingCache;
+    const device = historyCache(store, "a", "ja");
+    const check = {
+      id: "first",
+      at: 100,
+      kind: "check",
+      rating: 1,
+      itemId: "line",
+      direction: "listening",
+    } as const;
+    const echo = { id: "first", at: 100, kind: "encounter" } as const;
+    expect(await device.save("雨", [echo, check, check])).toEqual([check]);
+    const later = { ...check, id: "later", at: 201 };
+    await device.record("雨", later);
+    await device.record("雪", check);
+    const peer = historyCache(store, "b", "ja");
+    await peer.record("雨", check);
+    expect(await device.save("雨", [], 200)).toEqual([later]);
+    await device.save("雨", [check, echo], 50);
+    await device.record("雨", { ...check, at: 200 });
+    expect(await device.load("雨")).toEqual([later]);
+    expect(await device.load("雪")).toEqual([check]);
+    expect(await peer.load("雨")).toEqual([check]);
+    await device.save("雨");
+    for (let i = 0; i < 25; i++) await device.save("term-" + i, [echo]);
+    const reopened = historyCache(store, "a", "ja");
+    expect(await reopened.cutoff("雨")).toBe(200);
+    expect(await reopened.save("雨", [check, echo])).toEqual([]);
+    expect(await reopened.load("雨")).toBeUndefined();
+    expect(await historyCache(store, "a", "es").cutoff("雨")).toBeUndefined();
+  });
+
   it("keeps senses separate by meaning and language", () => {
     const items = [
       item,

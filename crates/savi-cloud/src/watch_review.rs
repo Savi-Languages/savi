@@ -2,6 +2,8 @@
 //! neither saving a line nor revisiting it asserts knowledge of all its words.
 
 mod actions;
+mod history;
+pub use history::{HistoryPrompt, LineCheck};
 mod save;
 mod targets;
 

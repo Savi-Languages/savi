@@ -340,6 +340,7 @@ pub fn check_admission(
 #[serde(rename_all = "camelCase")]
 pub struct Rate {
     rating: String,
+    history: Option<super::HistoryPrompt>,
     #[serde(default = "uuid::Uuid::new_v4")]
     action_id: uuid::Uuid,
 }
@@ -413,7 +414,7 @@ pub async fn rate(
     let rating = b.rating.clone();
     let item = s
         .store
-        .watch_review_action(
+        .watch_review_action_with_history(
             &user,
             WatchAction {
                 id: b.action_id,
@@ -422,6 +423,7 @@ pub async fn rate(
                 at_ms: savi_core::event::now_ms(),
             },
             limit,
+            b.history,
         )
         .await
         .map_err(|e| {

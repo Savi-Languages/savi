@@ -1,10 +1,11 @@
 use super::*;
 
-pub(in crate::store) async fn watch_review_action(
+pub(in crate::store) async fn watch_review_action_with_history(
     store: &PgStore,
     user: &str,
     action: crate::watch_review::WatchAction,
     daily_limit: usize,
+    history: Option<crate::watch_review::HistoryPrompt>,
 ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
     let mut tx = store.pool.begin().await?;
     // Serialize admission and grading across cloud instances, not just
@@ -143,6 +144,27 @@ pub(in crate::store) async fn watch_review_action(
     .bind(serde_json::to_string(&action)?)
     .execute(&mut *tx)
     .await?;
+    if let Some(check) =
+        history.and_then(|p| p.accepted(&items[index], &action))
+    {
+        sqlx::query(
+            "INSERT INTO word_history_checks
+                (user_id,action_id,lang,term,direction,rating,at_ms)
+             SELECT $1,$2,$3,$4,$5,$6,$7
+             WHERE NOT EXISTS (SELECT 1 FROM word_history_clears
+                 WHERE user_id=$1 AND lang=$3 AND term=$4
+                   AND through_ms >= $7)",
+        )
+        .bind(user)
+        .bind(check.id)
+        .bind(&items[index].lang)
+        .bind(items[index].focus.trim())
+        .bind(check.direction)
+        .bind(check.rating)
+        .bind(check.at)
+        .execute(&mut *tx)
+        .await?;
+    }
     if let Some(event) =
         crate::watch_review::word_action(&items[index], &action)
     {

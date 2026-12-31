@@ -51,6 +51,14 @@ export function serveReadingLibrary(
       503,
     );
   if (path === "/v2/settings") return respond({ settings: fixture.settings });
+  if (wordHistory && path === "/v2/words/ja/history/clear") {
+    if (sessionStorage.getItem("qa.history-fail-clear"))
+      return respond({ error: "Unavailable" }, 503);
+    if (body.term !== "同じ" || body.through !== firstEncounter + 172800001)
+      return respond({ error: "Wrong snapshot" }, 400);
+    sessionStorage.setItem("qa.history-cleared", String(body.through));
+    return respond({ clearedThrough: body.through });
+  }
   if (wordHistory && path === "/v2/words/ja/history") {
     return (async () => {
       if (sessionStorage.getItem("qa.history-offline")) throw Error("Offline");
@@ -78,6 +86,9 @@ export function serveReadingLibrary(
         at: firstEncounter + 86400000,
       };
       return respond({
+        asOf: firstEncounter + 172800001,
+        clearedThrough:
+          Number(sessionStorage.getItem("qa.history-cleared")) || null,
         events:
           body.term === "同じ"
             ? [

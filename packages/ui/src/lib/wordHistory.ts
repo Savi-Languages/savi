@@ -149,25 +149,55 @@ export function timeline(events: Evidence[]) {
 
 type Cached = { term: string; events: Evidence[] }[];
 
+export function historyTime(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    Number.isFinite(new Date(value).getTime())
+  );
+}
+
 // Store only bounded event metadata. Never copy a sentence or a recording.
 export function historyCache(cache: ReadingCache, scope: string, lang: string) {
   const key = "account:" + scope + ":word-history:v1:" + lang;
   const read = async () => (await cache.get<Cached>(key)) ?? [];
-  function write(term: string, update: (old: Evidence[]) => Evidence[]) {
+  // A clear must outlive eviction, a stale response and a late queue retry.
+  const marker = (term: string) =>
+    key + ":cleared:" + JSON.stringify(term.trim());
+  async function cutoff(term: string) {
+    const at = await cache.get<number>(marker(term));
+    return historyTime(at) ? at : undefined;
+  }
+  function write(
+    term: string,
+    update: (old: Evidence[]) => Evidence[],
+    remote?: number | null,
+  ) {
     return withReadingLock(key, async () => {
+      let through = await cutoff(term);
+      if (
+        historyTime(remote) &&
+        remote > 0 &&
+        (through === undefined || remote > through)
+      ) {
+        await cache.put(marker(term), remote);
+        through = remote;
+      }
       const rows = await read();
-      const current = rows.find((row) => row.term === term);
-      const rest = rows.filter((row) => row.term !== term);
-      const events = uniqueEvents(update(current?.events ?? []))
-        .slice(0, 200)
+      const current = rows
+        .filter((row) => row.term.trim() === term.trim())
+        .flatMap((row) => row.events);
+      const rest = rows.filter((row) => row.term.trim() !== term.trim());
+      const events = uniqueEvents(update(current))
+        .filter((row) => through === undefined || row.at > through)
+        .slice(0, 300)
         .map(({ id, at, kind, sense, meaning, direction, rating, itemId }) =>
           kind === "check"
             ? { id, at, kind, direction, rating, itemId }
             : { id, at, kind, sense, meaning, direction, rating },
         );
-      if (events.length) rest.unshift({ term, events });
-      // Unlike account events, the actual line grades cannot be downloaded
-      // again. Retain them separately when an older term leaves the cache.
+      if (events.length) rest.unshift({ term: term.trim(), events });
+      // Keep pre-upgrade and still-offline grades when a term leaves the cache.
       const retained = rest.slice(0, 24);
       let remaining = 512;
       for (const row of rest.slice(24)) {
@@ -183,20 +213,24 @@ export function historyCache(cache: ReadingCache, scope: string, lang: string) {
     });
   }
   return {
+    cutoff,
     async load(term: string) {
-      return (await read()).find((row) => row.term === term)?.events;
+      const rows = await read();
+      const through = await cutoff(term);
+      const events = rows
+        .find((row) => row.term.trim() === term.trim())
+        ?.events.filter((e) => through === undefined || e.at > through);
+      return events?.length ? events : undefined;
     },
     record(term: string, check: Evidence) {
       return write(term, (old) => [...old, check]);
     },
-    save(term: string, events?: Evidence[]) {
-      return write(term, (old) =>
-        events
-          ? [
-              ...old.filter((e) => e.kind === "check"),
-              ...events.filter((e) => e?.kind !== "check"),
-            ]
-          : [],
+    save(term: string, events?: Evidence[], clearedThrough?: number | null) {
+      return write(
+        term,
+        (old) =>
+          events ? [...events, ...old.filter((e) => e.kind === "check")] : [],
+        clearedThrough,
       );
     },
   };

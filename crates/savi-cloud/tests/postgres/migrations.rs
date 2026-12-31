@@ -147,6 +147,30 @@ async fn recall_and_word_history_are_private_on_postgres() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        store
+            .pending_history_forms(&user, "ja")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    store
+        .index_history_forms(
+            &user,
+            "ja",
+            vec![
+                ("食べた".into(), Some("食べる".into())),
+                ("食べる".into(), Some("食べる".into())),
+            ],
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .pending_history_forms(&user, "ja")
+        .await
+        .unwrap()
+        .is_empty());
     let (rows, ratings) =
         store.word_history(&user, "ja", "食べる").await.unwrap();
     let surfaces: Vec<_> =
@@ -156,4 +180,27 @@ async fn recall_and_word_history_are_private_on_postgres() {
     let (rows, ratings) =
         store.word_history(&other, "ja", "食べる").await.unwrap();
     assert!(rows.is_empty() && ratings.is_empty());
+    for at in [20, 10] {
+        assert_eq!(
+            store
+                .history_cutoff(&user, "ja", "食べる", Some(at))
+                .await
+                .unwrap(),
+            Some(20)
+        );
+    }
+    assert_eq!(
+        store
+            .history_cutoff(&other, "ja", "食べる", None)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(store
+        .word_history(&user, "ja", "食べる")
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    assert_eq!(store.streams(&user, "ja").await.unwrap().0.len(), 2);
 }

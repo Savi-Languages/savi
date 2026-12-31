@@ -1,49 +1,5 @@
 use super::*;
 
-pub(in crate::store) async fn word_history(
-    store: &PgStore,
-    user: &str,
-    lang: &str,
-    term: &str,
-) -> anyhow::Result<(Vec<TokenEncounter>, Vec<ReviewEvent>)> {
-    let encounters = sqlx::query(
-        "SELECT id,lang,surface,reading,pos,source,encounter_context,
-            gloss,hover_dwell_ms,occurred_at_ms,created_at_ms
-         FROM (
-           (SELECT * FROM token_encounters
-            WHERE user_id=$1 AND lang=$2 AND surface=$3
-            ORDER BY occurred_at_ms DESC, id DESC LIMIT 100)
-           UNION ALL
-           (SELECT * FROM token_encounters
-            WHERE user_id=$1 AND lang=$2 AND surface<>$3
-            ORDER BY occurred_at_ms DESC, id DESC LIMIT 500)
-         ) AS candidates
-         ORDER BY occurred_at_ms DESC, id DESC",
-    )
-    .bind(user)
-    .bind(lang)
-    .bind(term)
-    .fetch_all(&store.pool)
-    .await?;
-    let ratings = sqlx::query(
-        "SELECT id,lang,lemma,sense_key,gloss,direction,rating,
-            selection,
-            occurred_at_ms,created_at_ms
-         FROM review_events
-         WHERE user_id=$1 AND lang=$2 AND lemma=$3
-         ORDER BY occurred_at_ms DESC, id DESC LIMIT 100",
-    )
-    .bind(user)
-    .bind(lang)
-    .bind(term)
-    .fetch_all(&store.pool)
-    .await?;
-    Ok((
-        encounters.iter().map(row_to_encounter).collect(),
-        ratings.iter().map(row_to_review).collect(),
-    ))
-}
-
 pub(in crate::store) async fn streams(
     store: &PgStore,
     user_id: &str,

@@ -34,7 +34,12 @@ export interface QueuePayloadMap {
   /** SV-20 reviewer rating (cloud; carries its own client UUIDs, so drain
    *  retries are idempotent server-side). */
   review: ReviewRatePayload;
-  episodeGrade: { itemId: string; actionId: string; rating: string };
+  episodeGrade: {
+    itemId: string;
+    actionId: string;
+    rating: string;
+    history?: { direction: "listening" | "reading" | "production"; at: number };
+  };
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;

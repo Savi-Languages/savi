@@ -26,9 +26,9 @@ export function recordContact(
   surfaces: string[],
   source: "reader:read" | "reader:listen" | "review:episode",
   id?: string,
+  now = Date.now(),
 ) {
   if (!owner || owner !== queue.currentOwner() || !surfaces.length) return;
-  const now = Date.now();
   const encounters: SurfaceEncounter[] = surfaces.map((surface) => ({
     id: id ?? crypto.randomUUID(),
     lang: "ja",
@@ -54,20 +54,21 @@ export function episodeContact(
   channel: Channel | null = item.learningKind === "listening"
     ? "listening"
     : "reading",
+  at = Date.now(),
 ) {
   if (!/^ja(?:-|$)/i.test(item.lang)) return;
   if (!/^(episode_)?(again|hard|good|easy)$/.test(rating)) return;
   const focus = japaneseWord(item.focus);
   // A sentence grade is not a word grade. Only count the selected focus.
   if (owner && queue.currentOwner() === owner && focus && focus.length <= 12) {
-    recordContact(owner, [focus], "review:episode", id);
+    recordContact(owner, [focus], "review:episode", id, at);
     if (!channel) return;
     observe(
       learnerKey(),
       [focus],
       channel,
       rating.endsWith("again") ? "episodeMiss" : "episodeHit",
-      Date.now(),
+      at,
       id,
     );
   }

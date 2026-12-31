@@ -108,6 +108,53 @@ test("word history separates checks and recall across reconnects", async ({
     "No recent check",
     "No recent check",
   ]);
+  const clear = sheet.getByRole("button", { name: "Clear account timeline" });
+  await expect(clear).toHaveCount(0);
+  await toggle.click();
+  await page.evaluate(() => {
+    sessionStorage.removeItem("qa.history-offline");
+    sessionStorage.removeItem("qa.history-hold");
+  });
+  await toggle.click();
+  await expect(clear).toBeVisible();
+  await expect(rows).toHaveCount(6);
+  await clear.press("Enter");
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(rows).toHaveCount(6);
+  await clear.click();
+  const confirm = sheet.getByRole("button", { name: "Confirm clear" });
+  await confirm.scrollIntoViewIfNeeded();
+  await expect(sheet).toContainText(
+    "Saved items, scores and their study records stay in place",
+  );
+  expect(
+    await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+  expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: info.outputPath("clear-timeline.png") });
+  await page.evaluate(() =>
+    sessionStorage.setItem("qa.history-fail-clear", "1"),
+  );
+  await confirm.click();
+  await expect(sheet).toContainText("Couldn’t confirm");
+  await expect(rows).toHaveCount(6);
+  await page.evaluate(() => sessionStorage.removeItem("qa.history-fail-clear"));
+  await confirm.press("Enter");
+  await expect(sheet).toContainText("Timeline cleared");
+  await expect(rows).toHaveCount(0);
+  await expect(source).toHaveCount(3);
+  for (const offline of [false, true]) {
+    await toggle.click();
+    if (offline)
+      await page.evaluate(() =>
+        sessionStorage.setItem("qa.history-offline", "1"),
+      );
+    await toggle.click();
+    await expect(sheet).toContainText("No activity since");
+    if (offline) await expect(sheet).toContainText("Offline ·");
+    else await expect(sheet).not.toContainText("Checking history");
+    await expect(rows).toHaveCount(0);
+  }
   expect(
     await page.evaluate(() => sessionStorage.getItem("qa.bookmark-writes")),
   ).toBeNull();

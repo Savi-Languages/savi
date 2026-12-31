@@ -26,6 +26,7 @@ pub struct PgStore {
 pub(super) mod postgres_accounts;
 pub(super) mod postgres_chat;
 pub(super) mod postgres_engagement;
+pub(super) mod postgres_history;
 pub(super) mod postgres_ingest;
 pub(super) mod postgres_media;
 pub(super) mod postgres_preferences;

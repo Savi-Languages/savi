@@ -134,6 +134,15 @@ async fn postgres_legacy_capture_round_trips_text_and_finds_case_folded_titles()
         assert_eq!(page["items"][0], saved);
     }
     let path = format!("/v2/watch-review/{}", saved["id"].as_str().unwrap());
+    let (status, graded) = req(
+        &app,
+        &auth,
+        "PUT",
+        &path,
+        json!({"rating":"good","history":{"at":10,"direction":"reading"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{graded}");
     let (status, rated) = req(
         &app,
         &auth,

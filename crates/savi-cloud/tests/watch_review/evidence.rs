@@ -34,6 +34,7 @@ async fn word_history_is_scoped_bounded_and_omits_raw_sources() {
     assert_eq!(events.len(), 101);
     assert_eq!(events[0]["kind"], "reply");
     assert_eq!(events[0]["at"], 104);
+    assert_eq!(result["firstAt"], 0);
     assert_eq!(events[100]["rating"], 3);
     assert!(!result.to_string().contains("private-id"));
     for (account, route) in
@@ -145,4 +146,125 @@ async fn word_history_includes_verified_inflections() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["id"], rows[0].id);
     assert_eq!(events[0]["kind"], "listening");
+
+    let more: Vec<_> = (0..500)
+        .map(|i| {
+            let mut row = TokenEncounter::new("ja", "飲んだ", None);
+            row.occurred_at_ms = rows[0].occurred_at_ms + 1 + i;
+            row
+        })
+        .collect();
+    for group in more.chunks(100) {
+        assert_eq!(
+            req(&a, user, "POST", "/v2/events", json!({"encounters":group}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let (_, later) =
+        req(&a, user, "POST", path, json!({"term":"食べる"})).await;
+    assert_eq!(later["events"], body["events"]);
+    assert_eq!(later["indexing"], false);
+}
+
+#[tokio::test]
+async fn timeline_clear_is_scoped_and_blocks_late_offline_entries() {
+    use savi_core::encounter::TokenEncounter;
+    use savi_core::review::{Direction, ReviewEvent};
+    use serde_json::json;
+    let a = app();
+    let user = "Bearer dev:timeline";
+    let other = "Bearer dev:peer";
+    let path = "/v2/words/ja/history";
+    let clear = "/v2/words/ja/history/clear";
+    let call = |who: &'static str, url: &'static str, term: &'static str| {
+        req(&a, who, "POST", url, json!({"term":term,"through":30}))
+    };
+    let row = |lang: &str, surface: &str, at: i64| {
+        let mut e = TokenEncounter::new(lang, surface, None);
+        e.occurred_at_ms = at;
+        e
+    };
+    for who in [user, other] {
+        let mut grade =
+            ReviewEvent::new("ja", "声", "voice", Direction::Production, 3);
+        grade.occurred_at_ms = 12;
+        let batch = json!({"encounters":[row("ja","声",10),
+            row("ja","空",10),row("en","声",10)],"reviews":[grade]});
+        assert_eq!(
+            req(&a, who, "POST", "/v2/events", batch).await.0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(call(user, clear, " ").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        call(user, path, "声").await.1["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let cutoff = call(user, clear, " 声 ").await.1["clearedThrough"]
+        .as_i64()
+        .unwrap();
+    let (_, empty) = call(user, path, "声").await;
+    assert_eq!(empty["events"], json!([]));
+    assert_eq!(empty["clearedThrough"], cutoff);
+    assert!(empty["firstAt"].is_null());
+    for (owner, route, term, count) in [
+        (other, path, "声", 2),
+        (user, path, "空", 1),
+        (user, "/v2/words/en/history", "声", 1),
+    ] {
+        let (_, response) = call(owner, route, term).await;
+        assert!(response["clearedThrough"].is_null());
+        assert_eq!(response["events"].as_array().unwrap().len(), count);
+    }
+    let batch =
+        json!({"encounters":[row("ja","声",cutoff),row("ja","声",cutoff+1)]});
+    for _ in 0..2 {
+        assert_eq!(
+            req(&a, user, "POST", "/v2/events", batch.clone()).await.0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(call(user, clear, "声").await.1["clearedThrough"], cutoff);
+    let (_, again) = call(user, path, "声").await;
+    assert_eq!(again["events"].as_array().unwrap().len(), 1);
+    assert_eq!(again["firstAt"], cutoff + 1);
+}
+
+#[tokio::test]
+async fn initial_index_progresses_across_distinct_batches() {
+    use savi_core::encounter::TokenEncounter;
+    use serde_json::json;
+    let a = app();
+    let user = "Bearer dev:imported";
+    let mut events: Vec<_> = (0..501)
+        .map(|n| TokenEncounter::new("ja", &format!("例{n}"), None))
+        .collect();
+    let hit = TokenEncounter::new("ja", "食べた", None);
+    events.push(hit.clone());
+    for rows in events.chunks(100) {
+        assert_eq!(
+            req(&a, user, "POST", "/v2/events", json!({"encounters":rows}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let read = || {
+        req(
+            &a,
+            user,
+            "POST",
+            "/v2/words/ja/history",
+            json!({"term":"食べる"}),
+        )
+    };
+    assert_eq!(read().await.1["indexing"], true);
+    let (_, done) = read().await;
+    assert_eq!(done["indexing"], false);
+    assert_eq!(done["events"][0]["id"], hit.id);
 }

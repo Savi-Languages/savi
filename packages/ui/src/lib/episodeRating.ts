@@ -17,6 +17,22 @@ export function episodeRating(
   const rating = manual ? "episode_" + name : name;
   const actionId = crypto.randomUUID();
   const ts = Date.now();
+  const channel =
+    target.learningKind === "listening"
+      ? prompt.heard
+        ? "listening"
+        : null
+      : prompt.production
+        ? "production"
+        : "reading";
+  const payload = {
+    actionId,
+    rating,
+    ...(channel ? { history: { direction: channel, at: ts } } : {}),
+  } satisfies Omit<
+    import("./queue/events").QueuePayloadMap["episodeGrade"],
+    "itemId"
+  >;
   const current = () =>
     owner === queue.currentOwner() && scope === queue.currentScope();
   const progress = studyProgress();
@@ -26,15 +42,7 @@ export function episodeRating(
   function record() {
     if (recorded || !current()) return;
     recorded = true;
-    const channel =
-      target.learningKind === "listening"
-        ? prompt.heard
-          ? "listening"
-          : null
-        : prompt.production
-          ? "production"
-          : "reading";
-    episodeContact(owner, target, rating, actionId, channel);
+    episodeContact(owner, target, rating, actionId, channel, ts);
     if (!channel) return;
     void recordLineCheck(target, actionId, ts, channel, grade).catch(() => {
       // A full cache must not turn a committed grade into a retry.
@@ -45,7 +53,7 @@ export function episodeRating(
     // The accompanying vocabulary event uses actionId as its queue key.
     await queue.enqueue(
       "episodeGrade",
-      { itemId: target.id, rating, actionId },
+      { itemId: target.id, ...payload },
       { owner, scope, ts, id: "episodeGrade:" + actionId },
     );
     canUndo = false;
@@ -71,7 +79,7 @@ export function episodeRating(
         updated = await watchReviewRequest<WatchReviewItem>(
           "/" + encodeURIComponent(target.id),
           "PUT",
-          { actionId, rating },
+          payload,
         );
         canUndo = false;
       } catch (err) {

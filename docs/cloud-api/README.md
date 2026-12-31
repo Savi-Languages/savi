@@ -34,6 +34,7 @@ See [background vocabulary preparation](./review-preparation.md) for the worker 
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
 | `POST` | `/v2/words/{lang}/history` | Look up recent encounters and ratings for a word. | [Word history](./post-words-lang-history.md) |
+| `POST` | `/v2/words/{lang}/history/clear` | Clear the account timeline for one word. | [Clear timeline](./post-words-lang-history-clear.md) |
 | `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
 | `POST` | `/v2/ai/transcribe` | Speech to text for scene practice; audio is never stored. | [post-ai-transcribe.md](./post-ai-transcribe.md) |
 | `POST` | `/v2/chat/sessions` | Save (or replace) a situation-practice scene's head. | [post-chat-sessions.md](./post-chat-sessions.md) |

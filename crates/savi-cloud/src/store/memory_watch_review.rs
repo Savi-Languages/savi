@@ -168,11 +168,12 @@ pub(super) async fn watch_review_save(
     );
     Ok(saved)
 }
-pub(super) async fn watch_review_action(
+pub(super) async fn watch_review_action_with_history(
     store: &InMemoryStore,
     user: &str,
     action: crate::watch_review::WatchAction,
     daily_limit: usize,
+    history: Option<crate::watch_review::HistoryPrompt>,
 ) -> anyhow::Result<Option<crate::watch_review::WatchItem>> {
     let mut inner = store.inner.lock().unwrap();
     let retired = memory_retired(&inner, user);
@@ -234,7 +235,19 @@ pub(super) async fn watch_review_action(
     let learning = action.action == "learn";
     let undo = action.action == "undo_known";
     let word_action = crate::watch_review::word_action(&rows[index], &action);
+    let check = history.and_then(|p| p.accepted(&rows[index], &action));
     actions.push(action);
+    if let Some(check) = check {
+        let item = &rows[index];
+        let key = (user.into(), item.lang.clone(), item.focus.trim().into());
+        if inner
+            .history_clears
+            .get(&key)
+            .is_none_or(|at| check.at > *at)
+        {
+            inner.history_checks.entry(key).or_default().push(check);
+        }
+    }
     if let Some(event) = word_action {
         if inner.seen.insert(event.id.clone()) {
             inner.seq += 1;

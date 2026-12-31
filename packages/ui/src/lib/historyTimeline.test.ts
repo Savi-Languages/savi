@@ -43,6 +43,23 @@ const read = {
   direction: "reading",
 } as const;
 
+it("clears dated sources while preserving their indices for new checks", () => {
+  const lines = [line, book];
+  const fresh = { ...read, id: "fresh", at: 200 };
+  const { rows, skills } = historyTimeline(
+    line,
+    lines,
+    lines,
+    [read, heard, fresh],
+    150,
+  );
+  expect(rows.map((r) => [r.at, r.index])).toEqual([[200, 1]]);
+  expect(skills.map((s) => s.count)).toEqual([1, 0]);
+  expect(historyTimeline(line, lines, lines, [read, heard], 150).rows).toEqual(
+    [],
+  );
+});
+
 it("resolves a listening child when Saved only returns its parent", () => {
   const check = { ...heard, itemId: line.id + ":listening" };
   const { rows, skills } = historyTimeline(line, [line], [line], [check]);
