@@ -83,3 +83,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node apps/mobile/scripts/build.mjs ios --qa
+      - name: Launch the bundled QA screen in a temporary iPhone simulator
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/ios-qa-smoke.mjs

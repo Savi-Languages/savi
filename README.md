@@ -24,7 +24,7 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 
 ## Commands
 
-Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
+Install stable Rust with rustup and use Node 22, as in CI. Use the pnpm version pinned in `package.json`. On macOS or Linux, run `source "$HOME/.cargo/env"` if your shell cannot find Cargo.
 
 The desktop app builds on **macOS and Windows** — see
 [docs/development/windows.md](docs/development/windows.md) for the Windows toolchain, what the port
@@ -43,6 +43,26 @@ extension and its embedded player share the workspace lockfile.
 | [Android](apps/mobile/) | Windows, macOS or Linux, SDK 36 and JDK 21 | `pnpm build:android --qa` | [Device flows](docs/mobile/QA.md) |
 | [iOS](apps/mobile/) | macOS with Xcode and iOS Simulator | `pnpm build:ios --qa` | [Simulator flows](docs/mobile/QA.md) |
 | [Extension](docs/development/browser-extension.md) | Windows, macOS or Linux with Chromium | `pnpm extension build` | `pnpm check:clients extension` |
+
+### Client entry points
+
+Use the root install above for all five clients. Use synthetic fixtures for QA checks. Keep production accounts and private recordings out of smoke tests.
+
+| Client | Entry point | Configuration |
+| --- | --- | --- |
+| Web | [`main.tsx`](apps/web/src/main.tsx) | [Setup](apps/.env.example) |
+| Desktop | [`main.tsx`](apps/desktop/src/main.tsx) | [Setup](apps/desktop/.env.example) |
+| Android | [`MainActivity.java`](apps/mobile/android/app/src/main/java/com/savilanguages/mobile/MainActivity.java) | [Setup](apps/mobile/README.md) |
+| iOS | [`AppDelegate.swift`](apps/mobile/ios/App/App/AppDelegate.swift) | [Setup](apps/mobile/README.md) |
+| Extension | [`background.ts`](apps/extension/src/entrypoints/background.ts) | [Setup](apps/extension/wxt.config.ts) |
+
+The desktop shell starts in [Rust](apps/desktop/src-tauri/src/main.rs). Both mobile hosts load [the same React client](apps/mobile/src/main.tsx). The QA build selects the separate `.qa` application ID and does not require Supabase settings. That ID alone does not isolate the network. Use the bundled fixtures with external access disabled. For an ordinary mobile build, follow the [mobile configuration example](apps/mobile/README.md).
+
+For the extension, run `pnpm extension build` and load `apps/extension/.output/chrome-mv3` in a temporary Chromium profile. Keep the [upstream notices](apps/extension/LICENSE.md) with the package and follow the [asbplayer update instructions](docs/development/browser-extension.md) when updating the import.
+
+On macOS, run `pnpm build:ios --qa` followed by `node scripts/ios-qa-smoke.mjs` with Xcode and an iPhone simulator runtime installed. This creates a temporary simulator, checks the rendered QA toolbar using local text recognition and removes the simulator. Manual Native mobile builds also run this check when iOS is selected.
+
+Record native launches separately. An unrun check in `pnpm check:clients` remains open even when the build succeeds.
 
 To check several clients from the same revision, run
 `pnpm check:clients web desktop android` or supply any combination of
