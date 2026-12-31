@@ -20,6 +20,37 @@ function run(cwd, ...args) {
 
 export const git = (...args) => run(repository, ...args);
 
+export function commitsSince(base, head, root = repository) {
+  // Integration branches can carry years of equivalent, rebased history.
+  // Audit individual commits since the verification script first shipped.
+  const introduction = run(
+    root,
+    "log",
+    "-1",
+    "--diff-filter=A",
+    "--format=%H",
+    head,
+    "--",
+    "scripts/verify.mjs",
+  );
+  if (!introduction) return [];
+  const rows = run(
+    root,
+    "rev-list",
+    "--parents",
+    head,
+    "^" + base,
+    "^" + introduction,
+  );
+  return rows
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => {
+      const [sha, ...parents] = row.split(" ");
+      return { sha, merge: parents.length > 1 };
+    });
+}
+
 // Batch by snapshot. Running git show per staged path is slow on Windows.
 function blobs(root, names) {
   if (!names.size) return new Map();

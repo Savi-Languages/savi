@@ -4,6 +4,7 @@ import { needsShell, quoteForCmd, resolveTool } from "./spawn-tool.mjs";
 import { isMain } from "./is-main.mjs";
 import { checkWorkspace } from "./guard.mjs";
 import { audit, changes, git } from "./checks/changes.mjs";
+import { commitsSince } from "./checks/snapshots.mjs";
 import { checkHistory, reviewStructure } from "./checks/structure-review.mjs";
 import { scanPlatform } from "./checks/platform.mjs";
 
@@ -73,28 +74,23 @@ function auditBranch(ci) {
   if (!base) throw Error("Missing pull request base");
   const head = ci ? process.env.SAVI_VERIFY_HEAD : "HEAD";
   if (!head) throw Error("Missing pull request head");
-  // Integration branches can carry years of equivalent, rebased history.
-  // Audit the whole diff, and individual commits since this check shipped.
-  const introduction = git(
-    "log",
-    "-1",
-    "--diff-filter=A",
-    "--format=%H",
-    head,
-    "--",
-    "scripts/verify.mjs",
-  );
-  const commits = introduction
-    ? git("rev-list", "--no-merges", head, "^" + base, "^" + introduction)
-        .split("\n")
-        .filter(Boolean)
-    : [];
-  const change = changes(base, ci ? "HEAD" : undefined);
-  for (const sha of commits) {
+  return auditRevisions(base, head, ci ? "HEAD" : undefined);
+}
+
+export function auditRevisions(base, head, target, root) {
+  const commits = commitsSince(base, head, root);
+  const change = changes(base, target, root);
+  for (const { sha, merge } of commits) {
     try {
       // Enforce each commit. Report readability once for the resulting diff.
-      const snapshot = changes(sha + "^", sha);
-      check(audit(snapshot, false, false));
+      const snapshot = changes(sha + "^", sha, root);
+      // A merge resolution can exceed the limit even if both parents fit.
+      // Check documentation and source policy on the original commits.
+      check(
+        merge
+          ? reviewStructure(snapshot, false)
+          : audit(snapshot, false, false),
+      );
       checkHistory(snapshot, change);
     } catch (error) {
       throw Error(sha.slice(0, 10) + ": " + error.message);

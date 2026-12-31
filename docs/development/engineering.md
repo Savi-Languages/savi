@@ -148,7 +148,8 @@ Apply the same rules to human and AI contributions.
 
 Use `pnpm lint:length` while editing. The commit hook checks the staged
 content, including partially staged files. Verification checks each
-commit and the combined diff. CI also runs the full source check in
+commit, including merge resolutions, and the combined diff. CI also runs
+the full source check in
 `pnpm test:scripts`. A failure gives the file, count and a suggestion.
 
 The [language list](../../scripts/checks/code-lines.mjs) covers app and

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { auditRevisions } from "../verify.mjs";
 import { audit, changes } from "./changes.mjs";
 import { scanLength } from "./lint-length.mjs";
 import { baselinePath } from "./import-cycle-baseline.mjs";
@@ -161,4 +162,26 @@ test("the legacy cycle list can only shrink", (t) => {
   assert.deepEqual(stage(), []);
   git("rm", "-qf", baselinePath);
   assert.match(inspect().errors[0], /even when empty/);
+});
+
+test("two compliant parents can produce an oversized merge", (t) => {
+  const { root, git, write, commit } = repository(t);
+  mkdirSync(join(root, "scripts"));
+  write("scripts/verify.mjs", "// introduced\n");
+  const shared = "advance();\n".repeat(499);
+  write(path, shared);
+  commit();
+  git("switch", "-qc", "other-change");
+  write(path, shared + "stop();\n");
+  commit();
+  git("switch", "-q", "-");
+  write(path, "start();\n" + shared);
+  commit();
+  git("merge", "-q", "--no-edit", "other-change");
+  write(path, short);
+  commit();
+  const base = "HEAD~3";
+  const end = changes(base, "HEAD", root);
+  assert.deepEqual(audit(end).errors, []);
+  assert.throws(() => auditRevisions(base, "HEAD", "HEAD", root), /501 code/);
 });
