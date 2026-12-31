@@ -12,7 +12,7 @@ it("keeps live Drive data when the device cache is full", async () => {
   configureLibraryCache({ scope: () => "alice", read, write });
   const listing = await loadDriveCatalog({
     listSaviFiles: async () =>
-      ["audio", "sidecar"].map((kind) => ({
+      (["audio", "sidecar"] as const).map((kind) => ({
         id: kind,
         name: kind,
         appProperties: {
