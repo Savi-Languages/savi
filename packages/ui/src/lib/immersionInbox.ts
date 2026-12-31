@@ -1,4 +1,5 @@
 import type { ReadingCache } from "./readingRepository";
+import { inboxKey } from "./inboxMetadata";
 
 type Kind = "Text" | "Subtitles" | "PDF" | "Audio" | "Screenshot" | "Link";
 export interface InboxItem {
@@ -7,6 +8,8 @@ export interface InboxItem {
   kind: Kind;
   size: number;
   at: number;
+  shareKey?: string;
+  transfer?: { state: "queued" | "synced"; connection: string };
 }
 interface InboxFile {
   name: string;
@@ -47,13 +50,13 @@ function classify(name: string, bytes: ArrayBuffer) {
 export class ImmersionInbox {
   private readonly prefix: string;
   constructor(
-    private readonly cache: ReadingCache,
-    private readonly scope: string,
+    readonly cache: ReadingCache,
+    readonly scope: string,
     private readonly current: () => string,
   ) {
     this.prefix = "account:" + scope + ":inbox:";
   }
-  private guard() {
+  guard() {
     if (!this.scope || this.current() !== this.scope)
       throw Error("Account changed. Reopen your inbox.");
   }
@@ -63,13 +66,20 @@ export class ImmersionInbox {
     this.guard();
     return rows.sort((a, b) => b.at - a.at);
   }
-  async add(file: File, capturedAt = Date.now()): Promise<InboxItem> {
+  async add(
+    file: File,
+    capturedAt = Date.now(),
+    expected?: { key: string; check(): void },
+  ): Promise<InboxItem> {
     this.guard();
     const mb = /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 32 : 16;
     if (file.size > mb * 1048576) throw Error("File exceeds " + mb + " MiB.");
     const bytes = await file.arrayBuffer();
     const kind = classify(file.name, bytes);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const shareKey = await inboxKey(this.scope, hash);
+    if (expected && expected.key !== shareKey)
+      throw Error("Drive file changed. Refresh your inbox.");
     const scoped = new TextEncoder().encode(this.scope + ":" + hash.join("."));
     const digest = new Uint8Array(
       await crypto.subtle.digest("SHA-256", scoped),
@@ -102,15 +112,50 @@ export class ImmersionInbox {
       title: existing?.kind === kind ? existing.title : file.name,
       size: file.size,
       at: existing?.at ?? capturedAt,
+      shareKey,
+      ...(existing?.transfer && { transfer: existing.transfer }),
     };
     const data: InboxFile = { bytes, type: file.type, name: item.title };
     if (!this.cache.putMany) throw Error("Local storage is unavailable.");
+    expected?.check();
     await this.cache.putMany([
       [dataKey, data],
       [key, item],
     ]);
     this.guard();
     return item;
+  }
+  async setTransfer(
+    id: string,
+    transfer: InboxItem["transfer"],
+    check: () => void,
+  ) {
+    this.guard();
+    const key = this.prefix + "item:" + id;
+    const item = await this.cache.get<InboxItem>(key);
+    if (!item) throw Error("Item removed. Refresh your inbox.");
+    let shareKey = item.shareKey;
+    if (!shareKey) {
+      const file = await this.file(id);
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        await file.arrayBuffer(),
+      );
+      shareKey = await inboxKey(this.scope, new Uint8Array(digest));
+    }
+    this.guard();
+    check();
+    await this.cache.put(key, { ...item, shareKey, transfer });
+    this.guard();
+  }
+  async hasFile(id: string) {
+    this.guard();
+    const key = this.prefix + "data:" + id;
+    const found = this.cache.has
+      ? await this.cache.has(key)
+      : !!(await this.cache.get(key));
+    this.guard();
+    return found;
   }
   async file(id: string) {
     this.guard();

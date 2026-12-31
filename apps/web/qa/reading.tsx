@@ -182,6 +182,21 @@ if (
 ) {
   navigate({ page: "reading" }, { replace: true });
 }
+if (fixtureOptions.has("inboxDrive")) {
+  api.getDriveStatus = async () => ({
+    connected: true,
+    googleEmail: "synthetic@example.test",
+    updatedAtMs: 123,
+  });
+  api.getDriveToken = async () => ({
+    accessToken: "fixture",
+    expiresAtMs: Date.now() + 3600000,
+  });
+  drive.setFetchFn((input, init) => {
+    const url = new URL(String(input));
+    return fetch("/qa/inbox-drive" + url.pathname + url.search, init);
+  });
+}
 if (fixtureOptions.has("coastDrive")) {
   drive.checkFolderPath = async (path) =>
     path === "Soak" ? "available" : "missing";

@@ -30,7 +30,7 @@
   flex: 1;
   min-width: 0;
 }
-.coast-inbox article button:last-child {
+.coast-inbox article button:last-child:not(:only-child) {
   flex: none;
   align-self: center;
   white-space: nowrap;
@@ -41,4 +41,16 @@
 }
 .coast-inbox [role="alert"] {
   color: var(--coast-danger);
+}
+.coast-inbox-sync {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border-top: 1px solid var(--coast-line);
+  padding-top: 12px;
+}
+.coast-inbox-sync button {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--coast-soft);
 }

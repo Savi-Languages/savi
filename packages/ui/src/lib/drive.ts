@@ -14,6 +14,7 @@ import {
   FOLDER_MIME,
   DRIVE_API,
   type DriveFile,
+  type InboxProperties,
   SAVI_SCHEMA,
   type SaviAppProperties,
   DRIVE_UPLOAD,
@@ -47,7 +48,15 @@ class SessionUnreadable extends Error {}
 
 export class DriveClient extends DriveTransport {
   /** Keep a sync's credentials and requests tied to its session. */
-  forSession(assertCurrent: () => void): DriveClient {
+  forSession(
+    checkOwner: () => void,
+    verifyAccount?: () => Promise<void>,
+  ): DriveClient {
+    const generation = this.generation;
+    const assertCurrent = () => {
+      this.checkGeneration(generation);
+      checkOwner();
+    };
     const guard =
       (fetchFn: typeof fetch): typeof fetch =>
       (input, init) => {
@@ -58,6 +67,9 @@ export class DriveClient extends DriveTransport {
       mintToken: async () => {
         assertCurrent();
         const minted = await this.mintToken();
+        // A linked Drive can change on another device during a 401 retry.
+        assertCurrent();
+        await verifyAccount?.();
         assertCurrent();
         return minted;
       },
@@ -156,6 +168,15 @@ export class DriveClient extends DriveTransport {
     return this.listWhere(
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } ` +
         `and trashed = false`,
+    );
+  }
+
+  /** Inbox files never enter the episode index or audio cleanup paths. */
+  async listInboxFiles(owner: string): Promise<DriveFile[]> {
+    return this.listWhere(
+      "appProperties has { key='soakInbox' and value='" +
+        escapeQueryValue(owner) +
+        "' } and trashed = false",
     );
   }
 
@@ -352,7 +373,7 @@ export class DriveClient extends DriveTransport {
     metadata: {
       name: string;
       parents: string[];
-      appProperties: SaviAppProperties;
+      appProperties: SaviAppProperties | InboxProperties;
       description?: string;
     },
     checkPermission?: () => void,

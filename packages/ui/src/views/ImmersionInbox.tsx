@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -14,6 +15,7 @@ import {
 import { readingAccountScope } from "../lib/readingRepository";
 import ReadingDialog from "./ReadingDialog";
 import InboxFilePicker, { type FailedFile } from "./InboxFilePicker";
+import { InboxDrive, useInboxDrive } from "./InboxDrive";
 import ReadingImport from "./ReadingImport";
 import { RecordingPreview } from "./TranscriptClip";
 import "../coast/inbox.css";
@@ -64,11 +66,14 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   const [passage, type] = useState("");
   const [failed, setFailed] = useState<FailedFile>();
   const [error, fail] = useState("");
-  const [busy, lock] = useState(false);
+  const [saving, lock] = useState(false);
   const [selection, select] = useState<Selection>();
   const [initial, start] = useState<File>();
   const [notes, transcribe] = useState("");
   const reload = useRef<(() => void) | undefined>(undefined);
+  const refreshList = useCallback(() => reload.current?.(), []);
+  const transfers = useInboxDrive(store, refreshList);
+  const busy = saving || transfers.working;
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -120,6 +125,14 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
       type((current) => (current === submitted ? "" : current));
     });
   }
+  async function show(item: InboxItem) {
+    const file = await store.file(item.id);
+    const text = ["Text", "Link", "Subtitles"].includes(item.kind)
+      ? await file.slice(0, 2000).text()
+      : undefined;
+    transcribe("");
+    select({ item, file, text });
+  }
   if (selection && initial) {
     const { item } = selection;
     const audio = item.kind === "Audio";
@@ -132,7 +145,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
         inboxId={item.id}
         onClose={() => start(undefined)}
         onAdded={(id) => {
-          void store.remove(item.id).then(
+          void transfers.sync.remove(item.id).then(
             () => onAdded(id),
             () => {
               start(undefined);
@@ -177,7 +190,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
             <p>
               Importing adds the text, title and timings to your synced reading
               library. Links stay as text. Audio is transcribed on this device.
-              Original media and images stay here.
+              Import does not upload the original file.
             </p>
             <button
               className="coast-sheet-done"
@@ -197,11 +210,20 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
               Review import
             </button>
             <button onClick={back}>Keep in inbox</button>
+            <InboxDrive
+              controls={transfers}
+              disabled={busy}
+              item={
+                rows.find((row) => row.id === selection.item.id) ??
+                selection.item
+              }
+            />
           </>
         ) : (
           <>
             <p>
-              Only on this device until you import. Links are never fetched.
+              New items stay here until you import or sync them. Links are never
+              fetched.
             </p>
             {pending.map((share) => (
               <article key={share.id}>
@@ -288,18 +310,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
                 <button
                   className="coast-sheet-row"
                   disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const file = await store.file(item.id);
-                      const text = ["Text", "Link", "Subtitles"].includes(
-                        item.kind,
-                      )
-                        ? await file.slice(0, 2000).text()
-                        : undefined;
-                      transcribe("");
-                      select({ item, file, text });
-                    })
-                  }
+                  onClick={() => void run(() => show(item))}
                 >
                   <span>
                     {item.title}
@@ -307,15 +318,52 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
                       {item.kind} · {Math.ceil(item.size / 1024)} KiB
                       <br />
                       <Captured at={item.at} />
+                      {item.transfer &&
+                        item.transfer.connection ===
+                          transfers.connection?.id && (
+                          <>
+                            <br />
+                            {item.transfer.state === "queued"
+                              ? "Waiting to sync"
+                              : "Saved to Drive"}
+                          </>
+                        )}
                     </small>
                   </span>
                 </button>
                 <button
                   disabled={busy}
                   aria-label={"Remove " + item.title}
-                  onClick={() => void run(() => store.remove(item.id))}
+                  onClick={() => void run(() => transfers.sync.remove(item.id))}
                 >
                   Remove
+                </button>
+              </article>
+            ))}
+            <InboxDrive controls={transfers} disabled={busy} />
+            {transfers.remote.map((copy) => (
+              <article key={copy.key}>
+                <button
+                  className="coast-sheet-row"
+                  disabled={busy || !transfers.connection}
+                  onClick={() =>
+                    void run(async () => {
+                      const here = await transfers.sync.receive(
+                        copy,
+                        transfers.connection?.id,
+                      );
+                      await show(here);
+                      await transfers.retry();
+                    })
+                  }
+                >
+                  <span>
+                    Open from Drive · {copy.title}
+                    <small>
+                      {Math.ceil(copy.size / 1024)} KiB ·{" "}
+                      <Captured at={copy.at} />
+                    </small>
+                  </span>
                 </button>
               </article>
             ))}

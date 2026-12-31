@@ -39,6 +39,12 @@ export interface SaviAppProperties {
   saviShowId?: string;
 }
 
+/** Raw, opt-in shares have no library version or episode identity. */
+export interface InboxProperties {
+  soakInbox: string;
+  inboxKey: string;
+}
+
 /** One Savi file as returned by the library listing. */
 export interface DriveFile {
   id: string;
@@ -47,7 +53,7 @@ export interface DriveFile {
   description?: string;
   size?: number;
   md5Checksum?: string;
-  appProperties?: Partial<SaviAppProperties>;
+  appProperties?: Partial<SaviAppProperties & InboxProperties>;
   createdTime?: string;
   modifiedTime?: string;
   /** Direct Drive parent ids. Included so fitted legacy episode ids can be
