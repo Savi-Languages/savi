@@ -21,8 +21,10 @@ export type Passage = Pick<
   translated: string;
   lemmas: string[];
   baseForms: string[];
+  baseOffsets?: number[];
 };
 export type PassageMatch = Passage & { match: Form; hint?: string };
+export const PASSAGE_QUOTE_LIMIT = 360;
 
 export function searchKey(value: string) {
   return hiraganaReading(value).toLowerCase().replace(/\s+/gu, " ").trim();
@@ -64,10 +66,19 @@ export function indexPassage(
   );
   if (line.furigana?.length) readings.push(pronunciation(text, line.furigana));
   const surface = searchKey(text);
+  // Keep positions aligned with reportable forms before deduplicating.
+  // Short passages are quoted in full and need no extra index.
+  const baseOffsets: number[] | undefined =
+    tokens && text.length > PASSAGE_QUOTE_LIMIT ? [] : undefined;
+  let offset = 0;
   const lemmas = tokens
-    ? tokens.flatMap((t) =>
-        t.lemma && t.reportable !== false ? [t.lemma] : [],
-      )
+    ? tokens.flatMap((t) => {
+        const start = offset;
+        offset += t.text.length;
+        if (!t.lemma || t.reportable === false) return [];
+        baseOffsets?.push(start);
+        return [t.lemma];
+      })
     : line.words?.length
       ? line.words.map((w) => searchKey(w.text)).filter((w) => /\p{L}/u.test(w))
       : Array.from(surface.matchAll(/[\p{L}\p{M}]+/gu), (m) => m[0]);
@@ -90,6 +101,7 @@ export function indexPassage(
     translated: searchKey(translation ?? ""),
     lemmas: [...new Set(lemmas)],
     baseForms: tokens ? lemmas.map(searchKey) : [],
+    baseOffsets,
   };
 }
 
@@ -183,6 +195,8 @@ export function passageAnchor(line: PassageMatch, query: string) {
   if (line.match === "Pattern") {
     at = line.surface.indexOf(needle.split("...")[0].trim());
   } else if (line.match === "Base form" && at < 0) {
+    const start = line.baseOffsets?.[line.baseForms.indexOf(needle)];
+    if (start !== undefined) return start;
     const { forms, japanese } = conjugations(needle);
     const variants = /^es(-|$)/i.test(line.lang)
       ? line.lemmas.filter((word) => forms.has(word))

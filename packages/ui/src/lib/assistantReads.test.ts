@@ -171,6 +171,31 @@ it.each([
   },
 );
 
+it.each([
+  ["es", "hablar", "hablamos"],
+  ["ja", "来る", "来た"],
+])(
+  "centers an annotated %s example on its source token",
+  async (lang, key, word) => {
+    const source = track("Annotated");
+    const parts = [
+      { text: "🌸".repeat(225), lemma: key, reportable: false },
+      { text: "昨日 ", lemma: "昨日" },
+      { text: word, lemma: key },
+      { text: "🌿".repeat(225) },
+    ];
+    const text = parts.map((token) => token.text).join("");
+    source.lines = [indexPassage({ text }, 0, lang, parts)];
+    data.library.mockResolvedValueOnce({ sources: [source] });
+    const session = assistantSession(lang, { ...denied, search_library: true });
+    const answer = await session.read({ ...query, query: key });
+    expect(answer?.rows).toMatchObject([
+      { matchedBy: "Base form", quote: expect.stringContaining(word) },
+    ]);
+    session.revoke();
+  },
+);
+
 it("revokes references even if the first learner signs back in", async () => {
   data.library.mockResolvedValue({ sources: [track("Night")] });
   const session = assistantSession("ja", { ...denied, search_library: true });

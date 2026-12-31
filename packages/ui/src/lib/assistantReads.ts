@@ -5,6 +5,7 @@ import { hasAudioTiming } from "./reading";
 import { localPassages, passageDestination } from "./libraryPassages";
 import { ReadingRepository, readingAccountScope } from "./readingRepository";
 import {
+  PASSAGE_QUOTE_LIMIT,
   passageAnchor,
   searchPassages,
   type PassageMatch,
@@ -47,11 +48,14 @@ export function recoveryFor(name: Category, error: unknown) {
 
 function excerpt(line: PassageMatch, query: string) {
   const { text } = line;
-  if (text.length <= 360) return text;
+  if (text.length <= PASSAGE_QUOTE_LIMIT) return text;
   const at = passageAnchor(line, query);
-  let start = Math.max(0, Math.min(text.length - 360, at - 100));
+  let start = Math.max(
+    0,
+    Math.min(text.length - PASSAGE_QUOTE_LIMIT, at - 100),
+  );
   if (/[\uDC00-\uDFFF]/u.test(text[start])) start++;
-  const end = start + 360;
+  const end = start + PASSAGE_QUOTE_LIMIT;
   return text.slice(
     start,
     /[\uD800-\uDBFF]/u.test(text[end - 1]) ? end - 1 : end,
