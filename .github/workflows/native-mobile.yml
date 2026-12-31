@@ -89,6 +89,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node apps/mobile/scripts/build.mjs ios --qa
+      - name: Test interrupted recordings and audio conversion on macOS
+        if: github.event_name == 'workflow_dispatch'
+        run: swift test --package-path apps/mobile/ios/SaviCaptureKit --jobs 1
       - name: Verify native notices in the iOS QA bundle
         run: |
           dir=.test-runtime/native-qa/Build/Products

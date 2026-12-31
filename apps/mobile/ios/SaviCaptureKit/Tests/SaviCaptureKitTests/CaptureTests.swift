@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 @testable import SaviCaptureKit
@@ -94,6 +95,40 @@ final class CaptureTests: XCTestCase {
     let data = try Data(contentsOf: store.audio(owner: "alice", id: entries[1].id))
     XCTAssertEqual(data.count, 244)
     XCTAssertEqual(UInt32(data[40]) | UInt32(data[41]) << 8, 200)
+    XCTAssertFalse(try store.status(owner: "alice").recording)
+  }
+  func testReopeningAnInterruptedPreviewKeepsTheLastSamples() throws {
+    var session: CaptureSession? = try start()
+    try session!.append([Int16](repeating: 100, count: 16000), now: 102)
+    try session!.append([Int16](repeating: -750, count: 4000), now: 103)
+    session = nil
+
+    let parts = try store.entries(owner: "alice").sorted {
+      $0.partNumber < $1.partNumber
+    }
+    XCTAssertEqual(parts.map(\.state), ["ready", "interrupted"])
+    XCTAssertEqual(parts.map(\.durationMs), [1000, 250])
+    guard parts.count == 2 else { return }
+    let first = try store.audio(owner: "alice", id: parts[0].id)
+    let saved = try Data(contentsOf: first)
+    for _ in 0..<2 {
+      let tail = try store.audio(owner: "alice", id: parts[1].id)
+      let file = try AVAudioFile(
+        forReading: tail, commonFormat: .pcmFormatInt16, interleaved: false)
+      XCTAssertEqual(file.length, 4000)
+      XCTAssertEqual(file.processingFormat.sampleRate, 16000)
+      let pcm = try XCTUnwrap(AVAudioPCMBuffer(
+        pcmFormat: file.processingFormat, frameCapacity: 160))
+      file.framePosition = 3840
+      try file.read(into: pcm, frameCount: 160)
+      guard pcm.frameLength == 160 else {
+        return XCTFail("Expected 160 frames at the end of the preview")
+      }
+      let samples = try XCTUnwrap(pcm.int16ChannelData)
+      XCTAssertEqual(samples[0][0], -750)
+      XCTAssertEqual(samples[0][159], -750)
+    }
+    XCTAssertEqual(try Data(contentsOf: first), saved)
     XCTAssertFalse(try store.status(owner: "alice").recording)
   }
   func testCompletedPartsSurviveNextPartFailure() throws {

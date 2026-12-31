@@ -44,3 +44,20 @@ test("Android-only runs are opt-in and never suppress iOS on main", () => {
   assert.match(ios, /'macos-15-intel' && 'macos-15-intel'/);
   assert.match(ios, /\|\| 'macos-latest'/);
 });
+
+test("manual iOS QA tests local capture recovery before launch", () => {
+  const workflow = readFileSync(
+    new URL("../.github/workflows/native-mobile.yml", import.meta.url),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const ios = workflow.split("\n  ios:\n")[1];
+  const capture =
+    "swift test --package-path apps/mobile/ios/SaviCaptureKit --jobs 1";
+  const index = ios.indexOf(capture);
+  assert.ok(index > 0, "run the native capture tests");
+  assert.ok(index < ios.indexOf("node scripts/ios-qa-smoke.mjs"));
+  assert.match(
+    ios.slice(0, index),
+    /if: github\.event_name == 'workflow_dispatch'\n        run: $/,
+  );
+});
