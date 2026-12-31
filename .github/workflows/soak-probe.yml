@@ -1,0 +1,60 @@
+name: Disposable Soak check rehearsal
+
+on:
+  pull_request:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  sample:
+    name: Disposable sample
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'work/soak-probe-448686774eaf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      checks: write
+    outputs:
+      outcome: ${{ steps.sample.outputs.outcome }}
+    steps:
+      - name: Publish a separate neutral example only on this test commit
+        id: sample
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/check-runs"
+          id=$(gh api "$api" -f name="Disposable neutral example" \
+            -f head_sha="$HEAD_SHA" -f status=completed \
+            -f conclusion=neutral --jq .id)
+          result=$(gh api "$api/$id" --jq .conclusion)
+          test "$result" = neutral
+          echo "outcome=$result" >> "$GITHUB_OUTPUT"
+
+  negative:
+    name: Reject real neutral
+    needs: sample
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/soak-success.yml
+    with:
+      job: Disposable sample
+      result: ${{ needs.sample.outputs.outcome }}
+
+  positive:
+    name: Accept real success
+    needs: sample
+    if: ${{ always() }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/soak-success.yml
+    with:
+      job: Disposable sample
+      result: ${{ needs.sample.result }}
