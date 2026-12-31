@@ -50,6 +50,8 @@ mod postgres_state;
 mod screenshots;
 #[path = "watch_review/shelf_contract.rs"]
 mod shelf_contract;
+#[path = "watch_review/subtitle_study.rs"]
+mod subtitle_study;
 #[path = "watch_review/untimed_hover.rs"]
 mod untimed_hover;
 #[path = "watch_review/untimed_identity.rs"]

@@ -5,8 +5,8 @@ mod actions;
 mod save;
 mod targets;
 
-pub(crate) use actions::records_knowledge;
 use actions::SELECTED_REASON;
+pub(crate) use actions::{action_already_applied, records_knowledge};
 pub use actions::{
     apply_action, check_admission, fold_actions, rate, word_action, Rate,
 };

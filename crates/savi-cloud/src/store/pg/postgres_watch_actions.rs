@@ -75,16 +75,13 @@ pub(in crate::store) async fn watch_review_action(
     let Some(index) = items.iter().position(|i| i.id == action.item_id) else {
         return Ok(None);
     };
-    if let Some(old) = actions.iter().find(|a| a.id == action.id) {
-        anyhow::ensure!(
-            old.item_id == action.item_id && old.action == action.action,
-            "Action ID already used for a different action"
-        );
-        return Ok(Some(items[index].clone()));
-    }
-    if action.action == "admit"
-        && items[index].state == "scheduled"
-        && !items[index].dismissed
+    if crate::watch_review::action_already_applied(
+        &items[index],
+        &items,
+        &actions,
+        &action,
+    )
+    .map_err(anyhow::Error::msg)?
     {
         return Ok(Some(items[index].clone()));
     }

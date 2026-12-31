@@ -183,6 +183,50 @@ pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
     }
 }
 
+const ALREADY_KNOWN: &str = "This word is already marked known";
+
+// Match the shelf's per-language known-focus filter across cues. The
+// learner can still undo a known decision or save the line independently.
+fn check_known(
+    item: &WatchItem,
+    items: &[WatchItem],
+) -> Result<(), &'static str> {
+    let focus = item.focus.trim();
+    if item.learning_kind == "vocabulary"
+        && !focus.is_empty()
+        && items.iter().any(|other| {
+            other.lang == item.lang
+                && other.focus.trim() == focus
+                && other.feedback.as_deref() == Some("already_known")
+        })
+    {
+        return Err(ALREADY_KNOWN);
+    }
+    Ok(())
+}
+
+pub(crate) fn action_already_applied(
+    item: &WatchItem,
+    items: &[WatchItem],
+    actions: &[WatchAction],
+    action: &WatchAction,
+) -> Result<bool, &'static str> {
+    let old = actions.iter().find(|a| a.id == action.id);
+    if old.is_some_and(|receipt| {
+        receipt.item_id != action.item_id || receipt.action != action.action
+    }) {
+        return Err("Action ID already used for a different action");
+    }
+    if action.action == "admit" && item.state == "scheduled" && !item.dismissed
+    {
+        // A newer Known decision can hide even a previously accepted
+        // admission. Do not report it as active on a retry.
+        check_known(item, items)?;
+        return Ok(true);
+    }
+    Ok(old.is_some())
+}
+
 pub fn check_admission(
     items: &[WatchItem],
     actions: &[WatchAction],
@@ -204,13 +248,13 @@ pub fn check_admission(
     {
         return Ok(());
     }
-    if items
-        .iter()
-        .any(|i| i.id == action.item_id && i.state == "scheduled")
-    {
-        return Ok(());
-    }
     if let Some(candidate) = items.iter().find(|i| i.id == action.item_id) {
+        if action.action == "admit" {
+            check_known(candidate, items)?;
+        }
+        if candidate.state == "scheduled" {
+            return Ok(());
+        }
         let focus: String = candidate
             .focus
             .split_whitespace()
@@ -367,7 +411,14 @@ pub async fn rate(
             limit,
         )
         .await
-        .map_err(|e| ApiError::new(StatusCode::CONFLICT, e.to_string()))?
+        .map_err(|e| {
+            let err = ApiError::new(StatusCode::CONFLICT, e.to_string());
+            if err.message == ALREADY_KNOWN {
+                err.at("watch.review", "watch_already_known")
+            } else {
+                err
+            }
+        })?
         .ok_or_else(|| {
             ApiError::new(StatusCode::NOT_FOUND, "Review item not found")
         })?;

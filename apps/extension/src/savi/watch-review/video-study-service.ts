@@ -87,7 +87,8 @@ export function studySubtitle(
             if (action === 'already_known') return 'known';
             if (action === 'admit') return 'already-known';
         }
-        if (action === 'admit' && row.state === 'scheduled' && !row.dismissed) return 'learning';
+        // Even a scheduled row can be hidden by a Known decision on
+        // another cue. The idempotent PUT checks the current word state.
         // The learner may have switched languages or closed this video
         // while the server was resolving the exact source.
         if (!(await current())) return 'changed';
@@ -116,7 +117,9 @@ export function studySubtitle(
             if (error instanceof TargetCloudHttpError) {
                 if (error.status === 401) return 'signed-out';
                 if (error.status === 403) return 'denied';
-                if (error.status === 409 && action === 'admit') return 'blocked';
+                if (error.status === 409 && action === 'admit') {
+                    return error.code === 'watch_already_known' ? 'already-known' : 'blocked';
+                }
                 if (error.status < 500 && ![408, 429].includes(error.status)) return 'unavailable';
             }
             return 'offline';

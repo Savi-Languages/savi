@@ -15,3 +15,9 @@ Replaying `save_bookmark` or `remove_bookmark` changes that flag
 independently of the schedule. The four [episode grades](../cloud-api/put-watch-review-id.md#bookmarks-and-grades)
 reuse the existing action payload and deduplication key. A single action
 can both admit and grade the item.
+
+Migration `0046_watch_review_pending_bookmarks.sql` invalidates old
+shelf entries for unsaved bookmark placeholders and captures with a
+save or removal action. Rebuilt entries include the current bookmark
+flag and whether the item is an unsaved bookmark without feedback.
+The migration leaves the original capture and action history intact.

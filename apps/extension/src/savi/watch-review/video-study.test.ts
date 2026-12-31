@@ -141,6 +141,12 @@ test.each([
     expect(await submit()).toBe(expected);
 });
 
+test('identifies the same word already known at another cue', async () => {
+    request.mockRejectedValueOnce(Object.assign(new TargetCloudHttpError(409), { code: 'watch_already_known' }));
+    expect(await submit()).toBe('already-known');
+    expect(request).toHaveBeenCalledTimes(2);
+});
+
 test('locks the displayed selection until its explicit action settles', async () => {
     let finish!: (value: string) => void;
     const apply = jest
@@ -247,7 +253,17 @@ test('a missing gloss permits a match but an unrelated gloss cannot be admitted'
     request.mockReset().mockResolvedValue(item);
     expect(await submit({ meaning: '' })).toBe('learning');
     expect(await submit({ meaning: 'a different sense' })).toBe('conflict');
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.map((args) => args[1])).toEqual(['POST', 'PUT', 'POST']);
+});
+
+test('a scheduled cue checks for a newer Known decision on another cue', async () => {
+    request.mockReset().mockResolvedValueOnce({ ...row, state: 'scheduled' });
+    request.mockRejectedValueOnce(Object.assign(new TargetCloudHttpError(409), { code: 'watch_already_known' }));
+    expect(await submit()).toBe('already-known');
+    expect(request).toHaveBeenLastCalledWith('/v2/watch-review/item', 'PUT', {
+        rating: 'admit',
+        actionId: message.actionId,
+    });
 });
 
 test.each([

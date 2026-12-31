@@ -8,6 +8,14 @@ Body: `{ "rating": "good", "actionId": "<client UUID>" }`. New clients must pres
 
 ## Bookmarks and grades
 
+For vocabulary, `admit` returns HTTP 409 with code `watch_already_known`
+if this account marked the same focus known in the same language, even
+at a different cue. Matching trims leading and trailing whitespace.
+This applies to an already scheduled cue and retries of its admission.
+The server preserves the schedule and records no new admission. Saving
+the moment remains available. An explicit `undo_known` on the original
+confirmation removes that constraint.
+
 `save_bookmark` sets `bookmarked` to true. `remove_bookmark` sets it to
 false, including for a retired source. Both preserve the schedule, due
 time, feedback, admission state and dismissal flag. The older `bookmark`

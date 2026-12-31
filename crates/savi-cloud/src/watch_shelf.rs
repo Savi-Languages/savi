@@ -194,6 +194,14 @@ pub(super) fn display_label(text: &str) -> String {
     text.replace("\u{1}\u{1}", "\0")
         .replace("\u{1}\u{2}", "\u{1}")
 }
+// The app can retry a subtitle action after its initial POST. Until then
+// the unsaved bookmark is neither a practice card nor an episode entry.
+fn uncommitted_bookmark(item: &WatchItem) -> bool {
+    item.kind == "bookmark"
+        && item.state == "bookmark"
+        && item.bookmarked == Some(false)
+        && item.feedback.is_none()
+}
 #[cfg(feature = "postgres")]
 pub(super) fn projection(item: &WatchItem) -> Value {
     let (key, title) = identity(item);
@@ -206,6 +214,8 @@ pub(super) fn projection(item: &WatchItem) -> Value {
         "lineStartMs": item.line_start_ms, "createdAtMs": item.created_at_ms,
         "readyAtMs": ready_at(item), "dueAtMs": item.due_at_ms,
         "state": item.state, "dismissed": item.dismissed,
+        "bookmarked": item.bookmarked,
+        "uncommitted": uncommitted_bookmark(item),
         "feedback": item.feedback,
         "learningKind": item.learning_kind, "schedule": item.schedule,
         "admittedAtMs": item.admitted_at_ms,
@@ -287,6 +297,7 @@ impl BrowseQuery {
         for item in items {
             if item.lang != self.lang
                 || item.dismissed
+                || uncommitted_bookmark(&item)
                 || item.feedback.as_deref() == Some("already_known")
                 || known.contains(item.focus.trim())
                 || self.show.as_ref().is_some_and(|s| s != show(&item))

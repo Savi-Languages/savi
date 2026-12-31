@@ -1,4 +1,4 @@
-import { prepareTargets, drainTargetFeedback, drainTargetMines, queueTargetMines } from './target-service';
+import { prepareTargets, drainTargetFeedback, drainTargetMines, queueTargetMines, targetCloud } from './target-service';
 import { storedAccount, currentAccessToken } from '../account';
 import { mineHeardTarget, SaviDaemonHttpError } from '../capture/daemon-client';
 jest.mock('../account', () => ({ storedAccount: jest.fn(), currentAccessToken: jest.fn() }));
@@ -44,6 +44,17 @@ beforeEach(() => {
     };
 });
 const action = { id: 'dismissal', kind: 'target_dismissed_known', lang: 'ja', lemma: '関与', source: 'episode:1:S1E1' };
+it('preserves conflict codes and handles non-JSON conflict responses', async () => {
+    const cloud = await targetCloud('');
+    (global as any).fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ status: 409, ok: false, json: async () => ({ code: 'watch_already_known' }) })
+        .mockResolvedValueOnce({ status: 409, ok: false, json: jest.fn().mockRejectedValue(new Error('invalid')) });
+    const admit = () => cloud.request('/v2/watch-review/test', 'PUT', { rating: 'admit' });
+    await expect(admit()).rejects.toMatchObject({ status: 409, code: 'watch_already_known' });
+    await expect(admit()).rejects.toMatchObject({ status: 409 });
+});
+
 it('keeps a dismissal hidden when its outbox entry drains during a stale target response', async () => {
     data['saviTargetFeedback:dismissal'] = { base: 'https://test.invalid', account: 'alice', action };
     const identity = { mediaType: 'tv', tmdbId: 1, season: 1, episode: 1, title: 'Dark' };

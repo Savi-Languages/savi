@@ -65,7 +65,18 @@ export function reviewEpisodeIdentity(
     title: title || "Saved moments",
   };
 }
+// A subtitle selection is recorded before the user action is committed.
+// Older bookmarks without the independent saved flag still count.
+export function isUncommittedBookmark(item: WatchReviewItem) {
+  return (
+    item.kind === "bookmark" &&
+    item.state === "bookmark" &&
+    item.bookmarked === false &&
+    !item.feedback
+  );
+}
 export function reviewReadyAt(item: WatchReviewItem): number | null {
+  if (isUncommittedBookmark(item)) return null;
   if ((item.state ?? "scheduled") === "scheduled") return item.dueAtMs;
   return item.kind === "discovery" ? null : 0;
 }
@@ -119,6 +130,7 @@ function indexLanguage(items: readonly WatchReviewItem[], lang: string) {
     if (
       item.lang !== lang ||
       item.dismissed ||
+      isUncommittedBookmark(item) ||
       item.feedback === "already_known" ||
       known.has(item.focus.trim())
     )

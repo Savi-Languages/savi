@@ -7,7 +7,10 @@ import type { TargetEpisode, TargetFeedback, TargetPreparation, TargetWord } fro
 
 const OUTBOX = 'saviTargetFeedback:';
 export class TargetCloudHttpError extends Error {
-    constructor(readonly status: number) {
+    constructor(
+        readonly status: number,
+        readonly code?: string
+    ) {
         super(`Target words unavailable (${status})`);
     }
 }
@@ -30,7 +33,18 @@ export async function targetCloud(cloudUrl: string) {
                 headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
-            if (!res.ok) throw new TargetCloudHttpError(res.status);
+            if (!res.ok) {
+                let code: unknown;
+                if (res.status === 409) {
+                    try {
+                        code = (await res.json())?.code;
+                    } catch {
+                        // An older server or proxy can send a plain conflict.
+                    }
+                    await check();
+                }
+                throw new TargetCloudHttpError(res.status, typeof code === 'string' ? code : undefined);
+            }
             const value = await res.json();
             await check();
             return value;

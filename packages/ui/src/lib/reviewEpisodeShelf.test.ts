@@ -33,6 +33,40 @@ function capture(
   };
 }
 
+it("hides incomplete subtitle actions while retaining real practice", () => {
+  const pending = capture("pending", "Interrupted", {
+    bookmarked: false,
+    focus: "猫",
+    reason: "Saved while watching",
+  });
+  const scheduled = capture("scheduled", "Learning", {
+    bookmarked: false,
+    state: "scheduled",
+  });
+  const bookmark = capture("save", "Saved", { bookmarked: true });
+  const candidate = capture("candidate", "Candidate", {
+    state: "candidate",
+    kind: "hover",
+    bookmarked: false,
+  });
+  const legacy = capture("legacy", "Legacy");
+  const rows = [pending, scheduled, bookmark, candidate, legacy];
+  for (const all of [false, true]) {
+    const page = legacyShelfPage(rows, { ...query, limit: 24, all }, 10);
+    expect(page.episodes.map((group) => group.title).sort()).toEqual([
+      "Candidate",
+      "Learning",
+      "Legacy",
+      "Saved",
+    ]);
+  }
+  const episode = reviewEpisodeIdentity(pending).key;
+  const scope = { ...query, episode, show: pending.show };
+  expect(legacyShelfPage(rows, scope, 10).items).toEqual([]);
+  const retried = [{ ...pending, bookmarked: true }];
+  expect(legacyShelfPage(retried, scope, 10).items).toEqual(retried);
+});
+
 it(
   "joins only matching numbered episodes " +
     "and keeps the original recording IDs",

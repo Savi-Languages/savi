@@ -23,6 +23,7 @@ import { api, queue } from "../../lib/instances";
 import { episodeContact } from "../../lib/vocabularyEvidence";
 
 import {
+  isUncommittedBookmark,
   type ShelfEpisode,
   type ShelfPage,
 } from "../../lib/reviewEpisodeShelf";
@@ -156,6 +157,7 @@ export function useWatchingReviewSession(
     (i) =>
       i.lang === lang &&
       !i.dismissed &&
+      !isUncommittedBookmark(i) &&
       i.feedback !== "already_known" &&
       !knownFocuses.has(i.focus.trim()),
   );

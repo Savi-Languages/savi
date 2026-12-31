@@ -272,4 +272,10 @@ pub(super) const MIGRATIONS: &[(&str, &str)] = &[
         "0045_episode_recall.sql",
         include_str!("../../migrations/0045_episode_recall.sql"),
     ),
+    (
+        "0046_watch_review_pending_bookmarks.sql",
+        include_str!(
+            "../../migrations/0046_watch_review_pending_bookmarks.sql"
+        ),
+    ),
 ];
