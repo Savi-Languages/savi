@@ -33,7 +33,17 @@ export function savedPassages(
       return searchKey(
         [title, book.author, label, line?.text].join(" "),
       ).includes(needle)
-        ? [{ id: book.id, lang: book.lang, title, index, label, line }]
+        ? [
+            {
+              id: book.id,
+              version: book.version,
+              lang: book.lang,
+              title,
+              index,
+              label,
+              line,
+            },
+          ]
         : [];
     });
   });

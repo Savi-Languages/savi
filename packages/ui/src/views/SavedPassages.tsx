@@ -1,6 +1,7 @@
 import SavedSourceActions from "./SavedSourceActions";
 import { exactSavedLine, savedPassages } from "../lib/savedSources";
 import type { ReadingDocument } from "../lib/reading";
+import { capturedReading } from "../lib/readingMarks";
 import {
   ReadingRepository,
   readingAccountScope,
@@ -14,7 +15,7 @@ import LoadingLabel from "./LoadingLabel";
 import { usePageSnapshot } from "../lib/usePageSnapshot";
 import EncounterHistory from "./EncounterHistory";
 import { useHistorySources, useHistorySource } from "../lib/useHistorySources";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { WatchReviewItem } from "../lib/watchReview";
 import { Glyph } from "../coast/studio/Glyph";
 import ReadingDialog from "./ReadingDialog";
@@ -28,11 +29,19 @@ import "../coast/home.css";
 
 function Passages({ query }: { query: string }) {
   const lang = useAppLang();
-  const { books, error } = useReadingSummaries();
+  const { books, error, onlineOnly } = useReadingSummaries();
   const repo = useMemo(() => new ReadingRepository(), []);
   const [docs, update] = useState(new Map<string, ReadingDocument>());
   const [issue, report] = useState("");
   const [limit, more] = useState(24);
+  const selection = useRef(0);
+  const missing = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    report("");
+    return () => {
+      selection.current++;
+    };
+  }, [lang, query, error]);
   useEffect(() => {
     let active = true;
     async function read() {
@@ -66,22 +75,45 @@ function Passages({ query }: { query: string }) {
         <LoadingLabel>Loading saved passages…</LoadingLabel>
       </p>
     );
+  const online = new Set(onlineOnly?.map((book) => book.id));
   const saved = savedPassages(
-    books.filter((book) => matchesLanguage(book.lang, lang)),
+    [...books, ...(onlineOnly ?? [])].filter((book) =>
+      matchesLanguage(book.lang, lang),
+    ),
     docs,
     query,
   );
   async function open(row: (typeof saved)[number]) {
+    const request = ++selection.current;
+    const key = row.id + ":" + row.index;
+    const current = () =>
+      request === selection.current && repo.scope === readingAccountScope();
     report("");
     try {
-      const doc =
-        (await repo.cachedDocument(row.id)) ??
-        (await repo.open(row.id)).record.document;
-      if (repo.scope !== readingAccountScope() || doc.id !== row.id) return;
+      // An open can cache the document even if its mark is gone. A retry
+      // must check the mark again instead of trusting that cached copy.
+      const cached = missing.current.has(key)
+        ? undefined
+        : await repo.cachedRecord(row.id);
+      if (!current()) return;
+      const record = cached ?? (await repo.open(row.id)).record;
+      if (!current()) return;
+      const doc = record.document;
+      // A downloaded book can predate the shelf. Capture marks also sync
+      // independently from the document revision.
+      const authoritative =
+        !cached || (!capturedReading(doc) && record.version >= row.version);
+      if (authoritative && !record.progress.bookmarks.includes(row.index)) {
+        missing.current.add(key);
+        throw Error("Bookmark removed");
+      }
+      if (doc.id !== row.id) throw Error("Source changed");
+      missing.current.delete(key);
       const text = row.line?.text ?? doc.sentences[row.index]?.text;
       navigate(exactSavedLine(doc, row.index, text, false));
     } catch {
-      report("Source unavailable. Reconnect or restore it and retry.");
+      if (request === selection.current)
+        report("Source unavailable. Reconnect or restore it and retry.");
     }
   }
   return (
@@ -99,6 +131,7 @@ function Passages({ query }: { query: string }) {
           <span>
             {row.line ? row.title + " · " : ""}
             {row.label}
+            {online.has(row.id) && " · Online only"}
           </span>
         </button>
       ))}

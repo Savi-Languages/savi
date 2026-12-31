@@ -60,6 +60,9 @@ export function createReadingQaFixture() {
   ) ?? [makeRecord()];
   if (coastHome && records.length === 1) {
     const first = records[0];
+    if (fixtureOptions.has("longSavedTitle"))
+      first.document.title =
+        "夕暮れの灯台と遠くの海を眺めながら歩いた長い夏の思い出";
     first.document.author = "海辺の手紙 · S1 E1";
     first.progress = {
       ...first.progress,

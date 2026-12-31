@@ -213,7 +213,9 @@ function SearchResults({ lang, close }: { lang: string; close: () => void }) {
       )}
       {error && <p role="alert">Library search unavailable.</p>}
       {entries("Saved words", words, true)}
-      {search.pending && <p role="status">Searching on this device…</p>}
+      {search.pending && (!error || books) && (
+        <p role="status">Searching on this device…</p>
+      )}
       {search.incomplete && (
         <p role="alert">
           Some local recordings are unavailable.{" "}

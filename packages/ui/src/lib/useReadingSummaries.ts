@@ -2,7 +2,7 @@ import { usePageSnapshot } from "../lib/usePageSnapshot";
 import { useEffect, useState } from "react";
 import { useLibraryRevision } from "./libraryRevision";
 import type { ReadingSummary } from "./reading";
-import { ReadingRepository } from "./readingRepository";
+import { ReadingRepository, readingAccessDenied } from "./readingRepository";
 
 export function useReadingSummaries() {
   const revision = useLibraryRevision();
@@ -11,6 +11,9 @@ export function useReadingSummaries() {
     undefined,
   );
   const [error, setError] = useState(false);
+  // Index-only titles can identify a saved location, but are not readable
+  // books. Keep them out of the shared library preview.
+  const [onlineOnly, setOnlineOnly] = useState<ReadingSummary[]>();
   useEffect(() => {
     let active = true;
     async function readLibrary() {
@@ -22,16 +25,20 @@ export function useReadingSummaries() {
       (result) => {
         if (active) {
           setError(false);
+          setOnlineOnly(result.onlineOnly);
           setBooks(result.books);
         }
       },
-      () => {
-        if (active) setError(true);
+      (failure) => {
+        if (!active) return;
+        setOnlineOnly(undefined);
+        if (readingAccessDenied(failure)) setBooks(undefined);
+        setError(true);
       },
     );
     return () => {
       active = false;
     };
   }, [revision]);
-  return { books, error };
+  return { books, error, onlineOnly };
 }

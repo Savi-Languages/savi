@@ -95,6 +95,7 @@ export function serveReadingCoast(
   }
   if (
     fixtureOptions.get("failReading") === "offline" &&
+    document.documentElement.dataset.qaReadingRestored !== "true" &&
     (path === "/v2/reading" || path.startsWith("/v2/reading/"))
   )
     throw new TypeError("Reading fixture is offline");

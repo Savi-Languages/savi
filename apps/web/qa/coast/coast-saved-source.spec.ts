@@ -161,6 +161,60 @@ test("moment retries preserve flags and source time", async ({
     ),
   ).toEqual(["POST", "POST", "remove_bookmark", "save_bookmark"]);
 });
+test("Saved keeps offline locations and retries on reconnect", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(
+    (dark) => localStorage.setItem("soak.appearance", dark ? "dark" : "light"),
+    info.project.name === "desktop",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const open = async (offline: boolean) => {
+    await page.goto(
+      "/qa/reading.html?library&coastHome&longSavedTitle" +
+        (offline ? "&failReading=offline" : ""),
+      { waitUntil: "commit" },
+    );
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("button", { name: "Stats" })
+      .click({ timeout: 40000 });
+    await button("Saved").click();
+    await button("Passages").click();
+  };
+  const list = page.getByRole("region", { name: "Saved passages" });
+  const marks = list.getByRole("button", { name: /Passage [24]/ });
+  const fourth = list.getByRole("button", { name: /Passage 4/ });
+  await open(false);
+  await expect(marks).toHaveCount(2);
+  await open(true);
+  await page
+    .getByRole("searchbox", { name: "Search words or titles" })
+    .fill("灯台");
+  await expect(marks).toHaveCount(2);
+  await expect(fourth).toContainText("Online only");
+  await fourth.press("Enter");
+  await expect(list.getByRole("alert")).toContainText("Reconnect");
+  await expect(list.getByRole("button", { name: /Online only/ })).toHaveCount(
+    2,
+  );
+  expect(
+    await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath("saved-offline.png") });
+  await page.evaluate(() => {
+    document.documentElement.dataset.qaReadingRestored = "true";
+    window.dispatchEvent(new Event("online"));
+  });
+  await fourth.click();
+  await expect(button("Open passage 4")).toBeInViewport();
+  await button("Book options").click();
+  await button("Book contents").click();
+  await expect(page.getByLabel("Go to passage")).toHaveValue("4");
+});
+
 test("shelf display choices persist together for this profile", async ({
   page,
 }) => {
