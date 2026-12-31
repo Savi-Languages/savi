@@ -10,11 +10,21 @@
   border-bottom: 1px solid var(--color-border);
 }
 .connection-help details p {
-  padding: 0 12px 14px;
+  padding: 12px 12px 0;
 }
 .connection-help summary {
-  grid-template-columns: 40px 1fr auto;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
   padding: 12px 0;
+}
+.connection-help summary::after {
+  content: "";
+  border-radius: 0;
+  background: none;
+}
+.connection-help details[open] > summary::after {
+  content: "";
+  transform: rotate(45deg);
 }
 .connection-help .settings-entry svg {
   width: 40px;
@@ -31,6 +41,10 @@
   display: block;
   font-weight: 400;
   color: var(--color-muted);
+}
+.connection-help time {
+  display: inline-block;
+  max-width: 100%;
 }
 .connection-help button {
   display: flex;

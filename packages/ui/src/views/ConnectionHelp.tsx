@@ -4,6 +4,7 @@ import { api } from "../lib/instances";
 import { pendingProgress } from "../lib/accountProgress";
 import { withRequestTimeout } from "../lib/requestTimeout";
 import { optionalAccountSubject } from "../lib/accountSubject";
+import { useStudyAccountRevision } from "../lib/studyAccountRevision";
 import Icon from "./Icon";
 import "./connectionHelp.css";
 
@@ -50,49 +51,59 @@ const services = {
 };
 type Service = keyof typeof services;
 
+// Retain only completed check times while the app is open. Pending counts
+// and service outcomes belong to the mounted panel, never another session.
+const checkedAt = new Map<string, Date>();
+
 function ServiceCheck({
   id,
+  owner,
   offline,
   revision,
 }: {
   id: Service;
+  owner: string | null;
   offline: boolean;
   revision: number;
 }) {
   const service = services[id];
+  const key = owner && owner + id;
   const [attempt, retry] = useState(0);
   const [result, finish] = useState<{ label: string; at: Date }>();
   const [busy, checking] = useState(true);
   useEffect(() => {
     if (offline) return;
     let active = true;
+    function complete(label: string) {
+      if (!active) return;
+      const at = new Date();
+      if (key) {
+        checkedAt.delete(key);
+        checkedAt.set(key, at);
+        if (checkedAt.size > 32)
+          checkedAt.delete(checkedAt.keys().next().value!);
+      }
+      finish({ label, at });
+      checking(false);
+    }
     checking(true);
-    void withRequestTimeout(service.check)
-      .then(
-        (label) => {
-          if (active) finish({ label, at: new Date() });
-        },
-        (error) => {
-          if (!active) return;
-          const expired = error instanceof ApiError && error.status === 401;
-          finish({
-            label: expired
-              ? "Sign-in expired"
-              : navigator.onLine
-                ? "Unavailable"
-                : "Offline",
-            at: new Date(),
-          });
-        },
-      )
-      .finally(() => {
-        if (active) checking(false);
-      });
+    void withRequestTimeout(service.check).then(complete, (error) => {
+      const expired = error instanceof ApiError && error.status === 401;
+      complete(
+        expired
+          ? "Sign-in expired"
+          : navigator.onLine
+            ? "Unavailable"
+            : "Offline",
+      );
+    });
     return () => {
       active = false;
     };
-  }, [service, offline, attempt, revision]);
+  }, [service, offline, attempt, revision, key]);
   const state = offline ? "Offline" : busy ? "Checking…" : result?.label;
+  // Settings can stay mounted while Account runs a more recent check.
+  const last = offline && key ? (checkedAt.get(key) ?? result?.at) : result?.at;
   const ok =
     state === "Connected" ||
     state === "Configured" ||
@@ -104,14 +115,14 @@ function ServiceCheck({
         <span>
           {service.name}
           <small role="status">{state}</small>
-          {result && (
+          {last ? (
             <small>
               Last checked{" "}
-              <time dateTime={result.at.toISOString()}>
-                {result.at.toLocaleTimeString()}
-              </time>
+              <time dateTime={last.toISOString()}>{last.toLocaleString()}</time>
             </small>
-          )}
+          ) : offline ? (
+            <small>Not checked yet</small>
+          ) : null}
         </span>
       </summary>
       <p>
@@ -138,10 +149,9 @@ function ServiceCheck({
 export default function ConnectionHelp({ drive }: { drive: boolean }) {
   const [revision, retry] = useState(0);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const owner = JSON.stringify([
-    api.baseUrl,
-    optionalAccountSubject(api.token),
-  ]);
+  const accountRevision = useStudyAccountRevision();
+  const subject = optionalAccountSubject(api.token);
+  const owner = subject ? JSON.stringify([api.baseUrl, subject]) : null;
   useEffect(() => {
     const change = () => setOffline(!navigator.onLine);
     window.addEventListener("online", change);
@@ -161,8 +171,9 @@ export default function ConnectionHelp({ drive }: { drive: boolean }) {
       {(Object.keys(services) as Service[]).map((id) =>
         id === "library" && !drive ? null : (
           <ServiceCheck
-            key={owner + id}
+            key={accountRevision + id}
             id={id}
+            owner={owner}
             offline={offline}
             revision={revision}
           />
