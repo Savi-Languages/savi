@@ -3,6 +3,7 @@
 // and hover-dict already imports word-panel — sharing it either way round would
 // close an import cycle.
 
+import { uniqueReading } from '@savi/shared/japanese-reading';
 import { SaviDictEntry, SaviToken } from '../capture/daemon-client';
 
 /** The reading to print beside the headword we actually SHOW.
@@ -17,18 +18,15 @@ import { SaviDictEntry, SaviToken } from '../capture/daemon-client';
  *  A kana headword (しかし) needs no reading at all — hence the `!== term` guard,
  *  which also covers entries whose kanji list is empty. */
 export function headwordReading(term: string, token: SaviToken, entries: SaviDictEntry[]): string | undefined {
-    const reading = token.text === term ? token.reading || uniqueReading(term, entries) : lemmaReading(term, entries);
+    const reading =
+        token.text === term
+            ? token.reading?.trim() ||
+              uniqueReading(
+                  term,
+                  entries.filter((entry) => entry.kanji.includes(term))
+              )
+            : lemmaReading(term, entries);
     return reading && reading !== term ? reading : undefined;
-}
-
-function uniqueReading(term: string, entries: SaviDictEntry[]): string | undefined {
-    const readings = new Set(
-        entries
-            .filter((entry) => entry.kanji.includes(term))
-            .flatMap((e) => e.readings)
-            .filter(Boolean)
-    );
-    if (readings.size === 1) return [...readings][0];
 }
 
 /** Keep a conjugated reading beside the spelling it belongs to. */

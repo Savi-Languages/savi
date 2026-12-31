@@ -5,6 +5,7 @@
 // lives HERE (behind a deliberate tap) so it can never delay or destabilize the
 // hover popup. Inline-styled + appended to document.body, like the toast/popup.
 import { hostOverlay } from '@/services/top-layer';
+import { readingNote } from '@savi/shared/japanese-reading';
 import { SaviDictEntry, SaviKanjiFull, SaviKanjiInfo, SaviToken } from '../capture/daemon-client';
 import { headwordReading, surfaceLabel } from './headword';
 import { SaviAiUnavailable } from '../messages';
@@ -75,6 +76,16 @@ export class SaviWordPanel {
             const form = document.createElement('div');
             form.textContent = spoken;
             scroll.appendChild(form);
+        }
+
+        // The lemma may have a different reading from the selected subtitle.
+        const reading = input.term === input.token.text ? headReading : input.token.reading;
+        const note = readingNote(input.token.text, reading);
+        if (note) {
+            const help = document.createElement('p');
+            Object.assign(help.style, { margin: '8px 0', color: '#d6dbe2', font: 'inherit' });
+            help.textContent = note;
+            scroll.appendChild(help);
         }
 
         // Full dictionary entry (more generous than the hover popup).

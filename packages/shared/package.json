@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./engagement-clock": "./src/engagementClock.ts",
+    "./japanese-reading": "./src/japaneseReading.ts",
     "./speech-stats": "./src/speechStats.ts"
   },
   "scripts": {
