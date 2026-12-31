@@ -101,6 +101,7 @@ test("light inbox shows long sources and dates offline", async ({
   await page.screenshot({ path: info.outputPath("light-list.png") });
   await row.press("Enter");
   await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page.getByRole("heading", { name })).toBeFocused();
   await expect(page.locator(".coast-inbox time")).toBeInViewport();
   await expect(page.getByText(/00:00:01,000/)).toBeVisible();
   expect(
@@ -109,6 +110,9 @@ test("light inbox shows long sources and dates offline", async ({
     ),
   ).toBe(true);
   await page.screenshot({ path: info.outputPath("light-review.png") });
+  await page.getByRole("button", { name: "Keep in inbox" }).press("Enter");
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
 });
 
 test("unreadable files can be retried or removed before saving", async ({

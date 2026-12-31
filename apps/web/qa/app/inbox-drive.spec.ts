@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { sampleAudio } from "../sampleAudio";
 
 function syntheticDrive() {
   let uploads = 0;
@@ -142,6 +143,51 @@ test("two inboxes transfer one approved item after reconnect", async ({
     await expect(entry).toHaveCount(0);
     expect(drive.downloads()).toBe(1);
     expect(drive.uploads()).toBe(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a received memo plays before the learner chooses transcription", async ({
+  page,
+  browser,
+}) => {
+  const drive = syntheticDrive();
+  await drive.open(page);
+  await page.getByLabel("Choose a file").setInputFiles({
+    name: "Synthetic memo.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from(await sampleAudio(4).arrayBuffer()),
+  });
+  await expect(page.getByText("Pending (1)")).toBeVisible();
+  await enable(page);
+  await page.getByRole("button", { name: /^Synthetic memo/ }).click();
+  await expect(page.getByText(/Sync the entire original audio/)).toBeVisible();
+  expect(drive.uploads()).toBe(0);
+  await button(page, "Upload this item").click();
+  await expect(page.getByText(/Saved to Drive\./)).toBeVisible();
+
+  const context = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+  });
+  try {
+    const receiver = await context.newPage();
+    await drive.open(receiver);
+    await enable(receiver);
+    await receiver.getByRole("button", { name: /Open from Drive/ }).click();
+    const audio = receiver.locator(".coast-inbox audio");
+    await expect(audio).toHaveJSProperty("paused", true);
+    await button(receiver, "Play preview").click();
+    await expect(audio).toHaveJSProperty("duration", 4);
+    await expect
+      .poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime))
+      .toBeGreaterThan(0);
+    await button(receiver, "Stop preview").click();
+    await expect(audio).toHaveJSProperty("paused", true);
+    await button(receiver, "Review import").click();
+    await expect(button(receiver, "Transcribe and preview")).toBeEnabled();
+    expect(drive.uploads()).toBe(1);
+    expect(drive.downloads()).toBe(1);
   } finally {
     await context.close();
   }

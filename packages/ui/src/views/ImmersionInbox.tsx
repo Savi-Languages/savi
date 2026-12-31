@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -74,6 +75,25 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   const refreshList = useCallback(() => reload.current?.(), []);
   const transfers = useInboxDrive(store, refreshList);
   const busy = saving || transfers.working;
+  const title = useRef<HTMLHeadingElement>(null);
+  const inbox = useRef<HTMLElement>(null);
+  const previous = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (selection) {
+      previous.current = selection.item.id;
+      // The dialog keeps its scroll offset when replacing a long list.
+      title.current?.focus({ preventScroll: true });
+      title.current?.scrollIntoView?.({ block: "start", behavior: "instant" });
+    } else if (previous.current) {
+      const rows = inbox.current?.querySelectorAll("button[data-inbox-row]");
+      const row = Array.from(rows ?? []).find(
+        (node) => node.getAttribute("data-inbox-row") === previous.current,
+      );
+      if (row instanceof HTMLButtonElement) row.focus();
+      previous.current = null;
+    }
+  }, [selection, initial]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -164,10 +184,12 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
   }
   return (
     <ReadingDialog page title="Immersion inbox" onClose={back}>
-      <section className="coast-inbox">
+      <section className="coast-inbox" ref={inbox}>
         {selection ? (
           <>
-            <h3>{selection.item.title}</h3>
+            <h3 ref={title} tabIndex={-1}>
+              {selection.item.title}
+            </h3>
             <small>
               <Captured at={selection.item.at} />
             </small>
@@ -309,6 +331,7 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
               <article key={item.id}>
                 <button
                   className="coast-sheet-row"
+                  data-inbox-row={item.id}
                   disabled={busy}
                   onClick={() => void run(() => show(item))}
                 >
