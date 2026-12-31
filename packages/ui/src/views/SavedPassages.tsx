@@ -5,8 +5,8 @@ import {
   ReadingRepository,
   readingAccountScope,
 } from "../lib/readingRepository";
-import { isSaved } from "../lib/watchReview";
-import { sourceKey, studyProgress } from "../lib/studyProgress";
+import { useSavedItems } from "./useSavedItems";
+import { sourceKey } from "../lib/studyProgress";
 import { searchKey } from "../lib/transcriptSearch";
 import Picker from "./Picker";
 import LoadMore from "./LoadMore";
@@ -15,7 +15,7 @@ import { usePageSnapshot } from "../lib/usePageSnapshot";
 import EncounterHistory from "./EncounterHistory";
 import { useHistorySources, useHistorySource } from "../lib/useHistorySources";
 import { useState, useEffect, useMemo } from "react";
-import { watchReviewRequest, type WatchReviewItem } from "../lib/watchReview";
+import type { WatchReviewItem } from "../lib/watchReview";
 import { Glyph } from "../coast/studio/Glyph";
 import ReadingDialog from "./ReadingDialog";
 import ReviewCardDetails from "./ReviewCardDetails";
@@ -338,52 +338,6 @@ function SavedLibrary({ lang }: { lang: string }) {
   );
 }
 
-export function useSavedItems(lang: string, savedOnly = false) {
-  const [items, setItems] = usePageSnapshot<WatchReviewItem[] | undefined>(
-    (savedOnly ? "bookmarks:" : "saved:") + lang,
-    undefined,
-  );
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const request = new AbortController();
-    setFailed(false);
-    void watchReviewRequest<{ items: WatchReviewItem[] }>(
-      savedOnly ? "?saved=true" : "",
-      "GET",
-      undefined,
-      request.signal,
-    )
-      .then((data) => {
-        if (!request.signal.aborted)
-          setItems(
-            data.items
-              .filter(
-                (i) =>
-                  matchesLanguage(i.lang, lang) &&
-                  (savedOnly
-                    ? isSaved(i)
-                    : isSaved(i) || (!i.dismissed && i.state === "scheduled")),
-              )
-              .sort((a, b) => b.createdAtMs - a.createdAtMs),
-          );
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setFailed(true);
-      });
-    return () => request.abort();
-  }, [lang, retry, savedOnly]);
-  async function remove(item: WatchReviewItem) {
-    const store = studyProgress();
-    const key = sourceKey(item);
-    const copies = items?.filter((i) => sourceKey(i) === key && isSaved(i));
-    for (const row of copies?.length ? copies : [item])
-      await store.write(row, "remove_bookmark");
-    setItems(items?.filter((i) => sourceKey(i) !== key));
-    setRetry((v) => v + 1);
-  }
-  return { items, failed, retry, setRetry, remove };
-}
 export function SavedDetail({
   items,
   selected,

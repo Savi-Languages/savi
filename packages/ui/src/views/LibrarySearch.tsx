@@ -18,7 +18,8 @@ import { useReadingSummaries } from "../lib/useReadingSummaries";
 import type { WatchReviewItem } from "../lib/watchReview";
 import ChoiceGroup from "../coast/ChoiceGroup";
 import { Glyph } from "../coast/studio/Glyph";
-import { useSavedItems, SavedDetail } from "./SavedPassages";
+import { SavedDetail } from "./SavedPassages";
+import { useSavedItems } from "./useSavedItems";
 import "../coast/search.css";
 
 const sections = ["All", "Books", "Shows", "Words", "Lines"] as const;

@@ -103,6 +103,141 @@ const untimedItem = {
     lineEndMs: 0,
 };
 
+const timedItem = {
+    ...untimedItem,
+    episodeId: 'netflix:37',
+    textTiming: 'timed',
+    lineStartMs: 500,
+    lineEndMs: 1800,
+};
+const entries = () => Object.keys(pending).filter((key) => key.startsWith('saviWatchInterest:'));
+function enqueue(item: typeof timedItem) {
+    pending['saviWatchInterest:fixture'] = { base: 'local', account: 'a', item };
+}
+test.each([timedItem, untimedItem])('restores a removed $textTiming moment without rescheduling it', async (item) => {
+    enqueue(item);
+    request.mockImplementation(async (path: string, method: string) => {
+        if (path === '/v2/settings') return { settings: {} };
+        return { ...item, id: 'saved/id', bookmarked: method === 'PUT' };
+    });
+    await drainWatchInterest('local');
+    expect(request).toHaveBeenCalledWith('/v2/watch-review/saved%2Fid', 'PUT', {
+        rating: 'save_bookmark',
+        actionId: expect.any(String),
+    });
+    expect(entries()).toHaveLength(0);
+});
+test('accepts a fresh explicit save while an earlier restoration is waiting for retry', async () => {
+    const ids: string[] = [];
+    request.mockImplementation(async (path: string, method: string, body: { actionId: string }) => {
+        if (path === '/v2/settings') return { settings: {} };
+        if (method === 'PUT') {
+            ids.push(body.actionId);
+            if (ids.length === 1) throw Error('lost reply');
+        }
+        return { ...timedItem, id: 'row', bookmarked: method === 'PUT' };
+    });
+    await queueWatchInterest('local', 'a', timedItem);
+    await drainWatchInterest('local');
+    expect(pending[entries()[0]].retryAt).toBeGreaterThan(Date.now());
+    await drainWatchInterest('local');
+    expect(ids).toHaveLength(1);
+    await queueWatchInterest('local', 'a', timedItem);
+    await drainWatchInterest('local');
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(entries()).toHaveLength(0);
+});
+test('does not rewrite an existing bookmark or a paused hover', async () => {
+    enqueue(timedItem);
+    pending['saviWatchInterest:hover'] = { base: 'local', account: 'a', item: { ...timedItem, kind: 'hover' } };
+    request.mockImplementation(async (path: string, _method: string, item: typeof timedItem) => {
+        if (path === '/v2/settings') return { settings: { saviSavePausedHovers: { value: true } } };
+        return { ...item, id: 'row', bookmarked: item.kind === 'bookmark' };
+    });
+    await drainWatchInterest('local');
+    expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(2);
+    expect(request.mock.calls.some(([, method]) => method === 'PUT')).toBe(false);
+    expect(entries()).toHaveLength(0);
+});
+test('keeps the same restoration intent across a lost reply and a delayed retry', async () => {
+    enqueue(timedItem);
+    const ids: string[] = [];
+    request.mockImplementation(async (path: string, method: string, body: { actionId: string }) => {
+        if (path === '/v2/settings') return { settings: {} };
+        if (method === 'PUT') {
+            ids.push(body.actionId);
+            if (ids.length === 1) throw Error('offline');
+        }
+        return { ...timedItem, id: 'row', bookmarked: method === 'PUT' };
+    });
+    await drainWatchInterest('local');
+    expect(entries()).toHaveLength(1);
+    const key = entries()[0];
+    expect(pending[key].retryAt).toBeGreaterThan(Date.now());
+    await drainWatchInterest('local');
+    expect(ids).toHaveLength(1);
+    pending[key].retryAt = 0;
+    await drainWatchInterest('local');
+    expect(ids).toEqual([expect.any(String), ids[0]]);
+    expect(entries()).toHaveLength(0);
+    enqueue(timedItem);
+    await drainWatchInterest('local');
+    expect(ids[2]).toEqual(expect.any(String));
+    expect(ids[2]).not.toBe(ids[0]);
+});
+test('finishes a superseded retry without undoing a later removal or blocking a fresh save', async () => {
+    enqueue(timedItem);
+    const ids: string[] = [];
+    request.mockImplementation(async (path: string, method: string, body: { actionId: string }) => {
+        if (path === '/v2/settings') return { settings: {} };
+        if (method === 'PUT') {
+            ids.push(body.actionId);
+            if (ids.length === 1) throw Error('reply lost');
+        }
+        return { ...timedItem, id: 'row', bookmarked: ids.length === 3 };
+    });
+    await drainWatchInterest('local');
+    pending[entries()[0]].retryAt = 0;
+    await drainWatchInterest('local');
+    expect(entries()).toHaveLength(0);
+    expect(ids).toEqual([expect.any(String), ids[0]]);
+    enqueue(timedItem);
+    await drainWatchInterest('local');
+    expect(ids[2]).toEqual(expect.any(String));
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(entries()).toHaveLength(0);
+});
+test.each(['account', 'line', 'focus', 'time', 'confirmation'])(
+    'does not lose the intent after a changed %s',
+    async (change) => {
+        enqueue(timedItem);
+        let active = true;
+        const check = async () => {
+            if (!active) throw Error('Account changed');
+        };
+        (targetCloud as jest.Mock).mockResolvedValue({ user: 'a', check, request });
+        request.mockImplementation(async (path: string, method: string) => {
+            if (path === '/v2/settings') return { settings: {} };
+            if (change === 'account') active = false;
+            if (method === 'PUT') return { ...timedItem, id: 'another', bookmarked: true };
+            return {
+                ...timedItem,
+                id: 'row',
+                bookmarked: false,
+                ...(change === 'line' && { lineText: '違う' }),
+                ...(change === 'time' && { lineStartMs: 3000 }),
+                ...(change === 'focus' && { focus: '別' }),
+            };
+        });
+        await drainWatchInterest('local');
+        expect(entries()).toHaveLength(1);
+        expect(request.mock.calls.filter(([, method]) => method === 'PUT')).toHaveLength(
+            change === 'confirmation' ? 1 : 0
+        );
+    }
+);
+
 test('queues and retries untimed interests by text, focus, and kind', async () => {
     const focused = { ...untimedItem, focus: '最初' };
     const secondLine = { ...untimedItem, lineText: '次の行' };
@@ -120,10 +255,10 @@ test('queues and retries untimed interests by text, focus, and kind', async () =
     expect(keys).toHaveLength(4);
     for (const key of keys) pending[key].retryAt = Date.now() - 1;
     request.mockClear();
-    request.mockImplementation(async (path: string) =>
+    request.mockImplementation(async (path: string, _method: string, item: typeof untimedItem) =>
         path === '/v2/settings'
             ? { settings: { saviSavePausedHovers: { value: true }, saviImmersionMode: { value: 'explore' } } }
-            : {}
+            : { ...item, id: 'saved' }
     );
     await drainWatchInterest('local');
     const posted = request.mock.calls

@@ -138,11 +138,64 @@ export async function queueWatchInterest(url: string, account: string, item: any
             item.kind,
             ...(untimed ? [item.lineText.trim(), item.focus?.trim() ?? ''] : []),
         ]);
-    if (!(await browser.storage.local.get(key))[key])
+    const pending = (await browser.storage.local.get(key))[key] as { restoreId?: string; retryAt?: number } | undefined;
+    // A deliberate new save during backoff can follow a removal on another
+    // client. Automatic retries still use the original action and deadline.
+    if (!pending || (item.kind === 'bookmark' && pending.restoreId && (pending.retryAt ?? 0) > Date.now()))
         await browser.storage.local.set({ [key]: { base, account, item } });
     void drainWatchInterest(url).catch(() => {});
     return { ok: true };
 }
+type QueuedBookmark = {
+    item: {
+        lang: string;
+        episodeId: string;
+        lineText: string;
+        lineStartMs: number;
+        lineEndMs: number;
+        focus?: string;
+    };
+    restoreId?: string;
+};
+
+async function saveBookmark(cloud: Awaited<ReturnType<typeof targetCloud>>, key: string, row: QueuedBookmark) {
+    const { item } = row;
+    const saved = await cloud.request('/v2/watch-review', 'POST', item);
+    await cloud.check();
+    if (
+        typeof saved?.id !== 'string' ||
+        !saved.id ||
+        saved.lang !== item.lang ||
+        saved.episodeId !== item.episodeId ||
+        saved.lineStartMs !== item.lineStartMs ||
+        saved.lineEndMs !== item.lineEndMs ||
+        saved.lineText?.trim() !== item.lineText.trim() ||
+        (saved.focus ?? '').trim() !== (item.focus ?? '').trim()
+    )
+        throw Error('Saved source changed');
+
+    // Older bookmarks have no independent flag. A duplicate POST can also
+    // return a row whose flag was explicitly cleared in Saved.
+    if (saved.bookmarked === true || (saved.bookmarked == null && saved.kind === 'bookmark' && !saved.dismissed))
+        return;
+    const replay = !!row.restoreId;
+    if (!row.restoreId) {
+        row.restoreId = crypto.randomUUID();
+        await browser.storage.local.set({ [key]: row });
+    }
+    await cloud.check();
+    const result = await cloud.request('/v2/watch-review/' + encodeURIComponent(saved.id), 'PUT', {
+        rating: 'save_bookmark',
+        actionId: row.restoreId,
+    });
+    await cloud.check();
+    if (result?.id !== saved.id) throw Error('Bookmark source changed');
+    // Replaying an applied action returns the current row. A later removal
+    // wins and must not block a new save of this moment.
+    if (replay && result.bookmarked === false) return;
+    if (result.bookmarked !== true) throw Error('Bookmark restoration was not confirmed');
+}
+
 let draining: Promise<void> | undefined;
 export function drainWatchInterest(url: string): Promise<void> {
     if (draining) return draining;
@@ -164,7 +217,8 @@ export function drainWatchInterest(url: string): Promise<void> {
             await cloud.check();
             if (row.retryAt && row.retryAt > Date.now() && (enabled || row.item.kind === 'bookmark')) continue;
             try {
-                if (enabled || row.item.kind === 'bookmark') await cloud.request('/v2/watch-review', 'POST', row.item);
+                if (row.item.kind === 'bookmark') await saveBookmark(cloud, key, row);
+                else if (enabled) await cloud.request('/v2/watch-review', 'POST', row.item);
                 await browser.storage.local.remove(key);
             } catch (error) {
                 if (definitiveClientError(error)) {
