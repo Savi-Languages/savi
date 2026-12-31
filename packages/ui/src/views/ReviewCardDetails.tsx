@@ -1,7 +1,5 @@
-import Icon from "./Icon";
-import ReviewDetailsSheet from "./ReviewDetailsSheet";
-import SubtitleContext from "./SubtitleContext";
-import { speak } from "../lib/speech";
+import EpisodeCardDetails from "./review/EpisodeCardDetails";
+import type { ReactNode } from "react";
 import type { ReadingStudyCache } from "../lib/readingStudyCache";
 import LoadingLabel from "./LoadingLabel";
 import ReviewPromptEditor from "./ReviewPromptEditor";
@@ -49,7 +47,6 @@ export default function ReviewCardDetails({
   studyCache?: ReadingStudyCache;
   studyContext?: string;
 }) {
-  const [detailId, showDetail] = useState<string | null>(null);
   const [screenshot, setScreenshot] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -257,8 +254,34 @@ export default function ReviewCardDetails({
         {display.kanji && <OfflineKanjiDetails term={item.focus} />}
       </div>
     );
-  if (error && !chatFallback)
-    return (
+  const reading = sections.reading?.[0]?.textContent?.trim();
+  const episode = (
+    inline: ReactNode,
+    details?: ReactNode,
+    pitch?: ReactNode,
+  ) => (
+    <EpisodeCardDetails
+      key={JSON.stringify([
+        item.episodeId,
+        item.id,
+        item.lang,
+        item.focus,
+        item.lineText,
+      ])}
+      item={item}
+      display={display}
+      onDisplayChange={onDisplayChange}
+      studyContext={studyContext}
+      inline={inline}
+      reading={reading}
+      pitch={pitch}
+    >
+      {details}
+    </EpisodeCardDetails>
+  );
+  const showEpisode = episodeCard && !kanjiFirst;
+  if (error && !chatFallback) {
+    const unavailable = (
       <>
         {display.kanji && matchesLanguage(item.lang, "ja") && (
           <OfflineKanjiDetails term={item.focus} />
@@ -267,21 +290,27 @@ export default function ReviewCardDetails({
           {kanjiFirst && matchesLanguage(item.lang, "ja")
             ? "Online card details are unavailable."
             : error}{" "}
-          <button
-            className="text-accent"
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            Retry details
-          </button>
+          {matchesLanguage(item.lang, "ja") && (
+            <button
+              className="text-accent"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Retry details
+            </button>
+          )}
         </div>
       </>
     );
-  if (!card)
-    return (
+    return showEpisode ? episode(unavailable) : unavailable;
+  }
+  if (!card) {
+    const loading = (
       <ReviewLoadingIndicator
         label={"Loading saved card and dictionary details…"}
       />
     );
+    return showEpisode ? episode(loading) : loading;
+  }
   const visibleSections = (Object.keys(cardSections) as CardSection[]).filter(
     (k) => display[k] || (k === "meaning" && !item.meaning && !onStudyNotes),
   );
@@ -344,7 +373,6 @@ export default function ReviewCardDetails({
   const inline: CardSection[] = kanjiFirst
     ? ["kanji"]
     : ["reading", "meaning", "kanji"];
-  const reading = sections.reading?.[0]?.textContent?.trim();
   const useFollowUp = episodeCard || insideSheet;
   const extraDetails = (
     <div className="space-y-4">
@@ -404,78 +432,26 @@ export default function ReviewCardDetails({
         .map(renderSection)}
     </div>
   );
+  const visible = inline
+    .filter((key) => visibleSections.includes(key))
+    .map(renderSection);
+  if (showEpisode)
+    return episode(
+      visible,
+      extraDetails,
+      display.pitch && renderSection("pitch"),
+    );
   return (
     <div
       data-episode-details={episodeCard || undefined}
       className="space-y-4 border-t border-border pt-4"
     >
-      {inline.filter((key) => visibleSections.includes(key)).map(renderSection)}
+      {visible}
       {kanjiFirst ? (
         <details open className="reading-study-disclosure">
           <summary>Examples and AI explanation</summary>
           {extraDetails}
         </details>
-      ) : episodeCard ? (
-        <>
-          <button
-            className="episode-detail-trigger"
-            aria-haspopup="dialog"
-            onClick={(event) => {
-              // A WebKit tap can open the sheet without focusing its trigger.
-              event.currentTarget.focus({ preventScroll: true });
-              showDetail(item.id);
-            }}
-          >
-            Card details
-          </button>
-          <ReviewDetailsSheet
-            key={JSON.stringify([
-              item.episodeId,
-              item.id,
-              item.lang,
-              item.focus,
-              item.lineText,
-            ])}
-            open={detailId === item.id}
-            episode
-            display={display}
-            onDisplayChange={onDisplayChange}
-            close={() => showDetail(null)}
-            lang={item.lang}
-            word={item.focus}
-            reading={reading}
-            source={item.episodeTitle || item.show}
-            sentence={item.lineText}
-            context={Array.from(studyContext || item.context?.join("\n") || "")
-              .slice(0, 6000)
-              .join("")}
-            meaning={item.meaning ?? ""}
-          >
-            <div className="review-followup episode-detail-content">
-              <div className="recall-word">
-                <strong lang={item.lang}>{item.focus}</strong>
-                {display.reading && reading && (
-                  <span lang={item.lang}>{reading}</span>
-                )}
-                <button
-                  aria-label="Play word"
-                  onClick={() => speak(reading || item.focus, item.lang)}
-                >
-                  <Icon name="volume" size={18} />
-                </button>
-              </div>
-              {item.meaning && <p>{item.meaning}</p>}
-              {display.pitch && renderSection("pitch")}
-              <h3>{item.episodeTitle}</h3>
-              <SubtitleContext
-                line={item.lineText}
-                lang={item.lang}
-                focus={item.focus}
-              />
-              {extraDetails}
-            </div>
-          </ReviewDetailsSheet>
-        </>
       ) : insideSheet ? (
         extraDetails
       ) : (

@@ -81,23 +81,27 @@ function Details({
       }
       onClose={close}
       footer={
-        <div className="episode-card-question">
-          <QuestionPanel
-            conversation={conversation}
-            primary
-            episode={source}
-            reading={selected === word ? reading : undefined}
-            input={{
-              lang,
-              sentence,
-              context: context || sentence,
-              selected,
-              offset: match?.[0].length,
-              ...(selected !== word ? { headword: word } : {}),
-            }}
-            notes={meaning}
-          />
-        </div>
+        sentence.trim() ? (
+          <div className="episode-card-question">
+            <QuestionPanel
+              conversation={conversation}
+              primary
+              episode={source}
+              reading={selected === word ? reading : undefined}
+              input={{
+                lang,
+                sentence,
+                context: context || sentence,
+                selected,
+                offset: match?.[0].length,
+                ...(selected !== word ? { headword: word } : {}),
+              }}
+              notes={meaning}
+            />
+          </div>
+        ) : (
+          <p>Sentence unavailable. You can still review this word.</p>
+        )
       }
     >
       {options && onDisplayChange && (
