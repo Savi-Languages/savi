@@ -100,12 +100,15 @@ export function recommendation(path) {
   return "Separate pure decisions from state, storage and platform I/O.";
 }
 
-export function violation(path, text) {
+// Short files cannot reach the first review band. Avoid parsing them.
+export function reviewLines(path, text) {
   const lang = language(path);
-  // Avoid loading a grammar for the vast majority of files.
-  if (!lang || text.split(/\r\n?|\n/, LIMIT + 1).length <= LIMIT) return;
-  const lines = codeLines(lang, text);
-  if (lines <= LIMIT) return;
+  if (!lang || text.split(/\r\n?|\n/, 300).length < 300) return;
+  return codeLines(lang, text);
+}
+
+export function violation(path, text, lines = reviewLines(path, text)) {
+  if (lines === undefined || lines <= LIMIT) return;
   return (
     `${path} has ${lines} code lines (limit ${LIMIT}). ` +
     recommendation(path) +

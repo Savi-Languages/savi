@@ -24,4 +24,8 @@ Compatibility: <working case preserved or why it does not apply>
 
 ## Reviewer notes
 
+<!-- Summarize pnpm review:structure and pnpm lint:architecture findings.
+Name shared widget and state owners. Explain retained 100+ line functions,
+splits and any size requests. Review each request, its tests and the exact
+source revision before approving. See docs/development/ci-cd.md#pr-checks. -->
 -

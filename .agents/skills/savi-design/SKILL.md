@@ -7,6 +7,11 @@ description: "Design a Savi feature or refactor that changes a shared contract, 
 
 Use pstack’s architecture and blast-radius passes together with Matt Pocock’s deep modules. Start from the user action. Walk a real caller to the durable effect and back through a second reader. Use Savi’s names and the local ADRs where present. Follow repository workspace rules before making edits.
 
+Apply the [structure rules](../../../AGENTS.md) when choosing boundaries.
+Name the public entry point, one responsibility per module, the owner of
+mutable state and the canonical controls to reuse. Check for circular
+imports. Explain any file that needs a reviewed size exception.
+
 1. State what the learner must still see after a retry or restart. Find the owner of each fact and each copy. Search for indirect readers such as deserializers, existing installations, offline queues and the other apps. Include absence and defaults in the contract. Check what already exists before proposing a new API.
 2. At a shared boundary, sketch two feasible shapes. Compare how much a caller needs to know, where the next policy change would land and how a public test would reach it. Keep one source of policy. Separate platform IO from that policy. For example, start at the shared reader, then trace the actual desktop, browser and mobile adapters. Check the Rust or service boundary only when the call crosses it.
 3. Model meaningful distinctions in a type or transition table when they remove branches. Name identity, lifetime, authorized writers and the operation that commits. For persistent changes decide what happens with existing bytes, a partial write, an older client and a retry. Specify which directions of compatibility the release actually needs.

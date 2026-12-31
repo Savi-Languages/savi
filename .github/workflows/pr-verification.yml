@@ -20,6 +20,8 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Read the description, edit time and head in one snapshot
         env:
@@ -28,13 +30,21 @@ jobs:
         run: |
           gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" \
             -f repo="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
+            -f manifest="${HEAD_SHA}:.github/size-exceptions.json" \
             -f query='
-            query($owner:String!, $repo:String!, $number:Int!) {
+            query(
+              $owner:String!, $repo:String!, $number:Int!, $manifest:String!
+            ) {
               repository(owner:$owner, name:$repo) {
                 pullRequest(number:$number) {
                   author { login ... on User { databaseId } }
                   baseRepository { databaseId }
-                  headRepository { databaseId }
+                  headRepository {
+                    databaseId
+                    sizeExceptions: object(expression: $manifest) {
+                      ... on Blob { text isTruncated }
+                    }
+                  }
                   baseRefName number isDraft state
                   body headRefOid lastEditedAt reviewDecision
                   writers: latestOpinionatedReviews(
@@ -74,8 +84,6 @@ jobs:
           test "$(git hash-object "$policy")" = "$blob"
           echo "SAVI_INSTALL_POLICY=1" >> "$GITHUB_ENV"
       - name: Verify the recording reference and review revision
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/pr-evidence.mjs "$RUNNER_TEMP/pr.json" \
             "$RUNNER_TEMP/reviews.json" "$HEAD_SHA"

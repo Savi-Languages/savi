@@ -17,6 +17,23 @@ Follow [the engineering guide](docs/development/engineering.md) and the
 database structure changes. Keep private data and recordings local. Never
 publish, push, deploy, open a PR or merge into main without authorization.
 
+## Structure rules for every author and subagent
+
+- Read the [structure rules](docs/development/engineering.md#responsibilities-and-readability)
+  before editing. Trace callers, find the canonical widget and reuse it.
+  Give each file one responsibility and each mutable value one owner.
+  Preserve existing design systems, public contracts and platform behavior.
+- Run `pnpm review:structure` and `pnpm lint:architecture`. Report structural
+  findings and justify retained functions of 100 or more body lines. Review
+  functions from 40 lines, nesting beyond three levels and files from 300
+  code lines. At 400, check module boundaries explicitly. Avoid extracting
+  wrappers, forwarding props or cutting files just to meet a number.
+- Keep source files within 500 code lines. If a cohesive file needs an
+  [exception](docs/development/engineering.md#reviewed-exceptions), document
+  the exact revision and tests. Only an independent writer's PR approval
+  can grant it. Never self-approve, grow the cycle baseline, weaken the
+  checks or treat a green local run as approval. Report pending exceptions.
+
 ## Behavior and evidence
 
 - Identify the failing action, the responsible code and a working example.

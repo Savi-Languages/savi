@@ -85,8 +85,8 @@ test("both staged and revision audits use the supplied snapshot", () => {
   }
 });
 
-test("every tracked source file fits the limit", () => {
-  const { checked, errors } = scanLength();
+test("all source fits the limit or has an exact review request", () => {
+  const { checked, errors } = scanLength({ includeUntracked: true });
   assert.ok(checked > 0);
   assert.deepEqual(errors, [], errors.join("\n"));
 });

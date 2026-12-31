@@ -5,6 +5,11 @@ description: "Implement or fix behavior in Savi’s shared UI, clients, storage 
 
 # Build one observable behavior at a time
 
+Apply the [structure rules](../../../AGENTS.md) to every change, including
+delegated work. Reuse the existing widget and state owner. Run
+`pnpm review:structure` and `pnpm lint:architecture`. Explain retained
+risks and identify requests that still need independent approval.
+
 Combine Matt Pocock’s vertical TDD loop with pstack’s test quality checks, Superpowers debugging and Addy Osmani’s migration discipline. Respect the workspace and scope the task gives you.
 
 - Start at the public action and trace the result. For a bug, reproduce it, compare a working neighbor and locate the first divergence. Form one falsifiable explanation. If the feedback loop itself is failing, isolate that first.

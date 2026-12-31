@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
+import { cycleCheck } from "./import-cycles.mjs";
 import { widgetCheck } from "./widget-ownership.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -63,13 +64,31 @@ export function forbidden(file, spec) {
   );
 }
 
-export function imports(file, text, widgets) {
+function moduleSpecifier(node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+    return node.moduleSpecifier;
+  if (
+    ts.isImportEqualsDeclaration(node) &&
+    ts.isExternalModuleReference(node.moduleReference)
+  )
+    return node.moduleReference.expression;
+  if (ts.isImportTypeNode(node)) return node.argument.literal;
+  if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+  )
+    return node.arguments[0];
+}
+
+export function imports(file, text, widgets, cycles) {
   const issues = [];
   const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
   const checkWidget = widgets?.forFile(src, issues);
+  const dependency = cycles?.forFile(src);
   function visit(node) {
     checkWidget?.(node);
-    let arg;
+    const arg = moduleSpecifier(node);
     if (
       ts.isCallExpression(node) &&
       node.expression.getText(src) === "posthog.capture" &&
@@ -77,20 +96,12 @@ export function imports(file, text, widgets) {
       file !== "apps/desktop/src/App.tsx"
     )
       issues.push(file + ": use the shared analytics adapter");
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-      arg = node.moduleSpecifier;
-    if (ts.isExternalModuleReference(node)) arg = node.expression;
-    if (ts.isImportTypeNode(node)) arg = node.argument.literal;
-    if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require"))
-    )
-      arg = node.arguments[0];
-    if (arg && ts.isStringLiteralLike(arg) && forbidden(file, arg.text)) {
-      const { line } = src.getLineAndCharacterOfPosition(arg.getStart(src));
-      issues.push(file + ":" + (line + 1) + ": forbidden import " + arg.text);
+    if (arg && ts.isStringLiteralLike(arg)) {
+      dependency?.(node, arg.text);
+      if (forbidden(file, arg.text)) {
+        const { line } = src.getLineAndCharacterOfPosition(arg.getStart(src));
+        issues.push(`${file}:${line + 1}: forbidden import ${arg.text}`);
+      }
     }
     ts.forEachChild(node, visit);
   }
@@ -113,17 +124,7 @@ export function crateIssues(packages) {
   return issues;
 }
 
-export function scan() {
-  const opts = { cwd: root, windowsHide: true, encoding: "utf8" };
-  const { packages } = JSON.parse(
-    execFileSync(
-      "cargo",
-      ["metadata", "--no-deps", "--format-version=1", "--locked", "--offline"],
-      opts,
-    ),
-  );
-  const issues = crateIssues(packages);
-  const widgets = widgetCheck(ts);
+function* workspaceSources(opts) {
   const files = execFileSync(
     "git",
     [
@@ -141,7 +142,6 @@ export function scan() {
     ],
     opts,
   ).split("\0");
-  let checked = 0;
   for (const file of files) {
     if (
       file !== "package.json" &&
@@ -150,31 +150,51 @@ export function scan() {
       )
     )
       continue;
-    let text;
     try {
-      text = read(file);
+      yield [file, read(file)];
     } catch (e) {
       if (e.code === "ENOENT") continue;
       throw e;
     }
+  }
+}
+
+function packageIssues(file, pkg) {
+  return Object.keys({
+    ...pkg.dependencies,
+    ...pkg.devDependencies,
+    ...pkg.optionalDependencies,
+    ...pkg.peerDependencies,
+  })
+    .filter((spec) => forbidden(file, spec))
+    .map((spec) => file + ": forbidden dependency " + spec);
+}
+
+export function scan() {
+  const opts = { cwd: root, windowsHide: true, encoding: "utf8" };
+  const { packages } = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["metadata", "--no-deps", "--format-version=1", "--locked", "--offline"],
+      opts,
+    ),
+  );
+  const issues = crateIssues(packages);
+  const widgets = widgetCheck(ts);
+  const cycles = cycleCheck(ts);
+  let checked = 0;
+  for (const [file, text] of workspaceSources(opts)) {
     if (file.endsWith(".json")) {
       const pkg = JSON.parse(text);
-      for (const spec of Object.keys({
-        ...pkg.dependencies,
-        ...pkg.devDependencies,
-        ...pkg.optionalDependencies,
-        ...pkg.peerDependencies,
-      })) {
-        if (forbidden(file, spec))
-          issues.push(file + ": forbidden dependency " + spec);
-      }
+      cycles.workspace(file, pkg);
+      issues.push(...packageIssues(file, pkg));
     } else {
       checked++;
-      issues.push(...imports(file, text, widgets));
+      issues.push(...imports(file, text, widgets, cycles));
     }
   }
   if (!checked) throw Error("No workspace source files found");
-  issues.push(...widgets.missing());
+  issues.push(...widgets.missing(), ...cycles.issues());
   console.log("Checked", checked, "JS/TS files and", packages.length, "crates");
   return issues;
 }
