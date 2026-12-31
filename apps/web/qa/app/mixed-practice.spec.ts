@@ -136,6 +136,26 @@ test("pending settings never flash a download hint or wrong size", async ({
   await expect(
     page.getByRole("button", { name: "12", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  const direction = page.getByRole("group", { name: "Review mode" });
+  const sizes = page.getByRole("group", { name: "Cards per episode set" });
+  const lines = await direction.getByRole("button").evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const label = document.createRange();
+      label.selectNodeContents(button);
+      return label.getClientRects().length;
+    }),
+  );
+  const rows = await sizes.getByRole("button").evaluateAll((buttons) => {
+    const counts = new Map<number, number>();
+    for (const button of buttons) {
+      const { top, width, height } = button.getBoundingClientRect();
+      if (width < 44 || height < 44) return [];
+      counts.set(top, (counts.get(top) ?? 0) + 1);
+    }
+    return [...counts.values()];
+  });
+  expect(lines).toEqual([1, 1]);
+  expect([[3, 3], [6]]).toContainEqual(rows);
 });
 
 test("saves both grades and returns to the show", async ({ page }) => {

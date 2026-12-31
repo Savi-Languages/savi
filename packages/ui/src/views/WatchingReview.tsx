@@ -377,6 +377,7 @@ export default function WatchingReview({
           <h3>Review mode</h3>
           <ChoiceGroup
             kind="filter"
+            className="episode-review-direction"
             label="Review mode"
             value={direction}
             options={[
@@ -392,6 +393,7 @@ export default function WatchingReview({
           <h3>Cards per episode set</h3>
           <ChoiceGroup
             kind="filter"
+            className="episode-set-sizes"
             label="Cards per episode set"
             value={loadingSize ? "" : String(episodeSize)}
             options={Array.from(new Set([5, 10, 15, 20, 24, episodeSize]))
