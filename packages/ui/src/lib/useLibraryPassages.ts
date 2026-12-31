@@ -75,9 +75,9 @@ export function useLibraryPassages(
     return () => controller.abort();
   }, [request, books, active, index, lang]);
   useEffect(() => {
-    if (!unfamiliar || !lang.startsWith("ja")) return;
+    if (!active || !unfamiliar) return;
     let current = true;
-    void refreshKnownVocabulary().then(() => {
+    void refreshKnownVocabulary(lang).then(() => {
       if (current)
         update((old) =>
           old?.request === request
@@ -88,11 +88,8 @@ export function useLibraryPassages(
     return () => {
       current = false;
     };
-  }, [request, lang, unfamiliar]);
+  }, [request, lang, unfamiliar, active]);
   const ready = index?.request === request ? index : undefined;
-  // For Japanese, a missing account snapshot is not proof that a
-  // companion's vocabulary belongs to this signed-in learner.
-  const needsProfile = /^ja(-|$)/i.test(lang);
   const hints = useMemo(
     () => definitionHints(ready?.meanings, query),
     [ready, query],
@@ -102,16 +99,14 @@ export function useLibraryPassages(
       !active || !ready
         ? []
         : ready.sources.flatMap((source) => {
-            if (unfamiliar && !ready.known && (needsProfile || !source.known))
-              return [];
+            if (unfamiliar && !ready.known) return [];
             const known = {
               has(word: string) {
-                if (ready.known)
-                  return (
-                    Object.hasOwn(ready.known, word) &&
-                    ready.known[word] === "known"
-                  );
-                return source.known?.has(word) ?? false;
+                return (
+                  !!ready.known &&
+                  Object.hasOwn(ready.known, word) &&
+                  ready.known[word] === "known"
+                );
               },
             };
             return searchPassages(
@@ -121,7 +116,7 @@ export function useLibraryPassages(
               hints,
             ).map((line) => ({ source, line }));
           }),
-    [active, ready, query, unfamiliar, hints, needsProfile],
+    [active, ready, query, unfamiliar, hints],
   );
   const term = searchKey(query);
   function matchesReading(word: string) {
@@ -135,12 +130,8 @@ export function useLibraryPassages(
     pending: active && !ready,
     incomplete: active && ready?.incomplete,
     classified:
-      !!ready &&
-      ready.sources.some(
-        (s) =>
-          (ready.known || (!needsProfile && s.known)) &&
-          s.lines.some((line) => line.baseForms.length),
-      ),
+      !!ready?.known &&
+      ready.sources.some((s) => s.lines.some((line) => line.baseForms.length)),
     retry: () => reload((n) => n + 1),
   };
 }

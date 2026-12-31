@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   get: vi.fn(),
+  buckets: vi.fn(),
   revision: 0,
   api: {
     baseUrl: "https://qa.invalid",
@@ -18,6 +19,7 @@ vi.mock("./instances", () => ({
       return state.api.token;
     },
     getJson: state.get,
+    wordsBuckets: state.buckets,
   },
 }));
 vi.mock("./knowledgeChanges", () => ({
@@ -28,8 +30,84 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   state.api.token = "dev:a";
+  state.api.baseUrl = "https://qa.invalid";
   state.revision = 0;
 });
+it("isolates offline ratings by server, language and account", async () => {
+  let m = await import("./knownVocabulary");
+  state.buckets.mockResolvedValue({
+    buckets: { ir: "known", ayer: "new", cantar: "word_box" },
+  });
+  await m.refreshKnownVocabulary("es-MX");
+  expect(state.buckets).toHaveBeenCalledWith("es");
+  expect(state.get).not.toHaveBeenCalled();
+  vi.resetModules();
+  m = await import("./knownVocabulary");
+  state.buckets.mockRejectedValue(Error("offline"));
+  await m.refreshKnownVocabulary("es");
+  expect(m.searchVocabulary("es")).toEqual({
+    ir: "known",
+    cantar: "word_box",
+  });
+  expect(m.searchVocabulary("ja")).toBeUndefined();
+  expect(m.searchVocabulary("de")).toBeUndefined();
+  state.api.token = "dev:b";
+  expect(m.searchVocabulary("es")).toBeUndefined();
+  state.api.token = "dev:a";
+  state.api.baseUrl = "https://other.invalid";
+  expect(m.searchVocabulary("es")).toBeUndefined();
+});
+
+it("retries immediately after a failed bucket request", async () => {
+  const m = await import("./knownVocabulary");
+  state.buckets
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ buckets: { ir: "known" } });
+  await m.refreshKnownVocabulary("es");
+  expect(m.searchVocabulary("es")).toBeUndefined();
+  await m.refreshKnownVocabulary("es");
+  expect(m.searchVocabulary("es")).toEqual({ ir: "known" });
+});
+
+it("shares pending requests even when another language opens", async () => {
+  const m = await import("./knownVocabulary");
+  let finish!: (data: unknown) => void;
+  state.buckets
+    .mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    )
+    .mockResolvedValue({ buckets: { aller: "known" } });
+  const first = m.refreshKnownVocabulary("es");
+  await m.refreshKnownVocabulary("fr");
+  const again = m.refreshKnownVocabulary("es");
+  finish({ buckets: { ir: "known" } });
+  await Promise.all([first, again]);
+  expect(state.buckets).toHaveBeenCalledTimes(2);
+  expect(m.searchVocabulary("es")).toEqual({ ir: "known" });
+  expect(m.searchVocabulary("fr")).toEqual({ aller: "known" });
+});
+
+it("drops delayed and malformed non-Japanese bucket results", async () => {
+  const m = await import("./knownVocabulary");
+  let finish!: (data: unknown) => void;
+  state.buckets.mockImplementationOnce(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  const pending = m.refreshKnownVocabulary("de");
+  state.revision++;
+  state.buckets.mockResolvedValue({ buckets: { sein: "known" } });
+  await m.refreshKnownVocabulary("de");
+  finish({ buckets: { gehen: "known" } });
+  await pending;
+  expect(m.searchVocabulary("de")).toEqual({ sein: "known" });
+  for (const buckets of [null, [], { gehen: "corrupt" }]) {
+    state.revision++;
+    state.buckets.mockResolvedValue({ buckets });
+    await m.refreshKnownVocabulary("de");
+    expect(m.searchVocabulary("de")).toEqual({ sein: "known" });
+  }
+});
+
 const annotation = {
   lang: "ja",
   lines: [

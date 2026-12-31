@@ -1,18 +1,23 @@
 import { api } from "./instances";
 import { accountSubject } from "./accountSubject";
 import { knowledgeRevision } from "./knowledgeChanges";
+import { withRequestTimeout } from "./requestTimeout";
 import type { AnnotatedResponse } from "./types";
 type Snapshot = {
   revision: number;
   entries: Record<string, "known" | "word_box">;
 };
 let cached: { scope: string; snapshot: Snapshot } | null = null;
-let pending: { scope: string; task: Promise<void> } | null = null;
+const pending = new Map<string, { generation: number; task: Promise<void> }>();
 const rejected = new Map<string, number>();
 let checked: { scope: string; generation: number; at: number } | null = null;
-function scope(): string | null {
+function scope(lang = "ja"): string | null {
   try {
-    return JSON.stringify([api.baseUrl, accountSubject(api.token)]);
+    if (!/^[a-z]{2,3}$/.test(lang)) return null;
+    const key = [api.baseUrl, accountSubject(api.token)];
+    // Preserve the existing Japanese watch-review cache on upgrade.
+    if (lang !== "ja") key.push(lang);
+    return JSON.stringify(key);
   } catch {
     return null;
   }
@@ -63,11 +68,27 @@ function snapshot(owner: string): Snapshot | undefined {
     /* Private browsing/quota: retain the in-memory projection. */
   }
 }
-/** Conditional scalar check; only a changed vocabulary downloads labels.
- * No timer, transcript text, event history or baseline re-import is involved.
- */
-export async function refreshKnownVocabulary(): Promise<void> {
-  const owner = scope();
+// The watch-review endpoint only projects Japanese. Other languages use
+// the signed-in learner's buckets, never the companion's shared ratings.
+async function languageBuckets(lang: string, generation: number) {
+  const { buckets } = await withRequestTimeout(
+    () => api.wordsBuckets(lang),
+    3000,
+  );
+  if (!buckets || typeof buckets !== "object" || Array.isArray(buckets))
+    throw Error("Missing vocabulary buckets");
+  const entries = Object.fromEntries(
+    Object.entries(buckets).filter(([, value]) => value !== "new"),
+  );
+  // Bucket responses have no server revision. The local generation is
+  // never sent to the Japanese conditional endpoint.
+  const value = { entries, revision: generation };
+  if (!valid(value)) throw Error("Invalid vocabulary buckets");
+  return value;
+}
+export async function refreshKnownVocabulary(language = "ja"): Promise<void> {
+  const lang = language.toLowerCase().split("-")[0];
+  const owner = scope(lang);
   if (!owner) return;
   const generation = knowledgeRevision();
   if (
@@ -76,19 +97,23 @@ export async function refreshKnownVocabulary(): Promise<void> {
     Date.now() - checked.at < 30_000
   )
     return;
-  if (pending?.scope === owner) return pending.task;
+  const running = pending.get(owner);
+  if (running?.generation === generation) return running.task;
   const task = (async () => {
     const old = snapshot(owner);
     const previous = rejectedRevision(owner) ?? old?.revision;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
     try {
-      const result = await api.getJson<Partial<Snapshot>>(
-        "/v2/watch-review/vocabulary" +
-          (previous !== undefined ? `?previous=${previous}` : ""),
-        controller.signal,
-      );
-      if (scope() !== owner || knowledgeRevision() !== generation) return;
+      const result =
+        lang === "ja"
+          ? await api.getJson<Partial<Snapshot>>(
+              "/v2/watch-review/vocabulary" +
+                (previous !== undefined ? `?previous=${previous}` : ""),
+              controller.signal,
+            )
+          : await languageBuckets(lang, generation);
+      if (scope(lang) !== owner || knowledgeRevision() !== generation) return;
       if (result.entries !== undefined) {
         if (!valid(result)) {
           if (Number.isSafeInteger(result.revision) && result.revision! >= 0) {
@@ -122,26 +147,24 @@ export async function refreshKnownVocabulary(): Promise<void> {
       } else if (!old || result.revision !== old.revision) {
         throw Error("Missing vocabulary projection");
       }
+      checked = { scope: owner, generation, at: Date.now() };
     } catch {
       /*
        * Offline or older backend: keep the last acknowledged account snapshot.
        */
     } finally {
       clearTimeout(timeout);
-      if (scope() === owner)
-        checked = { scope: owner, generation, at: Date.now() };
     }
   })();
-  pending = { scope: owner, task };
+  pending.set(owner, { generation, task });
   try {
     await task;
   } finally {
-    if (pending?.task === task) pending = null;
+    if (pending.get(owner)?.task === task) pending.delete(owner);
   }
 }
 export function searchVocabulary(lang: string) {
-  if (!/^ja(-|$)/i.test(lang)) return;
-  const owner = scope();
+  const owner = scope(lang.toLowerCase().split("-")[0]);
   return owner ? snapshot(owner)?.entries : undefined;
 }
 

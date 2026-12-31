@@ -75,6 +75,61 @@ it("uses the active profile's vocabulary for filtering", async () => {
   await waitFor(() => expect(second.result.current.results).toHaveLength(1));
 });
 
+it("keeps Spanish knowledge scoped offline across learners", async () => {
+  const books: ReadingSummary[] = [];
+  const line = indexPassage({ text: "Fui ayer" }, 0, "es", [
+    { text: "Fui", lemma: "ir" },
+    { text: " ", reportable: false },
+    { text: "ayer", lemma: "ayer" },
+  ]);
+  vi.spyOn(search, "localPassages").mockResolvedValue({
+    sources: [
+      { id: "es", title: "QA", known: new Set(["ayer"]), lines: [line] },
+    ],
+    incomplete: false,
+    meanings: new Map(),
+  });
+  const request = vi.spyOn(api, "wordsBuckets").mockResolvedValue({
+    buckets: { ayer: "known", ir: "new" },
+  });
+  const useResults = (enabled = true) =>
+    useLibraryPassages("es", books, undefined, "Fui", true, enabled);
+  api.setToken("dev:QA-Spanish-A");
+  const a = renderHook((enabled: boolean) => useResults(enabled), {
+    initialProps: false,
+  });
+  await waitFor(() => expect(a.result.current.results).toHaveLength(1));
+  expect(request).not.toHaveBeenCalled();
+  a.rerender(true);
+  await waitFor(() => expect(a.result.current.results).toHaveLength(1));
+  expect(request).toHaveBeenCalledWith("es");
+  a.unmount();
+  api.setToken("dev:QA-Spanish-B");
+  request.mockResolvedValue({ buckets: { ayer: "known", ir: "known" } });
+  const b = renderHook(() => useResults());
+  await waitFor(() => expect(b.result.current.classified).toBe(true));
+  expect(b.result.current.results).toHaveLength(0);
+  request.mockResolvedValue({ buckets: { ayer: "known", ir: "word_box" } });
+  act(() => notifyKnowledgeChanged());
+  await waitFor(() => expect(b.result.current.results).toHaveLength(1));
+  request.mockResolvedValue({ buckets: {} });
+  act(() => notifyKnowledgeChanged());
+  await waitFor(() => expect(b.result.current.pending).toBe(false));
+  await waitFor(() => expect(b.result.current.results).toHaveLength(0));
+  b.unmount();
+  request.mockRejectedValue(Error("offline"));
+  api.setToken("dev:QA-Spanish-C");
+  const c = renderHook(() => useResults());
+  await waitFor(() => expect(c.result.current.pending).toBe(false));
+  expect(c.result.current.classified).toBe(false);
+  expect(c.result.current.results).toHaveLength(0);
+  c.unmount();
+  api.setToken("dev:QA-Spanish-A");
+  const offline = renderHook(() => useResults());
+  await waitFor(() => expect(offline.result.current.results).toHaveLength(1));
+  expect(vocabulary.searchVocabulary("fr")).toBeUndefined();
+});
+
 it("refreshes the open catalog after an import and a deletion", async () => {
   api.setToken("dev:QA-library");
   let titles = ["original"];
