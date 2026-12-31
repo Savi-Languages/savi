@@ -4,8 +4,7 @@ import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typog
 import { storedAccount } from '../account';
 import { isStoredClip, type Stored } from './clip-notes';
 
-export default function SavedClips() {
-    const [open, toggle] = useState(false);
+export default function SavedClips({ open, toggle }: { open: boolean; toggle: (open: boolean) => void }) {
     const [items, setItems] = useState<Stored[]>([]);
     const [status, show] = useState('');
     useEffect(() => {

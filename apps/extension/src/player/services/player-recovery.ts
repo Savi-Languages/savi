@@ -8,6 +8,16 @@ export const guidance = {
 export type Problem = keyof typeof guidance;
 export const problemCodes = Object.keys(guidance) as Problem[];
 
+export const recoveryActions: Record<Problem, string> = {
+    capture: 'Check recording status',
+    subtitles: 'Open track picker',
+    dictionary: 'Open dictionaries',
+    connection: 'Open connection settings',
+    save: 'Open clip notes',
+};
+
+export const subtitleFormats = ['.srt', '.ass', '.vtt', '.sup', '.dfxp', '.ttml2'];
+
 export function report(version: string, codes: readonly Problem[]) {
     return JSON.stringify(
         {

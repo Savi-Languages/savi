@@ -7,10 +7,11 @@ jest.mock('@/lib/subtitle-reader', () => ({ SubtitleReader: jest.fn() }));
 
 (globalThis as any).browser = {
     storage: { local: { get: jest.fn(), set: jest.fn() } },
-    runtime: { getURL: (path: string) => path, sendMessage: jest.fn() },
+    runtime: { getURL: (path: string) => path, sendMessage: jest.fn(), onMessage: { addListener: jest.fn() } },
 };
 
 import Binding from './binding';
+import { subscribeCommands } from './binding/messages';
 import { updateSubtitles } from './binding/language';
 import { SubtitleLanguageContext } from '@/savi/subtitles/subtitle-language-context';
 import { SubtitleListPreference } from '@/lib/settings';
@@ -29,6 +30,57 @@ const makeBinding = (streamingSubtitleListPreference: SubtitleListPreference) =>
 beforeEach(() => {
     jest.clearAllMocks();
 });
+
+it.each([true, false])(
+    'reattaches the live track selection and playhead without controlling playback (paused=%s)',
+    (paused) => {
+        const binding = makeBinding(SubtitleListPreference.app);
+        const video = Object.freeze({ paused, currentTime: 5.421, duration: 120, playbackRate: 1.25 });
+        const subtitleController = {
+            subtitles: [{ text: 'synthetic', start: 5000, end: 6000, track: 0 }],
+            subtitleFileNames: ['one.vtt', 'two.vtt'],
+            translationTracks: new Set([1]),
+        };
+        Object.assign(binding, {
+            _registeredVideoSrc: 'selected',
+            video,
+            subtitleController,
+            dictionary: { onRequestStatisticsSeek: jest.fn(), onRequestStatisticsMineSentences: jest.fn() },
+            play: jest.fn(),
+            pause: jest.fn(),
+            seek: jest.fn(),
+        });
+        subscribeCommands(binding);
+        const reply = jest.fn();
+        const send = (command: string, src = 'selected') =>
+            binding.listener(
+                {
+                    sender: 'asbplayer-extension-to-video',
+                    src,
+                    message: { command },
+                },
+                {},
+                reply
+            );
+        send('request-subtitles', 'unrelated');
+        expect(reply).not.toHaveBeenCalled();
+        send('request-subtitles');
+        send('init');
+        expect(reply).toHaveBeenCalledWith({
+            subtitles: subtitleController.subtitles,
+            subtitleFileNames: ['one.vtt', 'two.vtt'],
+        });
+        expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+            sender: 'asbplayer-video',
+            src: 'selected',
+            message: expect.objectContaining({ command: 'ready', ...video }),
+        });
+        expect(subtitleController.translationTracks).toEqual(new Set([1]));
+        expect(binding.seek).not.toHaveBeenCalled();
+        expect(binding.pause).not.toHaveBeenCalled();
+        expect(binding.play).not.toHaveBeenCalled();
+    }
+);
 
 it('attaches translations only to matching companion replies, including repeated replies', async () => {
     const binding = makeBinding(SubtitleListPreference.app);

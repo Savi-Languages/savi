@@ -13,7 +13,13 @@ test('copies a preview with no arbitrary error fields and handles denial', async
 });
 
 test('reopens the latest category and dismisses only alerts, leaving pending work intact', async () => {
-    const store: Record<string, number> = { pending: 2, 'soak.problem.update': 1 };
+    const store: Record<string, number> = {
+        pending: 2,
+        'soak.clip.example': 11,
+        'soak.problem.update': 1,
+        'soak.problem.save': Date.now() - 7 * 86400000,
+        'soak.problem.dictionary': Date.now() + 86400000,
+    };
     Object.assign(globalThis, {
         browser: {
             storage: {
@@ -25,15 +31,24 @@ test('reopens the latest category and dismisses only alerts, leaving pending wor
             },
         },
     });
-    noteProblem('capture');
-    noteProblem('capture');
-    noteProblem('subtitles');
-    expect(await recentProblems()).toEqual(expect.arrayContaining(['capture', 'subtitles']));
+    expect(await recentProblems()).toEqual([]);
+    const now = Date.now() - 1000;
+    const clock = jest.spyOn(Date, 'now');
+    try {
+        const history = ['capture', 'subtitles', 'dictionary', 'save', 'connection', 'subtitles'] as const;
+        history.forEach((code, i) => {
+            clock.mockReturnValue(now + i);
+            noteProblem(code);
+        });
+        expect(await recentProblems()).toEqual(['subtitles', 'connection', 'save', 'dictionary', 'capture']);
+    } finally {
+        clock.mockRestore();
+    }
     await dismissProblems(['capture']);
-    expect(await recentProblems()).toEqual(['subtitles']);
+    expect(await recentProblems()).toEqual(['subtitles', 'connection', 'save', 'dictionary']);
     await dismissProblems(await recentProblems());
     expect(await recentProblems()).toEqual([]);
-    expect(store.pending).toBe(2);
+    expect(store).toEqual({ pending: 2, 'soak.clip.example': 11, 'soak.problem.update': 1 });
 });
 
 test('drops unrecognized runtime categories before storage or dismissal', async () => {

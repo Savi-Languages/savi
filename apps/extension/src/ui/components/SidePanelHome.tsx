@@ -19,6 +19,7 @@ interface Props {
     videoElementCount: number;
     miningHistoryCount: number;
     onLoadSubtitles: () => void;
+    onRetrySubtitles?: () => void;
     onShowMiningHistory: () => void;
     onOpenUserGuide: () => void;
 }
@@ -27,6 +28,7 @@ export default function SidePanelHome({
     cloudUrl,
     miningHistoryCount,
     onLoadSubtitles,
+    onRetrySubtitles,
     onShowMiningHistory,
     onOpenUserGuide,
 }: Props) {
@@ -35,6 +37,15 @@ export default function SidePanelHome({
     return (
         <Box component="main" sx={{ p: 2.5, minHeight: '100dvh', bgcolor: 'background.paper' }}>
             <SaviBrand caption={t('saviUi.studyPanel')} />
+            {onRetrySubtitles && (
+                <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
+                    <Typography role="alert" variant="body2">
+                        Could not refresh subtitles. Retry with this video open. If access expired, reopen the media and
+                        reselect your file using Load subtitles.
+                    </Typography>
+                    <Button onClick={onRetrySubtitles}>Retry subtitles</Button>
+                </Paper>
+            )}
             <Box sx={{ mt: 5, mb: 4 }}>
                 <Box
                     sx={{

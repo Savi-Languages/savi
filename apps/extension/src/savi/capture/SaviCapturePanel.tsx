@@ -21,7 +21,7 @@ interface Props {
     settings: AsbplayerSettings;
 }
 
-const queryCaptureState = async (): Promise<SaviCaptureState> => {
+export const queryCaptureState = async (): Promise<SaviCaptureState> => {
     const command: SaviCommand<SaviCaptureStateMessage> = {
         sender: 'savi-popup',
         message: { command: 'savi-capture-state' },

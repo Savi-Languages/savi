@@ -1,4 +1,5 @@
 import ExtensionTheme from './ExtensionTheme';
+import { subtitleFormats } from '@/player/services/player-recovery';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import VideoDataSyncDialog from './VideoDataSyncDialog';
@@ -509,7 +510,7 @@ export default function VideoDataSyncUi({ bridge }: Props) {
                     ref={fileInputRef}
                     onChange={handleFileInputChange}
                     type="file"
-                    accept=".srt,.ass,.vtt,.sup,.dfxp,.ttml2"
+                    accept={subtitleFormats.join(',')}
                     multiple
                     hidden
                 />

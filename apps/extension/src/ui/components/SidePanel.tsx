@@ -334,6 +334,9 @@ export default function SidePanel(props: Props) {
                             cloudUrl={settings.saviCloudUrl ?? ''}
                             extension={extension}
                             videoElementCount={videoElementCount}
+                            onRetrySubtitles={
+                                panelSession.subtitleRefreshFailed ? panelSession.retrySubtitles : undefined
+                            }
                             miningHistoryCount={copyHistoryItems.length}
                             onLoadSubtitles={handleLoadSubtitles}
                             onShowMiningHistory={handleShowCopyHistory}
@@ -378,6 +381,8 @@ export default function SidePanel(props: Props) {
                                     onVideoPopOut={noOp}
                                     onPlayModeChangedViaBind={noOp}
                                     onSubtitles={setSubtitles}
+                                    disabledSubtitleTracks={panelSession.disabledSubtitleTracks}
+                                    toggleSubtitleTrackInList={panelSession.toggleSubtitleTrackInList}
                                     tab={syncedVideoTab}
                                     availableTabs={emptyArray}
                                     extension={extension}

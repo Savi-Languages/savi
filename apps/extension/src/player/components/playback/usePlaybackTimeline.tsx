@@ -23,6 +23,8 @@ export function usePlaybackTimeline({
     hideSubtitlePlayer,
     tab,
     onSubtitles,
+    disabledSubtitleTracks,
+    toggleSubtitleTrackInList,
 }: PlayerProps) {
     const [playModes, setPlayModes] = useState<Set<PlayMode>>(new Set([PlayMode.normal]));
     const playModesRef = useRef<Set<PlayMode>>(new Set([PlayMode.normal]));
@@ -70,7 +72,6 @@ export function usePlaybackTimeline({
     const [wasPlayingWhenMiningStarted, setWasPlayingWhenMiningStarted] = useState<boolean>();
     const hideSubtitlePlayerRef = useRef<boolean>(undefined);
     hideSubtitlePlayerRef.current = hideSubtitlePlayer;
-    const [disabledSubtitleTracks, setDisabledSubtitleTracks] = useState<{ [track: number]: boolean }>({});
     const mousePositionRef = useRef<Point>({ x: 0, y: 0 });
     const mediaAdapter = useMemo(() => {
         if (videoFileUrl || tab) {
@@ -302,7 +303,7 @@ export function usePlaybackTimeline({
         mediaAdapter,
         applyOffset,
         updatePlaybackRate,
-        setDisabledSubtitleTracks,
+        toggleSubtitleTrackInList,
         wasPlayingWhenMiningStarted,
         setWasPlayingWhenMiningStarted,
         seekableSubtitleCollection,

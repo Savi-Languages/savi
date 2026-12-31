@@ -18,6 +18,7 @@ import { timeDurationDisplay } from '@/lib/util';
 import { pgsParserWorkerFactory } from '../../../services/pgs-parser-worker-factory';
 import { useSidePanelRequestedLocation } from '../../hooks/use-side-panel-requested-location';
 import { type Props, sameVideoTab, sameAsbplayerInstance } from './connections';
+import { noteProblem } from '@/savi/player-problems';
 
 export function usePanelSession({ settings, extension }: Props) {
     const { t } = useTranslation();
@@ -62,61 +63,110 @@ export function usePanelSession({ settings, extension }: Props) {
         setCanDownloadSubtitles(subtitles?.some((s) => s.text !== '') ?? false);
     }, [subtitles]);
 
+    const [target, setTarget] = useState<VideoTabModel>();
+    const [subtitleRefreshFailed, setSubtitleRefreshFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const retrySubtitles = useCallback(() => setAttempt((n) => n + 1), []);
+    // The panel unmounts the player while switching tabs. Keep its list filters only
+    // while that exact selection is still registered, without storing any cues.
+    const [filters, setFilters] = useState<{ tab: VideoTabModel; hidden: Record<number, boolean> }[]>([]);
+    const disabledSubtitleTracks = useMemo(
+        () => filters.find((item) => syncedVideoTab && sameVideoTab(item.tab, syncedVideoTab))?.hidden ?? {},
+        [filters, syncedVideoTab]
+    );
+    const toggleSubtitleTrackInList = useCallback(
+        (track: number) => {
+            if (!syncedVideoTab) return;
+            setFilters((current) => {
+                const previous = current.find((item) => sameVideoTab(item.tab, syncedVideoTab));
+                const hidden = { ...previous?.hidden };
+                if (hidden[track]) delete hidden[track];
+                else hidden[track] = true;
+                const other = current.filter((item) => item !== previous);
+                return Object.keys(hidden).length ? [...other, { tab: syncedVideoTab, hidden }] : other;
+            });
+        },
+        [syncedVideoTab]
+    );
+
     useEffect(() => {
-        if (currentTabId === undefined) {
-            return;
-        }
-
-        return extension.subscribeTabs(async (tabs) => {
-            const currentVideoTabs = tabs.filter((t) => t.id === currentTabId);
-
-            if (currentVideoTabs.length > 0) {
-                let lastSyncedVideoTab: VideoTabModel | undefined;
-
-                for (const t of currentVideoTabs) {
-                    if (!t.synced) {
-                        continue;
-                    }
-
-                    if (lastSyncedVideoTab === undefined || t.syncedTimestamp! > lastSyncedVideoTab.syncedTimestamp!) {
-                        lastSyncedVideoTab = t;
-                    }
-                }
-
-                if (
-                    lastSyncedVideoTab !== undefined &&
-                    (syncedVideoTab === undefined || !sameVideoTab(lastSyncedVideoTab, syncedVideoTab))
-                ) {
-                    const message: ExtensionToVideoCommand<RequestSubtitlesMessage> = {
-                        sender: 'asbplayer-extension-to-video',
-                        message: {
-                            command: 'request-subtitles',
-                        },
-                        src: lastSyncedVideoTab.src,
-                    };
-                    const response = (await browser.tabs.sendMessage(lastSyncedVideoTab.id, message)) as
-                        | RequestSubtitlesResponse
-                        | undefined;
-
-                    if (response !== undefined) {
-                        const subs = response.subtitles;
-                        const length = subs.length > 0 ? subs[subs.length - 1].end : 0;
-                        setSyncedVideoElement(lastSyncedVideoTab);
-                        setSubtitles(
-                            subs.map((s, index) => ({
-                                ...s,
-                                index,
-                                displayTime: timeDurationDisplay(s.start, length),
-                            }))
-                        );
-                        setSubtitleFileNames(response.subtitleFileNames);
-                    }
-                }
+        setTarget(undefined);
+        if (currentTabId === undefined) return;
+        return extension.subscribeTabs((tabs) => {
+            setFilters((current) => {
+                if (!current.length) return current;
+                const live = current.filter((item) => tabs.some((tab) => sameVideoTab(item.tab, tab)));
+                return live.length === current.length ? current : live;
+            });
+            let latest: VideoTabModel | undefined;
+            for (const tab of tabs) {
+                if (tab.id !== currentTabId || !tab.synced) continue;
+                if (!latest || (tab.syncedTimestamp ?? 0) > (latest.syncedTimestamp ?? 0)) latest = tab;
             }
-
-            setInitializing(false);
+            // Heartbeats for the same track must not restart an in-flight or failed request.
+            setTarget((previous) => (previous && latest && sameVideoTab(previous, latest) ? previous : latest));
+            if (!latest) setInitializing(false);
         });
-    }, [extension, subtitles, initializing, currentTabId, syncedVideoTab]);
+    }, [extension, currentTabId]);
+
+    useEffect(() => {
+        setSubtitles(undefined);
+        setSubtitleFileNames(undefined);
+        setSyncedVideoElement(undefined);
+        setSubtitleRefreshFailed(false);
+        if (!target || target.id !== currentTabId) return;
+
+        let active = true;
+        setInitializing(true);
+        const fail = () => {
+            if (!active) return;
+            active = false;
+            noteProblem('subtitles');
+            setSubtitleRefreshFailed(true);
+            setInitializing(false);
+        };
+        const timer = window.setTimeout(fail, 10000);
+        const request = async () => {
+            const message: ExtensionToVideoCommand<RequestSubtitlesMessage> = {
+                sender: 'asbplayer-extension-to-video',
+                message: { command: 'request-subtitles' },
+                src: target.src,
+            };
+            const response = (await browser.tabs.sendMessage(target.id, message)) as
+                | RequestSubtitlesResponse
+                | undefined;
+            if (!active) return;
+            if (
+                !Array.isArray(response?.subtitles) ||
+                !Array.isArray(response.subtitleFileNames) ||
+                response.subtitleFileNames.some((name) => typeof name !== 'string') ||
+                response.subtitles.some(
+                    (cue) => typeof cue?.text !== 'string' || !Number.isFinite(cue.start) || !Number.isFinite(cue.end)
+                )
+            ) {
+                fail();
+                return;
+            }
+            const subs = response.subtitles;
+            const length = subs.length > 0 ? subs[subs.length - 1].end : 0;
+            const rows = subs.map((s, index) => ({
+                ...s,
+                index,
+                displayTime: timeDurationDisplay(s.start, length),
+            }));
+            setSyncedVideoElement(target);
+            setSubtitles(rows);
+            setSubtitleFileNames(response.subtitleFileNames);
+            setInitializing(false);
+        };
+        void request()
+            .catch(fail)
+            .finally(() => window.clearTimeout(timer));
+        return () => {
+            active = false;
+            window.clearTimeout(timer);
+        };
+    }, [target, currentTabId, attempt]);
 
     useEffect(() => {
         return extension.subscribe((message) => {
@@ -138,22 +188,6 @@ export function usePanelSession({ settings, extension }: Props) {
         // Force restarts the heartbeat so that the tab registry can immediately receive the new location
         extension.startHeartbeat();
     }, [extension, appRequestedLocation]);
-
-    useEffect(() => {
-        if (currentTabId === undefined || syncedVideoTab === undefined) {
-            return;
-        }
-
-        return extension.subscribeTabs((tabs) => {
-            const tabStillExists =
-                tabs.find((t) => t.id === syncedVideoTab.id && t.src === syncedVideoTab.src && t.synced) !== undefined;
-
-            if (!tabStillExists) {
-                setSubtitles(undefined);
-                setSyncedVideoElement(undefined);
-            }
-        });
-    }, [extension, currentTabId, syncedVideoTab]);
 
     useEffect(() => {
         if (currentTabId === undefined) {
@@ -222,6 +256,10 @@ export function usePanelSession({ settings, extension }: Props) {
         viewingAsbplayer,
         recordingAudio,
         initializing,
+        subtitleRefreshFailed,
+        retrySubtitles,
+        disabledSubtitleTracks,
+        toggleSubtitleTrackInList,
         videoElementCount,
         alertOpen,
         handleAlertClosed,

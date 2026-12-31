@@ -85,6 +85,8 @@ export interface MediaSources {
 export interface PlayerProps {
     sources?: MediaSources;
     subtitles: DisplaySubtitleModel[];
+    disabledSubtitleTracks: Record<number, boolean>;
+    toggleSubtitleTrackInList: (track: number) => void;
     mediaId?: string;
     subtitleReader: SubtitleReader;
     dictionaryProvider: DictionaryProvider;

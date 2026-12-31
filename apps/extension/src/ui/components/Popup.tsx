@@ -24,7 +24,7 @@ import Tooltip from '@/ui/components/Tooltip';
 import { useI18n } from '../hooks/use-i18n';
 import { useTranslation } from 'react-i18next';
 import { useSaviAccount } from '../hooks/use-savi-account';
-import SaviCapturePanel from '@/savi/capture/SaviCapturePanel';
+import SaviCapturePanel, { queryCaptureState } from '@/savi/capture/SaviCapturePanel';
 
 interface Props {
     dictionaryProvider: DictionaryProvider;
@@ -47,10 +47,33 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
     const { t } = useTranslation();
     const account = useSaviAccount(settings.saviCloudUrl ?? '');
     const [problems, setProblems] = useState<Problem[]>();
+    const [showNotes, setShowNotes] = useState(false);
     const [error, setError] = useState<string>();
-    const openSettings = useCallback((section = 'savi-settings') => {
-        browser.tabs.create({ active: true, url: `${browser.runtime.getURL('/options.html')}#${section}` });
+    const openSettings = useCallback(async (section = 'savi-settings') => {
+        await browser.tabs.create({ active: true, url: `${browser.runtime.getURL('/options.html')}#${section}` });
     }, []);
+    const recover = async (code: Problem) => {
+        switch (code) {
+            case 'capture':
+                return (await queryCaptureState()).active ? 'Recording is active.' : 'No recording is active.';
+            case 'subtitles': {
+                const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+                if (tab?.id === undefined) throw Error('No active tab');
+                await browser.tabs.sendMessage(tab.id, {
+                    sender: 'asbplayer-extension-to-video',
+                    message: { command: 'toggle-video-select' },
+                });
+                return 'Check the active video for the track picker. If it did not open, reload the video tab and retry.';
+            }
+            case 'dictionary':
+                return openSettings('annotation');
+            case 'connection':
+                return openSettings();
+            case 'save':
+                setProblems(undefined);
+                setShowNotes(true);
+        }
+    };
     if (!initialized) return null;
     return (
         <Box component="main" sx={{ p: 2.5, bgcolor: 'background.paper' }}>
@@ -93,14 +116,15 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
             )}
             <Box sx={{ my: 2 }}>
                 <SaviCapturePanel settings={settings} />
-                <SavedClips />
+                <SavedClips open={showNotes} toggle={setShowNotes} />
                 <PersonalStats key={settings.saviCloudUrl} cloudUrl={settings.saviCloudUrl ?? ''} />
                 <Button
                     fullWidth
                     onClick={() => {
+                        setError(undefined);
                         void recentProblems()
                             .then(setProblems)
-                            .catch(() => setProblems(['connection']));
+                            .catch(() => setError('Could not load recent alerts. Reopen the extension and retry.'));
                     }}
                 >
                     Player help and recent alerts
@@ -111,11 +135,11 @@ export default function Popup({ settings, onSettingsChanged, onOpenApp, onOpenSi
                         problems={problems}
                         version={browser.runtime.getManifest().version}
                         onSettings={() => openSettings()}
+                        onRecover={recover}
                         onClose={() => setProblems(undefined)}
-                        dismiss={(codes) => {
-                            void dismissProblems(codes)
-                                .then(() => setProblems((prev) => prev?.filter((c) => !codes.includes(c))))
-                                .catch(() => setError('Could not dismiss alerts. Reopen the extension and retry.'));
+                        dismiss={async (codes) => {
+                            await dismissProblems(codes);
+                            setProblems((prev) => prev?.filter((c) => !codes.includes(c)));
                         }}
                     />
                 )}

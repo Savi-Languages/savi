@@ -35,7 +35,7 @@ export function usePlaybackControls(
         setPlayModes,
         playModes,
         setSelectedAudioTrack,
-        setDisabledSubtitleTracks,
+        toggleSubtitleTrackInList,
         wasPlayingWhenMiningStarted,
         setWasPlayingWhenMiningStarted,
         seekableSubtitleCollection,
@@ -164,15 +164,8 @@ export function usePlaybackControls(
     );
     useEffect(() => channel?.onAnkiDialogRequest(() => onAnkiDialogRequest()), [channel, onAnkiDialogRequest]);
     useEffect(
-        () =>
-            channel?.onToggleSubtitleTrackInList((track) =>
-                setDisabledSubtitleTracks((tracks) => {
-                    const newTracks = { ...tracks };
-                    newTracks[track] = !tracks[track];
-                    return newTracks;
-                })
-            ),
-        [channel]
+        () => channel?.onToggleSubtitleTrackInList(toggleSubtitleTrackInList),
+        [channel, toggleSubtitleTrackInList]
     );
     useEffect(() => channel?.onLoadFiles(() => onLoadFiles?.()), [channel, onLoadFiles]);
 

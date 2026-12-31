@@ -40,7 +40,7 @@ export function usePlayerShortcuts(
         applyOffset,
         updatePlaybackRate,
         setPlayModes,
-        setDisabledSubtitleTracks,
+        toggleSubtitleTrackInList,
         setLastJumpToTopTimestamp,
         playModeEnabled,
         playModesRef,
@@ -165,16 +165,6 @@ export function usePlayerShortcuts(
             return manager.toggle(targetMode);
         });
     }, []);
-
-    const handleToggleSubtitleTrack = useCallback(
-        (track: number) =>
-            setDisabledSubtitleTracks((tracks) => {
-                const newTracks = { ...tracks };
-                newTracks[track] = !tracks[track];
-                return newTracks;
-            }),
-        []
-    );
 
     const handleSubtitlesHighlighted = useCallback(
         (subtitles: SubtitleModel[]) => {
@@ -372,7 +362,7 @@ export function usePlayerShortcuts(
         handlePlayMode,
         handleSeekToTimestamp,
         handleCopyFromSubtitlePlayer,
-        handleToggleSubtitleTrack,
+        handleToggleSubtitleTrack: toggleSubtitleTrackInList,
         handleSubtitlesHighlighted,
     };
 }
