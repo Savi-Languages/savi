@@ -1,5 +1,6 @@
 import Switch, { type SwitchProps } from '@mui/material/Switch';
 import type { FormControlLabelProps } from '@mui/material/FormControlLabel';
+import type { Ref } from 'react';
 import styled from '@mui/styles/styled';
 import LabelWithHoverEffect from './LabelWithHoverEffect';
 
@@ -10,6 +11,7 @@ const JustifiedLabel = styled(LabelWithHoverEffect)(() => ({
 }));
 
 interface Props {
+    ref?: Ref<HTMLLabelElement>;
     label: FormControlLabelProps['label'];
     checked: boolean;
     disabled?: boolean;
@@ -21,22 +23,19 @@ interface Props {
 }
 
 export default function SettingsSwitch({
-    label,
     checked,
     disabled,
     onChange,
     variant = 'justified',
     color,
-    sx,
-    style,
+    ...labelProps
 }: Props) {
     const SwitchLabel = variant === 'plain' ? LabelWithHoverEffect : JustifiedLabel;
+    // Tooltip injects its anchor ref and event handlers into this child.
     return (
         <SwitchLabel
-            label={label}
+            {...labelProps}
             labelPlacement="start"
-            sx={sx}
-            style={style}
             control={
                 <Switch
                     checked={checked}
