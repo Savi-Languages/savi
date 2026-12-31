@@ -1,5 +1,5 @@
 import type { SaviToken } from '../capture/daemon-client';
-import { baseTextOf } from '../lookup/gloss-hover';
+import { baseNodeText, baseTextOf, baseTextWalker } from '../lookup/subtitle-text';
 import { SUBTITLE_CONTAINER } from '../lookup/hover-dict';
 import { subtitleTokens } from '../token-cache';
 
@@ -24,14 +24,12 @@ export function decorateTargetTokens(
             matches.push({ start: offset, end: offset + token.text.length, lemma: token.lemma });
         offset += token.text.length;
     }
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-        acceptNode: (node) => (node.parentElement?.closest('rt') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-    });
+    const walker = baseTextWalker(root);
     const nodes: { node: Text; start: number; end: number }[] = [];
     offset = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const end = offset + (node.textContent?.length ?? 0);
-        nodes.push({ node: node as Text, start: offset, end });
+        const end = offset + baseNodeText(node).length;
+        if (node.nodeType === Node.TEXT_NODE) nodes.push({ node: node as Text, start: offset, end });
         offset = end;
     }
     const wrapped: HTMLElement[] = [];

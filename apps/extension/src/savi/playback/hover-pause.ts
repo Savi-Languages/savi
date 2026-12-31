@@ -1,4 +1,5 @@
 import { lineElement, SUBTITLE_CONTAINER } from '../lookup/hover-dict';
+import { baseTextOf, cueBaseText } from '../lookup/subtitle-text';
 
 interface Cue {
     text: string;
@@ -16,18 +17,8 @@ interface Sources {
     resumeOnLeave?(): boolean;
     holdOpen?(): boolean;
 }
-const textOf = (element: HTMLElement) => {
-    const copy = element.cloneNode(true) as HTMLElement;
-    copy.querySelectorAll('rt, rp').forEach((node) => node.remove());
-    return (copy.textContent ?? '').replace(/\s+/g, '');
-};
-const cueText = (cue: Cue) => {
-    // Provider subtitle markup is untrusted; never parse it in the live document.
-    const template = document.createElement('template');
-    template.innerHTML = cue.text;
-    template.content.querySelectorAll('rt, rp').forEach((node) => node.remove());
-    return (template.content.textContent ?? '').replace(/\s+/g, '');
-};
+const textOf = (element: HTMLElement) => baseTextOf(element).replace(/\s+/g, '');
+const cueText = (cue: Cue) => cueBaseText(cue.text).replace(/\s+/g, '');
 
 /** Playback ownership is independent of language, dictionary requests and study mode. */
 export class SaviHoverPause {

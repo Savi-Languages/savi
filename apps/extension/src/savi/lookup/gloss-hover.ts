@@ -16,6 +16,15 @@ import type { SettingsProvider } from '@/lib/settings';
 import { canHostChildren, needsTopLayer, overlayParent, setTopLayer } from '@/services/top-layer';
 import { GlossSegment, SaviGlossController, segmentLine } from './gloss';
 import { caretRangeFromPoint, lineElement, SUBTITLE_CONTAINER } from './hover-dict';
+import {
+    baseNodeText,
+    baseRangeForSpan,
+    baseRangesForSpan,
+    baseTextOf,
+    baseTextWalker,
+    inAnnotation,
+} from './subtitle-text';
+export { baseRangeForSpan, baseTextOf } from './subtitle-text';
 
 const GAP_ABOVE_WORD_PX = 6;
 
@@ -35,35 +44,13 @@ const LABEL_STYLE: Partial<CSSStyleDeclaration> = {
     display: 'none',
 };
 
-// ── rt-aware line geometry ────────────────────────────────────────────────
-// The always-on pass wraps glossed words in `<ruby class="asb-gloss">word<rt>
-// gloss</rt></ruby>`, so the line's raw text contains the <rt> labels too. These
-// helpers walk only the BASE text (skipping <rt>), so a caret offset maps to the
-// ORIGINAL line and a word's box excludes its gloss label.
-
-const inRt = (node: Node | null): boolean =>
-    (node instanceof Element ? node : node?.parentElement)?.closest('rt') != null;
-
-const baseTextWalker = (root: HTMLElement): TreeWalker =>
-    document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-        acceptNode: (node) => (inRt(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-    });
-
-/** The line's text with any `<rt>` gloss labels removed — the original subtitle. */
-export function baseTextOf(root: HTMLElement): string {
-    const walker = baseTextWalker(root);
-    let text = '';
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        text += n.textContent ?? '';
-    }
-    return text;
-}
+// Gloss labels and Japanese readings share the same base character offsets.
 
 /** Char offset in the BASE text of (x, y), or null when the caret is over an
  *  `<rt>` gloss label or off the line's text. */
 export function baseCaretOffset(root: HTMLElement, x: number, y: number): number | null {
     const caret = caretRangeFromPoint(x, y);
-    if (!caret || !root.contains(caret.startContainer) || inRt(caret.startContainer)) {
+    if (!caret || !root.contains(caret.startContainer) || inAnnotation(caret.startContainer)) {
         return null;
     }
     const walker = baseTextWalker(root);
@@ -72,28 +59,7 @@ export function baseCaretOffset(root: HTMLElement, x: number, y: number): number
         if (n === caret.startContainer) {
             return offset + caret.startOffset;
         }
-        offset += n.textContent?.length ?? 0;
-    }
-    return null;
-}
-
-/** A Range over BASE chars `[start, end)`, skipping `<rt>` — the word's box. */
-export function baseRangeForSpan(root: HTMLElement, start: number, end: number): Range | null {
-    const walker = baseTextWalker(root);
-    const range = document.createRange();
-    let acc = 0;
-    let started = false;
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const len = n.textContent?.length ?? 0;
-        if (!started && acc + len > start) {
-            range.setStart(n, start - acc);
-            started = true;
-        }
-        if (started && acc + len >= end) {
-            range.setEnd(n, end - acc);
-            return range;
-        }
-        acc += len;
+        offset += baseNodeText(n).length;
     }
     return null;
 }
@@ -159,8 +125,7 @@ export function wordAtPoint(
     for (const seg of segments) {
         const end = start + seg.text.length;
         if (seg.word) {
-            const range = baseRangeForSpan(line, start, end);
-            if (range) {
+            for (const range of baseRangesForSpan(line, start, end)) {
                 let rects: DOMRect[] = [];
                 try {
                     rects = Array.from(range.getClientRects());

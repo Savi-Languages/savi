@@ -2,6 +2,7 @@ import type { VideoStudy } from '../watch-review/video-study';
 import { noteProblem } from '../player-problems';
 import { SaviToken } from '../capture/daemon-client';
 import { TokenSpan, boxesEqual, tokenSpanAtOffset, tokenSpanAtPoint } from './hit-test';
+import { baseTextOf } from './subtitle-text';
 import { SaviWordPanel, WordContext } from './word-panel';
 import { HoverLookup } from './hover/HoverLookup';
 import { HIDE_GRACE_MS, JAPANESE, lookupTermFor, firstDictGloss } from './hover/dictionary';
@@ -46,6 +47,7 @@ export class SaviHoverDictionary extends HoverLookup {
         }
         return {
             episode,
+            at: (this._videoProvider()?.currentTime ?? NaN) * 1000,
             current: () => id === this._tap && episode === this._episodeId() && media === this._playback(),
             finish: () => {
                 pending.abort();
@@ -170,7 +172,7 @@ export class SaviHoverDictionary extends HoverLookup {
 
     private async _handleHover(line: HTMLElement, x: number, y: number) {
         const generation = ++this._generation;
-        const text = (line.textContent ?? '').replace(/\s+$/, '');
+        const text = baseTextOf(line).trimEnd();
         if (!text || !JAPANESE.test(text)) {
             // The translation line: leaving, as far as the popup is concerned —
             // the same grace as leaving into the video, not an instant blink-off.
@@ -180,10 +182,11 @@ export class SaviHoverDictionary extends HoverLookup {
         // Prepared words render in this event. Cold lookups use the local
         // tokenizer/dictionary; the hover path never calls an LLM.
         try {
+            const at = (this._videoProvider()?.currentTime ?? NaN) * 1000;
             const available = this._tokenize(text);
             const tokens = Array.isArray(available) ? available : await available;
-            if (generation !== this._generation) return;
-            await this._applyTokens(line, text, x, y, tokens, generation);
+            if (generation !== this._generation || baseTextOf(line).trimEnd() !== text) return;
+            await this._applyTokens(line, text, x, y, tokens, generation, at);
         } catch {
             if (generation === this._generation) this._clear();
         }
@@ -196,7 +199,8 @@ export class SaviHoverDictionary extends HoverLookup {
         x: number,
         y: number,
         tokens: SaviToken[],
-        generation: number
+        generation: number,
+        at = (this._videoProvider()?.currentTime ?? NaN) * 1000
     ) {
         // By geometry, not by caret: the word whose glyph boxes contain the
         // cursor (hit-test.ts says what the caret got wrong).
@@ -218,7 +222,7 @@ export class SaviHoverDictionary extends HoverLookup {
         // it: if the page moves the word (chrome fade, subtitle reflow), the
         // visuals move WITH it.
         const hitIndex = Math.max(0, span.boxes.indexOf(span.hit));
-        this._anchor = { line, start: span.start, end: span.end, text: line.textContent ?? '', hitIndex };
+        this._anchor = { line, start: span.start, end: span.end, text, hitIndex };
         this._highlightBoxes(line, span.boxes);
         this._startTracking();
 
@@ -227,8 +231,10 @@ export class SaviHoverDictionary extends HoverLookup {
         const term = lookupTermFor(span.token);
         const previous =
             this._currentSpan?.term === term && this._currentSpan.cue === text ? this._currentSpan : undefined;
+        const capture = previous?.capture.current(at) ? previous.capture : this._captureText(text, at);
         if (
             previous &&
+            previous.capture === capture &&
             previous.start === span.start &&
             previous.end === span.end &&
             previous.token.text === span.token.text &&
@@ -259,7 +265,7 @@ export class SaviHoverDictionary extends HoverLookup {
             this._hidePopup();
             return;
         }
-        this._currentSpan = { token: span.token, start: span.start, end: span.end, term, cue: text, result };
+        this._currentSpan = { token: span.token, start: span.start, end: span.end, term, cue: text, capture, result };
         const popup = this._ensurePopup();
         this._popupContent!.replaceChildren(
             renderEntry(
@@ -267,8 +273,15 @@ export class SaviHoverDictionary extends HoverLookup {
                 span.token,
                 result.entries,
                 result.kanji,
-                (button) => void this._mine(text, span.token, term, button),
-                () => void this._openWordDetail(text, span)
+                (button) => void this._mine(text, span.token, term, button, capture.lineText),
+                () => {
+                    if (!capture.current((this._videoProvider()?.currentTime ?? NaN) * 1000)) {
+                        this._clear();
+                        this._toast('The subtitle changed. Select the word again.', 'warn');
+                        return;
+                    }
+                    void this._openWordDetail(text, span);
+                }
             )
         );
         popup.style.display = 'block';
@@ -284,7 +297,7 @@ export class SaviHoverDictionary extends HoverLookup {
         if (!line) {
             return; // not on a subtitle — let the click through (video controls, etc.)
         }
-        const text = (line.textContent ?? '').replace(/\s+$/, '');
+        const text = baseTextOf(line).trimEnd();
         if (!text || !JAPANESE.test(text)) {
             return;
         }
@@ -305,7 +318,7 @@ export class SaviHoverDictionary extends HoverLookup {
             const neighbors = this._neighborsOf(text);
             const tokens = await this._tokenize(text);
             if (!tap.current()) return;
-            if (!line.isConnected || line.textContent?.trimEnd() !== text) return;
+            if (!line.isConnected || baseTextOf(line).trimEnd() !== text) return;
             const span = tokenSpanAtPoint(line, tokens, x, y, hitPadFor(line));
             if (span) await this._openWordDetail(text, span, study ?? null, tap, neighbors);
         } catch {
@@ -334,6 +347,7 @@ export class SaviHoverDictionary extends HoverLookup {
             return;
         }
         const term = lookupTermFor(span.token);
+        const capture = this._captureText(text, tap.at);
         let dict;
         try {
             dict = await this._lookupDict(term);
@@ -359,7 +373,7 @@ export class SaviHoverDictionary extends HoverLookup {
             token: span.token,
             entries: dict.entries,
             kanji: dict.kanji,
-            onMine: (button) => void this._mine(text, span.token, term, button),
+            onMine: (button) => void this._mine(text, span.token, term, button, capture.lineText),
         });
         // A deliberate tap-open study of the word — record the reveal with the
         // dictionary headline (upgraded below if the AI in-context gloss lands).

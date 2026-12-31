@@ -1,6 +1,7 @@
 import type { VideoStudy } from '../video-study';
 import { captureWatchScreenshot } from '../../capture/watch-screenshot';
 import { lineElement } from '../../lookup/hover-dict';
+import { baseTextOf } from '../../lookup/subtitle-text';
 import { VideoAnchor } from '../../playback/anchor';
 import { type Sources, CONTROL_IDLE_MS, interestCue } from './cue';
 
@@ -113,10 +114,7 @@ export abstract class WatchMoments {
     studySelection(text?: string): VideoStudy | undefined {
         const at = this.deps.video.currentTime * 1000;
         const rows = this.deps.subtitles();
-        const selected =
-            text === undefined
-                ? rows.find((c) => (c.track ?? 0) === 0 && c.start <= at && at < c.end)
-                : interestCue(rows, text, at);
+        const selected = interestCue(rows, text, at);
         const meta = this.deps.metadata();
         if (!this.bound || !selected || !meta.episodeId || !this.lang) return;
         // A dictionary tap can itself pause playback. Cancel any armed
@@ -175,14 +173,7 @@ export abstract class WatchMoments {
         };
     }
     protected async bookmark() {
-        const cue = this.deps
-            .subtitles()
-            .find(
-                (c) =>
-                    (c.track ?? 0) === 0 &&
-                    c.start <= this.deps.video.currentTime * 1000 &&
-                    this.deps.video.currentTime * 1000 < c.end
-            );
+        const cue = interestCue(this.deps.subtitles(), undefined, this.deps.video.currentTime * 1000);
         const meta = this.deps.metadata();
         if (!cue || !meta.episodeId || !this.account) {
             if (this.status) this.status.textContent = 'Sign in and pause on a subtitle first.';
@@ -244,9 +235,7 @@ export abstract class WatchMoments {
             !this.deps.video.paused
         )
             return;
-        const clone = element.cloneNode(true) as HTMLElement;
-        clone.querySelectorAll('rt, rp').forEach((e) => e.remove());
-        const cue = interestCue(this.deps.subtitles(), clone.textContent ?? '', this.deps.video.currentTime * 1000);
+        const cue = interestCue(this.deps.subtitles(), baseTextOf(element), this.deps.video.currentTime * 1000);
         const meta = this.deps.metadata();
         if (!cue || !meta.episodeId) return;
         const account = this.account;
@@ -265,12 +254,7 @@ export abstract class WatchMoments {
                 this.deps.metadata().episodeId !== meta.episodeId
             )
                 return;
-            const current = element.cloneNode(true) as HTMLElement;
-            current.querySelectorAll('rt, rp').forEach((e) => e.remove());
-            if (
-                interestCue(this.deps.subtitles(), current.textContent ?? '', this.deps.video.currentTime * 1000) !==
-                cue
-            )
+            if (interestCue(this.deps.subtitles(), baseTextOf(element), this.deps.video.currentTime * 1000) !== cue)
                 return;
             void this.saveMoment(account, {
                 lang: this.lang,

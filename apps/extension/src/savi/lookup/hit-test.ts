@@ -17,11 +17,13 @@
 //
 // So: test the cursor against each token's laid-out glyph boxes, and keep the
 // boxes. gloss-hover already does this for Spanish (`wordAtPoint`); this is the
-// Japanese counterpart on the raw line text (there is no <rt> to skip here).
+// Japanese counterpart, using the same base text underneath ruby labels.
 // Everything that touches a Range's geometry is guarded: jsdom has no layout,
 // and the tests install a fake one.
 
 import type { SaviToken } from '../capture/daemon-client';
+import { baseRangesForSpan } from './subtitle-text';
+export { baseRangeForSpan as rangeForCharSpan } from './subtitle-text';
 
 /** A viewport-space box. Plain data, so the geometry is testable without a DOMRect. */
 export interface Box {
@@ -61,30 +63,6 @@ export function tokenSpanAtOffset(tokens: SaviToken[], offset: number): TokenSpa
 /** The token under `offset`, or null. Thin wrapper over {@link tokenSpanAtOffset}. */
 export function tokenAtOffset(tokens: SaviToken[], offset: number): SaviToken | null {
     return tokenSpanAtOffset(tokens, offset)?.token ?? null;
-}
-
-/** A DOM Range covering characters `[start, end)` of `root`'s text, walking
- *  across nested text nodes (asbplayer may wrap a line in inner spans, and the
- *  target-word decorator splits them). Null if the span runs past the available
- *  text. */
-export function rangeForCharSpan(root: HTMLElement, start: number, end: number): Range | null {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let acc = 0;
-    let started = false;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const len = node.textContent?.length ?? 0;
-        if (!started && acc + len > start) {
-            range.setStart(node, start - acc);
-            started = true;
-        }
-        if (started && acc + len >= end) {
-            range.setEnd(node, end - acc);
-            return range;
-        }
-        acc += len;
-    }
-    return null;
 }
 
 const clientRects = (range: Range): Box[] => {
@@ -142,8 +120,7 @@ export function boxesEqual(a: Box[], b: Box[] | null): boolean {
 /** The laid-out glyph boxes of chars `[start, end)` of `line`, one per row the
  *  span occupies (a word that wraps has two). Empty when nothing is laid out. */
 export function fragmentBoxes(line: HTMLElement, start: number, end: number): Box[] {
-    const range = rangeForCharSpan(line, start, end);
-    return range ? rowBoxes(clientRects(range)) : [];
+    return rowBoxes(baseRangesForSpan(line, start, end).flatMap(clientRects));
 }
 
 export interface HitSpan extends TokenSpan {

@@ -1,4 +1,5 @@
 import { noteProblem } from '../player-problems';
+import { cueBaseText } from '../lookup/subtitle-text';
 export type StudyAction = 'save_bookmark' | 'admit' | 'already_known';
 export type StudyStatus =
     | 'saved'
@@ -75,7 +76,7 @@ export function studyControls(study: VideoStudy, word?: { text: string; lemma: s
     const text = document.createElement('textarea');
     text.setAttribute('aria-label', 'Select a word or phrase');
     text.readOnly = true;
-    text.value = cue.lineText.replace(/<[^>]*>/g, '');
+    text.value = cueBaseText(cue.lineText);
     text.rows = 2;
     Object.assign(text.style, {
         width: '100%',

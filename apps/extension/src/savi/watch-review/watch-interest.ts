@@ -1,7 +1,7 @@
 import { studyControls } from './video-study';
 import { VideoAnchor } from '../playback/anchor';
 import { WatchMoments } from './interest/WatchMoments';
-import type { Cue } from './interest/cue';
+import { activePrimaryCues, type Cue } from './interest/cue';
 export { interestCue } from './interest/cue';
 
 export class SaviWatchInterest extends WatchMoments {
@@ -182,14 +182,16 @@ export class SaviWatchInterest extends WatchMoments {
                   : 'Reveal text is available in Listen mode.';
         }
         if (this.mode !== 'listen') reasons.push('Reveal text is available in Listen mode.');
-        const current = this.deps.subtitles().some((c) => (c.track ?? 0) === 0 && c.start <= now && now < c.end);
+        const current = activePrimaryCues(this.deps.subtitles(), now).length;
         const bookmarkReason = !this.account
             ? 'Sign in to bookmark moments.'
             : !this.deps.metadata().episodeId
               ? 'This video is not identified yet.'
               : !current
                 ? 'Play or seek to a subtitle to bookmark it.'
-                : '';
+                : current > 1
+                  ? 'Subtitles overlap. Pause on one line to bookmark it.'
+                  : '';
         if (this.bookmarkButton) {
             this.bookmarkButton.disabled = !!bookmarkReason || this.savingBookmark;
             this.bookmarkButton.textContent = this.savingBookmark ? 'Saving…' : 'Bookmark';
@@ -334,7 +336,9 @@ export class SaviWatchInterest extends WatchMoments {
                 if (this.status)
                     this.status.textContent = !this.account
                         ? 'Sign in to study a subtitle.'
-                        : 'Open a subtitle before selecting text.';
+                        : activePrimaryCues(this.deps.subtitles(), this.deps.video.currentTime * 1000).length > 1
+                          ? 'Subtitles overlap. Pause on one line to select text.'
+                          : 'Open a subtitle before selecting text.';
                 return;
             }
             selection.replaceChildren(studyControls(source));

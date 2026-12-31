@@ -14,6 +14,8 @@ import { serializeToSrt } from '../../subtitles/subtitle-serializer';
 import { friendlySaviError } from '../../savi-errors';
 import { cropAndResize } from '@/lib/image-transformer';
 import { HoverSurface } from './HoverSurface';
+import { cueBaseText } from '../subtitle-text';
+import { matchingCues } from '../../watch-review/interest/cue';
 import { LANG, JAPANESE, lookupTermFor, sendToBackground, TOKENIZE_CACHE_MAX, SHOT_MAX_WIDTH } from './dictionary';
 import { TOAST_KEEP } from './popup';
 
@@ -38,7 +40,7 @@ export abstract class HoverLookup extends HoverSurface {
         try {
             for (const cue of cues) {
                 if (!this._bound) return;
-                const tokens = await this._tokenize(cue.text.replace(/\s+$/, ''));
+                const tokens = await this._tokenize(cueBaseText(cue.text).trimEnd());
                 const terms = new Set(tokens.filter((token) => JAPANESE.test(token.text)).map(lookupTermFor));
                 for (const term of terms) {
                     if (!this._bound) return;
@@ -156,25 +158,75 @@ export abstract class HoverLookup extends HoverSurface {
     /** The ±2 subtitle lines around `text` (best-effort), for segmentation context. */
     protected _neighborsOf(text: string): { prevLines: string[]; nextLines: string[] } {
         const subs = this._subtitleProvider().filter((s) => (s.track ?? 0) === 0);
-        const matches = subs.flatMap((s, i) => ((s.text ?? '').trimEnd() === text ? [i] : []));
         const now = (this._videoProvider()?.currentTime ?? NaN) * 1000;
-        const candidates =
-            matches.length > 1 ? matches.filter((i) => subs[i].start <= now && now < subs[i].end) : matches;
+        // In normal playback only parse markup in the current cue and its
+        // neighbors. An unambiguous off-clock lookup can still use its context.
+        const active = subs.flatMap((s, i) =>
+            s.start <= now && now < s.end && cueBaseText(s.text).trimEnd() === text ? [i] : []
+        );
+        const candidates = active.length
+            ? active
+            : subs.flatMap((s, i) => (cueBaseText(s.text).trimEnd() === text ? [i] : []));
         if (candidates.length !== 1) {
             return { prevLines: [], nextLines: [] };
         }
         const idx = candidates[0];
         return {
-            prevLines: subs.slice(Math.max(0, idx - 2), idx).map((s) => s.text),
-            nextLines: subs.slice(idx + 1, idx + 3).map((s) => s.text),
+            prevLines: subs.slice(Math.max(0, idx - 2), idx).map((s) => cueBaseText(s.text)),
+            nextLines: subs.slice(idx + 1, idx + 3).map((s) => cueBaseText(s.text)),
         };
+    }
+
+    // The capture sidecar strips subtitle tags but keeps the original readings
+    // and entity spellings. DOM-only glosses are absent from that recording.
+    protected _captureText(text: string, at: number) {
+        // Untimed platforms have no video clock, and generating their cue
+        // lists for every pointer move is expensive.
+        if (!Number.isFinite(at)) return { lineText: text, current: (when: number) => !Number.isFinite(when) };
+        const rows = this._subtitleProvider();
+        const matches = matchingCues(rows, text, at);
+        if (matches.length !== 1) {
+            return { lineText: matches.length ? undefined : text, current: (when: number) => when === at };
+        }
+        const row = matches[0];
+        const { text: source, start, end } = row;
+        const lineText =
+            source
+                .replace(/<[^>]*>|\{[^}]*\}/g, '')
+                .replace(/\s+/g, ' ')
+                .trim() || text;
+        // Moving within one word can generate a mouse event on every frame.
+        // Recheck the match if any other primary line may have joined it.
+        let until = end;
+        for (const cue of rows) {
+            if ((cue.track ?? 0) === 0 && cue.start > at && cue.start < until) until = cue.start;
+        }
+        const index = rows.indexOf(row);
+        const current = (when: number) =>
+            when >= at &&
+            when < until &&
+            this._subtitleProvider()[index] === row &&
+            row.text === source &&
+            row.start === start &&
+            row.end === end;
+        return { lineText, current };
     }
 
     /** Mine the hovered line + word into Anki. The daemon derives the episode
      *  from the same platform-stable id the capture used, clips the line's
      *  audio, and writes the note. Feedback lives on the button itself so the
      *  popup stays put. */
-    protected async _mine(lineText: string, token: SaviToken, term: string, button: HTMLButtonElement) {
+    protected async _mine(
+        text: string,
+        token: SaviToken,
+        term: string,
+        button: HTMLButtonElement,
+        lineText: string | undefined
+    ) {
+        if (lineText === undefined) {
+            this._toast('Subtitles overlap. Select the word again when only one line is showing.', 'warn');
+            return;
+        }
         if (button.disabled || button.dataset.saviMined === 'true') {
             return; // mine in flight or already added — don't double-fire
         }
@@ -182,7 +234,7 @@ export abstract class HoverLookup extends HoverSurface {
         // card. Retracted here rather than on success, because the INTENT is
         // what distinguishes the gesture — a mine that fails on a daemon error
         // was still not a lookup.
-        this._onRetract?.(lineText, token.text);
+        this._onRetract?.(text, token.text);
         button.disabled = true;
         button.textContent = 'Adding…';
         try {

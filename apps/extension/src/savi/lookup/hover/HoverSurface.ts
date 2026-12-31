@@ -1,5 +1,6 @@
 import type { VideoStudy } from '../../watch-review/video-study';
 import type { TokenSpan } from '../hit-test';
+import { baseTextOf } from '../subtitle-text';
 import { SaviKanjiFull, SaviToken } from '../../capture/daemon-client';
 import {
     Box,
@@ -72,7 +73,12 @@ export abstract class HoverSurface {
     protected _toastEl: HTMLDivElement | null = null; // standalone mine-result toast (outlives the popup)
     protected _toastTimer: number | null = null;
     private _cursorLine: HTMLElement | null = null; // line we set cursor:pointer on
-    protected _currentSpan?: TokenSpan & { term: string; cue: string; result: SaviDictResponse };
+    protected _currentSpan?: TokenSpan & {
+        term: string;
+        cue: string;
+        capture: { lineText: string | undefined; current(when: number): boolean };
+        result: SaviDictResponse;
+    };
     protected _hideTimer: ReturnType<typeof setTimeout> | undefined; // delayed hide, cancellable
     protected _generation = 0; // bumps to cancel stale async work
     protected _bound = false;
@@ -292,7 +298,7 @@ export abstract class HoverSurface {
      *  gone, replaced, or no longer laid out. */
     protected _anchorBoxes(): Box[] | null {
         const anchor = this._anchor;
-        if (!anchor || !anchor.line.isConnected || anchor.line.textContent !== anchor.text) {
+        if (!anchor || !anchor.line.isConnected || baseTextOf(anchor.line).trimEnd() !== anchor.text) {
             return null;
         }
         const boxes = fragmentBoxes(anchor.line, anchor.start, anchor.end);
