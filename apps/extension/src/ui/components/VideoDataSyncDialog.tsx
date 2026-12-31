@@ -199,6 +199,13 @@ export default function VideoDataSyncDialog({
                             label={`${t('extension.videoDataSync.subtitleTrack')} ${i + 1}`}
                             helperText={error || ''}
                             value={selectedSubtitleTrackIds[i] ?? '-'}
+                            sx={{
+                                '& .MuiSelect-select.MuiInputBase-input': {
+                                    whiteSpace: 'normal',
+                                    overflowWrap: 'anywhere',
+                                    height: 'auto',
+                                },
+                            }}
                             disabled={isLoading || disabled}
                             onChange={(e) => {
                                 // File/search actions have no value. Opening or cancelling one preserves the draft.
@@ -214,7 +221,11 @@ export default function VideoDataSyncDialog({
                                         !s.translationOf || (i > 0 && s.translationOf === selectedSubtitleTrackIds[0])
                                 )
                                 .map((subtitle) => (
-                                    <MenuItem value={subtitle.id} key={subtitle.id}>
+                                    <MenuItem
+                                        value={subtitle.id}
+                                        key={subtitle.id}
+                                        sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                                    >
                                         {captionLabel(subtitle)}
                                     </MenuItem>
                                 ))}

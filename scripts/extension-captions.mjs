@@ -109,18 +109,35 @@ export async function captions(page, build, expect, themeType) {
     document.body.appendChild(frame);
   }, themeType);
 
-  const picker = page.frameLocator("iframe");
+  const picker = page.frameLocator('iframe[src="/frame"]');
   const slots = picker.getByRole("combobox");
   const primary = slots.nth(0);
   const secondary = slots.nth(1);
   const third = slots.nth(2);
   const option = (name) => picker.getByRole("option", { name, exact: true });
+  const expectFullLabel = async (item) => {
+    await expect(item).toBeVisible();
+    const fits = await item.evaluate(
+      (node) =>
+        node.scrollWidth <= node.clientWidth + 1 &&
+        node.scrollHeight <= node.clientHeight + 1 &&
+        node.getBoundingClientRect().right <= window.innerWidth,
+    );
+    assert.ok(fits, "The complete caption source should fit the control");
+  };
   const creator = "Japanese · Creator-provided";
   const automatic = "Japanese · Auto-generated";
   const unknown = "Japanese · Source unknown";
   const translated = "en · YouTube auto-translation of Japanese [ja]";
   const translation = translated + " (Creator-provided)";
   await expect(primary).toHaveText(automatic);
+  await expect(secondary).toHaveText(translated + " (Auto-generated)");
+  await expectFullLabel(secondary);
+  await primary.click();
+  await option(creator).click();
+  await expect(secondary).toHaveText(translation);
+  await primary.click();
+  await option(automatic).click();
   await expect(secondary).toHaveText(translated + " (Auto-generated)");
   await primary.focus();
   await page.keyboard.press("Enter");
@@ -133,6 +150,7 @@ export async function captions(page, build, expect, themeType) {
   await option(creator).click();
   await secondary.click();
   await expect(option(translated + " (Auto-generated)")).toHaveCount(0);
+  await expectFullLabel(option(translation));
   await option(translation).click();
   await expect(secondary).toHaveText(translation);
   await third.click();
@@ -197,6 +215,7 @@ export async function captions(page, build, expect, themeType) {
     longLabel,
   );
   await expect(primary).toHaveAccessibleName(/Practice · Source unknown$/);
+  await expectFullLabel(primary);
   await expect(secondary).toHaveText("Empty");
   await primary.click();
   await expect(
