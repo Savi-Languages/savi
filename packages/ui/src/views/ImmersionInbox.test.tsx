@@ -104,33 +104,52 @@ it("ignores stale inbox results after a new share", async () => {
   expect(share.discard).not.toHaveBeenCalled();
 });
 
-it("shows when a share was captured in the preview and list", async () => {
-  const capturedAt = 1700000000123;
-  const entry = { ...item, at: capturedAt };
-  const file = new File(["text"], item.title);
-  const share = {
-    label: item.title,
-    id: item.id,
-    capturedAt,
-    read: vi.fn(async () => file),
-    discard: vi.fn(async () => {}),
-  };
-  configureIncomingShares(async () => [share]);
-  vi.spyOn(ImmersionInbox.prototype, "list").mockResolvedValue([entry]);
-  const add = vi
-    .spyOn(ImmersionInbox.prototype, "add")
-    .mockResolvedValue(entry);
-  vi.spyOn(ImmersionInbox.prototype, "file").mockResolvedValue(file);
-  Object.assign(file, { slice: () => ({ text: async () => "text" }) });
-  show();
-  fireEvent.click(await screen.findByText("Review new.txt"));
-  await screen.findByText("Review import");
-  expect(add).toHaveBeenCalledWith(file, capturedAt);
-  const time = () => document.querySelector("time")?.dateTime;
-  expect(time()).toBe(new Date(capturedAt).toISOString());
-  fireEvent.click(screen.getByText("Keep in inbox"));
-  expect(time()).toBe(new Date(capturedAt).toISOString());
-});
+it.each(["ready", "delayed", "typing"])(
+  "preserves capture time and focus on return to the list (%s)",
+  async (scenario) => {
+    const delayed = scenario !== "ready";
+    const capturedAt = 1700000000123;
+    const entry = { ...item, at: capturedAt };
+    const file = new File(["text"], item.title);
+    const share = {
+      label: item.title,
+      id: item.id,
+      capturedAt,
+      read: vi.fn(async () => file),
+      discard: vi.fn(async () => {}),
+    };
+    configureIncomingShares(async () => [share]);
+    let finish!: () => void;
+    const pending = new Promise<InboxItem[]>((resolve) => {
+      finish = () => resolve([entry]);
+    });
+    vi.spyOn(ImmersionInbox.prototype, "list")
+      .mockResolvedValueOnce(delayed ? [] : [entry])
+      .mockImplementation(() => pending);
+    const add = vi
+      .spyOn(ImmersionInbox.prototype, "add")
+      .mockResolvedValue(entry);
+    vi.spyOn(ImmersionInbox.prototype, "file").mockResolvedValue(file);
+    Object.assign(file, { slice: () => ({ text: async () => "text" }) });
+    show();
+    fireEvent.click(await screen.findByText("Review new.txt"));
+    await screen.findByText("Review import");
+    expect(add).toHaveBeenCalledWith(file, capturedAt);
+    const time = () => document.querySelector("time")?.dateTime;
+    expect(time()).toBe(new Date(capturedAt).toISOString());
+    fireEvent.click(screen.getByText("Keep in inbox"));
+    if (delayed) expect(time()).toBeUndefined();
+    const field = screen.getByLabelText("Link or text");
+    if (scenario === "typing") field.focus();
+    await act(async () => finish());
+    expect(time()).toBe(new Date(capturedAt).toISOString());
+    expect(document.activeElement).toBe(
+      scenario === "typing"
+        ? field
+        : screen.getByRole("button", { name: /^new\.txt/ }),
+    );
+  },
+);
 
 it("keeps a failed file available to retry or remove", async () => {
   const file = new File(["Synthetic"], "example.txt");

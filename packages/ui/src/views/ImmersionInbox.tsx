@@ -85,15 +85,26 @@ function AccountInbox(props: ComponentProps<typeof ReadingImport>) {
       // The dialog keeps its scroll offset when replacing a long list.
       title.current?.focus({ preventScroll: true });
       title.current?.scrollIntoView?.({ block: "start", behavior: "instant" });
-    } else if (previous.current) {
-      const rows = inbox.current?.querySelectorAll("button[data-inbox-row]");
-      const row = Array.from(rows ?? []).find(
-        (node) => node.getAttribute("data-inbox-row") === previous.current,
-      );
-      if (row instanceof HTMLButtonElement) row.focus();
-      previous.current = null;
     }
   }, [selection, initial]);
+
+  useLayoutEffect(() => {
+    if (selection || busy || !previous.current) return;
+    // A native or Drive share may finish populating the list after Back.
+    // Never take focus away from a learner who has started another entry.
+    if (inbox.current?.contains(document.activeElement)) {
+      previous.current = null;
+      return;
+    }
+    const buttons = inbox.current?.querySelectorAll("button[data-inbox-row]");
+    const row = Array.from(buttons ?? []).find(
+      (node) => node.getAttribute("data-inbox-row") === previous.current,
+    );
+    if (row instanceof HTMLButtonElement) {
+      row.focus();
+      previous.current = null;
+    }
+  }, [selection, busy, rows]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
