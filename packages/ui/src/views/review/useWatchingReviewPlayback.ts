@@ -2,7 +2,12 @@ import { visibleGrades } from "../../lib/gradeDisplay";
 import type { RefObject } from "react";
 import type { WatchingEpisodeSet } from "./useWatchingReviewSession";
 import { frontAudioEnabled } from "../../lib/reviewCard";
-import { speak, speechAvailable, stopSpeaking } from "../../lib/speech";
+import {
+  speak,
+  speechAvailable,
+  stopSpeaking,
+  voiceStatus,
+} from "../../lib/speech";
 import {
   createPlaybackAudio,
   disposePlaybackAudio,
@@ -89,7 +94,7 @@ export function useWatchingReviewPlayback({
         return;
       if (["s", "p", "o"].includes(key.toLowerCase())) {
         event.preventDefault();
-        void play(true);
+        void play(true, false, key.toLowerCase() === "p" ? "word" : "line");
       } else if (!revealed && (key === " " || key === "Enter")) {
         event.preventDefault();
         void reveal();
@@ -105,7 +110,11 @@ export function useWatchingReviewPlayback({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  async function play(restart = false, afterReveal = false) {
+  async function play(
+    restart = false,
+    afterReveal = false,
+    target: "word" | "line" = "line",
+  ) {
     if (
       !item ||
       (!revealed && !afterReveal && production) ||
@@ -143,14 +152,13 @@ export function useWatchingReviewPlayback({
       return;
     }
     const generation = ++playGeneration.current;
-    const fallback = () => {
+    const playVoice = (text = item.lineText.trim() || item.focus.trim()) => {
       if (
         !alive.current ||
         generation !== playGeneration.current ||
         speaking.current
       )
         return;
-      const text = item.lineText.trim() || item.focus.trim();
       if (!text || !speechAvailable()) {
         setAudioState("idle");
         setAudioMessage("This line has no saved audio or available voice.");
@@ -185,13 +193,22 @@ export function useWatchingReviewPlayback({
     if (restart) player.current?.pause();
     setAudioMessage("");
     setAudioState("loading");
+    // A listening check always needs the whole prompt, even with P.
+    if (
+      target === "word" &&
+      item.learningKind !== "listening" &&
+      item.focus.trim() &&
+      speechAvailable() &&
+      voiceStatus(item.lang) !== "missing"
+    )
+      return playVoice(item.focus.trim());
     try {
       const clip = await reviewAudio(item);
       if (!alive.current || generation !== playGeneration.current) {
         clip?.revoke?.();
         return;
       }
-      if (!clip) return fallback();
+      if (!clip) return playVoice();
       disposePlaybackAudio(player.current);
       audioRevoke.current?.();
       audioRevoke.current = clip.revoke;
@@ -225,7 +242,7 @@ export function useWatchingReviewPlayback({
           audio.currentTime = clip.startMs / 1000;
           void audio.play().catch(() => {
             if (!active()) return;
-            fallback();
+            playVoice();
           });
         },
         { once: true },
@@ -235,12 +252,12 @@ export function useWatchingReviewPlayback({
       });
       audio.addEventListener("error", () => {
         if (!active()) return;
-        fallback();
+        playVoice();
       });
       audio.load();
     } catch {
       if (!alive.current || generation !== playGeneration.current) return;
-      fallback();
+      playVoice();
     }
   }
   return play;

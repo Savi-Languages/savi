@@ -105,6 +105,42 @@ test("mixed preferences carry into an episode and back", async ({
   ).toBeChecked();
 });
 
+test("Easy commits only the corrected grade in both scopes", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("soak.review.grades", "full"),
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const body = page.locator("body");
+  const summary = page.locator(".due-finish");
+  const correct = async () => {
+    await button("Show answer").click();
+    await page.keyboard.press("2");
+    await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+    await summary.getByRole("button", { name: "Undo last rating" }).click();
+    await expect(summary).toHaveCount(0);
+    await page.keyboard.press("4");
+    await expect(summary.locator("dd")).toHaveText(["0", "1"]);
+  };
+  await page.goto("/qa/?surface=menu&largeShelf&flashcardLibrary&singleCard");
+  await button("Start review").click();
+  await correct();
+  await expect(body).not.toHaveAttribute("data-mixed-grades");
+  await summary.getByRole("button", { name: "Done" }).click();
+  await expect(body).toHaveAttribute("data-mixed-grades", "[4]");
+
+  await page.goto("/qa/?singleCard");
+  await button("Antihero").click();
+  await page.getByRole("button", { name: /Review Antihero/ }).click();
+  await correct();
+  await expect(body).not.toHaveAttribute("data-grade-count");
+  await button("Back to episodes").click();
+  await expect(body).toHaveAttribute("data-grade-count", "1");
+  await expect(body).toHaveAttribute("data-episode-grade", "easy");
+});
+
 interface QueueProbe {
   gradeQueue: {
     pending(): Promise<string[]>;

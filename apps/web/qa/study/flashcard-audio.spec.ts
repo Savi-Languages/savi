@@ -59,4 +59,15 @@ test("credits only the example that actually started speaking", async ({
       ),
     )
     .toEqual([{ text: "Recording 1 example.", source: "review:tts" }]);
+  await page.keyboard.press("p");
+  await page.keyboard.press("o");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as Window & { voiceProbe: VoiceProbe }).voiceProbe.utterances
+          .slice(1)
+          .map((u) => u.text),
+      ),
+    )
+    .toEqual(["単語1", "Recording 1 example."]);
 });

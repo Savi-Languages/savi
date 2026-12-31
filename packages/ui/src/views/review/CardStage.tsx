@@ -9,7 +9,6 @@ import CardPreferences from "../CardPreferences";
 import ReviewCardDetails from "../ReviewCardDetails";
 import ReviewLineMeaning from "../ReviewLineMeaning";
 import { useState } from "react";
-import { speechAvailable, type VoiceStatus } from "../../lib/speech";
 import { reviewForecast } from "../../lib/reviewForecast";
 import {
   currentCard,
@@ -84,7 +83,7 @@ export function CardStage({
   estimates,
   forecasts,
   recordedAudio,
-  voices,
+  canSpeak,
   onFlip,
   onRate,
   onUndo,
@@ -110,7 +109,7 @@ export function CardStage({
   estimates: boolean;
   forecasts?: ReturnType<typeof reviewForecast>;
   recordedAudio: boolean;
-  voices: VoiceStatus;
+  canSpeak: boolean;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -130,7 +129,6 @@ export function CardStage({
   );
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
-  const canSpeak = voices !== "missing" && speechAvailable();
   const canPlay = session.flipped || frontAudioEnabled();
   const replay = canPlay && canSpeak && !resolving && !presented.line && (
     <ReplayButton

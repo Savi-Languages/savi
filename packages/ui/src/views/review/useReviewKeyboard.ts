@@ -16,6 +16,7 @@ export function useReviewKeyboard({
   applyUndo,
   presentedFor,
   playLine,
+  canSpeak,
   resolving,
   playWord,
   applyRate,
@@ -26,6 +27,7 @@ export function useReviewKeyboard({
   presentedFor(session: SessionState): Presented;
   playLine: ReturnType<typeof useReviewAudio>["playLine"];
   playWord: ReturnType<typeof useReviewAudio>["playWord"];
+  canSpeak: boolean;
   resolving: boolean;
   applyRate(session: SessionState, rating: number): void;
 }) {
@@ -72,8 +74,12 @@ export function useReviewKeyboard({
           (card.direction === "comprehension" || session.flipped) &&
           (session.flipped || frontAudioEnabled())
         ) {
-          if (line) playLine(line, context?.surface);
-          else if (!resolving && action.type === "replay") playWord(card.lemma);
+          if (action.type === "replay" && canSpeak) {
+            if (!resolving) playWord(card.lemma);
+          } else if (line) {
+            // A recording can still play on a device with no word voice.
+            playLine(line, context?.surface);
+          }
         }
       } else {
         if (visibleGrades().some((grade) => grade.rating === action.rating)) {
@@ -91,6 +97,7 @@ export function useReviewKeyboard({
     presentedFor,
     playWord,
     playLine,
+    canSpeak,
     resolving,
   ]);
 }

@@ -68,6 +68,13 @@ export function serveReviewCollection(
     return respond({ ok: true, eventId: body.eventId, lemmas: 1 });
   }
   if (path === "/v2/events") {
+    if (fixture.singleCard && body.reviews?.length) {
+      const log = document.body.dataset;
+      log.mixedGrades = JSON.stringify([
+        ...JSON.parse(log.mixedGrades ?? "[]"),
+        ...body.reviews.map((review: { rating: number }) => review.rating),
+      ]);
+    }
     if (replayGrade && body.encounters?.[0]?.source === "review:episode") {
       if (!sessionStorage.getItem("qa.reconnected"))
         throw new TypeError("Offline");

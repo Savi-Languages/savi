@@ -9,6 +9,7 @@ import {
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import * as history from "../lib/wordHistory";
+import * as speech from "../lib/speech";
 
 it("cancels pending playback when leaving the episode", async () => {
   let resolve!: (v: unknown) => void;
@@ -184,6 +185,46 @@ function stubEpisodeAudio() {
   });
   return audios;
 }
+
+it("uses P for a word and O for its episode audio", async () => {
+  stubEpisodeAudio();
+  vi.spyOn(speech, "speechAvailable").mockReturnValue(true);
+  vi.spyOn(speech, "voiceStatus").mockReturnValue("ready");
+  const speak = vi.spyOn(speech, "speak").mockImplementation(() => {});
+  setup([first]);
+  await enter();
+  fireEvent.keyDown(window, { key: "p" });
+  expect(speak).toHaveBeenCalledWith(
+    first.focus,
+    first.lang,
+    expect.anything(),
+  );
+  expect(mocks.reviewAudio).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "O" });
+  await screen.findByRole("button", { name: "Pause audio" });
+  expect(mocks.reviewAudio).toHaveBeenCalledOnce();
+  expect(speak).toHaveBeenCalledOnce();
+});
+
+it.each(["listening", "missing voice"])(
+  "uses the episode recording for P with %s",
+  async (mode) => {
+    stubEpisodeAudio();
+    vi.spyOn(speech, "speechAvailable").mockReturnValue(true);
+    vi.spyOn(speech, "voiceStatus").mockReturnValue(
+      mode === "listening" ? "ready" : "missing",
+    );
+    const speak = vi.spyOn(speech, "speak").mockImplementation(() => {});
+    const item =
+      mode === "listening" ? { ...first, learningKind: "listening" } : first;
+    setup([item]);
+    await enter();
+    fireEvent.keyDown(window, { key: "P" });
+    await screen.findByRole("button", { name: "Pause audio" });
+    expect(speak).not.toHaveBeenCalled();
+    expect(mocks.reviewAudio).toHaveBeenCalledOnce();
+  },
+);
 
 it.each([
   ["heard", true, false],

@@ -247,12 +247,14 @@ export default function ReviewView({
     [presentedFor, playLine],
   );
 
+  const canSpeak = voices !== "missing" && speechAvailable();
   useReviewKeyboard({
     phase,
     reveal,
     applyUndo,
     presentedFor,
     playLine,
+    canSpeak,
     resolving,
     playWord,
     applyRate,
@@ -432,7 +434,7 @@ export default function ReviewView({
           estimates={estimates}
           forecasts={forecast.current}
           recordedAudio={clipSupported}
-          voices={voices}
+          canSpeak={canSpeak}
           onFlip={() => reveal(phase.session)}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
